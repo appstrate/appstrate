@@ -42,6 +42,9 @@ export function runTurnRows(entries: readonly PublicTranscriptEntry[]): RunTurnR
       outputTokens: usage.output_tokens ?? 0,
       cacheReadTokens,
       cacheWriteTokens,
+      ...(entry.latency_ms !== undefined ? { latencyMs: entry.latency_ms } : {}),
+      ...(entry.context_window !== undefined ? { contextWindow: entry.context_window } : {}),
+      ...(entry.context_window_assumed ? { contextWindowAssumed: true as const } : {}),
     });
   }
   return rows;

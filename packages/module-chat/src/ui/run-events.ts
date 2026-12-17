@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Pure (React-free, unit-testable) helpers for the thread's run line.
+ * Pure (React-free, unit-testable) helpers for a run the conversation launched.
  *
  * When the assistant launches a run — via `invoke_operation(runAgent|runInline)`
  * or the bundled `run_and_wait` tool — the result carries the created run's
- * `id`. The run line reads that id, reads the run's transcript steps once
- * (`GET /api/runs/:id/transcript`), then follows the run's status over its SSE
- * stream (`GET /api/realtime/runs/:id`). These helpers parse and merge those
- * sources so the React layer (`use-run-log-stream.ts`,
- * `thread-run-line.tsx`) stays a thin shell.
+ * `id`. The chat reads the run resource once, then follows the run's status over
+ * its SSE stream (`GET /api/realtime/runs/:id`), and reads what it produced once
+ * it ends. These helpers parse those sources so the React layer
+ * (`use-run-status.ts`) stays a thin shell; the run's transcript is the shared
+ * renderer's (`useRunTranscript`).
  *
  * The schemas here are deliberately a MINIMAL local subset of the canonical
  * `@appstrate/shared-types` realtime schemas: we only need a handful of
@@ -22,12 +22,7 @@ import { z } from "zod";
 import type { ChatRequest } from "./runtime-context.ts";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { RunStatus } from "@appstrate/core/run-status";
-import {
-  fileUri,
-  isFileProducedByRun,
-  parseFileUri,
-  PUBLISHED_FILE_LOG_EVENT,
-} from "@appstrate/core/file-uri";
+import { fileUri, isFileProducedByRun, parseFileUri } from "@appstrate/core/file-uri";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
@@ -42,13 +37,12 @@ export function isTerminalStatus(status: string | null | undefined): status is R
 }
 
 /**
- * Whether `useRunLogStream` should open the live SSE tail for a run.
+ * Whether `useRunStatus` should open the live SSE tail for a run.
  *
  * A line mounted with a TERMINAL `initialStatus` (a `run_and_wait` result, or a
  * reopened conversation whose launch call carries the final status) has nothing
- * to tail: the run will never emit another log line or `run_update`, and a
- * stream would only cost a connection, a second 1000-row log sweep and a
- * duplicate `/api/files` read on the snapshot frame. Without a tail the
+ * to tail: the run will never emit another `run_update`, and a stream would
+ * only cost a connection and a duplicate `/api/files` read on the snapshot frame. Without a tail the
  * one-shot `/api/runs/:id` read owns the completion signal (it handles
  * `!willTail && terminal`), so the evidence rule (`shouldRaiseSweepDone`) is
  * the same either way.
@@ -122,32 +116,6 @@ export function runOutcomeText(
 export function isRunLaunchOp(opId: string | undefined): opId is RunLaunchOp {
   return !!opId && (RUN_LAUNCH_OPS as readonly string[]).includes(opId);
 }
-
-/**
- * A line of the run's thread line: a `log` or `file_published` step of the run's transcript,
- * keyed by its entry id. `event` is `"log"` or {@link PUBLISHED_FILE_LOG_EVENT}.
- */
-export interface RunLogLine {
-  id: number;
-  level?: string | null;
-  event?: string | null;
-  message?: string | null;
-  data?: Record<string, unknown> | string | null;
-}
-
-/** A transcript step, narrowed to what the line reads; any other entry is skipped. */
-const transcriptStepSchema = z.object({
-  id: z.string(),
-  kind: z.literal("step"),
-  type: z.string(),
-  level: z.string(),
-  data: z.record(z.string(), z.unknown()).optional(),
-});
-
-const LINE_EVENT_OF_STEP: Record<string, string> = {
-  log: "log",
-  file_published: PUBLISHED_FILE_LOG_EVENT,
-};
 
 /** Minimal `run_update` SSE frame — only the lifecycle fields the panel reads. */
 const runUpdateLiteSchema = z.object({
@@ -236,84 +204,6 @@ export function parseRunResource(body: unknown): RunUpdateLite | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
-/** One page of `GET /api/runs/{id}/transcript`, as the lines the run line reads. */
-interface TranscriptLinePage {
-  lines: RunLogLine[];
-  /** The page's last entry id, the next page's `after`, whatever kind it was. */
-  lastId: string | undefined;
-  hasMore: boolean;
-}
-
-/**
- * Read a transcript page (`{ object: "list", data, hasMore }`) into lines, dropping any row
- * that is not a step the line draws rather than failing the batch.
- */
-export function parseTranscriptLinePage(body: unknown): TranscriptLinePage {
-  const record = asRecordOrNull(body);
-  const data = Array.isArray(record?.data) ? record.data : [];
-  const lines: RunLogLine[] = [];
-  let lastId: string | undefined;
-  for (const row of data) {
-    const id = asRecordOrNull(row)?.id;
-    if (typeof id === "string") lastId = id;
-    const step = transcriptStepSchema.safeParse(row);
-    if (!step.success) continue;
-    const event = LINE_EVENT_OF_STEP[step.data.type];
-    const numericId = Number(step.data.id);
-    if (!event || !Number.isSafeInteger(numericId)) continue;
-    const message = step.data.data?.message;
-    lines.push({
-      id: numericId,
-      level: step.data.level,
-      event,
-      ...(typeof message === "string" ? { message } : {}),
-      ...(step.data.data ? { data: step.data.data } : {}),
-    });
-  }
-  return { lines, lastId, hasMore: record?.hasMore === true };
-}
-
-/** Page ceiling against pathological runs: ~20k entries. */
-export const RUN_LOG_PAGE_CAP = 20;
-
-/**
- * Walk the run's transcript pages (`hasMore` + `after=<last entry id>`) to the end so the
- * tail (final output) is never cut off by the page size. `fetchPage` returns the parsed
- * envelope body, or undefined on any failure. Each page's lines are handed to `onPage` as it
- * lands. Resolves "failed" if any page failed, else "ok".
- */
-export async function readRunLogPages(
-  fetchPage: (after: string | undefined) => Promise<unknown | undefined>,
-  onPage: (lines: RunLogLine[]) => void,
-): Promise<"ok" | "failed"> {
-  let after: string | undefined;
-  for (let page = 0; page < RUN_LOG_PAGE_CAP; page++) {
-    const body = await fetchPage(after);
-    if (body === undefined) return "failed";
-    const { lines, lastId, hasMore } = parseTranscriptLinePage(body);
-    onPage(lines);
-    if (!hasMore || !lastId) return "ok";
-    after = lastId;
-  }
-  return "ok";
-}
-
-/**
- * Merge incoming log lines into the existing list: dedup by `id` (the SSE tail
- * and the history fetch overlap), keep ascending `id` order. Stable + pure so
- * the hook can call it on every frame without ordering surprises.
- */
-export function mergeLogs(
-  existing: readonly RunLogLine[],
-  incoming: readonly RunLogLine[],
-): RunLogLine[] {
-  if (incoming.length === 0) return existing as RunLogLine[];
-  const byId = new Map<number, RunLogLine>();
-  for (const line of existing) byId.set(line.id, line);
-  for (const line of incoming) byId.set(line.id, line);
-  return [...byId.values()].sort((a, b) => a.id - b.id);
-}
-
 /**
  * Build the per-run SSE URL. Returns `undefined` when org/space context is
  * missing (the caller then renders the line without live progress). Only the
@@ -378,88 +268,9 @@ export function extractAgentLabel(args: Record<string, unknown> | undefined): st
   return isInline ? "Run inline" : undefined;
 }
 
-/** One displayable log line: its stable `id` (animation key) and rendered text. */
-export interface VisibleLogEntry {
-  id: number;
-  text: string;
-  /** Logged at `error` level (the `log` tool's levels: `info`, `warn`, `error`). */
-  error: boolean;
-}
-
-/**
- * The ordered sequence of the agent's own log-tool output — the messages a run's
- * line and its panel detail list. ONLY `event === "log"` rows qualify:
- * the platform writes them for the agent's explicit `log` tool
- * (`@appstrate/platform`), never for the auto-emitted runtime lifecycle /
- * tool-call breadcrumbs (which share `type='progress'` but keep
- * `event='progress'`), nor `output`/`file`/system rows. Keeps ascending `id` order (same as `mergeLogs`), so the last element is
- * the most recent line; `id` doubles as the React key the line animates on.
- */
-export function visibleLogEntries(logs: readonly RunLogLine[]): VisibleLogEntry[] {
-  const out: VisibleLogEntry[] = [];
-  for (const line of logs) {
-    if (line.event !== "log") continue;
-    // Text from `message` (then `data`) only — never the `event` field, whose
-    // value here is the literal "log" tag, not displayable content.
-    const text =
-      nonEmptyString(line.message) ??
-      (typeof line.data === "string"
-        ? line.data
-        : line.data && typeof line.data === "object"
-          ? JSON.stringify(line.data)
-          : undefined);
-    if (text) out.push({ id: line.id, text, error: line.level === "error" });
-  }
-  return out;
-}
-
-/** How many of a run's last messages its thread line lists. */
-export const RUN_MESSAGES_SHOWN = 8;
-
-/** A way a run ends that its thread line states in words: a run's failed end, or a launch that failed before any run. */
-type RunFailureOutcome = Extract<RunStatus, "failed" | "timeout" | "cancelled"> | "launchFailed";
-
-/** What a run's thread line unfolds: the count of earlier messages, its last ones, a failed outcome. */
-export interface RunSteps {
-  earlier: number;
-  messages: VisibleLogEntry[];
-  outcome: RunFailureOutcome | undefined;
-}
-
-export function runSteps(
-  entries: readonly VisibleLogEntry[],
-  status: RunStatus | undefined,
-  launchFailed: boolean,
-): RunSteps {
-  const messages = entries.slice(-RUN_MESSAGES_SHOWN);
-  return {
-    earlier: entries.length - messages.length,
-    messages,
-    outcome: launchFailed
-      ? "launchFailed"
-      : status === "failed" || status === "timeout" || status === "cancelled"
-        ? status
-        : undefined,
-  };
-}
-
-/** i18n key of a run's outcome line. */
-export function runOutcomeLineKey(outcome: RunFailureOutcome): string {
-  return outcome === "launchFailed" ? "run.launchFailed" : runStatusLineKey(outcome);
-}
-
-/** Whether a run's line has something to unfold: a failed launch, or a readable run with a step. */
-export function shouldDisclose(steps: RunSteps, readable: boolean): boolean {
-  return (
-    steps.outcome === "launchFailed" ||
-    (readable && (steps.messages.length > 0 || steps.outcome !== undefined))
-  );
-}
-
 /**
  * A file surfaced under a run's line: the stable id + uri (for chaining) plus a
- * display name. `mime`/`size` are optional (present in the persisted tool
- * result, absent on some log frames).
+ * display name. `mime`/`size` are optional (absent from some results).
  */
 export interface ChatRunFile {
   id: string;
@@ -495,8 +306,7 @@ export const UNNAMED_FILE = "file";
 function asChatRunFile(raw: unknown): ChatRunFile | undefined {
   const r = asRecordOrNull(raw);
   if (!r) return undefined;
-  // `id` in the tool result; `file_id` in the `file.published` log frame.
-  const id = nonEmptyString(r.id) ?? nonEmptyString(r.file_id);
+  const id = nonEmptyString(r.id);
   const uri = nonEmptyString(r.uri) ?? (id ? fileUri(id) : undefined);
   const name = nonEmptyString(r.name) ?? UNNAMED_FILE;
   if (!id || !uri) return undefined;
@@ -533,31 +343,6 @@ export function extractRunFiles(result: unknown): ChatRunFile[] {
 }
 
 /**
- * Extract published files from the live run log stream — the
- * `type='result' event='file'` frames the sink persists for each
- * `file.published` event. Lets the line show a chip the moment an agent
- * publishes, before the run terminates. No other event name
- * (`event='document'`) is read.
- *
- * These frames are publications, i.e. files the agent PRODUCED: the only
- * emitters are the `publish_file` harness tool and the end-of-run
- * `outputs/` sweep. Input files a run merely consumed never appear here, so
- * this list is exactly the population the auto-present rule counts.
- *
- * Only the known keys are read; any other field of a frame is ignored.
- */
-export function publishedFilesFromLogs(logs: readonly RunLogLine[]): ChatRunFile[] {
-  const out: ChatRunFile[] = [];
-  for (const line of logs) {
-    if (line.event !== PUBLISHED_FILE_LOG_EVENT) continue;
-    if (!line.data || typeof line.data !== "object") continue;
-    const file = asChatRunFile(line.data);
-    if (file) out.push(file);
-  }
-  return out;
-}
-
-/**
  * One page of `GET /api/files?runId=…&purpose=agent_output`, narrowed to what
  * this run PRODUCED.
  */
@@ -581,10 +366,7 @@ interface ProducedFileList {
 /**
  * The run's produced files, read from `GET /api/files?runId=…` — the same
  * endpoint (and the same predicate) the run page's Outcome pane uses. This is
- * the AUTHORITATIVE set: the log stream is a truncatable window
- * (`?limit=1000`, ascending, cursor never followed), and the end-of-run
- * `file.published` frames are the last rows a run writes, so a chatty run
- * pushes exactly the frames this line needs out of the page.
+ * the AUTHORITATIVE set.
  *
  * Returns `undefined` — NOT an empty page — when `payload` is not a list
  * envelope at all (an error body, a truncated response, anything unparseable).
@@ -630,34 +412,20 @@ export type SweepRead = "ok" | "failed" | "not-attempted";
  * The invariant, and the whole reason this is a function and not an inlined
  * `finally`: **no evidence, no flag; and no flag means nothing is presented,
  * never an error and never a spinner.** A read that merely FINISHED is not
- * evidence — the previous shape swallowed a 500 from `/api/files` and raised
- * the flag anyway, which is how a two-file run whose second publication frame
- * fell outside the log window auto-opened the first of its two files.
+ * evidence: a swallowed 500 from `/api/files` raising it would open the first
+ * of a two-file run's files.
  *
  *  - `status` must be terminal: `sweepDone` says the read finished, the status
  *    says the run is over. Both are required.
  *  - `producedFileRead` must be `"ok"`: the response was 2xx AND the payload
  *    parsed as the list envelope. An envelope listing ZERO files IS `"ok"` —
  *    a run that produced nothing is a legitimate, complete answer.
- *  - `logSweep` blocks only when it was attempted and FAILED. The line's set is
- *    the UNION of the log frames and the authoritative read, and the
- *    authoritative half alone already covers everything the run produced, so a
- *    frame the sweep missed can only delay a chip, never remove one. But a
- *    sweep that errored yields `[]`, which is indistinguishable from "this run
- *    wrote no frames", and the tail path attempts one precisely because frames
- *    can land in the same tick as the terminal status. Withholding there costs
- *    nothing (no flag ⇒ nothing presented, line unchanged) and is the only
- *    reading that keeps "no evidence, no flag" literal. The no-tail path never
- *    attempts a final sweep and reports `"not-attempted"`.
  */
 export function shouldRaiseSweepDone(args: {
   status: string | null | undefined;
   producedFileRead: SweepRead;
-  logSweep: SweepRead;
 }): boolean {
-  if (!isTerminalStatus(args.status)) return false;
-  if (args.producedFileRead !== "ok") return false;
-  return args.logSweep !== "failed";
+  return isTerminalStatus(args.status) && args.producedFileRead === "ok";
 }
 
 /**
@@ -674,9 +442,8 @@ export function shouldRaiseSweepDone(args: {
  * would auto-present the first of three.
  *
  * "Settled" is asserted by a POSITIVE signal, `sweepDone` — raised by
- * `useRunLogStream` only after it has actually completed a full read of the
- * run's produced-file set (final log sweep + the authoritative
- * `GET /api/files` read). The absence of a live tail is NOT that signal and
+ * `useRunStatus` only after it has actually completed the authoritative
+ * `GET /api/files` read of the run's produced-file set. The absence of a live tail is NOT that signal and
  * must not be used as one: the hook's `live` starts `false` and only turns true
  * on the SSE handshake, which loses a race against the two plain GETs the same
  * effect fires, and stays false forever when no SSE can be opened at all. Under

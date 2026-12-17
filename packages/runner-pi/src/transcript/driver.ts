@@ -120,6 +120,8 @@ export interface TranscriptDriverOptions {
   outputRequired?: boolean;
   /** Called once, synchronously, when `output` settles the loop: the host stops it. */
   onOutputSettled?: () => void;
+  /** The window the model runs against, stamped on each assistant message; `assumed`: the fallback. */
+  contextWindow?: { tokens: number; assumed?: boolean };
   now?: () => number;
 }
 
@@ -263,6 +265,16 @@ export function createTranscriptDriver(
   const now = options.now ?? Date.now;
   const limit = options.toolResultByteLimit;
   const verdict = createTurnVerdict();
+  // User and tool-result messages are framed by `message_start` too: only an assistant's starts a request.
+  let requestStartedAt: number | undefined;
+  const sizing = options.contextWindow;
+  const windowStamp =
+    sizing && Number.isInteger(sizing.tokens) && sizing.tokens > 0
+      ? {
+          context_window: sizing.tokens,
+          ...(sizing.assumed ? { context_window_assumed: true as const } : {}),
+        }
+      : {};
   const usage = createUsageAccumulator({
     ...(options.cost !== undefined ? { cost: options.cost } : {}),
     ...(options.unpriced ? { unpriced: true } : {}),
@@ -368,6 +380,8 @@ export function createTranscriptDriver(
   const settleAssistantMessage = (message: PiMessage): void => {
     if (settledMessages.has(message)) return;
     settledMessages.add(message);
+    const latencyMs = requestStartedAt === undefined ? undefined : now() - requestStartedAt;
+    requestStartedAt = undefined;
     const ownUsage = message.usage ? requestUsage(message.usage, options.cost) : undefined;
     const finishReason = finishReasonOf(
       { stopReason: message.stopReason, errorMessage: message.errorMessage },
@@ -381,6 +395,8 @@ export function createTranscriptDriver(
         ...(finishReason ? { finish_reason: finishReason } : {}),
         ...(typeof message.model === "string" && message.model ? { model: message.model } : {}),
         ...(ownUsage ? { usage: ownUsage } : {}),
+        ...(latencyMs !== undefined ? { latency_ms: latencyMs } : {}),
+        ...windowStamp,
       },
       message,
     );
@@ -473,7 +489,10 @@ export function createTranscriptDriver(
     const event = raw as PiEvent;
     switch (event.type) {
       case "message_start":
-        if (event.message?.role === "assistant") modelCalls += 1;
+        if (event.message?.role === "assistant") {
+          modelCalls += 1;
+          requestStartedAt = now();
+        }
         return;
       case "message_update":
         if (event.message?.role === "assistant" && event.assistantMessageEvent) {

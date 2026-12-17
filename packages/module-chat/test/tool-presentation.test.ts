@@ -2,8 +2,7 @@
 
 /**
  * `src/ui/tool-presentation.ts` (how a call is named, in the thread and the context panel),
- * and what counts as a lookup (`conversation-tools.ts`): `isPanelLookup`, `activityGroupOf`,
- * `endsInActivity`.
+ * and what the panel counts as a lookup (`conversation-tools.ts`, `isPanelLookup`).
  */
 
 import { describe, it, expect } from "bun:test";
@@ -14,17 +13,8 @@ import {
   showCall,
   subjectIconSrc,
 } from "@appstrate/ui/transcript/tool-presentation";
-import { callRecordOf } from "../src/ui/chat-thread.ts";
-import {
-  activityGroupOf,
-  endsInActivity,
-  endsInRunningStandaloneCall,
-  isPanelLookup,
-  isStampedLookup,
-  runLineHoldsTurnStatus,
-} from "../src/ui/conversation-tools.ts";
-import type { ToolCallPart } from "../src/ui/chat-thread.ts";
-import { toolCallPart, toolResponsePart } from "./thread-fixture.tsx";
+import { isPanelLookup } from "../src/ui/conversation-tools.ts";
+import { toolResponsePart } from "./thread-fixture.tsx";
 
 /** The FR bundle's verbs and tags; a key it lacks shows its default value, else the key. */
 const FR: Record<string, string> = {
@@ -69,26 +59,6 @@ const integrationCall = (args: Record<string, unknown>, presentation: ToolPresen
     },
     t,
   );
-
-describe("callRecordOf", () => {
-  const call = toolCallPart("c1", "get_me") as ToolCallPart;
-  const response = toolResponsePart("c1", { ok: 1 });
-
-  it("reads the transcript parts a thread's tool-call part carries", () => {
-    expect(callRecordOf({ type: "tool-call", artifact: { call, response } })).toEqual({
-      call,
-      response,
-    });
-    expect(callRecordOf({ type: "tool-call", artifact: { call } })).toEqual({ call });
-  });
-
-  it("is undefined for a part that carries none", () => {
-    expect(callRecordOf({ type: "tool-call" })).toBeUndefined();
-    expect(callRecordOf({ type: "tool-call", artifact: "x" })).toBeUndefined();
-    expect(callRecordOf({ type: "tool-call", artifact: { response } })).toBeUndefined();
-    expect(callRecordOf(undefined)).toBeUndefined();
-  });
-});
 
 describe("responseOutcome", () => {
   it("reads the presentation, the duration and the spaces off the response, a failure's included", () => {
@@ -352,96 +322,6 @@ describe("isPanelLookup", () => {
   it("is never an unstamped call presented without a read", () => {
     expect(isPanelLookup(false, undefined, "success")).toBe(false);
     expect(isPanelLookup(false, presented("POST"), "success")).toBe(false);
-  });
-});
-
-describe("isStampedLookup", () => {
-  it("reads the server's stamp off the call behind the part", () => {
-    const part = (extra: { lookup?: true }) => ({
-      type: "tool-call",
-      artifact: { call: toolCallPart("c1", "search", {}, extra) },
-    });
-    expect(isStampedLookup(part({ lookup: true }))).toBe(true);
-    expect(isStampedLookup(part({}))).toBe(false);
-    expect(isStampedLookup({ type: "tool-call", toolName: "search" })).toBe(false);
-  });
-});
-
-describe("activityGroupOf", () => {
-  const read = {
-    type: "tool-call",
-    toolName: "search",
-    artifact: { call: toolCallPart("c1", "search", {}, { lookup: true }) },
-  };
-
-  it("makes reasoning and every tool call one activity group, a lookup or not", () => {
-    expect(activityGroupOf({ type: "reasoning" })).toEqual(["group-activity", "group-reasoning"]);
-    expect(activityGroupOf(read)).toEqual(["group-activity"]);
-    expect(activityGroupOf({ type: "tool-call", toolName: "invoke_operation" })).toEqual([
-      "group-activity",
-    ]);
-    expect(activityGroupOf({ type: "text" })).toBeNull();
-  });
-
-  it("leaves a call whose card is its whole display out of any group", () => {
-    expect(activityGroupOf({ type: "tool-call", toolName: "run_and_wait" })).toBeNull();
-  });
-
-  it("decides on the tool's name alone: a result or a failure moves nothing", () => {
-    expect(activityGroupOf({ ...read, status: { type: "complete" }, isError: true })).toEqual([
-      "group-activity",
-    ]);
-  });
-});
-
-describe("endsInActivity", () => {
-  const read = { type: "tool-call", toolName: "search", toolCallId: "a" };
-
-  it("is true when the last part belongs to an activity group", () => {
-    expect(endsInActivity([read])).toBe(true);
-    expect(endsInActivity([{ type: "text" }, { type: "reasoning" }])).toBe(true);
-  });
-
-  it("is false for an empty message, a text tail, or a card of its own", () => {
-    expect(endsInActivity([])).toBe(false);
-    expect(endsInActivity([read, { type: "text" }])).toBe(false);
-    expect(endsInActivity([read, { type: "tool-call", toolName: "run_and_wait" }])).toBe(false);
-  });
-});
-
-describe("the run line holding the turn's status region", () => {
-  const run = {
-    type: "tool-call",
-    toolName: "run_and_wait",
-    toolCallId: "r",
-    status: { type: "running" },
-  };
-  const done = { ...run, status: { type: "complete" }, result: { ok: true } };
-  const read = { type: "tool-call", toolName: "search", toolCallId: "a" };
-
-  it("endsInRunningStandaloneCall: the last part is a standalone call still in progress", () => {
-    expect(endsInRunningStandaloneCall([run])).toBe(true);
-    expect(endsInRunningStandaloneCall([read, run])).toBe(true);
-    expect(endsInRunningStandaloneCall([done])).toBe(false);
-    expect(endsInRunningStandaloneCall([run, { type: "text" }])).toBe(false);
-    expect(endsInRunningStandaloneCall([read])).toBe(false);
-    expect(endsInRunningStandaloneCall([])).toBe(false);
-  });
-
-  it("is true only for a running message ending on this call", () => {
-    const ctx = { messageRunning: true };
-    expect(runLineHoldsTurnStatus([run], "r", ctx)).toBe(true);
-    expect(runLineHoldsTurnStatus([read, run], "r", ctx)).toBe(true);
-    // Not the message's running turn.
-    expect(runLineHoldsTurnStatus([run], "r", { ...ctx, messageRunning: false })).toBe(false);
-    // Not the last part.
-    expect(runLineHoldsTurnStatus([run, { type: "text" }], "r", ctx)).toBe(false);
-    expect(runLineHoldsTurnStatus([run, read], "r", ctx)).toBe(false);
-    // Another run's line.
-    expect(runLineHoldsTurnStatus([run], "other", ctx)).toBe(false);
-    expect(runLineHoldsTurnStatus([run], undefined, ctx)).toBe(false);
-    // The call settled: the loading line is back.
-    expect(runLineHoldsTurnStatus([done], "r", ctx)).toBe(false);
   });
 });
 

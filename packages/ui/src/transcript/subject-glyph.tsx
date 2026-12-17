@@ -58,7 +58,7 @@ const GLYPH_TILE = "size-3.5 rounded-sm";
  * The line's overlapping glyphs, past three « +N »: the one stack a group's subjects and a run's
  * agent share, drawn by the app's one stack ({@link TileStack}), ringed in the card's colour.
  */
-export function GlyphStack({ items }: { items: readonly StackedGlyph[] }) {
+function GlyphStack({ items }: { items: readonly StackedGlyph[] }) {
   if (items.length === 0) return null;
   return (
     <span className="flex shrink-0 [--tile-ring:var(--card)]" aria-hidden="true">

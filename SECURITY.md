@@ -571,15 +571,15 @@ Data access uses a **two-tier isolation model**: all resources are scoped by `or
 
 Belonging to the org is not enough to enter one of its spaces: the same middleware then resolves the caller's role in that space from the `space_members` row (or from the org role, or from an `open` space's default) and refuses when there is none — 403 `not_a_space_member`, or 404 for a `private` space, which must not confirm its own existence to a non-member. So the second tier filters rows by `spaceId` **and** gates entry to the space, and a `guest` reaches exactly the spaces someone put them in.
 
-| Table               | Scoping     | SELECT        | INSERT                  | UPDATE                  | DELETE                  |
-| ------------------- | ----------- | ------------- | ----------------------- | ----------------------- | ----------------------- |
-| `runs`              | Org + Space | Space members | Own user + space member | —                       | —                       |
-| `run_logs`          | Org         | Org members   | Org members             | —                       | —                       |
-| `space_packages`    | Space       | Space members | Space admins            | Space admins            | Space admins            |
-| `packages`          | Org         | Org members   | Org admins              | Org admins              | Org admins              |
-| `package_schedules` | Org + Space | Space members | Own user + space member | Own user + space member | Own user + space member |
-| `webhooks`          | Org + Space | Space admins  | Space admins            | Space admins            | Space admins            |
-| `api_keys`          | Org + Space | Space admins  | Space admins            | —                       | Space admins            |
+| Table                | Scoping                       | SELECT                             | INSERT                                    | UPDATE                  | DELETE                  |
+| -------------------- | ----------------------------- | ---------------------------------- | ----------------------------------------- | ----------------------- | ----------------------- |
+| `runs`               | Org + Space                   | Space members                      | Own user + space member                   | —                       | —                       |
+| `transcript_entries` | Org + its run or conversation | Readers of its run or conversation | The run's loop or the conversation's turn | —                       | —                       |
+| `space_packages`     | Space                         | Space members                      | Space admins                              | Space admins            | Space admins            |
+| `packages`           | Org                           | Org members                        | Org admins                                | Org admins              | Org admins              |
+| `package_schedules`  | Org + Space                   | Space members                      | Own user + space member                   | Own user + space member | Own user + space member |
+| `webhooks`           | Org + Space                   | Space admins                       | Space admins                              | Space admins            | Space admins            |
+| `api_keys`           | Org + Space                   | Space admins                       | Space admins                              | —                       | Space admins            |
 
 Credential connections carry the same model with a per-actor owner on top, so they get their own row:
 

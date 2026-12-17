@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A run a tool call names, drawn as that run wherever the call is (a chat reply, a run's Journal,
+ * a run nested in either): folded, a header and what the run is at (« en cours · 12 étapes », its
+ * outcome); opened, the run's whole transcript, live, through the same {@link TranscriptView},
+ * which draws any run inside it the same way. Its transcript is read from its first opening on,
+ * never before. A run already open higher up is not opened again: its line says so and links to
+ * its page.
+ */
+
+import * as React from "react";
+import { BotIcon, ExternalLinkIcon } from "lucide-react";
+import { cn } from "../cn.ts";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
+import {
+  ACTIVITY_BLOCK_CLASS,
+  ACTIVITY_CONTENT_CLASS,
+  ACTIVITY_DETAIL_CLASS,
+  ActivityChevron,
+  ActivityTrigger,
+} from "./activity-line.tsx";
+import { CallLine, CallName } from "./call-step.tsx";
+import { isTerminalRunStatus, runCallLabel, runSummary, type RunCall } from "./run-call.ts";
+import { NestedRunHostContext, OpenRunsContext } from "./nested-run-host.ts";
+import { useRunTranscript } from "./run-transcript.ts";
+import { transcriptBlocks, transcriptItems, type ToolCallItem } from "./transcript-rows.ts";
+import { useTranscriptText } from "./transcript-text.ts";
+import { TranscriptView } from "./transcript-view.tsx";
+
+/** Marks `runId` open around `children`: a page showing a run's transcript wraps it in this. */
+export function OpenRunScope({ runId, children }: { runId: string; children: React.ReactNode }) {
+  const open = React.useContext(OpenRunsContext);
+  const value = React.useMemo(() => [...open, runId], [open, runId]);
+  return <OpenRunsContext value={value}>{children}</OpenRunsContext>;
+}
+
+/** What a host says of a run besides what its call says. */
+export interface NestedRunSlot {
+  /** Its name (the agent's title). Default: what the call's arguments name. */
+  title?: React.ReactNode;
+  /** Its live status, when the host follows it. Default: the response's, or the call running. */
+  status?: string | undefined;
+  /** The reader may not read the run: nothing will report on it, and nothing opens. */
+  unreadable?: boolean;
+  /** Replaces the header's lead (the chat's status region while the turn waits on the run). */
+  lead?: React.ReactNode;
+  /** After the summary (the agent's glyph, the run page's link). Default: the host's link. */
+  trailing?: React.ReactNode;
+  /** Under the header, outside the fold (the run's files, a notice). */
+  under?: React.ReactNode;
+  /** Props of the block's root (the chat's reveal anchor). */
+  root?: React.HTMLAttributes<HTMLDivElement> & Record<`data-${string}`, string | undefined>;
+}
+
+const NESTED_HEIGHT = 384;
+
+export interface NestedRunBlockProps {
+  item: ToolCallItem;
+  call: RunCall;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  slot?: NestedRunSlot | undefined;
+  /** What the call keeps in view under the run (its connect cards). */
+  breakout?: React.ReactNode;
+}
+
+export function NestedRunBlock({
+  item,
+  call,
+  open,
+  onOpenChange,
+  slot,
+  breakout,
+}: NestedRunBlockProps) {
+  const { t } = useTranscriptText();
+  const host = React.useContext(NestedRunHostContext);
+  const ancestors = React.useContext(OpenRunsContext);
+  const { runId, launchFailed } = call;
+  const spaceId = call.spaceId ?? host?.spaceId ?? "";
+  // A run launched inside this one is read in this run's space by default.
+  const innerHost = React.useMemo(() => (host ? { ...host, spaceId } : null), [host, spaceId]);
+  const looping = runId !== null && ancestors.includes(runId);
+  // Read from its first opening on, so a folded run keeps counting its steps.
+  const [opened, setOpened] = React.useState(open);
+  if (open && !opened) setOpened(true);
+  const reading = useRunTranscript(opened && host && runId && !looping ? runId : null, {
+    orgId: host?.orgId ?? "",
+    spaceId,
+    viewAs: host?.viewAs ?? null,
+    readPage: host?.readPage ?? noPage,
+  });
+  const [innerOpen, setInnerOpen] = React.useState<Record<string, boolean>>({});
+
+  const status = slot?.status ?? call.status ?? (item.state === "running" ? "running" : undefined);
+  const terminal = isTerminalRunStatus(status);
+  const launching = runId === null && !launchFailed;
+  const unreadable = slot?.unreadable === true;
+  const inFlight = !terminal && !launchFailed && !unreadable;
+  const items = React.useMemo(
+    () => transcriptItems(reading.entries, reading.live, { running: inFlight }),
+    [reading.entries, reading.live, inFlight],
+  );
+  const blocks = React.useMemo(() => transcriptBlocks(items, { fold: true }), [items]);
+  const read = reading.status === "ready" || items.length > 0;
+
+  const title = slot?.title ?? runCallLabel(item.arguments) ?? t("run.fallbackLabel");
+  const summary = launchFailed
+    ? t("run.launchFailed")
+    : unreadable
+      ? t("run.noAccess")
+      : runSummary(t, { status, launching, ...(read ? { steps: items.length } : {}) });
+  const failure =
+    launchFailed || status === "failed" || status === "timeout"
+      ? { label: launchFailed ? t("run.launchFailed") : t(`run.status.${status}`) }
+      : undefined;
+  const href =
+    runId && host?.runHref
+      ? host.runHref({ runId, spaceId, ...(call.packageId ? { packageId: call.packageId } : {}) })
+      : undefined;
+  const link = href ? (
+    <a
+      href={href}
+      className="hover:text-foreground flex h-full shrink-0 items-center"
+      title={t("run.openPage")}
+      aria-label={t("run.openPage")}
+    >
+      <ExternalLinkIcon className="size-3.5" />
+    </a>
+  ) : null;
+  const name = (
+    <>
+      <CallName label={title} running={inFlight} />
+      <span className="text-muted-foreground shrink-0 truncate text-xs">{summary}</span>
+    </>
+  );
+  const lead = slot?.lead === undefined ? <BotIcon aria-hidden /> : slot.lead;
+  const trailing = slot?.trailing === undefined ? link : slot.trailing;
+  const canOpen = runId !== null && host !== null && !unreadable;
+
+  let body: React.ReactNode = null;
+  if (open && canOpen) {
+    if (looping) {
+      body = <p className="text-muted-foreground text-xs">{t("transcript.run.alreadyOpen")}</p>;
+    } else if (reading.status === "missing") {
+      body = <p className="text-muted-foreground text-xs">{t("run.noAccess")}</p>;
+    } else if (reading.status === "error" && items.length === 0) {
+      body = <p className="text-destructive text-xs">{t("transcript.run.unreadable")}</p>;
+    } else if (!read) {
+      body = <p className="text-muted-foreground text-xs">{t("transcript.run.loading")}</p>;
+    } else if (items.length === 0) {
+      body = <p className="text-muted-foreground text-xs">{t("transcript.run.empty")}</p>;
+    } else {
+      body = (
+        <OpenRunScope runId={runId}>
+          <NestedRunHostContext value={innerHost}>
+            <TranscriptView
+              blocks={blocks}
+              open={innerOpen}
+              onOpenChange={(id, next) => setInnerOpen((prev) => ({ ...prev, [id]: next }))}
+              running={inFlight}
+              followTail={inFlight}
+              className="bg-card rounded-lg border py-1"
+              style={{ maxHeight: NESTED_HEIGHT }}
+              initialHeight={NESTED_HEIGHT}
+              aria-label={typeof title === "string" ? title : undefined}
+            />
+          </NestedRunHostContext>
+        </OpenRunScope>
+      );
+    }
+  }
+
+  return (
+    <div
+      {...slot?.root}
+      className={cn(ACTIVITY_BLOCK_CLASS, slot?.root?.className)}
+      data-run-id={runId ?? undefined}
+    >
+      {canOpen ? (
+        <Collapsible open={open} onOpenChange={onOpenChange}>
+          <CallLine
+            lead={lead}
+            control={
+              <CollapsibleTrigger render={<ActivityTrigger />}>
+                {name}
+                <ActivityChevron />
+              </CollapsibleTrigger>
+            }
+            trailing={trailing}
+            failure={failure}
+          />
+          <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
+            <div className={ACTIVITY_DETAIL_CLASS}>{body}</div>
+          </CollapsibleContent>
+        </Collapsible>
+      ) : (
+        <CallLine lead={lead} control={name} trailing={trailing} failure={failure} />
+      )}
+      {slot?.under}
+      {breakout}
+    </div>
+  );
+}
+
+async function noPage() {
+  return null;
+}

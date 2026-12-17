@@ -9379,6 +9379,10 @@ export interface components {
             finish_reason?: "stop" | "length" | "content_filter" | "tool_call" | "compaction" | "error" | "cancelled";
             model?: string;
             usage?: components["schemas"]["TokenUsage"];
+            latency_ms?: number;
+            context_window?: number;
+            /** @constant */
+            context_window_assumed?: true;
         } | {
             id: string;
             /** @constant */

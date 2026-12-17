@@ -747,6 +747,10 @@ export class PiRunner {
       driver = driveRunTranscript(session, internalSink, context.runId, {
         requests,
         outputRequired,
+        contextWindow: {
+          tokens: budget.contextWindow,
+          ...(this.opts.contextWindowAssumed ? { assumed: true } : {}),
+        },
         cost: sessionModel.cost,
         ...(this.opts.unpriced ? { unpriced: true } : {}),
         ...(this.opts.toolResultByteLimit !== undefined

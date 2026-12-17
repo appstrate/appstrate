@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useRunTranscript,
   type RunTranscriptPageReader,
 } from "@appstrate/ui/transcript/run-transcript";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
+import type { NestedRunHost } from "@appstrate/ui/transcript/nested-run-host";
 import { client } from "../api/client";
 import { ApiError } from "../api/errors";
 import { invalidateOrgDetail, invalidatePaths, runKeys } from "../lib/query-keys";
 import { publishedFileCount, publishedFilesWatcher } from "../lib/run-transcript-facts";
 import { scopeHeader } from "../lib/scoping-headers";
 import { useViewAsHeader } from "../stores/view-as-store";
-import { useCurrentOrgId } from "./use-scope";
+import { runRest } from "../lib/addresses";
+import { useReachableSpaceLink } from "./use-can-reach";
+import { useCurrentOrgId, useStudioPath } from "./use-scope";
 
 /** A page of a run's transcript through the typed client; a run the reader cannot see is `null`. */
 export const readRunTranscriptPage: RunTranscriptPageReader = async (runId, query, scope) => {
@@ -45,6 +48,31 @@ export function useRunTranscriptIn(
     viewAs,
     readPage: readRunTranscriptPage,
   });
+}
+
+/**
+ * Where the runs a transcript names are read, a run in `spaceId` (the transcript's own space) by
+ * default, and their pages; `null` outside an organization.
+ */
+export function useNestedRunHost(spaceId: string | null | undefined): NestedRunHost | null {
+  const orgId = useCurrentOrgId();
+  const viewAs = useViewAsHeader();
+  const linkInSpace = useReachableSpaceLink();
+  const studio = useStudioPath();
+  return useMemo(
+    () =>
+      orgId && spaceId
+        ? {
+            orgId,
+            spaceId,
+            viewAs,
+            readPage: readRunTranscriptPage,
+            runHref: ({ runId, spaceId: runSpace, packageId }) =>
+              (packageId && linkInSpace(studio(runRest(packageId, runId)), runSpace)) || undefined,
+          }
+        : null,
+    [orgId, spaceId, viewAs, linkInSpace, studio],
+  );
 }
 
 /**

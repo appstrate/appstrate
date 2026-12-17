@@ -453,6 +453,10 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
 
     const lookupTools = mcpTools?.lookupTools;
     driver = createTranscriptDriver(typedSession, {
+      contextWindow: {
+        tokens: sizing.contextWindow,
+        ...(modelBinding.windowAssumed ? { assumed: true } : {}),
+      },
       onEntry: async (entry, source) => {
         if (closed) return;
         let body = entry;

@@ -3,7 +3,6 @@
 /** Streaming-aware markdown renderer for assistant messages (GFM + prose). */
 
 import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
-import { cn } from "@appstrate/ui/cn";
 import remarkGfm from "remark-gfm";
 import { MARKDOWN_PROSE_CLASS } from "./phone-text.ts";
 
@@ -43,12 +42,7 @@ export function MarkdownText() {
   return <Markdown />;
 }
 
-/** The reasoning part: same renderer, read as secondary. */
-export function ReasoningText() {
-  return <Markdown className="text-muted-foreground prose-p:my-1.5" />;
-}
-
-function Markdown({ className }: { className?: string }) {
+function Markdown() {
   return (
     <MarkdownTextPrimitive
       remarkPlugins={REMARK_PLUGINS}
@@ -79,7 +73,7 @@ function Markdown({ className }: { className?: string }) {
       // commit, so a commit floor below the frame rate turns the reveal into
       // steps.
       smooth={{ drainMs: 150, maxCharIntervalMs: 10 }}
-      className={cn(MARKDOWN_PROSE_CLASS, className)}
+      className={MARKDOWN_PROSE_CLASS}
       components={MARKDOWN_COMPONENTS}
     />
   );

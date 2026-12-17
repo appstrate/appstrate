@@ -179,6 +179,15 @@ function entrySchema<R extends z.ZodType, X extends z.ZodRawShape>(reasoningPart
         finish_reason: z.enum(TRANSCRIPT_FINISH_REASONS).optional(),
         model: z.string().min(1).optional(),
         usage: tokenUsageSchema.optional(),
+        /** From the model request's first streamed event to its last; absent when unobserved. */
+        latency_ms: z.number().int().nonnegative().optional(),
+        /**
+         * The window the request ran against, which the prompt in `usage` is a share of. Only the
+         * loop knows it, its own fallback included.
+         */
+        context_window: z.number().int().positive().optional(),
+        /** `context_window` is the loop's fallback: the model declared none. */
+        context_window_assumed: z.literal(true).optional(),
       }),
       z.strictObject({
         ...extra,

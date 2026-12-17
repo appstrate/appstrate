@@ -7,7 +7,7 @@
  * Journal share:
  *
  * - reasoning and tool calls that follow one another are one activity ({@link ActivityBlock}),
- *   which a text, a user message or a step ends; a standalone call (a run's line) stays alone;
+ *   which a text, a user message or a step ends; a call naming a run is that run's own block;
  * - two or more consecutive steps of level info or debug are one group (« 3 étapes système »); a
  *   warning or an error stays in view, a line of its own;
  * - per-turn token counts are not items: the `turn_end` step closing a chat turn is the chat's
@@ -33,6 +33,7 @@ import {
   type ToolResponsePart,
 } from "./tool-presentation.ts";
 import { reasoningSaysMore, reasoningTitle } from "./reasoning-title.ts";
+import { isRunCall } from "./run-call.ts";
 import type { TranscriptTranslate } from "./transcript-text.ts";
 
 type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
@@ -106,16 +107,6 @@ export interface StepsBlock {
 }
 
 export type TranscriptBlock = TranscriptItem | ActivityBlock | StepsBlock;
-
-/**
- * Tools whose call is a line of its own, never a step of an activity: the line is the call's
- * whole display (a run's progress).
- */
-const STANDALONE_TOOLS: ReadonlySet<string> = new Set(["run_and_wait"]);
-
-function isStandaloneTool(name: string): boolean {
-  return STANDALONE_TOOLS.has(name);
-}
 
 function callState(response: ToolResponsePart | undefined, running: boolean): ToolCallState {
   if (!response) return running ? "running" : "interrupted";
@@ -253,7 +244,7 @@ export function transcriptItems(
 
   const held = new Set(items.map((item) => item.id));
   for (const message of live) {
-    for (const part of message.parts) {
+    for (const part of [...message.parts].sort((a, b) => a.index - b.index)) {
       const id = `live:${message.message}:${part.index}`;
       switch (part.type) {
         case "text":
@@ -302,8 +293,9 @@ function foldable(item: TranscriptItem): item is StepItem {
   return item.kind === "step" && (item.step.level === "info" || item.step.level === "debug");
 }
 
+/** A call naming a run is the run's own block (`nested-run.tsx`), never a step of an activity. */
 function inActivity(item: TranscriptItem): item is ReasoningItem | ToolCallItem {
-  return item.kind === "reasoning" || (item.kind === "tool" && !isStandaloneTool(item.name));
+  return item.kind === "reasoning" || (item.kind === "tool" && !isRunCall(item));
 }
 
 /** `items` folded into activities and step groups (the module's rule); `fold: false` keeps them flat. */
@@ -668,4 +660,30 @@ export function itemAsText(item: TranscriptItem, t: TranscriptTranslate): string
       return `[${item.step.type}] ${label}${detail ? ` · ${detail}` : ""}`;
     }
   }
+}
+
+/**
+ * What a running activity is on, read off its last item: the reasoning it writes (its first line
+ * once that line is whole: a label growing word by word would push what follows it), the call in
+ * progress, or the model thinking after a call's response.
+ */
+export function activityStep(
+  items: readonly (ReasoningItem | ToolCallItem)[],
+  t: TranscriptTranslate,
+): { label: string; idText?: string } {
+  const last = items[items.length - 1];
+  if (last?.kind === "reasoning") {
+    const text = last.content.trimStart();
+    return { label: (text.includes("\n") && reasoningTitle(text)) || t("reasoning.running") };
+  }
+  if (last?.kind === "tool" && last.state === "running") {
+    const { label, idText } = toolCallText(last, t);
+    return idText ? { label, idText } : { label };
+  }
+  return { label: t("reasoning.running") };
+}
+
+/** The activity still moves: a reasoning being written, a call unanswered. */
+export function activityRunning(items: readonly (ReasoningItem | ToolCallItem)[]): boolean {
+  return items.some((item) => (item.kind === "tool" ? item.state === "running" : item.live));
 }

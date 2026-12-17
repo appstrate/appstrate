@@ -9,12 +9,17 @@
  * the assistant messages, the tool responses, the steps. Entries with no user message before
  * them since the last `turn_end` (a run's notice) are a reply of their own. A message the model
  * is still writing joins the reply left open.
+ *
+ * A reply is drawn by the shared transcript renderer, off its items ({@link replyItems}); its
+ * assistant-ui content holds one part per item, in the same order, so a text item renders through
+ * assistant-ui's part at the same index (markdown, copy).
  */
 
 import { getExternalStoreMessages, type ThreadMessageLike } from "@assistant-ui/react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
+import { transcriptItems, type TranscriptItem } from "@appstrate/ui/transcript/rows";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
 
@@ -27,20 +32,6 @@ type StepEntry = Extract<PublicTranscriptEntry, { kind: "step" }>;
 export type UserPart = UserEntry["parts"][number];
 export type ToolCallPart = Extract<AssistantEntry["parts"][number], { type: "tool_call" }>;
 export type ToolResponsePart = ToolEntry["parts"][number];
-
-/** What the thread holds of one tool call: the call, and its response once it landed. */
-export interface CallRecord {
-  call: ToolCallPart;
-  response?: ToolResponsePart;
-}
-
-/** The transcript parts behind a thread's tool-call part (its `artifact`). */
-export function callRecordOf(part: object | undefined): CallRecord | undefined {
-  const artifact = part && "artifact" in part ? part.artifact : undefined;
-  return artifact && typeof artifact === "object" && "call" in artifact
-    ? (artifact as CallRecord)
-    : undefined;
-}
 
 export interface UserThreadMessage {
   id: string;
@@ -213,119 +204,42 @@ export function turnEndOf(message: unknown): ChatTurnEnd | null {
 type LikePart = Exclude<ThreadMessageLike["content"], string>[number];
 type LikeAttachment = NonNullable<ThreadMessageLike["attachments"]>[number];
 
-/** The step kinds a reply draws as a notice; the others are the turn's own bookkeeping. */
-export type NoticeKind = "compaction" | "deadline" | "reprompt" | "warning" | "error" | "cancelled";
-
-/** A notice part's `data` (`{ type: "data", name: "notice" }` once converted). */
-export interface NoticeData {
-  kind: NoticeKind;
-  /** The text the step itself carries: a deadline's, which the platform writes in French. */
-  text?: string;
-  /** A recovered failure's category. */
-  category?: string;
+/** The turn's own failure is the message's error (`MessageError`), never one of its steps. */
+function ownFailure(entry: PublicTranscriptEntry, end: ChatTurnEnd | null): boolean {
+  return entry.kind === "step" && entry.type === "error" && turnFailed(end);
 }
 
-const NOTICE_PART_TYPE = "data-notice";
-export const NOTICE_PART_NAME = NOTICE_PART_TYPE.slice("data-".length);
+const itemsOfReply = new WeakMap<AssistantThreadMessage, readonly TranscriptItem[]>();
 
-function noticeOf(step: StepEntry, end: ChatTurnEnd | null): NoticeData | null {
-  switch (step.type) {
-    case "compaction":
-    case "reprompt":
-    case "warning":
-      return { kind: step.type };
-    case "deadline": {
-      const text = step.data.message;
-      return { kind: "deadline", ...(typeof text === "string" && text ? { text } : {}) };
-    }
-    case "error": {
-      // The turn's own failure is the message's error; only a failure it got past is a notice.
-      if (turnFailed(end)) return null;
-      const category = step.data.error_category;
-      return { kind: "error", ...(typeof category === "string" ? { category } : {}) };
-    }
-    case "turn_end":
-      return end?.finishReason === "cancelled" ? { kind: "cancelled" } : null;
-    default:
-      return null;
+/**
+ * What the reply draws, in order: the shared renderer's items over its entries and what the model
+ * is writing. Built once per message: the thread keeps a settled reply's identity.
+ */
+export function replyItems(message: AssistantThreadMessage): readonly TranscriptItem[] {
+  let items = itemsOfReply.get(message);
+  if (!items) {
+    const entries = message.entries.filter((entry) => !ownFailure(entry, message.end));
+    items = transcriptItems(entries, message.live, { running: message.running });
+    itemsOfReply.set(message, items);
   }
+  return items;
 }
 
-function toolCallPart(record: CallRecord): LikePart {
-  const { call, response } = record;
-  const args = asRecordOrNull(call.arguments);
-  return {
-    type: "tool-call",
-    toolCallId: call.id,
-    toolName: call.name,
-    ...(args ? { args: args as never } : { argsText: JSON.stringify(call.arguments ?? {}) }),
-    ...(response ? { result: response.response, isError: response.is_error } : {}),
-    artifact: record,
-  };
-}
-
-function liveParts(message: LiveTranscriptMessage): LikePart[] {
-  return [...message.parts]
-    .sort((a, b) => a.index - b.index)
-    .flatMap((part): LikePart[] => {
-      switch (part.type) {
-        case "text":
-          return [{ type: "text", text: part.content }];
-        case "reasoning":
-          return [{ type: "reasoning", text: part.content }];
-        case "tool_call":
-          // The arguments are still being written: assistant-ui reads what it can of the text.
-          return part.id && part.name
-            ? [
-                {
-                  type: "tool-call",
-                  toolCallId: part.id,
-                  toolName: part.name,
-                  argsText: part.content,
-                },
-              ]
-            : [];
-      }
-    });
+/**
+ * One assistant-ui part per item: a text's for a text (what renders it and what copy reads), a
+ * placeholder for the rest, and for a blank text, which assistant-ui would drop and so shift
+ * every index after it.
+ */
+function itemPart(item: TranscriptItem): LikePart {
+  if (item.kind === "message") {
+    const text = item.parts.map((part) => (part.type === "text" ? part.content : "")).join("");
+    if (text.trim()) return { type: "text", text };
+  }
+  return { type: "data-item", data: { id: item.id } };
 }
 
 function assistantContent(message: AssistantThreadMessage): LikePart[] {
-  const responses = new Map<string, ToolResponsePart>();
-  for (const entry of message.entries) {
-    if (entry.kind === "message" && entry.role === "tool") {
-      for (const part of entry.parts) responses.set(part.id, part);
-    }
-  }
-  const content: LikePart[] = [];
-  for (const entry of message.entries) {
-    if (entry.kind === "step") {
-      const notice = noticeOf(entry, message.end);
-      if (notice) content.push({ type: NOTICE_PART_TYPE, data: notice });
-      continue;
-    }
-    if (entry.role !== "assistant") continue;
-    for (const part of entry.parts) {
-      switch (part.type) {
-        case "text":
-          content.push({ type: "text", text: part.content });
-          break;
-        case "reasoning":
-          content.push({
-            type: "reasoning",
-            text: part.content,
-            ...(part.redacted ? { unstable_redacted: true } : {}),
-          });
-          break;
-        case "tool_call": {
-          const response = responses.get(part.id);
-          content.push(toolCallPart(response ? { call: part, response } : { call: part }));
-          break;
-        }
-      }
-    }
-  }
-  for (const live of message.live) content.push(...liveParts(live));
-  return content;
+  return replyItems(message).map(itemPart);
 }
 
 function assistantStatus(message: AssistantThreadMessage): ThreadMessageLike["status"] {

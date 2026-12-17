@@ -854,7 +854,7 @@ A run executed locally reports its transcript one settled entry at a time — a 
 ✓ result #c1d2e3f4 total 8 ↵ drwxr-xr-x 3 root ...
 ```
 
-Defaults match the dashboard log viewer: args truncated at 200 chars, result preview at 100 chars (newlines collapsed to `↵`). Pass `-v` to pretty-print args as multi-line JSON and reveal the full ~2 KB result; pass `-q` to suppress tool lines entirely (errors + summary always print). The bridge truncates oversized results to ~2 KB before transport — a `__truncated: true` marker stays visible in either mode so silent data loss is impossible.
+Defaults: args truncated at 200 chars, result preview at 100 chars (newlines collapsed to `↵`). Pass `-v` to pretty-print args as multi-line JSON and reveal the full ~2 KB result; pass `-q` to suppress tool lines entirely (errors + summary always print). The bridge truncates oversized results to ~2 KB before transport — a `__truncated: true` marker stays visible in either mode so silent data loss is impossible.
 
 The full flag set is documented under `appstrate run --help`.
 

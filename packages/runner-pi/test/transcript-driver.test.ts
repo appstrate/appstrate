@@ -132,6 +132,38 @@ describe("transcript driver — assistant messages", () => {
     });
   });
 
+  it("stamps each request's latency, from its first streamed event, and the window it ran against", () => {
+    let now = 0;
+    const { session, messages } = drive({
+      now: () => now,
+      contextWindow: { tokens: 200_000, assumed: true },
+    });
+    // A tool result framed by message_start starts no request.
+    now = 100;
+    session.emit({ type: "message_start", message: { role: "toolResult" } });
+    now = 500;
+    session.emit({ type: "message_start", message: { role: "assistant" } });
+    now = 1_700;
+    session.endMessage({ stopReason: "stop", usage: USAGE });
+    // A message whose start was not seen states no latency: a zero would read as instant.
+    session.endMessage({ stopReason: "stop" });
+
+    const [first, second] = messages("assistant");
+    expect(first).toMatchObject({
+      latency_ms: 1_200,
+      context_window: 200_000,
+      context_window_assumed: true,
+    });
+    expect(second).not.toHaveProperty("latency_ms");
+    expect(second).toMatchObject({ context_window: 200_000 });
+  });
+
+  it("states no window it was not given", () => {
+    const { session, messages } = drive();
+    session.endMessage({ stopReason: "stop" });
+    expect(messages("assistant")[0]).not.toHaveProperty("context_window");
+  });
+
   it("maps every stop reason to its finish reason", () => {
     const cases: Array<[string, string | undefined, boolean, string | undefined]> = [
       ["stop", undefined, false, "stop"],

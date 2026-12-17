@@ -1,22 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * `src/ui/turn-status.ts` — how a running turn reads: its clock, its step in progress, and the
- * title a settled reasoning keeps.
- */
+/** `src/ui/turn-status.ts` — the running turn's clock. */
 
 import { describe, expect, it } from "bun:test";
 import { formatDuration } from "@appstrate/core/format";
-import {
-  isCallInProgress,
-  reasoningTitleAt,
-  showStep,
-  turnClock,
-  turnStartOf,
-} from "../src/ui/turn-status.ts";
-import { testHost } from "./test-host.ts";
-
-const { t } = testHost();
+import { turnClock, turnStartOf } from "../src/ui/turn-status.ts";
 
 describe("turnClock", () => {
   it("shows nothing before a second, nor without a time", () => {
@@ -45,38 +33,5 @@ describe("turnStartOf", () => {
   it("falls back to the message's own creation without a user message before it", () => {
     expect(turnStartOf([answer], 0)).toBe("2026-11-26T10:00:04.000Z");
     expect(turnStartOf([answer, answer], 1)).toBe("2026-11-26T10:00:04.000Z");
-  });
-});
-
-describe("showStep", () => {
-  it("names a tool call as showCall does, with its target", () => {
-    const part = { type: "tool-call", toolName: "search", args: { query: "issues" } };
-    expect(showStep(part, undefined, t)).toEqual({ label: "tool.name.search", idText: "issues" });
-  });
-
-  it("reads anything else as the model thinking", () => {
-    expect(showStep({ type: "reasoning" }, undefined, t)).toEqual({ label: "reasoning.running" });
-  });
-});
-
-describe("reasoningTitleAt", () => {
-  it("reads the first reasoning at the indices that has words, past calls and blank ones", () => {
-    const parts = [
-      { type: "reasoning", text: "Lister" },
-      { type: "tool-call" },
-      { type: "reasoning", text: " \n" },
-      { type: "reasoning", text: "**Compter**\npuis répondre" },
-    ];
-    expect(reasoningTitleAt(parts, [1, 2, 3])).toBe("Compter");
-    expect(reasoningTitleAt(parts, [1, 2])).toBe("");
-  });
-});
-
-describe("isCallInProgress", () => {
-  it("holds while the call runs or awaits its result, not once it settled", () => {
-    expect(isCallInProgress({ status: { type: "running" } })).toBe(true);
-    expect(isCallInProgress({ status: { type: "requires-action" } })).toBe(true);
-    expect(isCallInProgress({ result: { ok: true } })).toBe(false);
-    expect(isCallInProgress({ isError: true })).toBe(false);
   });
 });

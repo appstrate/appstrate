@@ -807,6 +807,21 @@ describe("the Runs tab, open", () => {
     expect(html).not.toContain(i18n.t("chat:context.runs.notInThread"));
   });
 
+  it("reads the transcript of the run it opens only, its log no longer", () => {
+    const busy = (html: string) => html.split('aria-busy="true"').length - 1;
+    // No output file: the files section waits on nothing.
+    const none = { input: 0, output: 0 };
+    const runs = [
+      makeRun({ id: "run_a", file_counts: none }),
+      makeRun({ id: "run_b", runNumber: 43, file_counts: none }),
+    ];
+    const closed = runsTab(runs);
+    const open = runsTab(runs, { openRunId: "run_a" });
+    // The open run's transcript waits for its first page; the folded one reads nothing.
+    expect(busy(open) - busy(closed)).toBe(1);
+    expect(open).not.toContain("font-mono");
+  });
+
   it("says under the open run that the last reveal found no line", () => {
     const html = runsTab([makeRun()], { openRunId: "run_1", missing: true });
     expect(html.split(i18n.t("chat:context.runs.notInThread")).length - 1).toBe(1);

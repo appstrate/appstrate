@@ -4,9 +4,9 @@
  * A conversation's tool calls, for the context panel, in order: pure, like `conversationStats`. It
  * reads the thread's messages (`chat-thread.ts`), the open chat's (`live-conversation.ts`) with the
  * turn in flight, or a stored transcript's. Two notions of lookup live here, on purpose: the thread
- * folds the calls the server stamped a lookup when they were made ({@link activityGroupOf}), so its
- * lines never move when a result arrives; the panel's count ({@link isPanelLookup}) also takes the
- * reads presented once their result landed.
+ * counts the calls the server stamped a lookup when they were made (`activityFacts`), so its lines
+ * never move when a result arrives; the panel's count ({@link isPanelLookup}) also takes the reads
+ * presented once their result landed.
  */
 
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
@@ -17,7 +17,6 @@ import {
   unwrapToolResult,
 } from "@appstrate/ui/transcript/tool-result";
 import { presentationMethod, responseOutcome } from "@appstrate/ui/transcript/tool-presentation";
-import { callRecordOf } from "./chat-thread.ts";
 import { outcomeSpaceOf } from "./conversation-scope.ts";
 import { extractRunId } from "./run-events.ts";
 import type {
@@ -58,91 +57,6 @@ export interface ConversationToolCall {
 export interface ConversationTools {
   /** In conversation order. */
   calls: ConversationToolCall[];
-}
-
-export interface GroupablePart {
-  readonly type: string;
-  readonly toolName?: string;
-  readonly toolCallId?: string;
-  /** A tool call's transcript parts (`chat-thread.ts`). */
-  readonly artifact?: unknown;
-  readonly status?: { readonly type: string } | undefined;
-  readonly result?: unknown;
-  readonly isError?: boolean | undefined;
-}
-
-/**
- * Tools whose call is a line of its own in the thread, never a step of an activity group: the
- * line is the call's whole display (a run's progress).
- */
-const STANDALONE_TOOLS: ReadonlySet<string> = new Set(["run_and_wait"]);
-
-/**
- * The thread's group path of an assistant part (`groupBy`, drawn by `activity-group.tsx`):
- * reasoning and tool calls that follow one another are one activity, which a text part ends. A
- * call joins on its tool's name, known from its first chunk, so no step moves once drawn.
- */
-export function activityGroupOf(
-  part: GroupablePart,
-): readonly ("group-activity" | "group-reasoning")[] | null {
-  if (part.type === "reasoning") return ["group-activity", "group-reasoning"];
-  if (part.type === "tool-call" && !STANDALONE_TOOLS.has(part.toolName ?? "")) {
-    return ["group-activity"];
-  }
-  return null;
-}
-
-/** The tool calls among `parts` at `indices`: the steps an activity group counts. */
-export function callsAt<P extends GroupablePart>(
-  parts: readonly P[],
-  indices: readonly number[],
-): P[] {
-  return indices.flatMap((i) => {
-    const part = parts[i];
-    return part?.type === "tool-call" && part.toolCallId ? [part] : [];
-  });
-}
-
-/** The server stamped the part's call a lookup: counted as a consultation, the others as actions. */
-export function isStampedLookup(part: GroupablePart): boolean {
-  return callRecordOf(part)?.call.lookup === true;
-}
-
-/** The message ends in an activity group, whose header then carries the turn's status region. */
-export function endsInActivity(parts: readonly GroupablePart[]): boolean {
-  const last = parts[parts.length - 1];
-  return last !== undefined && activityGroupOf(last) !== null;
-}
-
-/**
- * The message ends on a standalone call still in progress (a run's line, outside any group): that
- * line's header, not the loading line, carries the turn's status region.
- */
-export function endsInRunningStandaloneCall(parts: readonly GroupablePart[]): boolean {
-  const last = parts[parts.length - 1];
-  return (
-    last?.type === "tool-call" &&
-    STANDALONE_TOOLS.has(last.toolName ?? "") &&
-    deriveToolPhase(last) === "running"
-  );
-}
-
-/**
- * The run line of call `toolCallId` carries the turn's status region (the spark), instead of the
- * loading line (`endsInRunningStandaloneCall`): its message runs and the call is the message's last
- * part. A standalone call is never inside an activity group, so no group's header competes.
- */
-export function runLineHoldsTurnStatus(
-  parts: readonly GroupablePart[],
-  toolCallId: string | undefined,
-  { messageRunning }: { messageRunning: boolean },
-): boolean {
-  return (
-    messageRunning &&
-    toolCallId !== undefined &&
-    endsInRunningStandaloneCall(parts) &&
-    parts[parts.length - 1]?.toolCallId === toolCallId
-  );
 }
 
 /** The panel's lookup, unless it failed: a stamped call, or one presented as a read once its result landed. */

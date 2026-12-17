@@ -755,9 +755,7 @@ export async function forwardMeteredResponse(
     );
     const headers = buildClientHeaders(upstream.headers, swap);
     // Tell an intermediary not to buffer this stream. `/api/realtime/*` sets
-    // this and the chat stream inherits it from the AI SDK's own
-    // `UI_MESSAGE_STREAM_HEADERS`; this was the third SSE producer and had
-    // neither, because both header paths above it derive from the UPSTREAM
+    // this (chat turns included); this SSE producer had none, because both header paths above it derive from the UPSTREAM
     // reply and no model vendor sends it. `/api/llm-proxy/*` is a documented
     // public endpoint returning `text/event-stream`, so a self-hoster who put
     // nginx in front got the whole completion in one batch at the end — the

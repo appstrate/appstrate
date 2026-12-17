@@ -1170,8 +1170,12 @@ text is 14 px on touch and 11 px under a fine pointer. A folded group holding th
 conversation still shows that one row under its heading, the others hidden (as Slack does); folded groups are remembered per browser (`appstrate-chat-collapsed-groups`). Search results are
 never grouped, so never folded. The chat
 uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot
-import from `apps/web`. What the assistant does between two texts is ONE line (`activity-group.tsx`, drawn with the
-primitives of `activity-line.tsx`): its reasoning and its tool calls are a group from the first
+import from `apps/web`. A reply is drawn by the run Journal's own renderer (`ChatReply`, `chat-reply.tsx`, over
+`transcriptBlocks` and `blockRenderer` of `@appstrate/ui/transcript`): one rule for activities,
+steps and runs in the chat and the Journal, the chat filling only its slots (its texts through
+assistant-ui's markdown, its call lines opening the context panel, its breakouts, its runs). What
+the assistant does between two texts is ONE line (`ActivityGroup`, `@appstrate/ui/transcript/activity-group`,
+drawn with the primitives of `activity-line.tsx`): its reasoning and its tool calls are a group from the first
 step on, folded from one call on, so a second call changes nothing but the label. While it ends
 the running turn it is open, its steps appearing one by one, when the reader follows the turn's
 activity (Compte › Apparence › Chat, the Account shell, per user, off by default), and folds once a text follows
@@ -1179,54 +1183,35 @@ it; off, it stays folded on its status line. The reader's click takes the fold f
 box: while the turn runs a 16px lead slot on the text column's edge holds the spark; settled, the
 line has no slot and its label starts on the column's edge (no icon for a reasoning or for folded
 calls at this level; the steps inside keep theirs). While it ends the running turn it is the turn's status:
-the spark (`ThinkingStatus`, `reasoning.tsx`: four coral balls swapping diagonals, pure CSS,
+the spark (`ThinkingStatus`, `thinking-status.tsx`: four coral balls swapping diagonals, pure CSS,
 `.spark` in `styles.css`, still under reduced motion), the step in progress in shimmering text
 (`.shimmer-text`, plain under reduced motion) and the turn's clock from 1 s. Settled, it counts its
 calls, one or more (« 1 consultation », « 3 consultations · 1 action »), failures in words after
-them (« · 1 erreur », no cross on the line: the cross marks each failed step inside and the panel's
-detail); reasoning
-alone reads its first line. A running turn holds one spark: on that line, or on the loading line
-(« Réflexion en cours… ») of the same shape before any step exists. The thread names, the context
-panel details: a reasoning reads in place, a call never unfolds in the thread. Opened, the group is
-a rail of steps of the same height (a line arriving under an open rail eases in, growing in height
-and fading in; what is there when the rail appears does not move): a reasoning (`ReasoningStep`, led
-by a brain) opens its text
-under its line, a
-call (`ToolStep`, drawn by `ThreadCallLine` in `tool-uis.tsx`) is a button, darkening under the
-pointer like the group's trigger, that opens it on its line of the panel's Tools tab, its raw
-input / output there. A group of one reasoning draws no second line: its header names it, and
-opening it shows its text directly under the header's label; calls always open on the rail, one or
-twenty. A reasoning that says nothing past its first line is a plain line from its first chunk: the
-same label, no chevron, nothing to open; it becomes a disclosure once its text says more, never back. A failed call is marked, not told: no red border or lead icon, no message
-under its line (what the failure says is detail, in the panel), and a small red cross
-(`FailedGlyph`, named « Échec · HTTP 404 » for assistive tech) ends the line; a group's line counts its failures in words (« · 1 erreur ») without the cross; only what ends the turn stays red. The HTTP status is no badge: the cross names it,
-and the call's detail in the panel holds it. The panel locates a call or a run back in the thread
-(« Voir dans le fil », `revealThreadItem`): a call's group opens and its line is ringed. What needs
-the reader stays in view under the line whatever the fold: a connect card, a launched run, a
-created package's link, a read skill's chip. A run started from the chat reads like an activity
-group (`ThreadRunLine`, `thread-run-line.tsx`): no border, no background, no tint. Its header is a
-group's, drawn by the same code (`ActivityLine`, `GlyphStack`): the agent's name, shimmering while
-the run goes, the agent's size-3.5 glyph in the glyph stack where a group puts its subjects (the bot
-icon for an inline run or an unknown agent), a chevron and the run page's link; nothing else. It
-leads with the spark only when it holds the turn's status region (the running message ends on this
-run's call, outside any group: `runLineHoldsTurnStatus`, the loading line then draws nothing), else
-the name is on the column's edge, like a settled group's label. It carries the spark but no clock:
-its state, duration, integrations and space are in the context panel. The name toggles the
-disclosure, open while the run goes whatever the activity preference (an agent's messages are meant
-for the reader), folded once it settles, the reader's click winning. Unfolded, under the rail, one
-line per message of the agent's own log, no icon, truncated (the last 8, after « N messages
-précédents »), an error-level message ending with the red cross; a run that failed or timed out says
-so in words on the last line with the cross, a cancelled one without it, a successful one adds
-nothing. Every line opens the run in the context panel (`ChatHost.openThreadItem`, the one way the
-thread opens a call or a run there), on its line of Runs. With nothing to unfold the header is a
-plain line, its name that button; it becomes the disclosure at its first message, never back. A
-run that failed or timed out ends its header with the cross too, folded or not, so a failure shows
-at a glance; a cancelled or successful one carries none. A launch that failed before any run existed is the same disclosure, folded,
-its one line « Échec du lancement » ending with the cross and opening its call on its line of Tools
-(plain text when the call is not known), with no run page link; a run the reader cannot read names
-it in plain text. A failure's message is never in the thread: the run's own error is in its panel, a
-launch failure's in the call's. Under the header, outside the disclosure, muted, on the column's
-edge: the notice that the reader's role cannot read the run, and the run's files.
+them (« · 1 erreur »); reasoning alone reads its first line. A running turn holds one spark: on
+that line, on a run it waits on, or on the loading line (« Réflexion en cours… ») of the same
+shape before any step exists. The thread names, the context panel details: a reasoning reads in
+place, a call never unfolds in the thread. Opened, the group is a rail of steps of the same height:
+a reasoning (`ReasoningBlock`, led by a brain) opens its text under its line, a call
+(`ToolCallLine` given `onOpen`) is a button, darkening under the pointer like the group's trigger,
+that opens it on its line of the panel's Tools tab, its raw input / output there. A failed call is
+marked, not told: no red border or lead icon, no message under its line, and a small red cross
+(`FailedGlyph`, named « Échec · HTTP 404 » for assistive tech) ends the line; only what ends the
+turn stays red. The turn's system steps follow the Journal's rule: an error or a warning on its own
+line, the others folded into « N étapes système »; the turn's own failure is the message's error,
+never a step. The panel locates a call or a run back in the thread (« Voir dans le fil »,
+`revealThreadItem`): a call's group opens and its line is ringed. What needs the reader stays in
+view under the line whatever the fold: a connect card, a launched run's offers, a created
+package's link, a read skill's chip. A run a call launched or names is drawn as that run, never a
+step of an activity, by the same component in the chat and the Journal at any depth
+(`NestedRunBlock`, `@appstrate/ui/transcript/nested-run`; the chat's slot is `chat-run.tsx`): an
+activity-like header (the agent's name, shimmering while the run goes, its glyph, a chevron, the
+run page's link), then what it is at (« en cours », its outcome, « · N étapes » once read). Folded
+by default; unfolded, it reads the run's transcript from then on and draws it with
+`TranscriptView`, height capped. A run already open higher up is not opened again inside itself
+(`OpenRunScope`): its body says so, its page still linked. A run that failed or timed out ends
+its header with the cross; a launch that failed before any run existed says « Échec du lancement »
+with the cross and nothing to open; a run the reader cannot read says so and opens nothing. Under
+the header, muted, on the column's edge: the run's files, once it ended.
 The model picker is `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5). The thread sits on the
 canvas, surfaces on it are white cards, and heights hold across states (no jump).
 The context panel (`modules/chat/conversation-sidebar.tsx`) is transparent on that
@@ -1248,7 +1233,7 @@ calls as the open chat holds them, the turn in flight included, else as stored
 (`@appstrate/module-chat/conversation-tools`, `live-conversation`), named as their cards
 name them (`tool-presentation.ts`), lookups behind a switch the panel keeps. Each call is
 drawn with the thread's own step line (`CallLine`, `@appstrate/ui/transcript/call-step`, which
-the thread's `ThreadCallLine` draws too), here a disclosure (`CallStep`): the bare 16px icon in
+the thread's `ToolCallLine` draws too), here a disclosure (`CallStep`): the bare 16px icon in
 the line's muted tone, label, id, chevron, a failure said by the small red cross named by its
 outcome (its message in the detail only), and the call's detail (`ToolResponseDetail`, `@appstrate/ui/transcript/tool-response-detail`) opening
 inline under it, led by « Voir dans le fil ». Each turn's heading counts its calls with the group
@@ -1260,7 +1245,8 @@ and outcome. The line is a disclosure, one item open at a time, a call or a run 
 reducer): open, it follows the run live over its own stream and shows, each only when it has
 something to say, « Voir dans le fil », « Ouvrir la page » and « Annuler » (40px on touch),
 its error, its result (the run page's `StructuredOutputBody`), its files (the Files tab's row,
-opening the file over Files), its journal (height capped, following its last line), then its
+opening the file over Files), its transcript (`TranscriptView`, the Journal's renderer, height
+capped, following its tail), then its
 model and cost. A file opened from the Summary leads
 back to it. Its height follows its content (the conversation's whole height for a previewed file); its
 width is one for every tab (400 px by default, from 300 px to 60% of the chat area), remembered

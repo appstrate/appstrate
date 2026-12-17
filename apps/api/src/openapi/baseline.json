@@ -50177,6 +50177,20 @@
                   },
                   "usage": {
                     "$ref": "#/components/schemas/TokenUsage"
+                  },
+                  "latency_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "context_window": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "context_window_assumed": {
+                    "type": "boolean",
+                    "const": true
                   }
                 },
                 "required": ["id", "kind", "role", "parts"],

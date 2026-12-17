@@ -9,19 +9,9 @@
 import * as React from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "../cn.ts";
-import { ActivityGroup } from "./activity-group.tsx";
-import { MessageBlock } from "./message-block.tsx";
-import { ReasoningBlock } from "./reasoning-block.tsx";
-import { StepRow, StepsGroup } from "./step-row.tsx";
 import type { AgentGlyph } from "./subject-glyph.tsx";
-import { ToolCallLine } from "./tool-call-line.tsx";
-import {
-  blockIndexOfEntry,
-  itemHoldsEntry,
-  openBlocks,
-  type TranscriptBlock,
-  type TranscriptItem,
-} from "./transcript-rows.ts";
+import { blockRenderer, type BlockRendering, type TranscriptSlots } from "./transcript-blocks.tsx";
+import { blockIndexOfEntry, type TranscriptBlock, type TranscriptItem } from "./transcript-rows.ts";
 
 export interface TranscriptViewProps {
   blocks: readonly TranscriptBlock[];
@@ -39,6 +29,8 @@ export interface TranscriptViewProps {
   /** Controls at the end of an item's line (inspect, copy a link). */
   itemActions?: ((item: TranscriptItem) => React.ReactNode) | undefined;
   agentGlyph?: AgentGlyph | undefined;
+  /** What the host draws in place of, or around, the shared lines. */
+  slots?: TranscriptSlots | undefined;
   className?: string;
   style?: React.CSSProperties;
   "aria-label"?: string;
@@ -58,6 +50,7 @@ export function TranscriptView({
   onFollowTailChange,
   itemActions,
   agentGlyph,
+  slots,
   className,
   style,
   "aria-label": ariaLabel,
@@ -65,7 +58,6 @@ export function TranscriptView({
 }: TranscriptViewProps) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const positioned = React.useRef(false);
-  const opened = openBlocks(blocks, { open, running, focusEntryId });
 
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
@@ -106,79 +98,15 @@ export function TranscriptView({
     return () => element.removeEventListener("scroll", onScroll);
   }, [followTail, onFollowTailChange]);
 
-  const itemOpen = (item: TranscriptItem) =>
-    open[item.id] ?? (!!focusEntryId && item.kind === "tool" && itemHoldsEntry(item, focusEntryId));
-
-  const line = (item: TranscriptItem, body: React.ReactNode) => (
-    <div
-      data-entry-id={item.entryId ?? undefined}
-      className={cn(
-        "group/line flex min-w-0 items-start gap-2 rounded-md",
-        focusEntryId && itemHoldsEntry(item, focusEntryId) && "bg-accent/60",
-      )}
-    >
-      <div className="min-w-0 flex-1">{body}</div>
-      {itemActions ? (
-        <div className="desktop-pointer:opacity-0 desktop-pointer:group-hover/line:opacity-100 desktop-pointer:group-focus-within/line:opacity-100 flex shrink-0 items-center">
-          {itemActions(item)}
-        </div>
-      ) : null}
-    </div>
-  );
-
-  const renderItem = (item: TranscriptItem): React.ReactNode => {
-    switch (item.kind) {
-      case "message":
-        return line(item, <MessageBlock item={item} />);
-      case "reasoning":
-        return line(
-          item,
-          <ReasoningBlock
-            item={item}
-            open={itemOpen(item)}
-            onOpenChange={(next) => onOpenChange(item.id, next)}
-          />,
-        );
-      case "tool":
-        return line(
-          item,
-          <ToolCallLine
-            item={item}
-            open={itemOpen(item)}
-            onOpenChange={(next) => onOpenChange(item.id, next)}
-            agentGlyph={agentGlyph}
-          />,
-        );
-      case "step":
-        return line(item, <StepRow item={item} />);
-    }
-  };
-
-  const renderBlock = (block: TranscriptBlock): React.ReactNode => {
-    switch (block.kind) {
-      case "activity":
-        return (
-          <ActivityGroup
-            block={block}
-            open={opened.has(block.id)}
-            onOpenChange={(next) => onOpenChange(block.id, next)}
-            renderItem={renderItem}
-            agentGlyph={agentGlyph}
-          />
-        );
-      case "steps":
-        return (
-          <StepsGroup
-            block={block}
-            open={opened.has(block.id)}
-            onOpenChange={(next) => onOpenChange(block.id, next)}
-            renderItem={renderItem}
-          />
-        );
-      default:
-        return renderItem(block);
-    }
-  };
+  const renderBlock = blockRenderer(blocks, {
+    open,
+    onOpenChange,
+    running,
+    focusEntryId,
+    itemActions,
+    agentGlyph,
+    slots,
+  });
 
   return (
     // Virtualised lines mount as the list scrolls: a live region would announce them as new.
@@ -212,6 +140,27 @@ export function TranscriptView({
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/**
+ * A transcript's blocks one after the other, in the flow of the page: what a chat reply draws
+ * inside its message, the thread's viewport scrolling it.
+ */
+export function TranscriptBlocks({
+  blocks,
+  className,
+  ...state
+}: BlockRendering & { blocks: readonly TranscriptBlock[]; className?: string }) {
+  const render = blockRenderer(blocks, state);
+  return (
+    <div className={className}>
+      {/* Keyed by place: blocks only grow at the tail, and a block's id changes when its first
+          item is stored (a streamed reasoning), which must not remount the cards it keeps. */}
+      {blocks.map((block, index) => (
+        <React.Fragment key={index}>{render(block)}</React.Fragment>
+      ))}
     </div>
   );
 }

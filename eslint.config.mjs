@@ -789,12 +789,6 @@ export default tseslint.config(
         "warn",
         {
           allowConstantExport: true,
-          // `makeAssistantToolUI(...)` is assistant-ui's documented HOC factory
-          // for registering a tool's render UI (chat module, tool-uis.tsx). Its
-          // result is a component wrapped by an HOC, not a plain value — declare
-          // the factory so Fast Refresh treats those exports as components, the
-          // sanctioned mechanism the rule offers for HOC factories.
-          extraHOCs: ["makeAssistantToolUI"],
           // Public shadcn-style design-system helpers exported from component
           // entrypoints. Keep the API stable while avoiding Fast Refresh noise.
           allowExportNames: ["badgeVariants", "buttonVariants", "useSidebar"],

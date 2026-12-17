@@ -8,8 +8,11 @@ import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript"
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
 import { makeRun } from "../../../test/run-fixture.ts";
+import { installSpaStorage } from "../../../test/fake-storage.ts";
 import { RunExecutionView } from "../run-execution-view.tsx";
 
+// The Journal links the runs it launched to their pages, which reads the app's config.
+installSpaStorage();
 await i18nReady;
 await i18n.changeLanguage("fr");
 await i18n.loadNamespaces(["chat", "agents"]);

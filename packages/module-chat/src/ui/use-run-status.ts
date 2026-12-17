@@ -1,30 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Follow a launched run in the chat: read its transcript's `log` and
- * `file_published` steps once, then its status live over the run's SSE stream.
- * Drives `ThreadRunLine`.
+ * Follow a launched run's status in the chat: the run resource once, then its status live over
+ * the run's SSE stream until it ends, and, once it ended, the AUTHORITATIVE list of what it
+ * produced (`GET /api/files?runId=…&purpose=agent_output`). Its transcript is not read here: the
+ * run unfolds through the shared renderer (`useRunTranscript`), on opening only.
  *
- * Three sources, merged (they overlap):
- *  1. `GET /api/runs/:id/transcript` — the persisted steps, so a panel that mounts
- *     late (reopened conversation, or a `run_and_wait` whose run already
- *     finished) still shows everything.
- *  2. `GET /api/realtime/runs/:id` (`followSseStream`) — the run's status while
- *     it is in flight (it carries no log line any more: a run's progress is its
- *     transcript). Closed as soon as the run goes terminal.
- *  3. `GET /api/files?runId=…&purpose=agent_output` — the AUTHORITATIVE list of
- *     what the run produced, read once the run is terminal. The transcript is
- *     read in 1000-entry pages up to a page cap, and the end-of-run publication frames
- *     are the last rows a run writes, so a chatty run pushes exactly those
- *     frames out of the window; the same happens to a reopened conversation
- *     whose logs have since been pruned. The frames stay the live incremental
- *     source (chips appear the moment an agent publishes) and this read is
- *     UNIONED on top — never subtracted from — so a failed fetch degrades to
- *     the log-derived set rather than emptying the line.
- *
- * Auth mirrors `OAuthConnectCard`: relative URLs, `credentials: "include"`
- * (cookie session), and the host's forwarded `X-Org-Id` / `X-Space-Id`
- * for the SSE query params (the stream URL is shared with the dashboard's builder).
+ * Auth mirrors `OAuthConnectCard`: relative URLs, `credentials: "include"` (cookie session), and
+ * the host's forwarded `X-Org-Id` / `X-Space-Id` for the SSE query params.
  */
 
 import { useEffect, useState } from "react";
@@ -36,23 +19,19 @@ import {
   requestInSpace,
   buildRunSseUrl,
   isTerminalStatus,
-  mergeLogs,
   mergeRunFiles,
   orgSpaceFromHeaders,
   parseRunResource,
   parseRunUpdateFrame,
-  readRunLogPages,
   producedFilesFromFileList,
   shouldOpenLiveTail,
   shouldRaiseSweepDone,
   type ChatRunFile,
-  type RunLogLine,
   type SweepRead,
 } from "./run-events.ts";
 import type { RunStatus } from "@appstrate/core/run-status";
 
-interface RunLogStream {
-  logs: RunLogLine[];
+interface RunStatusStream {
   status: RunStatus | undefined;
   packageId: string | undefined;
   /** ISO timestamp the run started executing, once a `run_update` reports it. */
@@ -69,9 +48,8 @@ interface RunLogStream {
   /** The run's own failure message (`runs.error`), once reported. */
   error: string | undefined;
   /**
-   * Files this run PRODUCED, read from `/api/files` (see source 3 above).
-   * Empty until that read lands — the caller unions it with the log-derived
-   * list, it never replaces it.
+   * Files this run PRODUCED, read from `/api/files` once it ended. Empty until that read lands:
+   * the caller unions it with the files its launch result lists, it never replaces them.
    */
   producedFiles: ChatRunFile[];
   /**
@@ -83,8 +61,7 @@ interface RunLogStream {
   producedFilesTruncated: boolean;
   /**
    * POSITIVE completion signal: the hook has actually finished reading this
-   * run's produced-file set, so `producedFiles` ∪ the log frames is the
-   * complete set and the auto-present rule may count it (`autoPresentFile`).
+   * run's produced-file set, so `producedFiles` is the complete set and the auto-present rule may count it (`autoPresentFile`).
    *
    * The invariant, decided in one place (`shouldRaiseSweepDone`): **no
    * evidence, no flag; and no flag means nothing is presented, never an error
@@ -96,15 +73,14 @@ interface RunLogStream {
    * Raised from the two — and only two — places that know no further
    * publication can arrive:
    *
-   *  - the terminal `run_update` handler, after its final log sweep AND the
-   *    `/api/files` read have both settled. This is the path for a run that
+   *  - the terminal `run_update` handler, once the `/api/files` read settled. This is the path for a run that
    *    was in flight (or of unknown status) when the line mounted.
    *  - the one-shot run read, when no live tail is opened at all (missing
    *    `X-Org-Id` / `X-Space-Id`, or an `initialStatus`
    *    already terminal — `shouldOpenLiveTail`) and the run comes back
    *    terminal — nothing else will ever report on this run. A line that
-   *    mounts on an already-finished run takes THIS path: no stream, no
-   *    second log sweep, the authoritative `/api/files` read alone.
+   *    mounts on an already-finished run takes THIS path: no stream, the
+   *    authoritative `/api/files` read alone.
    *
    * Never inferred from the ABSENCE of a live tail: the SSE handshake loses the race against
    * the two plain GETs fired in the same tick, and no handshake happens at all when no SSE is
@@ -144,16 +120,15 @@ export function runReadAccess(has: (permission: string) => boolean): RunReadAcce
  *                      space, whether or not it is the working one.
  * @param access       what the reader may read there ({@link runReadAccess}).
  */
-export function useRunLogStream(
+export function useRunStatus(
   runId: string | undefined,
   initialStatus: string | undefined,
   initialPackageId: string | undefined,
   spaceId: string | undefined,
   access: RunReadAccess,
-): RunLogStream {
+): RunStatusStream {
   const transport = useChatTransport();
   const { runs: readsRuns, files: readsFiles } = access;
-  const [logs, setLogs] = useState<RunLogLine[]>([]);
   const [status, setStatus] = useState<RunStatus | undefined>(
     isTerminalStatus(initialStatus) ? initialStatus : undefined,
   );
@@ -178,7 +153,6 @@ export function useRunLogStream(
   const [subscribedRunId, setSubscribedRunId] = useState(runId);
   if (subscribedRunId !== runId) {
     setSubscribedRunId(runId);
-    setLogs([]);
     setStatus(isTerminalStatus(initialStatus) ? initialStatus : undefined);
     setPackageId(undefined);
     setStartedAt(undefined);
@@ -213,24 +187,6 @@ export function useRunLogStream(
       hasSseContext: !!sseUrl,
     });
 
-    const apply = (incoming: RunLogLine[]) => {
-      if (cancelled || incoming.length === 0) return;
-      setLogs((prev) => mergeLogs(prev, incoming));
-    };
-
-    /** One page of the run's transcript, or undefined on any failure. */
-    const fetchLogPage = async (after: string | undefined): Promise<unknown | undefined> => {
-      try {
-        const qs =
-          after === undefined ? "limit=1000" : `limit=1000&after=${encodeURIComponent(after)}`;
-        const res = await request(`/api/runs/${encodeURIComponent(runId)}/transcript?${qs}`);
-        if (cancelled) return undefined;
-        return await res.json();
-      } catch {
-        return undefined;
-      }
-    };
-
     /**
      * Read the authoritative produced-file set, and report whether the read
      * produced EVIDENCE: `"ok"` only when the response was 2xx AND the payload
@@ -238,9 +194,7 @@ export function useRunLogStream(
      * a run that produced nothing is a legitimate, complete answer, and must
      * not be confused with a 500 or an error body.
      *
-     * The files themselves are unioned into whatever is already there, so a
-     * failure or a partial page can only ever leave the line with the
-     * log-derived list.
+     * The files themselves are unioned into whatever is already there.
      */
     const readProducedFiles = async (): Promise<SweepRead> => {
       if (!readsFiles) return "failed";
@@ -253,16 +207,11 @@ export function useRunLogStream(
         if (page.hasMore) setProducedFilesTruncated(true);
         return "ok";
       } catch {
-        // ignore — the log frames remain the source
         return "failed";
       }
     };
 
-    // 1. History fetch (best-effort — a failure just means the live tail is the
-    //    only source). Same-origin, cookie auth + forwarded org/space headers.
-    void readRunLogPages(fetchLogPage, apply);
-
-    // 1b. One-shot current-status fetch (best-effort). On a mid-run reload the
+    // 1. One-shot current-status fetch (best-effort). On a mid-run reload the
     //     persisted launch result only holds the transient `pending`, so the
     //     line would read "Lancement" until the SSE snapshot lands. Seed the
     //     live lifecycle fields from the run resource so the line is correct
@@ -287,19 +236,10 @@ export function useRunLogStream(
         // completion signal. With a tail, the `run_update` snapshot below owns
         // it instead — it lands after a strictly larger read.
         //
-        // No final log sweep is attempted on this path, so it claims none: the
-        // history fetch above is fire-and-forget and its outcome is not part of
-        // the claim. The authoritative read is the whole of the evidence here.
+        // The authoritative read is the whole of the evidence here.
         if (!willTail && isTerminalStatus(run.status)) {
           const producedFileRead = await readProducedFiles();
-          if (
-            !cancelled &&
-            shouldRaiseSweepDone({
-              status: run.status,
-              producedFileRead,
-              logSweep: "not-attempted",
-            })
-          ) {
+          if (!cancelled && shouldRaiseSweepDone({ status: run.status, producedFileRead })) {
             setSweepDone(true);
           }
         }
@@ -321,10 +261,8 @@ export function useRunLogStream(
     const tail = new AbortController();
 
     // `sendInitialRunSnapshot` emits a `run_update` on EVERY connect, and the
-    // tail is aborted only after two awaits, so a reconnect (or a fan-out
-    // UPDATE on an already-terminal run) can otherwise start a second sweep:
-    // two full log walks plus two `/api/files` reads. Both merges dedup, so
-    // correctness held — the duplicated work did not.
+    // tail is aborted only after an await, so a reconnect (or a fan-out
+    // UPDATE on an already-terminal run) could otherwise read the files twice.
     let swept = false;
 
     const onRunUpdate = (data: string) => {
@@ -338,25 +276,15 @@ export function useRunLogStream(
       if (update.error) setError(update.error);
       if (isTerminalStatus(update.status) && !swept) {
         swept = true;
-        // One final full history sweep catches log lines the trigger may have
-        // emitted in the same tick as the terminal status (mergeLogs dedups the
-        // overlap), then the authoritative produced-file read — which is what
-        // covers the run whose publication frames fell outside the log window.
-        // `sweepDone` is raised only if BOTH produced evidence
-        // (`shouldRaiseSweepDone` owns that rule), which is what makes it mean
-        // "the file set is complete" rather than "the fetches returned".
+        // The authoritative produced-file read; `sweepDone` is raised only on its evidence
+        // (`shouldRaiseSweepDone` owns that rule).
         void (async () => {
-          let logSweep: SweepRead = "failed";
           let producedFileRead: SweepRead = "not-attempted";
           try {
-            logSweep = await readRunLogPages(fetchLogPage, apply);
             if (!cancelled) producedFileRead = await readProducedFiles();
           } finally {
             tail.abort();
-            if (
-              !cancelled &&
-              shouldRaiseSweepDone({ status: update.status, producedFileRead, logSweep })
-            ) {
+            if (!cancelled && shouldRaiseSweepDone({ status: update.status, producedFileRead })) {
               setSweepDone(true);
             }
           }
@@ -365,10 +293,6 @@ export function useRunLogStream(
     };
 
     void followSseStream(sseUrl, tail.signal, {
-      // The lines written while the tail was down: the history read again (mergeLogs dedups).
-      onOpen: (reconnected) => {
-        if (reconnected && !cancelled) void readRunLogPages(fetchLogPage, apply);
-      },
       onFrame: ({ event, data }) => {
         if (event === "run_update") onRunUpdate(data);
       },
@@ -377,8 +301,7 @@ export function useRunLogStream(
       // stream) ends it for good: no `run_update` will ever arrive, and the
       // one-shot run read declined to own the completion signal precisely
       // because `willTail` was true — so without this the line keeps an empty
-      // `producedFiles` FOREVER, and a run whose publication frames fell
-      // outside the log window shows no chips at all.
+      // `producedFiles` FOREVER.
       //
       // Deliberately does NOT raise `sweepDone`: the chips are real evidence,
       // "the set is complete" is not — the run may still be in flight, and a
@@ -402,7 +325,6 @@ export function useRunLogStream(
   }, [runId, transport, readsRuns, readsFiles, spaceId]);
 
   return {
-    logs,
     status,
     packageId: packageId ?? initialPackageId,
     startedAt,

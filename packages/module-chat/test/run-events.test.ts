@@ -14,29 +14,18 @@ import {
   extractRunStatus,
   isRunAutoPresentEligible,
   isTerminalStatus,
-  mergeLogs,
   mergeRunFiles,
   orgSpaceFromHeaders,
-  parseTranscriptLinePage,
   parseRunResource,
   parseRunUpdateFrame,
   producedFilesFromFileList,
-  readRunLogPages,
-  RUN_LOG_PAGE_CAP,
-  publishedFilesFromLogs,
   shouldOpenLiveTail,
   shouldRaiseSweepDone,
   resolveAttachmentContent,
   safeJsonParse,
   runFailureMessage,
-  runOutcomeLineKey,
   runOutcomeText,
   runStatusLineKey,
-  runSteps,
-  RUN_MESSAGES_SHOWN,
-  visibleLogEntries,
-  type RunLogLine,
-  type VisibleLogEntry,
 } from "../src/ui/run-events.ts";
 
 describe("shouldOpenLiveTail", () => {
@@ -99,32 +88,6 @@ describe("run-events helpers", () => {
     expect(runOutcomeText("failed", undefined, t)).toBe("<run.status.failed>");
     expect(runOutcomeText("cancelled", "stopped", t)).toBe("<run.status.cancelled>");
     expect(runOutcomeText("success", undefined, t)).toBe("<run.status.success>");
-  });
-
-  it("unfolds a run's last messages, the count of earlier ones, and a failed outcome", () => {
-    const entries = (n: number): VisibleLogEntry[] =>
-      Array.from({ length: n }, (_, i) => ({ id: i + 1, text: `m${i + 1}`, error: false }));
-    expect(runSteps([], "running", false)).toEqual({
-      earlier: 0,
-      messages: [],
-      outcome: undefined,
-    });
-    expect(runSteps(entries(3), undefined, false).messages.map((m) => m.id)).toEqual([1, 2, 3]);
-    expect(runSteps(entries(RUN_MESSAGES_SHOWN), "running", false).earlier).toBe(0);
-    const many = runSteps(entries(RUN_MESSAGES_SHOWN + 5), "running", false);
-    expect(many.earlier).toBe(5);
-    expect(many.messages).toHaveLength(RUN_MESSAGES_SHOWN);
-    expect(many.messages[0]?.id).toBe(6);
-    expect(many.messages.at(-1)?.id).toBe(RUN_MESSAGES_SHOWN + 5);
-    expect(runSteps([], "failed", false).outcome).toBe("failed");
-    expect(runSteps([], "timeout", false).outcome).toBe("timeout");
-    expect(runSteps([], "cancelled", false).outcome).toBe("cancelled");
-    expect(runSteps(entries(2), "success", false).outcome).toBeUndefined();
-    expect(runSteps([], "pending", false).outcome).toBeUndefined();
-    // A launch that failed before any run existed: its own outcome, whatever the status.
-    expect(runSteps([], undefined, true).outcome).toBe("launchFailed");
-    expect(runOutcomeLineKey("launchFailed")).toBe("run.launchFailed");
-    expect(runOutcomeLineKey("failed")).toBe(runStatusLineKey("failed"));
   });
 
   it("extracts run id and status from invoke and run_and_wait results", () => {
@@ -197,54 +160,6 @@ describe("run-events helpers", () => {
     expect(parseRunResource(null)).toBeUndefined();
   });
 
-  it("reads a transcript page's log and file steps, then merges and filters them", () => {
-    const step = (id: string, type: string, level: string, data?: Record<string, unknown>) => ({
-      id,
-      kind: "step",
-      type,
-      level,
-      ...(data ? { data } : {}),
-    });
-    const page = parseTranscriptLinePage({
-      object: "list",
-      data: [
-        step("1", "log", "info", { message: "first" }),
-        step("2", "runtime_ready", "info"),
-        { id: "3", kind: "message", role: "assistant", parts: [] },
-        step("4", "log", "error", { message: "Gmail refused the token" }),
-        step("5", "file_published", "info", { file_id: "fil_1", uri: "file://a", name: "a.md" }),
-        step("6", "log", "warn", { message: "slow" }),
-        step("7", "log", "info", { step: 2 }),
-        { message: "bad" },
-        step("8", "turn_end", "info"),
-      ],
-      hasMore: true,
-    });
-    expect(page.hasMore).toBe(true);
-    // The cursor is the last entry of the page, whatever its kind.
-    expect(page.lastId).toBe("8");
-    const logs = page.lines;
-    expect(logs.map((l) => [l.id, l.event])).toEqual([
-      [1, "log"],
-      [4, "log"],
-      [5, "file"],
-      [6, "log"],
-      [7, "log"],
-    ]);
-
-    const merged = mergeLogs([{ id: 1, message: "old" }], [{ id: 1, message: "new" }, { id: 2 }]);
-    expect(merged).toEqual([{ id: 1, message: "new" }, { id: 2 }]);
-
-    expect(visibleLogEntries(logs)).toEqual([
-      { id: 1, text: "first", error: false },
-      { id: 4, text: "Gmail refused the token", error: true },
-      { id: 6, text: "slow", error: false },
-      { id: 7, text: '{"step":2}', error: false },
-    ]);
-    expect(publishedFilesFromLogs(logs)).toEqual([{ id: "fil_1", uri: "file://a", name: "a.md" }]);
-    expect(parseTranscriptLinePage(null)).toEqual({ lines: [], lastId: undefined, hasMore: false });
-  });
-
   it("extracts published files from the persisted run_and_wait result", () => {
     // Top-level (run_and_wait tool result shape).
     expect(
@@ -276,37 +191,6 @@ describe("run-events helpers", () => {
     // No files → empty.
     expect(extractRunFiles({ id: "run_1", status: "success" })).toEqual([]);
     expect(extractRunFiles(null)).toEqual([]);
-  });
-
-  it("extracts published files from live file log frames", () => {
-    const logs: RunLogLine[] = [
-      { id: 1, event: "log", message: "working" },
-      {
-        id: 2,
-        type: "result",
-        event: "file",
-        data: {
-          file_id: "file_9",
-          uri: "appfile://file_9",
-          name: "out.csv",
-          mime: "text/csv",
-          size: 40,
-          // Legacy field on historical log lines (#1177) — read past, never
-          // projected into the file and never a parse failure.
-          presentation: "primary",
-        },
-      },
-      { id: 3, event: "progress" },
-    ];
-    expect(publishedFilesFromLogs(logs)).toEqual([
-      {
-        id: "file_9",
-        uri: "appfile://file_9",
-        name: "out.csv",
-        mime: "text/csv",
-        size: 40,
-      },
-    ]);
   });
 
   it("merges regular file lists without projecting any featured flag", () => {
@@ -457,48 +341,6 @@ describe("autoPresentFile", () => {
       file("file_1"),
     );
   });
-
-  it("ignores a legacy `presentation` field on the log line", () => {
-    // Three files, one of them flagged primary by an old runtime image. The
-    // flag changes nothing: three produced files present nothing.
-    const logs: RunLogLine[] = [
-      { id: 1, event: "file", data: { file_id: "file_a", name: "a.md" } },
-      {
-        id: 2,
-        event: "file",
-        data: { file_id: "file_b", name: "b.md", presentation: "primary" },
-      },
-      { id: 3, event: "file", data: { file_id: "file_c", name: "c.md" } },
-    ];
-    const files = publishedFilesFromLogs(logs);
-    expect(files.map((d) => d.id)).toEqual(["file_a", "file_b", "file_c"]);
-    expect(autoPresentFile({ files, ...settled })).toBeUndefined();
-
-    // And a lone file flagged `primary` is presented because it is the ONLY
-    // one, not because it was flagged.
-    const lone = publishedFilesFromLogs([logs[1]!]);
-    expect(autoPresentFile({ files: lone, ...settled })?.id).toBe("file_b");
-  });
-
-  it("counts only publications: a run's input attachments are not produced files", () => {
-    // Input files reach a run through its `input` payload, never as a
-    // `file.published` frame — only the publish tool and the `outputs/`
-    // sweep emit those. A run that consumed two inputs and produced one file
-    // is a single-file run.
-    const logs: RunLogLine[] = [
-      { id: 1, event: "input", data: { file_id: "file_in_1", name: "brief.pdf" } },
-      { id: 2, event: "log", message: "reading file_in_2" },
-      { id: 3, event: "file", data: { file_id: "file_out", name: "report.md" } },
-    ];
-    const files = publishedFilesFromLogs(logs);
-    expect(files.map((d) => d.id)).toEqual(["file_out"]);
-    expect(autoPresentFile({ files, ...settled })?.id).toBe("file_out");
-
-    // A run that only consumed inputs produced nothing to present.
-    expect(
-      autoPresentFile({ files: publishedFilesFromLogs(logs.slice(0, 2)), ...settled }),
-    ).toBeUndefined();
-  });
 });
 
 /**
@@ -579,27 +421,6 @@ describe("producedFilesFromFileList", () => {
  * emitter omitted one (`appstrate-event-sink.ts` → `file.published`), so this
  * is a shape that exists on the wire, not a hypothetical.
  */
-describe("nameless publication frames", () => {
-  it("keeps the file, with a placeholder name, instead of dropping it", () => {
-    const logs: RunLogLine[] = [
-      { id: 1, type: "result", event: "file", data: { file_id: "file_1", name: null } },
-      { id: 2, type: "result", event: "file", data: { file_id: "file_2", name: "b.md" } },
-    ];
-    const files = publishedFilesFromLogs(logs);
-    // Two produced files, so nothing is auto-presented. Dropping the nameless
-    // one would leave a count of 1 and open the WRONG file.
-    expect(files.map((f) => f.id)).toEqual(["file_1", "file_2"]);
-    expect(files[0]?.name).toBe("file");
-    expect(autoPresentFile({ files, status: "success", sweepDone: true })).toBeUndefined();
-  });
-
-  it("still refuses a frame with no id at all — there is nothing to open", () => {
-    expect(publishedFilesFromLogs([{ id: 1, event: "file", data: { name: "orphan.md" } }])).toEqual(
-      [],
-    );
-  });
-});
-
 /**
  * The completion signal the auto-present rule waits on.
  *
@@ -610,9 +431,9 @@ describe("nameless publication frames", () => {
  * unchanged for a hook that swallows a 500 from `/api/files` and raises the flag anyway.
  */
 describe("shouldRaiseSweepDone", () => {
-  const settled = { status: "success", producedFileRead: "ok", logSweep: "ok" } as const;
+  const settled = { status: "success", producedFileRead: "ok" } as const;
 
-  it("raises the flag when the run is over and both reads answered", () => {
+  it("raises the flag when the run is over and the authoritative read answered", () => {
     expect(shouldRaiseSweepDone(settled)).toBe(true);
   });
 
@@ -624,53 +445,21 @@ describe("shouldRaiseSweepDone", () => {
     expect(shouldRaiseSweepDone({ ...settled, producedFileRead: "not-attempted" })).toBe(false);
   });
 
-  it("refuses to settle when the final log sweep was attempted and failed", () => {
-    // An errored sweep yields `[]`, indistinguishable from a run that wrote no
-    // frames — and the line's set is the UNION of the frames and the read.
-    expect(shouldRaiseSweepDone({ ...settled, logSweep: "failed" })).toBe(false);
-  });
-
-  it("does not require a log sweep the settle path never attempted", () => {
-    // The no-tail path (no org/space context, or a terminal status) reads
-    // `/api/files` and nothing else; the authoritative read IS the evidence
-    // there, and demanding a sweep that was never fired would leave that path
-    // permanently unsettled.
-    expect(shouldRaiseSweepDone({ ...settled, logSweep: "not-attempted" })).toBe(true);
-  });
-
   it("never settles a run that is not over", () => {
     // A mid-stream count of 1 is not the final count: a run publishing three
     // files emits them one at a time.
     expect(shouldRaiseSweepDone({ ...settled, status: "running" })).toBe(false);
     expect(shouldRaiseSweepDone({ ...settled, status: undefined })).toBe(false);
   });
-
-  it("does not settle a two-file run on the one file the log window kept", () => {
-    // End to end, the reachable failure: a run publishes 2 files, the second
-    // `file.published` frame falls outside the capped log window, and
-    // `/api/files` — the read that exists to cover exactly that case — answers
-    // 500. Settling here auto-opens the FIRST of two files.
-    const fromLogs = publishedFilesFromLogs([
-      { id: 1, type: "result", event: "file", data: { file_id: "file_1", name: "a.md" } },
-    ]);
-    expect(fromLogs).toHaveLength(1);
-    const sweepDone = shouldRaiseSweepDone({
-      status: "success",
-      producedFileRead: "failed",
-      logSweep: "ok",
-    });
-    expect(sweepDone).toBe(false);
-    expect(autoPresentFile({ files: fromLogs, status: "success", sweepDone })).toBeUndefined();
-  });
 });
 
 const hook = await Bun.file(
-  fileURLToPath(new URL("../src/ui/use-run-log-stream.ts", import.meta.url)),
+  fileURLToPath(new URL("../src/ui/use-run-status.ts", import.meta.url)),
 ).text();
 
 /**
  * The two guards that survive as source-text greps. There is NO DOM harness in
- * this repo (no jsdom, no happy-dom, no testing-library), so `useRunLogStream`
+ * this repo (no jsdom, no happy-dom, no testing-library), so `useRunStatus`
  * cannot be instantiated and these two facts have no other observer.
  *
  * Two different rules apply below, because the two cases are not the same kind
@@ -689,7 +478,7 @@ const hook = await Bun.file(
  * passes for a call whose result is discarded, and a token already present elsewhere in the
  * file passes whatever the defect.
  */
-describe("useRunLogStream source guards", () => {
+describe("useRunStatus source guards", () => {
   it("exposes no liveness flag anything could mistake for settlement", () => {
     // A flag set on the SSE handshake loses the race against the two plain GETs fired in
     // the same tick, and never flips when no SSE is opened. Nothing but a grep can see it.
@@ -721,60 +510,6 @@ describe("useRunLogStream source guards", () => {
  * vocabulary would show nothing wrong.
  */
 describe("retired `document` wire shapes", () => {
-  const settled = { status: "success" as const, sweepDone: true };
-
-  it('ignores a pre-rename `event: "document"` log frame', () => {
-    const logs: RunLogLine[] = [
-      {
-        id: 1,
-        type: "result",
-        event: "document",
-        data: { document_id: "file_legacy1", name: "rapport.md", mime: "text/markdown", size: 12 },
-      },
-    ];
-    expect(publishedFilesFromLogs(logs)).toEqual([]);
-  });
-
-  it('reads the canonical `event: "file"` frame — the positive control', () => {
-    // Without this, the assertion above would pass just as well if
-    // `publishedFilesFromLogs` were broken outright.
-    const logs: RunLogLine[] = [
-      {
-        id: 1,
-        type: "result",
-        event: "file",
-        data: { file_id: "file_new1", name: "rapport.md", mime: "text/markdown", size: 12 },
-      },
-    ];
-    expect(publishedFilesFromLogs(logs)).toEqual([
-      {
-        id: "file_new1",
-        uri: "appfile://file_new1",
-        name: "rapport.md",
-        mime: "text/markdown",
-        size: 12,
-      },
-    ]);
-  });
-
-  it("counts only canonical frames when deriving the presentation rule", () => {
-    // A run whose only publication used the retired tag presents nothing —
-    // there is no file, not a file that fails to present.
-    const legacyOnly = publishedFilesFromLogs([
-      { id: 1, event: "document", data: { document_id: "file_only", name: "only.md" } },
-    ]);
-    expect(legacyOnly).toEqual([]);
-    expect(autoPresentFile({ files: legacyOnly, ...settled })).toBeUndefined();
-
-    // Mixed tags therefore count as ONE, and that one presents.
-    const mixed = publishedFilesFromLogs([
-      { id: 1, event: "document", data: { document_id: "file_old", name: "old.md" } },
-      { id: 2, event: "file", data: { file_id: "file_new", name: "new.md" } },
-    ]);
-    expect(mixed.map((f) => f.id)).toEqual(["file_new"]);
-    expect(autoPresentFile({ files: mixed, ...settled })?.id).toBe("file_new");
-  });
-
   it("treats a retired `document://` attachment URI as inert, not as a file", () => {
     // The scheme stopped being parseable when the id prefix moved to `file_`:
     // a part persisted before #1177 addresses a `doc_` id, so there is nothing
@@ -823,50 +558,6 @@ describe("retired `document` wire shapes", () => {
         documents: [{ id: "file_old", name: "old.md" }],
       }).map((f) => f.id),
     ).toEqual(["file_new"]);
-  });
-});
-
-describe("readRunLogPages", () => {
-  const entry = (id: number) => ({
-    id: String(id),
-    kind: "step",
-    type: "log",
-    level: "info",
-    data: { message: `m${id}` },
-  });
-
-  it("follows the after cursor until hasMore is false", async () => {
-    const cursors: Array<string | undefined> = [];
-    const got: number[] = [];
-    const pages = [
-      { data: [entry(1), entry(2)], hasMore: true },
-      { data: [entry(3)], hasMore: false },
-    ];
-    const res = await readRunLogPages(
-      async (after) => {
-        cursors.push(after);
-        return pages[cursors.length - 1];
-      },
-      (lines) => got.push(...lines.map((l) => l.id)),
-    );
-    expect(res).toBe("ok");
-    expect(cursors).toEqual([undefined, "2"]);
-    expect(got).toEqual([1, 2, 3]);
-  });
-
-  it("reports failed when a page fails and stops at the page cap", async () => {
-    expect(
-      await readRunLogPages(
-        async () => undefined,
-        () => {},
-      ),
-    ).toBe("failed");
-    let calls = 0;
-    await readRunLogPages(
-      async () => ({ data: [entry(++calls)], hasMore: true }),
-      () => {},
-    );
-    expect(calls).toBe(RUN_LOG_PAGE_CAP);
   });
 });
 

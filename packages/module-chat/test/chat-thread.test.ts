@@ -5,11 +5,11 @@ import {
   chatSourceOf,
   convertChatMessage,
   createChatThread,
+  replyItems,
   turnEndOf,
   type AssistantThreadMessage,
   type ChatThreadMessage,
 } from "../src/ui/chat-thread.ts";
-import { isStampedLookup } from "../src/ui/conversation-tools.ts";
 import {
   assistantEntry,
   stepEntry,
@@ -114,7 +114,7 @@ describe("createChatThread", () => {
     expect(contentOf(messages, 1)).toEqual([
       { type: "text", text: "d'abord" },
       { type: "text", text: "je cherche" },
-      { type: "tool-call", toolCallId: "c2", toolName: "search", argsText: '{"q":' },
+      { type: "data-item", data: { id: "tool:c2" } },
     ]);
   });
 
@@ -170,7 +170,7 @@ describe("convertChatMessage", () => {
     expect(chatSourceOf(message)).toBe(message!);
   });
 
-  it("converts a reply: text, reasoning, each call with its response as its artifact", () => {
+  it("converts a reply to one part per item, in order: a text as its text", () => {
     const call = toolCallPart(
       "c1",
       "invoke_operation",
@@ -180,76 +180,64 @@ describe("convertChatMessage", () => {
     const response = toolResponsePart("c1", { ok: true }, { duration_ms: 12 });
     const messages = threadOf([
       userEntry("1", "liste"),
-      assistantEntry("2", [{ type: "reasoning", content: "hmm", redacted: true }, call]),
+      assistantEntry("2", [{ type: "reasoning", content: "hmm" }, call]),
       toolEntry("3", [response]),
       assistantEntry("4", "fait"),
       turnEndEntry("5"),
     ]);
-    const content = contentOf(messages, 1);
-    expect(content).toEqual([
-      { type: "reasoning", text: "hmm", unstable_redacted: true },
-      {
-        type: "tool-call",
-        toolCallId: "c1",
-        toolName: "invoke_operation",
-        args: { operation_id: "listRuns" },
-        result: { ok: true },
-        isError: false,
-        artifact: { call, response },
-      },
+    const items = replyItems(reply(messages, 1));
+    expect(items.map((item) => item.kind)).toEqual(["reasoning", "tool", "message"]);
+    expect(contentOf(messages, 1)).toEqual([
+      { type: "data-item", data: { id: "2:0" } },
+      { type: "data-item", data: { id: "tool:c1" } },
       { type: "text", text: "fait" },
     ]);
+    const tool = items[1];
+    expect(tool?.kind === "tool" && tool.lookup && tool.response?.duration_ms).toBe(12);
     expect(convertChatMessage(messages[1]!).status).toEqual({ type: "complete", reason: "stop" });
-    // The server's lookup stamp reaches the thread's grouping.
-    expect(isStampedLookup(content[1] as never)).toBe(true);
   });
 
-  it("keeps a call without response unanswered: a run it launched still runs", () => {
+  it("keeps a blank text's place, which assistant-ui would drop", () => {
+    const messages = threadOf([
+      userEntry("1", "go"),
+      assistantEntry("2", [{ type: "text", content: " \n" }]),
+      assistantEntry("3", "fin"),
+      turnEndEntry("4"),
+    ]);
+    expect(contentOf(messages, 1)).toEqual([
+      { type: "data-item", data: { id: "2:0" } },
+      { type: "text", text: "fin" },
+    ]);
+  });
+
+  it("builds a reply's items once per message", () => {
+    const messages = threadOf([userEntry("1", "go"), assistantEntry("2", "ok"), turnEndEntry("3")]);
+    expect(replyItems(reply(messages, 1))).toBe(replyItems(reply(messages, 1)));
+  });
+
+  it("keeps a call without response running while the turn runs", () => {
     const messages = threadOf(
       [userEntry("1", "lance"), assistantEntry("2", [toolCallPart("c1", "run_and_wait", "raw")])],
       { running: true },
     );
-    const [part] = contentOf(messages, 1);
-    expect(part).toMatchObject({ type: "tool-call", toolCallId: "c1", argsText: '"raw"' });
-    expect(part).not.toHaveProperty("result");
+    const [item] = replyItems(reply(messages, 1));
+    expect(item).toMatchObject({ kind: "tool", callId: "c1", state: "running" });
     expect(convertChatMessage(messages[1]!).status).toEqual({ type: "running" });
   });
 
-  it("draws each told step as a notice part where it happened", () => {
+  it("draws every step where it happened, the turn's own end left out", () => {
     const messages = threadOf([
       userEntry("1", "go"),
       stepEntry("2", "compaction", { summary: "…", tokens_before: 9000 }),
       stepEntry("3", "warning", {}, "warn"),
-      stepEntry("4", "reprompt", { text: "…", reason: "tool_steps" }),
-      stepEntry("5", "deadline", { message: "Durée maximale atteinte.", deadline_ms: 1000 }),
-      stepEntry("6", "log", { message: "bookkeeping" }),
-      stepEntry("7", "error", { error_category: "rate_limited", retryable: true }, "error"),
-      turnEndEntry("8"),
+      stepEntry("4", "log", { message: "bookkeeping" }),
+      stepEntry("5", "error", { error_category: "rate_limited", retryable: true }, "error"),
+      turnEndEntry("6"),
     ]);
-    expect(contentOf(messages, 1)).toEqual([
-      { type: "data-notice", data: { kind: "compaction" } },
-      { type: "data-notice", data: { kind: "warning" } },
-      { type: "data-notice", data: { kind: "reprompt" } },
-      { type: "data-notice", data: { kind: "deadline", text: "Durée maximale atteinte." } },
-      { type: "data-notice", data: { kind: "error", category: "rate_limited" } },
-    ]);
+    expect(replyItems(reply(messages, 1)).map((item) => item.id)).toEqual(["2", "3", "4", "5"]);
   });
 
-  it("renders a refused-then-retried attempt as a notice in a reply that completes", () => {
-    const messages = threadOf([
-      userEntry("1", "go"),
-      stepEntry("2", "error", { error_category: "upstream_unavailable", retryable: true }, "error"),
-      assistantEntry("3", "réussi"),
-      turnEndEntry("4"),
-    ]);
-    expect(convertChatMessage(messages[1]!).status).toEqual({ type: "complete", reason: "stop" });
-    expect(contentOf(messages, 1)[0]).toEqual({
-      type: "data-notice",
-      data: { kind: "error", category: "upstream_unavailable" },
-    });
-  });
-
-  it("leaves a failed turn's own error to the message's error, never a notice", () => {
+  it("leaves a failed turn's own error to the message's error, never a step", () => {
     const messages = threadOf([
       userEntry("1", "go"),
       stepEntry("2", "error", { error_category: "rate_limited", retryable: true }, "error"),
@@ -262,16 +250,13 @@ describe("convertChatMessage", () => {
     });
   });
 
-  it("says a stopped turn was stopped, as a notice and as its status", () => {
+  it("says a stopped turn was stopped in its status", () => {
     const messages = threadOf([
       userEntry("1", "go"),
       assistantEntry("2", "début"),
       turnEndEntry("3", { finish_reason: "cancelled" }),
     ]);
-    expect(contentOf(messages, 1)).toEqual([
-      { type: "text", text: "début" },
-      { type: "data-notice", data: { kind: "cancelled" } },
-    ]);
+    expect(contentOf(messages, 1)).toEqual([{ type: "text", text: "début" }]);
     expect(convertChatMessage(messages[1]!).status).toEqual({
       type: "incomplete",
       reason: "cancelled",
