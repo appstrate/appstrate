@@ -1519,7 +1519,7 @@ export async function getRunningRunsForPackage(
  * Single definition of "this container has live runs", for the DELETIONS that
  * must refuse while one is executing: an organization
  * (`reserveOrgDeletion` / `deleteOrganization`) and a space (`deleteSpace`).
- * Both cascade-drop `runs`/`run_logs`, so removing the parent while a run is
+ * Both cascade-drop `runs` and their transcripts, so removing the parent while a run is
  * live rips the rows out from under a running container.
  *
  * ONE function, and one status set, because the pre-flight and the

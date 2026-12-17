@@ -394,10 +394,9 @@ describe("runRemote — happy path", () => {
     expect(writers.stderr.join("")).toContain("→ running @system/hello-world (reporting to");
 
     // Stdout carries the metric line and the `[run complete]` finalize
-    // line — same surface the local human sink emits. The CLI reads no run log.
+    // line — same surface the local human sink emits.
     const stdout = writers.stdout.join("");
     expect(stdout).toContain("[run complete]");
-    expect(calls.every((c) => !c.url.includes("/logs"))).toBe(true);
     expect(stdout).toMatch(/∑ tokens in=100 out=200 +\$0\.0123/);
   });
 
@@ -1043,7 +1042,6 @@ describe("runRemote — record-poll cadence", () => {
       (c) => c.method === "GET" && c.url.endsWith("/api/runs/run_quiet"),
     );
     expect(recordCalls).toHaveLength(3);
-    expect(calls.every((c) => !c.url.includes("/logs"))).toBe(true);
   });
 });
 

@@ -347,7 +347,7 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
         -- Postgres' 8 000-BYTE limit, else pg_notify raises and aborts the
         -- finalize transaction — orphaning the run in 'running'. 2 000 bytes
         -- is ample for a surfaced error message; the full text lives in
-        -- run_logs. Every other value here is an id, an enum or a timestamp.
+        -- the run's transcript. Every other value here is an id, an enum or a timestamp.
         'error', notify_text_budget(NEW.error, 2000),
         -- The classified model failure (the run's model_error); its sentence is
         -- bounded like error above, the rest is an enum and an integer.

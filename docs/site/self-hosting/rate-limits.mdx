@@ -44,13 +44,13 @@ The last one bounds the memory and CPU of a run. See the [run size guide](https:
 
 These cap `POST /api/runs/inline` and `POST /api/runs/inline/validate`.
 
-| Key              | Default  | Meaning                                                                                                                                  |
-| ---------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `rate_per_min`   | `60`     | Inline runs per minute, per identity on that endpoint                                                                                    |
-| `manifest_bytes` | `65536`  | Maximum size of the inline manifest                                                                                                      |
-| `prompt_bytes`   | `200000` | Maximum size of the agent prompt                                                                                                         |
-| `max_skills`     | `20`     | Maximum number of skills in an inline manifest (`0` allowed)                                                                             |
-| `retention_days` | `30`     | Days before the temporary package behind an inline run is emptied (manifest and prompt) and its run logs deleted. The run record is kept |
+| Key              | Default  | Meaning                                                                                                                                          |
+| ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `rate_per_min`   | `60`     | Inline runs per minute, per identity on that endpoint                                                                                            |
+| `manifest_bytes` | `65536`  | Maximum size of the inline manifest                                                                                                              |
+| `prompt_bytes`   | `200000` | Maximum size of the agent prompt                                                                                                                 |
+| `max_skills`     | `20`     | Maximum number of skills in an inline manifest (`0` allowed)                                                                                     |
+| `retention_days` | `30`     | Days before the temporary package behind an inline run is emptied (manifest and prompt) and its run's transcript deleted. The run record is kept |
 
 ## Proxy limits
 

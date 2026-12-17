@@ -1220,36 +1220,6 @@ describe("Runs API", () => {
     });
   });
 
-  // ─── GET /api/runs/:id/logs (retired) ─────────────────────
-
-  describe("GET /api/runs/:id/logs", () => {
-    it("is gone: a run is read through its transcript", async () => {
-      await seedAgent({ id: "@runorg/log-agent", orgId: ctx.orgId, createdBy: ctx.user.id });
-      const run = await seedRun({
-        packageId: "@runorg/log-agent",
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        userId: ctx.user.id,
-        status: "success",
-      });
-
-      const logs = await app.request(`/api/runs/${run.id}/logs`, { headers: authHeaders(ctx) });
-      expect(logs.status).toBe(404);
-      const transcript = await app.request(`/api/runs/${run.id}/transcript`, {
-        headers: authHeaders(ctx),
-      });
-      expect(transcript.status).toBe(200);
-
-      const spec = (await (await app.request("/api/openapi.json")).json()) as {
-        paths: Record<string, unknown>;
-        components: { schemas: Record<string, unknown> };
-      };
-      expect(spec.paths["/api/runs/{id}/logs"]).toBeUndefined();
-      expect(spec.components.schemas.RunLog).toBeUndefined();
-      expect(spec.paths["/api/runs/{id}/transcript"]).toBeDefined();
-    });
-  });
-
   // ─── POST /api/runs/:id/cancel ─────────────────────────────
 
   describe("POST /api/runs/:id/cancel", () => {

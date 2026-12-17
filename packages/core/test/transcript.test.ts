@@ -46,7 +46,7 @@ const toolResponse: TranscriptEntryBody = {
       is_error: false,
       duration_ms: 1200,
       acted_space_ids: ["spc_1"],
-      run_id: "run_1",
+      runId: "run_1",
     },
   ],
 };

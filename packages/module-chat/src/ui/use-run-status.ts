@@ -2,15 +2,16 @@
 
 /**
  * Follow a launched run's status in the chat: the run resource once, then its status live over
- * the run's SSE stream until it ends, and, once it ended, the AUTHORITATIVE list of what it
- * produced (`GET /api/files?runId=…&purpose=agent_output`). Its transcript is not read here: the
- * run unfolds through the shared renderer (`useRunTranscript`), on opening only.
+ * the run's SSE stream until it ends, and the AUTHORITATIVE list of what it produced
+ * (`GET /api/files?runId=…&purpose=agent_output`): once it ended, and each time its transcript
+ * announces a file while it runs (`refreshFiles`). The transcript itself is read by the shared
+ * renderer (`NestedRunBlock`), which follows a running run.
  *
  * Auth mirrors `OAuthConnectCard`: relative URLs, `credentials: "include"` (cookie session), and
  * the host's forwarded `X-Org-Id` / `X-Space-Id` for the SSE query params.
  */
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { runProducedFilesPath } from "@appstrate/core/run-and-wait-client";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { followSseStream } from "@appstrate/ui/sse-reconnect";
@@ -93,6 +94,8 @@ interface RunStatusStream {
   sweepDone: boolean;
   /** The caller may not read runs, so nothing above will ever be fetched. */
   runDenied: boolean;
+  /** Re-reads the produced files into `producedFiles` (a file was published); never `sweepDone`. */
+  refreshFiles: () => void;
 }
 
 /**
@@ -140,6 +143,8 @@ export function useRunStatus(
   const [producedFiles, setProducedFiles] = useState<ChatRunFile[]>([]);
   const [producedFilesTruncated, setProducedFilesTruncated] = useState(false);
   const [sweepDone, setSweepDone] = useState(false);
+  const refreshRef = useRef<(() => void) | null>(null);
+  const refreshFiles = useCallback(() => refreshRef.current?.(), []);
 
   // Every field above is derived from ONE run. The effect re-subscribes when
   // `runId` changes but cannot clear them (an effect body may not call
@@ -210,6 +215,7 @@ export function useRunStatus(
         return "failed";
       }
     };
+    refreshRef.current = () => void readProducedFiles();
 
     // 1. One-shot current-status fetch (best-effort). On a mid-run reload the
     //     persisted launch result only holds the transient `pending`, so the
@@ -255,6 +261,7 @@ export function useRunStatus(
     if (!sseUrl || !willTail) {
       return () => {
         cancelled = true;
+        refreshRef.current = null;
       };
     }
 
@@ -313,6 +320,7 @@ export function useRunStatus(
 
     return () => {
       cancelled = true;
+      refreshRef.current = null;
       tail.abort();
     };
     // initialStatus is read once at subscribe time; runId is the real identity.
@@ -335,5 +343,6 @@ export function useRunStatus(
     producedFilesTruncated,
     sweepDone,
     runDenied: !readsRuns,
+    refreshFiles,
   };
 }

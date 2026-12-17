@@ -150,10 +150,11 @@ export function ChatReply() {
         (readerOpen[block.id] ?? (autoOpen && running && block === tail)) || revealed;
     }
     for (const item of items) {
-      // A reasoning reads open while it is written; the reader's click takes it.
-      if (item.kind === "reasoning" || item.kind === "tool") {
-        state[item.id] = readerOpen[item.id] ?? (item.kind === "reasoning" && item.live);
-      }
+      // A reasoning reads open while it is written; the reader's click takes it. A call (a run
+      // among them) keeps its own default until the reader toggles it.
+      if (item.kind === "reasoning") state[item.id] = readerOpen[item.id] ?? item.live;
+      else if (item.kind === "tool" && readerOpen[item.id] !== undefined)
+        state[item.id] = readerOpen[item.id]!;
     }
     return state;
   }, [blocks, items, readerOpen, autoOpen, running, tail, opened]);

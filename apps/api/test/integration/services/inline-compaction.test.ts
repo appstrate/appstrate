@@ -9,11 +9,11 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "../../helpers/db.ts";
-import { packages, runs, runLogs, transcriptEntries } from "@appstrate/db/schema";
+import { packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedRun, seedRunLog, seedPackage } from "../../helpers/seed.ts";
+import { seedRun, seedPackage } from "../../helpers/seed.ts";
 import { compactInlineRuns } from "../../../src/services/inline-compaction.ts";
 import { insertShadowPackage } from "../../../src/services/inline-run.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
@@ -57,7 +57,6 @@ describe("compactInlineRuns", () => {
     const result = await compactInlineRuns(30);
     expect(result).toEqual({
       compactedPackages: 0,
-      deletedRunLogs: 0,
       deletedTranscriptEntries: 0,
     });
   });
@@ -78,7 +77,7 @@ describe("compactInlineRuns", () => {
     expect(row?.draftContent).toBe("hello");
   });
 
-  it("NULLs manifest + prompt for shadows older than retention, deletes their run_logs and transcript, preserves runs rows", async () => {
+  it("NULLs manifest + prompt for shadows older than retention, deletes their transcript, preserves runs rows", async () => {
     const shadowId = await insertShadowPackage({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
@@ -93,23 +92,18 @@ describe("compactInlineRuns", () => {
       spaceId: ctx.defaultSpaceId,
       status: "success",
     });
-    await seedRunLog({ runId: run.id, orgId: ctx.orgId, message: "old log 1" });
-    await seedRunLog({ runId: run.id, orgId: ctx.orgId, message: "old log 2" });
     await seedLogStep(run.id, ctx.orgId, "old step 1");
     await seedLogStep(run.id, ctx.orgId, "old step 2");
     await seedLogStep(run.id, ctx.orgId, "old step 3");
 
     const result = await compactInlineRuns(30);
     expect(result.compactedPackages).toBe(1);
-    expect(result.deletedRunLogs).toBe(2);
     expect(result.deletedTranscriptEntries).toBe(3);
 
     const [pkg] = await db.select().from(packages).where(eq(packages.id, shadowId));
     expect(pkg?.draftManifest).toEqual({});
     expect(pkg?.draftContent).toBe("");
 
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, run.id));
-    expect(logs).toHaveLength(0);
     expect(await transcriptOf(run.id)).toHaveLength(0);
 
     // Run row itself is preserved for accounting/audit.
@@ -147,7 +141,7 @@ describe("compactInlineRuns", () => {
 
     const second = await compactInlineRuns(30);
     expect(second.compactedPackages).toBe(0);
-    expect(second.deletedRunLogs).toBe(0);
+    expect(second.deletedTranscriptEntries).toBe(0);
   });
 
   it("skips shadows with active runs (running/pending) and preserves their logs", async () => {
@@ -175,7 +169,6 @@ describe("compactInlineRuns", () => {
       spaceId: ctx.defaultSpaceId,
       status: "running",
     });
-    await seedRunLog({ runId: runningRun.id, orgId: ctx.orgId, message: "live log" });
     await seedLogStep(runningRun.id, ctx.orgId, "live step");
 
     const pendingRun = await seedRun({
@@ -184,11 +177,10 @@ describe("compactInlineRuns", () => {
       spaceId: ctx.defaultSpaceId,
       status: "pending",
     });
-    await seedRunLog({ runId: pendingRun.id, orgId: ctx.orgId, message: "queued log" });
+    await seedLogStep(pendingRun.id, ctx.orgId, "queued step");
 
     const result = await compactInlineRuns(30);
     expect(result.compactedPackages).toBe(0);
-    expect(result.deletedRunLogs).toBe(0);
     expect(result.deletedTranscriptEntries).toBe(0);
 
     // Manifest + prompt + logs preserved on both shadows.
@@ -196,15 +188,12 @@ describe("compactInlineRuns", () => {
     expect(runningPkg?.draftManifest).not.toEqual({});
     expect(runningPkg?.draftContent).toBe("still running");
 
-    const runningLogs = await db.select().from(runLogs).where(eq(runLogs.runId, runningRun.id));
-    expect(runningLogs).toHaveLength(1);
     expect(await transcriptOf(runningRun.id)).toHaveLength(1);
 
     const [pendingPkg] = await db.select().from(packages).where(eq(packages.id, pendingShadow));
     expect(pendingPkg?.draftManifest).not.toEqual({});
 
-    const pendingLogs = await db.select().from(runLogs).where(eq(runLogs.runId, pendingRun.id));
-    expect(pendingLogs).toHaveLength(1);
+    expect(await transcriptOf(pendingRun.id)).toHaveLength(1);
   });
 
   it("compacts a shadow once its active run terminates", async () => {
@@ -225,7 +214,7 @@ describe("compactInlineRuns", () => {
       spaceId: ctx.defaultSpaceId,
       status: "running",
     });
-    await seedRunLog({ runId: run.id, orgId: ctx.orgId, message: "log" });
+    await seedLogStep(run.id, ctx.orgId, "step");
 
     const first = await compactInlineRuns(30);
     expect(first.compactedPackages).toBe(0);
@@ -234,7 +223,7 @@ describe("compactInlineRuns", () => {
 
     const second = await compactInlineRuns(30);
     expect(second.compactedPackages).toBe(1);
-    expect(second.deletedRunLogs).toBe(1);
+    expect(second.deletedTranscriptEntries).toBe(1);
   });
 
   it("honors the retentionDays parameter (shorter window compacts more)", async () => {

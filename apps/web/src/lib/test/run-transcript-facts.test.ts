@@ -2,27 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
-import {
-  publishedFileCount,
-  publishedFilesWatcher,
-  runTurnRows,
-  transcriptOutput,
-} from "../run-transcript-facts";
-
-const published = (id: string, name: string): PublicTranscriptEntry => ({
-  id,
-  kind: "step",
-  type: "file_published",
-  level: "info",
-  data: {
-    file_id: `fil_${id}`,
-    uri: `file://${name}`,
-    name,
-    mime: "text/plain",
-    size: 1,
-    sha256: "x",
-  },
-});
+import { runTurnRows, transcriptOutput } from "../run-transcript-facts";
 
 describe("runTurnRows", () => {
   it("is one row per assistant message with usage, its context the prompt the provider saw", () => {
@@ -104,20 +84,5 @@ describe("transcriptOutput", () => {
       a: 1,
     });
     expect(transcriptOutput([])).toBeNull();
-  });
-});
-
-describe("published files", () => {
-  it("counts the files the run published", () => {
-    expect(publishedFileCount([published("1", "a.md"), published("2", "b.md")])).toBe(2);
-  });
-
-  it("calls a growth news, never the count the page started from", () => {
-    const grew = publishedFilesWatcher();
-    expect(grew(2)).toBe(false);
-    expect(grew(2)).toBe(false);
-    expect(grew(3)).toBe(true);
-    expect(grew(3)).toBe(false);
-    expect(grew(5)).toBe(true);
   });
 });

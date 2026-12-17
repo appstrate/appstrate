@@ -77,7 +77,7 @@ const toolCallResponsePartSchema = z.strictObject({
   /** How a reader draws the response, when only the response says it (the chat's MCP `_meta`). */
   presentation: toolPresentationSchema.optional(),
   /** The run this response names (a launch, a wait), which a reader nests. */
-  run_id: z.string().min(1).optional(),
+  runId: z.string().min(1).optional(),
 });
 
 /** A file of the platform's store (`appfile://`) or a staged upload (`upload://`), by reference. */

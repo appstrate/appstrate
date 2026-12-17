@@ -142,9 +142,9 @@ export const chatSessionSpaces = pgTable(
 
 /**
  * The conversations' messages as the chat stored them before its transcript
- * (`transcript_entries`, owner `chat_session_id`). Nothing writes this table any
- * more: the conversion script of `scripts/migration/` reads it into transcript
- * entries, and the release after it drops the table.
+ * (`transcript_entries`, owner `chat_session_id`), kept one release for the
+ * conversion script `scripts/migration/0074-unified-transcript.ts`, its one
+ * reader; nothing writes it. The following release drops it.
  */
 /** An AI SDK `UIMessage` without its `id`, declared structurally (no `ai` dep here). */
 export interface ChatMessageContent {
@@ -167,13 +167,6 @@ export const chatMessages = pgTable(
   },
   (table) => [
     unique("uq_chat_messages_session_message").on(table.sessionId, table.messageId),
-    // Filter + sort for every thread read (migration 0052). All three readers
-    // filter `session_id`; two then `ORDER BY seq` (ASC for the full thread,
-    // DESC LIMIT 1 for the message the next turn follows, on the hot path
-    // before inference). The UNIQUE index above serves the filter but orders by
-    // `message_id` — a client-generated identity — so both sorted reads had to
-    // sort. A btree walks backwards, so this one index serves both directions.
-    // Not UNIQUE: `seq` is the PRIMARY KEY, so the pair is unique already.
     index("idx_chat_messages_session_seq").on(table.sessionId, table.seq),
   ],
 );

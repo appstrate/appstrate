@@ -4,7 +4,7 @@
  * A tool call that names a run, read off the call and its response: pure. A call launching a run
  * (`run_and_wait`, `invoke_operation` of `runAgent` / `runInline`, the same reached through an
  * integration's `<ns>__` prefix) is a run from its first chunk; any call whose response the server
- * stamped with a `run_id` is one too. The renderer draws such a call as that run (`nested-run.tsx`).
+ * stamped with a `runId` is one too. The renderer draws such a call as that run (`nested-run.tsx`).
  */
 
 import { terminalRunStatusValues } from "@appstrate/core/run-status";
@@ -67,8 +67,7 @@ export function runCallOf(item: ToolCallItem): RunCall | null {
   if (!response) return launch ? { runId: null, launchFailed: false } : null;
   const resource = response.is_error ? null : runResource(response.response);
   // A run resource names the run of a launch only: a read returning one is not that run.
-  const runId =
-    response.run_id ?? (launch && typeof resource?.id === "string" ? resource.id : null);
+  const runId = response.runId ?? (launch && typeof resource?.id === "string" ? resource.id : null);
   if (!runId)
     return launch && item.state !== "success" ? { runId: null, launchFailed: true } : null;
   const status = typeof resource?.status === "string" ? resource.status : undefined;

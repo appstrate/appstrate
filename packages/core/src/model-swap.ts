@@ -139,8 +139,7 @@ const ALIAS_UPSTREAM_ERROR_MESSAGE = "Upstream model error";
  *        words ("billing", "quota exceeded", "insufficient_quota", …) this
  *        boundary has already replaced with "Upstream model error".
  *      - the platform's own `classifyModelError` (`./model-error`), which
- *        drives `run_logs.data.error_retryable` on the run trail and the chat
- *        surface's retry affordance through `classifyClientTurnError`. It
+ *        drives the chat surface's retry affordance through `classifyClientTurnError`. It
  *        reads the `(status N)` hint — via `\b[45]\d\d\b` when no envelope
  *        status was unwrapped — and treats the STATUS as authoritative over
  *        the prose around it: any 4xx is terminal, any 5xx transient.

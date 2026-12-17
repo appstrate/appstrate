@@ -110,7 +110,7 @@ function toolCall(
       : extractErrorMessage(response?.is_error ? response.response : outcomePayloadOf(result));
   const presentation = outcome?.presentation ?? call.presentation;
   const spaceId = outcomeSpaceOf(outcome);
-  const runId = response?.run_id ?? (result !== undefined ? extractRunId(result) : undefined);
+  const runId = response?.runId ?? (result !== undefined ? extractRunId(result) : undefined);
   return {
     toolCallId: call.id,
     messageId: message.id,

@@ -4,8 +4,8 @@
  * Inline-run compaction worker.
  *
  * Daily BullMQ job that NULLs the manifest+prompt of shadow packages older
- * than `INLINE_RUN_LIMITS.retention_days` and deletes their runs' run_logs and
- * transcript entries.
+ * than `INLINE_RUN_LIMITS.retention_days` and deletes their runs' transcript
+ * entries.
  * Preserves `runs` metadata (id, status, cost, duration, tokens) for
  * accounting. Cascade delete is NEVER used — a hard DELETE on a shadow
  * package would cascade to `runs` via FK.
@@ -17,7 +17,7 @@
 
 import { and, eq, lt, notInArray, sql, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { packages, runs, runLogs, transcriptEntries } from "@appstrate/db/schema";
+import { packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { createQueue } from "../infra/queue/index.ts";
 import type { JobQueue } from "../infra/queue/index.ts";
 import { logger } from "../lib/logger.ts";
@@ -29,7 +29,6 @@ import { getInlineRunLimits } from "./run-limits.ts";
 
 interface CompactionResult {
   compactedPackages: number;
-  deletedRunLogs: number;
   deletedTranscriptEntries: number;
 }
 
@@ -69,7 +68,7 @@ export async function compactInlineRuns(retentionDays: number): Promise<Compacti
     );
 
   if (candidates.length === 0) {
-    return { compactedPackages: 0, deletedRunLogs: 0, deletedTranscriptEntries: 0 };
+    return { compactedPackages: 0, deletedTranscriptEntries: 0 };
   }
 
   const candidateIds = candidates.map((c) => c.id);
@@ -84,7 +83,7 @@ export async function compactInlineRuns(retentionDays: number): Promise<Compacti
     })
     .where(inArray(packages.id, candidateIds));
 
-  // 3. Delete the run_logs and transcript entries of their terminal runs. Keep the `runs` rows
+  // 3. Delete the transcript entries of their terminal runs. Keep the `runs` rows
   //    intact.
   //    Belt-and-braces: the candidate query already rejects shadows with
   //    active runs, but filtering again here ensures a run that just flipped
@@ -96,15 +95,9 @@ export async function compactInlineRuns(retentionDays: number): Promise<Compacti
       and(inArray(runs.packageId, candidateIds), notInArray(runs.status, ["pending", "running"])),
     );
 
-  let deletedRunLogs = 0;
   let deletedTranscriptEntries = 0;
   if (affectedRuns.length > 0) {
     const runIds = affectedRuns.map((r) => r.id);
-    const deleted = await db
-      .delete(runLogs)
-      .where(inArray(runLogs.runId, runIds))
-      .returning({ id: runLogs.id });
-    deletedRunLogs = deleted.length;
     const deletedEntries = await db
       .delete(transcriptEntries)
       .where(inArray(transcriptEntries.runId, runIds))
@@ -114,12 +107,11 @@ export async function compactInlineRuns(retentionDays: number): Promise<Compacti
 
   logger.info("Inline compaction finished", {
     compactedPackages: candidateIds.length,
-    deletedRunLogs,
     deletedTranscriptEntries,
     retentionDays,
   });
 
-  return { compactedPackages: candidateIds.length, deletedRunLogs, deletedTranscriptEntries };
+  return { compactedPackages: candidateIds.length, deletedTranscriptEntries };
 }
 
 // ---------------------------------------------------------------------------

@@ -488,6 +488,11 @@ export const runs = pgTable(
   ],
 );
 
+/**
+ * A run's events as runs recorded them before the transcript (`transcript_entries`), kept one
+ * release for the data script `scripts/migration/0074-unified-transcript.ts`, which empties it;
+ * nothing else reads or writes it. The following release drops it.
+ */
 export const runLogs = pgTable(
   "run_logs",
   {
@@ -508,8 +513,6 @@ export const runLogs = pgTable(
   (table) => [
     index("idx_run_logs_lookup").on(table.runId, table.id),
     index("idx_run_logs_org_id").on(table.orgId),
-    // `level` has a fixed domain but `type` is intentionally open-ended
-    // (progress/event kinds modules invent freely).
     check("run_logs_level_valid", sql`level IN ('debug', 'info', 'warn', 'error')`),
   ],
 );

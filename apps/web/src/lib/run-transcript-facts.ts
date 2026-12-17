@@ -2,7 +2,7 @@
 
 /**
  * What a run's page reads off its transcript besides the Journal: the per-turn usage table, the
- * structured output it recorded, the files it published. Pure.
+ * structured output it recorded. Pure.
  */
 
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
@@ -61,22 +61,4 @@ export function transcriptOutput(
     if (output) return output;
   }
   return null;
-}
-
-/** How many files the run published so far: each one moves its file list. */
-export function publishedFileCount(entries: readonly PublicTranscriptEntry[]): number {
-  return entries.filter((entry) => entry.kind === "step" && entry.type === "file_published").length;
-}
-
-/**
- * Says when the run published a file since it was last asked: the first count seen is the page's
- * starting point (the file list read with the page holds those), every growth after it is news.
- */
-export function publishedFilesWatcher(): (count: number) => boolean {
-  let seen: number | null = null;
-  return (count) => {
-    const grew = seen !== null && count > seen;
-    if (seen === null || count > seen) seen = count;
-    return grew;
-  };
 }

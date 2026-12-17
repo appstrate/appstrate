@@ -35,8 +35,7 @@ export {
  * True for an `image/*` mime — the only content any surface renders as a
  * thumbnail (the file tiles, the chat attachment chips).
  *
- * Lives here, not in the web shell, for the same reason
- * `PUBLISHED_FILE_LOG_EVENT` lives in `@appstrate/core/file-uri`: two
+ * Lives here, not in the web shell, because two
  * independent renderers of the same file rows — the shell's file surfaces and
  * the chat module's attachment chips — must agree on which rows get a
  * thumbnail, and each kept its own verbatim copy of the predicate. The shell's

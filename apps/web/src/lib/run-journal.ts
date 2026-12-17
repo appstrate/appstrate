@@ -24,7 +24,7 @@ export function transcriptExport(
 ): { filename: string; json: string } {
   return {
     filename: `run-${runId}-transcript.json`,
-    json: `${JSON.stringify({ run_id: runId, entries }, null, 2)}\n`,
+    json: `${JSON.stringify({ runId, entries }, null, 2)}\n`,
   };
 }
 

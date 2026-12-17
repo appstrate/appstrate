@@ -264,7 +264,7 @@ function toolResponseOf(part: Json, id: string): ToolResponsePart | undefined {
       : {}),
     ...(acted?.length ? { acted_space_ids: acted } : {}),
     ...(meta?.presentation ? { presentation: meta.presentation } : {}),
-    ...(runId ? { run_id: runId } : {}),
+    ...(runId ? { runId } : {}),
   };
 }
 

@@ -125,8 +125,9 @@ export function blockRenderer(
         const props: NestedRunBlockProps = {
           item,
           call,
-          open: open[item.id] ?? false,
+          open: open[item.id],
           onOpenChange: (next) => onOpenChange(item.id, next),
+          aroundRunning: running,
           breakout: slots?.breakout?.(item),
         };
         return line(item, slots?.run ? slots.run(props, isTail) : <NestedRunBlock {...props} />);

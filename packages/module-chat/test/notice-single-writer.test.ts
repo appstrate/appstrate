@@ -327,8 +327,8 @@ describe("persistNotice single-writer guard", () => {
   it("still signals the owner after a write commits", async () => {
     // `persistNotice` raises the signal after its transaction returns, not from
     // inside it (the `pg_notify` rides the pooled `db`, a different connection,
-    // and used to autocommit before the notice row did: the SSE fan-out fired and
-    // the client refetched a transcript without the notice). The ordering itself
+    // so raised inside it would autocommit before the notice row: the SSE fan-out
+    // would fire and the client refetch a transcript without the notice). The ordering itself
     // needs two real backends to observe; what this pins is that both writers
     // fire at all.
     const sessionId = await createSession();

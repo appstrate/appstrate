@@ -31,6 +31,7 @@
     "./transcript/transcript-text": "./src/transcript/transcript-text.ts",
     "./transcript/run-call": "./src/transcript/run-call.ts",
     "./transcript/nested-run-host": "./src/transcript/nested-run-host.ts",
+    "./transcript/published-files": "./src/transcript/published-files.ts",
     "./transcript/*": "./src/transcript/*.tsx",
     "./local-storage": "./src/local-storage.ts",
     "./lucide-names": "./src/lucide-names.ts",

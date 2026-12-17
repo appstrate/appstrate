@@ -184,10 +184,9 @@ export const appstrateResumeSchema = z.strictObject({
 export type AppstrateResumeMetadata = z.infer<typeof appstrateResumeSchema>;
 
 /**
- * What the chat stamps on an AI SDK tool part under `providerMetadata.appstrate`, persisted in
- * `chat_messages.content` (`callProviderMetadata` on the call, `resultProviderMetadata` on the
- * outcome, a failure's included). One shape, each side filling its own fields; camelCase like
- * `appstrate.turn` (CASING_CONVENTIONS 4o), but `presentation` is the MCP wire object, carried as is.
+ * The `providerMetadata.appstrate` of a tool part stored in `chat_messages.content`
+ * (`callProviderMetadata` on the call, `resultProviderMetadata` on the outcome), read by the data
+ * scripts that convert those rows (`scripts/migration/`); goes with the table.
  */
 const appstrateToolPartMetadataSchema = z.object({
   /** Call side: the call is a lookup (a tool that only reads). */

@@ -4,9 +4,10 @@
  * A run a tool call names, drawn as that run wherever the call is (a chat reply, a run's Journal,
  * a run nested in either): folded, a header and what the run is at (« en cours · 12 étapes », its
  * outcome); opened, the run's whole transcript, live, through the same {@link TranscriptView},
- * which draws any run inside it the same way. Its transcript is read from its first opening on,
- * never before. A run already open higher up is not opened again: its line says so and links to
- * its page.
+ * which draws any run inside it the same way. It reads open while it is known to run (the host
+ * reports it running, or the transcript around it still runs) and folded once settled, until the
+ * reader toggles it. Its transcript is read from its first opening on, never before. A run already open
+ * higher up is not opened again: its line says so and links to its page.
  */
 
 import * as React from "react";
@@ -23,6 +24,7 @@ import {
 import { CallLine, CallName } from "./call-step.tsx";
 import { isTerminalRunStatus, runCallLabel, runSummary, type RunCall } from "./run-call.ts";
 import { NestedRunHostContext, OpenRunsContext } from "./nested-run-host.ts";
+import { usePublishedFiles } from "./published-files.ts";
 import { useRunTranscript } from "./run-transcript.ts";
 import { transcriptBlocks, transcriptItems, type ToolCallItem } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
@@ -51,6 +53,8 @@ export interface NestedRunSlot {
   under?: React.ReactNode;
   /** Props of the block's root (the chat's reveal anchor). */
   root?: React.HTMLAttributes<HTMLDivElement> & Record<`data-${string}`, string | undefined>;
+  /** Called each time the run's transcript, once read, announces a file not seen yet. */
+  onFilesPublished?: () => void;
 }
 
 const NESTED_HEIGHT = 384;
@@ -58,8 +62,11 @@ const NESTED_HEIGHT = 384;
 export interface NestedRunBlockProps {
   item: ToolCallItem;
   call: RunCall;
-  open: boolean;
+  /** What the reader chose; `undefined` until they toggle it. */
+  open: boolean | undefined;
   onOpenChange: (open: boolean) => void;
+  /** The transcript around the call still runs. */
+  aroundRunning: boolean;
   slot?: NestedRunSlot | undefined;
   /** What the call keeps in view under the run (its connect cards). */
   breakout?: React.ReactNode;
@@ -70,6 +77,7 @@ export function NestedRunBlock({
   call,
   open,
   onOpenChange,
+  aroundRunning,
   slot,
   breakout,
 }: NestedRunBlockProps) {
@@ -81,15 +89,6 @@ export function NestedRunBlock({
   // A run launched inside this one is read in this run's space by default.
   const innerHost = React.useMemo(() => (host ? { ...host, spaceId } : null), [host, spaceId]);
   const looping = runId !== null && ancestors.includes(runId);
-  // Read from its first opening on, so a folded run keeps counting its steps.
-  const [opened, setOpened] = React.useState(open);
-  if (open && !opened) setOpened(true);
-  const reading = useRunTranscript(opened && host && runId && !looping ? runId : null, {
-    orgId: host?.orgId ?? "",
-    spaceId,
-    viewAs: host?.viewAs ?? null,
-    readPage: host?.readPage ?? noPage,
-  });
   const [innerOpen, setInnerOpen] = React.useState<Record<string, boolean>>({});
 
   const status = slot?.status ?? call.status ?? (item.state === "running" ? "running" : undefined);
@@ -97,6 +96,19 @@ export function NestedRunBlock({
   const launching = runId === null && !launchFailed;
   const unreadable = slot?.unreadable === true;
   const inFlight = !terminal && !launchFailed && !unreadable;
+  // A launch's stored `pending` says nothing of a run launched by a settled transcript: only a
+  // reported status opens that one, so a reloaded history does not flash open.
+  const shown = open ?? (inFlight && (slot?.status !== undefined || aroundRunning));
+  // Read from its first opening on, so a folded run keeps counting its steps.
+  const [opened, setOpened] = React.useState(shown);
+  if (shown && !opened) setOpened(true);
+  const reading = useRunTranscript(opened && host && runId && !looping ? runId : null, {
+    orgId: host?.orgId ?? "",
+    spaceId,
+    viewAs: host?.viewAs ?? null,
+    readPage: host?.readPage ?? noPage,
+  });
+  usePublishedFiles(reading, slot?.onFilesPublished, { firstReadIsNews: true });
   const items = React.useMemo(
     () => transcriptItems(reading.entries, reading.live, { running: inFlight }),
     [reading.entries, reading.live, inFlight],
@@ -139,7 +151,7 @@ export function NestedRunBlock({
   const canOpen = runId !== null && host !== null && !unreadable;
 
   let body: React.ReactNode = null;
-  if (open && canOpen) {
+  if (shown && canOpen) {
     if (looping) {
       body = <p className="text-muted-foreground text-xs">{t("transcript.run.alreadyOpen")}</p>;
     } else if (reading.status === "missing") {
@@ -178,7 +190,7 @@ export function NestedRunBlock({
       data-run-id={runId ?? undefined}
     >
       {canOpen ? (
-        <Collapsible open={open} onOpenChange={onOpenChange}>
+        <Collapsible open={shown} onOpenChange={onOpenChange}>
           <CallLine
             lead={lead}
             control={

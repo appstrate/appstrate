@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useRunTranscript,
   type RunTranscriptPageReader,
 } from "@appstrate/ui/transcript/run-transcript";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
+import { usePublishedFiles } from "@appstrate/ui/transcript/published-files";
 import type { NestedRunHost } from "@appstrate/ui/transcript/nested-run-host";
 import { client } from "../api/client";
 import { ApiError } from "../api/errors";
 import { invalidateOrgDetail, invalidatePaths, runKeys } from "../lib/query-keys";
-import { publishedFileCount, publishedFilesWatcher } from "../lib/run-transcript-facts";
 import { scopeHeader } from "../lib/scoping-headers";
 import { useViewAsHeader } from "../stores/view-as-store";
 import { runRest } from "../lib/addresses";
@@ -86,13 +86,9 @@ export function useRefreshOnPublishedFiles(
 ) {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
-  const [watch] = useState(publishedFilesWatcher);
-  const count = publishedFileCount(transcript.entries);
-  const ready = transcript.status === "ready";
-  useEffect(() => {
-    if (!ready || !watch(count)) return;
+  usePublishedFiles(transcript, () => {
     void invalidatePaths(qc, ["/api/files"]);
     void qc.invalidateQueries({ queryKey: runKeys.detail(orgId, spaceId, runId) });
     void invalidateOrgDetail(qc);
-  }, [count, ready, watch, qc, orgId, spaceId, runId]);
+  });
 }

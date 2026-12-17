@@ -228,7 +228,7 @@ describe("transcript driver — tool responses", () => {
         response: { content: [{ type: "text", text: '{"body":{"id":"run_abc"}}' }] },
         is_error: false,
         duration_ms: 250,
-        run_id: "run_abc",
+        runId: "run_abc",
       },
       { type: "tool_call_response", id: "b", response: "nope", is_error: true, duration_ms: 0 },
     ]);

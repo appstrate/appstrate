@@ -17,9 +17,8 @@
  * instead (the platform, `PI_IMAGE` and `SIDECAR_IMAGE` checked at boot); their
  * runner sends the header too, it costs nothing.
  *
- * History: `1` — the first versioned protocol. `2` — a run reports its transcript as
- * `appstrate.transcript.entry` events (one settled entry each); the `appstrate.progress`,
- * `appstrate.error`, `output.emitted` and `file.published` events are gone (#2715).
+ * Versions: `1` — the first versioned protocol. `2` — a run reports its transcript as
+ * `appstrate.transcript.entry` events, one settled entry each, and no other progress event.
  */
 export const RUNNER_PROTOCOL_VERSION = "2";
 

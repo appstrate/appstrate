@@ -4,7 +4,7 @@
  * Agent (package) deletion preserves observability — locks down the intent of
  * migration 0017 (`runs.package_id` is `ON DELETE SET NULL`). Deleting a package
  * orphans its runs (package_id = NULL, denormalized agent_scope/agent_name kept)
- * rather than deleting them, so their run_logs and llm_usage rows — still
+ * rather than deleting them, so their transcript and llm_usage rows — still
  * attached to the surviving run — are untouched. Deletion succeeds with 204.
  *
  * (Distinct from run DELETION, which detaches llm_usage to run_id = NULL — see
@@ -18,9 +18,10 @@ import { createRun } from "../../../src/services/state/runs.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
-import { seedAgent, seedRun, seedRunLog, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
+import { seedAgent, seedRun, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { assertDbHas, assertDbMissing } from "../../helpers/assertions.ts";
-import { packages, runs, runLogs, llmUsage } from "@appstrate/db/schema";
+import { packages, runs, transcriptEntries, llmUsage } from "@appstrate/db/schema";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
 
 const app = getTestApp();
 
@@ -34,7 +35,7 @@ describe("DELETE /api/packages/agents/:scope/:name — observability preservatio
 
   it("returns 204 and orphans the run when agent had terminated runs with llm_usage", async () => {
     // Seed an agent with one terminated run carrying both runner-source
-    // llm_usage (the trigger of the original 500) and run_logs.
+    // llm_usage (the trigger of the original 500) and a transcript.
     await seedAgent({
       id: "@delorg/zombie",
       orgId: ctx.orgId,
@@ -52,10 +53,12 @@ describe("DELETE /api/packages/agents/:scope/:name — observability preservatio
       completedAt: new Date(),
     });
 
-    await seedRunLog({
+    await db.insert(transcriptEntries).values({
       runId: run.id,
       orgId: ctx.orgId,
-      message: "log line for posterity",
+      turnId: run.id,
+      kind: "step",
+      entry: transcriptStep("log", "info", { message: "log line for posterity" }),
     });
 
     await db.insert(llmUsage).values({
@@ -87,11 +90,13 @@ describe("DELETE /api/packages/agents/:scope/:name — observability preservatio
     expect(orphan!.cost).toBe(0.0042);
     expect(orphan!.status).toBe("success");
 
-    // run_logs survive (FK to runs.id with CASCADE — but the run itself
+    // The transcript survives (FK to runs.id with CASCADE — but the run itself
     // is alive, so cascade does not fire).
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, run.id));
-    expect(logs.length).toBe(1);
-    expect(logs[0]!.message).toBe("log line for posterity");
+    const entries = await db
+      .select()
+      .from(transcriptEntries)
+      .where(eq(transcriptEntries.runId, run.id));
+    expect(entries.length).toBe(1);
 
     // llm_usage rows survive, still attached — the run is alive (package
     // delete only nulled runs.package_id), so nothing detaches them.

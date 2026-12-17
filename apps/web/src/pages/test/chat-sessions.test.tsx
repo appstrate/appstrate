@@ -57,7 +57,10 @@ function runBlock(
   };
   const call = runCallOf(item)!;
   return (
-    <ChatRunBlock props={{ item, call, open: false, onOpenChange: () => {} }} waitedOn={false} />
+    <ChatRunBlock
+      props={{ item, call, open: false, aroundRunning: false, onOpenChange: () => {} }}
+      waitedOn={false}
+    />
   );
 }
 
@@ -216,7 +219,7 @@ describe("chat surfaces held to the caller's grants", () => {
         <ChatHostProvider value={hostWith(granted)}>
           {runBlock(
             { id: "run_1", status: "running", packageId: "@acme/bot" },
-            { run_id: "run_1", acted_space_ids: ["spc_b"] },
+            { runId: "run_1", acted_space_ids: ["spc_b"] },
           )}
         </ChatHostProvider>,
       );

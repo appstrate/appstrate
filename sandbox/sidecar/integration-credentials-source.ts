@@ -57,8 +57,8 @@ import { platformUrl, postToPlatform } from "./platform-post.ts";
  *
  * Tagging the source-side reconnect signal with a stable `category` makes the
  * two classes machine-distinguishable in the sidecar log stream (and is the
- * seam a future run_logs relay would key on). Streaming these to run_logs is
- * deliberately deferred — this only categorises the existing log lines.
+ * seam a relay into the run's transcript would key on). This only categorises
+ * the existing log lines.
  */
 const CREDENTIAL_FAILURE_RECONNECT_REQUIRED = "reconnect_required" as const;
 

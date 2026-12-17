@@ -179,7 +179,7 @@ describe("a run the reply launched", () => {
         toolResponsePart(
           "c_run",
           { id: "run_1", status: "success", packageId: "@acme/digest" },
-          { run_id: "run_1", acted_space_ids: ["spc_1"] },
+          { runId: "run_1", acted_space_ids: ["spc_1"] },
         ),
       ]),
       assistantEntry("e_b", "Terminé."),

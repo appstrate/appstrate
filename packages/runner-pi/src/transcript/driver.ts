@@ -427,7 +427,7 @@ export function createTranscriptDriver(
             ...(startedAt !== undefined ? { duration_ms: Math.max(0, now() - startedAt) } : {}),
             ...(kept.actedSpaceIds?.length ? { acted_space_ids: kept.actedSpaceIds } : {}),
             ...(kept.presentation ? { presentation: kept.presentation } : {}),
-            ...(runId ? { run_id: runId } : {}),
+            ...(runId ? { runId } : {}),
           },
         ],
       });

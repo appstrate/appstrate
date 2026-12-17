@@ -4,7 +4,8 @@
  * A run the conversation launched, as the thread draws it: the shared nested run
  * (`NestedRunBlock`, its transcript unfolding under it), with what the chat says of it. Its live
  * status (the run's own stream, `useRunStatus`), the agent's name and glyph, the run page's link,
- * the files it produced under it (the one file of a run the user watched end opens by itself),
+ * the files it produced under it, re-read each time its transcript announces one (the one file of
+ * a run the user watched end opens by itself),
  * the spark while the turn waits on it, the context panel's reveal anchor. A live run the reader
  * may not read says so rather than running forever.
  */
@@ -152,6 +153,7 @@ export function ChatRunBlock({
           </>
         ),
         root: { ...anchor, className: `rounded-sm ${REVEAL_RING_CLASS}` },
+        onFilesPublished: live.refreshFiles,
       }}
     />
   );

@@ -272,8 +272,8 @@ export interface PiRunnerOptions {
   /** Pi SDK context compaction. Default `true`; see {@link derivePiCompactionSettings}. */
   modelCompaction?: boolean;
   /**
-   * {@link model}'s window is `DEFAULT_CONTEXT_WINDOW`, the launcher declared none. Not read since
-   * the transcript replaced the per-turn breadcrumb that reported the window.
+   * {@link model}'s window is `DEFAULT_CONTEXT_WINDOW`, the launcher declared none: each assistant
+   * message records it as `context_window_assumed`.
    */
   contextWindowAssumed?: true;
   /**
@@ -397,7 +397,7 @@ export function derivePiCompactionSettings(
  *
  * - `UPSTREAM_MESSAGE_MAX_CHARS` bounds the ARCHIVAL copy in
  *   `RunError.context` — the structured channel, documented as bounded ("sinks
- *   may truncate large payloads"), which lands in a `run_logs.data` jsonb.
+ *   may truncate large payloads"), which lands in the run's transcript.
  *   2000 chars is well past any real provider error.
  * - `UPSTREAM_SUMMARY_MAX_CHARS` bounds the HUMAN copy appended to
  *   `RunError.message` — a tenth of the archival budget, because that channel

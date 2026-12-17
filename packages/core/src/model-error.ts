@@ -172,8 +172,7 @@ export function modelErrorReason(message: string): ModelErrorReason | undefined 
  * prose used to hand every one of them to the transient branch below on the
  * strength of the word "upstream". `413` is the case that makes it concrete:
  * an oversized prompt is unfixable by retrying, and it was being offered a
- * retry on both the run trail (`run_logs.data.error_retryable`) and the chat
- * surface. The status is authoritative over the prose that surrounds it.
+ * retry on the chat surface. The status is authoritative over the prose that surrounds it.
  *
  * Statuses this predicate ADDS to the terminal side beyond the forwardable
  * fourteen — `422` (Mistral's request-validation code), `431`, and every other

@@ -288,7 +288,7 @@ describe("conversationTools", () => {
             toolResponsePart("c1", mcp({ id: "run_1", status: "success" })),
             toolResponsePart("c2", mcp({ status: 201, body: { id: "run_2", status: "pending" } })),
             toolResponsePart("c3", mcp({ status: 200, body: { id: "conn_1" } })),
-            toolResponsePart("c4", mcp({ status: 202 }), { run_id: "run_4" }),
+            toolResponsePart("c4", mcp({ status: 202 }), { runId: "run_4" }),
           ],
         ),
       ),

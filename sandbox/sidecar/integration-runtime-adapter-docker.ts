@@ -611,7 +611,7 @@ async function mkdirStagedParents(dir: string, root: string): Promise<void> {
  *     `no variable name on line '=<value>'` — quoting the whole line, i.e. the
  *     DECRYPTED credential, into the integration's `failed` error on
  *     `GET /integrations` — relayed verbatim into the run's org-visible
- *     `run_logs`, and readable by a prompt-injectable model;
+ *     transcript, and readable by a prompt-injectable model;
  *   - a key containing `=` silently sets a DIFFERENT variable, because docker
  *     splits each line on its first `=`;
  *   - a key containing `\n`, a leading `#` or leading whitespace re-opens the

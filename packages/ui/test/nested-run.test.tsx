@@ -33,7 +33,7 @@ const t = (key: string, params?: Record<string, string | number>) =>
 function call(
   name: string,
   args: unknown,
-  response?: { response: unknown; run_id?: string; is_error?: boolean },
+  response?: { response: unknown; runId?: string; is_error?: boolean },
   state: ToolCallItem["state"] = response ? "success" : "running",
 ): ToolCallItem {
   return {
@@ -52,7 +52,7 @@ function call(
             id: "c1",
             is_error: response.is_error ?? false,
             response: response.response,
-            ...(response.run_id ? { run_id: response.run_id } : {}),
+            ...(response.runId ? { runId: response.runId } : {}),
           },
         }
       : {}),
@@ -65,7 +65,7 @@ const AGENT = { scope: "@acme", name: "digest" };
 const launched = (status: string) =>
   call("run_and_wait", AGENT, {
     response: { id: "run_1", status, packageId: "@acme/digest" },
-    run_id: "run_1",
+    runId: "run_1",
   });
 
 describe("runCallOf", () => {
@@ -93,7 +93,7 @@ describe("runCallOf", () => {
       launchFailed: false,
     });
     // Any call whose response stamps a run is that run.
-    expect(isRunCall(call("get_run", {}, { response: {}, run_id: "run_3" }))).toBe(true);
+    expect(isRunCall(call("get_run", {}, { response: {}, runId: "run_3" }))).toBe(true);
   });
 
   it("says a launch that started no run failed, and leaves every other call alone", () => {
@@ -161,8 +161,21 @@ function render(node: React.ReactNode, withHost = true) {
   );
 }
 
-function block(item: ToolCallItem, open = false) {
-  return <NestedRunBlock item={item} call={runCallOf(item)!} open={open} onOpenChange={() => {}} />;
+function block(
+  item: ToolCallItem,
+  open?: boolean,
+  { aroundRunning = false, status }: { aroundRunning?: boolean; status?: string } = {},
+) {
+  return (
+    <NestedRunBlock
+      item={item}
+      call={runCallOf(item)!}
+      open={open}
+      onOpenChange={() => {}}
+      aroundRunning={aroundRunning}
+      slot={status ? { status } : undefined}
+    />
+  );
 }
 
 describe("NestedRunBlock", () => {
@@ -195,6 +208,32 @@ describe("NestedRunBlock", () => {
     const html = render(block(launched("running"), true));
     expect(html).toContain('aria-expanded="true"');
     expect(html).toContain("transcript.run.loading");
+  });
+
+  it("reads open while the host reports the run running, folded once it settled", () => {
+    const running = render(block(launched("pending"), undefined, { status: "running" }));
+    expect(running).toContain('aria-expanded="true"');
+    expect(running).toContain("transcript.run.loading");
+    const settled = render(block(launched("pending"), undefined, { status: "success" }));
+    expect(settled).toContain('aria-expanded="false"');
+  });
+
+  it("reads a launch open while the transcript around it runs, never from a settled one", () => {
+    expect(render(block(launched("pending"), undefined, { aroundRunning: true }))).toContain(
+      'aria-expanded="true"',
+    );
+    // A stored `pending` says nothing of the run once the transcript that launched it settled.
+    expect(render(block(launched("pending")))).toContain('aria-expanded="false"');
+    expect(render(block(launched("success"), undefined, { aroundRunning: true }))).toContain(
+      'aria-expanded="false"',
+    );
+  });
+
+  it("keeps the reader's choice over its default", () => {
+    const folded = render(block(launched("running"), false, { status: "running" }));
+    expect(folded).toContain('aria-expanded="false"');
+    expect(folded).not.toContain("transcript.run.loading");
+    expect(render(block(launched("success"), true))).toContain('aria-expanded="true"');
   });
 
   it("opens nothing without a host to read runs from", () => {
@@ -231,7 +270,7 @@ describe("NestedRunBlock", () => {
               id: "c1",
               response: { id: "run_1", status: "success" },
               is_error: false,
-              run_id: "run_1",
+              runId: "run_1",
             },
           ],
         },
@@ -251,5 +290,53 @@ describe("NestedRunBlock", () => {
     expect(html).toContain('data-run-id="run_1"');
     expect(html).toContain("run.status.success");
     expect(html).toContain("transcript.run.loading");
+  });
+
+  it("in a running transcript, draws a run it launched open until the reader folds it", () => {
+    const items = transcriptItems(
+      [
+        {
+          id: "1",
+          kind: "message",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool_call",
+              id: "c1",
+              name: "invoke_operation",
+              arguments: { operation_id: "runAgent" },
+            },
+          ],
+        },
+        {
+          id: "2",
+          kind: "message",
+          role: "tool",
+          parts: [
+            {
+              type: "tool_call_response",
+              id: "c1",
+              response: { status: 201, body: { id: "run_1", status: "pending" } },
+              is_error: false,
+              runId: "run_1",
+            },
+          ],
+        },
+      ],
+      [],
+      { running: true },
+    );
+    const view = (open: Record<string, boolean>, running: boolean) =>
+      render(
+        <TranscriptView
+          blocks={transcriptBlocks(items, { fold: true })}
+          open={open}
+          onOpenChange={() => {}}
+          running={running}
+        />,
+      );
+    expect(view({}, true)).toContain('aria-expanded="true"');
+    expect(view({ "tool:c1": false }, true)).toContain('aria-expanded="false"');
+    expect(view({}, false)).toContain('aria-expanded="false"');
   });
 });
