@@ -1241,6 +1241,74 @@ describe("a required integration that fails to start", () => {
     expectReleased(runId);
   });
 
+  for (const served of [true, false]) {
+    it(`answers a server asking for a credential ${served ? "with the connection to make, when the run serves it without one" : "with the authentication to declare, when the integration declares none"}`, async () => {
+      forgetProtocolEras();
+      await seedProxyIntegration(
+        ctx,
+        remoteIntegrationManifest({
+          name: REMOTE,
+          url: mcp.url,
+          tools_policy: { search: {} },
+          auths: { api_key: bearerApiKeyAuth([`${mcp.origin}/**`]) },
+        }),
+      );
+      const runId = await seedPendingRun({});
+      const manifest = {
+        ...AGENT_MANIFEST,
+        dependencies: { integrations: { [REMOTE]: "^1.0.0" } },
+        integrations_configuration: { [REMOTE]: { required: true } },
+      };
+      await db
+        .update(packages)
+        .set({ draftManifest: manifest })
+        .where(and(eq(packages.id, AGENT), eq(packages.orgId, ctx.orgId)));
+      await launch(
+        runId,
+        buildPlan({
+          bundle: buildBundle(manifest),
+          integrations: [
+            {
+              integrationId: REMOTE,
+              namespace: "docs",
+              sourceKind: "remote",
+              manifest: { name: REMOTE, version: "1.0.0", server: { url: mcp.url } },
+              spawnEnv: {},
+              toolAllowlist: ["search"],
+            },
+          ],
+          ...(served
+            ? {
+                servedWithoutConnection: [
+                  {
+                    integrationId: REMOTE,
+                    connect: {
+                      field: `integrations.${REMOTE}`,
+                      code: "integration_served_without_connection",
+                      message: "No connection is in reach.",
+                      auth_key: "api_key",
+                    },
+                    auth: undefined,
+                  },
+                ],
+              }
+            : {}),
+        }),
+      );
+
+      const error = JSON.stringify((await statusOf(runId))?.error);
+      expect(error).toContain(`Required integration '${REMOTE}' failed to start`);
+      expect(error).toContain("asks for a credential (HTTP 401)");
+      if (served) {
+        expect(error).toContain("connect an account on this integration to call it");
+      } else {
+        expect(error).toContain("the integration declares no authentication");
+      }
+      expect(model.requests).toHaveLength(0);
+      expectReleased(runId);
+    });
+  }
+
   it("runs a run with no actor: its integration reads no credential", async () => {
     forgetProtocolEras();
     await seedProxyIntegration(

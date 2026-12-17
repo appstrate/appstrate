@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ServedWithoutConnection } from "./integration-connection-resolver.ts";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import type { AppstrateRunPlan, FileReference } from "./run-launcher/types.ts";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
@@ -133,7 +134,7 @@ export async function buildRunContext(params: {
   traceparent?: string;
   resolvedConnections?: ResolvedConnectionMap | null;
   /** The integrations the kickoff serves without a credential. */
-  servedWithoutConnection?: readonly string[];
+  servedWithoutConnection?: readonly ServedWithoutConnection[];
   /**
    * Per-call-graph memo for integration manifest fetches — threaded into the
    * spawn resolver so it reuses the manifests already loaded by the readiness
@@ -199,7 +200,11 @@ export async function buildRunContext(params: {
     agentManifest: agent.manifest as Record<string, unknown>,
     resolvedConnections: params.resolvedConnections ?? null,
     ...(params.servedWithoutConnection
-      ? { servedWithoutConnection: params.servedWithoutConnection }
+      ? {
+          servedWithoutConnection: params.servedWithoutConnection.map(
+            (served) => served.integrationId,
+          ),
+        }
       : {}),
     integrationVersions: params.resolvedIntegrationVersions,
     ...(params.manifestCache ? { manifestCache: params.manifestCache } : {}),
@@ -365,6 +370,9 @@ export async function buildRunContext(params: {
     files,
     ...(integrationSpawns.length > 0 ? { integrations: integrationSpawns } : {}),
     ...(droppedIntegrations.length > 0 ? { droppedIntegrations } : {}),
+    ...(params.servedWithoutConnection?.length
+      ? { servedWithoutConnection: params.servedWithoutConnection }
+      : {}),
   };
 
   return {

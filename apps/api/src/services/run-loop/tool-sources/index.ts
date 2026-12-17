@@ -32,6 +32,7 @@ import {
   resolveEffectiveToolCatalog,
   type ToolSpacePolicy,
 } from "../../integration-tool-catalog.ts";
+import type { ServedWithoutConnection } from "../../integration-connection-resolver.ts";
 import { readToolSnapshots } from "../../integration-tool-snapshot-reads.ts";
 import { recordRunObservedTools } from "../../run-observed-tools.ts";
 import {
@@ -83,6 +84,8 @@ export interface OpenRunToolSourcesInput {
   sandboxReadinessMs?: number;
   /** The run's workspace in its sandbox: `api_call`'s file arguments go through it. */
   workspace?: WorkspacePort | null;
+  /** The integrations the run serves without a credential (`plan.servedWithoutConnection`). */
+  servedWithoutConnection?: readonly ServedWithoutConnection[];
 }
 
 export interface RunToolSources {
@@ -196,11 +199,15 @@ async function openSources(
       packageId: spec.integrationId,
       connectionIds: [spec.connection?.id ?? null],
     });
+    const served = spec.connection
+      ? undefined
+      : input.servedWithoutConnection?.find((entry) => entry.integrationId === spec.integrationId);
     const source = remoteMcpToolSource({
       ...native,
       run: host,
       connectDeadlineMs: input.connectDeadlineMs,
       snapshot: snapshot ?? null,
+      ...(served ? { servedWithoutConnection: served } : {}),
     });
     remotes.push(source);
     if (source.announcedFromSnapshot !== null) {

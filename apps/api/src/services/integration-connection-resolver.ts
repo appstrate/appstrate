@@ -1228,14 +1228,24 @@ export function missingIntegrationConnection(
   });
 }
 
+/**
+ * An integration a run serves without a credential, with what a server asking for one is
+ * answered: the connect item (`upstream_connection_required`) and its auth's scope catalog.
+ */
+export interface ServedWithoutConnection {
+  integrationId: string;
+  connect: ResolutionFieldError;
+  auth: { scope_catalog?: readonly { value: string }[] } | undefined;
+}
+
 type ResolveRunConnectionsOutcome =
   | {
       ok: true;
       resolved: ResolvedConnectionMap | null;
       /** One per warning: `[]` of `resolved`, or served without a credential. */
       integrationsUnbound: RunIntegrationUnbound[];
-      /** The integrations served without a credential, for the spawn resolver. */
-      servedWithoutConnection: string[];
+      /** The integrations served without a credential: the spawn resolver's and the run loop's. */
+      servedWithoutConnection: ServedWithoutConnection[];
     }
   | { ok: false; error: ApiError };
 
@@ -1244,7 +1254,9 @@ export async function resolveRunConnectionsOrError(
   input: ResolveConnectionsForRunInput,
   versionRef: string,
 ): Promise<ResolveRunConnectionsOutcome> {
-  const resolution = await resolveConnectionsForRun(input);
+  // Kept to read the manifests the resolution loaded, for the auths of the ones served without.
+  const manifestCache = input.manifestCache ?? new Map();
+  const resolution = await resolveConnectionsForRun({ ...input, manifestCache });
   if (resolution.errors.length > 0) {
     return {
       ok: false,
@@ -1264,7 +1276,19 @@ export async function resolveRunConnectionsOrError(
     ok: true,
     resolved,
     integrationsUnbound,
-    servedWithoutConnection: resolution.servedWithoutConnection.map((item) => item.integrationId),
+    servedWithoutConnection: await Promise.all(
+      resolution.servedWithoutConnection.map(async (item) => {
+        const loaded = await fetchIntegrationManifest(item.integrationId, manifestCache);
+        return {
+          integrationId: item.integrationId,
+          connect: translateResolutionError(item),
+          auth:
+            loaded.ok && item.authKey !== undefined
+              ? loaded.manifest.auths?.[item.authKey]
+              : undefined,
+        };
+      }),
+    ),
   };
 }
 

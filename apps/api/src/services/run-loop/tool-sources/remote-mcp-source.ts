@@ -20,6 +20,7 @@ import {
   directMcpOperation,
   listToolPages,
   mcpServerFailure,
+  type RemoteAccess,
   proxiedMcpOperation,
   type McpOperation,
   untilAborted,
@@ -27,6 +28,7 @@ import {
 import { openMcpClient } from "../../credential-proxy/remote-tools.ts";
 import { requireRunActor } from "../../integration-credentials-resolver.ts";
 import { recordRunObservedTools } from "../../run-observed-tools.ts";
+import type { ServedWithoutConnection } from "../../integration-connection-resolver.ts";
 import { requireAttributableRun } from "../../state/runs.ts";
 import type { ToolSnapshot } from "../../integration-tool-snapshot-reads.ts";
 import {
@@ -54,6 +56,8 @@ export function remoteMcpToolSource(input: {
   connectDeadlineMs: number;
   /** The connection's stored listing, the integration's for a run binding none. */
   snapshot: ToolSnapshot | null;
+  /** Set when the run serves the integration without a credential it could have had. */
+  servedWithoutConnection?: ServedWithoutConnection;
 }): RemoteMcpToolSource {
   const { spec, run } = input;
   const integrationId = spec.integrationId;
@@ -71,15 +75,21 @@ export function remoteMcpToolSource(input: {
     },
     runId: run.id,
   };
+  // A server asking for a credential is answered after what the run lacks: a connection to
+  // make (an optional one served without), or an authentication the integration never declared.
+  const served = input.servedWithoutConnection;
+  const access: RemoteAccess = spec.connection
+    ? { kind: "connection" }
+    : served
+      ? { kind: "served_without_connection", connect: served.connect, auth: served.auth }
+      : { kind: "unauthenticated" };
   /** Aborted by `close()`: ends every exchange of the source, a connect in flight included. */
   const stop = new AbortController();
   const failure = (operation: McpOperation, err: unknown, toolCall: boolean) =>
     mcpServerFailure(err, {
       integrationId,
       url,
-      // A run binds a connection or serves the integration without one: an optional connection
-      // none of the actor's binds is served like an unauthenticated integration.
-      access: spec.connection ? { kind: "connection" } : { kind: "unauthenticated" },
+      access,
       ...(toolCall ? { toolCall: true } : {}),
       ...(operation.receivedStatus() !== undefined
         ? { receivedStatus: operation.receivedStatus()! }
