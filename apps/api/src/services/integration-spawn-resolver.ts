@@ -21,7 +21,7 @@
  * skipped rather than aborting the run — the agent still spins up without
  * the missing integration's tools. That degradation is never silent: every
  * skip is returned to the caller as a {@link DroppedIntegration} so the run
- * pipeline can persist a `run_logs` marker the operator (and the API) can
+ * pipeline can persist a `warning` step the operator (and the API) can
  * read back. The sidecar surfaces the same gap via its own `failed[]` log
  * line, which gives the operator two-sided diagnosis.
  */
@@ -132,7 +132,7 @@ interface ResolveIntegrationsInput {
 /**
  * Machine-readable reason a declared integration did NOT make it into the
  * run's spawn set. One value per drop site in {@link resolveOne} — the run
- * marker persists it verbatim, so an operator reading `run_logs` gets the
+ * marker persists it verbatim, so an operator reading the transcript gets the
  * same discrimination the server-side log has instead of a prose blob. The
  * keys of the agent-facing table, so a reason cannot lack its text, nor a text its reason.
  */

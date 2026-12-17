@@ -2,8 +2,8 @@
 
 // Same rule as every block below, and it holds for TYPES as much as values: a
 // line here is only what something OUTSIDE the package imports FROM THE BARREL.
-// `installSessionBridge` and `preserveRequestedThinkingLevel`
-// lost their last such reader and came off this list.
+// `preserveRequestedThinkingLevel`
+// lost its last such reader and came off this list.
 //
 // So did fifteen `Options`/payload types across the blocks below — an options
 // type is re-exported next to its function by reflex, but no consumer here ever
@@ -84,6 +84,9 @@ export { pickOperatorSidecarEnv, SIDECAR_OPERATOR_ENV_KEYS } from "./sidecar-ope
 // (`apps/api/src/lib/unread-env-keys.ts`), which needs every key the platform consumes.
 
 export { emitRuntimeReady } from "./runtime-ready.ts";
+
+// The one Pi session subscriber, whatever the surface (a run here, a chat turn).
+export { createTranscriptDriver } from "./transcript/driver.ts";
 
 export { startSinkHeartbeat, type SinkHeartbeatHandle } from "./sink-heartbeat.ts";
 

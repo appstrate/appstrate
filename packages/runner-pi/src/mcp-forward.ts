@@ -17,7 +17,7 @@ import { piToolResultOrThrow, type PiToolContent, type PiToolResult } from "./pi
 import { unsafeSchema, type ExtensionFactory } from "./pi-sdk.ts";
 import { spillResourcesToWorkspace } from "./resource-spill.ts";
 import type { RuntimeEventEmitter } from "./runtime-event.ts";
-import { registerIntegrationTool } from "./tool-integration.ts";
+import { registerIntegrationTool, type ToolPresenter } from "./tool-integration.ts";
 
 /**
  * How {@link mcpContentToPi} renders the blocks Pi has no slot for. Pi tool
@@ -144,6 +144,8 @@ export interface McpToolForwardOptions {
   emit: RuntimeEventEmitter;
   /** Adapts a call's arguments and result. Default: forwarded verbatim. */
   plan?: (args: Record<string, unknown>) => Promise<McpToolCallPlan>;
+  /** How a call is shown in the transcript. */
+  present?: ToolPresenter;
 }
 
 /**
@@ -153,60 +155,65 @@ export interface McpToolForwardOptions {
 export function mcpToolForwardFactory(opts: McpToolForwardOptions): ExtensionFactory {
   const { mcp, tool, runId, emit } = opts;
   return (pi) => {
-    registerIntegrationTool(pi, readToolIntegration(tool), {
-      name: tool.name,
-      label: tool.name,
-      description: tool.description ?? `Integration tool: ${tool.name}`,
-      parameters: unsafeSchema<Record<string, unknown>>(tool.inputSchema),
-      async execute(toolCallId, params, signal) {
-        const startedAt = Date.now();
-        const event = { runId, tool: tool.name, toolCallId };
-        emit({ type: "integration_tool.called", ...event, timestamp: startedAt });
-        const completed = (isError: boolean) =>
-          emit({
-            type: "integration_tool.completed",
-            ...event,
-            durationMs: Date.now() - startedAt,
-            isError,
-            timestamp: Date.now(),
+    registerIntegrationTool(
+      pi,
+      readToolIntegration(tool),
+      {
+        name: tool.name,
+        label: tool.name,
+        description: tool.description ?? `Integration tool: ${tool.name}`,
+        parameters: unsafeSchema<Record<string, unknown>>(tool.inputSchema),
+        async execute(toolCallId, params, signal) {
+          const startedAt = Date.now();
+          const event = { runId, tool: tool.name, toolCallId };
+          emit({ type: "integration_tool.called", ...event, timestamp: startedAt });
+          const completed = (isError: boolean) =>
+            emit({
+              type: "integration_tool.completed",
+              ...event,
+              durationMs: Date.now() - startedAt,
+              isError,
+              timestamp: Date.now(),
+            });
+          const args = (params as Record<string, unknown>) ?? {};
+          const outcome = await (async () => {
+            const call = opts.plan ? await opts.plan(args) : { args };
+            if ("error" in call) return call;
+            // Requesting progress makes the client's per-call timeout an idle one, restarted by each
+            // notification: a long call that reports progress is kept alive within Pi's `signal`.
+            const result = await mcp.callTool(
+              { name: opts.upstreamName ?? tool.name, arguments: call.args },
+              { ...(signal ? { signal } : {}), onProgress: () => {}, toolCallId },
+            );
+            return { call, result: assistantVisibleMcpResult(result) };
+          })().catch((err: unknown) => {
+            completed(true);
+            throw err;
           });
-        const args = (params as Record<string, unknown>) ?? {};
-        const outcome = await (async () => {
-          const call = opts.plan ? await opts.plan(args) : { args };
-          if ("error" in call) return call;
-          // Requesting progress makes the client's per-call timeout an idle one, restarted by each
-          // notification: a long call that reports progress is kept alive within Pi's `signal`.
-          const result = await mcp.callTool(
-            { name: opts.upstreamName ?? tool.name, arguments: call.args },
-            { ...(signal ? { signal } : {}), onProgress: () => {}, toolCallId },
-          );
-          return { call, result: assistantVisibleMcpResult(result) };
-        })().catch((err: unknown) => {
-          completed(true);
-          throw err;
-        });
-        if ("error" in outcome) {
-          completed(true);
-          return callToolResultToPi({
-            content: [{ type: "text", text: outcome.error }],
-            isError: true,
+          if ("error" in outcome) {
+            completed(true);
+            return callToolResultToPi({
+              content: [{ type: "text", text: outcome.error }],
+              isError: true,
+            });
+          }
+          const { call, result } = outcome;
+          completed(result.isError === true);
+          if (call.finish) return call.finish(result, toolCallId, signal);
+          // Resources become workspace files before the adapter flattens them: embedded `resource`
+          // blocks, and `resource_link` blocks read through `resources/read`.
+          const spilled = await spillResourcesToWorkspace(result, {
+            workspace: opts.workspace,
+            ...(signal && { signal }),
+            toolCallId,
+            emit,
+            runId,
+            readResource: (uri) => mcp.readResource({ uri }, { ...(signal && { signal }) }),
           });
-        }
-        const { call, result } = outcome;
-        completed(result.isError === true);
-        if (call.finish) return call.finish(result, toolCallId, signal);
-        // Resources become workspace files before the adapter flattens them: embedded `resource`
-        // blocks, and `resource_link` blocks read through `resources/read`.
-        const spilled = await spillResourcesToWorkspace(result, {
-          workspace: opts.workspace,
-          ...(signal && { signal }),
-          toolCallId,
-          emit,
-          runId,
-          readResource: (uri) => mcp.readResource({ uri }, { ...(signal && { signal }) }),
-        });
-        return callToolResultToPi(spilled);
+          return callToolResultToPi(spilled);
+        },
       },
-    });
+      opts.present,
+    );
   };
 }

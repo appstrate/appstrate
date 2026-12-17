@@ -19,7 +19,8 @@ import type { RunArtifactsSummary } from "@appstrate/afps-runtime/runner";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { sanitizeFilename } from "@appstrate/core/naming";
 import { bundleWorkspaceMembers } from "./bundle-extensions.ts";
-import { filePublishedEvent, type PublishedFile } from "./harness-tools.ts";
+import { filePublishedStep, type PublishedFile } from "./harness-tools.ts";
+import type { TranscriptStepEntry } from "./transcript/driver.ts";
 import {
   admitListing,
   statWorkspaceFile,
@@ -202,8 +203,8 @@ export interface SweepOutputsDeps {
    * `publishedKeys`: the sweep uploads no file past it.
    */
   maxFiles: number;
-  /** Emits the canonical `file.published` event for each swept file. */
-  emit: (event: { type: "file.published"; [k: string]: unknown }) => void | Promise<void>;
+  /** Records the `file_published` step of each swept file. */
+  emit: (step: TranscriptStepEntry) => void | Promise<void>;
   /** Structured warning logger (non-fatal — the sweep never blocks finalize). */
   logWarn?: (message: string, data?: Record<string, unknown>) => void;
 }
@@ -214,7 +215,7 @@ const SWEEP_CONCURRENCY = 3;
 /**
  * Publish every file under `outputs/` the run did not already publish. Runs
  * after the agent session ends and before the finalize event, so the
- * published files surface as run events.
+ * published files surface as transcript steps.
  *
  * One listing of `outputs/` gives every file and its size; no file is looked
  * up again. Bounded: a file larger than `maxFileBytes` is `oversized`, and
@@ -350,12 +351,12 @@ export async function sweepOutputs(
     }
     // The bytes are stored and counted server-side: the file IS published.
     result.published.push({ name: rel, sha256: doc.sha256, size: doc.size });
-    // The event is best-effort and outside the upload's failure path: an emit
+    // The step is best-effort and outside the upload's failure path: an emit
     // failure must not mark a stored file as failed.
     try {
-      await deps.emit(filePublishedEvent(doc));
+      await deps.emit(filePublishedStep(doc));
     } catch (err) {
-      deps.logWarn?.("outputs sweep published a file but could not emit its event", {
+      deps.logWarn?.("outputs sweep published a file but could not record its step", {
         file: rel,
         error: getErrorMessage(err),
       });

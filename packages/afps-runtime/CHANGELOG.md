@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **BREAKING** (#2715): a run reports its transcript. `RUNNER_PROTOCOL_VERSION` is `2`. The events subpath exports `TRANSCRIPT_ENTRY_EVENT` (`appstrate.transcript.entry`, one settled `@appstrate/core/transcript` entry under `entry`), `transcriptEntryEvent`, `transcriptStep` and `readTranscriptEntryEvent`; `readRunMetric` replaces `readRunDiagnostic` (the `appstrate.progress` and `appstrate.error` events are gone). The runner subpath drops `buildProgress`, `ASSISTANT_MESSAGE_PROGRESS_EVENT`, `buildToolStartProgress`, `buildToolResultProgress`, `TURN_PROGRESS_EVENT`, `buildTurnProgress` and `buildError`; `finalizeThrownFailure` records an `error` step.
 - `RUNNER_PROTOCOL_VERSION` and `RUNNER_PROTOCOL_HEADER` (`Appstrate-Runner-Protocol`) are exported from the events subpath. `HttpSink` sends the header on every event and on finalize; the platform refuses a remote run whose runner sends another version (#2711).
 - `buildCloudEventEnvelope` keeps a run event's top-level `toolCallId` in `data`: only `type`, `runId` and `timestamp`, which the envelope carries as attributes, are taken out. Its inverse, `runEventFromEnvelope`, is exported from the events subpath, and the platform ingestion uses it (#2713).
 - The sinks subpath exports `sameOriginRunUrl`, `appendUrlPath` and `runServiceUrl` for resolving delegated run endpoints and their file paths.

@@ -6,6 +6,8 @@
  * platform's own run tools, and the run's access rule.
  */
 
+import { readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
+import type { RunEvent } from "@appstrate/afps-runtime/types";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -204,11 +206,15 @@ async function open(
     requiredIntegrationIds: new Set(),
     signal: new AbortController().signal,
     emit: (event) => {
-      const data = (event as { data?: { event?: string; integrationId?: string } }).data;
-      if (data?.event === "integration_unavailable") {
+      const read = readTranscriptEntryEvent(event as RunEvent);
+      if (
+        read?.ok &&
+        read.entry.kind === "step" &&
+        read.entry.data.code === "integration_unavailable"
+      ) {
         notStarted.push({
-          integrationId: data.integrationId!,
-          error: String((event as { message?: unknown }).message),
+          integrationId: String(read.entry.data.integration_id),
+          error: String(read.entry.data.message),
         });
       }
     },

@@ -35,13 +35,13 @@ The barrel is not a superset of the rest: a symbol sits in `.` only when
 something OUTSIDE this package imports it FROM the barrel, so a subpath is the
 sole route to anything read only through that subpath.
 
-| Subpath           | Contents                                                                                                    |
-| ----------------- | ----------------------------------------------------------------------------------------------------------- |
-| `.`               | The clusters listed below.                                                                                  |
-| `./provider-map`  | Provider mapping on its own, for callers that want it without the barrel.                                   |
-| `./model-compat`  | The pi-ai `model.compat` flag bag and its pricing invariants.                                               |
-| `./loop-env`      | `parsePiLoopEnv`: the strict env reader of the Pi loop knobs (retry, compaction, cap).                      |
-| `./harness-tools` | The harness tools `PiRunner` registers (`output`, `publish_file`), `FileUploader` and `filePublishedEvent`. |
+| Subpath           | Contents                                                                                                   |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| `.`               | The clusters listed below.                                                                                 |
+| `./provider-map`  | Provider mapping on its own, for callers that want it without the barrel.                                  |
+| `./model-compat`  | The pi-ai `model.compat` flag bag and its pricing invariants.                                              |
+| `./loop-env`      | `parsePiLoopEnv`: the strict env reader of the Pi loop knobs (retry, compaction, cap).                     |
+| `./harness-tools` | The harness tools `PiRunner` registers (`output`, `publish_file`), `FileUploader` and `filePublishedStep`. |
 
 From `.`:
 
@@ -57,17 +57,21 @@ From `.`:
 - **Run plumbing** (what Appstrate's run loop uses) — `pickOperatorSidecarEnv`,
   `emitRuntimeReady`, `startSinkHeartbeat`.
 - **MCP forwarding** — `mcpContentToPi`, `mcpToolForwardFactory`.
+- **Transcript** — `createTranscriptDriver` (the one Pi session subscriber, run or
+  chat), `settledWithin`, `createAbortRace`, `scheduleDeadlineNudges`,
+  `filePublishedStep`.
 
 ## What it handles
 
-- **Run execution** — drives a Pi session over an AFPS bundle and emits AFPS
-  runtime events to the configured sink.
+- **Run execution** — drives a Pi session over an AFPS bundle and sends its
+  transcript (`appstrate.transcript.entry`) and usage (`appstrate.metric`) to
+  the configured sink.
 - **Provider mapping** — resolves an API shape to its Pi provider
   (`deriveProviderFromApi`).
 - **Compaction** — derives the Pi context-compaction settings for a run.
-- **Session bridging** — `PiRunner` attaches to the Pi session it drives and
-  projects its events onto the sink. Internal to the package: the bridge is not
-  part of the `.` surface above.
+- **Transcript** — the driver (`src/transcript/`) subscribes to a Pi session
+  and settles its messages, tool responses and steps as transcript entries,
+  with the last-turn verdict and the usage of the loop.
 
 ## License
 

@@ -8,6 +8,8 @@
  * is reached over the network.
  */
 
+import { readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
+import type { RunEvent } from "@appstrate/afps-runtime/types";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { eq, ne } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
@@ -182,8 +184,14 @@ describe("a run calling the platform's own MCP endpoint", () => {
       requiredIntegrationIds: new Set(),
       signal: new AbortController().signal,
       emit: (event) => {
-        const data = (event as { data?: { event?: string; integrationId?: string } }).data;
-        if (data?.event === "integration_unavailable") notStarted.push(data.integrationId!);
+        const read = readTranscriptEntryEvent(event as RunEvent);
+        if (
+          read?.ok &&
+          read.entry.kind === "step" &&
+          read.entry.data.code === "integration_unavailable"
+        ) {
+          notStarted.push(String(read.entry.data.integration_id));
+        }
       },
       connectDeadlineMs: 10_000,
       finishResult: async (result) => ({

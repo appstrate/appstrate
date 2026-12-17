@@ -647,7 +647,7 @@ export function createRunsRouter() {
   // Funnels through `synthesiseFinalize` so the cancellation traverses the
   // exact same terminal-state pipeline as success/timeout/fail: cost is
   // aggregated from `llm_usage`, the runner ledger row settles, and the
-  // `run_completed` log row + `onRunStatusChange` broadcast happen exactly
+  // `onRunStatusChange` broadcast happens exactly
   // once. Pre-fix, this route wrote `status='cancelled'` and closed the sink
   // directly — no terminal broadcast fired and a billing module never debited
   // credits for cancelled runs that had already burned LLM tokens.

@@ -17,7 +17,7 @@ import {
   files,
   llmUsage,
   packages,
-  runLogs,
+  transcriptEntries,
   runs,
   type RunArtifactsSummary,
 } from "@appstrate/db/schema";
@@ -471,15 +471,18 @@ describe("in-process run", () => {
     expect(described).not.toContain("integration://");
     expect(described).not.toContain("appstrate://run-input/");
 
-    const logs = await db
-      .select({ message: runLogs.message })
-      .from(runLogs)
-      .where(eq(runLogs.runId, runId))
-      .orderBy(asc(runLogs.id));
-    const messages = logs.map((l) => l.message ?? "");
-    const started = messages.indexOf("loop starting");
+    const entries = (
+      await db
+        .select({ entry: transcriptEntries.entry })
+        .from(transcriptEntries)
+        .where(eq(transcriptEntries.runId, runId))
+        .orderBy(asc(transcriptEntries.id))
+    ).map((row) => row.entry);
+    const started = entries.findIndex(
+      (entry) => entry.kind === "step" && entry.data.message === "loop starting",
+    );
     expect(started).toBeGreaterThanOrEqual(0);
-    expect(messages.slice(started + 1).some((m) => m.includes("read_resource"))).toBe(true);
+    expect(JSON.stringify(entries.slice(started + 1))).toContain('"name":"read_resource"');
     expectReleased(runId);
   });
 
@@ -603,7 +606,9 @@ describe("a cancel landing between the status read and the flip", () => {
     expect(result.stopRequested).toBe(true);
     expect(built).toBe(0);
     expect(model.requests).toHaveLength(0);
-    expect(await db.select().from(runLogs).where(eq(runLogs.runId, runId))).toEqual([]);
+    expect(
+      await db.select().from(transcriptEntries).where(eq(transcriptEntries.runId, runId)),
+    ).toEqual([]);
     expectReleased(runId);
   });
 
@@ -1120,7 +1125,10 @@ describe("through the test app's run llm-proxy, handed over as the composition d
     expect(sent.some((request) => request.authorization?.includes(plan.runToken))).toBe(false);
 
     // What the run keeps names the alias, never the backing id the provider echoed.
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    const logs = await db
+      .select()
+      .from(transcriptEntries)
+      .where(eq(transcriptEntries.runId, runId));
     const [row] = await db.select().from(runs).where(eq(runs.id, runId));
     expect(JSON.stringify(logs)).not.toContain(`"model":"${REAL}"`);
     expect(JSON.stringify(row)).not.toContain(`"${REAL}"`);
@@ -1672,7 +1680,10 @@ describe("a run whose plan holds a local source", () => {
     ).toBe(true);
     // The token goes to the control URL only: never into the run's log nor its terminal.
     const token = sandbox!.starts[0]!.sidecar.sidecarAuthToken!;
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    const logs = await db
+      .select()
+      .from(transcriptEntries)
+      .where(eq(transcriptEntries.runId, runId));
     expect(JSON.stringify(logs)).not.toContain(token);
     expect(JSON.stringify(await statusOf(runId))).not.toContain(token);
     expectReleased(runId);
@@ -1737,13 +1748,17 @@ describe("a run whose plan holds a local source", () => {
     expect(sandbox!.calls).toEqual([]);
     // Its tool is not served: the model's call of it is answered as a tool error.
     expect(toolMessage(1)).toContain("Tool shell__exec not found");
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    const logs = await db
+      .select()
+      .from(transcriptEntries)
+      .where(eq(transcriptEntries.runId, runId));
     expect(
       logs.some(
-        (log) =>
-          log.level === "warn" &&
-          JSON.stringify(log.data).includes("integration_unavailable") &&
-          JSON.stringify(log.data).includes(LOCAL),
+        ({ entry }) =>
+          entry.kind === "step" &&
+          entry.level === "warn" &&
+          JSON.stringify(entry.data).includes("integration_unavailable") &&
+          JSON.stringify(entry.data).includes(LOCAL),
       ),
     ).toBe(true);
     expect(sandbox!.stops).toEqual([runId]);

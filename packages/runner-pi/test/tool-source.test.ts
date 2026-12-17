@@ -11,6 +11,7 @@ import {
   type ToolSourceHostOptions,
 } from "../src/tool-source.ts";
 import type { PiToolResult } from "../src/pi-tool-result.ts";
+import { presentationOf } from "../src/tool-integration.ts";
 
 interface Registered {
   name: string;
@@ -263,6 +264,32 @@ describe("several connections of one integration", () => {
       tools.get("docs__search")!.execute("c2", { q: "x", connection: "other" }),
     ).rejects.toThrow('requires "connection", one of: work, home');
     expect(a.calls).toEqual([]);
+  });
+
+  it("presents a call through the source it routes to, without the `connection` argument", () => {
+    const presented: Array<{ source: string; name: string; args: Record<string, unknown> }> = [];
+    const presenting = (label: string, accountId: string | null) => {
+      const { source } = fakeSource([def("docs__search")], { connection: { label, accountId } });
+      source.present = (name, args) => {
+        presented.push({ source: label, name, args });
+        return {
+          call: "remote_tool",
+          title: `search ${label}`,
+          subject: { kind: "integration", id: "@acme/docs" },
+        };
+      };
+      return source;
+    };
+    const { tools } = host([presenting("work", "w@example.com"), presenting("home", null)]);
+
+    expect(presentationOf(tools.get("docs__search"), { q: "x", connection: "home" })).toMatchObject(
+      {
+        title: "search home",
+      },
+    );
+    expect(presented).toEqual([{ source: "home", name: "docs__search", args: { q: "x" } }]);
+    // No route, no presentation.
+    expect(presentationOf(tools.get("docs__search"), { q: "x" })).toBeUndefined();
   });
 
   it("refuses a tool whose real definition declares `connection` itself, without calling it", async () => {

@@ -17,6 +17,12 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { HttpSink } from "@appstrate/afps-runtime/sinks";
 import {
+  RUNNER_PROTOCOL_HEADER,
+  transcriptEntryEvent,
+  transcriptStep,
+} from "@appstrate/afps-runtime/events";
+import { emitRuntimeReady } from "@appstrate/runner-pi";
+import {
   emptyRunResult,
   type RunResult,
   type TerminalRunResult,
@@ -24,6 +30,7 @@ import {
 import {
   _attachFinalizeTrackerForTesting as attach,
   _finalizeWithinForTesting as finalizeWithin,
+  emitReducedTools,
 } from "../src/commands/run.ts";
 
 const failedResult = (): TerminalRunResult => ({ ...emptyRunResult(), status: "failed" });
@@ -32,6 +39,7 @@ interface CapturedRequest {
   url: string;
   method: string;
   body: string;
+  protocol: string | null;
 }
 
 interface TestServer {
@@ -47,7 +55,12 @@ function startTestServer(): TestServer {
     port: 0,
     fetch: async (req) => {
       const url = new URL(req.url);
-      received.push({ url: url.pathname, method: req.method, body: await req.text() });
+      received.push({
+        url: url.pathname,
+        method: req.method,
+        body: await req.text(),
+        protocol: req.headers.get(RUNNER_PROTOCOL_HEADER),
+      });
       return new Response("ok", { status: 200 });
     },
   });
@@ -157,14 +170,52 @@ describe("attachFinalizeTracker", () => {
     const sink = newSink();
     const finalizeOf = attach(sink);
 
-    await sink.handle({
-      type: "appstrate.progress",
-      timestamp: Date.now(),
-      runId: "run_track_test",
-      message: "still running",
-    });
+    await sink.handle(
+      transcriptEntryEvent(
+        "run_track_test",
+        transcriptStep("log", "info", { message: "still running" }),
+      ),
+    );
     expect(finalizeOf()).toBeNull();
     const eventPosts = server.received.filter((r) => r.url === "/events");
     expect(eventPosts).toHaveLength(1);
+  });
+
+  it("reports the CLI's own events as transcript entries under runner protocol 2", async () => {
+    const sink = newSink();
+    await emitRuntimeReady(sink, "run_wire", { extensions: 1, bootDurationMs: 42.4 });
+    await emitReducedTools(sink, "run_wire", [
+      { namespace: "acme", originalName: "a", name: "acme__a", reduced: ["schema_documentation"] },
+    ]);
+    await sink.handle({
+      type: "appstrate.metric",
+      timestamp: Date.now(),
+      runId: "run_wire",
+      usage: { input_tokens: 10, output_tokens: 2 },
+      cost: 0.001,
+    });
+
+    const posts = server.received.filter((r) => r.url === "/events");
+    expect(posts.map((r) => r.protocol)).toEqual(["2", "2", "2"]);
+    const envelopes = posts.map(
+      (r) => JSON.parse(r.body) as { type: string; data: Record<string, unknown> },
+    );
+    expect(envelopes.map((e) => e.type)).toEqual([
+      "appstrate.transcript.entry",
+      "appstrate.transcript.entry",
+      "appstrate.metric",
+    ]);
+    // The entry rides under `data.entry`, its own `type` apart from the event's.
+    expect(envelopes[0]!.data.entry).toEqual({
+      kind: "step",
+      type: "runtime_ready",
+      level: "info",
+      data: { extensions: 1, total_to_ready_ms: 42 },
+    });
+    expect(envelopes[1]!.data.entry).toMatchObject({
+      kind: "step",
+      type: "warning",
+      data: { code: "tool_descriptor_reduced", original_name: "a" },
+    });
   });
 });

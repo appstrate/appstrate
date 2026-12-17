@@ -23,4 +23,5 @@ export * from "./connection-calls.ts";
 export * from "./webhooks.ts";
 export * from "./oidc.ts";
 export * from "./chat.ts";
+export * from "./transcript.ts";
 export * from "./types.ts";

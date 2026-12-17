@@ -4,7 +4,9 @@ import type { ModelPayer } from "@appstrate/core/model-payer";
 import type { RunIntegrationUnbound } from "@appstrate/core/integration";
 import { logger } from "../../lib/logger.ts";
 import type { LoadedPackage } from "../../types/index.ts";
-import { updateRun, appendRunLog } from "../state/runs.ts";
+import { updateRun } from "../state/runs.ts";
+import { recordRunStep } from "../state/transcript.ts";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { AppstrateRunPlan } from "./types.ts";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
@@ -89,23 +91,8 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
     }
     // Platform-owned latency before the runner takes over: entry → running flip.
     logger.info("run flipped to running", { runId, flipMs: Date.now() - startTime });
-    // Streams live over the run_logs pg_notify → SSE path. Best-effort: a failed breadcrumb
-    // must never fail the run.
-    void appendRunLog(
-      scope,
-      runId,
-      "progress",
-      "progress",
-      breadcrumb,
-      { platform: true },
-      "info",
-    ).catch((err) => {
-      logger.warn("failed to append platform progress log", {
-        runId,
-        breadcrumb,
-        error: getErrorMessage(err),
-      });
-    });
+    // Best-effort: a failed breadcrumb never fails the run.
+    void recordRunStep(scope, runId, transcriptStep("log", "info", { message: breadcrumb }));
     void emitEvent("onRunStatusChange", {
       orgId,
       runId,

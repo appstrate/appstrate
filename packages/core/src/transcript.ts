@@ -30,6 +30,12 @@ import { tokenUsageSchema } from "./token-usage.ts";
 /** Version of the stored entry shape; a change that breaks a reader raises it. */
 export const TRANSCRIPT_VERSION = 1;
 
+/** Byte budget of one part of an entry as its producer bounds it (`boundTranscriptEntry`). */
+export const TRANSCRIPT_PART_BYTE_LIMIT = 64 * 1024;
+
+/** Byte budget of one stored entry: the store's backstop, past which it bounds again, never drops. */
+export const TRANSCRIPT_ENTRY_BYTE_LIMIT = 512 * 1024;
+
 const textPartSchema = z.strictObject({ type: z.literal("text"), content: z.string() });
 
 const reasoningShape = {

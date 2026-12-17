@@ -19,6 +19,7 @@ import {
   type Tool,
 } from "@appstrate/mcp-transport";
 import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
+import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { mcpToolForwardFactory, type McpToolForwardOptions } from "./mcp-forward.ts";
 import type { PiToolResult } from "./pi-tool-result.ts";
@@ -57,6 +58,8 @@ export interface ToolSource {
     signal?: AbortSignal,
     toolCallId?: string,
   ): Promise<CallToolResult>;
+  /** How a call of the tool exposed as `name` with `args` is shown in the transcript. */
+  present?(name: string, args: Record<string, unknown>): ToolPresentation | undefined;
 }
 
 /** Whether a definition that differs from the announced one may be called. */
@@ -225,6 +228,12 @@ function forwardTool<R extends PiToolResult>(
     // Never read: every call finishes through `finishResult`, which spills nothing.
     workspace: "",
     emit: opts.emit ?? (() => {}),
+    present: (args) => {
+      const route = dispatch.route(args);
+      if (typeof route === "string" || !route.source.present) return undefined;
+      const { [CONNECTION_PARAM]: _selected, ...rest } = args;
+      return route.source.present(descriptor.name, dispatch.selector ? rest : args);
+    },
     plan: async (args) => {
       const route = dispatch.route(args);
       if (typeof route === "string") return { error: route };

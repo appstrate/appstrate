@@ -25,6 +25,7 @@ import type { RunArtifactsSummary } from "@appstrate/afps-runtime/runner";
 import { ApiError } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import { assertRunPublishes, storeRunFile, type PublishingRun } from "../run-files-publish.ts";
+import type { TranscriptStep } from "../state/transcript.ts";
 
 /** The upload failure a refusal of the store names: over a cap, over the quota, run not live. */
 function uploadFailureCode(status: number): UploadFailureCode {
@@ -45,13 +46,14 @@ export interface WorkspacePublisher {
   /** The `publish_file` tool's uploader. */
   uploader: FileUploader;
   /**
-   * Publishes what `outputs/` holds that the run did not publish already, within
+   * Publishes what `outputs/` holds that the run did not publish already, recording each file's
+   * `file_published` step through `emit`, within
    * {@link OUTPUTS_SWEEP_TIMEOUT_MS} (`timeoutMs` for a test). A listing of `outputs/` that failed
    * and each file that did are counted in the summary; null only when the run's own signal ended
    * the sweep.
    */
   sweep(
-    emit: (event: { type: "file.published" }) => void | Promise<void>,
+    emit: (step: TranscriptStep) => void | Promise<void>,
     timeoutMs?: number,
   ): Promise<RunArtifactsSummary | null>;
 }

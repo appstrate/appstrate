@@ -32,7 +32,8 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { runs, runLogs, llmUsage } from "@appstrate/db/schema";
+import { runs, transcriptEntries, llmUsage } from "@appstrate/db/schema";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { encrypt } from "@appstrate/connect";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
@@ -120,14 +121,6 @@ describe("run watchdog — unified stall detection", () => {
     expect(row?.status).toBe("failed");
     expect(row?.sinkClosedAt).not.toBeNull();
     expect(row?.error).toContain("Runner stopped reporting");
-
-    // The sink-close CAS inside finalizeRun also writes the terminal
-    // log row — assert exactly one run_completed landed so we catch
-    // accidental double-fires (a defensive regression: the CAS was
-    // the fix for the 8-point bundle before this feature).
-    const completed = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
-    const runCompletedRows = completed.filter((r) => r.event === "run_completed");
-    expect(runCompletedRows.length).toBe(1);
   });
 
   it("leaves runs with fresh heartbeats untouched", async () => {
@@ -256,20 +249,19 @@ describe("run watchdog — unified stall detection", () => {
   // #1020 — the stall sweep builds its own `emptyRunResult()` (it does not
   // go through `synthesiseFinalize`), so it has to recover the deliverable
   // the agent already emitted or the payload stays invisible on a durable
-  // `run_logs` row. Recovery is payload-only: the terminal stays `failed`.
+  // `output` step. Recovery is payload-only: the terminal stays `failed`.
   it("recovers an emitted output payload onto the failed terminal", async () => {
     const runId = await seedRun(ctx, "@test/watchdog-agent", {
       status: "running",
       lastHeartbeatAt: new Date(Date.now() - 3600_000),
     });
-    // The row the `output.emitted` ingestion path writes at emit time.
-    await db.insert(runLogs).values({
+    // The step the runner's `output` tool appends at emit time.
+    await db.insert(transcriptEntries).values({
       runId,
       orgId: ctx.orgId,
-      type: "result",
-      event: "output",
-      data: { answer: "42" },
-      level: "info",
+      turnId: runId,
+      kind: "step",
+      entry: transcriptStep("output", "info", { output: { answer: "42" } }),
     });
 
     const finalizedCount = await runWatchdogTick({

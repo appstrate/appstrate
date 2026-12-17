@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Formatting helpers for tool-call events rendered by the human
- * console sink.
+ * Formatting helpers for the tool calls and tool responses of the
+ * transcript, rendered by the human console sink.
  *
  * Kept separate from `sink.ts` so the verbosity / truncation logic can
  * be unit-tested in isolation and stays at structural parity with the
@@ -21,14 +21,50 @@
  *      `__truncated: true` marker; this layer adds a per-mode preview
  *      length on top of that hard cap so default output stays readable
  *      and `-v` reveals more.
+ *
+ *   3. **Presentation** — the label a tool source stamped on a call
+ *      (`ToolPresentation`), shown next to the tool's name.
  */
 
 // Shared formatter — see `@appstrate/core/format`. The CLI used to inline a
 // slightly different variant (no GB tier, integer KB above 10) — visual
 // difference is negligible for the truncation blurb.
 import { formatBytes } from "@appstrate/core/format";
+import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
 
 export type Verbosity = "quiet" | "normal" | "verbose";
+
+function subjectName(subject: PresentationSubject): string {
+  return subject.display_name ?? subject.id;
+}
+
+/** A one-line label of a tool call from the presentation its source stamped on it. */
+export function formatToolPresentation(presentation: ToolPresentation): string {
+  switch (presentation.call) {
+    case "operation":
+      return [
+        presentation.method,
+        presentation.tag,
+        presentation.subject ? subjectName(presentation.subject) : undefined,
+      ]
+        .filter(Boolean)
+        .join(" ");
+    case "proxied_request": {
+      const batch =
+        presentation.requests !== undefined && presentation.requests > 1
+          ? ` ×${presentation.requests}`
+          : "";
+      const method = presentation.method ? ` ${presentation.method}` : "";
+      return `${subjectName(presentation.subject)}${method}${batch}`;
+    }
+    case "remote_tool":
+      return `${subjectName(presentation.subject)} · ${presentation.title}`;
+    case "search":
+      return `search, ${presentation.count} found`;
+    case "caller":
+      return subjectName(presentation.subject);
+  }
+}
 
 /** Compact arg preview length (matches `apps/web/src/components/log-utils.ts`). */
 export const ARGS_PREVIEW_CHARS = 200;

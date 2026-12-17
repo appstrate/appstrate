@@ -76,6 +76,7 @@ import {
 } from "./run/report.ts";
 import { announceLaunch } from "./run/launch-warnings.ts";
 import { CompositeSink, type HttpSink } from "@appstrate/afps-runtime/sinks";
+import { transcriptEntryEvent, transcriptStep } from "@appstrate/afps-runtime/events";
 import type { EventSink } from "@appstrate/afps-runtime/interfaces";
 import { emptyRunResult } from "@appstrate/afps-runtime/runner";
 import { loadSnapshotFile, mergeSnapshotIntoContext } from "./run/snapshot.ts";
@@ -854,21 +855,26 @@ export function unavailableIntegrationLines(entries: RemoteMcpExtensions["unavai
     .join("");
 }
 
-/** Structured warnings serve local JSONL, human output and remote run logs. */
+/** One `warning` step per reduced tool: local JSONL, human output and the platform's transcript. */
 export async function emitReducedTools(
   sink: EventSink,
   runId: string,
   entries: RemoteMcpExtensions["reducedTools"],
 ) {
   for (const entry of entries) {
-    await sink.handle({
-      type: "appstrate.progress",
-      runId,
-      timestamp: Date.now(),
-      level: "warn",
-      message: `Tool ${entry.name} (${entry.namespace}: ${JSON.stringify(entry.originalName)}) descriptor reduced: ${entry.reduced.join(", ")}`,
-      data: { event: "tool_descriptor_reduced", ...entry },
-    });
+    await sink.handle(
+      transcriptEntryEvent(
+        runId,
+        transcriptStep("warning", "warn", {
+          message: `Tool ${entry.name} (${entry.namespace}: ${JSON.stringify(entry.originalName)}) descriptor reduced: ${entry.reduced.join(", ")}`,
+          code: "tool_descriptor_reduced",
+          name: entry.name,
+          namespace: entry.namespace,
+          original_name: entry.originalName,
+          reduced: entry.reduced,
+        }),
+      ),
+    );
   }
 }
 

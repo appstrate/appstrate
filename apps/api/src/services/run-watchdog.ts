@@ -322,7 +322,7 @@ async function finalizeStalledRun(
   }
 
   // A runner that stalled AFTER its agent emitted `output` still produced a
-  // deliverable — durable in `run_logs`, but dropped by this path, which
+  // deliverable — durable as an `output` step, but dropped by this path, which
   // builds its own `emptyRunResult()` instead of going through
   // `synthesiseFinalize`. Payload only: the terminal stays `failed`.
   //

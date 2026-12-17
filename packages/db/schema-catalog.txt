@@ -772,6 +772,14 @@ column storage_deletion_jobs.last_error text
 column storage_deletion_jobs.next_attempt_at timestamp with time zone not null default now()
 column storage_deletion_jobs.reason text not null
 column storage_deletion_jobs.storage_key text not null
+column transcript_entries.chat_session_id text
+column transcript_entries.created_at timestamp with time zone not null default now()
+column transcript_entries.entry jsonb not null
+column transcript_entries.id bigint not null default nextval('transcript_entries_id_seq'::regclass)
+column transcript_entries.kind text not null
+column transcript_entries.org_id uuid not null
+column transcript_entries.run_id text
+column transcript_entries.turn_id text not null
 column uploads.consumed_at timestamp with time zone
 column uploads.created_at timestamp with time zone not null default now()
 column uploads.created_by text
@@ -1177,6 +1185,12 @@ constraint spaces spaces_personal_not_default CHECK (((owner_user_id IS NULL) OR
 constraint spaces spaces_pkey PRIMARY KEY (id)
 constraint spaces spaces_visibility_valid CHECK ((visibility = ANY (ARRAY['open'::text, 'closed'::text, 'private'::text])))
 constraint storage_deletion_jobs storage_deletion_jobs_pkey PRIMARY KEY (id)
+constraint transcript_entries transcript_entries_chat_session_id_org_id_fk FOREIGN KEY (chat_session_id, org_id) REFERENCES chat_sessions(id, org_id) ON DELETE CASCADE
+constraint transcript_entries transcript_entries_kind_valid CHECK ((kind = ANY (ARRAY['message'::text, 'step'::text])))
+constraint transcript_entries transcript_entries_one_owner CHECK (((run_id IS NULL) <> (chat_session_id IS NULL)))
+constraint transcript_entries transcript_entries_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint transcript_entries transcript_entries_pkey PRIMARY KEY (id)
+constraint transcript_entries transcript_entries_run_id_org_id_fk FOREIGN KEY (run_id, org_id) REFERENCES runs(id, org_id) ON DELETE CASCADE
 constraint uploads uploads_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint uploads uploads_end_user_id_end_users_id_fk FOREIGN KEY (end_user_id) REFERENCES end_users(id) ON DELETE CASCADE
 constraint uploads uploads_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
@@ -1359,6 +1373,10 @@ index CREATE INDEX idx_space_packages_shared_by ON public.space_packages USING b
 index CREATE INDEX idx_space_roles_created_by ON public.space_roles USING btree (created_by)
 index CREATE INDEX idx_spaces_org_id ON public.spaces USING btree (org_id)
 index CREATE INDEX idx_storage_deletion_jobs_due ON public.storage_deletion_jobs USING btree (next_attempt_at) WHERE (completed_at IS NULL)
+index CREATE INDEX idx_transcript_entries_chat_session ON public.transcript_entries USING btree (chat_session_id, id) WHERE (chat_session_id IS NOT NULL)
+index CREATE INDEX idx_transcript_entries_org_id ON public.transcript_entries USING btree (org_id)
+index CREATE INDEX idx_transcript_entries_run ON public.transcript_entries USING btree (run_id, id) WHERE (run_id IS NOT NULL)
+index CREATE INDEX idx_transcript_entries_run_output ON public.transcript_entries USING btree (run_id, id) WHERE ((run_id IS NOT NULL) AND (kind = 'step'::text) AND ((entry ->> 'type'::text) = 'output'::text))
 index CREATE INDEX idx_uploads_created_by ON public.uploads USING btree (created_by) WHERE (created_by IS NOT NULL)
 index CREATE INDEX idx_uploads_end_user ON public.uploads USING btree (end_user_id) WHERE (end_user_id IS NOT NULL)
 index CREATE INDEX idx_uploads_expires_unconsumed ON public.uploads USING btree (expires_at) WHERE (consumed_at IS NULL)
@@ -1467,6 +1485,7 @@ index CREATE UNIQUE INDEX space_smtp_configs_pkey ON public.space_smtp_configs U
 index CREATE UNIQUE INDEX space_social_providers_space_id_provider_pk ON public.space_social_providers USING btree (space_id, provider)
 index CREATE UNIQUE INDEX spaces_pkey ON public.spaces USING btree (id)
 index CREATE UNIQUE INDEX storage_deletion_jobs_pkey ON public.storage_deletion_jobs USING btree (id)
+index CREATE UNIQUE INDEX transcript_entries_pkey ON public.transcript_entries USING btree (id)
 index CREATE UNIQUE INDEX uploads_pkey ON public.uploads USING btree (id)
 index CREATE UNIQUE INDEX uq_chat_messages_session_message ON public.chat_messages USING btree (session_id, message_id)
 index CREATE UNIQUE INDEX uq_chat_sessions_id_org_id ON public.chat_sessions USING btree (id, org_id)

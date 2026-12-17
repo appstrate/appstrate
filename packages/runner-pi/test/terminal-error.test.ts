@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Unit tests for the bridge's terminal verdict — `getTerminalError()`.
+ * Unit tests for the transcript driver's terminal verdict — `terminalError()`.
  *
  * The verdict is the LAST *assistant* turn's outcome, captured from the
  * `message_end` event stream (NOT read from `session.state.messages` after
@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { installSessionBridge } from "../src/pi-runner.ts";
+import { driveRunTranscript } from "../src/pi-runner.ts";
 import {
   createCaptureSink,
   createFakeSession,
@@ -23,6 +23,7 @@ import {
   makeTestBundle,
   runAgainstStub,
   ScriptedPiRunner,
+  stepsOf,
   stubGatewayModel,
   type FakeSession,
 } from "./helpers.ts";
@@ -32,78 +33,78 @@ const RUN_ID = "run_terminal_test";
 
 const STUB_BUNDLE = makeTestBundle(makeBundlePackage("@test/stub", "0.0.0", "agent", {}));
 
-/** Simulate one settled turn: append the message, then fire message_end. */
-function endTurn(session: ReturnType<typeof createFakeSession>, msg: unknown): void {
-  session.pushMessage(msg);
-  session.emit({ type: "message_end" });
+/** Simulate one settled turn. */
+function endTurn(session: FakeSession, msg: Record<string, unknown>): void {
+  session.endMessage(msg);
 }
 
-/** `data` of the emitted `appstrate.error` event — where the classification lands. */
+/** The classification the first `error` step carries, beside its message. */
 function errorEventData(sink: { events: RunEvent[] }): unknown {
-  return sink.events.find((e) => e.type === "appstrate.error")?.data;
+  const { message: _message, ...data } = stepsOf(sink.events, "error")[0]?.data ?? {};
+  return data;
 }
 
 describe("SessionBridgeHandle.getTerminalError", () => {
   it("returns undefined for a session with no turns", () => {
-    const handle = installSessionBridge(createFakeSession(), createInternalCapture(), RUN_ID);
-    expect(handle.getTerminalError()).toBeUndefined();
+    const handle = driveRunTranscript(createFakeSession(), createInternalCapture(), RUN_ID);
+    expect(handle.terminalError()).toBeUndefined();
   });
 
   it("returns undefined when the final assistant turn stopped cleanly", () => {
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID);
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID);
     endTurn(session, {
       role: "assistant",
       stopReason: "stop",
       content: [{ type: "text", text: "done" }],
     });
-    expect(handle.getTerminalError()).toBeUndefined();
+    expect(handle.terminalError()).toBeUndefined();
   });
 
   it("returns a RunError when the final assistant turn ended in error", () => {
     const session = createFakeSession();
     const sink = createInternalCapture();
-    const handle = installSessionBridge(session, sink, RUN_ID);
+    const handle = driveRunTranscript(session, sink, RUN_ID);
     endTurn(session, {
       role: "assistant",
       stopReason: "error",
       errorMessage: "Codex error: server_error",
       content: [],
     });
-    const err = handle.getTerminalError();
+    const err = handle.terminalError();
     expect(err?.code).toBe("adapter_error");
     expect(err?.message).toBe("Codex error: server_error");
     // The classification rides alongside the raw text, never instead of it —
-    // but on the `appstrate.error` event, the only path that reaches a reader
+    // but on the `error` step, the only path that reaches a reader
     // (`run_logs.data`); the finalize body keeps the debug sentence alone.
     // "Codex error: server_error" names no status and no actionable cause, so
     // the class is `unknown` — which stays retryable: a fresh attempt is the
     // only way to learn anything more about it.
-    expect(errorEventData(sink)).toEqual({ error_category: "unknown", error_retryable: true });
+    expect(errorEventData(sink)).toEqual({ error_category: "unknown", retryable: true });
   });
 
   it("classifies a dead credential as terminal, not as a transient outage", () => {
     const session = createFakeSession();
     const sink = createInternalCapture();
-    const handle = installSessionBridge(session, sink, RUN_ID);
+    const handle = driveRunTranscript(session, sink, RUN_ID);
     endTurn(session, {
       role: "assistant",
       stopReason: "error",
       errorMessage: "401 Incorrect API key provided: sk-***",
       content: [],
     });
-    const err = handle.getTerminalError();
+    const err = handle.terminalError();
     expect(err?.message).toBe("401 Incorrect API key provided: sk-***");
     expect(errorEventData(sink)).toEqual({
       error_category: "credential_unavailable",
-      error_retryable: false,
+      retryable: false,
     });
   });
 
   it("carries the structured reason a provider refusal names onto the run trail", () => {
     const session = createFakeSession();
     const sink = createInternalCapture();
-    installSessionBridge(session, sink, RUN_ID);
+    driveRunTranscript(session, sink, RUN_ID);
     endTurn(session, {
       role: "assistant",
       stopReason: "error",
@@ -113,28 +114,28 @@ describe("SessionBridgeHandle.getTerminalError", () => {
     });
     expect(errorEventData(sink)).toEqual({
       error_category: "invalid_request",
-      error_retryable: false,
-      error_reason: "runtime_version_too_old",
+      retryable: false,
+      reason: "runtime_version_too_old",
     });
   });
 
   it("returns a RunError on stopReason 'aborted' (provider abort, not user cancel)", () => {
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID);
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID);
     endTurn(session, {
       role: "assistant",
       stopReason: "aborted",
       errorMessage: "Request was aborted",
       content: [],
     });
-    expect(handle.getTerminalError()?.message).toBe("Request was aborted");
+    expect(handle.terminalError()?.message).toBe("Request was aborted");
   });
 
   it("returns undefined when a transient error was recovered (later clean turn)", () => {
     // The crux of run_fd977eb6: an errored turn mid-loop, then the agent
     // recovered and the FINAL assistant turn stopped cleanly → success.
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID);
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID);
     endTurn(session, {
       role: "assistant",
       stopReason: "error",
@@ -146,12 +147,12 @@ describe("SessionBridgeHandle.getTerminalError", () => {
       stopReason: "stop",
       content: [{ type: "text", text: "recovered" }],
     });
-    expect(handle.getTerminalError()).toBeUndefined();
+    expect(handle.terminalError()).toBeUndefined();
   });
 
   it("returns failed when the final assistant turn errored after earlier success", () => {
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID);
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID);
     endTurn(session, {
       role: "assistant",
       stopReason: "stop",
@@ -163,7 +164,7 @@ describe("SessionBridgeHandle.getTerminalError", () => {
       errorMessage: "final-turn failure",
       content: [],
     });
-    expect(handle.getTerminalError()?.message).toMatch(/final-turn failure/);
+    expect(handle.terminalError()?.message).toMatch(/final-turn failure/);
   });
 
   it("is NOT masked by a trailing non-assistant message (toolResult / compaction summary)", () => {
@@ -172,7 +173,7 @@ describe("SessionBridgeHandle.getTerminalError", () => {
     // SDK appends a compactionSummary (#464). That trailing entry must not
     // flip the run back to success.
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID);
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID);
     endTurn(session, {
       role: "assistant",
       stopReason: "error",
@@ -181,52 +182,52 @@ describe("SessionBridgeHandle.getTerminalError", () => {
     });
     // SDK appends a compaction summary after the errored turn.
     endTurn(session, { role: "compactionSummary", content: [{ type: "text", text: "summary" }] });
-    const err = handle.getTerminalError();
+    const err = handle.terminalError();
     expect(err?.message).toMatch(/overflow/);
   });
 
   it("falls back to a generic message when stopReason=error carries no errorMessage", () => {
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID);
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID);
     endTurn(session, { role: "assistant", stopReason: "error", content: [] });
-    expect(handle.getTerminalError()?.message).toMatch(/ended in an error/);
+    expect(handle.terminalError()?.message).toMatch(/ended in an error/);
   });
 });
 
 /**
- * The sticky sibling of the terminal verdict. `getTerminalError()` answers
+ * The sticky sibling of the terminal verdict. `terminalError()` answers
  * "how did the FINAL turn end" and deliberately forgets a failure the agent
- * recovered from; `getLastUpstreamError()` answers "did anything upstream ever
+ * recovered from; `lastUpstreamError()` answers "did anything upstream ever
  * fail, and what did it say" and deliberately does not. The second question is
  * the only one a run cut off by the wall-clock watchdog can still answer.
  */
 describe("SessionBridgeHandle.getLastUpstreamError", () => {
   it("returns undefined for a session with no turns", () => {
-    const handle = installSessionBridge(createFakeSession(), createInternalCapture(), RUN_ID);
-    expect(handle.getLastUpstreamError()).toBeUndefined();
+    const handle = driveRunTranscript(createFakeSession(), createInternalCapture(), RUN_ID);
+    expect(handle.lastUpstreamError()).toBeUndefined();
   });
 
   it("returns undefined when every turn stopped cleanly", () => {
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID);
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID);
     endTurn(session, {
       role: "assistant",
       stopReason: "stop",
       content: [{ type: "text", text: "done" }],
     });
-    expect(handle.getLastUpstreamError()).toBeUndefined();
+    expect(handle.lastUpstreamError()).toBeUndefined();
   });
 
   it("records the stop reason and message of an errored turn", () => {
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID);
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID);
     endTurn(session, {
       role: "assistant",
       stopReason: "error",
       errorMessage: "503 Service Unavailable",
       content: [],
     });
-    expect(handle.getLastUpstreamError()).toEqual({
+    expect(handle.lastUpstreamError()).toEqual({
       stopReason: "error",
       message: "503 Service Unavailable",
     });
@@ -236,7 +237,7 @@ describe("SessionBridgeHandle.getLastUpstreamError", () => {
     // The whole reason the state exists: `lastAssistantStopReason` is
     // overwritten every turn, so the clean turn below erases the cause there.
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID);
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID);
     endTurn(session, {
       role: "assistant",
       stopReason: "error",
@@ -248,13 +249,13 @@ describe("SessionBridgeHandle.getLastUpstreamError", () => {
       stopReason: "stop",
       content: [{ type: "text", text: "recovered" }],
     });
-    expect(handle.getTerminalError()).toBeUndefined();
-    expect(handle.getLastUpstreamError()?.message).toBe("upstream 503");
+    expect(handle.terminalError()).toBeUndefined();
+    expect(handle.lastUpstreamError()?.message).toBe("upstream 503");
   });
 
   it("keeps the MOST RECENT failure when several turns errored", () => {
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID);
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID);
     endTurn(session, {
       role: "assistant",
       stopReason: "error",
@@ -267,14 +268,14 @@ describe("SessionBridgeHandle.getLastUpstreamError", () => {
       errorMessage: "second",
       content: [],
     });
-    expect(handle.getLastUpstreamError()).toEqual({ stopReason: "aborted", message: "second" });
+    expect(handle.lastUpstreamError()).toEqual({ stopReason: "aborted", message: "second" });
   });
 
   it("falls back to the generic message when the errored turn carried none", () => {
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID);
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID);
     endTurn(session, { role: "assistant", stopReason: "error", content: [] });
-    expect(handle.getLastUpstreamError()?.message).toMatch(/ended in an error/);
+    expect(handle.lastUpstreamError()?.message).toMatch(/ended in an error/);
   });
 });
 
@@ -305,9 +306,9 @@ async function runUntilWatchdog(
   return sink;
 }
 
-/** The LAST `appstrate.error` — the bridge emits its own for each failed turn. */
-function lastErrorEvent(events: RunEvent[]): (RunEvent & { data?: unknown }) | undefined {
-  return events.filter((e) => e.type === "appstrate.error").at(-1);
+/** The LAST `error` step — the driver records its own for each failed turn. */
+function lastErrorEvent(events: RunEvent[]) {
+  return stepsOf(events, "error").at(-1);
 }
 
 describe("PiRunner.run — timeout watchdog carries the upstream cause", () => {
@@ -330,9 +331,9 @@ describe("PiRunner.run — timeout watchdog carries the upstream cause", () => {
       upstream: { stop_reason: "error", message: "503 Service Unavailable from provider" },
     });
     // …and it reaches the platform: the finalize body's RunError is persisted
-    // by `message` alone, so the live `appstrate.error` event is the path that
+    // by `message` alone, so the `error` step is the path that
     // lands the structured cause in `run_logs.data`.
-    expect(lastErrorEvent(sink.events)?.data).toEqual({
+    expect(lastErrorEvent(sink.events)?.data).toMatchObject({
       error_category: "upstream_unavailable",
       upstream: { stop_reason: "error", message: "503 Service Unavailable from provider" },
     });
@@ -347,7 +348,10 @@ describe("PiRunner.run — timeout watchdog carries the upstream cause", () => {
     // An empty `{}` would read as "we looked upstream and it was fine", which
     // is not what "we never saw a failed turn" means — the key must be absent.
     expect(Object.keys(sink.finalized!.error!)).not.toContain("context");
-    expect(lastErrorEvent(sink.events)?.data).toBeUndefined();
+    expect(lastErrorEvent(sink.events)?.data).toEqual({
+      message: "Run timed out after 0.05s",
+      code: "timeout",
+    });
   });
 
   it("still reports the cause when a CLEAN turn followed the errored one", async () => {
@@ -451,7 +455,7 @@ describe("PiRunner.run — timeout watchdog names the cause for a HUMAN", () => 
 });
 
 describe("SessionBridgeHandle.getLastUpstreamError — benign aborts", () => {
-  /** Complete `output`, which flips the bridge's early-stop flag. */
+  /** Complete `output`, which flips the driver's early-stop flag. */
   function completeOutput(session: FakeSession): void {
     session.emit({ type: "tool_execution_end", toolName: "output", toolCallId: "c1" });
   }
@@ -461,7 +465,7 @@ describe("SessionBridgeHandle.getLastUpstreamError — benign aborts", () => {
     // trailing `aborted` turn is a success artefact — reporting it as an
     // upstream failure would blame a provider that never failed.
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID, {
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID, {
       outputRequired: true,
     });
     completeOutput(session);
@@ -471,15 +475,15 @@ describe("SessionBridgeHandle.getLastUpstreamError — benign aborts", () => {
       errorMessage: "The operation was aborted",
       content: [],
     });
-    expect(handle.getTerminalError()).toBeUndefined();
-    expect(handle.getLastUpstreamError()).toBeUndefined();
+    expect(handle.terminalError()).toBeUndefined();
+    expect(handle.lastUpstreamError()).toBeUndefined();
   });
 
   it("a benign abort does not ERASE a real failure latched earlier", () => {
     // Why the suppression is applied at latch time, not read time: the 503 is
     // the cause a watchdog firing later must still be able to report.
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID, {
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID, {
       outputRequired: true,
     });
     endTurn(session, {
@@ -490,14 +494,14 @@ describe("SessionBridgeHandle.getLastUpstreamError — benign aborts", () => {
     });
     completeOutput(session);
     endTurn(session, { role: "assistant", stopReason: "aborted", content: [] });
-    expect(handle.getLastUpstreamError()?.message).toBe("upstream 503");
+    expect(handle.lastUpstreamError()?.message).toBe("upstream 503");
   });
 
   it("STILL latches a provider-side abort when no `output` ran", () => {
     // The guard is gated on `outputCompleted` — an abort with no
     // `output` behind it is a genuine upstream failure, not our own stop.
     const session = createFakeSession();
-    const handle = installSessionBridge(session, createInternalCapture(), RUN_ID, {
+    const handle = driveRunTranscript(session, createInternalCapture(), RUN_ID, {
       outputRequired: true,
     });
     endTurn(session, {
@@ -506,7 +510,7 @@ describe("SessionBridgeHandle.getLastUpstreamError — benign aborts", () => {
       errorMessage: "Request was aborted",
       content: [],
     });
-    expect(handle.getLastUpstreamError()).toEqual({
+    expect(handle.lastUpstreamError()).toEqual({
       stopReason: "aborted",
       message: "Request was aborted",
     });
@@ -520,10 +524,9 @@ describe("an aborted turn left by a requested stop", () => {
     errorMessage: "The operation was aborted.",
     content: [],
   };
-  const errors = (sink: { events: RunEvent[] }) =>
-    sink.events.filter((e) => e.type === "appstrate.error");
+  const errors = (sink: { events: RunEvent[] }) => stepsOf(sink.events, "error");
 
-  it("a cancel during a tool call writes no appstrate.error and the run rejects with the cancel", async () => {
+  it("a cancel during a tool call writes no error step and the run rejects with the cancel", async () => {
     const sink = createCaptureSink();
     const controller = new AbortController();
     const cancel = new Error("Cancelled by user");
@@ -531,7 +534,7 @@ describe("an aborted turn left by a requested stop", () => {
       session.emit({ type: "tool_execution_start", toolName: "sandbox__bash", toolCallId: "t1" });
       controller.abort(cancel);
       // Pi closes the loop on the interrupted tool call with an aborted turn,
-      // which reaches the bridge before `run()` rethrows the abort.
+      // which reaches the driver before `run()` rethrows the abort.
       endTurn(session, abortedTurn);
       throw signal?.reason;
     });
@@ -548,7 +551,7 @@ describe("an aborted turn left by a requested stop", () => {
     expect(sink.finalizeCalls).toBe(0);
   });
 
-  it("a cancel during a model call writes no appstrate.error either", async () => {
+  it("a cancel during a model call writes no error step either", async () => {
     const sink = createCaptureSink();
     const controller = new AbortController();
     const runner = new ScriptedPiRunner(async (session, _ctx, signal) => {
@@ -600,8 +603,8 @@ describe("an aborted turn left by a requested stop", () => {
       eventSink: sink,
       signal: new AbortController().signal,
     });
-    expect(errors(sink).map((e) => [e.message, e.data])).toEqual([
-      ["Run timed out after 0.05s", undefined],
+    expect(errors(sink).map((e) => e.data)).toEqual([
+      { message: "Run timed out after 0.05s", code: "timeout" },
     ]);
     expect(sink.finalized?.status).toBe("timeout");
     expect(sink.finalized?.error).toEqual({
@@ -620,7 +623,7 @@ describe("an aborted turn left by a requested stop", () => {
       context: { timeoutSeconds: 0.3 },
     });
     expect(requests.length).toBe(1);
-    expect(errors(sink).map((e) => e.message)).toEqual(["Run timed out after 0.3s"]);
+    expect(errors(sink).map((e) => e.data.message)).toEqual(["Run timed out after 0.3s"]);
     expect(sink.finalized?.status).toBe("timeout");
     expect(sink.finalized?.error).toEqual({ code: "timeout", message: "Run timed out after 0.3s" });
   });
@@ -645,7 +648,7 @@ describe("an aborted turn left by a requested stop", () => {
     });
     const message =
       "Run timed out after 0.05s — the model provider returned an error during the run: 503 Service Unavailable";
-    expect(errors(sink).map((e) => e.message)).toEqual(["503 Service Unavailable", message]);
+    expect(errors(sink).map((e) => e.data.message)).toEqual(["503 Service Unavailable", message]);
     expect(sink.finalized?.status).toBe("timeout");
     expect(sink.finalized?.error).toMatchObject({
       code: "timeout",
@@ -663,13 +666,13 @@ describe("an aborted turn left by a requested stop", () => {
     ]) {
       const session = createFakeSession();
       const sink = createInternalCapture();
-      const handle = installSessionBridge(session, sink, RUN_ID, {
+      const handle = driveRunTranscript(session, sink, RUN_ID, {
         stopSignal: cancelled.signal,
       });
       endTurn(session, turn);
       expect(errors(sink)).toEqual([]);
-      expect(handle.getTerminalError()).toBeUndefined();
-      expect(handle.getLastUpstreamError()).toBeUndefined();
+      expect(handle.terminalError()).toBeUndefined();
+      expect(handle.lastUpstreamError()).toBeUndefined();
     }
   });
 
@@ -677,14 +680,14 @@ describe("an aborted turn left by a requested stop", () => {
     const live = new AbortController();
     const session = createFakeSession();
     const sink = createInternalCapture();
-    const handle = installSessionBridge(session, sink, RUN_ID, { stopSignal: live.signal });
+    const handle = driveRunTranscript(session, sink, RUN_ID, { stopSignal: live.signal });
     endTurn(session, abortedTurn);
-    expect(errors(sink).map((e) => e.message)).toEqual(["The operation was aborted."]);
-    expect(handle.getTerminalError()).toMatchObject({
+    expect(errors(sink).map((e) => e.data.message)).toEqual(["The operation was aborted."]);
+    expect(handle.terminalError()).toMatchObject({
       code: "adapter_error",
       message: "The operation was aborted.",
     });
-    expect(handle.getLastUpstreamError()).toEqual({
+    expect(handle.lastUpstreamError()).toEqual({
       stopReason: "aborted",
       message: "The operation was aborted.",
     });
@@ -698,7 +701,7 @@ describe("an aborted turn left by a requested stop", () => {
       eventSink: runSink,
       signal: live.signal,
     });
-    expect(errors(runSink).map((e) => e.message)).toEqual(["The operation was aborted."]);
+    expect(errors(runSink).map((e) => e.data.message)).toEqual(["The operation was aborted."]);
     expect(runSink.finalized?.status).toBe("failed");
     expect(runSink.finalized?.error?.code).toBe("adapter_error");
   });
@@ -708,15 +711,15 @@ describe("an aborted turn left by a requested stop", () => {
     cancelled.abort();
     const session = createFakeSession();
     const sink = createInternalCapture();
-    const handle = installSessionBridge(session, sink, RUN_ID, { stopSignal: cancelled.signal });
+    const handle = driveRunTranscript(session, sink, RUN_ID, { stopSignal: cancelled.signal });
     endTurn(session, {
       role: "assistant",
       stopReason: "error",
       errorMessage: "Codex error: server_error",
       content: [],
     });
-    expect(errors(sink).map((e) => e.message)).toEqual(["Codex error: server_error"]);
-    expect(handle.getTerminalError()?.message).toBe("Codex error: server_error");
-    expect(handle.getLastUpstreamError()?.message).toBe("Codex error: server_error");
+    expect(errors(sink).map((e) => e.data.message)).toEqual(["Codex error: server_error"]);
+    expect(handle.terminalError()?.message).toBe("Codex error: server_error");
+    expect(handle.lastUpstreamError()?.message).toBe("Codex error: server_error");
   });
 });

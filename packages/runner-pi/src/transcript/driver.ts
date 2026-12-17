@@ -1,0 +1,484 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Appstrate
+
+/**
+ * The one subscriber to a Pi session, whatever the surface (a run, a chat turn). It turns Pi's
+ * events into:
+ *  - SETTLED transcript entries ({@link TranscriptDriverOptions.onEntry}): each assistant message
+ *    at `message_end`, each tool response at `tool_execution_end`, each compaction at
+ *    `compaction_end`, an `error` step after a failed message, and the host's own entries
+ *    ({@link TranscriptDriver.emitEntry}). Pi's own user messages (the prompt echo, a steer) are
+ *    never entries: the host records what it injects as a step;
+ *  - LIVE deltas ({@link TranscriptDriverOptions.onDelta}) from `message_update`, never stored;
+ *  - the last-turn verdict (`verdict.ts`), latched on `message_end`, `turn_end` and `agent_end`;
+ *  - the usage, added once per model request and once per compaction (`usage.ts`).
+ *
+ * Every entry is bounded before it leaves: tool arguments and responses at the loop's tool
+ * budget, then each part at `TRANSCRIPT_PART_BYTE_LIMIT`.
+ */
+
+import {
+  boundTranscriptEntry,
+  TRANSCRIPT_PART_BYTE_LIMIT,
+  type TranscriptEntryBody,
+  type TranscriptStepLevel,
+  type TranscriptStepType,
+} from "@appstrate/core/transcript";
+import { boundContent } from "@appstrate/core/bounded-content";
+import { unwrapMcpResult } from "@appstrate/core/mcp-result";
+import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
+import type { ModelCost } from "@appstrate/core/module";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
+import type { RunError, TokenUsage } from "@appstrate/afps-runtime/runner";
+import type { AssistantMessage, PiSdkAgentSessionEvent } from "../pi-sdk.ts";
+import { OUTPUT_TOOL_NAME } from "../harness-tools.ts";
+import {
+  createTurnVerdict,
+  failedTurnStepData,
+  finishReasonOf,
+  isFailedTurn,
+  type SettledTurn,
+} from "./verdict.ts";
+import { createUsageAccumulator, type PiUsage } from "./usage.ts";
+
+export type TranscriptStepEntry = Extract<TranscriptEntryBody, { kind: "step" }>;
+type AssistantEntry = Extract<TranscriptEntryBody, { kind: "message"; role: "assistant" }>;
+type AssistantPart = AssistantEntry["parts"][number];
+
+/**
+ * A live piece of the assistant message being streamed. `index` is the block's position in that
+ * message as Pi streams it; the settled entry, which replaces the deltas, drops empty blocks.
+ */
+export type TranscriptDelta =
+  | { kind: "text" | "reasoning"; index: number; delta: string }
+  | { kind: "tool_call"; index: number; delta: string; id?: string; name?: string };
+
+/** What the driver reads of the loop's usage, at each moment a host reports it. */
+export interface UsageSnapshot {
+  usage: TokenUsage;
+  /** `undefined` for an unpriced model. */
+  cost: number | undefined;
+}
+
+/**
+ * How many calls `output` may refuse before the loop is failed: a refusal invites a retry, which
+ * never ends for a payload the model cannot fix.
+ */
+export const MAX_OUTPUT_REJECTIONS = 5;
+
+export interface TranscriptDriverOptions {
+  /** Each settled entry, bounded. A rejection is dropped: {@link TranscriptDriver.settle} waits. */
+  onEntry: (entry: TranscriptEntryBody) => void | Promise<void>;
+  /** Each live delta. Absent: none is built. */
+  onDelta?: (delta: TranscriptDelta) => void;
+  /**
+   * The loop's usage, after each model request that reported tokens, each billed compaction and
+   * each `agent_end`.
+   */
+  onUsage?: (snapshot: UsageSnapshot) => void | Promise<void>;
+  /** A stop was requested (a cancel, a deadline): an aborted message that follows is no failure. */
+  stopRequested?: () => boolean;
+  /** How a call of `toolName` with `args` is shown; stamped on its `tool_call` part. */
+  toolPresentation?: (toolName: string, args: unknown) => ToolPresentation | undefined;
+  /** Byte budget of one call's arguments and of its response. Default `boundContent`'s. */
+  toolResultByteLimit?: number;
+  /** The model's rate card: its tiers band the usage. */
+  cost?: ModelCost | null;
+  /** No rates back the model: no cost is reported. */
+  unpriced?: boolean;
+  /**
+   * The loop owes one call of the `output` harness tool: its first success settles the loop, and
+   * so do {@link MAX_OUTPUT_REJECTIONS} refusals, which fail it.
+   */
+  outputRequired?: boolean;
+  /** Called once, synchronously, when `output` settles the loop: the host stops it. */
+  onOutputSettled?: () => void;
+  now?: () => number;
+}
+
+export interface TranscriptDriver {
+  /** Records a host entry (the prompt, a step), bounded. Resolves once it is handled. */
+  emitEntry(entry: TranscriptEntryBody): Promise<void>;
+  emitStep(
+    type: TranscriptStepType,
+    level: TranscriptStepLevel,
+    data: Record<string, unknown>,
+  ): Promise<void>;
+  /** `output` succeeded: the loop is complete. */
+  readonly outputCompleted: boolean;
+  usage(): TokenUsage;
+  cost(): number | undefined;
+  /** The loop's failure: `output` refused too often, else the last message's verdict. */
+  terminalError(): RunError | undefined;
+  /** The last failed message, even one the loop recovered from. */
+  lastUpstreamError(): { stopReason: string; message: string } | undefined;
+  /** Waits for every entry and usage report handed to the host so far. */
+  settle(): Promise<void>;
+}
+
+/** The session surface the driver subscribes to. */
+export interface DrivableSession {
+  subscribe(listener: (event: unknown) => void): unknown;
+}
+
+// ─── Pi's event shapes, as read ──────────────────────────────────────
+
+interface PiContentBlock {
+  type: string;
+  text?: string;
+  thinking?: string;
+  thinkingSignature?: string;
+  redacted?: boolean;
+  id?: string;
+  name?: string;
+  arguments?: unknown;
+}
+interface PiMessage {
+  role?: string;
+  content?: unknown;
+  stopReason?: string;
+  errorMessage?: string;
+  model?: string;
+  usage?: PiUsage;
+}
+interface PiAssistantMessageEvent {
+  type: string;
+  contentIndex?: number;
+  delta?: string;
+  partial?: { content?: unknown };
+}
+interface PiCompactionResult {
+  summary: string;
+  firstKeptEntryId?: string;
+  tokensBefore: number;
+  estimatedTokensAfter?: number;
+  usage?: PiUsage;
+}
+type PiEvent =
+  | { type: "message_update"; message?: PiMessage; assistantMessageEvent?: PiAssistantMessageEvent }
+  | { type: "message_end"; message?: PiMessage }
+  | { type: "turn_end"; message?: PiMessage }
+  | { type: "agent_end"; messages?: PiMessage[] }
+  | { type: "tool_execution_start"; toolCallId?: string; parentToolCallId?: string }
+  | {
+      type: "tool_execution_end";
+      toolCallId?: string;
+      toolName?: string;
+      result?: unknown;
+      isError?: boolean;
+      parentToolCallId?: string;
+    }
+  | { type: "compaction_end"; result?: PiCompactionResult };
+
+// Compile-time pins: a renamed vendor field is silent loss here (no crash), so each read shape
+// must still fit Pi's, and each OPTIONAL field read is pinned by name (assignability alone does
+// not see a dropped optional member).
+type Conforms<Vendor, Ours> = [Vendor] extends [Ours]
+  ? true
+  : { error: "a Pi event no longer fits the driver's view"; vendor: Vendor; ours: Ours };
+type HasKey<T, K extends string> = K extends keyof T
+  ? true
+  : { error: "a Pi shape no longer carries this field"; missing: K; vendor: T };
+type VendorEvent<T extends string> = Extract<PiSdkAgentSessionEvent, { type: T }>;
+type VendorContent = AssistantMessage["content"][number];
+type VendorCompactionResult = NonNullable<VendorEvent<"compaction_end">["result"]>;
+type _PiEventConforms = Conforms<
+  VendorEvent<
+    | "message_update"
+    | "message_end"
+    | "turn_end"
+    | "agent_end"
+    | "tool_execution_start"
+    | "tool_execution_end"
+    | "compaction_end"
+  >,
+  PiEvent
+> &
+  Conforms<AssistantMessage, PiMessage> &
+  Conforms<VendorContent, PiContentBlock> &
+  HasKey<AssistantMessage, "errorMessage"> &
+  HasKey<Extract<VendorContent, { type: "thinking" }>, "thinkingSignature" | "redacted"> &
+  HasKey<VendorEvent<"tool_execution_end">, "parentToolCallId"> &
+  HasKey<VendorCompactionResult, "usage" | "estimatedTokensAfter">;
+const _assertPiEventConforms: _PiEventConforms = true;
+void _assertPiEventConforms;
+
+// ─── Mapping ─────────────────────────────────────────────────────────
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The run a tool response names: a launch's `body.id` or a wait's `id`, `run_`-prefixed. */
+function runIdOf(result: unknown): string | undefined {
+  const payload = unwrapMcpResult(result);
+  if (!isRecord(payload)) return undefined;
+  const candidates = [isRecord(payload.body) ? payload.body.id : undefined, payload.id];
+  return candidates.find(
+    (id): id is string => typeof id === "string" && id.startsWith("run_") && id.length > 4,
+  );
+}
+
+function contentBlocks(message: PiMessage): PiContentBlock[] {
+  return Array.isArray(message.content)
+    ? message.content.filter((block): block is PiContentBlock => isRecord(block))
+    : [];
+}
+
+export function createTranscriptDriver(
+  session: DrivableSession,
+  options: TranscriptDriverOptions,
+): TranscriptDriver {
+  const now = options.now ?? Date.now;
+  const limit = options.toolResultByteLimit;
+  const verdict = createTurnVerdict();
+  const usage = createUsageAccumulator({
+    ...(options.cost !== undefined ? { cost: options.cost } : {}),
+    ...(options.unpriced ? { unpriced: true } : {}),
+  });
+
+  let outputCompleted = false;
+  let outputRejections = 0;
+  let outputExhausted: RunError | undefined;
+  const outputSettled = (): boolean => outputCompleted || outputExhausted !== undefined;
+  // The loop's own early stop after `output` is a requested stop too.
+  const stopRequested = (): boolean => options.stopRequested?.() === true || outputSettled();
+
+  const pending = new Set<Promise<void>>();
+  const track = (work: () => void | Promise<void>): Promise<void> => {
+    let promise: Promise<void>;
+    try {
+      promise = Promise.resolve(work()).catch(() => {});
+    } catch {
+      promise = Promise.resolve();
+    }
+    const tracked = promise.finally(() => pending.delete(tracked));
+    pending.add(tracked);
+    return tracked;
+  };
+
+  const emitEntry = (entry: TranscriptEntryBody): Promise<void> => {
+    const bounded = boundTranscriptEntry(entry, TRANSCRIPT_PART_BYTE_LIMIT);
+    return track(() => options.onEntry(bounded));
+  };
+  const emitStep = (
+    type: TranscriptStepType,
+    level: TranscriptStepLevel,
+    data: Record<string, unknown>,
+  ): Promise<void> => emitEntry(transcriptStep(type, level, data));
+  const reportUsage = (): void => {
+    const onUsage = options.onUsage;
+    if (onUsage) void track(() => onUsage({ usage: usage.total(), cost: usage.cost() }));
+  };
+
+  // Each message is counted, and latched, once: Pi hands the same object to `message_end`,
+  // `turn_end` and `agent_end`.
+  const settledMessages = new WeakSet<object>();
+  const latchedMessages = new WeakSet<object>();
+
+  const latch = (message: PiMessage): void => {
+    if (latchedMessages.has(message)) return;
+    latchedMessages.add(message);
+    const turn: SettledTurn = {
+      stopReason: message.stopReason,
+      errorMessage: message.errorMessage,
+    };
+    const requested = stopRequested();
+    verdict.latch(turn, requested);
+    if (isFailedTurn(turn, requested)) void emitStep("error", "error", failedTurnStepData(turn));
+  };
+
+  const assistantParts = (message: PiMessage): AssistantPart[] =>
+    contentBlocks(message).flatMap((block): AssistantPart[] => {
+      switch (block.type) {
+        case "text":
+          return block.text ? [{ type: "text", content: block.text }] : [];
+        case "thinking": {
+          const content = block.thinking ?? "";
+          if (!content && !block.redacted && !block.thinkingSignature) return [];
+          return [
+            {
+              type: "reasoning",
+              content,
+              ...(block.redacted ? { redacted: true as const } : {}),
+              ...(block.thinkingSignature ? { signature: block.thinkingSignature } : {}),
+            },
+          ];
+        }
+        case "toolCall": {
+          if (!block.id || !block.name) return [];
+          const presentation = options.toolPresentation?.(block.name, block.arguments);
+          return [
+            {
+              type: "tool_call",
+              id: block.id,
+              name: block.name,
+              arguments: boundContent(block.arguments ?? {}, limit),
+              ...(presentation ? { presentation } : {}),
+            },
+          ];
+        }
+        default:
+          return [];
+      }
+    });
+
+  const settleAssistantMessage = (message: PiMessage): void => {
+    if (settledMessages.has(message)) return;
+    settledMessages.add(message);
+    const requestUsage = message.usage ? usage.add(message.usage) : undefined;
+    const finishReason = finishReasonOf(
+      { stopReason: message.stopReason, errorMessage: message.errorMessage },
+      stopRequested(),
+    );
+    void emitEntry({
+      kind: "message",
+      role: "assistant",
+      parts: assistantParts(message),
+      ...(finishReason ? { finish_reason: finishReason } : {}),
+      ...(typeof message.model === "string" && message.model ? { model: message.model } : {}),
+      ...(requestUsage ? { usage: requestUsage } : {}),
+    });
+    latch(message);
+    if ((message.usage?.input ?? 0) > 0 || (message.usage?.output ?? 0) > 0) reportUsage();
+  };
+
+  const toolStarts = new Map<string, number>();
+
+  const settleToolCall = (event: Extract<PiEvent, { type: "tool_execution_end" }>): void => {
+    const isError = event.isError === true;
+    if (event.toolCallId) {
+      const startedAt = toolStarts.get(event.toolCallId);
+      toolStarts.delete(event.toolCallId);
+      const runId = isError ? undefined : runIdOf(event.result);
+      void emitEntry({
+        kind: "message",
+        role: "tool",
+        parts: [
+          {
+            type: "tool_call_response",
+            id: event.toolCallId,
+            response: boundContent(event.result, limit),
+            is_error: isError,
+            ...(startedAt !== undefined ? { duration_ms: Math.max(0, now() - startedAt) } : {}),
+            ...(runId ? { run_id: runId } : {}),
+          },
+        ],
+      });
+    }
+    // The first verdict stands: calls of the same batch still settle after the stop.
+    if (!options.outputRequired || outputSettled() || event.toolName !== OUTPUT_TOOL_NAME) return;
+    if (!isError) {
+      outputCompleted = true;
+      options.onOutputSettled?.();
+      return;
+    }
+    outputRejections += 1;
+    if (outputRejections < MAX_OUTPUT_REJECTIONS) return;
+    outputExhausted = {
+      code: "terminal_tool_rejected",
+      message:
+        `The \`${OUTPUT_TOOL_NAME}\` tool refused ${outputRejections} calls from the agent, so ` +
+        "the run was stopped instead of retrying until its timeout. Each refusal is in the run log.",
+    };
+    void emitStep("error", "error", {
+      message: outputExhausted.message,
+      code: outputExhausted.code,
+    });
+    options.onOutputSettled?.();
+  };
+
+  const streamDelta = (event: PiAssistantMessageEvent): void => {
+    const onDelta = options.onDelta;
+    if (!onDelta || typeof event.delta !== "string" || typeof event.contentIndex !== "number") {
+      return;
+    }
+    const index = event.contentIndex;
+    switch (event.type) {
+      case "text_delta":
+        onDelta({ kind: "text", index, delta: event.delta });
+        return;
+      case "thinking_delta":
+        onDelta({ kind: "reasoning", index, delta: event.delta });
+        return;
+      case "toolcall_delta": {
+        const content = event.partial?.content;
+        const block = Array.isArray(content)
+          ? (content[index] as PiContentBlock | undefined)
+          : undefined;
+        onDelta({
+          kind: "tool_call",
+          index,
+          delta: event.delta,
+          ...(block?.id ? { id: block.id } : {}),
+          ...(block?.name ? { name: block.name } : {}),
+        });
+        return;
+      }
+    }
+  };
+
+  session.subscribe((raw) => {
+    const event = raw as PiEvent;
+    switch (event.type) {
+      case "message_update":
+        if (event.message?.role === "assistant" && event.assistantMessageEvent) {
+          streamDelta(event.assistantMessageEvent);
+        }
+        return;
+      case "message_end":
+        if (event.message?.role === "assistant") settleAssistantMessage(event.message);
+        return;
+      case "turn_end":
+        if (event.message?.role === "assistant") latch(event.message);
+        return;
+      case "agent_end": {
+        const last = event.messages?.findLast((message) => message.role === "assistant");
+        if (last) latch(last);
+        reportUsage();
+        return;
+      }
+      // A tool's own nested calls (`ctx.executeTool`) are not calls of the model's message.
+      case "tool_execution_start":
+        if (event.toolCallId && !event.parentToolCallId) toolStarts.set(event.toolCallId, now());
+        return;
+      case "tool_execution_end":
+        if (!event.parentToolCallId) settleToolCall(event);
+        return;
+      case "compaction_end": {
+        // An aborted or failed pass carries no result: nothing was billed or kept.
+        const result = event.result;
+        if (!result) return;
+        const passUsage = result.usage ? usage.add(result.usage) : undefined;
+        const passCost = options.unpriced ? undefined : result.usage?.cost?.total;
+        void emitStep("compaction", "info", {
+          summary: result.summary,
+          tokens_before: result.tokensBefore,
+          ...(result.estimatedTokensAfter !== undefined
+            ? { tokens_after: result.estimatedTokensAfter }
+            : {}),
+          ...(result.firstKeptEntryId ? { first_kept_entry_id: result.firstKeptEntryId } : {}),
+          ...(passUsage ? { usage: passUsage } : {}),
+          ...(passCost !== undefined ? { cost: passCost } : {}),
+        });
+        if (passUsage) reportUsage();
+        return;
+      }
+    }
+  });
+
+  return {
+    emitEntry,
+    emitStep,
+    get outputCompleted() {
+      return outputCompleted;
+    },
+    usage: () => usage.total(),
+    cost: () => usage.cost(),
+    terminalError: () => outputExhausted ?? verdict.terminalError(stopRequested()),
+    lastUpstreamError: () => verdict.lastUpstreamError(),
+    async settle() {
+      await Promise.allSettled([...pending]);
+    },
+  };
+}

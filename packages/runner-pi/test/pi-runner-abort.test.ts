@@ -9,6 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
+import { readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
 import { PiRunner, type PiRunnerOptions } from "../src/index.ts";
 import type { ExtensionFactory } from "../src/pi-sdk.ts";
 import {
@@ -120,9 +121,10 @@ describe("an aborted run starts no model request", () => {
     let reprompted = false;
     await runAborted(controller, {
       runner: { outputSchema: { type: "object", properties: {} } },
-      // The re-prompt's breadcrumb is emitted after its abort check, before its prompt.
+      // The re-prompt's step is recorded after its abort check, before its prompt.
       onEvent: (event) => {
-        if ((event as { data?: { event?: unknown } }).data?.event === "output_reprompt") {
+        const read = readTranscriptEntryEvent(event);
+        if (read?.ok && read.entry.kind === "step" && read.entry.type === "reprompt") {
           reprompted = true;
           controller.abort();
         }

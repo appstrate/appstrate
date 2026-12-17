@@ -28,6 +28,7 @@ import { readDeclaredOutputSchema } from "@appstrate/afps-shared/output-schema";
 import { readToolIntegration } from "@appstrate/mcp-transport";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
+import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import {
   PLATFORM_MODEL_TRANSPORT,
   PiRunner,
@@ -422,7 +423,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       return stopped;
     }
     const opened = await openInProcessEventSink(runId);
-    // What `outputs/` holds is published first, its `file.published` events ahead of the
+    // What `outputs/` holds is published first, its `file_published` steps ahead of the
     // terminal; the pump beats through it, however long it takes. The loop's own terminal then
     // closes the sink: the pump stops just before, so a tick landing between the two does not
     // read the closed sink as a run finalised elsewhere.
@@ -430,7 +431,9 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...opened,
       async finalize(result: TerminalRunResult) {
         try {
-          const artifacts = publisher ? await publisher.sweep(opened.emit) : null;
+          const artifacts = publisher
+            ? await publisher.sweep((step) => opened.handle(transcriptEntryEvent(runId, step)))
+            : null;
           heartbeat?.stop();
           await opened.finalize(artifacts ? { ...result, artifacts } : result);
         } finally {

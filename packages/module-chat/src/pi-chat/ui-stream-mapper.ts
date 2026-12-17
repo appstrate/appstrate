@@ -214,9 +214,9 @@ export class PiChatUiStreamMapper {
       // fails inside the loop also ends its message before `turn_end`. Reading
       // the message again here is an idempotent second capture, so a turn
       // never ends silently even if an engine skipped that `message_end`. The
-      // run bridge (`installSessionBridge`, `@appstrate/runner-pi`) has no such
-      // second reading: its `session-bridge.test.ts` pins the sequence against
-      // the real `Agent`.
+      // run transcript driver (`createTranscriptDriver`, `@appstrate/runner-pi`)
+      // latches on `turn_end` the same way; its `transcript-driver.test.ts`
+      // pins the sequence against the real `Agent`.
       case "turn_end":
         this.captureFailure(e.message);
         return [];

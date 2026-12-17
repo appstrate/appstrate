@@ -62,7 +62,6 @@ import { type Actor, actorFilter } from "../../lib/actor.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
 import { readsAgentContent, type SpaceGrant } from "../../lib/permissions.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
-import { boundRunLogData, runLogDataSchema } from "../../lib/jsonb-schemas.ts";
 import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import { getPlatformRunLimits } from "../run-limits.ts";
 import { detachOrDeleteContainedFiles } from "../files.ts";
@@ -126,31 +125,6 @@ export function runAgentIdentity(row: {
     row.packageId ??
     (row.agentScope && row.agentName ? `@${row.agentScope}/${row.agentName}` : "@deleted/unknown")
   );
-}
-
-/**
- * Run-log writes are high-volume and best-effort — a `data` payload should not
- * fail the surrounding event ingestion. An oversized one is cut to fit with a
- * visible marker ({@link boundRunLogData}), never dropped for its size; only a
- * payload that is not JSON at all is dropped, with the reason logged.
- */
-function safeRunLogData(value: Record<string, unknown> | null) {
-  if (value == null) return null;
-  let bounded = value;
-  try {
-    bounded = boundRunLogData(value);
-    if (bounded !== value) logger.warn("Truncated oversized run_logs.data payload");
-  } catch {
-    // Not serialisable (a cycle, a bigint): the schema below refuses it.
-  }
-  const result = runLogDataSchema.safeParse(bounded);
-  if (!result.success) {
-    logger.warn("Dropped invalid run_logs.data payload", {
-      reason: result.error.issues[0]?.message,
-    });
-    return null;
-  }
-  return result.data;
 }
 
 import { toISO } from "../../lib/date-helpers.ts";
@@ -1489,38 +1463,6 @@ export async function getLastRun(
 }
 
 /**
- * Append a log entry for a run. Only org-scoped — `run_logs` is keyed on
- * `runId` (unique globally) + `orgId` only; no space column exists.
- * Callers that hold a `SpaceScope` can still pass it — `OrgScope` is the
- * structural supertype so `SpaceScope` flows through naturally. Message and
- * data are made Postgres-safe here, for every writer.
- */
-export async function appendRunLog(
-  scope: OrgScope,
-  runId: string,
-  type: string,
-  event: string | null,
-  message: string | null,
-  data: Record<string, unknown> | null,
-  level: "debug" | "info" | "warn" | "error" = "debug",
-  executor: Db = db,
-): Promise<number> {
-  const [row] = await executor
-    .insert(runLogs)
-    .values({
-      runId,
-      orgId: scope.orgId,
-      type,
-      event,
-      message: toPgSafe(message),
-      data: toPgSafe(safeRunLogData(data)),
-      level,
-    })
-    .returning({ id: runLogs.id });
-  return row?.id ?? 0;
-}
-
-/**
  * Active runs of this package in the requested space, or in the whole org.
  * Reads may apply the viewer's visibility. Mutation guards count every actor under their lock.
  */
@@ -2096,49 +2038,6 @@ export async function listRunLogs(args: {
     .where(and(...filters))
     .orderBy(runLogs.id)
     .limit(limit);
-}
-
-/**
- * Last structured payload the agent emitted through the `output` runtime
- * tool, read back from the `run_logs` row the `output.emitted` ingestion
- * path wrote (`type='result'`, `event='output'` — see `persistRunEvent`).
- *
- * WHY this read exists: `output` is persisted the moment it is emitted, but
- * `runs.result` is only written at finalize from the RunResult the runner
- * posts. Every platform-synthesised terminal (cancel, timeout, stall,
- * orphan sweep) therefore has to recover the deliverable from here, or it
- * drops a payload that is already on disk.
- *
- * Ordered by the append-only `run_logs.id` DESC: `output` has
- * replace-on-emit semantics, so the highest id is the payload the agent
- * last meant to deliver.
- *
- * Returns the raw JSONB value as `unknown` — the column's TS type is a
- * write-side assertion, not a runtime guarantee, so the caller narrows.
- * A row whose `data` is null reads back as `null` and MUST NOT be turned
- * into an empty object by the caller.
- *
- * Org-scoped like {@link listRunLogs} — `run_logs` has no `spaceId`
- * column; space-scoped callers verify run ownership separately.
- */
-export async function readLastEmittedOutput(args: {
-  runId: string;
-  orgId: string;
-}): Promise<unknown> {
-  const [row] = await db
-    .select({ data: runLogs.data })
-    .from(runLogs)
-    .where(
-      and(
-        eq(runLogs.runId, args.runId),
-        eq(runLogs.orgId, args.orgId),
-        eq(runLogs.type, "result"),
-        eq(runLogs.event, "output"),
-      ),
-    )
-    .orderBy(desc(runLogs.id))
-    .limit(1);
-  return row?.data ?? null;
 }
 
 /**

@@ -19,6 +19,9 @@ export async function dropNotifyTriggers(): Promise<void> {
   await db.execute(sql`DROP TRIGGER IF EXISTS runs_notify_update_trigger ON runs`);
   await db.execute(sql`DROP TRIGGER IF EXISTS run_logs_notify_trigger ON run_logs`);
   await db.execute(
+    sql`DROP TRIGGER IF EXISTS transcript_entries_notify_trigger ON transcript_entries`,
+  );
+  await db.execute(
     sql`DROP TRIGGER IF EXISTS integration_connections_notify_trigger ON integration_connections`,
   );
   for (const { name, table } of [

@@ -15,6 +15,7 @@ import {
   RESULT_VERBOSE_CHARS,
   formatToolArgsCompact,
   formatToolArgsVerbose,
+  formatToolPresentation,
   formatToolResult,
   isTruncationMarker,
   resolveVerbosity,
@@ -391,5 +392,34 @@ describe("resolveVerbosity", () => {
   it("unknown env values fall back to normal", () => {
     expect(resolveVerbosity({ envValue: "yes" })).toBe("normal");
     expect(resolveVerbosity({ envValue: "0" })).toBe("normal");
+  });
+});
+
+describe("formatToolPresentation", () => {
+  const gmail = { kind: "integration" as const, id: "@appstrate/gmail", display_name: "Gmail" };
+
+  it("labels each kind of call from its own fields", () => {
+    expect(
+      formatToolPresentation({
+        call: "operation",
+        method: "POST",
+        tag: "runs",
+        subject: { kind: "agent", id: "@acme/triage" },
+      }),
+    ).toBe("POST runs @acme/triage");
+    expect(formatToolPresentation({ call: "operation", method: "GET" })).toBe("GET");
+    expect(formatToolPresentation({ call: "proxied_request", method: "GET", subject: gmail })).toBe(
+      "Gmail GET",
+    );
+    expect(formatToolPresentation({ call: "proxied_request", requests: 4, subject: gmail })).toBe(
+      "Gmail ×4",
+    );
+    expect(formatToolPresentation({ call: "remote_tool", title: "Send", subject: gmail })).toBe(
+      "Gmail · Send",
+    );
+    expect(formatToolPresentation({ call: "search", count: 7, items: [] })).toBe("search, 7 found");
+    expect(formatToolPresentation({ call: "caller", subject: { kind: "user", id: "usr_1" } })).toBe(
+      "usr_1",
+    );
   });
 });

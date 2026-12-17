@@ -19,7 +19,9 @@ import {
 } from "./run-context-builder.ts";
 import type { DroppedIntegration, UnavailableSelectedTool } from "./integration-spawn-resolver.ts";
 import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
-import { createRun, appendRunLog, recordRunUnavailableTools } from "./state/runs.ts";
+import { createRun, recordRunUnavailableTools } from "./state/runs.ts";
+import { recordRunStep } from "./state/transcript.ts";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { materializeRunUploads, type PendingUploadMaterialization } from "./files.ts";
 import { requireBoundModel, resolveModelCascade } from "./org-models.ts";
 import { loadCredentialBinding } from "./model-providers/credentials.ts";
@@ -558,8 +560,8 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   let modelCost: ModelCost | null;
   let generationConfig: ModelGenerationSettings;
   let runSize: RunSize;
-  // Declared integrations this run will start WITHOUT. Persisted as run logs
-  // after `createRun` below — the `run_logs.run_id` FK forbids writing them
+  // Declared integrations this run will start WITHOUT. Persisted as `warning` steps
+  // after `createRun` below — the `transcript_entries.run_id` FK forbids writing them
   // any earlier.
   let droppedIntegrations: DroppedIntegration[];
   let unavailableTools: UnavailableSelectedTool[];
@@ -751,28 +753,12 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     totalMs: Date.now() - pipelineStart,
   });
 
-  // Platform-written progress breadcrumb — first feedback the run page can
-  // render, streamed live over the same run_logs pg_notify → SSE path the
-  // container's own breadcrumbs use (same type/event/level combo). Emitted
-  // right after the row exists so the UI shows something well before the
-  // container's first event (~1.3 s later). Best-effort: a failed breadcrumb
-  // must never fail the run.
-  void appendRunLog(
-    { orgId },
-    runId,
-    "progress",
-    "progress",
-    "run created",
-    { platform: true },
-    "info",
-  ).catch((err) => {
-    logger.warn("failed to append platform progress log (run created)", {
-      runId,
-      error: getErrorMessage(err),
-    });
-  });
+  // Platform-written breadcrumb — first feedback the run page can render, written right after
+  // the row exists, well before the loop's first entry. Best-effort: a failed breadcrumb never
+  // fails the run.
+  void recordRunStep({ orgId }, runId, transcriptStep("log", "info", { message: "run created" }));
 
-  // Degradation marker — one run log per integration the agent declared but
+  // Degradation marker — one `warning` step per integration the agent declared but
   // the run starts without (`warn`; `info` when a layer chose none), and
   // per stored generation setting the model
   // refuses. Without it a degraded run is indistinguishable from a healthy

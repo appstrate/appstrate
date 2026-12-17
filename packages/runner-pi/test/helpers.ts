@@ -6,13 +6,10 @@
  * test file reads the same way.
  */
 
-import type {
-  BridgeableSession,
-  InternalSink,
-  PromptableSession,
-  SessionBridgeHandle,
-  ToolWideningSession,
-} from "../src/pi-runner.ts";
+import type { InternalSink, PromptableSession, ToolWideningSession } from "../src/pi-runner.ts";
+import type { DrivableSession, TranscriptDriver } from "../src/transcript/driver.ts";
+import { readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,16 +31,14 @@ import {
 } from "@appstrate/afps-runtime/bundle";
 
 /** Fake Pi SDK session with driver methods the tests can invoke directly. */
-export interface FakeSession extends BridgeableSession, PromptableSession, ToolWideningSession {
-  /** Drive a raw Pi SDK event onto the bridge. */
+export interface FakeSession extends DrivableSession, PromptableSession, ToolWideningSession {
+  /** Drive a raw Pi SDK event onto the driver. */
   emit(event: unknown): void;
-  /** Append a message to `state.messages` (used by message_end handler). */
-  pushMessage(msg: unknown): void;
-  /** Clear all listeners — lets tests assert "no leaks after run". */
-  reset(): void;
+  /** Settle one assistant message, as Pi does: `message_end` carrying it. */
+  endMessage(message: Record<string, unknown>): void;
   /** Every message passed to `prompt()`, in order. */
   prompts: string[];
-  /** Times the bridge's early-stop `onOutputSettled` fired (stands in for `session.abort()`). */
+  /** Times the driver's early-stop `onOutputSettled` fired (stands in for `session.abort()`). */
   aborts: number;
   /** Test hook: drives what the session does during a `prompt()` turn. */
   onPrompt?: (message: string) => void | Promise<void>;
@@ -76,13 +71,11 @@ export function createFakeSession(
   opts: { toolRegistry?: string[]; activeTools?: string[] } = {},
 ): FakeSession {
   const listeners: Array<(event: unknown) => void> = [];
-  const messages: unknown[] = [];
   const toolRegistry = new Set(opts.toolRegistry ?? ["read", "bash", "edit", "write", "output"]);
   const session: FakeSession = {
     subscribe(cb) {
       listeners.push(cb);
     },
-    state: { messages },
     prompts: [],
     aborts: 0,
     setActiveToolsCalls: [],
@@ -112,12 +105,11 @@ export function createFakeSession(
     emit(event) {
       for (const cb of listeners) cb(event);
     },
-    pushMessage(msg) {
-      messages.push(msg);
-    },
-    reset() {
-      listeners.length = 0;
-      messages.length = 0;
+    endMessage(message) {
+      session.emit({
+        type: "message_end",
+        message: { role: "assistant", content: [], ...message },
+      });
     },
   };
   return session;
@@ -152,15 +144,44 @@ export function createCaptureSink(): CaptureSink {
   return sink;
 }
 
-/** Capture sink that forwards to {@link InternalSink.emit}. */
-export function createInternalCapture(): InternalSink & { events: RunEvent[] } {
+/** Capture of an {@link InternalSink}: its events, and the output recorded through it. */
+export function createInternalCapture(): InternalSink & {
+  events: RunEvent[];
+  outputs: unknown[];
+} {
   const events: RunEvent[] = [];
+  const outputs: unknown[] = [];
   return {
     events,
+    outputs,
     async emit(event) {
       events.push(event);
     },
+    recordOutput(data) {
+      outputs.push(data);
+    },
   };
+}
+
+/** The transcript entries among `events`, in order; throws on one the stored schema refuses. */
+export function entriesOf(events: readonly RunEvent[]): TranscriptEntryBody[] {
+  return events.flatMap((event) => {
+    const read = readTranscriptEntryEvent(event);
+    if (read === null) return [];
+    if (!read.ok) throw new Error(`invalid transcript entry: ${read.error}`);
+    return [read.entry];
+  });
+}
+
+/** The steps of `type` among `events`. */
+export function stepsOf(
+  events: readonly RunEvent[],
+  type: string,
+): Array<Extract<TranscriptEntryBody, { kind: "step" }>> {
+  return entriesOf(events).filter(
+    (entry): entry is Extract<TranscriptEntryBody, { kind: "step" }> =>
+      entry.kind === "step" && entry.type === type,
+  );
 }
 
 export function makeContext(overrides: Partial<ExecutionContext> = {}): ExecutionContext {
@@ -222,14 +243,15 @@ export function makeTestBundle(root: BundlePackage, deps: BundlePackage[] = []):
 /**
  * Subclass of {@link PiRunner} that replaces the session-creation
  * `executeSession` with a scripted generator. Tests pass a function
- * that runs events against a {@link FakeSession} hooked up to the real
- * `installSessionBridge`, avoiding the Pi SDK entirely.
+ * that runs events against a {@link FakeSession} driven by the real
+ * transcript driver, avoiding the Pi SDK entirely.
  *
- * The override mirrors the production tail of `executeSession`: the bridge is
- * installed with the `output` requirement the runner's `outputSchema` implies
- * + early-stop callback, and the real `maybeRepromptForOutput` runs once the script's "agent loop" settles.
- * A script that never emits a successful `output` therefore exercises the
- * missing-`output` re-prompt end to end through `run()`.
+ * The override mirrors the production tail of `executeSession`: the driver is
+ * created with the `output` requirement the runner's `outputSchema` implies
+ * + early-stop callback, and the real `maybeRepromptForOutput` runs once the
+ * script's "agent loop" settles. A script that never emits a successful
+ * `output` therefore exercises the missing-`output` re-prompt end to end
+ * through `run()`.
  */
 type SessionScript = (
   session: FakeSession,
@@ -264,28 +286,21 @@ export class ScriptedPiRunner extends PiRunner {
     context: ExecutionContext,
     internalSink: InternalSink,
     signal: AbortSignal | undefined,
-    onBridgeReady?: (handle: SessionBridgeHandle) => void,
+    onDriverReady?: (driver: TranscriptDriver) => void,
   ): Promise<void> {
     const session = createFakeSession();
-    const { installSessionBridge, maybeRepromptForOutput } = await import("../src/pi-runner.ts");
+    const { driveRunTranscript, maybeRepromptForOutput } = await import("../src/pi-runner.ts");
     const outputRequired = this.opts.outputSchema !== undefined;
-    const bridge = installSessionBridge(session, internalSink, context.runId, {
+    const driver = driveRunTranscript(session, internalSink, context.runId, {
       outputRequired,
       onOutputSettled: () => {
         session.aborts += 1;
       },
       ...(signal ? { stopSignal: signal } : {}),
     });
-    onBridgeReady?.(bridge);
+    onDriverReady?.(driver);
     await this.script(session, context, signal);
-    await maybeRepromptForOutput({
-      session,
-      bridge,
-      outputRequired,
-      sink: internalSink,
-      runId: context.runId,
-      signal,
-    });
+    await maybeRepromptForOutput({ session, driver, outputRequired, signal });
   }
 }
 

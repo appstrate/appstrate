@@ -32,7 +32,6 @@ import {
   httpHeaderDelivery,
 } from "../../helpers/integration-manifests.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
-import { appendRunLog } from "../../../src/services/state/runs.ts";
 
 const oversizedTextCases = [
   ["multibyte", "😀", 2_000],
@@ -279,14 +278,13 @@ describe("NOTIFY triggers (regression)", () => {
       // A trigger error aborts the INSERT. The full message must remain stored;
       // only the notification has a byte budget.
       await seedRunLog({ runId: run.id, orgId: ctx.orgId, event: "fits", message: fits });
-      const logId = await appendRunLog(
-        { orgId: ctx.orgId },
-        run.id,
-        "log",
-        "overflows",
-        overflows,
-        null,
-      );
+      const { id: logId } = await seedRunLog({
+        runId: run.id,
+        orgId: ctx.orgId,
+        type: "log",
+        event: "overflows",
+        message: overflows,
+      });
       const [row] = await db
         .select({ message: runLogs.message })
         .from(runLogs)

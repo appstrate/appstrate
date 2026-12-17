@@ -262,10 +262,20 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
         );
         expect(lines).toHaveLength(1);
         expect(JSON.parse(lines[0]!)).toMatchObject({
-          type: "appstrate.progress",
-          level: "warn",
+          type: "appstrate.transcript.entry",
           runId: "run_test",
-          data: { event: "tool_descriptor_reduced", ...entry },
+          entry: {
+            kind: "step",
+            type: "warning",
+            level: "warn",
+            data: {
+              code: "tool_descriptor_reduced",
+              name: "acme_docs__a",
+              namespace: "acme_docs",
+              original_name: "a",
+              reduced: ["schema_documentation"],
+            },
+          },
         });
       } finally {
         await extensions.close();

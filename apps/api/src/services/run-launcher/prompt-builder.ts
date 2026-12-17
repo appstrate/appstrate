@@ -142,7 +142,7 @@ function unavailableIntegrationsOf(
 ): Array<{ id: string; reason: string }> {
   const reasons = new Map<string, Set<string>>();
   for (const entry of dropped) {
-    // As the agent reads it; the raw reason stays in the run log.
+    // As the agent reads it; the raw reason stays in the run's `warning` step.
     const text = UNAVAILABLE_INTEGRATION_REASONS[entry.reason];
     const reason = entry.connectionLabel ? `connection '${entry.connectionLabel}': ${text}` : text;
     reasons.set(entry.integrationId, (reasons.get(entry.integrationId) ?? new Set()).add(reason));

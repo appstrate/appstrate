@@ -290,7 +290,8 @@ function resourceTriggerArgs(entry: ResourceTable): string {
 }
 
 /**
- * Install the NOTIFY trigger functions and triggers: runs, run_logs, integration_connections
+ * Install the NOTIFY trigger functions and triggers: runs, run_logs, transcript_entries
+ * (`transcript_entry_insert`), integration_connections
  * (`connection_update`), the change-feed tables of {@link RESOURCE_TABLES}, `org_members`
  * (`membership_change`), the grant tables of {@link AUTHZ_TABLES} (`authz_change`) and the
  * credential tables of {@link CREDENTIAL_TABLES} (`credential_revoked`).
@@ -409,6 +410,44 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
     $$ LANGUAGE plpgsql
   `);
 
+  // Trigger function for transcript entry inserts. Ids only: an entry can be far over the
+  // 8 000-byte NOTIFY ceiling, so a subscriber reads the row by id. The audience rides along
+  // because transcript_entries carries no actor column: a run's space and actor, or a
+  // conversation's author and origin space.
+  await db.execute(drizzleSql`
+    CREATE OR REPLACE FUNCTION notify_transcript_entry_insert()
+    RETURNS TRIGGER AS $$
+    DECLARE
+      _space_id text;
+      _user_id text;
+      _end_user_id text;
+    BEGIN
+      IF NEW.run_id IS NOT NULL THEN
+        SELECT space_id, user_id, end_user_id
+          INTO _space_id, _user_id, _end_user_id
+          FROM runs WHERE id = NEW.run_id;
+      ELSE
+        SELECT space_id, user_id
+          INTO _space_id, _user_id
+          FROM chat_sessions WHERE id = NEW.chat_session_id;
+      END IF;
+      PERFORM pg_notify('transcript_entry_insert', json_build_object(
+        'id', NEW.id,
+        'org_id', NEW.org_id,
+        'run_id', NEW.run_id,
+        'chat_session_id', NEW.chat_session_id,
+        'turn_id', notify_text_budget(NEW.turn_id, 200),
+        'kind', NEW.kind,
+        'space_id', _space_id,
+        'user_id', _user_id,
+        'end_user_id', _end_user_id,
+        'created_at', to_char(NEW.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+      )::text);
+      RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql
+  `);
+
   // Create triggers idempotently. Use DO blocks with explicit existence
   // checks instead of DROP TRIGGER IF EXISTS to avoid NOTICE logs on first
   // boot (when the triggers don't exist yet).
@@ -485,6 +524,17 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
       CREATE TRIGGER run_logs_notify_trigger
         AFTER INSERT ON run_logs
         FOR EACH ROW EXECUTE FUNCTION notify_run_log_insert();
+    END $$;
+  `);
+
+  await db.execute(drizzleSql`
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'transcript_entries_notify_trigger') THEN
+        DROP TRIGGER transcript_entries_notify_trigger ON transcript_entries;
+      END IF;
+      CREATE TRIGGER transcript_entries_notify_trigger
+        AFTER INSERT ON transcript_entries
+        FOR EACH ROW EXECUTE FUNCTION notify_transcript_entry_insert();
     END $$;
   `);
 
