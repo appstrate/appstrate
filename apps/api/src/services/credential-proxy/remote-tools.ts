@@ -21,10 +21,12 @@ import { createCache } from "@appstrate/core/cache";
 import { getErrorMessage } from "@appstrate/core/errors";
 import {
   allowsUndeclaredTools,
+  getRemoteSource,
   isUnauthenticatedIntegration,
   resolveIntegrationToolCatalog,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
+import { isVariableTemplate } from "@appstrate/afps-shared/connection-variables";
 import type { Actor } from "../../lib/actor.ts";
 import type { ConnectOfferPolicy } from "../../lib/connect-offer-policy.ts";
 import { findCause } from "@appstrate/core/error-cause";
@@ -108,8 +110,8 @@ interface ReadCatalog {
 
 /**
  * Holds no credential and decides no access: read only with a connection the selection chose, or
- * without one (an unauthenticated integration, or an optional connection served without one),
- * a catalog then the same for every caller.
+ * without one (an unauthenticated integration, an optional connection served without one, or a
+ * server read with nothing in reach), a catalog then the same for every caller.
  */
 const catalogCache = createCache<ReadCatalog>({
   name: "remote-integration-tools",
@@ -183,16 +185,21 @@ export async function loadStreamableRemote(
  * The caller's connection, selected as `proxyCall` selects it (for `tool` when given), and the
  * server URL rendered from its variables (AFPS §7.12). An unauthenticated integration binds no
  * connection (`null`): one named is refused before any exchange. Nor does an optional connection
- * served without one (the resolver's rule).
+ * served without one (the resolver's rule), nor a `serverRead` with nothing in reach, unless
+ * the URL is built from a connection's variables.
  */
 export async function resolveRemoteConnection(
   input: Pick<RemoteToolsInput, "scope" | "actor" | "reach" | "integrationId" | "connectOffers"> & {
     connectionId?: string;
+    /** `IntegrationRequirement.serverRead` */
+    serverRead?: boolean;
   },
   manifest: IntegrationManifest,
   tool?: string,
 ): Promise<ResolvedRemote> {
   const unauthenticated = isUnauthenticatedIntegration(manifest);
+  const serverRead =
+    input.serverRead === true && !isVariableTemplate(getRemoteSource(manifest)?.url);
   const selection: ConnectionSelection | null = unauthenticated
     ? null
     : await selectConnection(input.integrationId, manifest, input.connectionId ?? null, {
@@ -201,6 +208,7 @@ export async function resolveRemoteConnection(
         reach: input.reach,
         naming: "connection_id",
         ...(tool !== undefined ? { tool } : {}),
+        ...(serverRead ? { serverRead } : {}),
       }).catch(async (err: unknown) => {
         throw await withConnectOffers(err, input);
       });
@@ -416,7 +424,7 @@ export function catalogUnavailable(
 
 export interface RemoteToolCatalog {
   tools: ServerTool[];
-  /** The connection the catalog was read through; `null` for an unauthenticated integration. */
+  /** The connection the catalog was read through; `null` when read without one. */
   connectionId: string | null;
   listed: boolean;
   /**
@@ -431,8 +439,9 @@ export interface RemoteToolCatalog {
 }
 
 /**
- * The tools the caller's connection offers (an unauthenticated integration's, without one), from
- * the server's cached `tools/list`, read only after the connection is selected. The `tools/list`
+ * The tools the caller's connection offers (without one: an unauthenticated integration's, an
+ * optional connection's, or a `serverRead`'s with nothing in reach), from the server's cached
+ * `tools/list`, read only after the connection is selected. The `tools/list`
  * runs under its own timeout, so a caller whose `signal` ends first leaves it running for the next
  * one; a server that cannot be listed leaves the declared names, and a refusal
  * ({@link isCatalogRefusal}) is thrown.
@@ -449,6 +458,8 @@ export async function listRemoteTools(
     policy?: ToolSpacePolicy;
     /** The connection the caller already resolved: used as is, not selected again. */
     resolved?: ResolvedRemote;
+    /** `IntegrationRequirement.serverRead` */
+    serverRead?: boolean;
   },
 ): Promise<RemoteToolCatalog> {
   const manifest = streamableRemote(input.integrationId, input.manifest);

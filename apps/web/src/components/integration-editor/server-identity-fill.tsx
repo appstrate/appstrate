@@ -44,7 +44,7 @@ export function ServerIdentityFill({
   /** The draft's staged file operations. */
   operations: PackageFileWriteOperation[] | undefined;
   onOperationsChange: (next: PackageFileWriteOperation[] | undefined) => void;
-  /** Why the server cannot be read: the button stays, disabled, with the reason as a tooltip. */
+  /** Why the server cannot be read: the button stays, disabled, with the reason under it. */
   blockedBy: ServerReadBlock | null;
 }) {
   const { t } = useTranslation("agents");

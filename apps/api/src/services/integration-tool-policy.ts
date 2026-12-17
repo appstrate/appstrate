@@ -75,7 +75,8 @@ const blocksAt = ({ level, packageId }: Pick<ToolPolicyTarget, "level" | "packag
 
 /**
  * Every distinct (name, fingerprint) the level can judge against: in a space, what the caller's
- * usable connections last listed; for the organization, every snapshot it recorded.
+ * usable connections last listed, else the shared listing read without a connection; for the
+ * organization, every snapshot it recorded.
  */
 async function loadListedTools(target: ToolPolicyTarget) {
   const { level, packageId } = target;

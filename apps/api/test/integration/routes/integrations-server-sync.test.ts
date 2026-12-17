@@ -311,12 +311,15 @@ describe("POST /api/integrations/{packageId}/discover", () => {
     expect((await sync(ctx, { connection_id: second })).status).toBe(200);
   });
 
-  it("answers 409 integration_not_connected without a connection", async () => {
+  it("reads the server without a credential when no connection is in reach: its 401 asks for one", async () => {
     await seedProxyIntegration(ctx, remote());
     const res = await sync(ctx, {});
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { code: string }).code).toBe("integration_not_connected");
-    expect(server.methods).toEqual([]);
+    expect(res.status).toBe(502);
+    const problem = (await res.json()) as { code: string; errors: Record<string, unknown>[] };
+    expect(problem.code).toBe("upstream_connection_required");
+    expect(problem.errors[0]).toMatchObject({ code: "not_connected", auth_key: "api_key" });
+    expect(server.authorizations.length).toBeGreaterThan(0);
+    expect(server.authorizations.every((sent) => sent === null)).toBe(true);
   });
 
   it("syncs a draft never published, through the draft's auth, journaling its session", async () => {

@@ -30,7 +30,7 @@ describe("ServerIdentityFill", () => {
   });
 
   it.each([
-    ["no_connection", "Connectez d’abord un compte pour lire le serveur."],
+    ["no_connection", "L’adresse du serveur se construit avec les valeurs d’un compte"],
     ["no_permission", "Vous n’avez pas le droit d’utiliser une connexion"],
     ["sse", "Le transport SSE n’est pas pris en charge"],
   ] as const)("disables the button with the %s reason", (block, reason) => {

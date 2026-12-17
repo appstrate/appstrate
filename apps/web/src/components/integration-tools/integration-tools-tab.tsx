@@ -136,12 +136,22 @@ function ServerStrip({
               {t("integrationTools.strip.connection", { label: snapshot.connectionLabel })}
             </p>
           )}
+          {summary && snapshot?.readWithoutConnection && (
+            <p
+              className="text-muted-foreground text-xs"
+              data-testid="integration-tool-snapshot-without-connection"
+            >
+              {t("integrationTools.strip.withoutConnection")}
+            </p>
+          )}
           {snapshot?.refreshBlock === null && (
             <p
               className="text-muted-foreground text-xs"
               data-testid="integration-tool-snapshot-hint"
             >
-              {t("integrationTools.snapshot.refreshHint")}
+              {snapshot.refreshWithoutConnection
+                ? t("integrationTools.snapshot.refreshHintWithoutConnection")
+                : t("integrationTools.snapshot.refreshHint")}
             </p>
           )}
         </div>
