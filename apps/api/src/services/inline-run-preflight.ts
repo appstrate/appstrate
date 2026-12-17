@@ -113,6 +113,11 @@ export async function runInlinePreflight(params: {
    */
   dependencyOverrides?: Record<string, string> | null;
   noServeWithoutConnection?: boolean;
+  /**
+   * The run executes on a remote runner (`POST /api/runs/remote`), which has a workspace of its
+   * own: no `skill_scripts_need_sandbox`.
+   */
+  remoteRunner?: true;
 }): Promise<InlineRunPreflightResult> {
   const { orgId, spaceId, actor, body, mode = "fail-fast" } = params;
 
@@ -312,15 +317,17 @@ export async function runInlinePreflight(params: {
       push(readiness.errors);
       warnings = readiness.warnings;
     }
-    warnings = [
-      ...warnings,
-      ...(await skillScriptWarnings({
-        agentManifest: manifest as Record<string, unknown>,
-        orgId,
-        dependencyOverrides: params.dependencyOverrides ?? null,
-        manifestCache,
-      })),
-    ];
+    if (!params.remoteRunner) {
+      warnings = [
+        ...warnings,
+        ...(await skillScriptWarnings({
+          agentManifest: manifest as Record<string, unknown>,
+          orgId,
+          dependencyOverrides: params.dependencyOverrides ?? null,
+          manifestCache,
+        })),
+      ];
+    }
   }
 
   if (mode === "accumulate" && accumulated.length > 0) {

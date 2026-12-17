@@ -232,7 +232,7 @@ export function buildServerInstructions(
   // Authoring a package means an inline run writing it; without that grant only the
   // validation half of the bullet is true, and without validation there is no bullet.
   const packageFiles = inline
-    ? "Local MCP integration authoring — call `get_runtime_capabilities` first, have one inline run create the integration manifest + server files, package them from the package root with the available shell tools (for example `python3 -m zipfile -c package.afps manifest.json <entry-point> ...`), then publish that archive with `publish_file` and pass the returned `appfile://` URI to `validate_package_file`."
+    ? "Local MCP integration authoring — call `get_runtime_capabilities` first, have one inline run, whose manifest declares `@appstrate/sandbox` for its workspace and shell, create the integration manifest + server files, package them from the package root with that shell (for example `python3 -m zipfile -c package.afps manifest.json <entry-point> ...`), then publish that archive with `publish_file` and pass the returned `appfile://` URI to `validate_package_file`."
     : validatesPackages
       ? "MCP package files — to check an existing archive, pass its `appfile://` URI to `validate_package_file`."
       : null;

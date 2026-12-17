@@ -236,4 +236,19 @@ describe("skill_scripts_need_sandbox at the launch doors", () => {
     expect(res.status).toBe(201);
     expect(await codes(res)).not.toContain("skill_scripts_need_sandbox");
   });
+
+  it("says nothing on an inline run a remote runner executes with its own tools", async () => {
+    await seedSkill({ "scripts/go.sh": "echo go" });
+    const res = await app.request("/api/runs/remote", {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source: { kind: "inline", manifest, prompt: "Do the task." },
+        spaceId: ctx.defaultSpaceId,
+        input: {},
+      }),
+    });
+    expect(res.status).toBe(201);
+    expect(await codes(res)).not.toContain("skill_scripts_need_sandbox");
+  });
 });

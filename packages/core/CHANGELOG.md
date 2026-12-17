@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `INLINE_MANIFEST_RULE` (`@appstrate/core/run-and-wait-client`) states that an inline run has a workspace (shell commands, files, a skill's scripts) only when `dependencies.integrations` names `@appstrate/sandbox` or another integration with a local source.
 - **BREAKING** — `ENTER_SPACE_PARAM` is removed from `@appstrate/core/chat-contract`. The dashboard names the space in its addresses (`/o/<org>/s/<space>/…`) and reads no `?enterSpace=` parameter any more.
 - **BREAKING** — `meContextSchema` (`@appstrate/core/me-context`) requires `source_kind` (`remote` | `local` | `none`) on each `connections[]` and `unauthenticated_integrations[]` entry, so it refuses the context of an instance that predates it: the integration's `source.kind`, which says how its tools are reached (a remote server's outside a run through the credential proxy's typed tool routes, a local one's from a run only).
 - **BREAKING** — `AGENT_RESOURCES_META_KEY`, `AgentResourceHints` and `getAgentResourceHints` are removed from `@appstrate/core/validation`, and `agentManifestSchema` no longer validates `_meta["dev.appstrate/resources"]`. An agent manifest carries no memory or CPU request: a platform sizes a run from its own configuration. A manifest that still holds the key validates, like any other `_meta` entry the schema does not read.

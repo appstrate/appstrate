@@ -229,6 +229,8 @@ describe("run_and_wait", () => {
     ).manifest!;
     expect(manifestSchema.additionalProperties).toBe(true);
     expect(manifestSchema.description).toContain(INLINE_MANIFEST_RULE);
+    // A run without the workspace integration has no shell: the rule says what gives it one.
+    expect(INLINE_MANIFEST_RULE).toContain("`@appstrate/sandbox`");
     expect(manifestSchema.description).toMatch(/fields you omit/i);
     expect(manifestSchema.description).toContain(
       "selects its `log` tool in `integrations_configuration` unless either `dependencies.integrations` or `integrations_configuration` names it (the dependency alone keeps its `default_tools`)",
@@ -429,7 +431,7 @@ describe("run_and_wait", () => {
       // The partial-manifest rule is `run_and_wait`'s alone: `validateInlineRun` takes a full one.
       expect(withGrant).not.toContain("validateInlineRun");
       expect(withGrant).not.toContain("PARTIAL");
-      expect(withGrant).toContain("have one inline run create the integration manifest");
+      expect(withGrant).toContain("whose manifest declares `@appstrate/sandbox` for its workspace");
     });
   });
 
