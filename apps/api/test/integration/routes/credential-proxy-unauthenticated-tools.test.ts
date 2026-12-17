@@ -169,6 +169,7 @@ describe("the typed tools of an unauthenticated remote integration", () => {
         code?: string;
         detail?: string;
         param?: string;
+        upstream_status?: number;
       },
     };
   };
@@ -689,29 +690,63 @@ describe("the typed tools of an unauthenticated remote integration", () => {
     }
   });
 
-  it("answers a server's challenge as the integration unavailable, flagging nothing", async () => {
-    const guarded = startFakeMcpServer({ tools: ["read_media_file"], bearer: "nope" });
-    try {
-      await seedProxyIntegration(ctx, unauthenticated(guarded.url));
+  it.each([
+    [401, undefined],
+    [403, 'Bearer error="insufficient_scope", scope="files:read"'],
+  ] as const)(
+    "answers a server's %i asking for a credential as the integration unavailable, flagging nothing",
+    async (rejectStatus, challenge) => {
+      const guarded = startFakeMcpServer({
+        tools: ["read_media_file"],
+        bearer: "nope",
+        rejectStatus,
+        ...(challenge ? { challenge } : {}),
+      });
+      try {
+        await seedProxyIntegration(ctx, unauthenticated(guarded.url));
 
+        const called = await call({ name: "read_media_file" });
+        expect(called.status).toBe(502);
+        expect(called.body.code).toBe("upstream_authentication_required");
+        expect(called.body.upstream_status).toBe(rejectStatus);
+        expect(called.proxyStatus).toBe(
+          `appstrate; error=http_protocol_error; received-status=${rejectStatus}`,
+        );
+        expect(called.body.detail).toContain("declares no authentication");
+        const listed = await list({ integration_package_id: ID });
+        expect(listed.body.unlisted).toEqual([
+          expect.objectContaining({
+            integration_package_id: ID,
+            refusal: expect.objectContaining({
+              code: "upstream_authentication_required",
+              upstream_status: rejectStatus,
+            }),
+          }),
+        ]);
+        expect(listed.body.not_ready).toEqual([]);
+        expect(guarded.authorizations.every((a) => a === null)).toBe(true);
+        const [connections] = await db.select({ n: count() }).from(integrationConnections);
+        expect(connections!.n).toBe(0);
+        expect((await journal()).map((row) => row.outcome)).toContain(String(rejectStatus));
+      } finally {
+        guarded.stop();
+      }
+    },
+  );
+
+  it("answers a bare 403 as bad_gateway: a refusal, not a request for a credential", async () => {
+    const forbidden = startFakeMcpServer({
+      tools: ["read_media_file"],
+      bearer: "nope",
+      rejectStatus: 403,
+    });
+    try {
+      await seedProxyIntegration(ctx, unauthenticated(forbidden.url));
       const called = await call({ name: "read_media_file" });
-      expect(called.status).toBe(502);
-      expect(called.body.code).toBe("bad_gateway");
-      expect(called.body.detail).toContain("declares no authentication");
-      const listed = await list({ integration_package_id: ID });
-      expect(listed.body.unlisted).toEqual([
-        expect.objectContaining({
-          integration_package_id: ID,
-          refusal: expect.objectContaining({ code: "bad_gateway" }),
-        }),
-      ]);
-      expect(listed.body.not_ready).toEqual([]);
-      expect(guarded.authorizations.every((a) => a === null)).toBe(true);
-      const [connections] = await db.select({ n: count() }).from(integrationConnections);
-      expect(connections!.n).toBe(0);
-      expect((await journal()).map((row) => row.outcome)).toContain("401");
+      expect([called.status, called.body.code]).toEqual([502, "bad_gateway"]);
+      expect(called.proxyStatus).toBe("appstrate; error=http_protocol_error; received-status=403");
     } finally {
-      guarded.stop();
+      forbidden.stop();
     }
   });
 

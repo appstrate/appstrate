@@ -17,6 +17,8 @@ const TURN_TIMEOUT_MS = 180_000;
 export interface BenchUser {
   cookie: string;
   orgId: string;
+  /** The org's slug: the `<org>` segment of its dashboard addresses. */
+  orgSlug: string;
   spaceId: string;
 }
 
@@ -46,11 +48,12 @@ export async function seedUser(origin: string): Promise<BenchUser> {
     .join("; ");
   if (!cookie) throw new Error("sign-up returned no session cookie");
 
+  const orgSlug = `bench-${tag}`;
   const org = await expectOk(
     await fetch(`${origin}/api/orgs`, {
       method: "POST",
       headers: { "content-type": "application/json", cookie, origin },
-      body: JSON.stringify({ name: `Bench ${tag}`, slug: `bench-${tag}` }),
+      body: JSON.stringify({ name: `Bench ${tag}`, slug: orgSlug }),
     }),
     "org creation",
   );
@@ -63,7 +66,7 @@ export async function seedUser(origin: string): Promise<BenchUser> {
     (s) => s.isDefault,
   );
   if (!space) throw new Error("no default space after org creation");
-  return { cookie, orgId, spaceId: space.id };
+  return { cookie, orgId, orgSlug, spaceId: space.id };
 }
 
 export interface UiMessage {

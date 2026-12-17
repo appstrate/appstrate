@@ -98,7 +98,7 @@ function renderWithReads(node: ReactElement, organization: OrganizationChoices):
       },
     }),
   );
-  return renderInSpace(node, { overview: false, queryClient: qc });
+  return renderInSpace(node, { spanning: false, queryClient: qc });
 }
 
 /** What `use` returns, rendered in the working space with the agent's reads seeded. */

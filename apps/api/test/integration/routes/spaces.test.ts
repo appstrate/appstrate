@@ -375,8 +375,6 @@ describe("Spaces API", () => {
         });
       }
       expect(await stored(personal!.id)).toEqual({ icon: null, color: null });
-      // Its name stays editable.
-      expect((await patchSpace(authHeaders(ctx), personal!.id, { name: "Mine" })).status).toBe(200);
     });
 
     it("403s a caller without space-settings:write in that space", async () => {

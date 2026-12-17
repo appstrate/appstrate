@@ -38,6 +38,10 @@ beforeAll(() => {
     fetch(req) {
       const { pathname } = new URL(req.url);
       const json = (body: unknown) => Response.json(body);
+      // An address its server moved: the MCP endpoint is `/mcp` now.
+      if (pathname === "/moved") {
+        return new Response(null, { status: 307, headers: { Location: "/mcp" } });
+      }
       if (req.method === "POST" && pathname === "/mcp") {
         return new Response("unauthorized", {
           status: 401,
@@ -139,7 +143,7 @@ describe("POST /api/integrations/discover", () => {
               { value: "read", label: "read" },
               { value: "write", label: "write" },
             ],
-            authorized_uris: [`${origin}/**`],
+            authorized_uris: [`${origin}/mcp`],
             delivery: {
               http: {
                 in: "header",
@@ -148,12 +152,10 @@ describe("POST /api/integrations/discover", () => {
                 value: "{$credential.access_token}",
               },
             },
-            _meta: {
-              "dev.appstrate/oauth": { scope_separator: " " },
-              "dev.appstrate/auth": { required: true },
-            },
+            _meta: { "dev.appstrate/oauth": { scope_separator: " " } },
           },
         },
+        _meta: { "dev.appstrate/connection": { requirement: "required" } },
       },
       // A site's icon is read over https only.
       icon_source: null,
@@ -187,6 +189,24 @@ describe("POST /api/integrations/discover", () => {
     expect(existing).toEqual([
       { integration_package_id: "@acme/tracker", display_name: "Acme Tracker" },
       { integration_package_id: "@appstrate/tracker", display_name: "@appstrate/tracker" },
+    ]);
+  });
+
+  it("names the integrations at the URL typed and at the endpoint a same-origin redirect led to", async () => {
+    await seedRemote("@acme/at-endpoint", `${origin}/mcp`, ctx.orgId);
+    await seedRemote("@acme/as-typed", `${origin}/moved`, ctx.orgId);
+    await seedRemote("@acme/other-path", `${origin}/other`, ctx.orgId);
+
+    const res = await discover(ctx, { url: `${origin}/moved` });
+    expect(res.status).toBe(200);
+    const { manifest, existing } = (await res.json()) as {
+      manifest: { source: { remote: { url: string } } };
+      existing: { integration_package_id: string }[];
+    };
+    expect(manifest.source.remote.url).toBe(`${origin}/mcp`);
+    expect(existing.map((entry) => entry.integration_package_id)).toEqual([
+      "@acme/as-typed",
+      "@acme/at-endpoint",
     ]);
   });
 

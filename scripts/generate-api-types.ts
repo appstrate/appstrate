@@ -49,7 +49,7 @@ function sortKeys<T>(obj: Record<string, T>): Record<string, T> {
 }
 
 /**
- * Per-node type overrides applied during emit. Two nodes that openapi-typescript
+ * Per-node type overrides applied during emit. Three nodes that openapi-typescript
  * cannot type usefully are rewritten here so the SPA's typed client needs no
  * `as never` escape hatch at the call sites:
  *
@@ -64,6 +64,9 @@ function sortKeys<T>(obj: Record<string, T>): Record<string, T> {
  *     verbatim carries no real safety: the content is dynamic AFPS JSON Schema,
  *     authored at runtime and validated by AJV, never written against this TS
  *     type. Collapse it to an opaque `Record<string, unknown>`.
+ *  3. An `x-extensible-enum` code list is a plain `string` to openapi-typescript.
+ *     The SPA and the workspace modules ship with the server of the same commit:
+ *     emit the closed union of the listed values, a misspelled code a type error.
  */
 /** True when `id` is a URL whose host is exactly the JSON-Schema meta domain. */
 function isJsonSchemaMetaId(id: unknown): boolean {
@@ -79,9 +82,21 @@ function transformNode(schemaObject: {
   format?: string;
   $id?: unknown;
   $vocabulary?: unknown;
+  type?: unknown;
+  "x-extensible-enum"?: unknown;
 }): ts.TypeNode | undefined {
   if (schemaObject.format === "binary") {
     return ts.factory.createTypeReferenceNode("Blob");
+  }
+  const known = schemaObject["x-extensible-enum"];
+  if (Array.isArray(known)) {
+    const members: ts.TypeNode[] = known.map((value) =>
+      ts.factory.createLiteralTypeNode(ts.factory.createStringLiteral(String(value))),
+    );
+    if (Array.isArray(schemaObject.type) && schemaObject.type.includes("null")) {
+      members.push(ts.factory.createLiteralTypeNode(ts.factory.createNull()));
+    }
+    return ts.factory.createUnionTypeNode(members);
   }
   // Detect the meta-schema by its own `$id` host (exactly json-schema.org) or
   // the `$vocabulary` keyword — both unique to the JSON-Schema meta-schema and

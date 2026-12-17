@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import type { FilterSpec } from "../components/list-toolbar";
 import { SpaceTile } from "../components/space-name";
@@ -14,7 +14,7 @@ import {
   TEAM_PRESET,
   withSpaceChoice,
 } from "../lib/space-filter";
-import { useAdmittingSpaces } from "./use-overview-mode";
+import { useAdmittingSpaces } from "./use-spans-spaces";
 
 /**
  * The space filter of a studio list in « Tous les espaces »: one dropdown holding the « Espaces

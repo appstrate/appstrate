@@ -30,8 +30,8 @@ they start with `packages/` or `e2e/`.
 - **One frame per block**: a card (`Card`, `DetailSectionCard`, a `DataTable`) is
   `bg-card rounded-lg border`, with no shadow (shadows are for what floats:
   popovers, menus, dialogs). A table draws its own card on a page, a detail tab
-  included; inside a surface that is already framed (every overlay: settings and
-  the catalogue, every `Modal`, a `framed` `DetailTabPanel`) it draws none,
+  included; inside a surface that is already framed (every `Modal`, a `framed`
+  `DetailTabPanel`) it draws none,
   because that surface spreads `INTEGRATED_TABLE_SURFACE`. Never choose a
   table's frame at the call site. A detail tab lays its content on the page:
   a list tab (runs, memory, connections, usage, a run's journal) is its
@@ -60,27 +60,46 @@ they start with `packages/` or `e2e/`.
   Collections draw their own rows. Nothing is drawn from a default while its
   read is on its way: no `0`, no « Aucun… », no switch or field holding a value
   the server has not given (a click on it would write that default). A route waits on its chunk and its
-  permissions under the skeleton its page draws (`skeletonOf`, `app.tsx`), so
+  permissions under the skeleton its page draws (`pageRoute(path, page, skeleton)`,
+  the route tables of `routes/{work,organization,account}.tsx`), so
   nothing jumps. `Spinner` (`@appstrate/ui/components/spinner`) is work in flight on a
   control (a button, a row being saved), never content on its way; no centred
   spinner, no « Chargement… » sentence. `BootScreen` is the one exception: before
-  the shell exists there is no page to draw.
+  the session and the organizations are known there is no shell to draw. A lazy shell waits
+  under its own skeleton, drawn with the shell's real layout (`OrganizationShellSkeleton`,
+  `AccountShellSkeleton` on `RailLayout`), the page's title and tabs already in the header.
 - **A structure change updates its skeletons in the same change**: any change to
-  a screen's structure (frames, sections, toolbar or footer, header lines, tabs,
+  a screen's structure (shells, sections, toolbar or footer, header lines, tabs,
   cards, row heights, a surface turning integrated) updates, in that same change,
   every skeleton that stands for it — the page skeletons of
   `loading-skeletons.tsx`, the per-component `*Skeleton`s, the `placeholder`
-  props of `DataColumn`/`CardGrid`/`ItemList`, the `skeletonOf` fallbacks and
-  tables of `app.tsx` — so the skeleton and the loaded page keep one shape.
-  Review checks both; a skeleton that keeps an old frame, shadow, tint, radius
+  props of `DataColumn`/`CardGrid`/`ItemList`, the route skeletons of the
+  tables in `routes/{instance,account,organization,work}.tsx` and the shells' fallbacks — so the skeleton and the loaded page keep one shape.
+  Review checks both; a skeleton that keeps an old layout, shadow, tint, radius
   or line is a defect of the change that left it. A detail page's skeleton draws the
   tab the address opens on (`#runs`, `#settings`…), not always the first one.
 
 ## 2. The shell
 
-- **`AppSidebar` and `ShellHeader`** (`components/app-shell.tsx`) are the one
-  frame of both products (`AppSidebar` picks Studio's or the chat's navigation);
-  the header's slots are `components/shell-header-slots.tsx`. Never copy the frame.
+- **Four shells, one per level** (`apps/web/src/shells/`), and **one header for all four**
+  (`ShellHeader`, `components/shell-header.tsx`): the leading control is the shell's (the
+  sidebar's opener in Work, the brand in Instance, « Retour » on a phone in a rail shell), then the
+  trail, the page's slots (`components/shell-header-slots.tsx`) and, at the end, the notification
+  bell whenever the address names an organization. It needs no `SidebarProvider`; Work's
+  `WorkHeader` (`components/app-shell.tsx`) passes it the opener. **`AppSidebar`** is the Work
+  shell's one sidebar for both products (it picks Studio's or the chat's navigation). Never copy a
+  shell or the header: a page publishes its trail and fills the slots.
+- **Shell bars: one width, resizable.** The Work shell's sidebar and the Account and Organization
+  shells' rail are always the same width: both read `--sidebar-width`, which each shell sets on its
+  root with `sidebarWidthStyle(width)` (`stores/sidebar-store.ts`). The default is
+  `SIDEBAR_WIDTH_PX` (256 px, `@appstrate/ui/components/sidebar`), capped on narrow windows
+  (`min(w, max(256px, 30vw))`). From `md` up, under a fine pointer, the bar's right edge is
+  `ShellBarResizeHandle`: drag it (200–360 px), use ←/→ (16 px a step) or Home/End, or double-click
+  to go back to the default. One width is stored per browser for every shell
+  (`LOCAL_STORAGE_KEYS.sidebarWidth`) and read on the first paint. Below `md` nothing changes: the
+  sidebar is a full-screen sheet and the rail is not drawn. A collapsed sidebar has no handle;
+  collapsing is the header's trigger (⌘B), never the edge. Never give a bar a width of its own
+  (`w-56`, `16rem`): read `--sidebar-width`.
 - The sidebar head is the organisation and workspace switcher
   (`components/org-switcher.tsx`: organisations left, the workspaces of the one
   being explored right; a pick always ends on a workspace). The invitations
@@ -147,40 +166,108 @@ they start with `packages/` or `e2e/`.
   "+" (attach, skills, model, space limit, the context of every space, the disclaimer), the field, send; the model is
   named in the field's placeholder and chosen from the "+" panel's "Modèle" row, so no chip or tool
   button stays beside the field. A dot on the "+" says a setting is off its default (never the space
-  limit, which is on whenever a space is selected). The model panel has no tabs: one icon at the end of
+  limit, which is on whenever the address names a space). The model panel has no tabs: one icon at the end of
   each model that has settings picks it and opens them, with a back arrow; the panel itself has a back
   arrow to the "+" panel it was opened from, and picking a model closes it.
-- Settings and the catalogue are **routed overlays**: one dialog, `OverlayFrame`
-  (`components/overlay-frame.tsx`, a layout route of the overlay tree), around
-  `PanelLayout` (`components/panel-layout.tsx`, a rail on the left, one scroll
-  per pane), opened by a plain navigation to a path under `OVERLAY_PREFIXES` (`lib/route-access.ts`).
-  `App` remembers the last page shown and keeps it rendered underneath (the
-  dashboard when the app opened on the overlay); closing returns to it
-  (`lib/modal-route.ts`). The background location and its history index are kept in
-  the overlay entry's history state, so reloading restores the background and closing
-  steps back over the overlay's entries. **The dialog opens once.** Everything an overlay goes through on a cold address — the skeleton while
-  its chunk or the permissions load (`OverlayPanelSkeleton`), a refusal
-  (`PanelMessage`), then the page — happens inside that one box; a skeleton or a
-  page that drew a `Dialog` of its own would be unmounted and mounted in turn,
-  and the backdrop and the zoom would play twice (#2008). Rail pieces:
-  `RailHeader`, `RailGroup`, `RailLink`, `ContextSelector`
-  (`components/settings/`). The rail's header and the content pane's sticky band are the
-  same fixed height, `PANEL_BAR_HEIGHT` (56 px, the close control centred in it), whatever
-  the band holds — never a height grown from its content. ONE shell (`pages/settings/layout.tsx`) draws two
-  dialogs, chosen by the URL (`lib/settings-surface.ts`): **Paramètres**, whose
-  rail lists Organisation and Espace de travail and ends on
-  the link « Ouvrir les préférences », and **Préférences** (`/preferences`), whose
-  rail lists Compte. The sections are built in `pages/settings/navigation.ts` from
-  what each route lets the caller reach, one group per scope. An entry may be split
-  into tabs (`SETTINGS_TABS`, `lib/settings-surface.ts`; « Utilisateurs finaux »:
-  Comptes, SSO, Moyens de connexion): each tab is a route with its own gate, a tab
-  the caller cannot reach is not drawn, the entry stays while one tab is reachable
-  and opens on the first. The shell draws the tabs under the heading with
-  `UnderlineTabList` (`href` per tab, so links activate on click, never on focus),
-  even when only one is left, so the page always names where it is; the breadcrumb
-  ends on the entry. The skeletons read the same table.
-- A detail page that draws its title in the header (the agent, run, schedule and
-  integration pages, and the skill and tool pages, through `DetailBar`,
+- **Four levels, chosen by the address; one shell each** (spec
+  `docs/plans/frames-package-vs-activation.md` §3). The address names the level (`readAddress`,
+  `lib/addresses.ts`, its `level`); each level has one route table
+  (`routes/{instance,account,organization,work}.tsx`), which mounts its shell once, as the layout
+  of every route it declares, the not-found of its addresses included. One data router, created
+  once, mounts the tree `routes/session.tsx` builds: signed in, its session route draws the
+  signed-in app; signed out, claim or the e-mail check, that state's own tree at the same address.
+  `routes/test/shell-coherence.test.tsx` walks every route of those trees and fails on a page
+  outside its level's shell, and on a `ROUTE_ACCESS` key not gated exactly once, by its own path. One address
+  is the exception, said there: `/o/<org>` (a redirect into a space) is the Work table's, so
+  switching organization keeps the Work shell and the switcher's panel. The hosted connect portal
+  (`/connect`) is no page of the platform: an end user's form, drawn outside every shell.
+  No routed page is drawn in a dialog: a dialog is an action (a confirmation, a share).
+  - **Instance** (`shells/instance-shell.tsx`): every address that names no organization outside
+    `/account` — sign-in, sign-up, password reset, magic link, claim, invitation, the e-mail check,
+    the welcome, « Nouvelle organisation » and the wait for an invitation, `/`, an unknown address
+    (and an `/o/<org>` naming no organization of the reader's). No left column: the header led by
+    the brand (a link home), at its end the person's menu (`NavUser variant="minimal"`) or, signed
+    out, the theme; the page in the narrow centred column (`NARROW_PAGE_COLUMN`).
+  - **Account** (`shells/account-shell.tsx`): what concerns the person only, naming no
+    organization: a rail (« Retour », the person's round tile and name, the account's sections).
+    « Mes connexions » (`/account/connections`) lives here: it lists every connection the reader
+    owns across all their organizations, each row judged (its pins, its shares) in its own
+    organization's space listing, the rows of one integration headed by organization when several
+    share it; its link into the Studio opens the organization the home would (the last one
+    opened, in its last scope).
+  - **Organization** (`shells/organization-shell.tsx`): every address of an organization outside a
+    space, three layouts on one rail, the route picking one: the layout is declared on the tree
+    (`handle.organizationLayout`, absent for the settings'), read with `useRouteHandle`. The **catalogue** (`/o/<org>/catalogue/…`,
+    `/o/<org>/packages/…`): the catalogue's kinds with their counts, nothing of the settings; the
+    catalogue and a sheet take the page's width. Its index lands on the first kind from `md` up;
+    on a phone it is the kinds' list, as a settings scope's index is its sections' (§17). The **onboarding** (`/o/<org>/onboarding/<step>`):
+    its steps as the rail's group. The **settings** (`/o/<org>/settings/…`, `/o/<org>/me/…`): the
+    organization's settings, then « Moi ici »; a page reads as a column. « Moi ici » ›
+    « Applications » (`/o/<org>/me/apps`) is one page for what the reader connected to this
+    organization (its MCP clients) and, for an admin, every member's (absent when neither the oidc
+    module, its lists, nor the mcp module, its instructions, loads); the CLI's and GitHub Action's
+    sessions name no organization, so they stay in the Account shell (« Applications »,
+    `/account/devices`), linked from the page.
+  - **Work** (`shells/work-shell.tsx`): Studio and the chat, one sidebar, one space selector
+    (`OrgSwitcher`), every address under `/o/<org>/s/<space|all>/…`, the chat's
+    (`…/chat[/<conversation>]`). A space's settings live here, as the sidebar's group « Espace de
+    travail » (`components/nav-org.tsx`, built from `useSettingsSections(SPACE_SETTINGS_SCOPES)`, the `workspace` scope; absent
+    under « Tous les espaces », in the chat and when no entry is reachable): the page's heading and
+    tabs in the header, the page in the settings column, no rail of its own
+    (`pages/settings/space-layout.tsx`).
+
+  The two rail shells share their blocks (`components/rail-layout.tsx`: `RailLayout`, the rail's
+  top row, the phone's « Retour »; `pages/settings/layout.tsx`: `RailGroups`, `SettingsPane`,
+  `SectionListPage`) and stay two components. Every rail opens on one row of **the header's
+  height** (`h-header`, one band across the rail and the header): « Retour » as a chevron (its
+  accessible name « Retour »), to the last Work address, then the tile and the name of who the
+  rail is about: the organization's (`orgTile`, as the switcher draws it), the person's (round, as
+  the account menu draws them). No name block under it.
+  **The page column** is one rule (`lib/page-column.ts`): the same gutters (`px-gutter`), top
+  spacing and bottom room everywhere; `PAGE_COLUMN` (`max-w-page`) for the catalogue, a sheet and
+  the Studio's pages, `NARROW_PAGE_COLUMN` (`max-w-md`) for the Instance shell's forms. Settings
+  and forms narrow it from inside: the settings column (`SETTINGS_PAGE_WIDTH`,
+  `components/settings/rail-shell.tsx`) sits within `PAGE_COLUMN`.
+
+  The rail's sections are built in `pages/settings/navigation.ts` from what each route lets the
+  caller reach, one group per scope. An entry may be split into tabs (`SETTINGS_TABS`,
+  `lib/settings-surface.ts`; « Utilisateurs finaux »: Comptes, SSO, Moyens de connexion): each tab is
+  a route with its own gate, a tab the caller cannot reach is not drawn, the entry stays while one
+  tab is reachable and opens on the first. A settings page puts its heading in the header's lead
+  (`ShellPageHeading`) and the entry's tabs in its tab row (`HeaderTabBar`, `href` per tab, so links
+  activate on click, never on focus), even when only one is left, so the page always names where
+  it is. The skeletons read the same table.
+  **Every page publishes its trail** (`useBreadcrumb`), on all four levels, and **the header
+  names the tab** from it (`useDocumentTitle` in `ShellBreadcrumb`, never a page's own call):
+  « Catalogue › Agents › agent-form », « Catalogue › Agents », « Paramètres › Utilisateurs »,
+  « Moi ici › Mon accès », « Compte › Sécurité », « Connexion », « Configuration › Modèle IA ».
+  **The role preview's banner** (`ViewAsBanner`) opens the page column of every shell that names
+  an organization (Work and Organization), on every route.
+
+- **A package has two pages, one per question.** Its **sheet** (Organization shell,
+  `pages/package-sheet.tsx`, `/o/<org>/packages/<scope>/<name>`, a version at
+  `…/versions/<version>`) holds what the package IS, whatever the space: Aperçu, Définition,
+  Fichiers, Versions, Accès, Utilisé par (`SHEET_TABS`, `lib/addresses.ts`), and the deeds on the
+  package as a whole (version, duplicate, download, export, use in an agent, delete). It launches
+  nothing: a run acts in a space, from the Studio page. Its **Studio page** (Work shell) holds what it does HERE: an agent's
+  Aperçu · Runs · Mémoire · Configuration (`pages/agent-detail.tsx`), an integration's Aperçu ·
+  Connexions · Configuration, a skill's Aperçu alone (`pages/skill-detail.tsx`: its definition,
+  whether the space runs it and what that offers its chat and MCP clients; one tab still draws its
+  bar). The agents declaring a skill are a fact of their definitions, not of a space: the sheet's
+  « Utilisé par » lists them, then the other packages declaring it (each to its own sheet), the
+  Studio page does not. Every Studio row opens the Studio page. **One place
+  edits a fact**: nothing of the definition, files or versions is editable from a Studio page (its
+  Aperçu shows the definition read-only with « Voir le package », and its Actions menu opens with
+  « Voir le package » whatever the type), and nothing of a space is
+  editable from the sheet, except each space's « Activé » switch in its « Accès » tab. Links go through
+  `useSheetPath` (`hooks/use-scope.ts`, a sheet asked of `useSheetOpens`) / `usePackagePagePath`
+  (`hooks/use-sheet-opens.ts`: no address, so no link, to a Studio page that does not open for the
+  reader), never a hand-built path. The sheet
+  reads the package in the space derived from it (`usePackageReadSpace`: the space picked on the
+  page, else its home, else the reader's personal space, else the first holding it, a placement
+  switched off included) and writes in that space unless a deed names another.
+- A detail page that draws its title in the header (the agent, skill, run, schedule and
+  integration pages of the Work shell, a package's sheet in the Organization shell, through `DetailBar`,
   `components/detail-bar.tsx`) fills three slots the header
   exposes (`components/shell-header-slots.tsx`): the **lead** (identity tile,
   title and its pills, then the id), the **actions** (the right end of the lead's
@@ -188,7 +275,7 @@ they start with `packages/` or `e2e/`.
   The slots are portals: the page keeps its context, so the tab bar still answers
   the page's own `<DetailTabs>`, which therefore wraps the whole page, header
   included. The header's first row is the same on every page, a detail page
-  included: burger, trail, bell (from `md` up). `DetailBar` publishes the trail (its `trail`
+  included: the shell's leading control, trail, bell (from `md` up). `DetailBar` publishes the trail (its `trail`
   ancestors, then its title) like any page, and the lead, its actions and the
   tabs are rows under it.
 - Outside that, the header's right end stays personal (the notification bell, from `md` up).
@@ -196,22 +283,27 @@ they start with `packages/` or `e2e/`.
 
 ## 3. Page anatomy (detail pages)
 
-Top to bottom, every detail page (agent, run, schedule, integration, skill):
+Top to bottom, every detail page (agent, run, schedule, integration in the Work shell, a
+package's sheet in the Organization shell). The sheet fills the same header slots through
+`DetailBar` (`SheetHeader`, `components/package-sheet/sheet-header.tsx`): its trail « Catalogue ›
+<kind> › <package> [› <version>] », its identity (icon, title, type · version · provenance badges,
+id), its actions (« Actions ») and its tabs; its page column holds
+only the open tab's panel.
 
 0. **A detail page has no `PageHeader`**: its title, pills, actions and tabs are
-   in the shell header (section 2). What the old header said under the title
+   in the shell header (section 2). What would sit under the title
    opens the overview tab: an agent's description, home space and origin
    (`AgentIdentity`), a package's description, a run's trigger, start, cost and
-   duration (`RunHeaderSummary`). A settings overlay's sub-page (a webhook) has no shell header behind its panel: it keeps the section heading and draws its tabs with `UnderlineTabList`.
+   duration (`RunHeaderSummary`). A settings page's sub-page (a webhook) keeps the section heading and draws its tabs in the page with `UnderlineTabList`.
 1. **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon`
    (`PackageIcon`), the `title`, its pills in `badge` (only what the reader would
    not assume: a draft or « Modifié », an older version read-only, an availability
    other than « active in its home space » — never the current version), the
-   object's id in `meta`, the page's ancestors in `trail`, the `tabs`, and in
+   line under the title, the page's ancestors in `trail`, the `tabs`, and in
    `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`),
    so a caller passes siblings and never wraps them. They come in one order: the
    page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une connexion), then
-   the Actions menu (which holds « Voir dans le catalogue », `useCatalogueEntry`).
+   the Actions menu.
    Every one is
    `TOOLBAR_ACTION` (`lib/toolbar-button.ts`: outline, 32 px, `bg-card`) — a
    `HeaderActionButton` (`components/header-action-button.tsx`), `RunAgentButton`
@@ -220,6 +312,18 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    (Activer) is `<HeaderActionButton primary>`; a deed's icon takes its colour from its own
    `className` (`text-primary`, `text-destructive`). A link that loses its label
    under `lg` becomes a square icon (`max-lg:w-8 max-lg:px-0`).
+   The line under the title (`DetailBarLine`) has one order on every package page
+   (`PackageDetailBar`): the package's id (`packageId`), « · dans » and the
+   resource's `spaces` (only when spaces follow), then the rest of `meta` (« Intégré »,
+   « Appartient à … »). The id is the door to the package's sheet: for a reader the
+   sheet opens for (`useSheetOpens`), `DetailBarId` draws it as a chip linking to
+   the sheet (neutral fill, border, book icon, the id in mono truncating inside,
+   a chevron; named « Voir dans le catalogue : @scope/name »; 44 px tall on touch, 20 px
+   under `desktop-pointer:`), its copy button beside it and never inside the link.
+   For anyone else the id is plain mono text with its copy button: no dead link.
+   A page with no package (a run, a schedule, a file) opens the line with its
+   spaces, a dot, then its `meta`. `DetailBarSkeleton` draws the same line, a
+   chip-shaped block first when `packageId` is set.
    `PageHeader` with `variant="collection"` is for level-one pages only (lists and the
    dashboard): title and actions, followed by the toolbar at the same spacing on every list.
    `description` is a status line (the dashboard's date and running count), never an
@@ -243,43 +347,67 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    destructive deeds and view settings are never the primary. Search, filters,
    columns and view changes are list controls, they never enter this menu.
    **A deed that acts in one space** (a menu entry, a header button) acts in the working space
-   when one is selected and asks in « Tous les espaces »; its label says which: plain « X » with
-   a space selected, « X dans {space} » when the mode leaves one space, « X dans… » when it asks
-   (the trigger is then the menu of the spaces), and no entry when none grants it. Build it with
-   `components/space-deed.ts`, and never twice on one page: an integration's « Activer » is its
-   header button, not a menu entry. Placing a package (activate, deactivate, remove) is not one in
-   « Tous les espaces »: there every placement deed opens « Accès » (« Gérer l'accès… »), which
-   decides every space at once: under « Toute l'organisation » it keeps the list, each space
+   when one is selected. In « Tous les espaces » it is never a menu of spaces nor a split button:
+   it acts at once in the only space that fits, asks in the space step (`SpaceStepDialog`, through
+   `useSpaceAction` / `useSpaceStep`, § 9) when several fit, and is not offered when none fits.
+   Build it with `components/space-deed.ts`, and never twice on one page: an integration's « Activer » is its
+   header button, not a menu entry, and a package switched off or not placed here has it in its
+   band (`PackageOffHereAlert`), never also in its menu. Placing a package (activate, deactivate, remove) is not one in
+   « Tous les espaces »: there every placement deed leads to the package sheet's « Accès » tab
+   (on Studio pages one « Gérer l'accès… » entry), which decides every space at once: under « Toute l'organisation » it keeps the list, each space
    switched on or off there, with no add nor remove. A reader without the home's share acts per
    space: their « Retirer » withdraws that one placement (`DELETE …/shares/{spaceId}`), never
-   through the access. That dialog decides the three questions in one save: its owner (a select
+   through the access. « Accès » is one place, the package sheet's tab
+   (`components/package-sheet/sheet-access.tsx`, framed like « Définition », a draft with its save
+   bar, read-only with a `RoleLimitNotice` for a reader holding no deed on it): every door to it
+   (a catalogue card or row, the sheet's overview, the Studio's availability card) is a link there,
+   never a dialog or a menu entry. A Studio « Activer » that must widen the access first leads there
+   with the working space ticked (`?activate=<spaceId>`, read once); switching an agent on there
+   asks about the integrations the space does not run (`useActivationClosure`), as the catalogue's
+   bulk activation does. It decides the three questions in one save: its owner (a select
    of the spaces the reader may move it to, with « Laisser en place » and what the move does),
    who has access (« Propriétaire uniquement », « Toute l'organisation », « Espaces choisis ») and,
    on each space's row, the « Activé » switch.
+   The catalogue (`components/org-catalogue.tsx`) is an organization page: it reads no remembered
+   scope. A Découvrir card's footer draws one control, « Gérer l'accès… » (with a check when the
+   package runs in a space the reader sees), the check alone for a reader who may not change the
+   access, and no footer row otherwise; never a split button nor a space picker. The table's
+   « Installer la sélection » asks in the install step: a single choice, each space saying what
+   it receives (« Équipe Ventes · 3 sur 5 à installer »), a space with nothing to install not
+   listed, and one space installs at once (`components/catalogue-bulk-activate.tsx`).
 
    A space is named with `SpaceName`/`SpaceNameOf`, several with `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`
    (`@appstrate/ui/components/tile-stack`), the one overlapping
-   stack: a new kind of stacked tile renders through it, never a stack of its own. A package's
+   stack: a new kind of stacked tile renders through it, never a stack of its own (the chat's
+   glyphs included). Several things named on one line (a package's spaces, an agent's
+   integrations, a member's or an invitation's spaces, the people a connection reaches) read the
+   same way, through `NamedTileStack` (`@appstrate/ui/components/named-tile-stack`): the tiles, the
+   first one's name, the others counted « +N » with their names in a tooltip. A line with no room
+   for a name draws the tiles alone, three at most then « +N », every name in the tooltip
+   (`LabelledTileStack`, `tilesOnly` on `SpaceTilesOf` and `IntegrationLogoStack`). Inside a link,
+   a button or a menu row the names ride in `title` instead (`interactive={false}`): no focusable
+   trigger nests there. A package's
    settings never ask for a space: the switcher decides the level (`useSettingLevel`,
    `hooks/use-org-package-settings.ts`). In « Tous les espaces » a settings section edits the
    ORGANIZATION's value, which every space inherits (read as text without the org permission);
    with a space selected, the space's own. An integration's OAuth clients, for a reader without
-   `org-integrations:configure`, are one plain sentence in the mode, saying they are set in each
+   `org-integrations:configure`, are one plain sentence in « Tous les espaces », saying they are set in each
    space: no picker, no button. An integration's default connection and an agent's specific
    connections have both levels (the latter in the agent's Connexions section). An integration's
-   tool review in the mode is the organization's own policy, not a space's decisions.
+   tool review in « Tous les espaces » is the organization's own policy, not a space's decisions.
 
 3. **The band** between the header and the tabs, for a **present state that
-   blocks and asks for an act** only: a model missing, an agent switched off
-   here (`AgentInactiveAlert`), a schedule the platform disabled. An `Alert`
+   blocks and asks for an act** only: a model missing, a package switched off
+   or not placed here (`PackageOffHereAlert`), a schedule the platform disabled. An `Alert`
    (`packages/ui`) — see § 8 « Notice »; its button goes in `action`. What _happened_ (a run's failure, an integration that lost its
    connection mid-run, files not saved) is never a band: it opens the run's
    overview as a `HealthCard` (`components/run-detail/run-warnings.tsx`).
 4. **Tabs**: `HeaderTabBar` (`components/detail-tabs.tsx`, passed to `DetailBar`
    as `tabs`), underlined, an icon each, the tab kept in the URL hash
    (`useTabWithHash`, `hooks/use-tab-with-hash.ts`; it keeps the query string and pushes, so Back
-   undoes a switch). The summary tab is `overview`, the settings one `settings`. A tab that splits
+   undoes a switch). The summary tab is `overview`, a Studio page's space settings `configuration`
+   (« Configuration »), a schedule's `settings`. A tab that splits
    a COLLECTION (`CollectionTabs`) is `useQueryTab(name, options)` (`hooks/use-query-tab.ts`, the
    first option leaves the URL, also pushed); `CollectionTabs` with `hrefOf` draws links when the
    router owns more than one param (the catalogue's views).
@@ -288,8 +416,8 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    tabs for every role** (a package's « Utilisé par » included): what a role may
    not do is said inside the tab (`RoleLimitNotice`), never by removing it. A tab
    a type of package has no use for is not offered to that type, whatever the role. The agent's tab ids are
-   `AGENT_DETAIL_TABS` in `pages/unified-package-detail.tsx`.
-5. **Vue d'ensemble**: a grid of `DetailSectionCard`
+   `AGENT_TABS` in `pages/agent-detail.tsx`, the sheet's `SHEET_TABS` in `lib/addresses.ts`.
+5. **Aperçu** (a run's and a schedule's « Vue d'ensemble »): a grid of `DetailSectionCard`
    (`components/detail-section-card.tsx`), each with an icon, a title and, when
    it summarises a settings section, a header arrow that opens it
    (`headerAction`). A problem the object carries opens the overview as a
@@ -302,15 +430,15 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    a band (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's
    overview (the chosen model, the one that served, a link to the agent's model setting),
    read off the `model_fallback` row of the journal the page already holds.
-6. **Paramètres**: `AgentDetailSplit`
+6. **Configuration** (a schedule's « Paramètres »): `AgentDetailSplit`
    (`components/agent-detail/agent-detail-split.tsx`) with a `SectionRail`
    (`components/settings/section-rail.tsx`, one `RailLink` per section, a lock
    when the role may not open it) and one section at a time under
    `SettingsHeading` (title + one-sentence description). The section is chosen by a search param
-   (`?agentSettings=`, `?scheduleSettings=`; the default section leaves the
-   param out) and the tab by `#settings`. Reference implementations:
-   `components/agent-detail/agent-settings-view.tsx`,
-   `components/schedule-settings.tsx`.
+   (`?section=`, `?scheduleSettings=`; the default section leaves the
+   param out; `lib/settings-section-href.ts`) and the tab by its hash. Reference implementations:
+   `components/agent-detail/agent-configuration-view.tsx`,
+   `components/schedule-settings.tsx`. The sheet's Définition uses the same rail and the same param.
 
 ## 4. Settings: the control IS the setting
 
@@ -347,9 +475,11 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 - `useUnsavedChanges` guards navigation, reload and scope changes
   (`requestScopeChange`). Leaving asks once for every dirty form; "save and leave"
   is offered only when a single form is dirty, and waits for its success.
-- An inline rename (`InlineEditableLabel`, a chat title) is a named action opened
-  from a menu: Save or Enter saves, Escape cancels, and leaving cancels it without
-  asking; blur never writes.
+- A rename (a row's name, a chat title) is a named action opened from a menu entry
+  into a modal (`RenameModal`, `components/rename-modal.tsx`): the field opens on
+  the current name, selected; Save or Enter saves and closes, a refusal leaves it
+  open on the mutation's toast, Cancel or Escape closes without writing. Nothing
+  edits a name in place.
 - **Every write has one return, never two.** A draft's return is its save bar: Save
   shows pending, the bar leaves on success, a refusal is the mutation's toast and
   the draft stays. A change applied at once returns with `SaveFeedback`
@@ -374,9 +504,10 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 - A linked object (a schedule's agent) is shown as its preview card (identity
   tile, name, description, arrow), never as a bare link.
 - **What does not apply to an object is not shown**, not shown disabled: one sentence says
-  why, once, where the rows would have been (a personal workspace keeps its name and the line
-  « toujours privé, vous seul pour membre »: no visibility, default role, redirect domains or
-  deletion). A control that stays visible but dead is for a right the person lacks, with its
+  why, once, where the rows would have been. A page none of whose settings applies is not drawn
+  at all: a personal workspace has no Général page (its name is each reader's own words, its
+  appearance its owner's, and it is always private), as it has no Membres or Clés API page.
+  A control that stays visible but dead is for a right the person lacks, with its
   reason (section 11), not for a setting the object cannot have.
 - "Inherit" is always an explicit option and names what it inherits
   (« Hériter (Mistral Medium) »). A space's model, proxy and run size name the level above them,
@@ -487,7 +618,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   naming multi-space or single-space use by the owner; Sharing holds the access picker. The
   sharing control stays visible on narrow tables; the usage column waits for room. The
   member-access explanation is the description of the sharing dialog (« Partage de « {name} » »,
-  a `Modal` over a `FormBody`, like the package and OAuth client access dialogs: never a popover,
+  a `Modal` over a `FormBody`, like the OAuth client access dialog: never a popover,
   whose width cannot hold the modes, the rows' people and the draft's summary). The dialog edits a
   draft of the share with `ReachEditor` (a connection never derives into personal spaces): the
   radio « Vous uniquement » (the default), « Toute l'organisation » (every team space, the current
@@ -525,22 +656,23 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 
 ## 5. Choosing a value
 
-| Need                                                                                 | Component                                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A handful of options                                                                 | `Select`                                                                                                                                                                                                                                                                                                                                                                                    |
-| Many options, or options worth searching (time zones, people, icons)                 | combobox: `Popover` + `Command`: `TimezoneSelect`, `ActorSelect`, the icon picker in `agent-editor/agent-appearance-fields.tsx`                                                                                                                                                                                                                                                             |
-| Several of a small set (weekdays)                                                    | `ToggleGroup multiple` (in `FrequencyComposer`)                                                                                                                                                                                                                                                                                                                                             |
-| One value, alternative editors (an icon: Lucide, emoji, image)                       | `Tabs`, one editor per tab (`AppearancePicker`); never a `ToggleGroup`, which does not switch panels                                                                                                                                                                                                                                                                                        |
-| On / off                                                                             | `Switch` (a `SettingRow` `toggle`)                                                                                                                                                                                                                                                                                                                                                          |
-| Several of a long set (scopes, permissions)                                          | `ScopeMultiSelect` (`components/scope-multi-select.tsx`, a searchable multi combobox grouped by resource, with a count and an all / none shortcut)                                                                                                                                                                                                                                          |
-| A model (agent, schedule, run with options, chat)                                    | `ModelSelect` (`components/model-select.tsx`, over `ModelPicker` of `packages/ui/src/components/model-picker.tsx`): the one list, in a Popover + Command, grouped by who pays (see below). Never a `Select` of models, never a flat list. The groups are `groupModelsForPicker` (`packages/ui/src/components/model-picker-groups.ts`), the chat's composer draws the same `ModelPickerList` |
-| The scopes of an oauth2 connection or of a permission set                            | `ScopeComposer` (`integration-detail/scope-composer.tsx`): ONE component for the connect dialog (`mode="connect"`, which adds the organization's sets as a group) and the permission set editor (`mode="scopeSet"`): tools and agents on the left, the requested permissions on the right, which stay tickable by hand. Never a second scope picker                                         |
-| Which connections of one integration                                                 | The connections cell and `ConnectionPickerModal` (`integration-connect/`), or `ConnectionCheckboxList` for a set an admin imposes: section 4. Never a menu of modes                                                                                                                                                                                                                         |
-| Where something reaches (an offer, an OAuth client's access, a connection's sharing) | `ReachEditor` (`components/reach-editor.tsx`): the one editor of a reach, the team spaces in three modes, the subject's own (« Vous uniquement », « {home} uniquement »), « Toute l'organisation » and « Espaces choisis », whose list shows under that mode (and under the offer for a package, each space keeping its switch); its summary is `reachSummaryText` (`lib/reach-summary.ts`) |
-| A time                                                                               | `TimeField` (`components/time-field.tsx`): hour and minute selects, a period select only where the app's language counts in 12 hours. Never `Input type="time"`: the browser draws it in ITS locale, not the app's                                                                                                                                                                          |
-| A schedule's rhythm                                                                  | `FrequencyComposer` (`components/frequency-composer.tsx`; the cron model is `lib/cron-frequency.ts`), never raw presets                                                                                                                                                                                                                                                                     |
-| A value to copy exactly (endpoint, redirect URI)                                     | `CopyBlock` (`components/copy-block.tsx`); programmatic copies go through `useCopyToClipboard`                                                                                                                                                                                                                                                                                              |
-| A secret shown once                                                                  | `SecretRevealModal`                                                                                                                                                                                                                                                                                                                                                                         |
+| Need                                                                                 | Component                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A handful of options                                                                 | `Select`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Many options, or options worth searching (time zones, people, icons)                 | combobox: `Popover` + `Command`: `TimezoneSelect`, `ActorSelect`, the icon picker in `agent-editor/agent-appearance-fields.tsx`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Several of a small set (weekdays)                                                    | `ToggleGroup multiple` (in `FrequencyComposer`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| One value, alternative editors (an icon: Lucide, emoji, image)                       | `Tabs`, one editor per tab (`AppearancePicker`); never a `ToggleGroup`, which does not switch panels                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| On / off                                                                             | `Switch` (a `SettingRow` `toggle`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Several of a long set (scopes, permissions)                                          | `ScopeMultiSelect` (`components/scope-multi-select.tsx`, a searchable multi combobox grouped by resource, with a count and an all / none shortcut)                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| A model (agent, schedule, run with options, chat)                                    | `ModelSelect` (`components/model-select.tsx`, over `ModelPicker` of `packages/ui/src/components/model-picker.tsx`): the one list, in a Popover + Command, grouped by who pays (see below). Never a `Select` of models, never a flat list. The groups are `groupModelsForPicker` (`packages/ui/src/components/model-picker-groups.ts`), the chat's composer draws the same `ModelPickerList`                                                                                                                                                                                                                                    |
+| The scopes of an oauth2 connection or of a permission set                            | `ScopeComposer` (`integration-detail/scope-composer.tsx`): ONE component for the connect dialog (`mode="connect"`, which adds the organization's sets as a group) and the permission set editor (`mode="scopeSet"`): tools and agents on the left, the requested permissions on the right, which stay tickable by hand. Never a second scope picker. One exception, which authors a manifest rather than a connection: the review step of « À partir d'une URL MCP » ticks the proposed auth's `required_scopes` among its `scope_catalog` (`CheckboxField`s in the shared `ScopeGroup`), before any tool or connection exists |
+| Which connections of one integration                                                 | The connections cell and `ConnectionPickerModal` (`integration-connect/`), or `ConnectionCheckboxList` for a set an admin imposes: section 4. Never a menu of modes                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| The space an action acts in, in « Tous les espaces »                                 | `SpaceStepDialog` (`components/space-step-dialog.tsx`) through `useSpaceAction` / `useSpaceStep`, or `SpaceField` at the head of a dialog whose content does not depend on the space (§ 9)                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Where something reaches (an offer, an OAuth client's access, a connection's sharing) | `ReachEditor` (`components/reach-editor.tsx`): the one editor of a reach, the team spaces in three modes, the subject's own (« Vous uniquement », « {home} uniquement »), « Toute l'organisation » and « Espaces choisis », whose list shows under that mode (and under the offer for a package, each space keeping its switch); its summary is `reachSummaryText` (`lib/reach-summary.ts`)                                                                                                                                                                                                                                    |
+| A time                                                                               | `TimeField` (`components/time-field.tsx`): hour and minute selects, a period select only where the app's language counts in 12 hours. Never `Input type="time"`: the browser draws it in ITS locale, not the app's                                                                                                                                                                                                                                                                                                                                                                                                             |
+| A schedule's rhythm                                                                  | `FrequencyComposer` (`components/frequency-composer.tsx`; the cron model is `lib/cron-frequency.ts`), never raw presets                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| A value to copy exactly (endpoint, redirect URI)                                     | `CopyBlock` (`components/copy-block.tsx`); programmatic copies go through `useCopyToClipboard`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| A secret shown once                                                                  | `SecretRevealModal`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 A `Select` never holds hundreds of entries.
 
@@ -557,7 +689,7 @@ then « Système » (the instance's own models); a group the caller cannot use a
 The first row is « Hériter (<model>) » where the usage has an inheritance. The default model wears
 a `Par défaut` badge; a search field appears from eight models. A model the person cannot use stays
 in the list, greyed, with its reason underneath, and when the fix is theirs, one link under its
-group to Préférences › Modèles. In a schedule a model served only by a personal connection is greyed
+group to Paramètres › Moi ici › Mes clés de modèles. In a schedule a model served only by a personal connection is greyed
 (the server refuses it: `model_credential_required`). The groups come from what `GET /api/models`
 already says for the caller (`billed_to`, `config_id`, `needs_reconnection`) plus their own
 connections (`packages/ui/src/components/model-picker-groups.ts`, `lib/model-picker.ts`); a new
@@ -579,6 +711,9 @@ surface that picks a model uses this component.
   blur; metadata keywords keep their Enter/comma-only commit and normal typography.
 - Local advanced disclosures use shadcn `Collapsible`; the fields keep their own draft.
 - Field error text is never `err.message` (section 10).
+- A group of controls (radios, checkboxes) is a `FieldSet` + `FieldLegend`, never a raw `<legend>` or a styled
+  `<p>`. A legend is not a flex item of its fieldset, so `FieldLegend`'s own `mb-3` is the only space below it:
+  never override it (`mb-0`, `mb-2`); `sr-only` is the one allowed className.
 
 ## 7. Collections
 
@@ -636,6 +771,11 @@ surface that picks a model uses this component.
   one preference per screen: a preference, not a location). Files and integrations
   default to cards, the other indexes to tables; a saved choice wins. Hidden
   columns are in `stores/column-visibility-store.ts`.
+- **A filter takes several values; one whose endpoint takes one is `single`** (an agent, a
+  period): a radio list in the same menu, where a pick replaces the previous value and closes
+  the menu. A dimension of two values the endpoint reads as "one, or both" (the runs' kind)
+  stays a checkbox list, both ticked meaning no filter. A dimension named after what it filters
+  on says so (« Produit par », not « Agent », on the files).
 - Toolbar buttons have two treatments (`lib/toolbar-button.ts`): `TOOLBAR_UTILITY`
   adjusts the view (filters, columns), `TOOLBAR_ACTION` acts on the data (outline,
   32 px, on a `bg-card` surface — the same in a detail page's header).
@@ -644,7 +784,7 @@ surface that picks a model uses this component.
 - **Runs** (`components/run-columns.tsx`): identity and timing columns only; the outcome (error,
   output, files) lives on the run's own page. Déclencheur names who or what launched it, and a
   dash when nothing is recorded: no column is left blank.
-- **Model configurations** (Settings › Models; Preferences › Mes clés de modèles; code in
+- **Model configurations** (Paramètres › Paramètres de l'organisation › Modèles; Paramètres › Moi ici › Mes clés de modèles; code in
   `components/model-configs/`). The rule that reads the whole page: **a configuration is a service
   the organization set up; its connections serve its models.** A row is a configuration, never a
   key nor a model. **Vocabulary, everywhere (`apps/web`, `packages/ui`, `packages/module-chat`, fr
@@ -656,7 +796,7 @@ surface that picks a model uses this component.
   **Système** (the instance's own models).
   - **One row per configuration**, collapsed to its state (`ConfigStateBadge`) and the repair it
     needs, open to its connections and models. The organization's default model sits above the
-    list, not in a row. A narrow row (`row-layout.ts`, shared with Preferences and the skeleton)
+    list, not in a row. A narrow row (`row-layout.ts`, shared with « Mes clés de modèles » and the skeleton)
     moves badge, repair and menus under the label.
   - **« Ajouter une configuration » is one dialog, in three steps** (`AddConfigFlow`, driven by
     `nextAddConfigStep`): the service, its connection, its models. The title names the step and
@@ -670,7 +810,7 @@ surface that picks a model uses this component.
     for the key (`modelConfigs.payer.*`), and offers only the configuration's side. « Qui fournit
     la connexion » is two choice cards, each saying what it entails; the server's refusal stays
     inline under them (`provided-by-options.tsx`).
-  - **Preferences** shows each configuration in one of three states (`personalServing`): provided
+  - **« Mes clés de modèles »** (Moi ici, `pages/me/models.tsx`) shows each configuration in one of three states (`personalServing`): provided
     by the organization, the member's own connection, or « À connecter ». A personal connection
     left on an organization-provided configuration is « Inutilisée », deletable from the row.
   - **The model list speaks of ACCESS, never of deleting a model** (`model-choice-dialog.tsx`).
@@ -709,7 +849,7 @@ surface that picks a model uses this component.
   `packages-table.tsx`. Do not build another.
 - **An integration's source** (API · MCP distant · MCP local) is worded in one place,
   `IntegrationSourceLabel` (`components/integration-source-label.tsx`): the table column, the
-  card line, the catalogue sheet and the detail all draw it, and a local one says « indisponible ici »
+  card line, the package sheet and the Studio page all draw it, and a local one says « indisponible ici »
   (a focusable hint with its explanation) when this instance cannot run local servers.
 - **A row has ONE way to act** (`TableRowActions`, `components/table-row-actions.tsx`):
   the « … » menu holds EVERY action of the row, and nothing else sits at the
@@ -719,13 +859,12 @@ surface that picks a model uses this component.
   did: its detail through `rowHref` (a row link is never replaced), else its
   edit modal through `rowAction` (`rowActionable` leaves the rows it does not
   apply to static: a built-in proxy, a space you are not a member of). **Rename**
-  of a name that is an `InlineEditableLabel` is a menu entry (`btn.rename`) and the
-  only way in: it puts the name in edit, focused and selected (`editing` /
-  `onEditingChange`, both required, and `renaming` on `TableRowActions` so the menu
-  does not take focus back). A click on the name does not edit it: out of edit the name is
-  the row's text (raised above the row's cover so its `title` reads, and `DataTable` hands its click to the
-  row, which opens as everywhere else), no pencil shows on
-  hover, and every renamable name has its « Rename » entry in the same row's menu. A row with nothing to offer has no menu
+  is a menu entry (`btn.rename`) and the only way in: it opens the shared rename modal
+  (`RenameModal`, one field on the current name, Cancel and Save; focus returns to the
+  row's « … »). The name is the row's plain text (`RowName`, raised above the row's cover
+  so its `title` reads, and `DataTable` hands its click to the row, which opens as
+  everywhere else): no click-to-edit, no pencil on hover, and every renamable name has
+  its « Rename » entry in the same row's menu. A row with nothing to offer has no menu
   (no `menuLabel`), and a row whose only deed is the click (an integration that
   opens its page) has none either: no empty menu for one deed. A control that
   IS the setting (role select, switch, tick, share editor, default) stays in its
@@ -809,7 +948,10 @@ surface that picks a model uses this component.
   pane is `SectionCard` (`components/section-card.tsx`, a real `<h3>`); a figure with a label is `OperationalStat` (a `dl` row) with
   `OverviewCardAction` as its quiet footer action; a label and value fact grid is
   not a collection. Entity cards in lists: `PackageCard` (every package
-  type, the dashboard's agents included), a run as
+  type, the dashboard's agents included), one height whatever it carries: a
+  one-line name, two lines of description held however short, and a footer of
+  stacked tiles alone and its action — no version, no keywords, a run in progress
+  and unread runs marked on its tile; a run as
   a dense list row is `RunRow` (the dashboard); the chat's context panel draws its
   runs with `RunLine` (section 13).
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one
@@ -820,13 +962,28 @@ surface that picks a model uses this component.
 - Always `<Modal>` (`components/modal.tsx`, open while mounted: render it
   conditionally; give it a `description` when the title is not enough), never
   `Dialog` directly; a confirmation is `ConfirmModal`, an `AlertDialog` (an outside
-  click does not dismiss it); the
-  two-pane overlay is `PanelLayout` inside `OverlayFrame`. A popover that needs the whole width on a
+  click does not dismiss it). A page is never a dialog (§2, the four shells). A popover that needs the whole width on a
   phone becomes a bottom `Sheet` there (`notification-bell.tsx`).
-- **An action that needs a space it does not name** in « Tous les espaces » never asks in a
-  dialog: with several eligible spaces its trigger is their menu (`SpaceChoiceDropdown`, or
-  `MenuAction.inSpaces`), with one it acts there (`useSpaceAction`). Placing a package is the
-  exception (« Accès », see § 3). Its dialog passes `inSpace` to `Modal`/`FormModal`.
+- **An action that needs a space it does not name** in « Tous les espaces » asks in the space
+  step (`SpaceStepDialog`, `components/space-step-dialog.tsx`), at click time, never in a button or
+  a menu. `useSpaceAction().run(act)` counts the spaces that fit: none, the action is hidden or
+  greyed with its reason; one, `act(spaceId)` runs at once and the next step or the toast names the
+  space (a destructive act shows its confirmation naming it, with no selector); two or more, the
+  step opens, then `act(spaceId)` opens the usual step. The step is one single choice (radio list).
+  Its title carries the verb and the object (« Lancer “Veille IA” dans quel espace ? »), its
+  button is the verb, never « Continuer ». Spaces are ordered personal first, then alphabetical,
+  each with its `SpaceTile`. Preselection: the personal space for create, run from a list, import,
+  duplicate, install and use-in-agent; the owner on the object's own page (personal when the owner
+  does not fit); none for a destructive act, whose button stays disabled until a space is picked.
+  Nothing is remembered between openings. Spaces that do not fit are not listed, one line sums
+  them up (« 2 autres espaces : l'agent n'y est pas actif »). The step is a state modal of the
+  component that offers it (`useSpaceStep`: render its node beside the trigger), never a global
+  host; a `prepare` read runs after the pick, the confirm button pending meanwhile. The « field »
+  variant: a dialog whose content does not depend on the space (a destructive confirmation,
+  duplicate, import) carries `SpaceField` at its head instead of a separate step; Run and Schedule
+  always use the separate step, their form depends on the space. A URL modal opened for a chosen
+  space carries it as a companion (`?in=` for `?create`). Placing a package is the exception (the
+  sheet's « Accès » tab, see § 3).
 - **Two kinds of modal, nothing in between.**
   - **State** (the default): a `useState` in the component that offers it, mounted
     while open (`{open && <FooModal onClose={() => setOpen(false)} />}`). Creations,
@@ -906,7 +1063,7 @@ surface that picks a model uses this component.
   raw server payload (JSON, an English sentence) never reaches the screen: a 403
   `forbidden` carries only an English `detail`, so it is one sentence of ours
   (« Vous n'avez pas les droits nécessaires pour cette action. Vos droits sont détaillés dans
-  Paramètres › Organisation › Mon accès. »).
+  Paramètres › Moi ici › Mon accès. »).
 - **What ended a run** is stored verbatim (an English platform line, a model
   provider's JSON body); a screen shows it through `runErrorText`
   (`lib/run-error.ts`), never `run.error` as is.
@@ -941,7 +1098,7 @@ surface that picks a model uses this component.
   section, a rail item with a lock.
 - A role refusal has one form (`roleRefusalText`): the role named, the smallest preset keeping its
   rights and adding the need (catalogue readable), whom to ask (space admin; org admin for a
-  personal space), and « Voir mon accès » to `/org-settings/my-access?spaceRights=<id>`.
+  personal space), and « Voir mon accès » to `/o/<org>/me/access?spaceRights=<id>`.
 - The « view as » preview (`ViewAsBanner`) is on every shell and on a refusal
   with no shell around it (the chat), and the product tabs judge the persona on its
   grants alone (its own conversations do not count).
@@ -964,7 +1121,10 @@ surface that picks a model uses this component.
 - A choice lists only what the caller may pick (an actor who can run agents, a
   connection the actor can reach).
 - Who reaches a route is declared once in `lib/route-access.ts` and enforced by
-  `RouteGate`; read permissions with `usePermissions().can(...)`. A route the
+  `RouteGate`; read permissions with `usePermissions().can(...)`. A package's Studio page
+  (`readsAcrossSpaces`) opens where some space of the reader's grants its read, whatever the
+  space in the address: its content answers from any space where it is placed (RBAC spec §6.8),
+  and what it does in the working space gates itself there. A route the
   caller may not open says so (`NoAccessState`, in a small dialog when it
   is the catalogue, which has no pane to sit in); a route that does not exist here (module not
   loaded, team-space page in a personal space, an address that matches nothing)
@@ -979,15 +1139,15 @@ surface that picks a model uses this component.
   (`components/file-viewer.tsx`, by the server's `preview_kind`; its HTML sandbox
   is `allow-scripts` only, never loosen it). A file list is `DocumentListPanel`
   (table, cards or compact list); every row opens the file's one page, the reader
-  (`pages/file-reader.tsx`, `/files/:fileId?org=…&space=…`, built by `fileReaderPath`),
+  (`pages/file-reader.tsx`, `/o/<org>/s/<space|all>/files/<id>`, built by `fileReaderPath`),
   never a modal, from every list and every space.
-- **A package's files** are one explorer in Paramètres › Explorer
+- **A package's files** are one explorer, the sheet's Fichiers tab
   (`components/package-files/`: `FileTree` is a virtualised WAI-ARIA tree,
   `PackageFilesView` the editor). Edits stay in the package draft until the save
   bar sends them in one write; `useUnsavedChanges` blocks navigation while dirty.
 - **An agent's input and output schemas** are edited one way: `SchemaFieldList`
   (`components/agent-editor/schema-field-list.tsx`, a table and a modal at
-  `?field-input=` / `?field-output=`), in Paramètres › Schémas.
+  `?field-input=` / `?field-output=`), in the sheet's Définition.
 - **Code and JSON editors** are Monaco, only through the lazy facade
   `components/monaco/index.tsx` (`CodeEditor`, `CodeDiff`: the one theme and base options; self-hosted,
   never import `monaco-editor` elsewhere). `JsonEditor` for a JSON value,
@@ -1001,11 +1161,8 @@ surface that picks a model uses this component.
 The chat is `@appstrate/module-chat` (UI in `packages/module-chat/src/ui/`, built
 on assistant-ui). Its lightweight `@appstrate/module-chat/conversation-skeleton`
 is shared by the route fallback and the history wait. The chat sits inside the
-shared shell (its list: `modules/chat/chat-sidebar.tsx`). On desktop the shell's sidebar, the
-chat's and Studio's alike, resizes from 224 to 480 px, capped at 30% of the window and never below
-16rem, starts at 16rem (256 px) and keeps one width per browser for both products
-(`appstrate-sidebar-width`); the handle shows only under a fine pointer (a phone, a touch screen
-and a collapsed sidebar have no handle). The list's date groups fold from their heading, a button with
+shared shell (its list: `modules/chat/chat-sidebar.tsx`). Its sidebar's width and resizing are
+the shell bars' rule (§2, « Shell bars: one width, resizable »). The list's date groups fold from their heading, a button with
 `aria-expanded` whose chevron turns when folded and which fills on hover under a fine pointer; its
 text is 14 px on touch and 11 px under a fine pointer. A folded group holding the open
 conversation still shows that one row under its heading, the others hidden (as Slack does); folded groups are remembered per browser (`appstrate-chat-collapsed-groups`). Search results are
@@ -1015,7 +1172,7 @@ import from `apps/web`. What the assistant does between two texts is ONE line (`
 primitives of `activity-line.tsx`): its reasoning and its tool calls are a group from the first
 step on, folded from one call on, so a second call changes nothing but the label. While it ends
 the running turn it is open, its steps appearing one by one, when the reader follows the turn's
-activity (Preferences › Appearance › Chat, per user, off by default), and folds once a text follows
+activity (Compte › Apparence › Chat, the Account shell, per user, off by default), and folds once a text follows
 it; off, it stays folded on its status line. The reader's click takes the fold for good. The line has no
 box: while the turn runs a 16px lead slot on the text column's edge holds the spark; settled, the
 line has no slot and its label starts on the column's edge (no icon for a reasoning or for folded
@@ -1156,12 +1313,17 @@ wraps under the title as a whole), a page's primary deed and its « Actions »
 trigger shrink to their icon below `sm` (the trigger's is « … », drawn beside its
 label from `sm` up; `TOOLBAR_PHONE_ICON` + `TOOLBAR_PHONE_LABEL`, the label kept
 as the accessible name) so the title row stays one line, the sidebar becomes a
-sheet, a panel overlay
-covers the page (`OverlayFrame` goes full screen below `sm`), and below `md` its
-rail is not drawn: settings shows the list of sections as a scope's index, each
-page leading back to it from the band (« ‹ Paramètres »), and the catalogue puts
-its kinds in a row of chips in the band, beside the close control (`PanelLayout`'s
-`contentHeader`), so they stay in reach while the list scrolls.
+sheet, and below `md` a rail shell's rail is not drawn, one rule for the settings and the
+catalogue: an index (`/o/<org>/settings`, `/o/<org>/me`, `/account`, `/o/<org>/catalogue`;
+the index's `sectionList` trait) stays put and shows the rail's groups as its page (`SectionListPage`: the
+list of sections, the catalogue's kinds with their counts), and the one header's leading
+« Retour » (`data-testid="shell-back"`) leads from a page under it back to that list (« Retour à
+Paramètres », « Retour à Catalogue », a kind's view and filters riding along as the list's links
+carry them), and from a list, a package's sheet or an onboarding step back to Work. No page draws
+a phone bar or a row of kind chips of its own.
+Below `md` a page's title block takes the header's full width and its controls go to a row of
+their own under it, from its start and wrapping (`ShellHeader`); from `md` up they stand at the
+title's row end.
 A rail split inside a page (`AgentDetailSplit`) folds its rail into a menu sheet
 (`PhoneNavigation`). Tabs tighten to `px-2`
 below `sm` (`UnderlineTabList`) so four of them fit 390 px.

@@ -8,7 +8,7 @@
  *
  * Frame semantics follow the WHATWG EventSource algorithm closely enough
  * for the platform's emitters: frames are separated by a blank line,
- * field lines are `event:` / `data:` (other fields ignored), a trailing
+ * field lines are `event:` / `data:` / `retry:` (other fields ignored), a trailing
  * `\r` is stripped so CRLF streams parse identically, and multi-line
  * `data:` payloads are joined with `"\n"` per spec.
  */
@@ -21,12 +21,17 @@
  */
 const MAX_SSE_FRAME_BYTES = 1024 * 1024;
 
-/** A parsed SSE frame: its `event:` name and concatenated `data:` payload. */
+/** A parsed SSE frame: its `event:` name, concatenated `data:` payload and `retry:` delay. */
 export interface SseFrame {
   /** `event:` field value; `""` when the frame carries none. */
   event: string;
   /** Concatenated `data:` payload (multi-line `data:` joined with `"\n"`). */
   data: string;
+  /**
+   * `retry:` field: the reconnection delay the server asks for, in milliseconds. Present only
+   * when the field holds ASCII digits alone (WHATWG: any other value is ignored).
+   */
+  retry?: number;
 }
 
 /**
@@ -59,12 +64,21 @@ export function parseSseFrames(
   for (const part of parts) {
     let event = "";
     const data: string[] = [];
+    let retry: number | undefined;
     for (const rawLine of part.split("\n")) {
       const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
       if (line.startsWith("event:")) event = line.slice(6).trim();
       else if (line.startsWith("data:")) data.push(line.slice(5).trim());
+      else if (line.startsWith("retry:")) {
+        const value = line.slice(6).trim();
+        if (/^\d+$/.test(value)) retry = Number(value);
+      }
     }
-    frames.push({ event, data: data.join("\n") });
+    frames.push(
+      retry === undefined
+        ? { event, data: data.join("\n") }
+        : { event, data: data.join("\n"), retry },
+    );
   }
 
   return { frames, buffer: rest };

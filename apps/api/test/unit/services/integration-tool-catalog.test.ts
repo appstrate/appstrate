@@ -41,21 +41,13 @@ function snap(
   };
 }
 
-/** `organizationBlocks` are blocked too: they hold in every space, as the policy read gives them. */
+/** The organization's `approvals`; `organizationBlocks` are blocked too: they hold in every space, as the policy read gives them. */
 const policy = (
   approvals: [string, string][] = [],
   blocks: string[] = [],
   organizationBlocks: string[] = [],
-  organizationApprovals: [string, string][] = [],
 ) => ({
-  approvals: [...approvals, ...organizationApprovals].map(([tool_name, fingerprint]) => ({
-    tool_name,
-    fingerprint,
-  })),
-  organizationApprovals: organizationApprovals.map(([tool_name, fingerprint]) => ({
-    tool_name,
-    fingerprint,
-  })),
+  approvals: approvals.map(([tool_name, fingerprint]) => ({ tool_name, fingerprint })),
   blocks: [...new Set([...blocks, ...organizationBlocks])],
   organizationBlocks,
 });
@@ -206,18 +198,8 @@ describe("resolveEffectiveToolCatalog — undeclared tools on a closed catalog",
       one(m, "u", policy([["u", FP_A]]), [snap({ u: {} }), snap({ u: { fp: FP_B } })]),
     ).toMatchObject({ status: "available", modified: true });
   });
-  it("names the level whose approvals count for the tool: the space, or the organization", () => {
-    const listed = [snap({ u: {} })];
-    expect(one(m, "u", policy([["u", FP_A]]), listed).approval_level).toBe("space");
-    expect(one(m, "u", policy([], [], [], [["u", FP_A]]), listed).approval_level).toBe(
-      "organization",
-    );
-    // The organization approved a definition the server no longer lists: still its tool, pending.
-    expect(one(m, "u", policy([], [], [], [["u", FP_B]]), listed)).toMatchObject({
-      status: "pending",
-      approval_level: "organization",
-    });
-    expect(one(m, "u", policy(), listed).approval_level).toBeUndefined();
+  it("an approved definition the server no longer lists leaves the tool pending", () => {
+    expect(one(m, "u", policy([["u", FP_B]]), [snap({ u: {} })]).status).toBe("pending");
   });
   it("judges a tool's approvals bounded as the spawn spec and tools/call read them", () => {
     // Newest first, as the policy read gives them: the listed definition is the 33rd.

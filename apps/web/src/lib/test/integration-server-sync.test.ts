@@ -80,7 +80,12 @@ describe("mergeServerIdentity", () => {
 });
 
 describe("serverReadAvailability", () => {
-  const ok = { unauthenticated: false, mayProxy: true, hasConnection: true };
+  const ok = {
+    unauthenticated: false,
+    mayProxy: true,
+    hasConnection: true,
+    connectionOptional: false,
+  };
   const remote = { kind: "remote", transport: "streamable-http" };
 
   it("is null for a source that is not remote", () => {
@@ -98,6 +103,7 @@ describe("serverReadAvailability", () => {
         unauthenticated: true,
         mayProxy: false,
         hasConnection: false,
+        connectionOptional: false,
       }),
     ).toBe("available");
   });
@@ -106,6 +112,12 @@ describe("serverReadAvailability", () => {
     expect(serverReadAvailability(remote, { ...ok, mayProxy: false })).toBe("no_permission");
     expect(serverReadAvailability(remote, { ...ok, hasConnection: false })).toBe("no_connection");
     expect(serverReadAvailability(remote, ok)).toBe("available");
+  });
+
+  it("reads an optional connection's server without a connection, never without the proxy right", () => {
+    const optional = { ...ok, hasConnection: false, connectionOptional: true };
+    expect(serverReadAvailability(remote, optional)).toBe("available");
+    expect(serverReadAvailability(remote, { ...optional, mayProxy: false })).toBe("no_permission");
   });
 });
 

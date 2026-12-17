@@ -2013,12 +2013,14 @@ describe("Runs API", () => {
           label: "Gmail Boulot",
           account_id: "dt@tractr.net",
           source: "member_pin",
+          level: null,
         },
         {
           integration_package_id: "@acme/gmail",
           label: "Gmail Perso",
           account_id: "dt@perso.net",
           source: "member_pin",
+          level: null,
         },
       ]);
       // The raw connection ids are internal state and must not cross the wire.

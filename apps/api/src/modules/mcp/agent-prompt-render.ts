@@ -109,6 +109,12 @@ const fileStep = (space: string | undefined): string =>
 
 const code = (warningCode: string): string => `\`${warningCode}\``;
 
+/** How a launch `warnings` item reads: one code is an integration used, the others absent. */
+export const SERVED_WITHOUT_CONNECTION_DISTINCTION =
+  "`integration_served_without_connection` alone means the run used the integration without " +
+  "an account (its tools that need one may have failed); every other code means the run " +
+  "started without it";
+
 /**
  * The launch instructions for one agent in one space. `request` is the user's
  * free-text request, from which the model builds `input`; absent, the request
@@ -162,8 +168,8 @@ export function renderAgentPrompt(view: AgentLaunchView, request?: string): stri
         "finished run.",
       "- `connect_url`, `must_choose_connection` or `insufficient_scopes`: follow the Appstrate " +
         "server's instructions.",
-      `- \`warnings\` items (${CONNECTION_RESOLUTION_WARNING_CODES.map(code).join(", ")}): the ` +
-        "run started without those integrations. Say so with the result; do not retry. They " +
+      `- \`warnings\` items (${CONNECTION_RESOLUTION_WARNING_CODES.map(code).join(", ")}): ` +
+        `${SERVED_WITHOUT_CONNECTION_DISTINCTION}. Say so with the result; do not retry. They ` +
         `carry no link: connect a ${code("not_connected")} or ${code("auth_key_mismatch")} one ` +
         "only if the user asks, with `initiateIntegrationConnect` through `invoke_operation`, " +
         "as the Appstrate server's instructions describe; a " +

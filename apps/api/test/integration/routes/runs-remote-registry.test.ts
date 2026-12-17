@@ -937,6 +937,119 @@ describe("POST /api/runs/remote — kind: registry", () => {
     });
   });
 
+  // A remote runner calls no server without a credential: such an integration answers as any
+  // other with nothing in reach — refused when required, `not_connected` otherwise.
+  describe("an integration whose connection is optional, nothing in reach", () => {
+    const INTEG = "@acme/browse";
+
+    beforeEach(async () => {
+      const manifest = {
+        type: "integration",
+        schema_version: "0.3",
+        name: INTEG,
+        version: "1.0.0",
+        display_name: "Browse",
+        source: {
+          kind: "remote",
+          remote: { url: "https://mcp.example.com/browse/mcp", transport: "streamable-http" },
+        },
+        auths: {
+          oauth: {
+            type: "oauth2",
+            authorization_endpoint: "https://idp.example.com/authorize",
+            token_endpoint: "https://idp.example.com/token",
+            authorized_uris: ["https://mcp.example.com/**"],
+            delivery: {
+              http: {
+                in: "header",
+                name: "Authorization",
+                prefix: "Bearer ",
+                value: "{$credential.access_token}",
+              },
+            },
+          },
+        },
+        tools_policy: { search: {} },
+        _meta: { "dev.appstrate/connection": { requirement: "optional" } },
+      };
+      await seedPackage({
+        id: INTEG,
+        orgId: ctx.orgId,
+        homeSpaceId: ctx.defaultSpaceId,
+        type: "integration",
+        source: "local",
+        draftManifest: manifest,
+      });
+      await seedPublishedVersion(INTEG, "1.0.0", { manifest });
+      await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, INTEG);
+    });
+
+    async function launch(kind: "registry" | "inline", required: boolean) {
+      const agent = inlineAgentManifest([INTEG], { required: required ? [INTEG] : [] });
+      if (kind === "inline") {
+        return post({
+          source: { kind: "inline", manifest: agent, prompt: PROMPT },
+          spaceId: ctx.defaultSpaceId,
+          input: {},
+        });
+      }
+      await seedRegistryAgent(
+        ctx,
+        {
+          ...publishedManifest("1.2.3"),
+          dependencies: { skills: {}, ...(agent.dependencies as object) },
+          integrations_configuration: agent.integrations_configuration,
+        } as unknown as Record<string, unknown>,
+        "1.2.3",
+      );
+      return post({
+        source: {
+          kind: "registry",
+          packageId: "@acme/briefing",
+          stage: "published",
+          spec: "1.2.3",
+        },
+        spaceId: ctx.defaultSpaceId,
+        input: {},
+      });
+    }
+
+    for (const kind of ["registry", "inline"] as const) {
+      it(`refuses a ${kind} run that requires it (409 not_connected)`, async () => {
+        const problem = await expectProblem(await launch(kind, true), 409, {
+          code: "missing_integration_connection",
+        });
+        expect(problem.errors).toEqual([
+          expect.objectContaining({
+            field: `integrations.${INTEG}`,
+            code: "not_connected",
+            auth_key: "oauth",
+          }),
+        ]);
+        expect(await db.select().from(runs)).toHaveLength(0);
+      });
+
+      it(`starts a ${kind} run without it, warned and recorded not_connected`, async () => {
+        const res = await launch(kind, false);
+        expect(res.status).toBe(201);
+        const body = (await res.json()) as {
+          id: string;
+          warnings: { field: string; code: string; auth_key?: string }[];
+        };
+        expect(body.warnings).toEqual([
+          expect.objectContaining({
+            field: `integrations.${INTEG}`,
+            code: "not_connected",
+            auth_key: "oauth",
+          }),
+        ]);
+        expect(await unboundOnRun(body.id)).toEqual([
+          { integration_package_id: INTEG, code: "not_connected", source: null },
+        ]);
+      });
+    }
+  });
+
   it("rejects `stage: draft` combined with a spec (400)", async () => {
     await seedPublishedAgent(ctx, "1.0.0");
     const res = await post({

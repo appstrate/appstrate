@@ -4,10 +4,15 @@
 // its step is read from the package.
 
 import { bumpVersion, compareVersionsDesc, isValidVersion } from "@appstrate/core/semver";
-import { getSource, setAllowUndeclaredTools } from "../components/integration-editor/utils";
+import { CONNECTION_META_KEY } from "@appstrate/core/integration";
+import { getSource } from "../components/integration-editor/utils";
 import type { paths } from "../api/schema";
 import { fileTextOperation, packageUpdateBody } from "./package-file-drafts";
-import { INTEGRATION_DOC, mergeServerIdentity } from "./integration-server-sync";
+import {
+  INTEGRATION_DOC,
+  manifestConnectionOptional,
+  mergeServerIdentity,
+} from "./integration-server-sync";
 
 export type DiscoveryResult =
   paths["/api/integrations/discover"]["post"]["responses"][200]["content"]["application/json"];
@@ -35,6 +40,145 @@ export function integrationCreationManifest(
   };
 }
 
+/**
+ * What the review holds: the proposal, the user's edits, « Se connecter seulement si nécessaire »,
+ * and per auth of {@link wizardScopeChoices} the catalog scopes ticked as `required_scopes`.
+ */
+export interface WizardReview {
+  result: DiscoveryResult;
+  edits: WizardEdits;
+  icon: string | undefined;
+  signInWhenNeeded: boolean;
+  requiredScopes: Record<string, string[]>;
+}
+
+/**
+ * Unchecked by default: discovery cannot tell a server whose tools answer without an account from
+ * one that refuses every call, as both list their tools anonymously. The scopes start as
+ * discovered.
+ */
+export function wizardReview(result: DiscoveryResult): WizardReview {
+  const { display_name, name, icon } = result.manifest;
+  const requiredScopes = Object.fromEntries(
+    wizardScopeChoices(result.manifest).map(({ authKey, required }) => [authKey, required]),
+  );
+  return { result, edits: { display_name, name }, icon, signInWhenNeeded: false, requiredScopes };
+}
+
+interface WizardScopeEntry {
+  value: string;
+  label?: string;
+  description?: string;
+}
+
+/** An oauth2 auth whose `scope_catalog` the review lists, with its discovered `required_scopes`. */
+interface WizardScopeChoice {
+  authKey: string;
+  catalog: WizardScopeEntry[];
+  required: string[];
+}
+
+interface ScopedAuth {
+  type?: unknown;
+  scope_catalog?: WizardScopeEntry[];
+  required_scopes?: string[];
+}
+
+/** Where an auth's credential goes: one address, or every address of an origin (`origin/**`). */
+export type CredentialTarget = { kind: "exact"; url: string } | { kind: "origin"; origin: string };
+
+export function credentialTargets(auth: { authorized_uris?: unknown }): CredentialTarget[] {
+  const uris = Array.isArray(auth.authorized_uris) ? auth.authorized_uris : [];
+  return uris
+    .filter((uri): uri is string => typeof uri === "string")
+    .map((uri) =>
+      uri.endsWith("/**")
+        ? { kind: "origin", origin: uri.slice(0, -3) }
+        : { kind: "exact", url: uri },
+    );
+}
+
+/** The proposal's oauth2 auths declaring a `scope_catalog`. */
+export function wizardScopeChoices(manifest: { auths?: object }): WizardScopeChoice[] {
+  return Object.entries((manifest.auths ?? {}) as Record<string, ScopedAuth>).flatMap(
+    ([authKey, auth]) =>
+      auth.type === "oauth2" && auth.scope_catalog?.length
+        ? [{ authKey, catalog: auth.scope_catalog, required: auth.required_scopes ?? [] }]
+        : [],
+  );
+}
+
+/** `scope` ticked or unticked on `authKey`, the others kept. */
+export function toggleRequiredScope(
+  requiredScopes: Record<string, string[]>,
+  authKey: string,
+  scope: string,
+  checked: boolean,
+): Record<string, string[]> {
+  const current = requiredScopes[authKey] ?? [];
+  return {
+    ...requiredScopes,
+    [authKey]: checked
+      ? [...new Set([...current, scope])]
+      : current.filter((value) => value !== scope),
+  };
+}
+
+/**
+ * Each listed auth requires exactly its ticked catalog scopes, in catalog order; none is valid: a
+ * connection then requests only what is chosen when connecting. `scope_catalog` is kept whole.
+ */
+export function withRequiredScopes(
+  manifest: Record<string, unknown>,
+  requiredScopes: Record<string, string[]>,
+): Record<string, unknown> {
+  const auths = manifest.auths as Record<string, ScopedAuth> | undefined;
+  if (!auths) return manifest;
+  const updated = Object.entries(requiredScopes).flatMap(([key, ticked]) => {
+    const auth = auths[key];
+    if (!auth?.scope_catalog) return [];
+    const required = auth.scope_catalog.map((e) => e.value).filter((v) => ticked.includes(v));
+    return [[key, { ...auth, required_scopes: required }] as const];
+  });
+  if (updated.length === 0) return manifest;
+  return { ...manifest, auths: { ...auths, ...Object.fromEntries(updated) } };
+}
+
+/**
+ * Offered when the server listed its tools without a credential (`authentication_from_metadata`)
+ * and the checked manifest is one core reads as an optional connection.
+ */
+export function offersSignInWhenNeeded(result: DiscoveryResult): boolean {
+  return (
+    result.warnings.some((w) => w.code === "authentication_from_metadata") &&
+    manifestConnectionOptional(withConnectionChoice({ ...result.manifest }, true))
+  );
+}
+
+/** The manifest « Créer » sends for `review`. */
+export function reviewedManifest(
+  defaults: Record<string, unknown>,
+  review: WizardReview,
+): Record<string, unknown> {
+  return withConnectionChoice(
+    withRequiredScopes(
+      integrationCreationManifest(defaults, review.result.manifest, review.edits, review.icon),
+      review.requiredScopes,
+    ),
+    review.signInWhenNeeded,
+  );
+}
+
+/** Checked, the proposal's connection requirement becomes `optional`. */
+export function withConnectionChoice(
+  manifest: Record<string, unknown>,
+  signInWhenNeeded: boolean,
+): Record<string, unknown> {
+  if (!signInWhenNeeded) return manifest;
+  const { _meta } = manifest as { _meta?: object };
+  return { ...manifest, _meta: { ..._meta, [CONNECTION_META_KEY]: { requirement: "optional" } } };
+}
+
 export type WizardAuthKind = "oauthAuto" | "oauthAdmin" | "apiKey" | "other";
 
 export function wizardAuthKind(auth: unknown): WizardAuthKind {
@@ -51,14 +195,31 @@ export type ProxyConnectionStatus =
   paths["/api/integrations/{packageId}"]["get"]["responses"][200]["content"]["application/json"]["proxy_connection"]["status"];
 
 /**
- * `must_choose` gets its choice at the tools step; `not_required` (AFPS §7.2) has nothing to
- * connect. A never-published integration (`not_published`) hides the connection's own verdict,
- * which the proxy cannot judge before the first publish, so the step reads whether an account
- * exists; the tools step then publishes.
+ * `must_choose` gets its choice at the tools step; `not_required` (AFPS §7.2) and `optional` have
+ * nothing to connect first. A never-published integration (`not_published`) hides the
+ * connection's own verdict, which the proxy cannot judge before the first publish, so the step
+ * reads whether an account exists, or « Continuer sans compte »; the tools step then publishes.
  */
-function connectionProceeds(status: ProxyConnectionStatus, connected: boolean): boolean {
-  if (status === "not_published") return connected;
-  return status === "ready" || status === "must_choose" || status === "not_required";
+function connectionProceeds(
+  status: ProxyConnectionStatus,
+  connected: boolean,
+  withoutAccount: boolean,
+): boolean {
+  if (status === "not_published") return connected || withoutAccount;
+  return (
+    status === "ready" ||
+    status === "must_choose" ||
+    status === "not_required" ||
+    status === "optional"
+  );
+}
+
+/** Before the first publish, whose verdict says `optional` afterwards, the manifest tells. */
+export function offersWithoutAccount(
+  status: ProxyConnectionStatus,
+  manifest: Record<string, unknown>,
+): boolean {
+  return status === "not_published" && manifestConnectionOptional(manifest);
 }
 
 /** Why the connect step cannot move on, and whether connecting an account of one's own helps. */
@@ -112,13 +273,16 @@ interface IntegrationWizardFacts {
   connection: ProxyConnectionStatus;
   /** An account exists on some auth, or the integration declares none. */
   connected: boolean;
+  /** « Continuer sans compte », offered by {@link offersWithoutAccount}. */
+  withoutAccount: boolean;
 }
 
 /** Ready once a version is published: the tools step is the publish. */
 export function integrationWizardStep(facts: IntegrationWizardFacts): IntegrationWizardStep {
   if (!facts.remote) return "notRemote";
   if (!facts.active) return "inactive";
-  if (!connectionProceeds(facts.connection, facts.connected)) return "connect";
+  if (!connectionProceeds(facts.connection, facts.connected, facts.withoutAccount))
+    return "connect";
   return facts.published ? "ready" : "tools";
 }
 
@@ -138,8 +302,9 @@ export function needsWizardFinish(facts: {
   );
 }
 
-export function wizardResumePath(packageId: string): string {
-  return `/integrations/new/mcp?${new URLSearchParams({ package: packageId })}`;
+/** The wizard's address: it creates in the one space `wizardAddress` names (`SPACE_SCOPE`). */
+export function wizardResumePath(wizardAddress: string, packageId: string): string {
+  return `${wizardAddress}?${new URLSearchParams({ package: packageId })}`;
 }
 
 /** The draft's own version until a publish, then the next minor — never below the draft's. */
@@ -182,16 +347,14 @@ export function docsChoice(state: {
 }
 
 /**
- * The draft save before the publish: the version, the tools choice, the identity the server
- * proposes where the draft's is empty, and the server's instructions as `INTEGRATION.md`. Trusting
- * every tool declares `allow_undeclared_tools`; the default declares nothing, so each tool the
- * server lists is reviewed in each space before an agent runs it. Declaring a tool trusts it by
- * name for good, which is why the wizard declares none.
+ * The draft save before the publish: the version, the identity the server proposes where the
+ * draft's is empty, and the server's instructions as `INTEGRATION.md`. It declares no tool: each
+ * tool the server lists follows the organization's admission rule, while declaring one would trust
+ * it by name for good.
  */
 export function toolsPublishBody(
   draft: Record<string, unknown>,
   choice: {
-    trustAll: boolean;
     version: string;
     /** The identity read's manifest; absent when it could not be read. */
     proposed?: Record<string, unknown>;
@@ -201,7 +364,7 @@ export function toolsPublishBody(
 ) {
   const identified = choice.proposed ? mergeServerIdentity(draft, choice.proposed).manifest : draft;
   return packageUpdateBody({
-    manifest: { ...setAllowUndeclaredTools(identified, choice.trustAll), version: choice.version },
+    manifest: { ...identified, version: choice.version },
     operations: choice.instructions
       ? [fileTextOperation(INTEGRATION_DOC, choice.instructions)]
       : choice.removeDocs

@@ -54,7 +54,7 @@ import { db } from "@appstrate/db/client";
 import {
   approvedToolStanding,
   isClosedRemoteCatalog,
-  loadToolSpacePolicy,
+  loadToolPolicy,
   undeclaredToolNames,
 } from "./integration-tool-catalog.ts";
 import { packageDistTags, packageVersions, packages } from "@appstrate/db/schema";
@@ -462,7 +462,7 @@ export async function validateAgentIntegrationSelections(
     // ONE catalog, both checks. `resolveIntegrationToolCatalog` already
     // subtracts `hidden_tools` and appends the synthetic api_call/api_upload
     // entries, so this is the set the sidecar will actually register.
-    // Undeclared tools the space approved: callable and nameable like declared ones.
+    // Undeclared tools the organization approved: callable and nameable like declared ones.
     // An approval the server's current definition moved past is withheld, declared tool or not:
     // the picker shows that tool as pending, and the run would go without it.
     const { standing, moved } = toolPolicySpaceId
@@ -470,7 +470,7 @@ export async function validateAgentIntegrationSelections(
           orgId,
           packageId: entry.id,
           manifest: judgedManifest,
-          policy: await loadToolSpacePolicy(
+          policy: await loadToolPolicy(
             { orgId, spaceId: toolPolicySpaceId },
             entry.id,
             judgedManifest,

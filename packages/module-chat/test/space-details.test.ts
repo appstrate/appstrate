@@ -160,12 +160,12 @@ describe("formatSpaceDetails", () => {
       0,
     );
     expect(text).toContain(
-      "- `@a/p` — needs no connection, no tool offered until someone who configures integrations approves the ones its server lists in Perso",
+      "- `@a/p` — without a connection: no tool offered until someone who configures integrations approves the ones its server lists in Perso",
     );
     expect(text).toContain(
-      "- `@a/u` — needs no connection, its server never listed (`search` with `integration` reads it) in Perso",
+      "- `@a/u` — without a connection: its server never listed (`search` with `integration` reads it) in Perso",
     );
-    expect(text).toContain("- `@a/e` — needs no connection, its server lists no tool in Perso");
+    expect(text).toContain("- `@a/e` — without a connection: its server lists no tool in Perso");
     expect(text).not.toContain("usable in Perso");
   });
 
@@ -184,15 +184,34 @@ describe("formatSpaceDetails", () => {
     );
     expect(shown).toEqual(["spc_p", "spc_v"]);
     expect(text).toContain(
-      "- `@acme/docs` (Docs) — needs no connection, usable in Perso; needs no connection, draft only (no tool to call outside a run) in Ventes",
+      "- `@acme/docs` (Docs) — usable without a connection in Perso; without a connection: draft only (no tool to call outside a run) in Ventes",
     );
     // A capped list is counted, never cut.
     expect(
       formatSpaceDetails([detail(PERSO, { unauthenticated: [], unauthenticatedTotal: 20 })], 0)
         .text,
     ).toContain(
-      "Integrations that need no connection are only counted where they outnumber what `get_me` lists: Perso (20); `search` with the space's `space_id` finds them, and an integration listed above may also need none there.",
+      "Integrations usable without a connection are only counted where they outnumber what `get_me` lists: Perso (20); `search` with the space's `space_id` finds them, and an integration listed above may also be usable without one there.",
     );
+  });
+
+  it("words an integration both to connect and usable without a connection as one clause", () => {
+    const { text } = formatSpaceDetails(
+      [
+        detail(PERSO, {
+          connectable: ["@acme/docs"],
+          unauthenticated: [{ id: "@acme/docs", name: "Docs", standing: "usable" }],
+        }),
+        detail(VENTES, {
+          unauthenticated: [{ id: "@acme/docs", name: "Docs", standing: "usable" }],
+        }),
+      ],
+      0,
+    );
+    expect(text).toContain(
+      "- `@acme/docs` (Docs) — usable without an account in Perso (tools needing one fail until connected); usable without a connection in Ventes",
+    );
+    expect(text).not.toContain("not connected in Perso");
   });
 
   it("is the same text whatever order the spaces came in, sorted by name", () => {

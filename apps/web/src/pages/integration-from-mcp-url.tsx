@@ -11,7 +11,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, Navigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router";
 import { Button } from "@appstrate/ui/components/button";
 import { $api } from "../api/client";
 import { DetailBar } from "../components/detail-bar";
@@ -32,23 +32,25 @@ import { useAuth } from "../hooks/use-auth";
 import { useOrg } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useCreatePackage } from "../hooks/use-mutations";
-import { usePackageActivationFlow } from "../components/package-audience/use-package-activation-flow";
+import { usePackageActivation } from "../hooks/use-library";
 import { usePackageDetail } from "../hooks/use-packages";
 import { useIntegrationDetail, type IntegrationDetailWire } from "../hooks/use-integrations";
 import { encodeIconDataUri } from "../lib/icon-image";
 import { agentCreationWithIntegrationPath } from "../lib/creation-handoff";
-import { packageDetailPath } from "../lib/package-paths";
+import { packageRest, packageListRest } from "../lib/addresses";
 import {
-  integrationCreationManifest,
   integrationWizardStep,
   isRemoteSource,
+  reviewedManifest,
+  type ProxyConnectionStatus,
   toolsPublishVersion,
-  type DiscoveryResult,
   type IntegrationWizardStep,
   wizardCreateBody,
   wizardResumePath,
-  type WizardEdits,
+  wizardReview,
+  type WizardReview,
 } from "../lib/integration-wizard";
+import { useCurrentSpaceId, useStudioPath } from "../hooks/use-scope";
 
 const PROGRESS: Record<IntegrationWizardStep, WizardStepId | null> = {
   notRemote: null,
@@ -60,13 +62,16 @@ const PROGRESS: Record<IntegrationWizardStep, WizardStepId | null> = {
 
 export function IntegrationFromMcpUrlPage() {
   const { t } = useTranslation(["agents", "settings"]);
+  const studio = useStudioPath();
   const [params] = useSearchParams();
   const packageId = params.get("package");
   return (
     <div className="flex flex-col gap-6">
       <DetailBar
         title={t("integrationWizard.title")}
-        trail={[{ label: t("integrations.title", { ns: "settings" }), href: "/integrations" }]}
+        trail={[
+          { label: t("integrations.title", { ns: "settings" }), href: studio("integrations") },
+        ]}
       />
       {packageId ? (
         <ExistingPackageWizard key={packageId} packageId={packageId} />
@@ -77,23 +82,20 @@ export function IntegrationFromMcpUrlPage() {
   );
 }
 
-interface Review {
-  result: DiscoveryResult;
-  edits: WizardEdits;
-  icon: string | undefined;
-}
-
 /** Before the package exists: the address and the review. Nothing is stored. */
 function NewIntegrationWizard() {
   const { t } = useTranslation("agents");
+  const studio = useStudioPath();
   const { user } = useAuth();
   const { currentOrg } = useOrg();
   const [url, setUrl] = useState("");
-  const [review, setReview] = useState<Review | null>(null);
+  const [review, setReview] = useState<WizardReview | null>(null);
+  // Read from the space the address names (the wizard is one space's), as the package is then
+  // created there.
   const analysis = $api.useMutation("post", "/api/integrations/discover", {
     meta: { errorHandledByCaller: true },
   });
-  const create = useCreatePackage("integration");
+  const create = useCreatePackage("integration", useCurrentSpaceId());
   // « Continuer en configuration manuelle » creates the package as the creation dialog does, then opens it.
   const [manual, setManual] = useState(false);
 
@@ -112,8 +114,7 @@ function NewIntegrationWizard() {
       { body: { url: url.trim() } },
       {
         onSuccess: (result) => {
-          const { display_name, name, icon } = result.manifest;
-          setReview({ result, edits: { display_name, name }, icon });
+          setReview(wizardReview(result));
           // A raster the manifest does not take as is is re-encoded; it lands only on this result.
           if (!result.manifest.icon && result.icon_source) {
             void encodeIconDataUri(result.icon_source)
@@ -129,18 +130,15 @@ function NewIntegrationWizard() {
     );
   };
 
-  const accepted = (current: Review) =>
-    integrationCreationManifest(
-      defaultIntegrationManifest(currentOrg?.slug, user?.email),
-      current.result.manifest,
-      current.edits,
-      current.icon,
-    );
+  const accepted = (current: WizardReview) =>
+    reviewedManifest(defaultIntegrationManifest(currentOrg?.slug, user?.email), current);
 
   // Rendered, not a mutate callback: a re-render during the request cannot lose the package.
   if (create.data) {
     const created = create.data.id;
-    const to = manual ? packageDetailPath("integration", created) : wizardResumePath(created);
+    const to = manual
+      ? studio(packageRest("integration", created))
+      : wizardResumePath(studio("integrations/new/mcp"), created);
     return <Navigate to={to} replace />;
   }
 
@@ -164,6 +162,18 @@ function NewIntegrationWizard() {
             setReview({ ...review, edits });
             create.reset();
           }}
+          signInWhenNeeded={review.signInWhenNeeded}
+          onSignInWhenNeededChange={(signInWhenNeeded) => {
+            if (create.isPending) return;
+            setReview({ ...review, signInWhenNeeded });
+            create.reset();
+          }}
+          requiredScopes={review.requiredScopes}
+          onRequiredScopesChange={(requiredScopes) => {
+            if (create.isPending) return;
+            setReview({ ...review, requiredScopes });
+            create.reset();
+          }}
           icon={review.icon}
           creating={create.isPending ? (manual ? "manual" : "guided") : null}
           createError={create.error}
@@ -180,7 +190,7 @@ function NewIntegrationWizard() {
         />
       )}
       <div>
-        <Button variant="outline" render={<Link to="/integrations" />}>
+        <Button variant="outline" render={<Link to={studio("integrations")} />}>
           {t("btn.cancel", { ns: "common" })}
         </Button>
       </div>
@@ -188,16 +198,14 @@ function NewIntegrationWizard() {
   );
 }
 
-/**
- * Once the package exists: the step it is at, read from it. Owns the « Accès » dialog of the
- * inactive step's « Activer »: the step leaves once the integration runs, and a partial-save
- * refusal needs the dialog to outlive it.
- */
+/** Once the package exists: the step it is at, read from it. */
 function ExistingPackageWizard({ packageId }: { packageId: string }) {
   const { t } = useTranslation("agents");
+  const studio = useStudioPath();
   const draft = usePackageDetail("integration", packageId);
   const integration = useIntegrationDetail(packageId);
-  const activation = usePackageActivationFlow(packageId, {
+  const [withoutAccount, setWithoutAccount] = useState(false);
+  const activation = usePackageActivation(packageId, {
     enabled: integration.data?.active === false,
   });
 
@@ -214,6 +222,7 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
     active: detail.active,
     published,
     connection: detail.proxy_connection.status,
+    withoutAccount,
     connected:
       detail.auths.length === 0 || detail.auths.some((auth) => auth.connections.length > 0),
   });
@@ -222,7 +231,7 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
     publishedVersion: detail.manifest.version,
     draftVersion: draft.data.manifest?.version,
   });
-  const detailPath = packageDetailPath("integration", packageId);
+  const detailPath = studio(packageRest("integration", packageId));
   const name = detail.display_name;
 
   return (
@@ -246,7 +255,13 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
         </WizardSection>
       )}
       {step === "inactive" && <InactiveStep flow={activation} name={name} />}
-      {step === "connect" && <ConnectStep packageId={packageId} detail={detail} />}
+      {step === "connect" && (
+        <ConnectStep
+          packageId={packageId}
+          detail={detail}
+          onContinueWithoutAccount={() => setWithoutAccount(true)}
+        />
+      )}
       {step === "tools" &&
         (version ? (
           <ToolsStep
@@ -263,7 +278,7 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
       )}
       {step !== "ready" && step !== "notRemote" && (
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" render={<Link to="/integrations" />}>
+          <Button variant="outline" render={<Link to={studio("integrations")} />}>
             {t("integrationWizard.resume.later")}
           </Button>
           <Button variant="ghost" render={<Link to={detailPath} />}>
@@ -271,10 +286,14 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
           </Button>
         </div>
       )}
-      {activation.dialog}
     </>
   );
 }
+
+const READY_DESCRIPTION: Partial<Record<ProxyConnectionStatus, string>> = {
+  not_required: "integrationWizard.ready.descriptionNoConnection",
+  optional: "integrationWizard.ready.descriptionOptional",
+};
 
 function ReadyStep({
   packageId,
@@ -286,31 +305,30 @@ function ReadyStep({
   detailPath: string;
 }) {
   const { t } = useTranslation("agents");
+  const studio = useStudioPath();
   const { can } = usePermissions();
   return (
     <WizardSection
       title={t("integrationWizard.ready.title")}
       description={t(
-        detail.proxy_connection.status === "not_required"
-          ? "integrationWizard.ready.descriptionNoConnection"
-          : "integrationWizard.ready.description",
+        READY_DESCRIPTION[detail.proxy_connection.status] ?? "integrationWizard.ready.description",
         { name: detail.display_name, version: detail.manifest.version },
       )}
     >
-      <p className="text-sm">
-        {t(
-          detail.allow_undeclared_tools
-            ? "integrationWizard.ready.trusted"
-            : "integrationWizard.ready.reviewed",
-        )}
-      </p>
+      <p className="text-sm">{t("integrationWizard.ready.tools")}</p>
       {detail.proxy_connection.status === "must_choose" && (
         <p className="text-muted-foreground text-sm">{t("integrationWizard.ready.mustChoose")}</p>
       )}
       <div className="flex flex-wrap gap-2">
         {/* The agent creation hand-off; it opens only for a caller who may create one. */}
         {can("agents:write") && (
-          <Button render={<Link to={agentCreationWithIntegrationPath(packageId)} />}>
+          <Button
+            render={
+              <Link
+                to={agentCreationWithIntegrationPath(studio(packageListRest("agent")), packageId)}
+              />
+            }
+          >
             {t("integrationWizard.ready.useInAgent")}
           </Button>
         )}

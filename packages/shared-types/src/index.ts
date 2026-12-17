@@ -19,6 +19,7 @@ import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type {
   ConnectionResolutionSource,
   ConnectionResolutionWarningCode,
+  GovernanceLevel,
 } from "@appstrate/core/integration";
 
 export {
@@ -224,6 +225,8 @@ export interface RunConnectionUsed {
   account_id: string;
   /** The cascade layer that bound the connection. */
   source: ConnectionResolutionSource;
+  /** The level of the pin or default behind `source`; null on another layer and on older runs. */
+  level: GovernanceLevel | null;
 }
 
 /** A declared integration the run started bound to no connection, and why. */
@@ -572,6 +575,10 @@ export interface MeConnectionEntry {
   /** Scopes a server asked for (`insufficient_scope`) that the connection does not hold. */
   requested_scopes: string[];
   connected_at: string;
+  /** Last user-initiated reconnect; `null` when none is recorded. */
+  reconnected_at: string | null;
+  /** Newest call journaled with the connection (runs, chat, credential proxy); `null` when none. */
+  lastUsedAt: string | null;
   needs_reconnection: boolean;
   /** Why the credential died; null while healthy, or when the cause is not recorded. */
   needs_reconnection_cause: CredentialDeathCause | null;
@@ -595,6 +602,8 @@ export interface MeConnectionEntry {
   reconnect_space_id: string | null;
   /** What binds it for the whole space; while set, unshare and delete answer 409. */
   locked_by: "admin_pin" | "org_default" | null;
+  /** Where that pin or default is stored (`space` | `organization`); `null` when unlocked. */
+  locked_by_level: GovernanceLevel | null;
   /** Distinct agents declaring this integration, run where it serves: owner's spaces and shares. */
   reused_by_agents: number;
   org: { id: string; name: string };
@@ -846,8 +855,8 @@ export interface AgentDetail {
    * answer there would only ever be `true`.
    */
   active: boolean;
-  /** `GET` only; a summary read and a write's echo omit it. */
-  availability?: PackageAvailability;
+  /** `GET` only, `null` where the agent is not placed in the space read from; a summary read omits it where placed, a write's echo always. */
+  availability?: PackageAvailability | null;
   /**
    * The spaces the caller reaches where the agent is active, as its row of the
    * org agent index names them: its home first when it is one of them, then in
@@ -958,14 +967,19 @@ export interface OrgPackageItemDetail extends Omit<OrgPackageItem, "used_by_agen
    */
   definition: "draft" | "published";
   read_space_ids: string[];
-  /** `GET` only; a write's echo omits it. */
-  availability?: PackageAvailability;
+  /** `GET` only, `null` where the package is not placed in the space read from; a write's echo omits it. */
+  availability?: PackageAvailability | null;
   /**
    * Present but nullable — the `draft_content` column is nullable, and a
    * published projection reads the archive entry this type is authored around.
    */
   content: string | null;
-  agents: { id: string; display_name: string }[];
+  /**
+   * Every package of the organization declaring this one, whatever its type (an agent, or a skill
+   * declaring a skill or an integration), never itself. While one exists the deletion answers
+   * `409 in_use`; the index's `used_by_agents` counts the agents among them.
+   */
+  dependents: { id: string; display_name: string; type: PackageType }[];
   manifest?: Record<string, unknown>;
   manifest_name?: string | null;
   version_count?: number;
@@ -1608,6 +1622,10 @@ export {
   runMetricEventSchema,
   connectionUpdateEventSchema,
   chatSessionUpdateEventSchema,
+  resourceChangeEventSchema,
+  requestDoneEventSchema,
+  REALTIME_EVENT_SCHEMAS,
+  RESOURCE_TYPES,
   runUpdateToRunPatch,
 } from "./realtime-events.ts";
 export type {
@@ -1615,4 +1633,6 @@ export type {
   RunMetricEvent,
   RunUpdateEvent,
   RealtimeEvent,
+  ResourceType,
+  ResourceChangeEvent,
 } from "./realtime-events.ts";

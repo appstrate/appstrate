@@ -7,6 +7,7 @@ import {
 } from "@appstrate/core/integration";
 import { ASSIGNABLE_ORG_ROLES } from "@appstrate/shared-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
+import { connectionPinnedContent } from "../responses.ts";
 import { APPEARANCE_PROPERTIES, INACTIVE_REQUIRED_INTEGRATIONS } from "../schemas.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
 import { DEFAULT_PACKAGE_HINT_LIMIT } from "../../services/space-packages.ts";
@@ -18,6 +19,8 @@ import {
   connectionIdSetJsonSchema,
   connectionScopeSchema,
   connectionAccessPropSchema,
+  connectionLastUsedAtDescription,
+  connectionReconnectedAtSchema,
   connectionSetRefusals,
   connectionShareDeleteConflicts,
   connectionShareEndpoints,
@@ -31,6 +34,7 @@ import {
   integrationConnectionSchema,
   integrationPackageIdParam,
   lockedBySchema,
+  lockedByLevelSchema,
   namedSpaceSchema,
   namingLayerRemovalEffect,
   namingLayerRemovalSchema,
@@ -75,6 +79,8 @@ const meConnectionEntrySchema = {
     "scopes_granted",
     "requested_scopes",
     "connected_at",
+    "reconnected_at",
+    "lastUsedAt",
     "needs_reconnection",
     "needs_reconnection_cause",
     "needs_reconnection_at",
@@ -89,6 +95,7 @@ const meConnectionEntrySchema = {
     "reconnect_space_id",
     "reused_by_agents",
     "locked_by",
+    "locked_by_level",
     "org",
     "space",
     "origin_space",
@@ -104,7 +111,18 @@ const meConnectionEntrySchema = {
       description:
         "The scopes a server asked for (HTTP 403 `insufficient_scope`) that the connection does not hold; empty when none. Granted by reconnecting with them (`initiateIntegrationConnect` with `connection_id` and `scopes`).",
     },
-    connected_at: { type: "string", format: "date-time" },
+    connected_at: {
+      type: "string",
+      format: "date-time",
+      description:
+        "When the connection was created: the same instant as `createdAt` of the connection on the space surfaces (`GET /api/integrations/{packageId}/connections`), named by this surface's own convention. A reconnect keeps it (`reconnected_at`).",
+    },
+    reconnected_at: connectionReconnectedAtSchema,
+    lastUsedAt: {
+      type: ["string", "null"],
+      format: "date-time",
+      description: `${connectionLastUsedAtDescription} Always present here: the caller owns every listed connection.`,
+    },
     needs_reconnection: { type: "boolean" },
     ...NEEDS_RECONNECTION_RECORD_PROPERTIES,
     expiresAt: {
@@ -136,6 +154,7 @@ const meConnectionEntrySchema = {
         "The space of `org` to start its renewal in (`X-Space-Id` of `POST /api/integrations/{packageId}/auths/{authKey}/connect/session` with `connection_id`): one where the caller holds `integrations:connect`, the integration is placed, and the connection serves. Its own or origin space is preferred. The current connect manifest must declare the auth method. An OAuth method needs a client usable at the connection's scope or support for automatic client provisioning. `null` exactly when `allowed_actions` lacks `reconnect`.",
     },
     locked_by: lockedBySchema,
+    locked_by_level: lockedByLevelSchema,
     org: {
       type: "object",
       required: ["id", "name"],
@@ -1030,11 +1049,7 @@ export const mePaths = {
           description:
             "Connection is named by an admin pin or an org default (`connection_pinned`)",
           headers: STD_RESPONSE_HEADERS,
-          content: {
-            "application/problem+json": {
-              schema: { $ref: "#/components/schemas/ProblemDetail" },
-            },
-          },
+          content: connectionPinnedContent,
         },
       },
     },
@@ -1213,7 +1228,7 @@ export const mePaths = {
                         tools: {
                           type: "object",
                           description:
-                            "A remote integration only: its tools as the space's approvals and " +
+                            "A remote integration only: its tools as the organization's approvals and the space's " +
                             "blocks judge the last stored listing of its server. Read from what " +
                             "is stored: its server is not contacted, so one that stopped " +
                             "answering since still shows its last counts.",
@@ -1240,10 +1255,19 @@ export const mePaths = {
                         },
                       },
                     },
-                    "The integrations active in the current space that declare no authentication " +
-                      "(AFPS §7.2), sorted by id, the runtime-bound ones left out. They bind no " +
-                      "connection, so `connections` and `connectable_integrations` never name " +
-                      "them. Empty unless the caller holds `integrations:read`.",
+                    "The integrations active in the current space that are used without a " +
+                      "connection, sorted by id, the runtime-bound ones left out: those that " +
+                      "declare no authentication (AFPS §7.2), which bind none, so `connections` " +
+                      "and `connectable_integrations` never name them, and those whose connection " +
+                      'is optional (`_meta["dev.appstrate/connection"].requirement` `optional`) while ' +
+                      "`connections` names none of theirs: their server is called without a " +
+                      "credential, and outside a run a tool it reserves to an account answers " +
+                      "`upstream_connection_required`; such an integration is also in " +
+                      "`connectable_integrations` when a connect flow can start. An integration " +
+                      "with an optional connection is listed while nothing of the caller's is " +
+                      "connected; a run whose layer chose no connection (`[]`) or registered via " +
+                      "`POST /api/runs/remote` does not call it without a credential. Empty unless the " +
+                      "caller holds `integrations:read`.",
                   ),
                   recent_runs: {
                     type: "array",

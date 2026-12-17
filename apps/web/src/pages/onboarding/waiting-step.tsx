@@ -5,7 +5,7 @@
 // organization membership: the invitations already sent to their address,
 // else a calm "wait for invitation" screen.
 
-import { Navigate } from "react-router-dom";
+import { Navigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useCanCreateOrg } from "../../hooks/use-auth";
 import { useOrg } from "../../hooks/use-org";

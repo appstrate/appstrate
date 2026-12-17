@@ -60,7 +60,7 @@ import { describeRequiresRedis } from "../../helpers/tier.ts";
 import {
   listSchedules,
   listPackageSchedules,
-  getSchedule,
+  loadSchedule,
   deleteSchedule,
   triggerScheduledRun,
   removeScheduleJobs,
@@ -444,9 +444,9 @@ describeRequiresRedis("scheduler service", () => {
     });
   });
 
-  // ── getSchedule ─────────────────────────────────────────
+  // ── loadSchedule ─────────────────────────────────────────
 
-  describe("getSchedule", () => {
+  describe("loadSchedule", () => {
     it("returns an existing schedule", async () => {
       const created = await createJudgedSchedule(
         { orgId: orgId, spaceId: defaultSpaceId },
@@ -459,12 +459,7 @@ describeRequiresRedis("scheduler service", () => {
         },
       );
 
-      const found = await getSchedule(
-        created.id,
-        { orgId: orgId, spaceId: defaultSpaceId },
-        null,
-        undefined,
-      );
+      const found = await loadSchedule(created.id, { orgId: orgId, spaceId: defaultSpaceId });
 
       expect(found).not.toBeNull();
       expect(found!.id).toBe(created.id);
@@ -475,12 +470,10 @@ describeRequiresRedis("scheduler service", () => {
     });
 
     it("returns null for a non-existent ID", async () => {
-      const found = await getSchedule(
-        "sched_nonexistent",
-        { orgId: orgId, spaceId: defaultSpaceId },
-        null,
-        undefined,
-      );
+      const found = await loadSchedule("sched_nonexistent", {
+        orgId: orgId,
+        spaceId: defaultSpaceId,
+      });
       expect(found).toBeNull();
     });
   });
@@ -692,12 +685,7 @@ describeRequiresRedis("scheduler service", () => {
       const deleted = await deleteSchedule({ orgId: orgId, spaceId: defaultSpaceId }, created.id);
       expect(deleted).toBe(true);
 
-      const found = await getSchedule(
-        created.id,
-        { orgId: orgId, spaceId: defaultSpaceId },
-        null,
-        undefined,
-      );
+      const found = await loadSchedule(created.id, { orgId: orgId, spaceId: defaultSpaceId });
       expect(found).toBeNull();
     });
 
@@ -1174,16 +1162,9 @@ describeRequiresRedis("scheduler service", () => {
     });
 
     it("does not resolve a schedule by id from another space", async () => {
+      expect(await loadSchedule(scheduleIdInA, { orgId: orgId, spaceId: spaceBId })).toBeNull();
       expect(
-        await getSchedule(scheduleIdInA, { orgId: orgId, spaceId: spaceBId }, actor, undefined),
-      ).toBeNull();
-      expect(
-        await getSchedule(
-          scheduleIdInA,
-          { orgId: orgId, spaceId: defaultSpaceId },
-          actor,
-          undefined,
-        ),
+        await loadSchedule(scheduleIdInA, { orgId: orgId, spaceId: defaultSpaceId }),
       ).not.toBeNull();
     });
 
@@ -1201,24 +1182,14 @@ describeRequiresRedis("scheduler service", () => {
           undefined,
         ),
       ).rejects.toMatchObject({ status: 409 });
-      const survivor = await getSchedule(
-        scheduleIdInA,
-        { orgId: orgId, spaceId: defaultSpaceId },
-        actor,
-        undefined,
-      );
+      const survivor = await loadSchedule(scheduleIdInA, { orgId: orgId, spaceId: defaultSpaceId });
       expect(survivor?.name).toBe("Space A Schedule");
     });
 
     it("reports no delete from another space, and the row survives", async () => {
       expect(await deleteSchedule({ orgId: orgId, spaceId: spaceBId }, scheduleIdInA)).toBe(false);
       expect(
-        await getSchedule(
-          scheduleIdInA,
-          { orgId: orgId, spaceId: defaultSpaceId },
-          actor,
-          undefined,
-        ),
+        await loadSchedule(scheduleIdInA, { orgId: orgId, spaceId: defaultSpaceId }),
       ).not.toBeNull();
       // Control: the identical call from the OWNING space does delete, so
       // "false + survives" above is the predicate at work, not a broken id.

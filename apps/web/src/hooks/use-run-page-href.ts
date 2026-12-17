@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { runDetailPath } from "../lib/package-paths";
+import { runRest } from "../lib/addresses";
 import { useReachableSpaceLink } from "./use-can-reach";
+import { useStudioPath } from "./use-scope";
 
 type RunPageTarget = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
 
@@ -12,7 +13,8 @@ type RunPageTarget = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
  */
 export function useRunPageHref(run: RunPageTarget): string | undefined {
   const linkInSpace = useReachableSpaceLink();
+  const studio = useStudioPath();
   return (
-    (run.packageId && linkInSpace(runDetailPath(run.packageId, run.id), run.spaceId)) || undefined
+    (run.packageId && linkInSpace(studio(runRest(run.packageId, run.id)), run.spaceId)) || undefined
   );
 }

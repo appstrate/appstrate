@@ -124,13 +124,18 @@ interface SSEEvent {
  * @param options - Optional configuration
  * @param options.timeoutMs - Maximum time to wait (default: 5000ms)
  * @param options.ignoreEvents - Event names to skip (e.g. ["ping"])
+ * @param options.until - Stop after the first event it matches (`count: Infinity` reads until then, or the end of the stream)
  */
 export async function collectSSEEvents(
   body: ReadableStream<Uint8Array>,
   count: number,
-  options: { timeoutMs?: number; ignoreEvents?: string[] } = {},
+  options: {
+    timeoutMs?: number;
+    ignoreEvents?: string[];
+    until?: (event: SSEEvent) => boolean;
+  } = {},
 ): Promise<SSEEvent[]> {
-  const { timeoutMs = 5000, ignoreEvents = [] } = options;
+  const { timeoutMs = 5000, ignoreEvents = [], until } = options;
   const events: SSEEvent[] = [];
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -168,8 +173,9 @@ export async function collectSSEEvents(
         }
 
         if (event && !ignoreEvents.includes(event)) {
-          events.push({ event, data, ...(id !== undefined ? { id } : {}) });
-          if (events.length >= count) return;
+          const parsed = { event, data, ...(id !== undefined ? { id } : {}) };
+          events.push(parsed);
+          if (events.length >= count || until?.(parsed)) return;
         }
       }
     }

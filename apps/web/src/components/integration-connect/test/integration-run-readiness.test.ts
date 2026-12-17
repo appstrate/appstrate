@@ -16,7 +16,12 @@ import {
 } from "@appstrate/core/integration";
 import type { components } from "../../../api/schema";
 import i18n, { i18nReady } from "../../../i18n.ts";
-import { describeResolution, requiredNoneLabel, unboundLabel } from "../integration-run-readiness";
+import {
+  connectionStatus,
+  describeResolution,
+  requiredNoneLabel,
+  unboundLabel,
+} from "../integration-run-readiness";
 import { noneChosenBy } from "../../../lib/launch-warnings";
 
 type IntegrationAgentResolution = components["schemas"]["IntegrationAgentResolution"];
@@ -54,6 +59,7 @@ function candidate(): IntegrationAgentResolution["candidates"][number] {
 function resolution(over: Partial<IntegrationAgentResolution>): IntegrationAgentResolution {
   return {
     source: "fallback_auto",
+    level: null,
     error_code: null,
     warning: null,
     resolved_connection_ids: ["conn_1"],
@@ -104,6 +110,28 @@ describe("describeResolution — lock (stored configuration, not the verdict)", 
       }),
     );
     expect(view.lockedConnectionIds).toEqual(["a"]);
+  });
+
+  it("says whose the lock is from the verdict's level, when the verdict names the lock's layer", () => {
+    const orgPin = (over: Partial<IntegrationAgentResolution>) =>
+      describeResolution(
+        resolution({ admin_pinned_connection_ids: ["a"], source: "admin_pin", ...over }),
+      ).lockedByOrganization;
+    expect(orgPin({ level: "organization" })).toBe(true);
+    expect(orgPin({ level: "space" })).toBe(false);
+    // A verdict naming another layer says nothing of the lock's.
+    expect(orgPin({ source: null, error_code: "auth_key_mismatch", level: null })).toBe(false);
+    const orgDefault = describeResolution(
+      resolution({
+        source: "org_default_enforced",
+        level: "organization",
+        org_default_connection_ids: ["d"],
+        org_default_enforced: true,
+      }),
+    );
+    expect(orgDefault.lockedBy).toBe("org_default");
+    expect(orgDefault.lockedByOrganization).toBe(true);
+    expect(describeResolution(resolution({})).lockedByOrganization).toBe(false);
   });
 
   it("an admin pin to none locks too — to nothing, over an enforced default", () => {
@@ -174,6 +202,48 @@ describe("describeResolution — resolved", () => {
   });
 });
 
+describe("connectionStatus", () => {
+  const entry = (
+    over: Partial<IntegrationAgentResolution>,
+    flags: { connection_required?: boolean; run_blocking?: boolean } = {},
+  ) => ({
+    connection_required: true,
+    run_blocking: false,
+    resolution: resolution(over),
+    ...flags,
+  });
+  const nothingBound = { source: null, resolved_connection_ids: [] };
+  const served = {
+    ...nothingBound,
+    warning: {
+      field: "integrations.@acme/browse",
+      code: "integration_served_without_connection" as const,
+      title: "Integration Served Without Connection",
+      message: "served without a connection",
+    },
+  };
+
+  it("is ready when a healthy set binds, no connection is needed, or it is served without one", () => {
+    expect(connectionStatus(entry({}))).toBe("ready");
+    expect(connectionStatus(entry(nothingBound, { connection_required: false }))).toBe("ready");
+    expect(connectionStatus(entry(served))).toBe("ready");
+    expect(unboundLabel(served.warning)).toBe(
+      i18n.t("detail.integrationServedWithoutConnection", { ns: "agents" }),
+    );
+  });
+
+  it("is required when the run is refused, unbound when it starts without it", () => {
+    const missing = { ...nothingBound, error_code: "not_connected" as const };
+    expect(connectionStatus(entry(missing, { run_blocking: true }))).toBe("required");
+    expect(
+      connectionStatus(
+        entry({ ...nothingBound, error_code: "must_choose_connection" }, { run_blocking: true }),
+      ),
+    ).toBe("required");
+    expect(connectionStatus(entry(nothingBound))).toBe("unbound");
+  });
+});
+
 describe("describeResolution — soft default set", () => {
   it("is the stored default, whole, while the soft default is the layer in play", () => {
     for (const error_code of [
@@ -193,6 +263,26 @@ describe("describeResolution — soft default set", () => {
       const view = describeResolution(resolution({ source, org_default_connection_ids: ["a"] }));
       expect(view.softDefaultIds).toEqual([]);
     }
+  });
+
+  it("says whose the soft default is from the verdict's level", () => {
+    const soft = (level: IntegrationAgentResolution["level"]) =>
+      describeResolution(
+        resolution({ source: "org_default", level, org_default_connection_ids: ["a"] }),
+      ).softDefaultByOrganization;
+    expect(soft("organization")).toBe(true);
+    expect(soft("space")).toBe(false);
+    expect(soft(null)).toBe(false);
+    // The level of another layer says nothing of the soft default's.
+    expect(
+      describeResolution(
+        resolution({
+          source: "admin_pin",
+          level: "organization",
+          admin_pinned_connection_ids: ["a"],
+        }),
+      ).softDefaultByOrganization,
+    ).toBe(false);
   });
 });
 

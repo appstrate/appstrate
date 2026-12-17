@@ -15,18 +15,20 @@
 
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryRouter } from "react-router-dom";
+import { createMemoryRouter } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import i18n from "../i18n.ts";
 import { TranslatedUiLabels } from "../components/translated-ui-labels.tsx";
 import type { FileDto } from "../hooks/use-files.ts";
+import type { RouteHandle } from "../hooks/use-route-handle.ts";
 
 /**
  * Render `node` inside the providers the run/agent surfaces need: a query
  * client (panels wire delete/keep mutations on mount), i18n and the design system's translated
- * strings, a router and the app's one tooltip provider (a `Tooltip` throws without it).
+ * strings, a data router and the app's one tooltip provider (a `Tooltip` throws without it).
  * Providers emit no markup of their own, so a component that needs only one of
  * them renders identically here.
  *
@@ -35,18 +37,25 @@ import type { FileDto } from "../hooks/use-files.ts";
  * literal bundle string instead of a hand-escaped copy that drifts from it.
  *
  * Pass `queryClient` when the test seeds the cache (`qc.setQueryData(...)`)
- * before rendering.
+ * before rendering. `node` is the element of the router's one route, which carries
+ * `handle`: what the route tree declares at the address, for a node reading it
+ * (`useRouteHandle`; `routeHandleAt` gives the tree's), none by default.
  */
 export function render(
   node: ReactElement,
-  options: { queryClient?: QueryClient; initialEntries?: string[] } = {},
+  options: { queryClient?: QueryClient; initialEntries?: string[]; handle?: RouteHandle } = {},
 ): string {
+  const { initialEntries, handle } = options;
   return renderToStaticMarkup(
     <QueryClientProvider client={options.queryClient ?? new QueryClient()}>
       <I18nextProvider i18n={i18n}>
         <TranslatedUiLabels>
           <TooltipProvider>
-            <MemoryRouter initialEntries={options.initialEntries}>{node}</MemoryRouter>
+            <RouterProvider
+              router={createMemoryRouter([{ path: "*", handle, element: node }], {
+                initialEntries,
+              })}
+            />
           </TooltipProvider>
         </TranslatedUiLabels>
       </I18nextProvider>
@@ -54,6 +63,19 @@ export function render(
   )
     .replace(/&#x27;/g, "'")
     .replace(/&quot;/g, '"');
+}
+
+/**
+ * {@link render} at an Organization-shell address of the test organization (`acme`), for a
+ * component only the organization's shells draw: the addresses it builds name the organization,
+ * and the Studio's the remembered scope (« Tous les espaces » with none). The slug stays
+ * unresolved unless the test teaches it (`renderAtAddress`).
+ */
+export function renderInOrganization(
+  node: ReactElement,
+  options: { queryClient?: QueryClient } = {},
+): string {
+  return render(node, { ...options, initialEntries: ["/o/acme/catalogue/agent"] });
 }
 
 /**

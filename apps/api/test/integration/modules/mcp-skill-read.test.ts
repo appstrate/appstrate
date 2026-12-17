@@ -48,7 +48,7 @@ import {
 // process-local to the module instance whose auth strategy the app registered.
 import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { turnPermissions } from "../../../../../packages/module-chat/src/turn-permissions.ts";
-import type { Context } from "hono";
+import { Context } from "hono";
 import { eq } from "drizzle-orm";
 import {
   CHAT_LOOPBACK_AUTH_METHOD,
@@ -248,7 +248,8 @@ const PUBLISHED_1_0: ServedSkill = { definition: "published", version: "1.0.0" }
 /**
  * `resolveSkillRead` on a hand-built request context, to reach the service's
  * own parse of `authExtra` — a real chat bearer is re-validated by the strategy
- * before it gets there.
+ * before it gets there. The context carries no organization role, so a read the
+ * claim does not answer reaches no space: the content read's 404.
  */
 function readThroughService(
   authMethod: string,
@@ -256,12 +257,11 @@ function readThroughService(
   injected: unknown,
   packageId = TONE,
 ) {
-  const values = new Map<string, unknown>([
-    ["authMethod", authMethod],
-    ["permissions", new Set(permissions)],
-    ["authExtra", { [INJECTED_SKILLS_AUTH_EXTRA]: injected }],
-  ]);
-  const c = { get: (key: string) => values.get(key) } as unknown as Context<AppEnv>;
+  const c = new Context<AppEnv>(new Request("http://localhost/"));
+  c.set("orgId", owner.orgId);
+  c.set("authMethod", authMethod);
+  c.set("permissions", new Set(permissions));
+  c.set("authExtra", { [INJECTED_SKILLS_AUTH_EXTRA]: injected });
   return resolveSkillRead(
     c,
     { orgId: owner.orgId, spaceId: owner.defaultSpaceId, permissions: new Set(permissions) },
@@ -500,8 +500,10 @@ describe("resolveSkillRead — the service's own reading of the claim", () => {
     expect(
       await readThroughService(CHAT_LOOPBACK_AUTH_METHOD, ["chat:write"], claim()),
     ).toMatchObject({ version: "1.0.0" });
-    // Any other credential carrying the same extra is ignored.
-    expect(await readThroughService("api_key", ["chat:write"], claim())).toBeNull();
+    // Any other credential carrying the same extra is ignored: the ordinary read refuses it.
+    await expect(readThroughService("api_key", ["chat:write"], claim())).rejects.toMatchObject({
+      status: 404,
+    });
   });
 
   it("ignores a malformed claim", async () => {
@@ -512,9 +514,9 @@ describe("resolveSkillRead — the service's own reading of the claim", () => {
       { ...claim(), extra: true },
       "not a claim",
     ]) {
-      expect(
-        await readThroughService(CHAT_LOOPBACK_AUTH_METHOD, ["chat:write"], malformed),
-      ).toBeNull();
+      await expect(
+        readThroughService(CHAT_LOOPBACK_AUTH_METHOD, ["chat:write"], malformed),
+      ).rejects.toMatchObject({ status: 404 });
     }
   });
 });

@@ -5,9 +5,9 @@
  * rather than under it, and a chip once it is off, whose X details every space again (#2434).
  */
 
-import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
+import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
 import { createSpace } from "../../helpers/seed.ts";
-import { createOverviewContext } from "../../helpers/overview.ts";
 
 test("the every-space context is on by default and explains itself behind an ⓘ", async ({
   browser,
@@ -21,15 +21,11 @@ test("the every-space context is on by default and explains itself behind an ⓘ
   expect(created.status()).toBe(201);
   const { id } = (await created.json()) as { id: string };
 
-  const context = await createOverviewContext(
-    browser,
-    browserCtx.auth,
-    orgId,
-    browserCtx.org.defaultSpaceId,
-  );
+  // The chat over « Tous les espaces », its address's scope.
+  const context = await createAuthedContext(browser, browserCtx.auth);
   const page = await context.newPage();
   try {
-    await page.goto(`/chat/${id}`);
+    await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
     await expect(page.locator("[data-trail]")).toContainText("Contexte");
     const chip = page.getByTestId("composer-context-all-spaces-off-chip");
     await expect(chip).toHaveCount(0);

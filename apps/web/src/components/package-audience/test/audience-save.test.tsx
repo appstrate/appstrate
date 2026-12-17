@@ -191,7 +191,7 @@ describe("useAudienceSave", () => {
     expect(heard).toBe(1);
   });
 
-  it("plans on the dialog's row without a move", async () => {
+  it("plans on the row « Accès » reads without a move", async () => {
     const { save, planned } = harness();
     await save(STEPS.slice(0, 1));
     expect(planned).toEqual([BEFORE]);

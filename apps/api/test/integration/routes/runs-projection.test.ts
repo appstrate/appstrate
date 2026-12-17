@@ -22,7 +22,11 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
-import { seedAgent, seedRun } from "../../helpers/seed.ts";
+import { eq } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
+import { runs } from "@appstrate/db/schema";
+import { seedAgent, seedRun, seedSchedule } from "../../helpers/seed.ts";
+import { runColumnsFor } from "../../../src/services/state/runs.ts";
 
 const app = getTestApp();
 
@@ -97,7 +101,14 @@ describe("Enriched run projection", () => {
       lastEventSequence: 12,
       resolvedConnections: {
         "@acme/gmail": [
-          { connectionId: "conn_1", label: "Work", accountId: "a@b.c", source: "admin_pin" },
+          // An organization pin bound it; the second entry is a snapshot written before `level`.
+          {
+            connectionId: "conn_1",
+            label: "Work",
+            accountId: "a@b.c",
+            source: "admin_pin",
+            level: "organization",
+          },
           { connectionId: "conn_2", label: "Perso", accountId: "p@b.c", source: "admin_pin" },
         ],
       },
@@ -148,12 +159,14 @@ describe("Enriched run projection", () => {
         label: "Work",
         account_id: "a@b.c",
         source: "admin_pin",
+        level: "organization",
       },
       {
         integration_package_id: "@acme/gmail",
         label: "Perso",
         account_id: "p@b.c",
         source: "admin_pin",
+        level: null,
       },
     ]);
   }
@@ -184,5 +197,89 @@ describe("Enriched run projection", () => {
     expect(row).toBeDefined();
     expectDtoRoundTrip(row!);
     expectNoInternalColumns(row!);
+  });
+
+  describe("?fields= projection", () => {
+    const listRows = async (path: string) => {
+      const res = await app.request(path, { headers: authHeaders(ctx) });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { data: Record<string, unknown>[] }).data;
+    };
+
+    it("returns only the selected keys plus id", async () => {
+      const [row] = await listRows("/api/runs?fields=status,duration");
+      expect(Object.keys(row!).sort()).toEqual(["duration", "id", "status"]);
+      expect(row).toEqual({ id: runId, status: "success", duration: 1234 });
+    });
+
+    it("serves result and input when they are selected", async () => {
+      const [row] = await listRows("/api/runs?fields=result,input");
+      expect(row).toEqual({
+        id: runId,
+        result: { output: { ok: true } },
+        input: { q: "hello" },
+      });
+    });
+
+    it("counts input files from a stored input that the projection itself omits", async () => {
+      await db
+        .update(runs)
+        .set({ input: { doc: "appfile://file_aaaaaaaa", docs: ["appfile://file_bbbbbbbb"] } })
+        .where(eq(runs.id, runId));
+      const [row] = await listRows("/api/runs?fields=file_counts");
+      expect(row).toEqual({ id: runId, file_counts: { input: 2, output: 0 } });
+    });
+
+    it("reads result and input from the database only when a selected field needs them", () => {
+      const columnsRead = (fields: string[]) =>
+        db
+          .select(runColumnsFor(new Set(fields)))
+          .from(runs)
+          .toSQL().sql;
+      expect(columnsRead(["status"])).not.toMatch(/"(result|input)"/);
+      expect(columnsRead(["file_counts"])).toContain('"input"');
+      expect(columnsRead(["result"])).toContain('"result"');
+    });
+
+    it("rejects an unknown field with the 400 listIntegrations answers", async () => {
+      const res = await app.request("/api/runs?fields=status,bogus", { headers: authHeaders(ctx) });
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { code: string; param?: string; detail?: string };
+      expect(body.code).toBe("invalid_request");
+      expect(body.param).toBe("fields");
+      expect(body.detail).toContain("bogus");
+      const scoped = await app.request(
+        `/api/agents/@${ctx.org.slug}/proj-agent/runs?fields=bogus`,
+        {
+          headers: authHeaders(ctx),
+        },
+      );
+      expect(scoped.status).toBe(400);
+    });
+
+    it("projects the org-wide, per-agent and per-schedule lists the same way", async () => {
+      const [orgRow] = await listRows(`/api/orgs/${ctx.orgId}/runs?fields=status`);
+      expect(orgRow).toEqual({ id: runId, status: "success" });
+      const [agentRow] = await listRows(
+        `/api/agents/@${ctx.org.slug}/proj-agent/runs?fields=status`,
+      );
+      expect(agentRow).toEqual({ id: runId, status: "success" });
+      const schedule = await seedSchedule({
+        packageId: `@${ctx.org.slug}/proj-agent`,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+      });
+      await db.update(runs).set({ scheduleId: schedule.id }).where(eq(runs.id, runId));
+      const [scheduleRow] = await listRows(`/api/schedules/${schedule.id}/runs?fields=status`);
+      expect(scheduleRow).toEqual({ id: runId, status: "success" });
+    });
+
+    it("leaves the full row untouched without fields", async () => {
+      const [row] = await listRows("/api/runs");
+      expect(row!.result).toEqual({ output: { ok: true } });
+      expect(row!.input).toEqual({ q: "hello" });
+      expect(row!.status).toBe("success");
+    });
   });
 });

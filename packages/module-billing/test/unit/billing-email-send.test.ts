@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, beforeEach } from "bun:test";
-import { initBillingEmail, sendBillingEmail } from "../../src/emails/send.ts";
+import { describe, it, expect, beforeAll, beforeEach } from "bun:test";
+import {
+  initBillingEmail,
+  sendBillingEmail,
+  sendBillingEmailToBillingPage,
+} from "../../src/emails/send.ts";
+import { setAppUrl } from "../../src/platform.ts";
 
 describe("sendBillingEmail", () => {
   const sentEmails: Array<{ to: string; subject: string; html: string }> = [];
@@ -224,5 +229,39 @@ describe("sendBillingEmail", () => {
         locale: "fr",
       });
     }).not.toThrow();
+  });
+});
+
+describe("sendBillingEmailToBillingPage", () => {
+  const sentEmails: Array<{ to: string; html: string }> = [];
+
+  // The billing page's address is absolute, built from the platform URL as at boot.
+  beforeAll(() => setAppUrl("http://localhost:3000"));
+
+  beforeEach(() => {
+    sentEmails.length = 0;
+    initBillingEmail({
+      sendMail: async (to, _subject, html) => {
+        sentEmails.push({ to, html });
+      },
+      getRecipients: async () => ["billing@example.com"],
+      getOrgName: async () => null,
+    });
+  });
+
+  it("hands the org's billing page, by its id, to the email's call to action", async () => {
+    sendBillingEmailToBillingPage("org-123", "card-expiring", (updateUrl) => ({
+      cardLast4: "4242",
+      expiryMonth: "03/27",
+      updateUrl,
+      locale: "fr",
+    }));
+
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(sentEmails).toHaveLength(1);
+    expect(sentEmails[0]!.html).toContain(
+      'href="http://localhost:3000/o/org-123/settings/billing"',
+    );
   });
 });

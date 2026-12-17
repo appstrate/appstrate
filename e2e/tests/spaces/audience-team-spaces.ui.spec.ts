@@ -9,7 +9,8 @@
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { chooseReachMode } from "../../helpers/reach.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
-import { openCatalogueSheet, sheetAction } from "../../helpers/catalogue.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
+import { openPackageSheet, openSheetAccess } from "../../helpers/catalogue.ts";
 
 test("leaving the team axis keeps the spaces the offer reached, and one is removed at save", async ({
   browser,
@@ -32,15 +33,10 @@ test("leaving the team axis keeps the spaces the offer reached, and one is remov
   const off = await apiClient.delete(`/spaces/${switchedOff.id}/packages/${scope}/${name}`);
   expect(off.status(), await off.text()).toBe(204);
 
-  const context = await createAuthedContext(
-    browser,
-    browserCtx.auth,
-    browserCtx.org.orgId,
-    browserCtx.org.defaultSpaceId,
-  );
+  const context = await createAuthedContext(browser, browserCtx.auth);
   const page = await context.newPage();
-  await openCatalogueSheet(page, "agent", `${scope}/${name}`);
-  await sheetAction(page, /Gérer l'accès…|Manage access…/);
+  await openPackageSheet(page, addressesOf(browserCtx.org), `${scope}/${name}`);
+  await openSheetAccess(page);
   // Chosen only: every space the offer reached keeps it, running or switched off.
   await chooseReachMode(page, "audience-space", "chosen");
   await expect(page.getByTestId(`audience-space-${running.id}`)).toBeChecked();

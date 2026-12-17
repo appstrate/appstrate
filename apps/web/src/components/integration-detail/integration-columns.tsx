@@ -12,32 +12,32 @@
  * closure: `cell` is called during the table's render, so a hook inside one
  * would be a hook inside a loop. Those components live in
  * `integration-connection-cells.tsx` — the row's controls each own their state,
- * the rename in the account cell and the confirmation in the actions cell,
+ * the rename and the confirmation in the actions cell,
  * rather than one row component holding both.
  */
 
 import { Badge } from "@appstrate/ui/components/badge";
 import { InfoTip } from "@appstrate/ui/components/info-tip";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pencil, Share2, Trash2 } from "lucide-react";
 import type { DataColumn } from "../data-table";
 import { TableRowActions } from "../table-row-actions";
 import { rowActionsColumn } from "../row-actions-column";
-import { CellDate, CellEmpty, CellText } from "../table-cells";
+import { CellText } from "../table-cells";
 import { isConnectionOwnedBy } from "../integration-connect/connection-ownership";
 import type { ConnectionAuthContext } from "../../lib/integration-presentation";
 import type { IntegrationManifestView } from "../../hooks/use-integrations";
 import type { ConnectionRow } from "../../lib/connection-rows";
 import { useRowSpacesColumn } from "../space-column";
-import { ScopeSummaryText } from "../integration-connect/scope-summary-text";
 import { formatDateField } from "../../lib/format-date";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { clientDisplayName, defaultBadges, type ClientRow } from "../../lib/integration-clients";
 import { AccessCell, ConnectionsCell, DefaultInCell } from "./client-cells";
 import {
   AccountCell,
+  ActivityCell,
   ConnectionActionsCell,
+  ConnectionSubtitle,
   SharingCell,
   StatusCell,
 } from "./integration-connection-cells";
@@ -211,7 +211,7 @@ export function useIntegrationClientColumns({
  * and delete, share and reconnect are all owner-only server-side. A control
  * drawn for a row the caller does not own is a button that answers 403.
  *
- * The widths are written so that the whole set holds in 56rem and a 1440px
+ * The widths are written so that the whole set holds in 53rem (about 850px) and a 1440px
  * page needs no sideways scroll.
  */
 export function useConnectionColumns({
@@ -237,73 +237,38 @@ export function useConnectionColumns({
   spanning: boolean;
 }): DataColumn<ConnectionRow>[] {
   const { t } = useTranslation("settings");
-  // The row whose name is in edit: « Rename » is in one column, the name in another.
-  const [renamingId, setRenamingId] = useState<string | null>(null);
   const spaceColumn = useRowSpacesColumn<ConnectionRow>(spanning, (c) => c.rowSpaceIds);
   return [
     {
       id: "account",
-      header: t("preferences.sectionAccount"),
-      width: 100,
+      header: t("account.sectionAccount"),
+      width: 240,
       elastic: true,
       cell: (c) => (
-        <AccountCell
-          connection={c}
-          packageId={packageId}
-          isAdmin={isAdminOf(c)}
-          renaming={renamingId === c.id}
-          onRenamingChange={(renaming) => setRenamingId(renaming ? c.id : null)}
-        />
+        <AccountCell connection={c}>
+          <ConnectionSubtitle
+            connection={c}
+            method={methodLabel(c)}
+            manifest={manifestOf(c)}
+            authKey={authForConnection(c).authKey}
+          />
+        </AccountCell>
       ),
-    },
-    {
-      id: "method",
-      header: t("integration.presentation.method"),
-      width: 84,
-      elastic: true,
-      cell: (c) => <CellText title={methodLabel(c)}>{methodLabel(c)}</CellText>,
     },
     ...spaceColumn,
     {
       id: "status",
       header: t("proxies.col.status"),
-      width: 104,
+      width: 120,
       elastic: true,
       cell: (c) => <StatusCell connection={c} />,
     },
     {
-      id: "owner",
-      header: t("integration.connection.col.owner"),
-      width: 88,
+      id: "activity",
+      header: t("integration.connection.col.activity"),
+      width: 150,
       elastic: true,
-      cell: (c) => {
-        const owner = c.owner_name ?? t("integration.connection.ownerUnknown");
-        return <CellText title={owner}>{owner}</CellText>;
-      },
-    },
-    {
-      id: "scopes",
-      header: t("roles.permissionsLabel"),
-      width: 80,
-      elastic: true,
-      cell: (c) =>
-        c.scopes_granted.length > 0 ? (
-          <ScopeSummaryText
-            manifest={manifestOf(c)}
-            authKey={authForConnection(c).authKey}
-            scopes={c.scopes_granted}
-            className="text-muted-foreground block truncate text-[0.65rem]"
-          />
-        ) : (
-          <CellEmpty />
-        ),
-    },
-    {
-      id: "expires",
-      header: t("apiKeys.expirationColumn"),
-      width: 84,
-      align: "end",
-      cell: (c) => <CellDate value={c.expiresAt} granularity="date" />,
+      cell: (c) => <ActivityCell connection={c} />,
     },
     {
       id: "shared",
@@ -320,8 +285,6 @@ export function useConnectionColumns({
         {...authForConnection(c)}
         isOwn={isConnectionOwnedBy(c, userId)}
         isAdmin={isAdminOf(c)}
-        renaming={renamingId === c.id}
-        onRename={() => setRenamingId(c.id)}
       />
     )),
   ];

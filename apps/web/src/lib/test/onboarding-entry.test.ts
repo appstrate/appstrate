@@ -4,6 +4,10 @@ import { describe, expect, it } from "bun:test";
 import {
   createStepRedirect,
   createStepView,
+  lastOpenedOrg,
+  onboardingNeighbours,
+  onboardingStepPath,
+  onboardingSteps,
   orgLessEntry,
   waitingStepRedirect,
 } from "../onboarding-entry.ts";
@@ -106,5 +110,62 @@ describe("createStepView", () => {
     expect(createStepView({ ...switcher, loading: true })).toBe("form");
     // A closed instance may turn the switcher away: nothing is drawn before that is known.
     expect(createStepView({ ...switcher, loading: true, canCreateOrg: false })).toBe("skeleton");
+  });
+});
+
+describe("onboarding steps", () => {
+  it("lists the plan step only with billing", () => {
+    expect(onboardingSteps(true)).toEqual(["create", "plan", "model", "members", "done"]);
+    expect(onboardingSteps(false)).toEqual(["create", "model", "members", "done"]);
+  });
+
+  it("names no organization for the create step and the organization for the others", () => {
+    expect(onboardingStepPath("create", null)).toBe("/onboarding/create");
+    expect(onboardingStepPath("create", "acme")).toBe("/onboarding/create");
+    expect(onboardingStepPath("model", "acme")).toBe("/o/acme/onboarding/model");
+    expect(onboardingStepPath("model", null)).toBeNull();
+  });
+
+  it("moves between steps in the organization the address names", () => {
+    const steps = onboardingSteps(true);
+    expect(onboardingNeighbours(steps, "plan", "acme")).toEqual({
+      next: "/o/acme/onboarding/model",
+      prev: "/onboarding/create",
+    });
+    expect(onboardingNeighbours(steps, "members", "acme")).toEqual({
+      next: "/o/acme/onboarding/done",
+      prev: "/o/acme/onboarding/model",
+    });
+    expect(onboardingNeighbours(steps, "done", "acme").next).toBeNull();
+  });
+
+  it("opens the organization just created from the create step, which names none itself", () => {
+    expect(onboardingNeighbours(onboardingSteps(true), "create", "new-org").next).toBe(
+      "/o/new-org/onboarding/plan",
+    );
+    expect(onboardingNeighbours(onboardingSteps(false), "create", "new-org").next).toBe(
+      "/o/new-org/onboarding/model",
+    );
+    expect(onboardingNeighbours(onboardingSteps(false), "create", null)).toEqual({
+      next: null,
+      prev: null,
+    });
+  });
+
+  it("knows no neighbour of a step the flow does not list", () => {
+    expect(onboardingNeighbours(onboardingSteps(false), "plan", "acme")).toEqual({
+      next: null,
+      prev: null,
+    });
+  });
+});
+
+describe("lastOpenedOrg", () => {
+  const orgs = [{ id: "a" }, { id: "b" }];
+  it("prefers the last one opened, else the first", () => {
+    expect(lastOpenedOrg(orgs, "b")).toEqual({ id: "b" });
+    expect(lastOpenedOrg(orgs, "gone")).toEqual({ id: "a" });
+    expect(lastOpenedOrg(orgs, null)).toEqual({ id: "a" });
+    expect(lastOpenedOrg([], null)).toBeUndefined();
   });
 });

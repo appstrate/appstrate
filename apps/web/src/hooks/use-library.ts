@@ -8,12 +8,16 @@ import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-q
 import { parseScopedName } from "@appstrate/core/naming";
 import { $api, client, type paths } from "../api/client";
 import type { components } from "../api/schema";
-import { useCurrentSpaceId } from "./use-current-space";
-import { agentsKeys, invalidatePaths, packageKeys } from "../lib/query-keys";
+import { useNavigate } from "react-router";
+import { useCurrentSpaceId, useSheetPath } from "./use-scope";
+import { agentsKeys, invalidateLibraries, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { splitPackageRef } from "../lib/package-paths";
 import type { ReachAccess } from "../lib/reach-axes";
+import { libraryReadSpaceId } from "../lib/read-space";
+import { scopeHeader } from "../lib/scoping-headers";
+import { useSpaces } from "./use-spaces";
 import {
   activationGate,
   audienceAsked,
@@ -105,15 +109,6 @@ function applyActivation(
   };
 }
 
-/** A placement change affects both libraries and the readable spaces used by direct links. */
-export function invalidateLibraries(qc: QueryClient) {
-  return invalidatePaths(qc, [
-    "/api/library",
-    "/api/spaces/{id}/library",
-    "/api/packages/{scope}/{name}/home",
-  ]);
-}
-
 /** Activation changes affect the library and every space's package/agent cache. */
 export function invalidatePackageActivation(qc: QueryClient): Promise<unknown> {
   return Promise.all([
@@ -124,7 +119,7 @@ export function invalidatePackageActivation(qc: QueryClient): Promise<unknown> {
   ]);
 }
 
-export function useInvalidatePackageActivation() {
+function useInvalidatePackageActivation() {
   const qc = useQueryClient();
   return () => void invalidatePackageActivation(qc);
 }
@@ -251,13 +246,19 @@ export function libraryRow(
     : undefined;
 }
 
-/** The working space's « Activer »: whether its library row lets the reader switch it on, and the act. */
+/**
+ * The working space's « Activer »: whether its library row lets the reader switch it on, and the
+ * act. Where « Accès » must be widened first (`audienceAsked`), the act leads to the package
+ * sheet's « Accès » tab with the space ticked, where saving it is the activation.
+ */
 export function usePackageActivation(
   packageId: string,
   { enabled = true }: { enabled?: boolean } = {},
 ) {
   const setActive = useSetPackageActive();
   const spaceId = useCurrentSpaceId();
+  const sheet = useSheetPath();
+  const navigate = useNavigate();
   const { data: library, isLoading: libraryLoading } = useSpaceLibrary({ enabled });
   const spaceRow = libraryRow(library, packageId);
   // A space lacking the package answers from the org-wide verdicts, read only while the audience
@@ -271,33 +272,48 @@ export function usePackageActivation(
   const row = spaceRow ?? orgRow;
   const gate: ActivationGate | null = spaceId && row ? activationGate(row, spaceId, true) : null;
   const subject = orgRow ?? spaceRow;
-  const audience =
-    subject && gate && audienceAsked(subject, gate, orgRow)
-      ? { id: subject.id, name: subject.name }
-      : null;
+  const asksAccess = !!subject && !!gate && audienceAsked(subject, gate, orgRow);
+  const loading = libraryLoading || orgLoading;
   return {
-    /** Off here, and the reader may switch it on. */
-    mayActivate: !activeHere && !!gate?.allowed,
-    /** The package « Accès » asks about first (`audienceAsked`), else `null`. */
-    audience,
-    /** Why the server refuses; `null` when allowed or no verdict names a reason. */
-    refusal: gate?.refusal ?? null,
+    /** Off here, and the reader may switch it on, or widen « Accès » to; not while it loads. */
+    mayActivate: !loading && !activeHere && (!!gate?.allowed || asksAccess),
+    /** Why the server refuses; `null` when allowed, asked in « Accès », or no verdict names one. */
+    refusal: asksAccess ? null : (gate?.refusal ?? null),
     /** The libraries that decide `mayActivate` are still loading: a refusal is not known yet. */
-    loading: libraryLoading || orgLoading,
+    loading,
     activate: (options?: { onSuccess?: () => void }) => {
-      if (spaceId) setActive.mutate({ spaceId, packageId, active: true }, options);
+      if (!spaceId) return;
+      if (asksAccess) void navigate(sheet(packageId, { tab: "access", activateIn: spaceId }));
+      else setActive.mutate({ spaceId, packageId, active: true }, options);
     },
     pending: setActive.isPending,
   };
 }
 
+export type PackageActivation = ReturnType<typeof usePackageActivation>;
+
 /**
- * Replaces the access of `packageId` (`PUT …/access`) and answers the access now in force with
- * the offer's `warnings[]`. The team axis off with no space is no access: the offer is withdrawn.
+ * The space a write about the package as a whole names (every `/api/packages/…` route requires
+ * one; the server judges it in the home): where its library row reads it, home first.
  */
-export async function setPackageAccess(packageId: string, access: ReachAccess) {
+export function usePackageActSpaceOf(): (
+  packageId: string,
+  row?: LibraryPackageItem,
+) => string | null {
+  const { data: library } = useCatalogueLibrary();
+  const { data: listed } = useSpaces();
+  return (packageId, row = libraryRow(library, packageId)) =>
+    row && listed ? libraryReadSpaceId(row, listed, null) : null;
+}
+
+/** The team axis off with no space is no access: the offer is withdrawn. */
+export async function setPackageAccess(
+  packageId: string,
+  access: ReachAccess,
+  spaceId: string | null,
+) {
   const { data } = await client.PUT("/api/packages/{scope}/{name}/access", {
-    params: { path: splitPackageRef(packageId) },
+    params: { path: splitPackageRef(packageId), header: scopeHeader({ spaceId }) },
     body: {
       all_team_spaces: access.all_team_spaces,
       space_ids: access.space_ids,
@@ -309,9 +325,11 @@ export async function setPackageAccess(packageId: string, access: ReachAccess) {
 /** Widens each package of `requests` in turn (one `PUT …/access` each), then refreshes every package cache. */
 export function useOfferOrgClosure() {
   const invalidate = useInvalidatePackageActivation();
+  const actSpaceOf = usePackageActSpaceOf();
   return useMutation({
     mutationFn: async (requests: { packageId: string; access: ReachAccess }[]) => {
-      for (const { packageId, access } of requests) await setPackageAccess(packageId, access);
+      for (const { packageId, access } of requests)
+        await setPackageAccess(packageId, access, actSpaceOf(packageId));
     },
     onSettled: invalidate,
   });

@@ -12,8 +12,6 @@ export interface CataloguePlacement {
   here: PlacementState | null;
   activeIn: string[];
   inactiveIn: string[];
-  /** By space id, for a shared placement that is not switched on; `null` when nobody authored it (the share a home move leaves behind). */
-  sharedBy: Record<string, string | null>;
   /** The space that governs the draft, `null` when the caller cannot reach it. */
   homeSpaceId: string | null;
   /** Placed nowhere this caller can see. */
@@ -30,13 +28,7 @@ export function cataloguePlacement(
   spaceId: string | null | undefined,
 ): CataloguePlacement {
   const byState = { active: [] as string[], inactive: [] as string[] };
-  const sharedBy: Record<string, string | null> = {};
-  for (const placement of pkg.placements) {
-    const state = stateOf(placement);
-    byState[state].push(placement.space_id);
-    if (state === "inactive" && placement.via === "shared")
-      sharedBy[placement.space_id] = placement.shared_by?.name ?? null;
-  }
+  for (const placement of pkg.placements) byState[stateOf(placement)].push(placement.space_id);
   const mine = spaceId
     ? pkg.placements.find((placement) => placement.space_id === spaceId)
     : undefined;
@@ -44,7 +36,6 @@ export function cataloguePlacement(
     here: mine ? stateOf(mine) : null,
     activeIn: byState.active,
     inactiveIn: byState.inactive,
-    sharedBy,
     homeSpaceId: pkg.home_space_id,
     // A system integration switched on nowhere is still something to DISCOVER, though the wire
     // lists it with a placement in every space.
@@ -59,20 +50,17 @@ export function placementIn(placement: CataloguePlacement, spaceId: string): Pla
   return placement.inactiveIn.includes(spaceId) ? "inactive" : null;
 }
 
-/** The space to read a package's detail FROM: the server answers only where it is placed. Home first, then any holder. */
+/**
+ * The space to read a package's detail FROM: every space the reader enters answers its content
+ * (RBAC spec §6.8), so the working one; with none, its home, then any holder.
+ */
 export function detailSpace(
   placement: CataloguePlacement,
   spaces: readonly { id: string }[],
   current: string | null,
 ): string | undefined {
-  if (placement.here) return current ?? undefined;
+  if (current) return current;
   const reachable = (id: string | null) =>
     id && spaces.some((space) => space.id === id) ? id : undefined;
-  return (
-    reachable(placement.homeSpaceId) ??
-    placement.activeIn[0] ??
-    placement.inactiveIn[0] ??
-    current ??
-    undefined
-  );
+  return reachable(placement.homeSpaceId) ?? placement.activeIn[0] ?? placement.inactiveIn[0];
 }

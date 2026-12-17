@@ -11,12 +11,13 @@
  * disabled, with the reason.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
-import { Bot, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Link } from "react-router";
+import { Bot, Pencil, Plus, RefreshCw, Settings2, Trash2 } from "lucide-react";
 import { DropdownMenuLinkItem, DropdownMenuLabel } from "@appstrate/ui/components/dropdown-menu";
-import { InlineEditableLabel } from "../inline-editable-label";
+import { RenameModal } from "../rename-modal";
+import { RowName } from "../row-name";
 import {
   ConnectionRequestedScopesBadge,
   ConnectionStatusBadge,
@@ -35,7 +36,7 @@ import {
   useIntegrationPins,
   useIntegrationClients,
 } from "../../hooks/use-integrations";
-import { useRowSpaceGrants } from "../../hooks/use-permissions";
+import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
 import {
   clientChoiceOffered,
   clientChoiceOptions,
@@ -44,24 +45,31 @@ import {
   initialClientChoice,
 } from "../../lib/integration-client-choice";
 import { OAuthClientChoiceModal } from "../integration-connect/oauth-client-choice-modal";
-import { useCurrentOrgId } from "../../hooks/use-org";
 import type { ConnectionRow } from "../../lib/connection-rows";
-import { spaceHeader } from "../../lib/scoping-headers";
+import { scopeHeader } from "../../lib/scoping-headers";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useCanReach } from "../../hooks/use-can-reach";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
+import { organizationConnectionRulesHref } from "../../lib/settings-section-href";
 import { NO_ACCESS } from "../../lib/reach-axes";
 import { TableRowActions } from "../table-row-actions";
+import { CellEmpty } from "../table-cells";
+import { RelativeTime } from "../relative-time";
+import { ScopeSummaryText } from "../integration-connect/scope-summary-text";
+import { formatDateField } from "../../lib/format-date";
+import type { IntegrationManifestView } from "../../hooks/use-integrations";
+import { useStudioPath, useCurrentOrgId, useOrgSlug } from "../../hooks/use-scope";
 
 /**
  * The agents an admin pin of the row's space binds this connection to; the queries only run for
- * an admin-pin-locked row.
+ * a row a space's own admin pin locks (the organization's is changed in « Tous les espaces »).
  */
 function usePinningAgents(connection: ConnectionRow, packageId: string) {
-  const pinned = connection.locked_by === "admin_pin";
+  const pinned =
+    connection.locked_by === "admin_pin" && connection.locked_by_level !== "organization";
   const spaceId = connection.rowSpaceId;
   const { data: pins } = useIntegrationPins(pinned ? packageId : undefined, spaceId);
   const { data: agents } = useAgentsConsumingIntegration(pinned ? packageId : undefined, spaceId);
@@ -101,73 +109,155 @@ function useLockText(
   };
 }
 
-/** What the caller may do to this row in its space: the API's verdict on it (`allowed_actions`). */
+/**
+ * What the caller may do to this row in its space: the API's verdict on it (`allowed_actions`).
+ * `orgLockHref`: the organization imposes the lock and the caller configures it there.
+ */
 function useRowGrants(connection: ConnectionRow, isAdmin: boolean) {
   const spaceId = connection.rowSpaceId;
   const actions = connection.allowed_actions ?? [];
+  const { can } = usePermissions();
+  const org = useOrgSlug();
+  const byOrganization = connection.locked_by_level === "organization";
+  const orgLockHref =
+    byOrganization && org && can("org-integrations:configure")
+      ? organizationConnectionRulesHref(org, connection.integration_package_id)
+      : null;
   return {
     spaceId,
     canRename: actions.includes("rename"),
     canShare: actions.includes("share"),
     canUnshareHere: actions.includes("unshare_here"),
-    lockKey: connectionLockHintKey(connection.locked_by, isAdmin),
+    lockKey: connectionLockHintKey(
+      connection.locked_by,
+      connection.locked_by_level,
+      byOrganization ? orgLockHref !== null : isAdmin,
+    ),
+    orgLockHref,
   };
 }
 
 /**
- * The account, renamed in place via `InlineEditableLabel` (started from the row menu; no Edit
- * button). Variables (instance URL) sit under the label: they tell two accounts apart.
- * The label cannot be cleared: a run addresses each bound connection by it.
+ * The account: its label as plain text (renamed from the row menu, `ConnectionActionsCell`),
+ * with the variables (instance URL) under it: they tell two accounts apart. The label cannot
+ * be cleared: a run addresses each bound connection by it.
  */
 export function AccountCell({
   connection,
-  packageId,
-  isAdmin,
-  renaming,
-  onRenamingChange,
+  children,
 }: {
   connection: ConnectionRow;
-  packageId: string;
-  isAdmin: boolean;
-  /** The row's « Rename » menu entry puts the name in edit. */
-  renaming: boolean;
-  onRenamingChange: (renaming: boolean) => void;
+  /** Drawn under the name and its variables (the row's subtitle). */
+  children?: ReactNode;
 }) {
-  const { t } = useTranslation("settings");
-  const renameConnection = useRenameIntegrationConnection();
-  const { canRename, spaceId } = useRowGrants(connection, isAdmin);
-
   return (
     <div className="min-w-0">
-      <InlineEditableLabel
-        value={connection.label}
-        editable={canRename}
-        editing={renaming}
-        onEditingChange={onRenamingChange}
-        placeholder={t("integration.connection.labelPlaceholder")}
-        testId={`label-edit-${connection.id}`}
-        onSave={async (next) => {
-          await renameConnection.mutateAsync({
-            params: { path: { packageId, connectionId: connection.id } },
-            body: { label: next },
-            ...spaceHeader(spaceId),
-          });
-        }}
-      />
+      <RowName value={connection.label} testId={`connection-label-${connection.id}`} />
       <ConnectionVariablesLine
         variables={connection.variables}
         testId={`connection-variables-${connection.id}`}
       />
+      {children}
     </div>
   );
 }
 
-/** Connected, or needing a reconnection its owner alone can perform. */
-export function StatusCell({ connection }: { connection: ConnectionRow }) {
+/**
+ * The row's second line: method · owner · granted scopes, on one truncating line, the whole text
+ * (raw scopes included) on hover. Raised above the row's link so the hover reads.
+ */
+export function ConnectionSubtitle({
+  connection,
+  method,
+  manifest,
+  authKey,
+}: {
+  connection: ConnectionRow;
+  method: string;
+  manifest: IntegrationManifestView;
+  authKey: string;
+}) {
+  const { t } = useTranslation("settings");
+  const owner = connection.owner_name ?? t("integration.connection.ownerUnknown");
+  const scopes = connection.scopes_granted;
+  const full = [method, owner, ...(scopes.length > 0 ? [scopes.join(" ")] : [])].join(" · ");
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <ConnectionStatusBadge needsReconnection={connection.needs_reconnection} />
-      <ConnectionRequestedScopesBadge scopes={connection.requested_scopes ?? []} />
+    <p className="text-muted-foreground relative z-10 mt-0.5 truncate text-xs" title={full}>
+      {method} · {owner}
+      {scopes.length > 0 && (
+        <>
+          {" · "}
+          <ScopeSummaryText manifest={manifest} authKey={authKey} scopes={scopes} className="" />
+        </>
+      )}
+    </p>
+  );
+}
+
+/**
+ * Connected, or needing a reconnection its owner alone can perform; under it, when the credential
+ * expires, if it does.
+ */
+export function StatusCell({ connection }: { connection: ConnectionRow }) {
+  const { t } = useTranslation("settings");
+  return (
+    <div className="min-w-0">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <ConnectionStatusBadge needsReconnection={connection.needs_reconnection} />
+        <ConnectionRequestedScopesBadge scopes={connection.requested_scopes ?? []} />
+      </div>
+      {connection.expiresAt && (
+        <p
+          className="text-muted-foreground relative z-10 mt-0.5 truncate text-xs"
+          title={formatDateField(connection.expiresAt, "datetime")}
+        >
+          {t("integration.connection.expiresOn", {
+            date: formatDateField(connection.expiresAt, "date"),
+          })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * When a call last used the connection, then when it was connected (or last reconnected). The
+ * last use is absent when the reader may not read it: a dash, so the row keeps its height.
+ */
+export function ActivityCell({ connection }: { connection: ConnectionRow }) {
+  const { t } = useTranslation("settings");
+  const since = connection.reconnected_at ?? connection.createdAt;
+  const reconnected = connection.reconnected_at !== null;
+  return (
+    <div className="min-w-0">
+      <div className="truncate text-sm">
+        {connection.lastUsedAt === undefined ? (
+          <CellEmpty />
+        ) : connection.lastUsedAt === null ? (
+          <span className="text-muted-foreground relative z-10" title={t("connections.neverUsed")}>
+            {t("integration.connection.neverUsedShort")}
+          </span>
+        ) : (
+          <>
+            {t("integration.connection.usedPrefix")}{" "}
+            <RelativeTime value={connection.lastUsedAt} className="relative z-10" />
+          </>
+        )}
+      </div>
+      <p className="text-muted-foreground mt-0.5 truncate text-xs">
+        {t(
+          reconnected
+            ? "integration.connection.reconnectedPrefix"
+            : "integration.connection.connectedPrefix",
+        )}{" "}
+        <RelativeTime
+          value={since}
+          className="relative z-10"
+          title={t(reconnected ? "connections.reconnectedOn" : "connections.connectedOn", {
+            date: formatDateField(since, "datetime"),
+          })}
+        />
+      </p>
     </div>
   );
 }
@@ -188,7 +278,7 @@ export function SharingCell({
   const setAccess = useSetConnectionAccess(packageId, spaceId);
   const unshareConnection = useConnectionShare("unshare", packageId, spaceId);
   const { text: lockText } = useLockText(connection, packageId, isAdmin, lockKey);
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const labelOf = useSpaceLabelOf();
   // Only the owner carries either list.
   const { targets: orgSpaces } = useReachSpaceTargets({ enabled: canShare });
@@ -233,7 +323,7 @@ export function SharingCell({
         onUnshare={(targetSpaceId) =>
           unshareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })
         }
-        spaceNameOf={on ? labelOf : undefined}
+        spaceNameOf={spanning ? labelOf : undefined}
         audienceDoor={{ packageId, orgId, spaceId }}
       />
     </div>
@@ -254,8 +344,6 @@ export function ConnectionActionsCell({
   clientChoosable = false,
   isOwn,
   isAdmin,
-  renaming,
-  onRename,
 }: {
   connection: ConnectionRow;
   packageId: string;
@@ -266,14 +354,15 @@ export function ConnectionActionsCell({
   clientChoosable?: boolean;
   isOwn: boolean;
   isAdmin: boolean;
-  renaming: boolean;
-  onRename: () => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
+  const renameConnection = useRenameIntegrationConnection();
+  const [renameOpen, setRenameOpen] = useState(false);
   const { openPopup, isPending: reconnecting } = useHostedConnectPopup();
+  const studio = useStudioPath();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [choosingClient, setChoosingClient] = useState(false);
-  const { canRename, lockKey, spaceId } = useRowGrants(connection, isAdmin);
+  const { canRename, lockKey, spaceId, orgLockHref } = useRowGrants(connection, isAdmin);
   // Whoever configures the integration in the row's space, where the reconnect runs, may pick
   // the client among those the server lists for this reconnect.
   const grants = useRowSpaceGrants();
@@ -314,13 +403,12 @@ export function ConnectionActionsCell({
       <TableRowActions
         menuLabel={t("providers.moreActions", { name: connection.label })}
         isPending={reconnecting}
-        renaming={renaming}
         actions={[
           {
             id: "rename",
             label: t("btn.rename", { ns: "common" }),
             icon: Pencil,
-            onSelect: onRename,
+            onSelect: () => setRenameOpen(true),
             hidden: !canRename,
             testId: `connection-rename-${connection.id}`,
           },
@@ -396,12 +484,21 @@ export function ConnectionActionsCell({
             {lockHint}
           </DropdownMenuLabel>
         )}
+        {isOwn && lockHint && orgLockHref && (
+          <DropdownMenuLinkItem
+            render={<Link to={orgLockHref} />}
+            data-testid={`connection-org-lock-${connection.id}`}
+          >
+            <Settings2 />
+            {t("integration.connection.lock.openOrgRules")}
+          </DropdownMenuLinkItem>
+        )}
         {(isOwn ? pinningAgents : [])
-          .filter((agent) => canReach(packageDetailPath("agent", agent.id)))
+          .filter((agent) => canReach(studio(packageRest("agent", agent.id))))
           .map((agent) => (
             <DropdownMenuLinkItem
               key={agent.id}
-              render={<Link to={packageDetailPath("agent", agent.id)} />}
+              render={<Link to={studio(packageRest("agent", agent.id))} />}
             >
               <Bot />
               {agent.name}
@@ -431,6 +528,22 @@ export function ConnectionActionsCell({
           }}
         />
       )}
+      <RenameModal
+        open={renameOpen}
+        onClose={() => setRenameOpen(false)}
+        title={t("rename.connection")}
+        value={connection.label}
+        placeholder={t("integration.connection.labelPlaceholder")}
+        onSave={async (next) => {
+          await renameConnection.mutateAsync({
+            params: {
+              path: { packageId, connectionId: connection.id },
+              header: scopeHeader({ spaceId }),
+            },
+            body: { label: next },
+          });
+        }}
+      />
     </>
   );
 }

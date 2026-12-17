@@ -3,17 +3,16 @@
 /**
  * RBAC on the package READ surface (issue #1123).
  *
- * Every `GET` under `/api/packages` carries `readGuard` — the type's
- * `<type>:read` — on top of the visibility question `isPackageActiveHere`
- * answers ("is this package a system package, or active in THIS space?").
- * Visibility is not authorization: on its own it lets a credential scoped
- * without `skills:read` read a skill's manifest AND its full `SKILL.md`
- * through the detail route, and pull the published ZIP through
- * `/{version}/download`.
+ * Every content `GET` under `/api/packages` asks `<type>:read` in a space where
+ * the package is placed (`assertPackageContentRead`), behind a ceiling guard on
+ * the credential's scopes (#2689). Placement alone is not authorization: on its
+ * own it would let a credential scoped without `skills:read` read a skill's
+ * manifest AND its full `SKILL.md` through the detail route, and pull the
+ * published ZIP through `/{version}/download`.
  *
  * These tests pin the guard per route rather than once: the value of the fix
  * is that the surface is coherent, so a regression on any single route (a new
- * `router.get` registered without `readGuard`) has to fail here.
+ * `router.get` registered without its guard) has to fail here.
  *
  * The scoped API key is the only credential that can express "authenticated
  * for this org, without `<type>:read`" — every org ROLE, down to `viewer`,
@@ -115,7 +114,7 @@ async function publishSkill(ctx: TestContext, version = "0.1.0"): Promise<void> 
  *
  * The unscoped `/{path}/:id` variant is not listed: package ids are `@scope/name`
  * throughout, so the scoped route matches first and `:id` is unreachable for
- * anything seedable here. It carries the same `readGuard` in the same loop.
+ * anything seedable here.
  */
 function skillReadRoutes(): { label: string; path: string }[] {
   return [
@@ -303,11 +302,10 @@ describe("packages version download — access + read permission", () => {
     expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(0);
   });
 
-  it("404s a download for a package that is not installed in the calling space", async () => {
-    // Pre-fix this route resolved the row with `orgOrSystemFilter` alone and
-    // never called `isPackageActiveHere`, so it served artifact bytes for
-    // packages the `/files` routes correctly hide. Permission is held here
-    // (owner session) — the 404 is the visibility gate, nothing else.
+  it("404s a download for a package placed nowhere the caller reads it", async () => {
+    // Pre-fix this route resolved the row with `orgOrSystemFilter` alone, so it
+    // served artifact bytes for packages the `/files` routes correctly hide.
+    // Permission is held (owner session) — the 404 is the placement, nothing else.
     await publishSkill(ctx);
 
     const res = await app.request(`/api/packages/${SKILL_ID}/0.1.0/download`, {
@@ -436,20 +434,21 @@ describe("packages file explorer — read permission", () => {
 
   it("applies the resolved package's type, not a blanket scope", async () => {
     // The routes are registered on the router ROOT — the type is not in the
-    // path, it comes from the row. An `agents:read` key must not read a skill.
+    // path, it comes from the row. An `agents:read` key passes the ceiling guard
+    // (some package read) and reads no skill anywhere: the content read's 404.
     const rawKey = await keyWithScopes(["agents:read"]);
 
     const res = await app.request(`/api/packages/${SKILL_ID}/files`, {
       headers: { Authorization: `Bearer ${rawKey}` },
     });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
+    expect(await res.text()).not.toContain("SECRET SKILL BODY");
   });
 
-  it("still 404s (not 403s) a package the calling space cannot see", async () => {
-    // Visibility is settled first and deliberately: the RBAC resource comes
-    // from the row, so the placement check has to run before the type is known.
-    // Same order as `/{version}/download` — permission is held here. The row
-    // goes: it is what places the package in a space other than its home.
+  it("still 404s (not 403s) a package placed nowhere the caller reads it", async () => {
+    // The content read settles placement and permission together, from the row's type.
+    // Same as `/{version}/download` — permission is held here. The row goes: it is what
+    // places the package in a space other than its (unreachable) home.
     await db.delete(spacePackages).where(eq(spacePackages.packageId, SKILL_ID));
 
     const res = await app.request(`/api/packages/${SKILL_ID}/files`, {

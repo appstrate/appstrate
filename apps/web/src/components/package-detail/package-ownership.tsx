@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { GitFork } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import type { PackageType } from "@appstrate/core/validation";
-import { packageDetailPath } from "../../lib/package-paths";
+import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 
 /** Whose package this is: system (read-only), a fork's origin, or someone else's draft. An agent never says read-only; its header marks system agents. */
 export function PackageOwnershipNotice({
@@ -25,12 +25,18 @@ export function PackageOwnershipNotice({
   pending?: boolean;
 }) {
   const { t } = useTranslation("agents");
+  const packagePage = usePackagePagePath();
+  const originPage = forkedFrom && packagePage(type, forkedFrom);
   const origin = forkedFrom && (
     <span className="text-muted-foreground">
       {t("ownership.forkedFrom")}
-      <Link to={packageDetailPath(type, forkedFrom)} className="text-primary hover:underline">
-        {forkedFrom}
-      </Link>
+      {originPage ? (
+        <Link to={originPage} className="text-primary hover:underline">
+          {forkedFrom}
+        </Link>
+      ) : (
+        forkedFrom
+      )}
     </span>
   );
 

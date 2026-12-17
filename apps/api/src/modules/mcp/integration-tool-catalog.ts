@@ -10,7 +10,7 @@
 
 import { z } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { proxyConnectionVerdictProperties } from "../../openapi/paths/integrations.ts";
+import { PROXY_CONNECTION_STATUSES } from "../../openapi/paths/integrations.ts";
 import {
   TOOL_DESCRIPTOR_REDUCTIONS,
   markRelayedResult,
@@ -108,8 +108,9 @@ const remoteToolUsage = (bounds: ResultBounds) =>
   "call_integration_tool names the connection; without it the proxy chooses as for an " +
   "`api_call`, and `must_choose_connection` lists the candidates in " +
   "`errors[0].candidate_connections` (retry with one `id` as `connection_id`); a tool whose " +
-  "`connection_ids` is empty belongs to an integration that binds no connection, and is " +
-  "called without `connection_id`. The result is the server's own tool result, relayed as " +
+  "`connection_ids` is empty is called without `connection_id`, and without a credential: its " +
+  "integration binds no connection, or its connection is optional and none of yours is in " +
+  "reach. The result is the server's own tool result, relayed as " +
   `is up to ${bounds.resultBytes} bytes; past that the ` +
   "tool has run: a text block that does not fit whole is cut, any other block that does not " +
   "fit is replaced by a note while one fits, a closing note counts what was cut or dropped, " +
@@ -126,7 +127,13 @@ const remoteToolUsage = (bounds: ResultBounds) =>
   "`needs_reconnection`, its owner must reconnect it, otherwise the connection may lack a " +
   "permission the tool needs; tell the user. With `required_scopes` the server asks for those " +
   "scopes: when the user agrees, offer the grant with `initiateIntegrationConnect`, sending the " +
-  "refusal's `connection_id` and `required_scopes` verbatim as `connection_id` and `scopes`). " +
+  "refusal's `connection_id` and `required_scopes` verbatim as `connection_id` and `scopes`), " +
+  "or `upstream_authentication_required` (the server asks for a credential, HTTP " +
+  "`upstream_status`, but its integration declares no authentication: do not retry; tell the " +
+  "user to declare the authentication the provider documents on the integration), or " +
+  "`upstream_connection_required` (the call carried no credential and the server asked for one, " +
+  "HTTP `upstream_status`: do not retry; tell the user to connect an account on the " +
+  "integration, through `errors[0].connect_url` when present). " +
   connectionsUsage(true);
 
 /** Appended to a text block cut at the result budget of `limit` bytes. */
@@ -369,7 +376,7 @@ const integrationListingSchema = z.looseObject({
       integration_package_id: z.string(),
       display_name: z.string(),
       proxy_connection: z.looseObject({
-        status: z.enum(proxyConnectionVerdictProperties.status.enum),
+        status: z.enum(PROXY_CONNECTION_STATUSES),
         imposed: z.boolean(),
       }),
       refusal: z

@@ -8,8 +8,7 @@
 import { describe, expect, it } from "bun:test";
 import { markAllReadIn, type SpaceScopedInit } from "../mark-all-read.ts";
 
-const spaceOf = (init: SpaceScopedInit) =>
-  (init as { headers?: Record<string, string> }).headers?.["X-Space-Id"] ?? null;
+const spaceOf = (init: SpaceScopedInit) => init.params.header["X-Space-Id"] ?? null;
 
 describe("markAllReadIn", () => {
   it("sends one request per space naming it, or one naming none for the working space", async () => {
@@ -17,11 +16,7 @@ describe("markAllReadIn", () => {
     const put = async (init: SpaceScopedInit) => void sent.push(init);
     await markAllReadIn(["spc_a", "spc_b"], put);
     await markAllReadIn(null, put);
-    expect(sent).toEqual([
-      { headers: { "X-Space-Id": "spc_a" } },
-      { headers: { "X-Space-Id": "spc_b" } },
-      {},
-    ]);
+    expect(sent.map(spaceOf)).toEqual(["spc_a", "spc_b", null]);
   });
 
   it("sends nothing when the list spans no space", async () => {

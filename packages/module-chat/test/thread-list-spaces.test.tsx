@@ -27,7 +27,7 @@ const sessions: SessionSummary[] = [
 function render(filter: string | null, { write = true, rows = sessions } = {}): string {
   const transport = transportOf(() => ({ "X-Org-Id": "org_1" }), filter);
   const qc = new QueryClient();
-  qc.setQueryData<SessionsCache>(sessionsQueryKey(filter), {
+  qc.setQueryData<SessionsCache>(sessionsQueryKey("org_1", filter), {
     pages: [{ data: rows, hasMore: false }],
     pageParams: [undefined],
   });

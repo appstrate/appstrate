@@ -14,6 +14,7 @@
  */
 
 import { test, expect, seedRolePreview } from "../../fixtures/browser.fixture.ts";
+import { addressesOf, runRest } from "../../helpers/addresses.ts";
 import { createAgentWithInputSchema } from "../../helpers/seed.ts";
 
 for (const scenario of [
@@ -84,7 +85,7 @@ for (const scenario of [
       (url) => url.pathname === launchPath,
       (route) => route.fulfill({ status: 201, json: { id: runId } }),
     );
-    await page.goto(`/agents/${packageId}/runs/${runId}`);
+    await page.goto(addressesOf(browserCtx.org).studio(runRest(packageId, runId)));
     const rerun = page.getByRole("button", { name: "Relancer", exact: true });
     const dialog = page.getByRole("dialog");
     await expect(dialog).toHaveCount(0);

@@ -66,7 +66,7 @@ function renderFields(
 ): string {
   const queryClient = new QueryClient();
   const { queryKey } = $api.queryOptions("get", "/api/connection-requests/recipients", {
-    params: { header: scopeHeader(null, null) },
+    params: { header: scopeHeader({}) },
   });
   if (Array.isArray(recipients))
     queryClient.setQueryData(queryKey, { object: "list", data: recipients, hasMore: false });

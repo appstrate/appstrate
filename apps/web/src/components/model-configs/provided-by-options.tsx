@@ -61,7 +61,7 @@ export function ProvidedByOptions({
   const idPrefix = useId();
   return (
     <FieldSet className="@container gap-3" disabled={disabled}>
-      <FieldLegend variant="label" className={legendHidden ? "sr-only" : "mb-0"}>
+      <FieldLegend variant="label" className={legendHidden ? "sr-only" : undefined}>
         {t("modelConfigs.side.legend")}
       </FieldLegend>
       <RadioGroup

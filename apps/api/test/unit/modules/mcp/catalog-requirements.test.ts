@@ -221,6 +221,46 @@ describe("getCatalog — the route join", () => {
     ).toThrow("team");
   });
 
+  it("declares the personal defaults and requires the body field a conditional one reads", () => {
+    for (const id of [
+      "initiateIntegrationConnect",
+      "initiateIntegrationOAuth",
+      "importIntegrationConnection",
+    ]) {
+      expect(op(id).spaceScope).toEqual({
+        kind: "request",
+        default: { personal: "fallback", when: { field: "connection_id", absent: true } },
+      });
+    }
+    expect(op("getIntegration").spaceScope).toEqual({
+      kind: "request",
+      default: { personal: "fallback" },
+    });
+    expect(op("createRemoteRun").spaceScope).toMatchObject({
+      default: { personal: "first", when: { field: "source.kind", equals: "inline" } },
+    });
+    const derive = (properties: Record<string, unknown>) =>
+      operationSpaceScope(
+        "testDefault",
+        "/api/new-module/items",
+        undefined,
+        {
+          kind: "request",
+          default: { personal: "fallback", when: { field: "connection_id", absent: true } },
+        },
+        new Set(),
+        {
+          spec: {},
+          pathItem: {},
+          operation: {
+            requestBody: { content: { "application/json": { schema: { properties } } } },
+          },
+        },
+      );
+    expect(derive({ connection_id: {}, scopes: {} }).kind).toBe("request");
+    expect(() => derive({ scopes: {} })).toThrow(/testDefault.*connection_id/);
+  });
+
   it("refuses to register a module naming an undocumented space field and keeps the live catalog", () => {
     const module = getModules().get("webhooks")!;
     const paths = module.openApiPaths!();
@@ -483,11 +523,17 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
   ]),
   ...rowDecided(
     "`schedules:read` in each space the caller reaches, and its run-read grant there for the counters, read in the handler",
-    [[["GET"], "/api/orgs/{orgId}/schedules"]],
+    [
+      [["GET"], "/api/orgs/{orgId}/schedules"],
+      [["GET"], "/api/orgs/{orgId}/schedules/{id}"],
+    ],
   ),
   ...rowDecided(
     "`files:read` in each space the caller reaches, and its run-read and `files:delete` grants there per row, read in the handler",
-    [[["GET"], "/api/orgs/{orgId}/files"]],
+    [
+      [["GET"], "/api/orgs/{orgId}/files"],
+      [["GET"], "/api/orgs/{orgId}/files/{id}"],
+    ],
   ),
   ...rowDecided(
     "`agents:read` or `agents:run` in each space the caller reaches, and its run-read grant there for the counters, read in the handler",
@@ -501,6 +547,10 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
     [["GET"], "/api/orgs/{orgId}/packages/skills"],
     [["GET"], "/api/orgs/{orgId}/packages/integrations"],
   ]),
+  ...rowDecided(
+    "`org-integrations:configure`, or `integrations:write` in the integration's home space (`mayDecideTools`), read in the handler",
+    [[["GET"], "/api/org-integrations/{scope}/{name}/tool-policy"]],
+  ),
   ...rowDecided("`gateSpacePackageWrite`: the per-type permission in the path's space", [
     [["POST"], "/api/spaces/{id}/packages"],
     [["PATCH", "DELETE"], "/api/spaces/{id}/packages/{scope}/{name}"],
@@ -510,6 +560,14 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
     [["GET"], "/api/realtime/runs/{id}"],
     [["GET"], "/api/realtime/agents/{packageId}/runs"],
   ]),
+  ...rowDecided(
+    "SSE: `validateChangeFeedAuth`, the dashboard session cookie alone; frames by org membership and audience",
+    [[["GET"], "/api/realtime/changes"]],
+  ),
+  ...rowDecided(
+    "SSE: the dashboard session cookie alone, a member of the org; each frame by the grant of its own space (`readableSpacesAcross`)",
+    [[["GET"], "/api/orgs/{orgId}/realtime"]],
+  ),
   ...rowDecided("`resolveFileAcrossSpaces`: `files:read` in the file's own space", [
     [["GET"], "/api/files/{id}"],
     [["GET"], "/api/files/{id}/content"],
@@ -552,13 +610,28 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
     "`<type>:share` in the package's home, plus `callerMayOffer` (an owner or admin session) for an axis; a system package takes `callerMayOffer` alone",
     [[["PUT"], "/api/packages/{scope}/{name}/access"]],
   ),
-  ...rowDecided("`loadFileExplorerPackage`: placement and `<type>:read`; a draft asks its home", [
-    [["GET"], "/api/packages/{scope}/{name}/files"],
-    [["GET"], "/api/packages/{scope}/{name}/files/content"],
-  ]),
-  ...rowDecided("placement, `<type>:read` and the org's copy restriction; a draft asks its home", [
-    [["GET"], "/api/packages/{scope}/{name}/{version}/download"],
-  ]),
+  ...rowDecided(
+    "`assertPackageContentRead`: `<type>:read` in a space where the package is placed; a draft asks its home",
+    [
+      [["GET"], "/api/packages/{scope}/{name}/files"],
+      [["GET"], "/api/packages/{scope}/{name}/files/content"],
+    ],
+  ),
+  ...rowDecided(
+    "`assertPackageContentRead` and the org's copy restriction; a draft asks its home",
+    [[["GET"], "/api/packages/{scope}/{name}/{version}/download"]],
+  ),
+  ...Object.values(PACKAGE_TYPE_ROUTE_SEGMENT).flatMap((segment) =>
+    rowDecided(
+      "`requirePackageContentRead`: the type's read in a space where the package is placed (an agent's detail at sight level)",
+      [
+        [["GET"], `/api/packages/${segment}/{scope}/{name}`],
+        [["GET"], `/api/packages/${segment}/{scope}/{name}/versions`],
+        [["GET"], `/api/packages/${segment}/{scope}/{name}/versions/info`],
+        [["GET"], `/api/packages/${segment}/{scope}/{name}/versions/{version}`],
+      ],
+    ),
+  ),
   ...Object.values(PACKAGE_TYPE_ROUTE_SEGMENT).flatMap((segment) =>
     rowDecided("`requirePackageInOrg()`: the type's write/delete permission in its home", [
       [["PATCH", "DELETE"], `/api/packages/${segment}/{scope}/{name}`],
@@ -641,10 +714,10 @@ describe("every /api/ operation has a readable requirement", () => {
   });
 
   it("allowlists a method, not the path: a guarded method there is still judged", () => {
-    // `PUT`/`DELETE` on a package are row-decided; `GET` on the same path is not.
-    expect(op("getAgentPackage").requirement.requirements).toEqual(["agents:read|agents:run"]);
-    expect(covers(NO_MOUNTED_GUARD, op("getAgentPackage"))).toBe(false);
-    expect(covers(NO_MOUNTED_GUARD, op("updateAgent"))).toBe(true);
+    // `POST` on a space's packages is row-decided; `GET` on the same path is not.
+    expect(op("listSpacePackages").requirement.targetSpaceRequirements).toEqual(["spaces:read"]);
+    expect(covers(NO_MOUNTED_GUARD, op("listSpacePackages"))).toBe(false);
+    expect(covers(NO_MOUNTED_GUARD, op("activatePackage"))).toBe(true);
   });
 });
 

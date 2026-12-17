@@ -124,7 +124,16 @@ function sourceFiles(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-const SOURCES = SOURCE_ROOTS.flatMap((root) => sourceFiles(root));
+/**
+ * The API's session-less popups read `common.json` too (`apps/api/src/lib/popup-i18n.ts`): their
+ * call sites name `connectPopup.*` and `apiError.*` keys the SPA never references.
+ */
+const API_POPUP_SOURCES = [
+  join(REPO_ROOT, "apps/api/src/lib/oauth-popup-html.ts"),
+  join(REPO_ROOT, "apps/api/src/routes/integrations.ts"),
+];
+
+const SOURCES = [...SOURCE_ROOTS.flatMap((root) => sourceFiles(root)), ...API_POPUP_SOURCES];
 
 /** `t("key"` / `t('key'` / `t(`key`` — the opening quote must follow `t(`. */
 const T_CALL = /\bt\(\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1/g;
@@ -255,7 +264,6 @@ describe("t() keys", () => {
  * alone. Kept alphabetical.
  */
 const DYNAMIC_KEY_PREFIXES = [
-  "agents:integrationWizard.tools.mode.", // components/integration-wizard/tools-step.tsx — t(`…mode.${option.value}.label`)
   "apiError.", // lib/mutation-error.ts — refusalMessage(), one key per server refusal code
   "chat:skills.load.live.", // packages/module-chat/src/ui/skill-load.tsx — one live line per load state
   "chat:skills.state.refused.", // packages/module-chat/src/ui/skills-picker.tsx — one per refusal
@@ -285,14 +293,15 @@ const DYNAMIC_KEY_PREFIXES = [
   "orgRolesGuide.access.", // pages/org-settings/org-roles.tsx — space reach per org role
   "orgRolesGuide.can.", // pages/org-settings/org-roles.tsx — one key per capability row
   "orgSettings.roleHint.", // components/org-invitation-form.tsx + OAuth signup form
-  "packages.type.", // components/package-detail/shared-header.tsx, pages/unified-package-detail.tsx
+  "packages.type.", // components/package-detail/use-package-actions.tsx, pages/package-index.tsx, hooks/use-package-list-crumb.ts
   "permissions.label.", // lib/permission-labels.ts — permissionLabel()
   "permissions.resource.", // lib/permission-labels.ts — permissionResourceLabel()
   "purpose.", // components/document-columns.tsx — t(`purpose.${doc.purpose}`)
   "roles.preset.", // hooks/use-roles.ts spaceRoleLabel() (also reached by lib/personal-space-role.ts followLabel()), pages/workspace-settings/general.tsx
   "roles.presetDesc.", // hooks/use-roles.ts — spaceRoleDescription()
   "run.artifacts.code.", // components/run-artifacts.ts — artifactFailureCodeKey()
-  "run.connSource.", // components/run-detail/run-snapshot-inspector.tsx
+  "run.connSource.", // lib/run-connections.ts — connectionSourceKey()
+  "run.connSourceOrganization.", // lib/run-connections.ts — connectionSourceKey()
   "run.status.", // packages/module-chat/src/ui/run-events.ts — runStatusLineKey()
   "run.triggerType.", // components/run-trigger.tsx + run-detail/run-snapshot-inspector.tsx
   "schedule.disabledReason.", // components/schedule-status-badge.tsx, pages/schedule-detail.tsx

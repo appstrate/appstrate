@@ -30,13 +30,12 @@ const { IntegrationOverridesPill } =
 const { pinResetConsequence } = await import("../../lib/admin-pin-payload.ts");
 const { useOrgPinEditor, useSpacePinEditor } =
   await import("../integration-detail/use-pin-editor.tsx");
-const { orgStore } = await import("../../stores/org-store.ts");
-const { spaceStore } = await import("../../stores/space-store.ts");
 const { $api, client } = await import("../../api/client.ts");
 const { useDeleteAdminPin, useUpsertAdminPin } = await import("../../hooks/use-integrations.ts");
 const { AMBER_TEXT } = await import("../integration-connect/connection-picker-states.tsx");
 const { ACROSS_SPACES, packageKeys } = await import("../../lib/query-keys.ts");
 const { render } = await import("../../test/render.tsx");
+const { renderInSpace } = await import("../../test/space-context.ts");
 const { findElement } = await import("../../test/testid-walker.tsx");
 const i18nModule = await import("../../i18n.ts");
 const { ApiError } = await import("../../api/errors.ts");
@@ -87,6 +86,7 @@ function warning(code: Warning["code"], over: Partial<Warning> = {}): Warning {
 function unbound(over: Partial<Resolution> = {}): Resolution {
   return {
     source: null,
+    level: null,
     error_code: null,
     warning: warning("not_connected"),
     resolved_connection_ids: [],
@@ -552,33 +552,20 @@ function renderAs(
     key("/api/integrations/{packageId}/consuming-agents", integration),
     list([{ agent_package_id: AGENT, display_name: "Mailer" }]),
   );
-  const org = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG,
-  });
-  const space = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: SPACE,
-  });
-  try {
-    return render(
-      opts.element ?? (
-        <AgentIntegrationsBlock
-          entries={[{ id: GMAIL, version: "1.0.0", tools: undefined, scopes: undefined }]}
-          agentPackageId={AGENT}
-          {...(opts.schedule && { scheduleOverrides: { value: {}, onChange: () => {} } })}
-          {...(opts.organization && {
-            organization: { canWrite: opts.organization.canWrite, agentName: "Mailer" },
-          })}
-          empty={EMPTY}
-        />
-      ),
-      { queryClient: qc },
-    );
-  } finally {
-    org.mockRestore();
-    space.mockRestore();
-  }
+  return renderInSpace(
+    opts.element ?? (
+      <AgentIntegrationsBlock
+        entries={[{ id: GMAIL, version: "1.0.0", tools: undefined, scopes: undefined }]}
+        agentPackageId={AGENT}
+        {...(opts.schedule && { scheduleOverrides: { value: {}, onChange: () => {} } })}
+        {...(opts.organization && {
+          organization: { canWrite: opts.organization.canWrite, agentName: "Mailer" },
+        })}
+        empty={EMPTY}
+      />
+    ),
+    { queryClient: qc, spanning: false, orgId: ORG, spaceId: SPACE, rest: "agents" },
+  );
 }
 
 describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () => {
@@ -612,7 +599,8 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
       }
     };
     expect(libraryEnabled(false)).toEqual([true]);
-    expect(libraryEnabled(true)).toEqual([false]);
+    // Active here, the row draws no « Activer »: nothing reads the library.
+    expect(libraryEnabled(true)).toEqual([]);
   });
 
   it("is not offered on a schedule's rows: a pin binds the agent, not the schedule", () => {
@@ -725,10 +713,6 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
         seed.orgDefault,
       );
     }
-    const org = spyOn(orgStore, "getInitialState").mockReturnValue({
-      ...orgStore.getInitialState(),
-      id: ORG,
-    });
     let opened: {
       read: unknown;
       actions: ReturnType<typeof pinRowActions>;
@@ -755,11 +739,8 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
       }
       return null;
     }
-    try {
-      render(<Probe />, { queryClient: qc });
-    } finally {
-      org.mockRestore();
-    }
+    // The organization's level: « Tous les espaces », no space.
+    renderInSpace(<Probe />, { queryClient: qc, spanning: true, orgId: ORG, spaceId: null });
     return opened!;
   }
 
@@ -923,10 +904,6 @@ describe("AgentIntegrationsBlock — the organization's connections in « Tous l
       $api.queryOptions("get", read, { params }).queryKey,
       orgView({ connection_ids: [ORG_CONNECTION.id], overrides }),
     );
-    const org = spyOn(orgStore, "getInitialState").mockReturnValue({
-      ...orgStore.getInitialState(),
-      id: ORG,
-    });
     let consequence: unknown;
     function Probe(): null {
       const tree = OrganizationPinSummary({ integrationId: GMAIL, agentPackageId: AGENT });
@@ -936,11 +913,8 @@ describe("AgentIntegrationsBlock — the organization's connections in « Tous l
       )?.props.consequence;
       return null;
     }
-    try {
-      render(<Probe />, { queryClient: qc });
-    } finally {
-      org.mockRestore();
-    }
+    // The organization's level: « Tous les espaces », no space.
+    renderInSpace(<Probe />, { queryClient: qc, spanning: true, orgId: ORG, spaceId: null });
     expect(consequence).toBe(pinResetConsequence);
   });
 });
@@ -1114,7 +1088,12 @@ describe("a team space's own admin pin, beside the organization's", () => {
       expect(del.mock.calls).toEqual([
         [
           "/api/integrations/{packageId}/pins/{agentPackageId}",
-          { params: { path: { packageId: GMAIL, agentPackageId: AGENT } } },
+          {
+            params: {
+              path: { packageId: GMAIL, agentPackageId: AGENT },
+              header: { "X-Org-Id": undefined, "X-Space-Id": "spc_a" },
+            },
+          },
         ],
       ] as never);
       expect(done).toBe(true);
@@ -1153,8 +1132,13 @@ describe("an admin pin's writes", () => {
         render(<Probe />, { queryClient: new QueryClient() });
         await writes[0].mutateAsync({ agentPackageId: AGENT, body });
         await writes[1].mutateAsync(AGENT);
-        expect(put.mock.calls).toEqual([[door, { params: { path }, body }]] as never);
-        expect(del.mock.calls).toEqual([[door, { params: { path } }]] as never);
+        // The space's door names the page's space (none in this address); the org's names none.
+        const params =
+          level === "space"
+            ? { path, header: { "X-Org-Id": undefined, "X-Space-Id": undefined } }
+            : { path };
+        expect(put.mock.calls).toEqual([[door, { params, body }]] as never);
+        expect(del.mock.calls).toEqual([[door, { params }]] as never);
       } finally {
         put.mockRestore();
         del.mockRestore();

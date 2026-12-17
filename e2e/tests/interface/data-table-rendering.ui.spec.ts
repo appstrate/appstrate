@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 import { createAgent } from "../../helpers/seed.ts";
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -8,7 +9,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     test.beforeEach(async ({ apiClient, browserCtx, authedPage: page }) => {
       await createAgent(apiClient, `@${browserCtx.org.orgSlug}`, `second-${Date.now()}`);
       await page.emulateMedia({ colorScheme });
-      await page.goto("/agents");
+      await page.goto(addressesOf(browserCtx.org).studio("agents"));
       await expect(page.getByRole("table", { name: "Agents", exact: true })).toBeVisible();
     });
 
@@ -100,11 +101,14 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(bounds).not.toBeNull();
       const x = bounds!.x + bounds!.width / 2;
       const y = bounds!.y + bounds!.height / 2;
+      // The handle sits in its column's head.
+      const name = await handle.locator("..").boundingBox();
       await page.mouse.move(x, y);
       await page.mouse.down();
-      // Wide enough to make the table scroll at 700px, narrow enough for the held name to
-      // fit the scroller: a sticky cell wider than its scrollport slides with the scroll.
-      await page.mouse.move(x + 150, y, { steps: 5 });
+      // A name of 440px: wide enough to make the table scroll at 700px, narrow enough for the
+      // held name to fit the scroller (a sticky cell wider than its scrollport slides with the
+      // scroll). Set as a width, not a step, so it does not hang on the other columns'.
+      await page.mouse.move(x + 440 - name!.width, y, { steps: 5 });
       await page.mouse.up();
       await page.setViewportSize({ width: 700, height: 900 });
       const scroller = table.locator("..");

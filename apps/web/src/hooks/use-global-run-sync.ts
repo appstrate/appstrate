@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
 import { useEffect, useRef } from "react";
 import { useQueryClient, type InvalidateOptions, type QueryClient } from "@tanstack/react-query";
-import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-current-space";
-import { usePermissions } from "./use-permissions";
 import { useCanReach } from "./use-can-reach";
-import { invalidateIntegrationQueries } from "./use-integrations";
-import { invalidateNotificationQueries } from "./use-notifications";
-import { parseSseFrames } from "@appstrate/core/sse";
+import { useSpaces } from "./use-spaces";
+import { spacesWhere } from "../lib/space-lists";
 import { canReadRuns } from "@appstrate/core/permissions";
+import { realtimeOrgUrl } from "@appstrate/core/realtime-url";
 import { SESSIONS_QUERY_KEY as CHAT_SESSIONS_QUERY_KEY } from "@appstrate/module-chat/unread";
 import { chatSessionUpdateEventSchema } from "@appstrate/shared-types";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
+import { followSseStream } from "@appstrate/ui/sse-reconnect";
 import { useViewAsHeader } from "../stores/view-as-store";
 import {
   runKeys,
@@ -24,6 +21,7 @@ import {
   persistenceKeys,
   invalidatePaths,
   ACROSS_SPACES,
+  orgKeys,
 } from "../lib/query-keys";
 import {
   type EnrichedRun,
@@ -32,16 +30,8 @@ import {
   runUpdateEventSchema,
   runUpdateToRunPatch,
 } from "@appstrate/shared-types";
-
-/**
- * Refresh every cache an `integration_connections` change moves. `refetchOnWindowFocus` is off,
- * so these move only on a live frame or the reconnect reconciliation; the server filters by actor.
- * A connection also settles the notices that asked for it (a reconnection, a connection request).
- */
-function handleConnectionUpdate(qc: QueryClient) {
-  void invalidateIntegrationQueries(qc);
-  invalidateNotificationQueries(qc);
-}
+import { useChatPath, useCurrentOrgId } from "./use-scope";
+import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 /**
  * Which queries a `chat_session_update` for `sessionId` must refetch: the session list always;
@@ -162,24 +152,42 @@ export function patchRunDetail(
   return true;
 }
 
+/** Typed reads no key can narrow by space: the space rides a header filled when the request leaves, or the read spans spaces. */
+const ORG_WIDE_RUN_READS = [
+  ["get", "/api/runs"],
+  // The conversation panel's runs, every space's: one list per conversation.
+  ["get", "/api/orgs/{orgId}/runs"],
+] as const;
+
 /**
- * The list/agent caches a `run_update` moves but cannot patch in place. ONE list, fed to the
- * per-event throttle AND the reconnect reconciliation so they cannot drift. Exported for its test.
+ * The list/agent caches a frame of `spaceId` moves but cannot patch in place: that space's and
+ * the ones spanning spaces (`ACROSS_SPACES`), never another space's. Exported for its test.
  */
-export function broadRunKeys(orgId: string): readonly (readonly unknown[])[] {
+export function broadRunKeys(orgId: string, spaceId: string): readonly (readonly unknown[])[] {
   return [
-    paginatedRunsKeys.all,
+    ...[spaceId, ACROSS_SPACES].flatMap((space) => [
+      paginatedRunsKeys.inSpace(orgId, space),
+      agentsKeys.list(orgId, space),
+      // Agent detail keys extend the list's: the prefix refreshes them.
+      packageKeys.list("agents", orgId, space),
+    ]),
+    ...ORG_WIDE_RUN_READS,
+  ];
+}
+
+/** What a gap may have moved in ANY space: {@link broadRunKeys} for every space of the organization. */
+export function orgRunKeys(orgId: string): readonly (readonly unknown[])[] {
+  return [
+    paginatedRunsKeys.inOrg(orgId),
     agentsKeys.inOrg(orgId),
-    // Agent detail keys are ["packages","agents",orgId,spaceId,id]: the org prefix refreshes them.
     packageKeys.familyInOrg("agents", orgId),
-    // The chat context sidebar reads this typed collection, not paginated-runs.
-    ["get", "/api/runs"],
+    ...ORG_WIDE_RUN_READS,
   ];
 }
 
 /** Refetch the run families after a gap. Run LOGS are absent on purpose: a refetch drops the breadcrumbs run-detail appends. */
 function reconcileRunQueries(qc: QueryClient, orgId: string) {
-  for (const queryKey of [runKeys.all, ...broadRunKeys(orgId)]) {
+  for (const queryKey of [runKeys.all, ...orgRunKeys(orgId)]) {
     qc.invalidateQueries({ queryKey }, KEEP_IN_FLIGHT);
   }
 }
@@ -187,7 +195,7 @@ function reconcileRunQueries(qc: QueryClient, orgId: string) {
 /**
  * A connection after a gap refetches what the lost frames would have moved; only a scope's first
  * attempt owes nothing. Coverage lives in the query cache, so a wipe forgets it. A frame between
- * a read and the subscription is left to the polls.
+ * a read and the subscription is lost until the next gap or refetch.
  */
 export function trackStreamGaps(
   getQueryClient: () => QueryClient,
@@ -198,9 +206,18 @@ export function trackStreamGaps(
   const coverageKey = [...STREAM_COVERAGE, scope];
   let gap = getQueryClient().getQueryData(coverageKey) !== undefined;
   let lastRunReconcileAt = 0;
+  let lastSpacesRefreshAt = -Infinity;
   return {
-    missed() {
+    missed(now = Date.now()) {
       gap = true;
+      // The server ends the stream when the grants may have moved, and a refusal stops it: re-read
+      // what `channels` derive from (the spaces, the org role off `["orgs"]`) so it reopens on them.
+      if (now - lastSpacesRefreshAt >= RUN_RECONCILE_MIN_INTERVAL_MS) {
+        lastSpacesRefreshAt = now;
+        const qc = getQueryClient();
+        void invalidatePaths(qc, ["/api/spaces"]);
+        void qc.invalidateQueries({ queryKey: orgKeys.all });
+      }
     },
     connected(now) {
       const qc = getQueryClient();
@@ -210,12 +227,10 @@ export function trackStreamGaps(
         return;
       }
       handleChatSessionUpdate(qc, undefined, KEEP_IN_FLIGHT);
-      invalidateNotificationQueries(qc, KEEP_IN_FLIGHT);
       // A stream dropped in a loop would otherwise sweep the run caches at ~1 Hz.
       if (now - lastRunReconcileAt >= RUN_RECONCILE_MIN_INTERVAL_MS) {
         lastRunReconcileAt = now;
         reconcileRunQueries(qc, orgId);
-        handleConnectionUpdate(qc);
       }
     },
   };
@@ -227,15 +242,15 @@ const RUN_RECONCILE_MIN_INTERVAL_MS = 10_000;
 const STREAM_COVERAGE = ["realtime-covered"] as const;
 
 interface StreamGaps {
-  missed: () => void;
+  missed: (now?: number) => void;
   connected: (now: number) => void;
 }
 
-function handleSSEMessage(
+/** Exported for its test. Each frame is handled in its own space: the stream spans the organization. */
+export function handleSSEMessage(
   qc: QueryClient,
   broad: BroadInvalidator,
   orgId: string,
-  spaceId: string,
   raw: string,
 ) {
   let json: unknown;
@@ -247,11 +262,11 @@ function handleSSEMessage(
   const parsed = runUpdateEventSchema.safeParse(json);
   if (!parsed.success) return;
   const evt = parsed.data;
-  const { status, scheduleId } = evt;
+  const { status, scheduleId, spaceId } = evt;
   // Frame dropped as stale — nothing below may move on it either.
   if (!patchRunDetail(qc, orgId, spaceId, evt)) return;
 
-  for (const key of broadRunKeys(orgId)) broad.schedule(key);
+  for (const key of broadRunKeys(orgId, spaceId)) broad.schedule(key);
 
   if (scheduleId) {
     qc.invalidateQueries({ queryKey: scheduleKeys.runs(orgId, spaceId, scheduleId) });
@@ -262,155 +277,88 @@ function handleSSEMessage(
   }
 
   if (TERMINAL_RUN_STATUSES.has(status)) {
-    // A run that needs attention lands in the bell.
-    invalidateNotificationQueries(qc);
-    qc.invalidateQueries({ queryKey: runKeys.all });
+    qc.invalidateQueries({ queryKey: runKeys.inSpace(orgId, spaceId) });
     // A terminal run has finished writing its output files and memory (pinned slots, notes).
     void invalidatePaths(qc, ["/api/files", "/api/orgs/{orgId}/files"]);
     qc.invalidateQueries({ queryKey: persistenceKeys.all });
     void invalidatePaths(qc, ["/api/billing"]);
-  }
-}
-
-/** The channels the caller can receive, never the `run_log` firehose. An effect dep: a new set reopens the stream. Exported for its test. */
-export function globalStreamChannels(caller: { readsRuns: boolean; readsChat: boolean }): string {
-  return [
-    ...(caller.readsRuns ? ["run_update"] : []),
-    "connection_update",
-    ...(caller.readsChat ? ["chat_session_update"] : []),
-  ].join(",");
-}
-
-/** A 4xx other than 429 answers the request itself: the effect reopens when its inputs change, not on a timer. Exported for its test. */
-export function isRetryableStreamStatus(status: number): boolean {
-  return status === 429 || status >= 500;
-}
-
-/** Reconnect until aborted or refused; a throw is retried like an ended stream. Exported for its test. */
-export async function reconnectUntilRefused(
-  connect: () => Promise<"refused" | "ended">,
-  signal: AbortSignal,
-  backoff: () => Promise<void>,
-): Promise<void> {
-  while (!signal.aborted) {
-    const outcome = await connect().catch(() => "failed" as const);
-    if (signal.aborted || outcome === "refused") return;
-    await backoff();
+    // The integrations a conversation reached include its runs': no chat frame says a run ended.
+    void invalidatePaths(qc, ["/api/orgs/{orgId}/chat/sessions/{id}/integrations"]);
   }
 }
 
 /**
- * Global SSE subscription on run changes. Uses fetch + ReadableStream, NOT EventSource, to avoid
- * Safari's uncontrolled auto-reconnect — do not convert.
+ * The channels the caller can receive, never the `run_log` firehose; connections reach the cache
+ * through the change feed (`use-change-feed.ts`). An effect dep: a new set reopens the stream. Exported for its test. */
+export function globalStreamChannels(caller: { readsRuns: boolean; readsChat: boolean }): string {
+  return [
+    ...(caller.readsRuns ? ["run_update"] : []),
+    ...(caller.readsChat ? ["chat_session_update"] : []),
+  ].join(",");
+}
+
+/** Whether some listed space reads runs; `null` until the listing answers. */
+export function readsRunsInSomeSpace(spaces: Parameters<typeof spacesWhere>[0]): boolean | null {
+  return spaces ? spacesWhere(spaces, (can) => canReadRuns(can)).length > 0 : null;
+}
+
+/**
+ * The organization stream: one SSE subscription for every space the session reads, followed by
+ * `followSseStream` (fetch + ReadableStream, NOT EventSource — do not convert).
  */
-export function useGlobalRunSync() {
+function useOrgStream(channels: string | null) {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
-  const spaceId = useCurrentSpaceId();
   // Like the org/space ids: else the stream keeps filling the cache with the other authority's rows.
   const viewAs = useViewAsHeader();
-  const { can, ready } = usePermissions();
-  const canReach = useCanReach();
-  // Null until the grants load, or the stream opens without `run_update` and reopens.
-  const channels = ready
-    ? globalStreamChannels({ readsRuns: canReadRuns(can), readsChat: canReach("/chat") })
-    : null;
   const qcRef = useRef(qc);
-  qcRef.current = qc;
+  useEffect(() => {
+    qcRef.current = qc;
+  });
 
   useEffect(() => {
-    if (!orgId || !spaceId || !channels) return;
+    if (!orgId || !channels) return;
 
     const controller = new AbortController();
     const broad = createBroadInvalidator(() => qcRef.current);
 
-    // Bounded exponential backoff.
-    const BASE_DELAY_MS = 1000;
-    const MAX_DELAY_MS = 30_000;
-    let attempt = 0;
-    const reconciler = trackStreamGaps(
-      () => qcRef.current,
-      orgId,
-      JSON.stringify([orgId, spaceId, viewAs]),
-    );
+    const reconciler = trackStreamGaps(() => qcRef.current, orgId, JSON.stringify([orgId, viewAs]));
 
-    const sleep = (ms: number) =>
-      new Promise<void>((resolve) => {
-        const onAbort = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        const timer = setTimeout(() => {
-          // Drop the abort listener so it doesn't leak for the controller's lifetime.
-          controller.signal.removeEventListener("abort", onAbort);
-          resolve();
-        }, ms);
-        controller.signal.addEventListener("abort", onAbort, { once: true });
-      });
-
-    // One attempt: "refused" for an answer the server would repeat, "ended" on close; throws if transient.
-    const connectOnce = async () => {
-      const res = await fetch(
-        // `verbose` is absent: it only affects `run_log`, which we do not subscribe to.
-        realtimeRunsUrl({ orgId, spaceId, channels: channels.split(","), viewAs }),
-        {
-          credentials: "include",
-          signal: controller.signal,
-        },
-      );
-      if (!res.ok || !res.body) {
-        // A refused persona also ends the preview the banner still claims.
-        await endPreviewIfRefused(res);
-        if (!res.ok && !isRetryableStreamStatus(res.status)) return "refused" as const;
-        throw new Error(`realtime stream unavailable (${res.status})`);
-      }
-
-      reconciler.connected(Date.now());
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      // Reset the backoff only once a frame arrives: a 200 followed by an immediate close
-      // would otherwise re-hammer the endpoint at 1 req/s forever.
-      let firstFrameSeen = false;
-
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        const { frames, buffer } = parseSseFrames(decoder.decode(value, { stream: true }), buf);
-        buf = buffer;
-
-        if (!firstFrameSeen && frames.length > 0) {
-          firstFrameSeen = true;
-          attempt = 0;
+    const url = realtimeOrgUrl({ orgId, channels: channels.split(","), viewAs });
+    void followSseStream(url, controller.signal, {
+      onOpen: () => reconciler.connected(Date.now()),
+      onFrame: ({ event, data }) => {
+        if (event === "run_update" && data) {
+          handleSSEMessage(qcRef.current, broad, orgId, data);
+        } else if (event === "chat_session_update" && data) {
+          handleChatSessionUpdate(qcRef.current, data);
         }
-
-        for (const { event, data } of frames) {
-          if (event === "run_update" && data) {
-            handleSSEMessage(qcRef.current, broad, orgId, spaceId, data);
-          } else if (event === "connection_update" && data) {
-            handleConnectionUpdate(qcRef.current);
-          } else if (event === "chat_session_update" && data) {
-            handleChatSessionUpdate(qcRef.current, data);
-          }
-        }
-      }
-      return "ended" as const;
-    };
-
-    void reconnectUntilRefused(connectOnce, controller.signal, () => {
-      reconciler.missed();
-      // Jitter de-synchronizes reconnect stampedes after a redeploy.
-      const delay =
-        Math.min(BASE_DELAY_MS * 2 ** attempt, MAX_DELAY_MS) * (0.5 + Math.random() * 0.5);
-      attempt++;
-      return sleep(delay);
+      },
+      // A refused persona also ends the preview the banner still claims.
+      onRejected: endPreviewIfRefused,
+      onRetry: () => reconciler.missed(),
     });
 
     return () => {
       controller.abort();
       broad.dispose();
     };
-  }, [orgId, spaceId, viewAs, channels]);
+  }, [orgId, viewAs, channels]);
+}
+
+/** Mounted once per tab in the Work shell: whatever the address, one stream for the organization. */
+export function useGlobalRunSync() {
+  const { data: spaces } = useSpaces();
+  const canReach = useCanReach();
+  const chat = useChatPath();
+  const readsRuns = readsRunsInSomeSpace(spaces);
+  // Null until the grants are listed, or the stream would open without `run_update` and reopen.
+  const channels =
+    readsRuns === null
+      ? null
+      : globalStreamChannels({
+          readsRuns,
+          readsChat: canReach(chat(undefined, ALL_SPACES)),
+        });
+  useOrgStream(channels);
 }

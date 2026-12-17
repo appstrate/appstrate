@@ -36,8 +36,11 @@ installFakeStorage({
   matchMedia: () => ({ matches: false, addEventListener: () => {} }),
 });
 
-const { broadRunKeys, trackStreamGaps } = await import("../../hooks/use-global-run-sync.ts");
+const { broadRunKeys, orgRunKeys, trackStreamGaps } =
+  await import("../../hooks/use-global-run-sync.ts");
 const { ACROSS_SPACES, removeOrgScopedQueries } = await import("../../lib/query-keys.ts");
+const { RESOURCE_READS } = await import("../../api/resource-reads.ts");
+const { SESSIONS_QUERY_KEY } = await import("@appstrate/module-chat/unread");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { reporter } = await import("../../test/agent-detail.ts");
 const { packageDetailQueryOptions } = await import("../../hooks/use-packages.ts");
@@ -98,13 +101,13 @@ describe("dashboard reuses its own runs", () => {
   });
 
   it("requests only the recent feed and the independent running count", () => {
-    // The rendered overview-mode test checks the scope, status and limit of both keys.
+    // `spanning-spaces-pages.test.tsx` checks the scope, status and limit of both keys.
     expect([...DASHBOARD.matchAll(/useFirstRunsPage\(/g)]).toHaveLength(2);
   });
 
   it("keeps the table free of queries, and the fetching list exported", () => {
     // The split must not have turned the paginated list into a dead export:
-    // /runs, the agent tab and the schedule detail all rely on it. And the
+    // the runs page, the agent tab and the schedule detail all rely on it. And the
     // table must stay row-taking — the day it fetches for itself, mounting it
     // under a page that already has the rows brings the duplicate query back.
     expect(RUN_LIST).toContain("export function RunList(");
@@ -132,17 +135,10 @@ function agentPageRunQueries({ overview, lastRun }: { overview: boolean; lastRun
     }),
   );
   function Probe() {
-    useAgentActions({
-      packageId: PACKAGE_ID,
-      isHistoricalVersion: false,
-      downloadVersion: "1.0.0",
-      downloadPackage: () => {},
-      downloadBundle: () => {},
-      onCreateVersion: () => {},
-    });
+    useAgentActions(PACKAGE_ID);
     return null;
   }
-  renderInSpace(createElement(Probe), { overview, queryClient: qc });
+  renderInSpace(createElement(Probe), { spanning: overview, queryClient: qc });
   return qc
     .getQueryCache()
     .findAll({ queryKey: ["paginated-runs"] })
@@ -187,47 +183,45 @@ describe("agent page", () => {
   });
 });
 
-describe("package pages other than an agent's", () => {
-  // The org's models and proxies are shown only by an agent's settings. The
-  // page itself reads neither: the agent settings view and the model alert
-  // (agents only) each read their own.
-  it("do not read the model and proxy lists", () => {
-    const detail = read("../../pages/unified-package-detail.tsx");
+describe("the agent page", () => {
+  // The org's models and proxies are shown only by the agent's Configuration. The page itself
+  // reads neither: the configuration sections and the model alert each read their own.
+  it("does not read the model and proxy lists", () => {
+    const detail = read("../../pages/agent-detail.tsx");
     expect(detail).not.toContain("useProxies(");
     expect(detail).not.toContain("useModels(");
-    expect(detail).toContain('{type === "agent" && <ModelRequiredAlert');
+    expect(detail).toContain("<ModelRequiredAlert");
   });
 });
 
 describe("notification freshness", () => {
-  // One space's feed: the stream keeps it live, the poll is a backstop. Across spaces the feed
-  // polls with the other spanning lists (`across-spaces-polling.test.tsx`).
-  // The poll itself (5 min in one space, the lists' pace across spaces) is read off the queries
-  // the hooks build: `hooks/test/across-spaces-polling.test.tsx`.
-
-  // The load-bearing half: without this, slowing the poll down means a missed
-  // terminal event leaves the badge wrong for five minutes.
-  it("reconciles the badges on every SSE reconnect", () => {
+  // Every write of a notification row is announced on the change feed, which re-reads the feed
+  // and its count, and re-reads what is on screen after a gap: neither the run stream nor a
+  // write re-reads the bell itself (a second read of what the feed already re-reads).
+  it("leaves the bell to the change feed", () => {
+    expect(RESOURCE_READS.notification).toEqual(
+      expect.arrayContaining(["/api/notifications", "/api/notifications/unread-count"]),
+    );
     const { keys, open } = recordingReconciler();
     const stream = open();
     stream.connected(0);
     stream.connected(1_000);
-    expect(keys()).toContain('["get","/api/notifications"]');
-    expect(keys()).toContain('["get","/api/notifications/unread-count"]');
-  });
-
-  // A failed run lands in the bell, so a terminal frame re-reads the feed.
-  it("still invalidates them on a terminal run seen live", () => {
-    expect(GLOBAL_SYNC).toContain("TERMINAL_RUN_STATUSES.has(status)");
-    expect([...GLOBAL_SYNC.matchAll(/invalidateNotificationQueries\(/g)].length).toBeGreaterThan(1);
+    expect(keys().filter((key) => key.includes("/notifications"))).toEqual([]);
+    expect(GLOBAL_SYNC).not.toContain("invalidateNotificationQueries");
   });
 });
 
 describe("run cache reconciliation on reconnect", () => {
-  // Same protocol gap as the badges, run side: `run_update` frames missed while
-  // the stream was down left the page reading "running" under a bell that said
-  // "finished".
-  const BADGE = '["get","/api/notifications/unread-count"]';
+  // `run_update` frames missed while the stream was down left the page reading
+  // "running" under a bell that said "finished". The chat sessions list is the
+  // signal-only family re-read on every gap.
+  const CHAT = (call: unknown) =>
+    typeof call === "object" &&
+    call !== null &&
+    "predicate" in call &&
+    (call.predicate as (q: { queryKey: unknown[] }) => boolean)({
+      queryKey: [...SESSIONS_QUERY_KEY],
+    });
 
   it("reconciles nothing on the first connect, which opens beside the mount's own queries", () => {
     const { calls, open } = recordingReconciler();
@@ -248,11 +242,11 @@ describe("run cache reconciliation on reconnect", () => {
   // Back on a scope within `staleTime`, its caches are served as they were
   // left, and no stream listened for them meanwhile.
   it("reconciles a scope a stream covered, left, and comes back to", () => {
-    const { keys, open } = recordingReconciler();
+    const { calls, open } = recordingReconciler();
     open("org_1/spc_1").connected(0);
     open("org_1/spc_2").connected(1_000);
     open("org_1/spc_1").connected(2_000);
-    expect(keys()).toContain(BADGE);
+    expect(calls.some(CHAT)).toBe(true);
   });
 
   // The memory must outlive the cache's own collection delay: a stream that
@@ -294,7 +288,7 @@ describe("run cache reconciliation on reconnect", () => {
   // badge was cancelled by the reconciliation and issued a second time.
   it("lets a read already in flight finish instead of issuing it again", async () => {
     const qc = new QueryClient();
-    const key = ["get", "/api/notifications/unread-count", { params: {} }];
+    const key = [...SESSIONS_QUERY_KEY];
     let fetches = 0;
     let settle: (count: number) => void = () => {};
     new QueryObserver(qc, {
@@ -323,11 +317,11 @@ describe("run cache reconciliation on reconnect", () => {
   // The mount's queries are as old as the whole backoff by the time a stream
   // finally opens: that first SUCCESSFUL connect is not the first attempt.
   it("reconciles on the first successful connect when an attempt failed before it", () => {
-    const { keys, open } = recordingReconciler();
+    const { calls, open } = recordingReconciler();
     const stream = open();
     stream.missed();
     stream.connected(0);
-    expect(keys()).toContain(BADGE);
+    expect(calls.some(CHAT)).toBe(true);
   });
 
   it("reconciles the run families on a reconnect, at most once per interval", () => {
@@ -335,7 +329,7 @@ describe("run cache reconciliation on reconnect", () => {
     const stream = open();
     stream.connected(0);
     stream.connected(20_000);
-    for (const key of broadRunKeys("org_1")) expect(keys()).toContain(JSON.stringify(key));
+    for (const key of orgRunKeys("org_1")) expect(keys()).toContain(JSON.stringify(key));
     expect(keys()).toContain('["run"]');
 
     // A stream dropped again within the interval still owes the signal-only
@@ -347,18 +341,40 @@ describe("run cache reconciliation on reconnect", () => {
     expect(second.some((call) => "queryKey" in call && call.queryKey[0] === "run")).toBe(false);
   });
 
-  it("covers every run family except the logs, identically on both paths", () => {
-    // One list feeds the per-event throttle AND the reconnect reconciliation,
-    // so the latter cannot drift into a silent subset of the former.
-    const keys = broadRunKeys("org_1").map((key) => JSON.stringify(key));
-    expect(keys).toEqual([
-      '["paginated-runs"]',
+  // The server ends the stream when the caller's grants may have moved: a drop re-reads what the
+  // channels derive from (the spaces, and the org role off the pinned `["orgs"]` listing).
+  it("re-reads the spaces and the organizations on a drop, at most once per interval", () => {
+    const { keys, open } = recordingReconciler();
+    const count = (key: string) => keys().filter((k) => k === key).length;
+    const stream = open();
+    stream.connected(0);
+    expect(count('["get","/api/spaces"]')).toBe(0);
+    stream.missed(1_000);
+    stream.missed(2_000);
+    expect([count('["get","/api/spaces"]'), count('["orgs"]')]).toEqual([1, 1]);
+    stream.missed(12_000);
+    expect([count('["get","/api/spaces"]'), count('["orgs"]')]).toEqual([2, 2]);
+  });
+
+  it("reconciles every run family of a space's frame, org-wide, except the logs", () => {
+    // The throttled per-frame keys narrow to one space; after a gap the frames of ANY space may
+    // be lost, so each family's key must be a prefix of one the reconciliation refetches.
+    const reconciled = orgRunKeys("org_1").map((key) => JSON.stringify(key));
+    expect(reconciled).toEqual([
+      '["paginated-runs","org_1"]',
       '["agents","org_1"]',
       '["packages","agents","org_1"]',
       '["get","/api/runs"]',
+      '["get","/api/orgs/{orgId}/runs"]',
     ]);
+    for (const key of broadRunKeys("org_1", "spc_1")) {
+      const covered = orgRunKeys("org_1").some((prefix) =>
+        prefix.every((part, i) => part === key[i]),
+      );
+      expect(covered).toBe(true);
+    }
     // The run-detail page appends live frames into the log cache; refetching
     // it would drop the per-turn breadcrumbs it holds.
-    expect(keys.some((key) => key.startsWith('["run-logs"'))).toBe(false);
+    expect(reconciled.some((key) => key.startsWith('["run-logs"'))).toBe(false);
   });
 });

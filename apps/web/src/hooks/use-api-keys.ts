@@ -8,7 +8,7 @@ import { usePermissions } from "./use-permissions";
 /** Wire shape from the OpenAPI spec (components.schemas.ApiKeyInfo). */
 export type ApiKeyInfo = components["schemas"]["ApiKeyInfo"];
 
-/** Both reads guard on `api-keys:read`, which only a space `admin` preset holds. */
+/** `api-keys:read` is held by a space `admin` preset only; the page's writes take the address's space. */
 export function useApiKeys() {
   const scope = useOrgScope();
   const { can } = usePermissions();

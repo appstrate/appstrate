@@ -16,11 +16,8 @@
  *   - `GET    /:packageId`                           — manifest + per-auth status for caller
  *   - `POST   /:packageId/discover`                  — the connected server's identity, as a manifest proposal
  *   - `POST   /:packageId/tool-snapshot/refresh`     — list the server's tools again, now, into the snapshot
- *   - `GET    /:packageId/tool-policy`               — the tools listed, and what the space and the org approved and blocked
- *   - `POST   /:packageId/tool-policy/approvals`     — admin, dashboard session: approve (pin) tool definitions, declared or not
- *   - `DELETE /:packageId/tool-policy/approvals/:toolName` — admin, dashboard session: withdraw a tool's approvals
- *   - `DELETE /:packageId/tool-policy/approvals/:toolName/:fingerprint` — the same, for one definition
- *   - `POST   /:packageId/tool-policy/blocks`        — admin, dashboard session: block tools in the space
+ *   - `GET    /:packageId/tool-policy`               — the tools listed, what the org approved, what the space and the org blocked
+ *   - `POST   /:packageId/tool-policy/blocks`        — admin, dashboard session: block tools in the space (a space only restricts)
  *   - `DELETE /:packageId/tool-policy/blocks/:toolName`    — admin, dashboard session: lift a block
  *   - `GET    /:packageId/auths/:authKey/scope-sets` — the organization's scope sets of one auth
  *   - `GET    /:packageId/auths/:authKey/clients`    — the OAuth clients reaching the space
@@ -54,7 +51,7 @@
  * connect-window handler can detect completion and refresh.
  */
 
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type Next } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import {
@@ -77,6 +74,7 @@ import {
 } from "../lib/list-query.ts";
 import { setOffsetLinkHeader } from "../lib/pagination-link.ts";
 import { popupHtmlClose, popupHtmlError } from "../lib/oauth-popup-html.ts";
+import { negotiatePopupLanguage, popupText, type PopupKey } from "../lib/popup-i18n.ts";
 import { serveSpaceConnectionCalls } from "./connection-calls-handler.ts";
 import { normalizeOAuthErrorCode, oauthDiagnosticSuffix } from "../lib/oauth-error-diagnostic.ts";
 import { assertPermission, requirePermission } from "../middleware/require-permission.ts";
@@ -111,7 +109,7 @@ import {
 } from "./../services/audit.ts";
 import {
   listIntegrations,
-  listIntegrationsAtRemoteUrl,
+  listIntegrationsAtRemoteUrls,
   readIntegrationIdentity,
 } from "../services/integration-service.ts";
 import { discoverRemoteIntegration } from "../services/integration-discovery.ts";
@@ -120,14 +118,12 @@ import { levelName } from "../services/integration-tool-catalog.ts";
 import { assertScopesInAuthCatalog, listScopeSets } from "../services/integration-scope-sets.ts";
 import { readToolSnapshots } from "../services/integration-tool-snapshot-reads.ts";
 import {
-  approveTools,
   blockTools,
   getToolPolicy,
-  revokeToolApproval,
   unblockTool,
   type ToolPolicyTarget,
 } from "../services/integration-tool-policy.ts";
-import { observedToolNameSchema, toolFingerprintSchema } from "@appstrate/core/sidecar-types";
+import { observedToolNameSchema } from "@appstrate/core/sidecar-types";
 import {
   listRemoteTools,
   loadStreamableRemote,
@@ -372,17 +368,6 @@ export const discoverIntegrationSchema = z
       const parsed = URL.parse(url);
       return !parsed || (parsed.username === "" && parsed.password === "");
     }, "The URL must not carry a username or password."),
-  })
-  .strict();
-
-export const approveToolsSchema = z
-  .object({
-    tools: z
-      .array(
-        z.object({ name: observedToolNameSchema, fingerprint: toolFingerprintSchema }).strict(),
-      )
-      .min(1)
-      .max(100),
   })
   .strict();
 
@@ -953,24 +938,14 @@ function connectScopes(
 }
 
 /**
- * The authorization-server refusals a hosted-connect page names, with their reader-facing sentence:
- * the cause is safe and useful to name to the person on the page, and the dashboard words them by
- * code. Every other refusal's detail names operator artefacts, so it stays generic.
+ * The authorization-server refusals a hosted-connect page names, with the dashboard's sentence for
+ * their code: the cause is safe and useful to name to the person on the page. Every other
+ * refusal's detail names operator artefacts, so it stays generic.
  */
-const NAMED_CONNECT_REFUSALS: ReadonlyMap<string, string> = new Map([
-  [
-    "authorization_server_pkce_unsupported",
-    "This integration's authorization server does not support PKCE (S256), so the connection is refused.",
-  ],
-  [
-    "authorization_server_unreachable",
-    "This integration's authorization server is not answering right now.",
-  ],
+const NAMED_CONNECT_REFUSALS: ReadonlyMap<string, PopupKey> = new Map([
+  ["authorization_server_pkce_unsupported", "apiError.authorization_server_pkce_unsupported"],
+  ["authorization_server_unreachable", "apiError.authorization_server_unreachable"],
 ]);
-
-/** Said wherever a hosted-connect link was spent by a failed attempt. */
-const SPENT_LINK =
-  "This link is used up: request a new connection link from the app or the conversation.";
 
 type HostedOAuthBegin =
   | { redirectUrl: string }
@@ -1088,62 +1063,54 @@ async function integrationDetail(
 }
 
 /** What every tool-policy write mounts: the rate limit, the level's permission, a dashboard session. */
-export const toolPolicyWriteGuards = (permission: ReturnType<typeof requirePermission>) =>
-  [rateLimit(30), permission, requireDashboardSession] as const;
+export const toolPolicyWriteGuards = <
+  P extends readonly ((c: Context<AppEnv>, next: Next) => Promise<unknown>)[],
+>(
+  ...permission: P
+) => [rateLimit(30), ...permission, requireDashboardSession] as const;
+
+/** The audit rows of tool-policy decisions, `level` saying whose. */
+export const auditToolPolicy = (
+  c: Context<AppEnv>,
+  target: Pick<ToolPolicyTarget, "level" | "packageId">,
+  action: string,
+  entries: readonly { toolName: string; fingerprint?: string }[],
+) =>
+  recordAuditsFromContext(
+    c,
+    entries.map((entry) => ({
+      action,
+      resourceType: "integration",
+      resourceId: target.packageId,
+      after: { ...entry, level: levelName(target.level.spaceId) },
+      // A space's decision is recorded in that space, whichever door it came through.
+      ...(target.level.spaceId !== null && { spaceIdOverride: target.level.spaceId }),
+    })),
+  );
+
+/** The `:toolName` path parameter, as a tool name. */
+export const toolNameParam = (c: Context<AppEnv>) => {
+  const parsed = observedToolNameSchema.safeParse(c.req.param("toolName")!);
+  if (!parsed.success) throw invalidRequest("toolName is not a tool name", "toolName");
+  return parsed.data;
+};
 
 /**
- * The tool-policy handlers of one level, registered by this router (a space) and
- * `routes/org-integrations.ts` (the organization) with the level's target; the audit row's `level`
- * tells them apart. Each router registers them itself so the `verify:openapi` route scan sees
- * every path.
+ * The tool-policy handlers both levels serve (the read and the blocks), registered by this router
+ * (a space) and `routes/org-integrations.ts` (the organization, which alone approves) with the
+ * level's target; the audit row's `level` tells them apart. Each router registers them itself so
+ * the `verify:openapi` route scan sees every path.
  */
 export function toolPolicyHandlers(targetOf: (c: Context<AppEnv>) => Promise<ToolPolicyTarget>) {
-  const audit = (
-    c: Context<AppEnv>,
-    target: ToolPolicyTarget,
-    action: string,
-    entries: readonly { toolName: string; fingerprint?: string }[],
-  ) =>
-    recordAuditsFromContext(
-      c,
-      entries.map((entry) => ({
-        action,
-        resourceType: "integration",
-        resourceId: target.packageId,
-        after: { ...entry, level: levelName(target.level.spaceId) },
-      })),
-    );
-  const toolNameParam = (c: Context<AppEnv>) => {
-    const parsed = observedToolNameSchema.safeParse(c.req.param("toolName")!);
-    if (!parsed.success) throw invalidRequest("toolName is not a tool name", "toolName");
-    return parsed.data;
-  };
   return {
     async read(c: Context<AppEnv>) {
       return c.json(await getToolPolicy(await targetOf(c)));
-    },
-    async approve(c: Context<AppEnv>) {
-      const target = await targetOf(c);
-      const body = await readJsonBody(c, approveToolsSchema);
-      const approved = await approveTools(target, body.tools, c.get("user")!.id);
-      await audit(c, target, "integration.tool.approved", approved);
-      return c.body(null, 204);
-    },
-    /** Withdraws every approved definition of the tool, or the one `:fingerprint` names. */
-    async revoke(c: Context<AppEnv>) {
-      const target = await targetOf(c);
-      const fingerprint = toolFingerprintSchema.optional().safeParse(c.req.param("fingerprint"));
-      if (!fingerprint.success)
-        throw invalidRequest("fingerprint is not a fingerprint", "fingerprint");
-      const revoked = await revokeToolApproval(target, toolNameParam(c), fingerprint.data);
-      await audit(c, target, "integration.tool.approval_revoked", revoked);
-      return c.body(null, 204);
     },
     async block(c: Context<AppEnv>) {
       const target = await targetOf(c);
       const body = await readJsonBody(c, blockToolsSchema);
       const blocked = await blockTools(target, body.tools, c.get("user")!.id);
-      await audit(
+      await auditToolPolicy(
         c,
         target,
         "integration.tool.blocked",
@@ -1155,7 +1122,7 @@ export function toolPolicyHandlers(targetOf: (c: Context<AppEnv>) => Promise<Too
       const target = await targetOf(c);
       const toolName = toolNameParam(c);
       if (await unblockTool(target, toolName)) {
-        await audit(c, target, "integration.tool.unblocked", [{ toolName }]);
+        await auditToolPolicy(c, target, "integration.tool.unblocked", [{ toolName }]);
       }
       return c.body(null, 204);
     },
@@ -1246,6 +1213,8 @@ export function createIntegrationsRouter() {
     const code = c.req.query("code");
     const state = c.req.query("state");
     const error = c.req.query("error");
+    const language = negotiatePopupLanguage(c);
+    const say = (key: PopupKey) => popupText(language, key);
     if (error) {
       logger.warn("Integration OAuth callback received error", { error });
       // Authorization-endpoint failure (user denied, unregistered redirect URI,
@@ -1256,14 +1225,17 @@ export function createIntegrationsRouter() {
       const code = normalizeOAuthErrorCode(error);
       return c.html(
         popupHtmlError(
-          code ? `OAuth error: ${code}` : "The provider refused the authorization request.",
+          language,
+          code
+            ? popupText(language, "connectPopup.oauthError", { code })
+            : say("connectPopup.providerRefused"),
           { state },
           3000,
         ),
       );
     }
     if (!code || !state) {
-      return c.html(popupHtmlError("Missing required parameters", { state }, 3000));
+      return c.html(popupHtmlError(language, say("connectPopup.missingParams"), { state }, 3000));
     }
     let result: IntegrationOAuthCallbackResult;
     try {
@@ -1284,19 +1256,15 @@ export function createIntegrationsRouter() {
         // can actually fix — a `redirect_uri` the provider does not know, a
         // rejected `token_endpoint_auth_method` — are invisible.
         const diagnostic = oauthDiagnosticSuffix(err.oauthError, err.status);
-        const reason = {
-          revoked:
-            "The authorization expired before it could be exchanged. Please retry the connection.",
-          client_unavailable:
-            "The OAuth client this connection was started with is no longer available. Ask an administrator to check the integration's OAuth clients, then connect again.",
-          client_rejected:
-            "The provider rejected this integration's OAuth client. Ask an administrator to check the client's registration, then connect again.",
-          misconfigured:
-            "The provider refused this integration's OAuth request (grant type, fields or scopes). Ask an administrator to check the integration's configuration, then connect again.",
-          transient: "Could not complete the connection. Please try again in a moment.",
-          issuer_mismatch:
-            "The authorization response did not come from the authorization server this connection was started with. Please retry the connection.",
-        }[err.kind];
+        const reasonKeys: Record<OAuthCallbackError["kind"], PopupKey> = {
+          revoked: "connectPopup.callbackRevoked",
+          client_unavailable: "connectPopup.callbackClientUnavailable",
+          client_rejected: "connectPopup.callbackClientRejected",
+          misconfigured: "connectPopup.callbackMisconfigured",
+          transient: "connectPopup.callbackTransient",
+          issuer_mismatch: "connectPopup.callbackIssuerMismatch",
+        };
+        const reason = say(reasonKeys[err.kind]);
         const userMessage = `${reason}${diagnostic}`;
         logger.error("Integration OAuth callback failed", {
           subjectId: err.subjectId,
@@ -1305,7 +1273,7 @@ export function createIntegrationsRouter() {
           oauthError: err.oauthError,
           oauthErrorDescription: err.oauthErrorDescription,
         });
-        return c.html(popupHtmlError(userMessage, { state }));
+        return c.html(popupHtmlError(language, userMessage, { state }));
       }
       // Not an `OAuthCallbackError`, so nothing authored this message for a
       // reader: it is a DB fault, a TypeError, an SSRF refusal. Same rule as
@@ -1313,9 +1281,7 @@ export function createIntegrationsRouter() {
       // session-less, so the text goes to the log and the user gets the
       // generic sentence.
       logger.error("Integration OAuth callback threw", { err: String(err) });
-      return c.html(
-        popupHtmlError("Could not complete the connection. Please try again.", { state }),
-      );
+      return c.html(popupHtmlError(language, say("connectPopup.callbackFailed"), { state }));
     }
 
     // Persist via the OAuth2 strategy. The exchange above reconstructed the
@@ -1378,13 +1344,21 @@ export function createIntegrationsRouter() {
       // Surface the actionable identity-mismatch message verbatim (reconnect
       // authenticated a different account) instead of the generic fallback.
       if (err instanceof ApiError && err.code === "identity_mismatch") {
-        return c.html(popupHtmlError(err.message, { state, packageId: result.packageId }));
+        return c.html(
+          popupHtmlError(language, say("apiError.identity_mismatch"), {
+            state,
+            packageId: result.packageId,
+          }),
+        );
       }
       return c.html(
-        popupHtmlError("Could not save the connection.", { state, packageId: result.packageId }),
+        popupHtmlError(language, say("connectPopup.saveFailed"), {
+          state,
+          packageId: result.packageId,
+        }),
       );
     }
-    return c.html(popupHtmlClose({ state, packageId: result.packageId }, scopesDenied));
+    return c.html(popupHtmlClose(language, { state, packageId: result.packageId }, scopesDenied));
   };
   router.get("/callback", (c) => oauthCallback(c, null));
   router.get("/callback/:tag", (c) => oauthCallback(c, c.req.param("tag")));
@@ -1411,8 +1385,8 @@ export function createIntegrationsRouter() {
       { url, orgSlug: c.get("orgSlug") },
       { signal: c.req.raw.signal },
     );
-    // What the caller can already reach at this URL, under the listing's own visibility.
-    const existing = await listIntegrationsAtRemoteUrl(getSpaceScope(c), url);
+    // What the caller can already reach at this URL or the endpoint it led to, as the listing shows.
+    const existing = await listIntegrationsAtRemoteUrls(getSpaceScope(c), [url, proposal.endpoint]);
     return c.json({
       manifest: proposal.manifest,
       icon_source: proposal.iconSource,
@@ -1513,13 +1487,6 @@ export function createIntegrationsRouter() {
   const toolPolicyWrite = toolPolicyWriteGuards(requirePermission("integrations", "configure"));
   const toolPolicyPath = "/:packageId{@[^/]+/[^/]+}/tool-policy";
   router.get(toolPolicyPath, requirePermission("integrations", "read"), toolPolicy.read);
-  router.post(`${toolPolicyPath}/approvals`, ...toolPolicyWrite, toolPolicy.approve);
-  router.delete(`${toolPolicyPath}/approvals/:toolName`, ...toolPolicyWrite, toolPolicy.revoke);
-  router.delete(
-    `${toolPolicyPath}/approvals/:toolName/:fingerprint`,
-    ...toolPolicyWrite,
-    toolPolicy.revoke,
-  );
   router.post(`${toolPolicyPath}/blocks`, ...toolPolicyWrite, toolPolicy.block);
   router.delete(`${toolPolicyPath}/blocks/:toolName`, ...toolPolicyWrite, toolPolicy.unblock);
 
@@ -1784,10 +1751,13 @@ export function createIntegrationsRouter() {
     // single-use jti + short TTL (the modern default policy already drops the
     // query cross-origin, but `no-referrer` removes the origin too).
     c.header("Referrer-Policy", "no-referrer");
+    const language = negotiatePopupLanguage(c);
+    const say = (key: PopupKey) => popupText(language, key);
     const token = c.req.query("token");
-    if (!token) return c.html(popupHtmlError("Missing connect token", {}, 4000), 400);
+    if (!token)
+      return c.html(popupHtmlError(language, say("connectPopup.missingToken"), {}, 4000), 400);
     const claims = readConnectToken(token);
-    if (!claims) return c.html(popupHtmlError("This connect link is invalid or expired.", {}), 410);
+    if (!claims) return c.html(popupHtmlError(language, say("connectPopup.linkInvalid"), {}), 410);
     const scope = scopeFromClaims(claims);
     // Every completion this handler emits must name the integration:
     // a completion identifying nothing matches every card by contract
@@ -1803,16 +1773,13 @@ export function createIntegrationsRouter() {
       ({ auth, manifest } = await readIntegrationAuth(scope, claims.package_id, claims.auth_key));
     } catch {
       return c.html(
-        popupHtmlError("This integration is no longer available.", completionDetail),
+        popupHtmlError(language, say("connectPopup.integrationUnavailable"), completionDetail),
         410,
       );
     }
     // Single-use: burn the jti only once we know the link is actionable.
     if (!(await consumeJti(claims.jti, claims.exp))) {
-      return c.html(
-        popupHtmlError("This connect link has already been used.", completionDetail),
-        410,
-      );
+      return c.html(popupHtmlError(language, say("connectPopup.linkUsed"), completionDetail), 410);
     }
 
     // An integration declaring connection variables (AFPS §7.12) collects them on the hosted form
@@ -1826,10 +1793,7 @@ export function createIntegrationsRouter() {
       if ("redirectUrl" in begun) return c.redirect(begun.redirectUrl);
       if ("connectionGone" in begun) {
         return c.html(
-          popupHtmlError(
-            "The connection this link reconnects no longer exists. Request a new connection link.",
-            completionDetail,
-          ),
+          popupHtmlError(language, say("connectPopup.connectionGone"), completionDetail),
           404,
         );
       }
@@ -1838,12 +1802,10 @@ export function createIntegrationsRouter() {
         if (begun.reusable) await releaseJti(claims.jti);
         const named = NAMED_CONNECT_REFUSALS.get(begun.refused.code);
         const message = named
-          ? `${named}${begun.reusable ? "" : ` ${SPENT_LINK}`}`
-          : `This integration is not ready to be connected. Ask an administrator to finish setting it up, then ${
-              begun.reusable ? "open this link again" : "request a new connection link"
-            }.`;
+          ? `${say(named)}${begun.reusable ? "" : ` ${say("connectPopup.spentLink")}`}`
+          : say(begun.reusable ? "connectPopup.notReadyReusable" : "connectPopup.notReadyNew");
         return c.html(
-          popupHtmlError(message, completionDetail),
+          popupHtmlError(language, message, completionDetail),
           begun.refused.status as ContentfulStatusCode,
         );
       }
@@ -1852,7 +1814,8 @@ export function createIntegrationsRouter() {
       if (begun.beforeEgress) await releaseJti(claims.jti);
       return c.html(
         popupHtmlError(
-          `Could not start the connection. ${begun.beforeEgress ? "Please try again." : SPENT_LINK}`,
+          language,
+          `${say("connectPopup.startFailed")} ${say(begun.beforeEgress ? "connectPopup.tryAgain" : "connectPopup.spentLink")}`,
           completionDetail,
         ),
         begun.beforeEgress ? 500 : 502,
@@ -1965,7 +1928,7 @@ export function createIntegrationsRouter() {
           const { code, title, status } = begun.refused;
           const named = NAMED_CONNECT_REFUSALS.get(code);
           const refusal = named
-            ? new ApiError({ status, code, title, detail: named })
+            ? new ApiError({ status, code, title, detail: popupText("en", named) })
             : new ApiError({
                 status,
                 code: "connection_not_ready",

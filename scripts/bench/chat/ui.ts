@@ -99,12 +99,11 @@ export async function openBrowser(repoRoot: string): Promise<Browser> {
           return { name: pair.slice(0, i), value: pair.slice(i + 1), url: origin };
         }),
       );
-      await context.addInitScript({
-        content: `localStorage.setItem("appstrate:web:currentOrg", ${JSON.stringify(user.orgId)});
-${instrument}`,
-      });
+      await context.addInitScript({ content: instrument });
       const page = await context.newPage();
-      await page.goto(`${origin}/chat`);
+      // The address names the organization and the space: the chat is
+      // `/o/<org slug>/s/<space id>/chat`.
+      await page.goto(`${origin}/o/${user.orgSlug}/s/${user.spaceId}/chat`);
       const composer = page.getByPlaceholder(COMPOSER_PLACEHOLDER);
       await composer.waitFor();
       await composer.fill(prompt);

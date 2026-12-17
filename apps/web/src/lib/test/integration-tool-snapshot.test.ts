@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { toolSnapshot } from "../integration-tool-snapshot.ts";
+import { manifestServerRead, toolSnapshot } from "../integration-tool-snapshot.ts";
 
 const CONNECTION = "11111111-1111-4111-8111-111111111111";
 const detail = (overrides: Partial<Parameters<typeof toolSnapshot>[0]> = {}) => ({
@@ -18,7 +18,7 @@ describe("toolSnapshot", () => {
     expect(toolSnapshot(detail(), null, true)).toBeUndefined();
   });
 
-  it("names the connection the server was listed with, and whether the integration is OAuth", () => {
+  it("names the connection the server was listed with", () => {
     const snapshot = toolSnapshot(
       detail({
         tool_snapshot: {
@@ -29,13 +29,12 @@ describe("toolSnapshot", () => {
           missing: 0,
           modified: 0,
         },
-        auths: [{ type: "oauth2", connections: [{ id: CONNECTION, label: "Compte de Léa" }] }],
+        auths: [{ connections: [{ id: CONNECTION, label: "Compte de Léa" }] }],
       }),
       "available",
       true,
     );
     expect(snapshot?.connectionLabel).toBe("Compte de Léa");
-    expect(snapshot?.oauth).toBe(true);
     expect(toolSnapshot(detail(), "available", true)?.connectionLabel).toBeNull();
   });
 
@@ -49,5 +48,26 @@ describe("toolSnapshot", () => {
     expect(block(false, false, "available")).toBe("unpublished");
     expect(block(true, false, "available")).toBe("inactive");
     expect(block(true, true, "no_connection")).toBe("no_connection");
+  });
+});
+
+describe("manifestServerRead", () => {
+  const remote = {
+    source: {
+      kind: "remote",
+      remote: { url: "https://mcp.acme.test/mcp", transport: "streamable-http" },
+    },
+    auths: { oauth: { type: "oauth2" } },
+  } as unknown as Parameters<typeof manifestServerRead>[0];
+  const optional = {
+    ...remote,
+    _meta: { "dev.appstrate/connection": { requirement: "optional" } },
+  };
+  const noAccount = { auths: [{ connections: [] }] };
+
+  it("reads an optional connection's server with no account, a required one's only with one", () => {
+    expect(manifestServerRead(optional, noAccount, true)).toBe("available");
+    expect(manifestServerRead(remote, noAccount, true)).toBe("no_connection");
+    expect(manifestServerRead(remote, { auths: [{ connections: [{}] }] }, true)).toBe("available");
   });
 });

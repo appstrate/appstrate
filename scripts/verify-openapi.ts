@@ -27,6 +27,8 @@
  * 6. Response schema presence — every 2xx JSON response (except 204) must declare a schema
  * 6b. Error response bodies — every 4xx/5xx/`default` response declares application/problem+json
  *    → ProblemDetail, or the media type its NON_PROBLEM_ERROR_BODIES exemption names
+ * 6c. Extensible code lists — a response list item's `code` takes `x-extensible-enum`, never
+ *    `enum`, and `x-extensible-enum` never sits beside `enum`
  * 7. Shared-type ↔ OpenAPI response required-field comparison — for each registered
  *    (spec-schema ↔ @appstrate/shared-types interface) pair, asserts the two agree on which
  *    fields are guaranteed, in BOTH directions: every type-required field is required in the
@@ -42,6 +44,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, normalize, relative } from "node:path";
 import { lintFromString, createConfig } from "@redocly/openapi-core";
+import { sseEventSchemas } from "../apps/api/src/openapi/sse-events.ts";
 import type { OpenApiSchemaEntry } from "@appstrate/core/module";
 import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
 import { resolveRef } from "./lib/openapi-pointer.ts";
@@ -70,6 +73,7 @@ import {
   checkErrorResponseBodies,
   type ErrorBodyExemptions,
 } from "./lib/openapi-error-responses.ts";
+import { checkExtensibleCodeLists } from "./lib/openapi-extensible-codes.ts";
 import { collectModuleOpenApi, discoverWorkspaceModuleDirs } from "./lib/module-openapi.ts";
 import { getTypeShape, type TypeShape } from "./lib/ts-interface-required-keys.ts";
 
@@ -104,8 +108,8 @@ let exitCode = 0;
 // produced by something that derives the answer instead of restating it.
 //   - "registered in code but undocumented" → §5 (Code ⊆ Spec).
 //   - "documented but registered by no router" → §5b (Spec ⊆ Code).
-//   - "endpoint dropped from the published contract" → `Endpoint removed` in
-//     scripts/detect-breaking-changes.ts, against the committed baseline.
+//   - "endpoint dropped from the published contract" → `detect:breaking`
+//     (oasdiff's `api-path-removed-*` checks), against the committed baseline.
 // So adding or removing an endpoint, core or module, requires no update here.
 
 const specEndpoints = new Set<string>();
@@ -230,6 +234,11 @@ try {
     // RunAndWaitResult is the MCP `run_and_wait` tool's `outputSchema` (`modules/mcp/catalog.ts`),
     // which no HTTP path references. Scoped to that component only.
     "no-unused-components@#/components/schemas/RunAndWaitResult",
+    // Each SSE event's `data` component is referenced from the `x-sse-events` extension of the
+    // streams, which the linter does not walk.
+    ...Object.keys(sseEventSchemas).map(
+      (name) => `no-unused-components@#/components/schemas/${name}`,
+    ),
   ]);
   const problems = rawProblems.filter((p) => {
     const pointer = p.location?.[0]?.pointer ?? "";
@@ -2045,6 +2054,9 @@ if (staleSpecOnly.length === 0 && staleCodeToSpec.length === 0) {
 // 5c. Documented error statuses
 // ═══════════════════════════════════════════════════
 //
+// Every documented operation that requires a credential (`security` other than
+// `[]`) declares 401, which `buildOpenApiSpec` adds.
+//
 // For every code-registered endpoint that IS documented, assert the spec
 // declares the error statuses the handler is STATICALLY CERTAIN to return:
 //   - a `requirePermission*` guard → 403
@@ -2079,11 +2091,23 @@ for (const [ep, inferred] of codeRouteStatuses) {
     errorStatusGaps.push(`${ep} → missing "${status}"`);
   }
 }
+let authenticatedOperations = 0;
+for (const [path, methods] of Object.entries(paths)) {
+  for (const [method, value] of Object.entries(methods)) {
+    const op = value as { security?: unknown[]; responses?: Record<string, unknown> };
+    if (op.security?.length === 0) continue;
+    authenticatedOperations++;
+    if (!op.responses || !("401" in op.responses)) {
+      errorStatusGaps.push(`${method.toUpperCase()} ${path} → missing "401" (authenticated)`);
+    }
+  }
+}
 errorStatusGaps.sort();
 
 console.log(`  Endpoints with inferred error statuses: ${codeRouteStatuses.size}`);
+console.log(`  Authenticated operations: ${authenticatedOperations}`);
 if (errorStatusGaps.length === 0) {
-  console.log(`  OK — every guaranteed 400/403/429 is documented in the spec.`);
+  console.log(`  OK — every guaranteed 400/401/403/429 is documented in the spec.`);
 } else {
   exitCode = 1;
   console.log(
@@ -2091,7 +2115,9 @@ if (errorStatusGaps.length === 0) {
   );
   for (const g of errorStatusGaps) console.log(`    - ${g}`);
   console.log(
-    `\n  A \`requirePermission*\` guard always 403s, and \`parseBody(\` always 400s, on the ` +
+    `\n  An operation that requires a credential answers 401 without one: declare it, or ` +
+      `\`security: []\` when anonymous callers are served. ` +
+      `A \`requirePermission*\` guard always 403s, and \`parseBody(\` always 400s, on the ` +
       `failing path. Add the response to the endpoint in apps/api/src/openapi/paths/, or ` +
       `(if genuinely unreachable) waive it in ERROR_STATUS_ALLOWLIST in this file with a reason.`,
   );
@@ -2309,6 +2335,25 @@ if (errorBodies.gaps.length === 0 && errorBodies.stale.length === 0) {
     );
     for (const key of errorBodies.stale) console.log(`    - ${key}`);
   }
+}
+
+// ═══════════════════════════════════════════════════
+// 6c. Extensible code lists (scripts/lib/openapi-extensible-codes.ts)
+// ═══════════════════════════════════════════════════
+
+console.log(`\n  6c. Extensible Code Lists`);
+console.log(`  ---------------------------`);
+
+const codeListGaps = checkExtensibleCodeLists(openApiSpec);
+if (codeListGaps.length === 0) {
+  console.log(`  OK — every list item's code is an x-extensible-enum.`);
+} else {
+  exitCode = 1;
+  console.log(`\n  Closed code lists (${codeListGaps.length}):`);
+  for (const gap of codeListGaps) console.log(`    - ${gap}`);
+  console.log(
+    `\n  Declare the values with \`extensibleEnum()\` (apps/api/src/openapi/extensible-enum.ts).`,
+  );
 }
 
 // ═══════════════════════════════════════════════════

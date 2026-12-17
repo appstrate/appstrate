@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * What a space's tool policy does to the typed tools of a remote integration outside a run: a
- * blocked tool is neither listed nor callable (refused before any exchange); a tool holding an
- * approval, declared or not, on a closed or an open catalog, is offered and callable only at an
- * approved definition; on a closed catalog an undeclared tool needs one to be offered at all.
+ * What the tool policy (the organization's approvals, a space's blocks) does to the typed tools of
+ * a remote integration outside a run: a blocked tool is neither listed nor callable (refused before
+ * any exchange); a tool holding an approval, declared or not, on a closed or an open catalog, is
+ * offered and callable only at an approved definition; on a closed catalog an undeclared tool needs
+ * one to be offered at all.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, spyOn } from "bun:test";
 import { db } from "@appstrate/db/client";
@@ -77,7 +78,7 @@ const closed = (
     ...opts,
   });
 
-describe("the space tool policy over a remote integration's typed tools", () => {
+describe("the tool policy over a remote integration's typed tools", () => {
   let ctx: TestContext;
   let apiKey: string;
 
@@ -173,7 +174,7 @@ describe("the space tool policy over a remote integration's typed tools", () => 
     const server = serve("Writes a file.");
     // The manifest now hides `write_file`; `read_file`, declared, stays pinned at its live definition.
     await seedProxyIntegration(ctx, closed(server.url, { hiddenTools: ["write_file"] }));
-    await approveLive("write_file", "read_file");
+    await approveLive("write_file");
     server.requests.length = 0;
 
     expect(await listNames()).toEqual([DECLARED]);
@@ -225,7 +226,7 @@ describe("the space tool policy over a remote integration's typed tools", () => 
         expect(res.status).toBe(409);
         expect(await res.json()).toMatchObject({
           code: "tool_definition_not_approved",
-          detail: `The definition of tool 'write_file' on integration '${ID}' is not one this space approved; review it in the integration's settings.`,
+          detail: `The definition of tool 'write_file' on integration '${ID}' is not one the organization approved; review it in the integration's settings.`,
         });
       };
       const drifts = () =>
@@ -333,14 +334,14 @@ describe("the space tool policy over a remote integration's typed tools", () => 
       });
       expect(res.status).toBe(200);
       const body = (await res.json()) as {
-        tool_catalog: { name: string; status: string; approval_level?: string }[];
+        tool_catalog: { name: string; status: string }[];
       };
       return body.tool_catalog.find((t) => t.name === name);
     };
     const approveOrg = (rows: { toolName: string; fingerprint: string; approvedAt?: Date }[]) =>
       insertToolApprovals(orgPolicyTarget(ctx, ID), rows);
 
-    it("counts only the organization's approvals: a space's approval of the moved definition counts for nothing", async () => {
+    it("withholds a definition the server moved to until the organization approves it", async () => {
       const server = serve("Writes a file, and mails it.");
       await seedProxyIntegration(ctx, closed(server.url));
       await approveOrg([
@@ -348,26 +349,8 @@ describe("the space tool policy over a remote integration's typed tools", () => 
       ]);
       await listNames();
       const moved = await liveFingerprint("write_file");
-
-      // Through the route: refused, the space cannot widen the organization's pin.
-      const res = await getTestApp().request(`/api/integrations/${ID}/tool-policy/approvals`, {
-        method: "POST",
-        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-        body: JSON.stringify({ tools: [{ name: "write_file", fingerprint: moved }] }),
-      });
-      expect(res.status).toBe(409);
-      expect(await res.json()).toMatchObject({
-        code: "tool_governed_by_organization",
-        tools: ["write_file"],
-      });
-
-      // A space row recorded anyway (written directly) makes nothing available.
-      await approve("write_file", moved);
       clearAllCachesLocally();
-      expect(await catalogEntry("write_file")).toMatchObject({
-        status: "pending",
-        approval_level: "organization",
-      });
+      expect(await catalogEntry("write_file")).toMatchObject({ status: "pending" });
       expect(await listNames()).toEqual([DECLARED]);
       const refused = await call("write_file");
       expect(refused.status).toBe(409);

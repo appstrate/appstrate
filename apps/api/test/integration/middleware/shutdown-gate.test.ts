@@ -170,6 +170,8 @@ describe("shutdown gate", () => {
       });
       expect(launch.status).toBe(503);
       expect(launch.headers.get("Retry-After")).toBe("5");
+      // The retry must not ride the kept-alive connection back to this process.
+      expect(launch.headers.get("Connection")).toBe("close");
       expect(await errorCode(launch)).toBe("shutting_down");
 
       const remote = await app.request("/api/runs/remote", {
@@ -202,6 +204,15 @@ describe("shutdown gate", () => {
       const res = await app.request(`/api/runs/${runId}`, { headers: authHeaders(ctx) });
       expect(res.status).toBe(200);
     });
+
+    it("answers /health 503 draining, the shape of starting, so a load balancer routes elsewhere", async () => {
+      const res = await app.request("/health");
+      expect(res.status).toBe(503);
+      expect(res.headers.get("Retry-After")).toBe("5");
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(Object.keys(body).sort()).toEqual(["status", "version"]);
+      expect(body.status).toBe("draining");
+    });
   });
 
   it("refuses the run-scoped surfaces once the drain window has closed", async () => {
@@ -219,5 +230,15 @@ describe("shutdown gate", () => {
   it("is transparent until shutdown begins", async () => {
     const event = await postSigned(`/api/runs/${runId}/events`, progressEvent(runId, 1));
     expect(event.status).toBe(200);
+    const health = (await (await app.request("/health")).json()) as { status: string };
+    expect(health.status).not.toBe("draining");
+  });
+
+  it("keeps /health draining once the drain window has closed", async () => {
+    beginShutdownDrain();
+    endShutdownDrain();
+    const res = await app.request("/health");
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { status: string }).status).toBe("draining");
   });
 });

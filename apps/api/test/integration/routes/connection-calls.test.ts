@@ -13,11 +13,16 @@
  * the journal's single writer: its own cases close the file. A call toward an integration that
  * binds no connection is journaled with `connection_id` NULL: the space door lists it, no owner
  * door can.
+ *
+ * The connection lists read the same journal for each connection's last use (`lastUsedAt`): the
+ * account list for every row (the caller owns them all), the space list for the rows a journal
+ * reader may see (their owner, a holder of `integrations:configure` in the space), with no key for
+ * anyone else.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
-import { connectionCalls } from "@appstrate/db/schema";
+import { connectionCalls, packages } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
@@ -29,6 +34,12 @@ import {
 import { seedApiKey, seedEndUser, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import { walkLinkPages } from "../../helpers/pagination.ts";
 import { seedIntegrationConnection } from "../../helpers/run-connection-fixtures.ts";
+import { seedShares } from "../../helpers/connection-shares.ts";
+import {
+  httpHeaderDelivery,
+  localIntegrationManifest,
+} from "../../helpers/integration-manifests.ts";
+import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
   recordConnectionCalls,
   type ConnectionCall,
@@ -409,6 +420,188 @@ describe("connection call journal routes", () => {
         "req_1",
         "req_0",
       ]);
+    });
+  });
+
+  // ─── Last use on the connection lists ──────────────────
+
+  describe("lastUsedAt on the connection lists", () => {
+    interface ListedConnection {
+      id?: string;
+      connection_id?: string;
+      reconnected_at: string | null;
+      lastUsedAt?: string | null;
+    }
+
+    async function meConnections(
+      headers: Record<string, string> = authHeaders(ctx),
+    ): Promise<Map<string, ListedConnection>> {
+      const body = (await page("/api/me/connections", headers)) as unknown as {
+        data: { connections: ListedConnection[] }[];
+      };
+      return new Map(
+        body.data.flatMap((group) => group.connections.map((row) => [row.connection_id!, row])),
+      );
+    }
+
+    async function spaceConnections(viewer: TestContext): Promise<Map<string, ListedConnection>> {
+      const body = (await page(
+        `/api/integrations/${CRM}/connections`,
+        authHeaders(viewer),
+      )) as unknown as { data: ListedConnection[] };
+      return new Map(body.data.map((row) => [row.id!, row]));
+    }
+
+    it("GET /api/me/connections: the newest call's start, else its recording time, else null; never another connection's", async () => {
+      const quiet = await seedIntegrationConnection(ctx, CRM);
+      const used = await seedIntegrationConnection(ctx, CRM);
+      const unstamped = await seedIntegrationConnection(ctx, MAIL);
+      // The newest row wins, not the latest start: a run reports its calls in batches.
+      await record(used, { calledAt: new Date("2026-01-01T00:00:00.000Z") });
+      await record(used, { calledAt: new Date("2026-03-01T00:00:00.000Z") });
+      await record(used, { calledAt: new Date("2026-02-01T00:00:00.000Z") });
+      // A call whose start was not recorded falls back on when its row was written.
+      await record(unstamped, { integrationId: MAIL });
+      await db
+        .update(connectionCalls)
+        .set({ calledAt: null })
+        .where(eq(connectionCalls.connectionId, unstamped));
+      const [unstampedRow] = await db
+        .select({ createdAt: connectionCalls.createdAt })
+        .from(connectionCalls)
+        .where(eq(connectionCalls.connectionId, unstamped));
+      // Another member's call journaled with a connection of theirs.
+      await record(await seedIntegrationConnection(colleague, CRM));
+
+      const listed = await meConnections();
+
+      expect(listed.size).toBe(3);
+      expect(listed.get(quiet)).toMatchObject({ lastUsedAt: null, reconnected_at: null });
+      expect(listed.get(used)?.lastUsedAt).toBe("2026-02-01T00:00:00.000Z");
+      expect(listed.get(unstamped)?.lastUsedAt).toBe(unstampedRow!.createdAt.toISOString());
+    });
+
+    it("GET /api/me/connections: a credential bound to a space reads the last call made there, not a newer one elsewhere", async () => {
+      const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
+      const connectionId = await seedIntegrationConnection(ctx, CRM);
+      await record(connectionId, { calledAt: new Date("2026-01-01T00:00:00.000Z") });
+      await record(connectionId, {
+        spaceId: elsewhere.id,
+        calledAt: new Date("2026-02-01T00:00:00.000Z"),
+      });
+      const key = await seedApiKey({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        createdBy: ctx.user.id,
+        scopes: ["integrations:read"],
+      });
+
+      const bound = await meConnections({ Authorization: `Bearer ${key.rawKey}` });
+      expect(bound.get(connectionId)?.lastUsedAt).toBe("2026-01-01T00:00:00.000Z");
+      // The session is confined to nothing: the newest call, wherever it was made.
+      expect((await meConnections()).get(connectionId)?.lastUsedAt).toBe(
+        "2026-02-01T00:00:00.000Z",
+      );
+    });
+
+    it("GET /api/integrations/{packageId}/connections: the owner and the space's governor read it, no one else", async () => {
+      const mine = await seedIntegrationConnection(ctx, CRM);
+      const theirs = await seedIntegrationConnection(colleague, CRM);
+      const theirsUnused = await seedIntegrationConnection(colleague, CRM);
+      await seedShares(mine, [ctx.defaultSpaceId]);
+      await seedShares(theirs, [ctx.defaultSpaceId]);
+      await seedShares(theirsUnused, [ctx.defaultSpaceId]);
+      await record(mine, { calledAt: new Date("2026-04-01T00:00:00.000Z") });
+      await record(theirs, { calledAt: new Date("2026-05-01T00:00:00.000Z") });
+
+      // The org owner holds `integrations:configure` here: every row's last use.
+      const governed = await spaceConnections(ctx);
+      expect(governed.get(mine)?.lastUsedAt).toBe("2026-04-01T00:00:00.000Z");
+      expect(governed.get(theirs)?.lastUsedAt).toBe("2026-05-01T00:00:00.000Z");
+      expect(governed.get(theirsUnused)).toMatchObject({ lastUsedAt: null });
+
+      // A member without it reads their own rows' last use, and nothing of another's shared row.
+      const member = await spaceConnections(colleague);
+      expect(member.get(theirs)?.lastUsedAt).toBe("2026-05-01T00:00:00.000Z");
+      expect(member.get(theirsUnused)).toMatchObject({ lastUsedAt: null });
+      expect(member.get(mine)).toBeDefined();
+      expect(member.get(mine)).not.toHaveProperty("lastUsedAt");
+      expect(member.get(mine)?.reconnected_at).toBeNull();
+    });
+
+    it("GET /api/integrations/{packageId}/connections: the governor reads another's row through the space's calls only", async () => {
+      const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
+      const theirs = await seedIntegrationConnection(colleague, CRM);
+      await seedShares(theirs, [ctx.defaultSpaceId]);
+      const elsewhereCall = {
+        spaceId: elsewhere.id,
+        actor: { type: "user" as const, id: colleague.user.id },
+        calledAt: new Date("2026-06-01T00:00:00.000Z"),
+      };
+      await record(theirs, elsewhereCall);
+
+      // The space's journal shows the governor no call: neither does the list.
+      expect((await page(SPACE_DOOR)).data).toEqual([]);
+      expect((await spaceConnections(ctx)).get(theirs)).toMatchObject({ lastUsedAt: null });
+
+      // A call made in the space is the one it reads, though a newer one was made elsewhere.
+      await record(theirs, { calledAt: new Date("2026-05-01T00:00:00.000Z") });
+      await record(theirs, { ...elsewhereCall, calledAt: new Date("2026-07-01T00:00:00.000Z") });
+      expect((await spaceConnections(ctx)).get(theirs)?.lastUsedAt).toBe(
+        "2026-05-01T00:00:00.000Z",
+      );
+      // Its owner reads every call made with it.
+      expect((await spaceConnections(colleague)).get(theirs)?.lastUsedAt).toBe(
+        "2026-07-01T00:00:00.000Z",
+      );
+    });
+
+    it("GET /api/integrations/{packageId}: each auth's connections carry it under the same rule", async () => {
+      // The detail lists the connections of the auths its manifest declares, where it is placed.
+      await db
+        .update(packages)
+        .set({
+          homeSpaceId: ctx.defaultSpaceId,
+          draftManifest: localIntegrationManifest({
+            name: CRM,
+            version: "1.0.0",
+            auths: {
+              primary: {
+                type: "api_key",
+                authorizedUris: ["https://api.example.com/**"],
+                credentialFields: ["api_key"],
+                delivery: httpHeaderDelivery({ name: "X-Api-Key", field: "api_key" }),
+              },
+            },
+          }),
+        })
+        .where(eq(packages.id, CRM));
+      await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, CRM);
+      const mine = await seedIntegrationConnection(ctx, CRM);
+      const theirs = await seedIntegrationConnection(colleague, CRM);
+      await seedShares(mine, [ctx.defaultSpaceId]);
+      await seedShares(theirs, [ctx.defaultSpaceId]);
+      await record(mine, { calledAt: new Date("2026-04-01T00:00:00.000Z") });
+      await record(theirs, { calledAt: new Date("2026-05-01T00:00:00.000Z") });
+
+      const detail = async (viewer: TestContext) => {
+        const res = await app.request(`/api/integrations/${CRM}`, { headers: authHeaders(viewer) });
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as {
+          auths: { auth_key: string; connections: ListedConnection[] }[];
+        };
+        const primary = body.auths.find((auth) => auth.auth_key === "primary")!;
+        return new Map(primary.connections.map((row) => [row.id!, row]));
+      };
+
+      const owner = await detail(ctx);
+      expect(owner.get(mine)?.lastUsedAt).toBe("2026-04-01T00:00:00.000Z");
+      expect(owner.get(theirs)?.lastUsedAt).toBe("2026-05-01T00:00:00.000Z");
+
+      const member = await detail(colleague);
+      expect(member.get(theirs)?.lastUsedAt).toBe("2026-05-01T00:00:00.000Z");
+      expect(member.get(mine)).toBeDefined();
+      expect(member.get(mine)).not.toHaveProperty("lastUsedAt");
     });
   });
 

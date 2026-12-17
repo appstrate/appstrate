@@ -21,6 +21,7 @@ import { useColumnVisibility } from "../stores/column-visibility-store";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { RunStatus } from "@appstrate/core/run-status";
 import type { RunSpaceScope } from "../lib/space-filter";
+import type { RunPeriod } from "../lib/run-period";
 import { KeysetListFooter, type ColumnMenuSpec } from "./list-toolbar";
 import { PlayCircle } from "lucide-react";
 
@@ -41,6 +42,10 @@ interface RunListProps {
   status?: RunStatus[];
   /** Free text: the agent a run executed, the error it ended on, its number. */
   search?: string;
+  /** One agent's runs in a list of several agents' (the runs page's filter): unlike `packageId`, each row keeps naming its agent. */
+  agent?: string;
+  period?: RunPeriod;
+  unread?: boolean;
   /** Every space the reader reaches instead of the current one; each row then names its space. */
   spanning?: boolean;
   /** With `spanning`: only the runs of these spaces (the runs page's space filter). */
@@ -65,6 +70,9 @@ export function RunList({
   kind,
   status,
   search,
+  agent,
+  period,
+  unread,
   spanning = false,
   spaces,
   toolbar,
@@ -91,7 +99,7 @@ export function RunList({
   const querySearch = search ? debouncedSearch : "";
 
   const query = useRuns({
-    packageId,
+    packageId: packageId ?? agent,
     scheduleId,
     user,
     kind,
@@ -99,6 +107,8 @@ export function RunList({
     spanning,
     spaces,
     search: querySearch || undefined,
+    period,
+    unread,
   });
   const { data, isLoading, isError, error } = query;
 

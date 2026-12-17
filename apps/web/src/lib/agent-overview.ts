@@ -12,3 +12,25 @@ export function latestMemoryDate(
     .filter((date): date is string => Boolean(date))
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 }
+
+/** The URL names of an agent's runs tab list (`usePanelListParams`). */
+export const AGENT_RUN_PARAMS = {
+  status: "agentRunStatus",
+  user: "agentRunUser",
+  period: "agentRunPeriod",
+  read: "agentRunRead",
+  q: "agentRunSearch",
+} as const;
+
+/** An overview counter's link query: its tab narrowed by `filter` alone, nothing left over. */
+export function counterQuery(
+  current: string,
+  hash: "#runs" | "#memory",
+  filter?: readonly [name: string, value: string],
+): URLSearchParams {
+  const search = new URLSearchParams(current);
+  if (hash === "#runs") for (const name of Object.values(AGENT_RUN_PARAMS)) search.delete(name);
+  if (hash === "#memory") search.delete("agentMemory");
+  if (filter) search.set(...filter);
+  return search;
+}

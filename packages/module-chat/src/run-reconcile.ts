@@ -51,8 +51,9 @@ import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { files, runs } from "@appstrate/db/schema";
 import { fileUri } from "@appstrate/core/file-uri";
+import { runPath } from "@appstrate/core/dashboard-addresses";
 import { persistNotice } from "./persistence.ts";
-import { buildRunPageHref, UNNAMED_FILE } from "./ui/run-events.ts";
+import { UNNAMED_FILE } from "./ui/run-events.ts";
 import { logger } from "./logger.ts";
 
 /** One file named in the notice. */
@@ -110,10 +111,17 @@ export function runNoticeText(input: {
   packageId: string | null;
   status: string;
   files: readonly NoticedFile[];
-  /** The run's space: the link enters it. */
-  enterSpaceId: string;
+  /** The run's space and its organization's id (stored text: a slug rename keeps it working). */
+  runPage: { orgId: string; spaceId: string };
 }): string {
-  const href = buildRunPageHref(input.packageId ?? undefined, input.runId, input.enterSpaceId);
+  // The notice is persisted text in the transcript: no host is at hand to build the link.
+  const href = input.packageId
+    ? runPath(
+        { org: input.runPage.orgId, space: input.runPage.spaceId },
+        input.packageId,
+        input.runId,
+      )
+    : undefined;
   const lines = input.files.map(
     (file) => `- ${renderNoticeName(file.name)} (${file.size} o) — \`${fileUri(file.id)}\``,
   );
@@ -199,7 +207,7 @@ export async function reconcileChatRun(input: { runId: string; orgId: string }):
       packageId: run.packageId,
       status: run.status,
       files: published,
-      enterSpaceId: run.spaceId,
+      runPage: { orgId: input.orgId, spaceId: run.spaceId },
     }),
   });
   if (posted) {

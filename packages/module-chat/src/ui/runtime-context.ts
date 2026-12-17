@@ -31,7 +31,17 @@
 
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import type { PickerConfig, PickerCredential } from "@appstrate/ui/components/model-picker-groups";
+import type { PackageType } from "@appstrate/core/validation";
+import type { OrgSettingsSection } from "@appstrate/core/dashboard-addresses";
 import type { ModelSizing } from "./model-fit.ts";
+
+/**
+ * The organization pages the chat points a reader to: a settings page, or their own models.
+ * @typeContract
+ */
+export type ChatOrgRest = `settings/${OrgSettingsSection}` | "me/models";
+
+export type ChatOrgHref = (rest: ChatOrgRest) => string;
 
 export type GetHeaders = () => Record<string, string>;
 
@@ -57,12 +67,13 @@ export interface ChatTransport {
 }
 
 /**
- * The host's rendering of spaces by id (its tile and name, every space shown). The module
- * names the spaces a conversation touched, and the space of a tool call, through it.
+ * The host's rendering of spaces by id: a space's tile and name, several stacked with the first
+ * one named and the others counted. The module names the spaces a conversation touched, and the
+ * space of a tool call, through it.
  */
 export type RenderSpaces = (
   spaceIds: readonly string[],
-  /** `tilesOnly`: the tiles alone, no name (two at most, then « +N »), for a line with no room for it. */
+  /** `tilesOnly`: the tiles alone, no name (three at most, then « +N »), for a line with no room for it. */
   options?: { tilesOnly?: boolean },
 ) => ReactNode;
 
@@ -104,10 +115,8 @@ export function jsonInit(method: string, body: unknown): RequestInit {
 /**
  * Selecting a conversation = changing the host URL (the single source of truth).
  * The list (`thread-list.tsx`) calls this on click; the host navigates and the
- * keyed `<Conversation>` remounts on the new id. `null` means "new conversation"
- * (`/chat`). Carried through context so module-chat never imports a router.
- *
- * A conversation opens in place, whatever the list's filter.
+ * keyed `<Conversation>` remounts on the new id. `null` means "new conversation". Carried
+ * through context so module-chat never imports a router.
  */
 export type SelectConversation = (id: string | null) => void;
 
@@ -253,11 +262,18 @@ export interface ChatHost {
   /** Names spaces. */
   renderSpaces: RenderSpaces;
   /**
-   * Where an in-app `path` opens for a row of `spaceId`: the host names the space in the link when
-   * it is not the working one (its `?enterSpace=` convention), else returns `path` unchanged.
-   * `undefined` when the host would not open it for this reader: the chat then shows no link.
+   * A run's page in the space its call named (`spaceId`; the host's scope when unknown). The host
+   * owns the address grammar. `undefined` when the host would not open it for this reader: no link.
    */
-  linkInSpace: (path: string, spaceId: string | undefined) => string | undefined;
+  runHref: (packageId: string, runId: string, spaceId: string | undefined) => string | undefined;
+  /** A package's page, in the space of the call that created it; `undefined` as {@link runHref}. */
+  packageHref: (
+    type: PackageType,
+    packageId: string,
+    spaceId: string | undefined,
+  ) => string | undefined;
+  /** A page of the organization (an administrator's fix). */
+  orgHref: ChatOrgHref;
   /**
    * A hook returning a space's plain name by id (`undefined` for one the caller does not reach),
    * for the accessible names that carry a space's name where `renderSpaces`' node would not.

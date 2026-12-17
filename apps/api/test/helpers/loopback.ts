@@ -10,7 +10,8 @@ import type { TestContext } from "./auth.ts";
 /**
  * `member`'s loopback headers in `orgId`, capped at `permissions`. `spaceIds` is the space
  * allowlist the bearer carries (`AuthResolution.spaceIds`, `credentialSpaceIds`); absent, it is
- * unbound. `chatSessionId` is the conversation the turn's bearer names as issuing it.
+ * unbound. `chatSessionId` is the conversation the turn's bearer names as issuing it, and
+ * `originSpaceId` the space it was opened in (absent: opened from « Tous les espaces »).
  */
 export function loopbackHeaders(
   member: Pick<TestContext, "user">,
@@ -22,6 +23,7 @@ export function loopbackHeaders(
     /** Whether `spaceIds` is a limit the person chose (a limited conversation); default `true`. */
     restricted?: boolean;
     chatSessionId?: string;
+    originSpaceId?: string;
     /** The role preview the turn runs under, as the chat signs it. */
     viewAs?: ViewAsPersona;
   },
@@ -36,6 +38,7 @@ export function loopbackHeaders(
     spaceIds: options.spaceIds,
     restricted: options.restricted ?? true,
     chatSessionId: options.chatSessionId,
+    originSpaceId: options.originSpaceId,
     viewAs: options.viewAs,
   });
   return { Authorization: `Bearer ${token}`, "X-Org-Id": orgId };

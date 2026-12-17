@@ -33,13 +33,16 @@ afterAll(() => {
 const ACTING = ["spc_a"];
 
 /** The host's space services, as the shell passes them. */
-const { canIn, attachTarget, renderSpaces, linkInSpace, useSpaceLabelOf } = testHost();
+const { canIn, attachTarget, renderSpaces, runHref, packageHref, orgHref, useSpaceLabelOf } =
+  testHost();
 const SPACE_PROPS = {
   onOpenFile: () => {},
   canIn,
   attachTarget,
   renderSpaces,
-  linkInSpace,
+  runHref,
+  packageHref,
+  orgHref,
   useSpaceLabelOf,
 };
 

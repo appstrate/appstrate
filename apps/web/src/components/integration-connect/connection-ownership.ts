@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { GovernanceLevel } from "@appstrate/shared-types";
+
 interface ConnectionOwnerFields {
   owner_type: "user" | "end_user";
   owner_id: string;
@@ -10,12 +12,28 @@ export function isConnectionOwnedBy(c: ConnectionOwnerFields, userId: string | u
   return c.owner_type === "user" && !!userId && c.owner_id === userId;
 }
 
-/** `settings` key for why a locked connection refuses unshare/delete; null when unlocked. */
+/**
+ * `settings` key for why a locked connection refuses unshare/delete; null when unlocked. A lock
+ * the organization imposes (`level: organization`) is changed in « Tous les espaces », so
+ * `canConfigure` is then the caller's `org-integrations:configure`, else the space's
+ * `integrations:configure`.
+ */
 export function connectionLockHintKey(
   lockedBy: "admin_pin" | "org_default" | null | undefined,
+  level: GovernanceLevel | null | undefined,
   canConfigure: boolean,
 ) {
   if (!lockedBy) return null;
+  if (level === "organization") {
+    if (lockedBy === "admin_pin") {
+      return canConfigure
+        ? "integration.connection.lock.orgPin"
+        : "integration.connection.lock.orgPinAsk";
+    }
+    return canConfigure
+      ? "integration.connection.lock.orgDefault"
+      : "integration.connection.lock.orgDefaultAsk";
+  }
   if (lockedBy === "admin_pin") {
     return canConfigure
       ? "integration.connection.lock.adminPin"

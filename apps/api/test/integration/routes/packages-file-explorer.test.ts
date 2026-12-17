@@ -994,7 +994,8 @@ describe("package file explorer", () => {
     });
 
     it("emits Vary on 200 AND 304 of both routes", async () => {
-      const expected = "X-Org-Id, X-Space-Id";
+      // The bytes depend on the organization, not on the space the request enters (#2689).
+      const expected = "X-Org-Id";
 
       const { res: index } = await listFiles(ctx, id);
       expect(index.headers.get("Vary")).toBe(expected);

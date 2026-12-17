@@ -3,7 +3,7 @@ import { Badge } from "@appstrate/ui/components/badge";
 import { useId, type ReactNode } from "react";
 import { Activity, CircleX, TriangleAlert } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
-import { Link, type To } from "react-router-dom";
+import { Link, type To } from "react-router";
 
 export function HealthIssueBadge({
   children,

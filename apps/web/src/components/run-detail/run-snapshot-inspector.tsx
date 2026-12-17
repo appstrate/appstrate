@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -24,14 +24,13 @@ import { RunCostReadout } from "../run-cost-readout";
 import { Modal } from "../modal";
 import { useFiles, type FileDto } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
 import { DocumentListPanel } from "../document-list-panel";
 import { JsonView } from "../json-view";
 import { runFileDirection } from "../../lib/files";
 import { formatDateField } from "../../lib/format-date";
-import { runConnectionRows } from "../../lib/run-connections";
+import { connectionSourceKey, runConnectionRows } from "../../lib/run-connections";
 import { runErrorText } from "../../lib/run-error";
 import { getRunTriggerActor, getRunTriggerType } from "../../lib/run-trigger";
 import type { ExecutionEntry } from "../log-utils";
@@ -44,13 +43,14 @@ import { useUrlModal } from "../../hooks/use-url-modal";
 import type { RunModelFallback } from "../../lib/run-model-fallback";
 import { RunWarnings } from "./run-warnings";
 import { formatNumber } from "../../lib/format-number";
-import { scheduleDetailPath } from "../../lib/package-paths";
+import { scheduleRest } from "../../lib/addresses";
 import { readRunContext } from "../run-context";
 import { ContextGaugeReadout } from "./run-context-gauge";
 import { Fact, FactGrid } from "@appstrate/ui/components/fact-grid";
 import { OperationalStat } from "../operational-stat";
 import { SkeletonLine } from "../skeleton-line";
 import { cn } from "@appstrate/ui/cn";
+import { useStudioPath, useCurrentSpaceId } from "../../hooks/use-scope";
 
 export function RunSnapshotInspector({
   run,
@@ -83,6 +83,7 @@ export function RunSnapshotInspector({
 }) {
   const { t } = useTranslation("agents");
   const turnsParam = useUrlModal("turns");
+  const studio = useStudioPath();
   // The run's whole file container (the query the Results tab reads too): its
   // inputs are what it consumed, uploads and files chained in from earlier runs.
   const filesQuery = useFiles({ runId: run.id, limit: 100 });
@@ -174,7 +175,7 @@ export function RunSnapshotInspector({
                   <Fact label={t("run.triggerType.schedule")}>
                     <Link
                       className="text-primary hover:underline"
-                      to={scheduleDetailPath(run.scheduleId)}
+                      to={studio(scheduleRest(run.scheduleId))}
                     >
                       {run.schedule_name || t("schedule.unnamed")}
                     </Link>
@@ -338,37 +339,43 @@ export function RunSnapshotInspector({
             {connections.length > 0 && (
               <DetailSectionCard title={t("run.infoConnections")} icon={Link2}>
                 <FactGrid columns={1}>
-                  {connections.map(({ integrationId, bound, unboundCause }) => (
-                    <Fact key={integrationId} label={integrationId}>
-                      {unboundCause !== null ? (
-                        <span
-                          className="flex flex-col"
-                          data-testid={`run-integration-unbound-${integrationId}`}
-                        >
-                          <span className="text-muted-foreground">
-                            {t("run.integrationUnbound")}
-                          </span>
-                          <span className="text-muted-foreground text-xs">{unboundCause}</span>
-                        </span>
-                      ) : (
-                        <span className="flex flex-col">
-                          {bound.map((connection, i) => (
-                            <span key={`${connection.label}-${i}`}>
-                              {[
-                                connection.label,
-                                connection.account_id,
-                                t(`run.connSource.${connection.source}`, {
-                                  defaultValue: connection.source,
-                                }),
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
+                  {connections.map(
+                    ({ integrationId, bound, unboundCause, servedWithoutConnection }) => (
+                      <Fact key={integrationId} label={integrationId}>
+                        {unboundCause !== null ? (
+                          <span
+                            className="flex flex-col"
+                            data-testid={`run-integration-unbound-${integrationId}`}
+                          >
+                            <span className="text-muted-foreground">
+                              {t(
+                                servedWithoutConnection
+                                  ? "run.integrationServedWithoutConnection"
+                                  : "run.integrationUnbound",
+                              )}
                             </span>
-                          ))}
-                        </span>
-                      )}
-                    </Fact>
-                  ))}
+                            <span className="text-muted-foreground text-xs">{unboundCause}</span>
+                          </span>
+                        ) : (
+                          <span className="flex flex-col">
+                            {bound.map((connection, i) => (
+                              <span key={`${connection.label}-${i}`}>
+                                {[
+                                  connection.label,
+                                  connection.account_id,
+                                  t(connectionSourceKey(connection), {
+                                    defaultValue: connection.source,
+                                  }),
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </Fact>
+                    ),
+                  )}
                 </FactGrid>
               </DetailSectionCard>
             )}

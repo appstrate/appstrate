@@ -313,7 +313,7 @@ export function createAuthBootstrapRouter(): Hono {
           // Best-effort post-bootstrap (default space + agent). On failure
           // we still return 200 — the org/user exist and login works —
           // but surface a `warnings` array so the SPA can show a "default
-          // space provisioning failed, retry by visiting /settings/spaces"
+          // space provisioning failed, retry by visiting /o/<org>/settings/spaces"
           // banner. `createDefaultSpace` is idempotent so any
           // subsequent call (manual or boot-time backfill) self-heals.
           await triggerPostBootstrapOrg({

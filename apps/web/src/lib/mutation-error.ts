@@ -148,10 +148,22 @@ function loginRejectedMessage(details: Record<string, unknown> | undefined): str
   return i18n.t("apiError.login_rejected", { ns: "common" });
 }
 
+/** A `connection_pinned`, said by its `level` and `layer` members; the generic sentence without them. */
+const CONNECTION_PINNED_KEYS: Record<string, string> = {
+  "space:admin_pin": "error.connectionPinnedSpacePin",
+  "space:org_default": "error.connectionPinnedSpaceDefault",
+  "organization:admin_pin": "error.connectionPinnedOrgPin",
+  "organization:org_default": "error.connectionPinnedOrgDefault",
+};
+
 /** The translated sentence for a failure, or `null` when it carries no code this SPA knows. */
 function translated(err: unknown): string | null {
   if (!(err instanceof ApiError)) return null;
   if (err.code === "login_rejected") return loginRejectedMessage(err.details);
+  if (err.code === "connection_pinned") {
+    const key = CONNECTION_PINNED_KEYS[`${err.details?.level}:${err.details?.layer}`];
+    return i18n.t(key ?? REFUSAL_ERROR_KEYS.connection_pinned, { ns: "agents" });
+  }
   const [first, ...others] = err.code === "validation_failed" ? fieldErrors(err) : [];
   if (!first) return refusalMessage(err);
   // An item code with no sentence keeps the server's own summary, count included.

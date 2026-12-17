@@ -412,6 +412,7 @@ function SummaryActivity({
                   <IntegrationLogoStackSkeleton />
                 ) : (
                   <IntegrationLogoStack
+                    tilesOnly
                     integrations={reached.integrations.map((integration) => ({
                       id: integration.id,
                       name: integration.display_name,

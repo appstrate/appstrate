@@ -5,6 +5,7 @@
 import { describe, it, expect } from "bun:test";
 import { ACROSS_SPACES, paginatedRunsKeys } from "../../lib/query-keys.ts";
 import { keepsRunRows } from "../use-paginated-runs.ts";
+import type { RunPeriod } from "../../lib/run-period.ts";
 
 const key = (
   overrides: {
@@ -13,6 +14,7 @@ const key = (
     limit?: number;
     spaceKind?: "team" | "personal";
     spaceIds?: string;
+    period?: RunPeriod;
   } = {},
 ) =>
   paginatedRunsKeys.list(
@@ -23,6 +25,7 @@ const key = (
     undefined,
     overrides.status,
     undefined,
+    overrides.period,
     overrides.spaceKind,
     overrides.spaceIds,
     overrides.search ?? "",
@@ -55,6 +58,9 @@ describe("keepsRunRows", () => {
 
   it("drops the rows when a filter changes", () => {
     expect(keepsRunRows(key(), key({ status: "failed" }))).toBe(false);
+    expect(keepsRunRows(key(), key({ period: "7d" }))).toBe(false);
+    expect(keepsRunRows(key({ period: "7d" }), key({ period: "24h" }))).toBe(false);
+    expect(keepsRunRows(key({ period: "7d" }), key())).toBe(false);
   });
 
   it("treats a list across spaces like any list: searching keeps, entering or leaving it drops", () => {
@@ -63,6 +69,7 @@ describe("keepsRunRows", () => {
         "org_1",
         ACROSS_SPACES,
         "/runs",
+        undefined,
         undefined,
         undefined,
         undefined,

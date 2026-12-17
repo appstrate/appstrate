@@ -95,12 +95,12 @@ import {
   ownRowInSpace,
   ownUsableInSpace,
   sharedInto,
-  usableByAnyUserInSpace,
   usableByItsOwnerIn,
   usableInSpace,
   type ConnectionCaller,
 } from "./connection-reach.ts";
 import { shareableSpaces } from "./connection-shares.ts";
+import { lastConnectionCallAt } from "./connection-calls.ts";
 import { orgPinCovers, orgPinInForceIn } from "./admin-pins-in-force.ts";
 import { lockIntegrationGovernances, teamSpaceOf } from "./governance-levels.ts";
 import { orgDefaultCovers, orgDefaultInForceIn, type DefaultState } from "./defaults-in-force.ts";
@@ -131,8 +131,9 @@ import {
   PLACEHOLDER_ACCOUNT_ID,
   displayAccountId,
   allowsUndeclaredTools,
-  getIntegrationSourceKind,
   isUnauthenticatedIntegration,
+  isConnectionOptional,
+  declaredConnectionRequirement,
   partitionScopesByAuthCatalog,
   readDefaultTools,
   type ConnectionCandidate,
@@ -171,7 +172,7 @@ import {
 } from "./integration-connection-resolver.ts";
 import { listSpaceDefaultsForResolver } from "./space-integration-defaults-service.ts";
 import { requireRunBoundMember } from "../lib/run-bound-connection.ts";
-import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
+import { sourceKindOrNone, type AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import type { IntegrationAuthStatus } from "@appstrate/shared-types";
 import {
   readIntegrationManifestForConnect,
@@ -188,7 +189,10 @@ import { recordAudit, trackAudit } from "./audit.ts";
 
 export type { IntegrationConnection as IntegrationConnectionSummary } from "@appstrate/shared-types";
 
-import type { IntegrationConnection as IntegrationConnectionSummary } from "@appstrate/shared-types";
+import type {
+  GovernanceLevel,
+  IntegrationConnection as IntegrationConnectionSummary,
+} from "@appstrate/shared-types";
 
 // ─────────────────────────────────────────────
 // Helpers
@@ -479,13 +483,23 @@ export async function selectAccessibleConnection(
 /**
  * {@link selectAccessibleConnection}'s selection, with the resolver's `not_connected` item when
  * nothing answers for that reason: the auth and scopes a connect flow would target.
+ * `servedWithoutConnection`: the resolver serves an optional connection without a credential.
  */
-async function selectConnection(
+export type ConnectionSelection =
+  | {
+      row: ResolvedConnectionRow | null;
+      notConnected?: ResolutionFieldError;
+      servedWithoutConnection?: false;
+    }
+  | { row: null; notConnected: ResolutionFieldError; servedWithoutConnection: true };
+
+/** {@link ConnectionSelection} of a proxy call: the selection {@link selectAccessibleConnection} makes. */
+export async function selectConnection(
   packageId: string,
   manifest: IntegrationManifest,
   namedConnectionId: string | null,
   context: ConnectionSelectionContext,
-): Promise<{ row: ResolvedConnectionRow | null; notConnected?: ResolutionFieldError }> {
+): Promise<ConnectionSelection> {
   let named = namedConnectionId?.toLowerCase() ?? null;
   const identity = actorIdentityOf(context.actor);
   const candidatesOf = (set: readonly SelectableRow[]) =>
@@ -552,7 +566,7 @@ async function selectConnection(
     rows = await listReachableConnections(context, reach, [packageId]);
   }
 
-  const { resolved, errors } = resolveConnections({
+  const { resolved, errors, servedWithoutConnection } = resolveConnections({
     requirements: [proxyRequirement(packageId, manifest, context.tool)],
     accessibleConnections: rows,
     pins: [],
@@ -573,6 +587,14 @@ async function selectConnection(
     throw mustChoose(packageId, candidates, reason, param.remedy);
   }
   if (error) throw resolutionConflict(error);
+  const anonymous = servedWithoutConnection[0];
+  if (anonymous) {
+    return {
+      row: null,
+      notConnected: translateResolutionError(anonymous),
+      servedWithoutConnection: true,
+    };
+  }
 
   const set = resolved[packageId]!.map((m) => rows.find((r) => r.id === m.connectionId)!);
   if (set.length === 1) return { row: toResolvedRow(set[0]!) };
@@ -595,6 +617,7 @@ async function selectConnection(
  *   - `must_choose`: several apply (or only colleagues' shared ones); a call names one.
  *   - `needs_reconnection`: the bound connection must be reconnected.
  *   - `none`: no connection in reach.
+ *   - `optional`: nothing in reach of an optional connection: a call goes without a credential.
  *   - `not_permitted`: no proxy permission, or `call_permission_required` (an enforced org
  *     default, and only `credential-proxy:call-own`).
  *   - `default_unavailable`: the org default cannot bind (a member gone or off-auth, an empty set,
@@ -613,6 +636,7 @@ export type ProxyConnectionStatus =
   | "must_choose"
   | "needs_reconnection"
   | "none"
+  | "optional"
   | "not_permitted"
   | "default_unavailable"
   | "unusable"
@@ -669,10 +693,14 @@ async function proxyConnectionOutcome(
   if (reach === "closed") return { status: "proxy_closed", imposed };
   const selection = { spaceId: context.spaceId, actor: context.actor, reach, spaceDefaults };
   return selectConnection(packageId, manifest, null, selection).then(
-    ({ row, notConnected }) =>
+    ({ row, notConnected, servedWithoutConnection }) =>
       row
         ? { status: "ready" as const, imposed, connectionId: row.id }
-        : { status: "none" as const, imposed, ...(notConnected ? { refusal: notConnected } : {}) },
+        : {
+            status: servedWithoutConnection ? ("optional" as const) : ("none" as const),
+            imposed,
+            ...(notConnected ? { refusal: notConnected } : {}),
+          },
     (err: unknown) => {
       if (!(err instanceof ApiError)) throw err;
       const refusal = err.fieldErrors?.[0] as ResolutionFieldError | undefined;
@@ -757,26 +785,6 @@ export async function listReachableConnections(
       context.principal && meConnectionAuthorityFilter(context.principal),
     ),
   );
-}
-
-/**
- * Of `userIds`, those whose usable connections in `spaceId` include `connectionId`: everyone when
- * it is shared into the space, else its owner when the space lets the owner bind it. One query.
- */
-export async function usersReachingConnection(
-  spaceId: string,
-  connectionId: string,
-  userIds: readonly string[],
-): Promise<string[]> {
-  if (userIds.length === 0) return [];
-  const [row] = await db
-    .select({ userId: integrationConnections.userId, shared: sql<boolean>`${sharedInto(spaceId)}` })
-    .from(integrationConnections)
-    .where(
-      and(eq(integrationConnections.id, connectionId), usableByAnyUserInSpace(spaceId, userIds)),
-    );
-  if (!row) return [];
-  return row.shared ? [...userIds] : userIds.filter((id) => id === row.userId);
 }
 
 function loadSelectableRows(where: SQL | undefined) {
@@ -1339,7 +1347,7 @@ async function reconnectRefusal(
     .limit(1);
   if (!client || meetsReconnectTeamAxis(needs, client)) return null;
   const naming =
-    needs.orgLevel === "admin_pin" ? "an organization pin" : "the organization's default";
+    needs.orgLevel.layer === "admin_pin" ? "an organization pin" : "the organization's default";
   return clientReachTooNarrow(
     clientRef,
     [],
@@ -1640,6 +1648,8 @@ export async function persistCredentialBundle(
 
   if (target.kind === "update-owned") {
     set.oauthResource = input.oauthResource ?? null;
+    // The owner re-acquired the credential: the one write that records a reconnect.
+    set.reconnectedAt = now;
     await assertSpaceInScope(target.scope);
     // The id must also match (packageId, authKey): otherwise a caller-supplied `connectionId`
     // could overwrite another integration's connection it owns. A mismatch matches no row (404).
@@ -2172,7 +2182,8 @@ export async function listedConnectionActions(
 /**
  * The resolver's `usable` set, each row projected for `caller` with the actions it holds and, for
  * its owner, the spaces it may share it into (`orgRole` `null`: none). `locked_by`: what a 409 would
- * refuse — an own row's delete, another's withdrawal from this space.
+ * refuse — an own row's delete, another's withdrawal from this space. `lastUsedAt` on each row a
+ * call-journal reader may see.
  */
 export async function listIntegrationConnections(
   scope: SpaceScope,
@@ -2206,17 +2217,29 @@ export async function listIntegrationConnections(
     rows,
     new Map(orgRole ? [[scope.orgId, orgRole]] : []),
   );
+  // A row's last use, as the call journal reads it to the caller: its owner, every call within the
+  // credential's binding; the space's governor, another's calls made in this space; anyone else,
+  // no `lastUsedAt` key.
+  const readsLastUse = (row: (typeof rows)[number]) => caller.governs || actorOwns(actor, row);
+  const [ownLastUse, spaceLastUse] = await Promise.all([
+    lastConnectionCallAt(own, { owner: caller.principal.binding }),
+    lastConnectionCallAt(caller.governs ? others : [], { space: scope }),
+  ]);
+  const lastUseOf = (row: (typeof rows)[number]) =>
+    (actorOwns(actor, row) ? ownLastUse : spaceLastUse).get(row.id)?.toISOString() ?? null;
   return rows.map((row) => {
     const rowShares = shares.get(row.id) ?? [];
     const view = connectionViewOf(caller.principal, row, scope.spaceId, rowShares);
     return {
       ...serializeIntegrationConnection(row, view),
       owner_name: ownerName(row),
-      locked_by: locks.get(row.id) ?? null,
+      locked_by: locks.get(row.id)?.layer ?? null,
+      locked_by_level: locks.get(row.id)?.level ?? null,
       allowed_actions: actionsOf(row, rowShares),
       ...(view.owner && row.userId !== null
         ? { shareable_spaces: shareable.get(row.id) ?? [] }
         : {}),
+      ...(readsLastUse(row) ? { lastUsedAt: lastUseOf(row) } : {}),
     };
   });
 }
@@ -2360,7 +2383,7 @@ export async function listUsableIntegrationsForActor(
       integration_package_id: integrationId,
       name: nameMap.get(integrationId) ?? integrationId,
       source,
-      source_kind: (governing && getIntegrationSourceKind(governing)) ?? "none",
+      source_kind: sourceKindOrNone(governing),
       active: isActive,
       via,
       // What a run would bind: nothing of an inactive integration.
@@ -2376,13 +2399,23 @@ export async function listUsableIntegrationsForActor(
   });
 }
 
-type ConnectionLock = NonNullable<IntegrationConnectionSummary["locked_by"]>;
+/** A pin or default naming a connection: its layer, its level, the space storing it, a pin's agent. */
+interface ConnectionLock {
+  layer: NonNullable<IntegrationConnectionSummary["locked_by"]>;
+  level: GovernanceLevel;
+  spaceId?: string | null;
+  agentPackageId?: string | null;
+}
+
+/** Which lock {@link connectionLocks} keeps for an id: a pin over a default, a space's over the organization's. */
+function lockRank(lock: ConnectionLock): number {
+  return (lock.layer === "admin_pin" ? 0 : 2) + (lock.level === "space" ? 0 : 1);
+}
 
 /**
- * Which of `ids` an admin pin or a default names (the pin wins), in `inSpaceId` when given (the
- * admin pin and default in force there, the organization's included), else anywhere: each binds
- * whole, so neither may lose a member. A member pin never locks — its owner's next run reports the
- * loss.
+ * Which of `ids` an admin pin or a default names, in `inSpaceId` when given (the admin pin and
+ * default in force there, the organization's included), else anywhere: each binds whole, so
+ * neither may lose a member. A member pin never locks — its owner's next run reports the loss.
  */
 export async function connectionLocks(
   executor: DbOrTx,
@@ -2400,7 +2433,11 @@ export async function connectionLocks(
     inForce: SQL | undefined,
   ) =>
     executor
-      .select({ connectionIds: table.connectionIds })
+      .select({
+        connectionIds: table.connectionIds,
+        spaceId: "spaceId" in table ? table.spaceId : sql<null>`NULL`,
+        agentPackageId: "packageId" in table ? table.packageId : sql<null>`NULL`,
+      })
       .from(table)
       .where(and(inForce, arrayOverlaps(table.connectionIds, [...ids])));
   const here = (inSpace: (spaceId: string) => SQL) =>
@@ -2421,12 +2458,20 @@ export async function connectionLocks(
     naming(orgIntegrationDefaults, here(orgDefaultInForceIn)),
   ]);
   const wanted = new Set(ids);
-  // Pins last, so they overwrite a default naming the same id.
-  for (const row of [...defaults, ...orgDefaults]) {
-    for (const id of row.connectionIds) if (wanted.has(id)) locks.set(id, "org_default");
-  }
-  for (const row of [...pins, ...orgPins]) {
-    for (const id of row.connectionIds) if (wanted.has(id)) locks.set(id, "admin_pin");
+  const named = [
+    [pins, "admin_pin", "space"],
+    [orgPins, "admin_pin", "organization"],
+    [defaults, "org_default", "space"],
+    [orgDefaults, "org_default", "organization"],
+  ] as const;
+  for (const [rows, layer, level] of named) {
+    for (const { connectionIds, spaceId, agentPackageId } of rows) {
+      const lock = { layer, level, spaceId, agentPackageId };
+      for (const id of connectionIds) {
+        const held = locks.get(id);
+        if (wanted.has(id) && (!held || lockRank(lock) < lockRank(held))) locks.set(id, lock);
+      }
+    }
   }
   return locks;
 }
@@ -2437,18 +2482,31 @@ export async function assertConnectionsUnpinned(
   ids: readonly string[],
   refused: string,
 ): Promise<void> {
-  const locks = new Set((await connectionLocks(tx, ids)).values());
-  if (locks.has("admin_pin")) throw connectionPinned(refused, "admin_pin");
-  if (locks.has("org_default")) throw connectionPinned(refused, "org_default");
+  const locks = [...(await connectionLocks(tx, ids)).values()];
+  const first = locks.sort((a, b) => lockRank(a) - lockRank(b))[0];
+  if (first) throw connectionPinned(refused, first);
 }
 
-/** 409 `connection_pinned`: `refused`, and which layer to remove the connection from first. */
+/**
+ * 409 `connection_pinned`: `refused`, and where to remove the connection from first, also as the
+ * extension members `layer`, `level`, `spaceId` (the space storing it, or for the
+ * organization's, the space it binds in when one is judged) and `agent_package_id` (a pin's).
+ */
 function connectionPinned(refused: string, lock: ConnectionLock): ApiError {
+  const org = lock.level === "organization";
+  const where =
+    lock.layer === "admin_pin"
+      ? `${org ? "an organization admin pin" : `an admin pin of space '${lock.spaceId}'`} names it for agent '${lock.agentPackageId}'. Remove it from that pin first`
+      : `${org ? "an organization default" : `the default of space '${lock.spaceId}'`} names it. Remove it from that default first`;
   return conflict(
     "connection_pinned",
-    lock === "admin_pin"
-      ? `${refused} while an admin has pinned it to one or more agents. Remove it from the pin(s) first.`
-      : `${refused} while an org default names it. Remove it from the default first.`,
+    `${refused} while ${where}${org ? ", at the organization level" : ""}.`,
+    {
+      layer: lock.layer,
+      level: lock.level,
+      ...(lock.spaceId ? { spaceId: lock.spaceId } : {}),
+      ...(lock.agentPackageId ? { agent_package_id: lock.agentPackageId } : {}),
+    },
   );
 }
 
@@ -2659,37 +2717,45 @@ export async function assertUnpinnedWhereLeaving(
   refused: (spaceId: string) => string,
 ): Promise<void> {
   if (leaving.length === 0) return;
+  const pinned = (
+    layer: ConnectionLock["layer"],
+    level: GovernanceLevel,
+    row: { spaceId: string; agentPackageId?: string | null },
+  ) => connectionPinned(refused(row.spaceId), { layer, level, ...row });
   /** The first space of `leaving` where an organization row of `table` names the leaving connection. */
-  const orgLevelLeavingSpace = async (
+  const orgLevelLeaving = async (
     table: typeof orgIntegrationPins | typeof orgIntegrationDefaults,
   ) => {
     const [row] = await tx
-      .select({ spaceId: sql<string>`lv.space_id` })
+      .select({
+        spaceId: sql<string>`lv.space_id`,
+        agentPackageId: "packageId" in table ? table.packageId : sql<null>`NULL`,
+      })
       .from(table)
       .innerJoin(sql`${leavingRows(leaving)}`, sql`${table.connectionIds} @> ARRAY[lv.id]`)
       .where(teamSpaceOf(table.orgId, sql`lv.space_id`))
       .orderBy(sql`lv.space_id`)
       .limit(1);
-    return row?.spaceId;
+    return row;
   };
   const [pin] = await tx
-    .select({ spaceId: integrationPins.spaceId })
+    .select({ spaceId: integrationPins.spaceId, agentPackageId: integrationPins.packageId })
     .from(integrationPins)
     .where(and(isNull(integrationPins.userId), namesLeavingConnection(leaving, integrationPins)))
     .orderBy(asc(integrationPins.spaceId))
     .limit(1);
-  if (pin) throw connectionPinned(refused(pin.spaceId), "admin_pin");
-  const orgPinSpace = await orgLevelLeavingSpace(orgIntegrationPins);
-  if (orgPinSpace) throw connectionPinned(refused(orgPinSpace), "admin_pin");
+  if (pin) throw pinned("admin_pin", "space", pin);
+  const orgPin = await orgLevelLeaving(orgIntegrationPins);
+  if (orgPin) throw pinned("admin_pin", "organization", orgPin);
   const [spaceDefault] = await tx
     .select({ spaceId: spaceIntegrationDefaults.spaceId })
     .from(spaceIntegrationDefaults)
     .where(namesLeavingConnection(leaving, spaceIntegrationDefaults))
     .orderBy(asc(spaceIntegrationDefaults.spaceId))
     .limit(1);
-  if (spaceDefault) throw connectionPinned(refused(spaceDefault.spaceId), "org_default");
-  const orgDefaultSpace = await orgLevelLeavingSpace(orgIntegrationDefaults);
-  if (orgDefaultSpace) throw connectionPinned(refused(orgDefaultSpace), "org_default");
+  if (spaceDefault) throw pinned("org_default", "space", spaceDefault);
+  const orgDefault = await orgLevelLeaving(orgIntegrationDefaults);
+  if (orgDefault) throw pinned("org_default", "organization", orgDefault);
 }
 
 /**
@@ -2708,7 +2774,7 @@ async function orgLevelNaming(
   ] as const;
   for (const [table, layer] of levels) {
     const [naming] = await executor
-      .select({ orgId: table.orgId })
+      .select({ agentPackageId: "packageId" in table ? table.packageId : sql<null>`NULL` })
       .from(table)
       .where(
         and(
@@ -2720,7 +2786,7 @@ async function orgLevelNaming(
         ),
       )
       .limit(1);
-    if (naming) return layer;
+    if (naming) return { layer, level: "organization", ...naming };
   }
   return null;
 }
@@ -3208,6 +3274,7 @@ export function serializeIntegrationConnection(
     // The minting client (system id or `integration_oauth_clients.id`); null for non-oauth2.
     client_ref: row.clientRef,
     variables: row.variables ?? null,
+    reconnected_at: row.reconnectedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -3264,13 +3331,16 @@ function summariseToolSnapshot(
 
 /**
  * The snapshot targets that judge a space's tool catalog: the one shared target of an
- * unauthenticated integration, otherwise the caller's listed connections.
+ * unauthenticated integration, otherwise the caller's listed connections, plus the shared target
+ * when the connection is optional (a listing without a credential writes it).
  */
 export function toolSnapshotConnectionIds(
   manifest: IntegrationManifest,
   connections: readonly { id: string }[],
 ): (string | null)[] {
-  return isUnauthenticatedIntegration(manifest) ? [null] : connections.map((c) => c.id);
+  if (isUnauthenticatedIntegration(manifest)) return [null];
+  const ids = connections.map((c) => c.id);
+  return isConnectionOptional(manifest) ? [null, ...ids] : ids;
 }
 
 /** Marketplace detail view: the manifest and the per-auth status for the calling actor. */
@@ -3323,15 +3393,15 @@ export async function getIntegrationAuthStatuses(
     manifest,
     connectionIds: toolSnapshotConnectionIds(manifest, allConnections),
   });
+  const integrationRequired = declaredConnectionRequirement(manifest) === "required";
   const auths: IntegrationAuthStatus[] = Object.entries(authsMap).map(([key, rawAuth]) => {
-    // The run-policy `required` flag lives under `_meta["dev.appstrate/auth"]` (absent = false).
     const auth = rawAuth as AfpsManifestAuth;
     const resource = auth.resource ?? null;
     const keyConnections = allConnections.filter((c) => c.auth_key === key);
     return {
       auth_key: key,
       type: auth.type,
-      required: appstrateAuthRequired(auth),
+      required: integrationRequired || appstrateAuthRequired(auth),
       scopes: defaultConnectionScopes(manifest, key),
       resource,
       connections: keyConnections,

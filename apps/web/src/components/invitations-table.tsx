@@ -94,13 +94,13 @@ export function InvitationsTable({
   const columns = useInvitationColumns({
     assignmentsLoading: spacesLoading || rolesLoading,
     assignments: (invitation) =>
-      invitation.space_assignments.map(
-        (assignment) =>
-          `${spaceName(assignment.spaceId)} · ${
-            roles.find((role) => role.value === spaceRoleValue(assignment))?.label ??
-            t("orgSettings.assignmentUnavailableRole")
-          }`,
-      ),
+      invitation.space_assignments.map((assignment) => ({
+        spaceId: assignment.spaceId,
+        space: spaceName(assignment.spaceId),
+        role:
+          roles.find((role) => role.value === spaceRoleValue(assignment))?.label ??
+          t("orgSettings.assignmentUnavailableRole"),
+      })),
     canEdit,
     isPending: cancel.isPending || invite.isPending,
     onEdit: (invitation) => editParam.open(invitation.id),

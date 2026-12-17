@@ -133,7 +133,8 @@ function getListenClient(): ListenClient {
 }
 
 export const listenClient: ListenClient = {
-  listen: (channel, handler) => getListenClient().listen(channel, handler),
+  listen: (channel, handler, onResubscribe) =>
+    getListenClient().listen(channel, handler, onResubscribe),
 };
 
 export async function closeDb(): Promise<void> {

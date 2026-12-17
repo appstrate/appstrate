@@ -28,6 +28,8 @@ const PER_SPACE_EXEMPT: Readonly<Record<string, string>> = {
     "deletes the own admin pins of the spaces it names, each judged in the handler; a space-confined credential is refused there, never holding integrations:configure",
   "POST /api/org-integrations/:scope/:name/default/reset":
     "deletes the own defaults of the spaces it names, each judged in the handler; a space-confined credential is refused there, never holding integrations:configure",
+  "POST /api/org-integrations/:scope/:name/tool-policy/space-blocks/:toolName/reset":
+    "lifts the own tool blocks of the spaces it names, each judged in the handler; a dashboard session only, and a space-confined credential is refused there, never holding integrations:configure",
 };
 
 const normalize = (path: string) => path.replace(/\{.*?\}(?=\/|$)/g, "");

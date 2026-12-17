@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
+import { followSseStream } from "@appstrate/ui/sse-reconnect";
 import {
   runLogEventSchema,
   runMetricEventSchema,
@@ -10,10 +11,10 @@ import {
   type RunLogEvent,
   type RunMetricEvent,
 } from "@appstrate/shared-types";
-import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { useViewAsHeader } from "../stores/view-as-store";
 import { patchRunDetail } from "./use-global-run-sync";
+import { runKeys } from "../lib/query-keys";
 
 export type { RunLogEvent, RunMetricEvent } from "@appstrate/shared-types";
 
@@ -34,10 +35,11 @@ function safeJsonParse(text: string): unknown {
 /**
  * Subscribe to log inserts and/or live metric updates for one run over a single SSE connection.
  * `run_update` is applied here too: the route opens every connection with a status snapshot,
- * closing the gap when the global stream missed a frame.
+ * closing the gap when the global stream missed a frame. A reconnection re-reads the run's logs,
+ * which the frames missed in between would have appended.
  */
 export function useRunRealtime(runId: string | null | undefined, handlers: RunRealtimeHandlers) {
-  // A dependency: `EventSource` reads its URL once, so entering/leaving a preview must reopen it.
+  // A dependency: the stream's URL carries it, so entering/leaving a preview must reopen it.
   const viewAs = useViewAsHeader();
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
@@ -50,37 +52,37 @@ export function useRunRealtime(runId: string | null | undefined, handlers: RunRe
   useEffect(() => {
     if (!runId || !orgId || !spaceId) return;
 
+    const controller = new AbortController();
     // Declare only the dispatched channels, or the stream also carries `connection_update` and
     // `chat_session_update`. `verbose` keeps `run_log.data` in the payload.
-    const es = new EventSource(
-      realtimeRunsUrl({
-        orgId,
-        spaceId,
-        runId,
-        verbose: true,
-        channels: ["run_update", "run_log", "run_metric"],
-        viewAs,
-      }),
-      { withCredentials: true },
-    );
-
-    es.addEventListener("run_update", (e) => {
-      const parsed = runUpdateEventSchema.safeParse(safeJsonParse(e.data));
-      if (parsed.success) patchRunDetail(qc, orgId, spaceId, parsed.data);
+    const url = realtimeRunsUrl({
+      orgId,
+      spaceId,
+      runId,
+      verbose: true,
+      channels: ["run_update", "run_log", "run_metric"],
+      viewAs,
     });
 
-    es.addEventListener("run_log", (e) => {
-      const parsed = runLogEventSchema.safeParse(safeJsonParse(e.data));
-      if (parsed.success) handlersRef.current.onNewLog?.(parsed.data);
+    void followSseStream(url, controller.signal, {
+      onOpen: (reconnected) => {
+        if (reconnected)
+          void qc.invalidateQueries({ queryKey: runKeys.logs(orgId, spaceId, runId) });
+      },
+      onFrame: ({ event, data }) => {
+        if (event === "run_update") {
+          const parsed = runUpdateEventSchema.safeParse(safeJsonParse(data));
+          if (parsed.success) patchRunDetail(qc, orgId, spaceId, parsed.data);
+        } else if (event === "run_log") {
+          const parsed = runLogEventSchema.safeParse(safeJsonParse(data));
+          if (parsed.success) handlersRef.current.onNewLog?.(parsed.data);
+        } else if (event === "run_metric") {
+          const parsed = runMetricEventSchema.safeParse(safeJsonParse(data));
+          if (parsed.success) handlersRef.current.onMetric?.(parsed.data);
+        }
+      },
     });
 
-    es.addEventListener("run_metric", (e) => {
-      const parsed = runMetricEventSchema.safeParse(safeJsonParse(e.data));
-      if (parsed.success) handlersRef.current.onMetric?.(parsed.data);
-    });
-
-    return () => {
-      es.close();
-    };
+    return () => controller.abort();
   }, [runId, orgId, spaceId, qc, viewAs]);
 }

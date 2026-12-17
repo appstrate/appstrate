@@ -2,26 +2,90 @@
 
 import { describe, it, expect } from "bun:test";
 import {
-  signedOutDestination,
+  sanitizeReturnTo,
+  signedInLoginDestination,
+  signedOutHandOff,
   emailWasChanged,
   EMAIL_CHANGE_CALLBACK_URL,
   emailChangeLanding,
 } from "../auth-flow";
 
-describe("signedOutDestination", () => {
-  it("is the login page by default", () => {
-    expect(signedOutDestination("")).toBe("/login");
-    expect(signedOutDestination("?foo=bar")).toBe("/login");
+const at = (pathname: string, search = "", hash = "") => ({ pathname, search, hash });
+
+describe("signedOutHandOff", () => {
+  it("is the login page, carrying the address asked for", () => {
+    expect(signedOutHandOff(at("/o/acme/s/all/runs", "?status=failed", "#top"), false)).toEqual({
+      to: "/login",
+      from: "/o/acme/s/all/runs?status=failed#top",
+    });
+  });
+
+  // A cold load of a pasted link, or a session lost on its own (expiry, the boot resync): the
+  // signed-out tree mounts on the address, which sign-in returns to.
+  it("carries the address of a cold load or of a session lost on its own", () => {
+    expect(signedOutHandOff(at("/o/acme/s/spc_a/agents"), false)).toEqual({
+      to: "/login",
+      from: "/o/acme/s/spc_a/agents",
+    });
+  });
+
+  // The next sign-in may be another account, to whom that organization's address is a not-found.
+  it("carries nothing when the reader signed out on purpose", () => {
+    expect(signedOutHandOff(at("/o/acme/s/all/runs", "?status=failed"), true)).toEqual({
+      to: "/login",
+    });
+  });
+
+  it("carries nothing from the root, which is home anyway", () => {
+    expect(signedOutHandOff(at("/"), false)).toEqual({ to: "/login" });
+    expect(signedOutHandOff(at("/", "?foo=bar"), false)).toEqual({ to: "/login" });
+  });
+
+  it("never carries an address that would leave the origin", () => {
+    expect(signedOutHandOff(at("//evil.com/x"), false)).toEqual({ to: "/login" });
+    expect(signedOutHandOff(at("/\\evil.com"), false)).toEqual({ to: "/login" });
   });
 
   it("is the verification screen, error kept, after a failed verification link", () => {
-    expect(signedOutDestination("?error=INVALID_TOKEN")).toBe("/verify-email?error=INVALID_TOKEN");
-    expect(signedOutDestination("?error=TOKEN_EXPIRED")).toBe("/verify-email?error=TOKEN_EXPIRED");
+    expect(signedOutHandOff(at("/", "?error=INVALID_TOKEN"), false)).toEqual({
+      to: "/verify-email?error=INVALID_TOKEN",
+    });
+    expect(signedOutHandOff(at("/x", "?error=TOKEN_EXPIRED"), false)).toEqual({
+      to: "/verify-email?error=TOKEN_EXPIRED",
+    });
   });
 
-  it("is the login page after signing out from an email-change landing", () => {
-    expect(signedOutDestination("?email_change=1&error=TOKEN_EXPIRED")).toBe("/login");
-    expect(signedOutDestination("?email_change=1&error=email_change_refused")).toBe("/login");
+  it("is the bare login page after signing out from an email-change landing", () => {
+    expect(
+      signedOutHandOff(at("/account/general", "?email_change=1&error=TOKEN_EXPIRED"), false),
+    ).toEqual({ to: "/login" });
+    expect(
+      signedOutHandOff(at("/account/general", "?email_change=1&error=email_change_refused"), false),
+    ).toEqual({ to: "/login" });
+  });
+});
+
+// The native form: the session flips while the reader is on `/login`, whose signed-in route sends
+// them on. The hosted page (OIDC) reads the same `state.from` in `HostedAuthGate`.
+describe("signedInLoginDestination", () => {
+  it("is the address the login page was handed", () => {
+    expect(signedInLoginDestination({ from: "/o/acme/s/all/runs" })).toBe("/o/acme/s/all/runs");
+  });
+
+  it("is home without one, or with one that would leave the origin", () => {
+    expect(signedInLoginDestination(null)).toBe("/");
+    expect(signedInLoginDestination({ from: 42 })).toBe("/");
+    expect(signedInLoginDestination({ from: "https://evil.com" })).toBe("/");
+    expect(signedInLoginDestination({ from: "/\\evil.com" })).toBe("/");
+  });
+});
+
+describe("sanitizeReturnTo", () => {
+  it("keeps a same-origin path and refuses the rest", () => {
+    expect(sanitizeReturnTo("/activate?code=1")).toBe("/activate?code=1");
+    expect(sanitizeReturnTo("//evil.com")).toBeUndefined();
+    expect(sanitizeReturnTo("javascript:alert(1)")).toBeUndefined();
+    expect(sanitizeReturnTo(null)).toBeUndefined();
   });
 });
 

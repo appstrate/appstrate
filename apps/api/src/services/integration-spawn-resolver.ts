@@ -68,7 +68,7 @@ import {
   isClosedRemoteCatalog,
   namedToolSelection,
   declaredToolNames,
-  loadToolSpacePolicy,
+  loadToolPolicy,
   unblockedApprovedToolNames,
 } from "./integration-tool-catalog.ts";
 import {
@@ -112,6 +112,8 @@ interface ResolveIntegrationsInput {
   agentManifest: Record<string, unknown>;
   /** The kickoff snapshot (`runs.resolved_connections`), never re-picked here. */
   resolvedConnections?: ResolvedConnectionMap | null;
+  /** The integrations the kickoff serves without a credential: one spec, no connection. */
+  servedWithoutConnection?: readonly string[];
   /**
    * Per-call-graph memo for integration manifest fetches — threaded from the
    * run kickoff path (readiness → snapshot → here) so each integration's
@@ -278,6 +280,7 @@ export async function resolveIntegrationSpawns(
           actor,
           entry.tools,
           resolvedConnections?.[entry.id],
+          input.servedWithoutConnection?.includes(entry.id) === true,
           entry.auth_key,
           input.manifestCache,
           input.integrationVersions[entry.id],
@@ -323,6 +326,7 @@ async function resolveOne(
   actor: Actor,
   agentToolSelection: readonly string[] | "*" | undefined,
   boundConnections: readonly ResolvedConnection[] | undefined,
+  servedWithoutConnection: boolean,
   requiredAuthKey: string | undefined,
   manifestCache: IntegrationManifestCache | undefined,
   frozenVersion: ResolvedIntegrationVersionMap[string] | undefined,
@@ -406,7 +410,7 @@ async function resolveOne(
   // What the space decided about this integration's tools: blocked ones are hidden, a tool holding
   // an approval is offered only at an approved definition, and on a closed remote catalog an
   // undeclared tool the agent names needs one to be offered at all.
-  const policy = await loadToolSpacePolicy({ orgId, spaceId }, integrationId, manifest);
+  const policy = await loadToolPolicy({ orgId, spaceId }, integrationId, manifest);
   const judgedConfigs = selectedApiCallConfigs(manifest, effectiveSelection).map((cfg) => ({
     cfg,
     ...apiCallBlocks(cfg, policy.blocks),
@@ -568,7 +572,7 @@ async function resolveOne(
   const declaredNames = new Set(declaredToolNames(manifest));
   const closedRemote = isClosedRemoteCatalog(manifest);
   // A wildcard on a closed remote catalog is not "every tool the server lists": it is what the
-  // manifest declares plus what the space approved, named like an explicit selection.
+  // manifest declares plus what the organization approved, named like an explicit selection.
   const closedWildcard = wildcardSelection && closedRemote;
   // The synthetic `api_call`/`api_upload` names are the platform's, granted by the selection of
   // their own, never named to the server.
@@ -618,7 +622,8 @@ async function resolveOne(
   };
 
   // AFPS §7.2 — an unauthenticated integration binds no connection: one spec, nothing injected.
-  if (isUnauthenticatedIntegration(manifest)) {
+  // So does one the kickoff serves without a credential.
+  if (isUnauthenticatedIntegration(manifest) || servedWithoutConnection) {
     return {
       specs: [
         {

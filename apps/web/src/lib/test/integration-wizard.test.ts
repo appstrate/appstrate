@@ -4,9 +4,13 @@ import { describe, expect, it } from "bun:test";
 import { defaultIntegrationManifest } from "../../components/agent-editor/utils.ts";
 import {
   connectBlocker,
+  credentialTargets,
   integrationCreationManifest,
   integrationWizardStep,
   isRemoteSource,
+  reviewedManifest,
+  withConnectionChoice,
+  wizardReview,
   needsWizardFinish,
   docsChoice,
   toolsPublishBody,
@@ -15,7 +19,15 @@ import {
   wizardCreateBody,
   wizardResumePath,
   type DiscoveryResult,
+  offersSignInWhenNeeded,
+  offersWithoutAccount,
+  toggleRequiredScope,
+  withRequiredScopes,
+  wizardScopeChoices,
 } from "../integration-wizard.ts";
+import { findInvalidScopeTokens, integrationManifestSchema } from "@appstrate/core/integration";
+import { findInvalidConnectionRequirement } from "@appstrate/core/integration";
+import { manifestConnectionOptional } from "../integration-server-sync.ts";
 
 const oauth = {
   type: "oauth2",
@@ -77,6 +89,216 @@ describe("integrationCreationManifest", () => {
   });
 });
 
+const required = { "dev.appstrate/connection": { requirement: "required" } };
+/** What discovery proposes for a server listing its tools anonymously: a required connection, as challenged. */
+const anonymousDiscovery = {
+  manifest: { ...proposal, auths: { oauth }, _meta: required },
+  warnings: [{ code: "authentication_from_metadata", message: "x" }],
+} as unknown as DiscoveryResult;
+
+describe("an optional connection (sign in when needed)", () => {
+  const defaults = defaultIntegrationManifest("org", "me@acme.test");
+
+  it("is offered on `authentication_from_metadata` only, where core reads the checked manifest as optional", () => {
+    expect(offersSignInWhenNeeded(anonymousDiscovery)).toBe(true);
+    expect(offersSignInWhenNeeded({ ...anonymousDiscovery, warnings: [] })).toBe(false);
+    const { auths: _auths, ...open } = anonymousDiscovery.manifest;
+    expect(offersSignInWhenNeeded({ ...anonymousDiscovery, manifest: open })).toBe(false);
+  });
+
+  it("is unchecked by default: « Créer » sends the proposal as discovered", () => {
+    const review = wizardReview(anonymousDiscovery);
+    expect(review.signInWhenNeeded).toBe(false);
+    const manifest = reviewedManifest(defaults, review);
+    expect(manifest).toEqual(
+      integrationCreationManifest(defaults, anonymousDiscovery.manifest, review.edits),
+    );
+    expect(manifest._meta).toEqual(required);
+    expect(manifest.auths).toEqual({ oauth });
+  });
+
+  it("checked, declares the connection optional and leaves the auths as discovered", () => {
+    const manifest = reviewedManifest(defaults, {
+      ...wizardReview(anonymousDiscovery),
+      signInWhenNeeded: true,
+    });
+    expect(wizardCreateBody(manifest, "guided")).toEqual({ manifest, publish: false });
+    expect(manifest._meta).toEqual({ "dev.appstrate/connection": { requirement: "optional" } });
+    expect(manifest.auths).toEqual({ oauth });
+    expect(findInvalidConnectionRequirement(manifest)).toEqual([]);
+    expect(manifestConnectionOptional(manifest)).toBe(true);
+  });
+
+  it("checked, keeps the other _meta keys and the auths", () => {
+    const other = { ...oauth, _meta: { "dev.appstrate/oauth": { scope_separator: " " } } };
+    const manifest = withConnectionChoice(
+      { ...proposal, _meta: { "dev.appstrate/ui": { color: "blue" } }, auths: { other } },
+      true,
+    );
+    expect(manifest._meta).toEqual({
+      "dev.appstrate/ui": { color: "blue" },
+      "dev.appstrate/connection": { requirement: "optional" },
+    });
+    expect((manifest.auths as Record<string, unknown>).other).toBe(other);
+  });
+
+  it("unchecked, leaves the manifest untouched", () => {
+    const manifest = { ...anonymousDiscovery.manifest };
+    expect(withConnectionChoice(manifest, false)).toBe(manifest);
+  });
+});
+
+/** What discovery proposes for a server advertising three scopes: all of them required. */
+const browsers = ["browsers:read", "browsers:operate", "browsers:manage"];
+const scopedOauth = {
+  ...oauth,
+  delivery: {
+    http: { in: "header", name: "Authorization", value: "Bearer {$credential.access_token}" },
+  },
+  required_scopes: browsers,
+  scope_catalog: browsers.map((value) => ({ value, label: value })),
+};
+const scopedDiscovery = {
+  ...anonymousDiscovery,
+  manifest: { ...anonymousDiscovery.manifest, auths: { oauth: scopedOauth } },
+} as unknown as DiscoveryResult;
+
+const schemaIssues = (manifest: unknown) =>
+  integrationManifestSchema.safeParse(manifest).error?.issues ?? [];
+
+describe("the permissions requested (required_scopes)", () => {
+  const defaults = defaultIntegrationManifest("org", "me@acme.test");
+  const auth = (manifest: Record<string, unknown>) =>
+    (manifest.auths as { oauth: typeof scopedOauth }).oauth;
+
+  it("lists an oauth2 auth's catalog, ticked as discovered", () => {
+    expect(wizardScopeChoices(scopedDiscovery.manifest)).toEqual([
+      { authKey: "oauth", catalog: scopedOauth.scope_catalog, required: browsers },
+    ]);
+    expect(wizardReview(scopedDiscovery).requiredScopes).toEqual({ oauth: browsers });
+    const manifest = reviewedManifest(defaults, wizardReview(scopedDiscovery));
+    expect(auth(manifest).required_scopes).toEqual(browsers);
+  });
+
+  it("lists nothing for an auth without a catalog, an API key or no auth", () => {
+    expect(wizardScopeChoices(proposal)).toEqual([]);
+    expect(wizardReview(anonymousDiscovery).requiredScopes).toEqual({});
+    const apiKey = { type: "api_key", scope_catalog: [{ value: "x" }] };
+    expect(wizardScopeChoices({ auths: { key: apiKey } })).toEqual([]);
+    expect(wizardScopeChoices({})).toEqual([]);
+    const manifest = reviewedManifest(defaults, wizardReview(anonymousDiscovery));
+    expect(manifest).toEqual(
+      integrationCreationManifest(defaults, anonymousDiscovery.manifest, { ...proposal }),
+    );
+  });
+
+  it("unticked, a scope leaves required_scopes and stays in scope_catalog", () => {
+    const review = wizardReview(scopedDiscovery);
+    const requiredScopes = toggleRequiredScope(
+      toggleRequiredScope(review.requiredScopes, "oauth", "browsers:manage", false),
+      "oauth",
+      "browsers:operate",
+      false,
+    );
+    expect(requiredScopes).toEqual({ oauth: ["browsers:read"] });
+    const manifest = reviewedManifest(defaults, { ...review, requiredScopes });
+    expect(wizardCreateBody(manifest, "guided").manifest.auths).toEqual({
+      oauth: { ...scopedOauth, required_scopes: ["browsers:read"] },
+    });
+    expect(schemaIssues(manifest)).toEqual([]);
+  });
+
+  it("emits catalog order whatever the order ticked, without duplicates", () => {
+    let requiredScopes = toggleRequiredScope({ oauth: [] }, "oauth", "browsers:manage", true);
+    requiredScopes = toggleRequiredScope(requiredScopes, "oauth", "browsers:read", true);
+    requiredScopes = toggleRequiredScope(requiredScopes, "oauth", "browsers:read", true);
+    const manifest = withRequiredScopes({ auths: { oauth: scopedOauth } }, requiredScopes);
+    expect(auth(manifest).required_scopes).toEqual(["browsers:read", "browsers:manage"]);
+  });
+
+  it("allows none: an empty required_scopes is a valid manifest, the catalog kept whole", () => {
+    const review = wizardReview(scopedDiscovery);
+    const manifest = reviewedManifest(defaults, { ...review, requiredScopes: { oauth: [] } });
+    expect(auth(manifest).required_scopes).toEqual([]);
+    expect(auth(manifest).scope_catalog).toEqual(scopedOauth.scope_catalog);
+    expect(schemaIssues(manifest)).toEqual([]);
+    expect(findInvalidScopeTokens(manifest)).toEqual([]);
+    // CONTROL: the schema does judge required_scopes here (⊆ scope_catalog).
+    const outside = structuredClone(manifest);
+    (outside.auths as { oauth: { required_scopes: string[] } }).oauth.required_scopes = ["x"];
+    expect(schemaIssues(outside).map((issue) => issue.path)).toEqual([
+      ["auths", "oauth", "required_scopes"],
+    ]);
+  });
+
+  it("combines with « Se connecter seulement si nécessaire »: both apply", () => {
+    const manifest = reviewedManifest(defaults, {
+      ...wizardReview(scopedDiscovery),
+      signInWhenNeeded: true,
+      requiredScopes: { oauth: ["browsers:read"] },
+    });
+    expect(manifest._meta).toEqual({ "dev.appstrate/connection": { requirement: "optional" } });
+    expect(manifest.auths).toEqual({
+      oauth: { ...scopedOauth, required_scopes: ["browsers:read"] },
+    });
+    expect(findInvalidConnectionRequirement(manifest)).toEqual([]);
+    expect(schemaIssues(manifest)).toEqual([]);
+  });
+});
+
+describe("credentialTargets", () => {
+  it("reads an exact address and an origin's every address from `authorized_uris`", () => {
+    expect(
+      credentialTargets({
+        authorized_uris: ["https://h.test/mcp?t=1", "https://h.test/**", 3],
+      }),
+    ).toEqual([
+      { kind: "exact", url: "https://h.test/mcp?t=1" },
+      { kind: "origin", origin: "https://h.test" },
+    ]);
+  });
+
+  it("is empty for an auth bounding nothing", () => {
+    expect(credentialTargets({})).toEqual([]);
+  });
+});
+
+describe("integrationWizardStep — optional connection", () => {
+  const draft = {
+    remote: true,
+    active: true,
+    published: false,
+    connection: "not_published" as const,
+    connected: false,
+    withoutAccount: false,
+  };
+
+  it("lets a never-published draft move on once the user continues without an account", () => {
+    expect(integrationWizardStep(draft)).toBe("connect");
+    expect(integrationWizardStep({ ...draft, withoutAccount: true })).toBe("tools");
+  });
+
+  it("is ready once published with no account: the wizard reopened does not ask to connect", () => {
+    expect(
+      integrationWizardStep({ ...draft, published: true, connection: "optional" as const }),
+    ).toBe("ready");
+  });
+
+  it("offers « Continuer sans compte » before the first publish, as the manifest declares it", () => {
+    const remote = {
+      source: { kind: "remote", remote: { url: "https://mcp.example.test/mcp" } },
+      auths: { oauth: { type: "oauth2" } },
+    };
+    const optional = {
+      ...remote,
+      _meta: { "dev.appstrate/connection": { requirement: "optional" } },
+    };
+    expect(offersWithoutAccount("not_published", optional)).toBe(true);
+    expect(offersWithoutAccount("not_published", remote)).toBe(false);
+    expect(offersWithoutAccount("none", optional)).toBe(false);
+  });
+});
+
 describe("wizardAuthKind", () => {
   it("tells an automatic OAuth client from one an administrator registers", () => {
     expect(wizardAuthKind(oauth)).toBe("oauthAuto");
@@ -96,6 +318,7 @@ describe("integrationWizardStep", () => {
       published: true,
       connection: "ready" as const,
       connected: true,
+      withoutAccount: false,
     };
     expect(integrationWizardStep({ ...facts, remote: false })).toBe("notRemote");
     expect(integrationWizardStep({ ...facts, connection: "none" })).toBe("connect");
@@ -111,6 +334,7 @@ describe("integrationWizardStep", () => {
       published: false,
       connection: "none" as const,
       connected: true,
+      withoutAccount: false,
     };
     expect(integrationWizardStep(draft)).toBe("connect");
     expect(integrationWizardStep({ ...draft, connection: "ready" })).toBe("tools");
@@ -123,6 +347,7 @@ describe("integrationWizardStep", () => {
       published: true,
       connection: "none" as const,
       connected: true,
+      withoutAccount: false,
     };
     expect(integrationWizardStep(facts)).toBe("connect");
   });
@@ -135,6 +360,7 @@ describe("integrationWizardStep — never published", () => {
     published: false,
     connection: "not_published" as const,
     connected: false,
+    withoutAccount: false,
   };
 
   it("reads whether an account exists, since the verdict hides it", () => {
@@ -157,6 +383,7 @@ describe("integrationWizardStep — governed connection", () => {
     published: true,
     connection: "ready" as const,
     connected: true,
+    withoutAccount: false,
   };
 
   it("proceeds on the proxy's verdict alone: ready, or a choice the tools step asks for", () => {
@@ -237,6 +464,7 @@ describe("integrationWizardStep — activation", () => {
       published: true,
       connection: "ready" as const,
       connected: true,
+      withoutAccount: false,
     };
     expect(integrationWizardStep(ready)).toBe("inactive");
     expect(integrationWizardStep({ ...ready, connection: "none" })).toBe("inactive");
@@ -292,46 +520,29 @@ describe("toolsPublishVersion — never lower", () => {
 describe("toolsPublishBody", () => {
   const draft = { name: "@org/acme", version: "1.0.0", tools_policy: { kept: {} } };
 
-  it("declares nothing by default: no tool, no default selection, no wildcard", () => {
-    const { manifest } = toolsPublishBody(draft, { trustAll: false, version: "1.0.0" });
+  it("declares nothing: no tool, no default selection, no wildcard", () => {
+    const { manifest } = toolsPublishBody(draft, { version: "1.0.0" });
     expect(manifest).toEqual(draft);
     expect(manifest).not.toHaveProperty("allow_undeclared_tools");
     expect(manifest).not.toHaveProperty("default_tools");
   });
 
-  it("trusting every tool sets the wildcard and the version, and nothing else", () => {
-    const { manifest } = toolsPublishBody(draft, { trustAll: true, version: "1.1.0" });
-    expect(manifest).toEqual({ ...draft, version: "1.1.0", allow_undeclared_tools: true });
-  });
-
-  it("takes back a wildcard an earlier save wrote", () => {
-    const { manifest } = toolsPublishBody(
-      { ...draft, allow_undeclared_tools: true },
-      { trustAll: false, version: "1.0.0" },
-    );
-    expect(manifest).not.toHaveProperty("allow_undeclared_tools");
-  });
-
   it("writes no file unless the server's instructions are kept", () => {
-    expect(toolsPublishBody(draft, { trustAll: true, version: "1.1.0" })).not.toHaveProperty(
-      "operations",
-    );
+    expect(toolsPublishBody(draft, { version: "1.1.0" })).not.toHaveProperty("operations");
     const body = toolsPublishBody(draft, {
-      trustAll: false,
       version: "1.0.0",
       instructions: "# Acme",
     });
     expect(body.operations).toEqual([{ op: "write", path: "INTEGRATION.md", text: "# Acme" }]);
-    expect(
-      toolsPublishBody(draft, { trustAll: false, version: "1.0.0", removeDocs: true }).operations,
-    ).toEqual([{ op: "delete", path: "INTEGRATION.md" }]);
+    expect(toolsPublishBody(draft, { version: "1.0.0", removeDocs: true }).operations).toEqual([
+      { op: "delete", path: "INTEGRATION.md" },
+    ]);
   });
 
   it("fills only the identity the draft left empty, and never tools", () => {
     const { manifest } = toolsPublishBody(
       { ...draft, display_name: "Mine", description: "" },
       {
-        trustAll: false,
         version: "1.0.0",
         proposed: { display_name: "Server", description: "From server", tools_policy: { x: {} } },
       },
@@ -404,6 +615,8 @@ describe("needsWizardFinish", () => {
 
 describe("wizardResumePath", () => {
   it("encodes the package id", () => {
-    expect(wizardResumePath("@org/acme")).toBe("/integrations/new/mcp?package=%40org%2Facme");
+    expect(wizardResumePath("/o/acme/s/spc_a/integrations/new/mcp", "@org/acme")).toBe(
+      "/o/acme/s/spc_a/integrations/new/mcp?package=%40org%2Facme",
+    );
   });
 });

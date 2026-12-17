@@ -24,7 +24,7 @@
 
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router";
 import { cn } from "@appstrate/ui/cn";
 import {
   Table,
@@ -269,7 +269,7 @@ export function DataTable<T>({
   };
 
   // One frame per table: its own card on a page, none inside a surface that is already framed
-  // (`INTEGRATED_TABLE_SURFACE`: every overlay and modal, a framed detail tab), whose card it shares.
+  // (`INTEGRATED_TABLE_SURFACE`: every modal, a framed detail tab), whose card it shares.
   const frameClass = cn(
     // `isolate`: the held cells (`z-20`) and the resize handles (`z-10`, under
     // the held cells they scroll behind) only outrank what scrolls inside the

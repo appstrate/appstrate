@@ -5,7 +5,6 @@ import { runProducedFilesPath } from "@appstrate/core/run-and-wait-client";
 import { fileURLToPath } from "node:url";
 import {
   autoPresentFile,
-  buildRunPageHref,
   requestInSpace,
   buildRunSseUrl,
   extractAgentLabel,
@@ -57,7 +56,7 @@ describe("shouldOpenLiveTail", () => {
     expect(shouldOpenLiveTail({ initialStatus: "cancelled", hasSseContext: true })).toBe(false);
   });
 
-  it("never opens without org/space context or EventSource", () => {
+  it("never opens without org/space context", () => {
     expect(shouldOpenLiveTail({ initialStatus: "running", hasSseContext: false })).toBe(false);
     expect(shouldOpenLiveTail({ initialStatus: undefined, hasSseContext: false })).toBe(false);
   });
@@ -139,7 +138,7 @@ describe("run-events helpers", () => {
     expect(extractRunStatus({ status: 201 })).toBeUndefined();
   });
 
-  it("extracts display labels and run links", () => {
+  it("extracts display labels and run package ids", () => {
     expect(extractAgentLabel({ path_params: { scope: "@acme", name: "writer" } })).toBe(
       "@acme/writer",
     );
@@ -150,11 +149,6 @@ describe("run-events helpers", () => {
     expect(extractRunPackageId({ body: { packageId: "@acme/writer" } })).toBe("@acme/writer");
     expect(extractRunPackageId({ packageId: "@acme/writer" })).toBe("@acme/writer");
     expect(extractRunPackageId({ body: { package_id: "@acme/snake" } })).toBeUndefined();
-    expect(buildRunPageHref("@acme/writer", "run_42")).toBe("/agents/@acme/writer/runs/run_42");
-    expect(buildRunPageHref(undefined, "run_42")).toBeUndefined();
-    expect(buildRunPageHref("@acme/writer", "run_42", "spc_b")).toBe(
-      "/agents/@acme/writer/runs/run_42?enterSpace=spc_b",
-    );
   });
 
   it("parses JSON, logs, and run updates", () => {
@@ -623,7 +617,7 @@ describe("shouldRaiseSweepDone", () => {
   });
 
   it("does not require a log sweep the settle path never attempted", () => {
-    // The no-tail path (no org/app context, or no EventSource) reads
+    // The no-tail path (no org/space context, or a terminal status) reads
     // `/api/files` and nothing else; the authoritative read IS the evidence
     // there, and demanding a sweep that was never fired would leave that path
     // permanently unsettled.

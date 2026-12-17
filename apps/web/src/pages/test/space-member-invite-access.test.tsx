@@ -6,8 +6,7 @@ import { $api, type components } from "../../api/client.ts";
 import { RouteGate } from "../../components/route-gate.tsx";
 import { WorkspaceSettingsMembersPage } from "../workspace-settings/members.tsx";
 import { spaceMemberRemoval } from "../org-settings/rbac-deeds.ts";
-import { orgStore } from "../../stores/org-store.ts";
-import { spaceStore } from "../../stores/space-store.ts";
+import { orgSlugStore } from "../../lib/request-scope.ts";
 import { render } from "../../test/render.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -67,13 +66,8 @@ function pageFor(
   };
   // SSR reads Zustand's hydration snapshot, rather than its live browser state.
   // Only the selected IDs are supplied; permissions still come from the real queries.
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: org.id,
-  });
-  const spaceSnapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: space.id,
+  const orgSnapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+    ids: { [org.slug]: org.id },
   });
   const header = { "X-Org-Id": org.id };
   queryClient.setQueryData(["orgs"], [org]);
@@ -139,10 +133,10 @@ function pageFor(
     queryClient.setQueryData(membersKey, { object: "list", data: [member], hasMore: false });
   try {
     const html = render(
-      <RouteGate path="/workspace-settings/members" pending={null}>
+      <RouteGate path="/o/:org/s/:space/settings/members" pending={null}>
         <WorkspaceSettingsMembersPage />
       </RouteGate>,
-      { queryClient },
+      { queryClient, initialEntries: [`/o/${org.slug}/s/${space.id}/settings/members`] },
     );
     const membersQuery = queryClient.getQueryCache().find({ queryKey: membersKey });
     const queryOptions = membersQuery?.options;
@@ -152,7 +146,6 @@ function pageFor(
     };
   } finally {
     orgSnapshot.mockRestore();
-    spaceSnapshot.mockRestore();
   }
 }
 

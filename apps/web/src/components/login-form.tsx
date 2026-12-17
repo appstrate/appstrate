@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useAppForm } from "../hooks/use-app-form";
 import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { FieldError } from "@appstrate/ui/components/field";
-import { useTheme } from "../stores/theme-store";
 import { useAuth } from "../hooks/use-auth";
 import { useAppConfig } from "../hooks/use-app-config";
 import { Mail } from "lucide-react";
@@ -47,7 +46,6 @@ export function LoginForm({
 }: LoginFormProps) {
   const { t } = useTranslation(["settings", "common"]);
   const navigate = useNavigate();
-  const { resolvedTheme } = useTheme();
   const { login } = useAuth();
   const { features } = useAppConfig();
 
@@ -80,26 +78,18 @@ export function LoginForm({
   };
 
   const defaultHeader = (
-    <div className="flex flex-col items-center gap-2">
-      <Link to="/" className="flex flex-col items-center gap-2 font-medium">
-        <img
-          src={resolvedTheme === "dark" ? "/logo-dark.svg" : "/logo-light.svg"}
-          alt="Appstrate"
-          className="h-11"
-        />
-      </Link>
-      <div className="text-muted-foreground text-center text-sm">
-        {switchAuthSlot ??
-          (features.signupDisabled ? (
-            // Closed-mode self-host — no public registration.
-            // Existing accounts and invitees still sign in normally above.
-            <span>{t("login.signupDisabled")}</span>
-          ) : (
-            <>
-              {t("login.noAccount")} <AuthLink to="/register">{t("login.signup")}</AuthLink>
-            </>
-          ))}
-      </div>
+    // The brand is the Instance shell's header; the form opens with the way to the other form.
+    <div className="text-muted-foreground text-sm">
+      {switchAuthSlot ??
+        (features.signupDisabled ? (
+          // Closed-mode self-host — no public registration.
+          // Existing accounts and invitees still sign in normally above.
+          <span>{t("login.signupDisabled")}</span>
+        ) : (
+          <>
+            {t("login.noAccount")} <AuthLink to="/register">{t("login.signup")}</AuthLink>
+          </>
+        ))}
     </div>
   );
 
@@ -151,7 +141,7 @@ export function LoginForm({
         {hasSocialAuth && (
           <>
             <div className="after:border-border relative text-center text-sm after:absolute after:inset-0 after:top-1/2 after:z-0 after:flex after:items-center after:border-t">
-              <span className="bg-background text-muted-foreground relative z-10 px-2">
+              <span className="bg-canvas text-muted-foreground relative z-10 px-2">
                 {t("login.or")}
               </span>
             </div>

@@ -7,6 +7,7 @@
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 
 test("lifting the limit after a failed first turn shows no error and the retry carries it", async ({
   authedPage: page,
@@ -25,7 +26,8 @@ test("lifting the limit after a failed first turn shows no error and the retry c
     return route.fulfill({ status: 503, body: "" });
   });
 
-  await page.goto("/chat");
+  // A new conversation is limited to the space its address names.
+  await page.goto(addressesOf(browserCtx.org).chat(browserCtx.org.defaultSpaceId));
   const chip = page.getByTestId("composer-limit-chip");
   await expect(chip).toBeVisible();
 

@@ -77,7 +77,9 @@ export function remoteMcpToolSource(input: {
     mcpServerFailure(err, {
       integrationId,
       url,
-      ...(spec.connection ? {} : { unauthenticated: true }),
+      // A run binds a connection or serves the integration without one: an optional connection
+      // none of the actor's binds is served like an unauthenticated integration.
+      access: spec.connection ? { kind: "connection" } : { kind: "unauthenticated" },
       ...(toolCall ? { toolCall: true } : {}),
       ...(operation.receivedStatus() !== undefined
         ? { receivedStatus: operation.receivedStatus()! }

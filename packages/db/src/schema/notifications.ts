@@ -95,7 +95,7 @@ export interface NotificationPayloads {
     /** The dead connection; absent on rows written before it was stamped. */
     connection_id?: string;
   };
-  /** A remote integration's catalog changed in a way the space has not reviewed yet. */
+  /** A remote integration's server offers tools the organization has not decided on yet. */
   integration_tools_review: {
     packageId: string;
     /** The integration's display name stamped at write time. */
@@ -232,15 +232,10 @@ export const notifications = pgTable(
     uniqueIndex("uq_notifications_run_recipient_type")
       .on(table.runId, table.recipientType, table.recipientId, table.type)
       .where(sql`${table.runId} IS NOT NULL`),
-    // One unread tools-review notice per (space, recipient, integration): a catalog that keeps
-    // changing does not stack rows.
+    // One unread tools-review notice per (recipient, integration): the organization decides an
+    // integration's tools, and a catalog that keeps changing does not stack rows.
     uniqueIndex("uq_notifications_tools_review_unread")
-      .on(
-        table.spaceId,
-        table.recipientType,
-        table.recipientId,
-        sql`(${table.payload}->>'packageId')`,
-      )
+      .on(table.recipientType, table.recipientId, sql`(${table.payload}->>'packageId')`)
       .where(sql`${table.type} = 'integration_tools_review' AND ${table.readAt} IS NULL`),
     // One unread step-up notice per (recipient, connection): a server that keeps asking does not
     // stack rows; the connection's row lists what it asked for.

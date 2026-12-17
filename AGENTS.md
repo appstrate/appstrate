@@ -312,7 +312,10 @@ Core schema: `packages/db/src/schema/` (Drizzle, barrel via `schema/index.ts`) �
   with no reader, a file nothing reaches, or a declared dependency nothing imports. `eslint`'s
   `no-unused-vars` cannot see any of that — it only sees locals. Config and the reasoning behind
   every entry/ignore: `knip.config.ts`. An entry must say _what reaches the file_; an ignore must
-  say _why the finding cannot be acted on_. Never un-export a symbol to quiet this gate, and add an
+  say _why the finding cannot be acted on_. Never un-export a symbol to quiet this gate — dead code
+  is deleted, not hidden. The one exception is the fix itself: a value (`const`, function, class)
+  that no other file reads and that is read only inside its own file loses its `export`. A `type`
+  or `interface` that is the shape of another export of that file stays exported. Add an
   `ignore*` only where knip is structurally blind or the code is vendored in whole, with the
   justification `knip.config.ts` demands at the call site — never to make a finding go away. What
   is out of scope, what knip derives on its own, and the ~161-finding false red the rule came out
@@ -537,3 +540,20 @@ rather than any doc, this one included.
 - **Run launch is not a streaming call** (limitation): `POST /api/agents/{scope}/{name}/run` (singular — `/runs` is the GET list) returns `201` with the **full run resource** (same shape as `GET /api/runs/{id}`) — not `202`, and there is no `runId` alias. Progress streams separately via the realtime SSE endpoint; no `stream` field exists in the launch body. Waiting for a terminal status is a separate, supported step, in two forms: `GET /api/runs/{id}?wait=<seconds|true>` long-polls server-side (`services/run-wait.ts`, capped at `MAX_WAIT_SECONDS` = 55 s, below the usual 60 s proxy idle timeout, and degrading to no-wait past the per-identity waiter cap), and the MCP module's `run_and_wait` tool owns launch-plus-wait in one call, within its `wait` argument (50 s when omitted, clamped to 30 min, chaining reads of at most 55 s; `done:false` + run `id` when the wait ends first, resumed with `getRun`).
 - **Scheduler** (operational): Redis/BullMQ, distributed exactly-once, worker `{ concurrency: 10, limiter: { max: 30, duration: 60_000 } }` — a global abuse backstop, not a serialization mechanism (`services/scheduler.ts`; the old `concurrency: 1, max: 5/min` made every schedule on the instance share one serial ceiling). Synced from `package_schedules` table at boot.
 - **Orphan cleanup** (operational): on startup, orphaned runs (`running`/`pending`) that no live instance heartbeats have their sandbox stopped and are finalised `failed` with `PLATFORM_STOPPED_RUN_ERROR` (`services/run-loop/platform-stop.ts`) — the error a stopping process also sets, after its 30 s wait, on the runs it still hosts or queues, before it stops the sandbox backend; then the backend's `cleanupOrphans()` reclaims what is provably finished (on Docker, `cleanupOrphanedContainers()` in `docker.ts`, over the `appstrate.managed=true` label), and the sandbox reconciler (`services/orchestrator/sandbox-reconciler.ts`) keeps stopping the sandbox of a run recorded as finished. Boot is split by capacity (`bootServing` / `bootRunCapacity` / `bootHousekeeping`, `lib/boot.ts`): runs are refused with `503 run_capacity_starting` (`assertRunCapacityReady`, in `prepareAndExecuteRun`, `triggerInlineRun` and the connect-run executor) until the orphan pass and the first runtime initialisation finish; the rest of the API serves meanwhile.
+
+## Agent skills
+
+Writing language: English (specs, tickets, glossary, research notes).
+
+The skills named here and in `docs/agents/` are read from the maintainers' skill packs
+(`tractr-spec-conventions`, `tractr-dev-agents-conventions`). `triage` and
+`improve-codebase-architecture` are not carried. Outside contributors can ignore this block.
+
+### Issue tracker
+
+Issues and specs live as GitHub issues of `appstrate/appstrate`. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` at the repo root, created when the first term is settled.
+No ADRs. See `docs/agents/domain.md`.

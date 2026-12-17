@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import type { PackageType } from "@appstrate/core/validation";
-import { Badge } from "@appstrate/ui/components/badge";
-import { DetailBar, DetailBarId } from "../detail-bar";
+import { DetailBar } from "../detail-bar";
 import type { DetailTab } from "../detail-tabs";
 import { PackageIcon } from "../package-icon";
 import { PackageOriginMeta } from "../package-origin-meta";
@@ -12,14 +10,15 @@ import { PackageSpaces } from "../package-spaces";
 import { SkeletonLine } from "../skeleton-line";
 import { usePackageListCrumb } from "../../hooks/use-package-list-crumb";
 
-interface PackageDetailBarDetail {
+export interface PackageDetailBarDetail {
   id: string;
   displayName: string;
   source: string;
   type: PackageType;
-  version?: string | null;
   /** Raw image URL or Iconify id for integrations. */
   icon?: string | null;
+  /** An agent's chosen colour. */
+  color?: string | null;
   /**
    * Who the package belongs to (`packageOwner`): its home space decides who may edit it. Absent
    * for the org catalog and for a home the reader cannot enter.
@@ -32,29 +31,22 @@ interface PackageDetailBarDetail {
 }
 
 /**
- * The page header of every package type but the agent, whose is `AgentDetailBar`:
- * title, state pills, trail, the spaces the package is active in and its id, actions and tabs,
- * in the shell header. The package's description is in its overview tab. A pill says only
- * what the reader would not assume: the current version is not one (the Versions tab lists it),
- * an older one read-only is (`HistoricalVersionBadge`), and so are unpublished changes.
+ * A Studio page's header: title, its availability pill, trail, the spaces the package is active in
+ * and its id, actions and tabs, in the shell header. Its description is in its overview tab; its
+ * versions are its sheet's (spec §6.1).
  */
 export function PackageDetailBar<T extends string>({
   detail,
-  isHistoricalVersion,
-  hasUnarchivedChanges,
   status,
   tabs,
   actions,
 }: {
   detail: PackageDetailBarDetail;
-  isHistoricalVersion: boolean;
-  hasUnarchivedChanges?: boolean;
-  /** Another pill: the package's availability in the working space (`AvailabilityBadge`). */
+  /** A pill after the title: the package's availability in the working space (`AvailabilityBadge`). */
   status?: ReactNode;
   tabs: readonly DetailTab<T>[];
   actions?: ReactNode;
 }) {
-  const { t } = useTranslation(["agents", "settings"]);
   const listCrumb = usePackageListCrumb(detail.type);
 
   return (
@@ -65,24 +57,13 @@ export function PackageDetailBar<T extends string>({
           id={detail.id}
           name={detail.displayName}
           icon={detail.icon}
+          color={detail.color}
         />
       }
       title={detail.displayName}
-      badge={
-        <>
-          {isHistoricalVersion ? (
-            <HistoricalVersionBadge version={detail.version} />
-          ) : (
-            hasUnarchivedChanges && (
-              <Badge variant="warning" className="shrink-0">
-                {t("version.modified")}
-              </Badge>
-            )
-          )}
-          {status}
-        </>
-      }
+      badge={status}
       trail={[listCrumb]}
+      packageId={detail.id}
       spaces={
         detail.spaceIds === undefined ? (
           <SkeletonLine className="w-24 text-xs leading-5" />
@@ -90,25 +71,9 @@ export function PackageDetailBar<T extends string>({
           <PackageSpaces item={detail} />
         ) : undefined
       }
-      meta={
-        <>
-          <DetailBarId id={detail.id} />
-          <PackageOriginMeta source={detail.source} homeOwner={detail.homeOwner} />
-        </>
-      }
+      meta={<PackageOriginMeta source={detail.source} homeOwner={detail.homeOwner} />}
       actions={actions}
       tabs={tabs}
     />
-  );
-}
-
-/** The pill of a page reading an older version: which one, and that it is read-only. */
-export function HistoricalVersionBadge({ version }: { version?: string | null }) {
-  const { t } = useTranslation("agents");
-  return (
-    <Badge variant="secondary" className="shrink-0">
-      {version && <span className="font-mono">v{version} · </span>}
-      {t("version.readOnly")}
-    </Badge>
   );
 }

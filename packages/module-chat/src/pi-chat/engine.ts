@@ -67,6 +67,7 @@ import { fileDelivery } from "../file-input.ts";
 import { createTurnPdfInput } from "./native-pdf.ts";
 import {
   buildStructuredPiTurn,
+  piChatSessionId,
   piSummaryTokens,
   reconstructPiSession,
   resolveSummaryCheckpoint,
@@ -554,7 +555,12 @@ function streamPiChat(
           // seeds Pi's compaction threshold via `historyUsage`.
           baseTokens,
         });
-        const reconstruction = reconstructPiSession(SessionManager, projectedTurn);
+        const reconstruction = reconstructPiSession(
+          SessionManager,
+          projectedTurn,
+          // An unpersisted turn has no conversation to be stable across: Pi picks a fresh id.
+          input.chatSessionId ? piChatSessionId(input.orgId, input.chatSessionId) : undefined,
+        );
         const sessionManager = reconstruction.session;
         const { origins } = reconstruction;
         anchors = {

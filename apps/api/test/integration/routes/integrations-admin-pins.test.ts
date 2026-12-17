@@ -593,7 +593,15 @@ describe("/api/integrations/:packageId admin surface", () => {
         headers: authHeaders(ctx),
       });
       expect(del.status).toBe(409);
-      expect(((await del.json()) as { code: string }).code).toBe("connection_pinned");
+      const refused = (await del.json()) as Record<string, unknown>;
+      expect(refused).toMatchObject({
+        code: "connection_pinned",
+        layer: "admin_pin",
+        level: "space",
+        spaceId: ctx.defaultSpaceId,
+        agent_package_id: AGENT,
+      });
+      expect(refused.detail).toContain(`an admin pin of space '${ctx.defaultSpaceId}'`);
       // ...so a row gone anyway (direct SQL, a race) must still fail the run by name.
       await db.delete(integrationConnections).where(eq(integrationConnections.id, connB));
 

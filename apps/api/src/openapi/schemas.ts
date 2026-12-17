@@ -13,6 +13,7 @@ import {
 import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
+import { extensibleEnum } from "./extensible-enum.ts";
 import {
   RUN_AND_WAIT_RESUME_INSTRUCTION,
   RUN_RESULT_INLINE_MAX_BYTES,
@@ -39,6 +40,7 @@ import {
 import {
   CONNECTION_RESOLUTION_ERROR_CODES,
   CONNECTION_RESOLUTION_SOURCES,
+  GOVERNANCE_LEVELS,
   CONNECTION_SCOPE_FITS,
   INSUFFICIENT_SCOPES_REMEDIES,
   CONNECTION_RESOLUTION_WARNING_CODES,
@@ -60,6 +62,7 @@ import {
   connectionAccessPropSchema,
   spaceIdSchema,
 } from "./paths/integrations.ts";
+import { sseEventSchemas } from "./sse-events.ts";
 
 const ORG_ROLES = [...orgRoleEnum.enumValues];
 const MODEL_CONFIG_CONNECTION_STATES = [
@@ -221,7 +224,7 @@ const readablePackageSpaceIds = {
   type: "array",
   items: { type: "string", pattern: SPACE_ID_RE.source },
   description:
-    "The reached spaces where the caller can open this package detail, including inactive placements.",
+    "The reached spaces where the package is placed and the caller sees it (the type's `read`; for an agent, `agents:run` too), inactive placements included. The detail answers from any request space to a caller who sees the package in one of them.",
 } as const;
 
 /**
@@ -643,7 +646,7 @@ export const schemas = {
       {
         type: "object",
         properties: {
-          code: { type: "string", enum: [...MISSING_INTEGRATION_CONNECTION_CODES] },
+          code: extensibleEnum(MISSING_INTEGRATION_CONNECTION_CODES),
         },
       },
     ],
@@ -707,6 +710,41 @@ export const schemas = {
       },
     ],
   },
+  ConnectionPinnedProblem: {
+    description:
+      "`connection_pinned`: an admin pin or a default (enforced or soft) names the connection, so the refused change would take a member from a set it binds whole. Remove the connection from that pin or default first: `layer` and `level` say which one, `spaceId` and `agent_package_id` where.",
+    allOf: [
+      { $ref: "#/components/schemas/ProblemDetail" },
+      {
+        type: "object",
+        required: ["layer", "level"],
+        properties: {
+          code: { type: "string", enum: ["connection_pinned"] },
+          layer: {
+            type: "string",
+            enum: ["admin_pin", "org_default"],
+            description:
+              "`admin_pin`: an agent's admin pin; `org_default`: an integration's default (the wire name of a space's default, the organization's included). A pin is named before a default.",
+          },
+          level: {
+            type: "string",
+            enum: [...GOVERNANCE_LEVELS],
+            description:
+              "`space`: the space's own pin or default (`/api/integrations/{packageId}/pins`, `…/default`); `organization`: the organization's, inherited by every team space that sets none (`/api/org-integrations/{scope}/{name}/pins/{agentPackageId}`, `…/default`).",
+          },
+          spaceId: {
+            type: "string",
+            description:
+              "At the `space` level, the space storing the pin or default; at the `organization` level, the team space where the refused change meets it. Absent when the check spans every space and the organization's names the connection.",
+          },
+          agent_package_id: {
+            type: "string",
+            description: "On `admin_pin`: the agent the pin is for.",
+          },
+        },
+      },
+    ],
+  },
   InlineRunNotAllowedProblem: {
     description:
       "`inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (it needs `agents:write` and `agents:run` here). `active_in_spaces` lists the caller's other spaces, within the credential's reach, where they hold both. This permission check does not evaluate integration activation or connections.",
@@ -724,13 +762,13 @@ export const schemas = {
   },
   ConnectionResolutionWarning: {
     description:
-      "A declared, non-required integration the run starts without (its agent is told). Its `code` is the one the same state raises as a 409 item on a `required` integration, with the same fields: `not_connected` (`auth_key`, `required_scopes`, and a `connect_url` only on an agent-run or inline-run launch that sends `X-Appstrate-Connect-Offers` — never on a schedule write, a validation or a remote run), `must_choose_connection` (only other members' shared connections serve; `candidate_connections`), `auth_key_mismatch` (`required_auth_key` + `available_auth_keys`, and the `auth_key` to connect when the dep's own auth serves the selection), `integration_not_active` (switched off in the space). `integration_unbound` alone has no error twin: the layer named by `source` chose `[]`.",
+      "A declared, non-required integration the run starts without (its agent is told), or one it serves without a credential. Its `code` is the one the same state raises as a 409 item on a `required` integration, with the same fields: `not_connected` (`auth_key`, `required_scopes`, and a `connect_url` only on an agent-run or inline-run launch that sends `X-Appstrate-Connect-Offers` — never on a schedule write, a validation or a remote run), `must_choose_connection` (only other members' shared connections serve; `candidate_connections`), `auth_key_mismatch` (`required_auth_key` + `available_auth_keys`, and the `auth_key` to connect when the dep's own auth serves the selection), `integration_not_active` (switched off in the space). Two codes have no error twin: `integration_unbound` (the layer named by `source` chose `[]`) and `integration_served_without_connection` (the integration's connection is optional, `_meta[\"dev.appstrate/connection\"].requirement` `optional`, and nothing is in reach: the run calls its server without a credential, required or not — never on a remote run, whose runner calls no server without one, so there the integration answers `not_connected`; it carries `auth_key`, `required_scopes` and, under the same opt-in as `not_connected`, a `connect_url`).",
     allOf: [
       { $ref: "#/components/schemas/ResolutionFieldError" },
       {
         type: "object",
         properties: {
-          code: { type: "string", enum: [...CONNECTION_RESOLUTION_WARNING_CODES] },
+          code: extensibleEnum(CONNECTION_RESOLUTION_WARNING_CODES),
         },
       },
     ],
@@ -743,7 +781,7 @@ export const schemas = {
       {
         type: "object",
         properties: {
-          code: { type: "string", enum: [...RUN_LAUNCH_WARNING_CODES] },
+          code: extensibleEnum(RUN_LAUNCH_WARNING_CODES),
         },
       },
     ],
@@ -756,7 +794,7 @@ export const schemas = {
       warnings: {
         type: "array",
         description:
-          "Declared, non-required integrations the run starts without, and the skills whose scripts it cannot execute (`skill_scripts_need_sandbox`). Always present. A `required` integration in the same state is a 409 instead.",
+          "Declared, non-required integrations the run starts without, the skills whose scripts it cannot execute (`skill_scripts_need_sandbox`), and the integrations it serves without a credential (`integration_served_without_connection`, required or not; a run registered with `POST /api/runs/remote` serves none without a credential: it answers `not_connected`, a 409 when required). Always present. A `required` integration in any other of these states is a 409 instead.",
         items: {
           oneOf: [
             { $ref: "#/components/schemas/ConnectionResolutionWarning" },
@@ -777,7 +815,7 @@ export const schemas = {
         type: "object",
         required: ["required"],
         properties: {
-          code: { type: "string", enum: ["integration_not_active", "integration_not_offered"] },
+          code: extensibleEnum(["integration_not_active", "integration_not_offered"]),
           required: {
             type: "boolean",
             description: "Whether the agent declares the integration `required`.",
@@ -1481,7 +1519,7 @@ export const schemas = {
           },
         ],
         description:
-          "AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`, else `organization.values`, per field) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of.",
+          "AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`, else `organization.values`, per field) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of. Read from a space where the agent is not placed (`availability: null`), `values`, `organization.values` and `in_force` are empty and `locked_fields` is `[]`.",
       },
       output: {
         type: "object",
@@ -1576,12 +1614,12 @@ export const schemas = {
       active: {
         type: "boolean",
         description:
-          "Whether the agent is ACTIVE in the space this detail was read from — the placement row's `enabled` where the package is placed here, the deployment's default where the space holds no row. Answered by the detail itself so a loaded page needs no second call. READING an agent never requires it to be active, which is why this endpoint answers 200 on `active: false` while `POST …/run`, `POST …/schedules` and `GET …/bundle` answer `404 agent_not_active_in_space`. The agents INDEX carries no such field — it lists the active set — so a page that must render an inactive agent reaches it from the space library. Always emitted.",
+          "Whether the agent is ACTIVE in the space this detail was read from — the placement row's `enabled` where the package is placed here, the deployment's default where the space holds no row, `false` where it is not placed. Answered by the detail itself so a loaded page needs no second call. READING an agent never requires it to be active, which is why this endpoint answers 200 on `active: false` while `POST …/run`, `POST …/schedules` and `GET …/bundle` answer `404 agent_not_active_in_space`. The agents INDEX carries no such field — it lists the active set — so a page that must render an inactive agent reaches it from the space library. Always emitted.",
       },
       availability: {
-        $ref: "#/components/schemas/PackageAvailability",
+        oneOf: [{ $ref: "#/components/schemas/PackageAvailability" }, { type: "null" }],
         description:
-          "The library's projection for the space this detail was read from (`PackageAvailability`): why the agent is placed here, whether the space runs it, and whether this caller may offer it to the organization. Emitted by `GET` alone; a summary read (`agents:run` without `agents:read`) omits it, as does the resource a write echoes.",
+          "The library's projection for the space this detail was read from (`PackageAvailability`): why the agent is placed here, whether the space runs it, and whether this caller may offer it to the organization; null when the package is not placed in the space the detail was read from. Emitted by `GET` alone, and omitted where the agent is placed but the caller lacks `agents:read` in that space; the resource a write echoes omits it.",
       },
       read_space_ids: readablePackageSpaceIds,
       space_ids: {
@@ -1907,11 +1945,9 @@ export const schemas = {
             required: ["category", "retryable", "status", "message"],
             properties: {
               category: { type: "string", enum: [...MODEL_ERROR_CATEGORIES] },
-              reason: {
-                type: "string",
-                enum: [...MODEL_ERROR_REASONS],
+              reason: extensibleEnum(MODEL_ERROR_REASONS, {
                 description: "Known provider reason carried by the terminal refusal.",
-              },
+              }),
               retryable: { type: "boolean" },
               status: { type: ["integer", "null"], minimum: 100, maximum: 599 },
               message: { type: ["string", "null"] },
@@ -2111,7 +2147,7 @@ export const schemas = {
           "Connections resolved for this run, projected from the internal snapshot for display — one entry per BOUND connection, so an integration bound to several contributes several entries sharing an `integration_package_id`. Null when the agent declares no integrations.",
         items: {
           type: "object",
-          required: ["integration_package_id", "label", "account_id", "source"],
+          required: ["integration_package_id", "label", "account_id", "source", "level"],
           properties: {
             integration_package_id: { type: "string" },
             label: { type: "string", description: "The connection's label, copied at kickoff." },
@@ -2124,23 +2160,27 @@ export const schemas = {
               enum: [...CONNECTION_RESOLUTION_SOURCES],
               description: "The cascade layer that bound the connection.",
             },
+            level: {
+              type: ["string", "null"],
+              enum: [...GOVERNANCE_LEVELS, null],
+              description:
+                "Where the admin pin or default that bound the connection (`source` `admin_pin`, `org_default`, `org_default_enforced`) is stored: `space` (the run's space's own) or `organization` (the organization's, inherited by a team space). `null` on any other `source`, and on a run recorded before the level was.",
+            },
           },
         },
       },
       integrations_unbound: {
         type: ["array", "null"],
         description:
-          "Declared integrations this run started without, and why — the launch `warnings` recorded at kickoff, without their candidate or auth detail. In declaration order; empty when every one was bound; null when the run recorded none (no connection resolution ran, or the run predates the record).",
+          "Declared integrations this run started without, or served without a credential (`integration_served_without_connection`; never on a remote run, whose runner calls no server without a credential, so such an integration is `not_connected` there), and why — the launch `warnings` recorded at kickoff, without their candidate or auth detail. In declaration order; empty when every one was bound; null when the run recorded none (no connection resolution ran, or the run predates the record).",
         items: {
           type: "object",
           required: ["integration_package_id", "code", "source"],
           properties: {
             integration_package_id: { type: "string" },
-            code: {
-              type: "string",
-              enum: [...CONNECTION_RESOLUTION_WARNING_CODES],
+            code: extensibleEnum(CONNECTION_RESOLUTION_WARNING_CODES, {
               description: "The launch warning's code (see ConnectionResolutionWarning).",
-            },
+            }),
             source: {
               type: ["string", "null"],
               enum: [...CONNECTION_RESOLUTION_SOURCES, null],
@@ -2370,14 +2410,14 @@ export const schemas = {
       "home_shareable",
       "space_ids",
       "read_space_ids",
-      "agents",
+      "dependents",
       "definition",
     ],
     properties: {
       availability: {
-        $ref: "#/components/schemas/PackageAvailability",
+        oneOf: [{ $ref: "#/components/schemas/PackageAvailability" }, { type: "null" }],
         description:
-          "The library's projection for the space this detail was read from (`PackageAvailability`): why the package is placed here, whether the space runs it, and whether this caller may offer it to the organization. Emitted by `GET` alone; the resource a write echoes omits it.",
+          "The library's projection for the space this detail was read from (`PackageAvailability`): why the package is placed here, whether the space runs it, and whether this caller may offer it to the organization; null when the package is not placed in the space the detail was read from. Emitted by `GET` alone, and omitted where the package is placed but the caller lacks the type's `read` in that space; the resource a write echoes omits it.",
       },
       id: { type: "string" },
       orgId: {
@@ -2432,14 +2472,20 @@ export const schemas = {
         description:
           "The spaces the caller reaches where the package is ACTIVE (spc_ prefix), as its row of `GET /api/orgs/{orgId}/packages/{skills|integrations}` names them: its home first when it is one of them, then in the order of `GET /api/spaces`. Empty when it is active in none of them, the space read from included. Always emitted.",
       },
-      agents: {
+      dependents: {
         type: "array",
+        description:
+          "Every package of the organization whose draft manifest declares this one as a dependency, in any dependency map and whatever its type (an agent, or a skill declaring a skill or an integration), never the package itself, ordered by id. The same list whatever the caller may read: it names packages the caller may not open. While it is not empty, deleting the package answers `409 in_use`. The index's `used_by_agents` counts the distinct agents among them.",
         items: {
           type: "object",
-          required: ["id", "display_name"],
+          required: ["id", "display_name", "type"],
           properties: {
             id: { type: "string" },
-            display_name: { type: "string" },
+            display_name: {
+              type: "string",
+              description: "The dependent's draft manifest `display_name`, else its id.",
+            },
+            type: { type: "string", enum: [...packageTypeValues] },
           },
         },
       },
@@ -2840,6 +2886,7 @@ export const schemas = {
       "Computed by the same resolver the runtime uses, and reported in its vocabulary: `source`, `error_code`, `warning`. Readiness carries no launch override, so `source` is never `run_override` / `schedule_override` here. Per-connection provenance, read off the fields: under governance the floor is `admin_pinned_connection_ids` when an admin pin exists, else `org_default_connection_ids` (enforced); every other id of `resolved_connection_ids` is an addition — here the member pin's (`member_pinned_connection_ids`); a run's launch override, when it carries one, supplies them instead. Ungoverned, the whole set comes from `source`.",
     required: [
       "source",
+      "level",
       "error_code",
       "warning",
       "resolved_connection_ids",
@@ -2857,11 +2904,16 @@ export const schemas = {
         type: ["string", "null"],
         enum: [...CONNECTION_RESOLUTION_SOURCES, null],
         description:
-          "The cascade layer that bound the FIRST connection of a non-empty set — under governance the floor's (`admin_pin` / `org_default_enforced`), whatever its additions came from; per-connection provenance is the `source` of each entry in the run's `resolved_connections` — or the layer whose set failed (an unreachable member — `pinned_connection_unavailable` / `override_connection_unavailable`; a launch override outside a governing set that allows no additions — `override_outranked`; an empty set on a required integration — `required_integration_unbound`; or one failing its health check — `needs_reconnection`, `insufficient_scopes`, `auth_serves_no_selected_tool`). `null` when no layer bound anything (`not_connected`, `must_choose_connection`, `auth_key_mismatch`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `integration_not_active`), when the integration binds none (`[]` — `warning.source` names the layer that chose it) and when there is no verdict at all (the integration manifest could not be loaded; `error_code` is then `null` too).",
+          "The cascade layer that bound the FIRST connection of a non-empty set — under governance the floor's (`admin_pin` / `org_default_enforced`), whatever its additions came from; per-connection provenance is the `source` of each entry in the run's `resolved_connections` — or the layer whose set failed (an unreachable member — `pinned_connection_unavailable` / `override_connection_unavailable`; a launch override outside a governing set that allows no additions — `override_outranked`; an empty set on a required integration — `required_integration_unbound`; or one failing its health check — `needs_reconnection`, `insufficient_scopes`, `auth_serves_no_selected_tool`). `null` when no layer bound anything (`not_connected`, `must_choose_connection`, `auth_key_mismatch`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `integration_not_active`), when the integration binds none (`[]` — `warning.source` names the layer that chose it), when the run serves it without a credential (`warning.code` is then `integration_served_without_connection`, `error_code` `null`) and when there is no verdict at all (the integration manifest could not be loaded; `error_code` is then `null` too).",
+      },
+      level: {
+        type: ["string", "null"],
+        enum: [...GOVERNANCE_LEVELS, null],
+        description:
+          "Where the admin pin or default `source` names is stored: `space` (this space's own) or `organization` (the organization's, inherited by a team space that sets none). `null` on any other `source`.",
       },
       error_code: {
-        type: ["string", "null"],
-        enum: [...CONNECTION_RESOLUTION_ERROR_CODES, null],
+        ...extensibleEnum(CONNECTION_RESOLUTION_ERROR_CODES, { nullable: true }),
         description:
           "Why a run would be refused on this integration — the same code the run-kickoff 409 carries. `null` when the set binds (`[]` included), for a non-required integration switched off in the space, and when there is no verdict.",
       },
@@ -2992,10 +3044,7 @@ export const schemas = {
             {
               type: "object",
               properties: {
-                code: {
-                  type: "string",
-                  enum: [...READINESS_ERROR_CODES],
-                },
+                code: extensibleEnum(READINESS_ERROR_CODES),
               },
             },
           ],
@@ -3032,7 +3081,7 @@ export const schemas = {
             connection_required: {
               type: "boolean",
               description:
-                "False for an integration declaring no auths (AFPS §7.2): it binds no connection, a run reaches its server without one, and `required` asks nothing of it.",
+                'False for an integration declaring no auths (AFPS §7.2): it binds no connection, a run reaches its server without one, and `required` asks nothing of it. True for every other one, including one whose connection is optional (`_meta["dev.appstrate/connection"].requirement` `optional`): it binds connections like any other.',
             },
             resolution: { $ref: "#/components/schemas/IntegrationAgentResolution" },
           },
@@ -3597,12 +3646,15 @@ export const schemas = {
         "source",
         "name",
         "description",
+        "icon",
+        "source_kind",
         "home_space_id",
         "home_writable",
         "home_deletable",
         "access",
         "allowed_actions",
         "active_by_default",
+        "used_by_agents",
         "placements",
         "activation",
       ],
@@ -3624,6 +3676,17 @@ export const schemas = {
           description:
             "Description from the package draft manifest; empty string when not provided.",
         },
+        icon: {
+          type: ["string", "null"],
+          description:
+            "An integration's logo: its draft manifest `icon`, read as written (an Iconify id or an image URL, as the integration index rows carry it), `null` when it declares none. Always `null` for an agent or a skill: an agent's identity (icon and colour) is the agent index's, a skill is drawn by its type.",
+        },
+        source_kind: {
+          type: ["string", "null"],
+          enum: ["local", "remote", "none", null],
+          description:
+            "An integration's draft manifest `source.kind`, as its index row carries it (`IntegrationIndexItem.source_kind`): `local`, `remote`, or `none`. Always `null` for an agent or a skill.",
+        },
         ...LIBRARY_HOME_PROPERTIES,
         access: {
           $ref: "#/components/schemas/ReachAccess",
@@ -3639,6 +3702,12 @@ export const schemas = {
           type: "boolean",
           description:
             "Active in every space by the deployment's default alone (a system-source package the deployment switches on: an agent or a skill it ships, or an integration bound to the runtime): an offer would change nothing, so `PUT …/access` refuses to turn an axis on (400) while an existing offer can still be turned off.",
+        },
+        used_by_agents: {
+          type: "integer",
+          minimum: 0,
+          description:
+            "How many distinct agents of the organization declare this package as a dependency (an agent naming it in several dependency maps counts once, never itself), counted over every space whatever the caller reads — the count an index row carries (`used_by_agents`). While any package declares it, its deletion is refused (`409 in_use`).",
         },
         activation: {
           type: "array",
@@ -3818,4 +3887,8 @@ export const schemas = {
       },
     },
   },
+  ...sseEventSchemas,
 } as const;
+
+/** A run list row: `Run`'s properties, only `id` guaranteed, since `?fields=` drops the others. */
+export const runListRowSchema = { ...schemas.Run, required: ["id"] } as const;

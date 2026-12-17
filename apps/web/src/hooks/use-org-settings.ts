@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { $api } from "../api/client";
 import { useInvalidatePaths } from "./use-invalidate-paths";
-import { useCurrentOrgId } from "./use-org";
+import { useCurrentOrgId } from "./use-scope";
 import type { SpaceRoleReference } from "./use-roles";
 
 export function useOrgSettings() {

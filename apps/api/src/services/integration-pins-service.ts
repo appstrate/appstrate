@@ -883,9 +883,9 @@ async function resolveAgentIntegrationPick(args: {
 
   const manifestRes = await fetchIntegrationManifest(integrationId, args.manifestCache);
   const manifest = manifestRes.ok ? manifestRes.manifest : null;
-  // Neither a set nor an error only when the integration manifest could not be
-  // fetched (buildRequirement returned null, `includeInert` notwithstanding):
-  // no verdict to report, so both fields stay null rather than guessed.
+  // Neither a set nor an error when the integration is served without a credential (`warning`
+  // says so), else only when its manifest could not be fetched (buildRequirement returned null,
+  // `includeInert` notwithstanding): both fields stay null rather than guessed.
   const err = resolution.errors.find((e) => e.integrationId === integrationId) ?? null;
   const warningItem = args.runWarnings.find((w) => w.integrationId === integrationId);
   const warning = warningItem ? translateResolutionError(warningItem) : null;
@@ -896,6 +896,7 @@ async function resolveAgentIntegrationPick(args: {
   if (manifest && isUnauthenticatedIntegration(manifest)) {
     return {
       source: null,
+      level: null,
       error_code: err?.code ?? null,
       warning,
       resolved_connection_ids: [],
@@ -959,8 +960,15 @@ async function resolveAgentIntegrationPick(args: {
   // `[]` (bound to none, or switched off here) has no member to name a source.
   const resolved = resolution.resolved[integrationId] ?? null;
 
+  const source = resolved?.[0]?.source ?? err?.source ?? null;
   return {
-    source: resolved?.[0]?.source ?? err?.source ?? null,
+    source,
+    level:
+      source === "admin_pin"
+        ? (adminPin?.level ?? null)
+        : source === "org_default" || source === "org_default_enforced"
+          ? (spaceDefault?.level ?? null)
+          : null,
     error_code: err?.code ?? null,
     warning,
     // A set that failed its health check is still the set the layer binds.
@@ -1114,11 +1122,12 @@ export async function resolveAgentConnectionReadiness(args: {
       : Promise.resolve([] as MemberPinSummary[]),
   ]);
   const blockingIds = new Set(runResolution.errors.map((e) => e.integrationId));
+  const judged = (resolution: ConnectionResolutionResult, id: string) =>
+    id in resolution.resolved ||
+    resolution.servedWithoutConnection.some((e) => e.integrationId === id) ||
+    resolution.errors.some((e) => e.integrationId === id);
   // Judged with `includeInert` and by no run: an unloadable manifest is judged by neither.
-  const inert = (id: string) =>
-    !(id in runResolution.resolved) &&
-    !blockingIds.has(id) &&
-    (id in pickResolution.resolved || pickResolution.errors.some((e) => e.integrationId === id));
+  const inert = (id: string) => !judged(runResolution, id) && judged(pickResolution, id);
 
   const resolutions = await Promise.all(
     declared.map((e) =>

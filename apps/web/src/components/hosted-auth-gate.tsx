@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router";
 import { useHostedAuthRedirect } from "../hooks/use-hosted-auth-redirect";
 import { Spinner } from "@appstrate/ui/components/spinner";
 
@@ -14,7 +14,7 @@ import { Spinner } from "@appstrate/ui/components/spinner";
  *
  * Wrapping the routes here (rather than per-page `useEffect` checks copied into
  * every auth page) is the structural guarantee that a new auth route cannot
- * forget the OIDC redirect: it inherits the gate from `app.tsx`, and the
+ * forget the OIDC redirect: it inherits the gate from `routes/instance.tsx`, and the
  * ESLint `auth-client` ban stops it from calling Better Auth directly.
  *
  * For `starter="login"`, the post-callback destination is read from

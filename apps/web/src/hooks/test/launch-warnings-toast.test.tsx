@@ -21,12 +21,13 @@ import { installFakeStorage } from "../../test/fake-storage.ts";
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { $api, client } = await import("../../api/client.ts");
-const { orgStore } = await import("../../stores/org-store.ts");
-const { spaceStore } = await import("../../stores/space-store.ts");
 const { loadIntegrationNames } = await import("../use-integrations.ts");
-const { render } = await import("../../test/render.tsx");
+// The toast names its targets in the organization: rendered at one of its addresses.
+const { renderInOrganization: render } = await import("../../test/render.tsx");
+const { renderInSpace } = await import("../../test/space-context.ts");
 const { useRunLauncher } = await import("../use-mutations.ts");
 const { useCreateSchedule, useUpdateSchedule } = await import("../use-schedules.ts");
+const launchWarnings = await import("../../lib/launch-warnings.ts");
 const i18nModule = await import("../../i18n.ts");
 
 await i18nModule.i18nReady;
@@ -90,7 +91,8 @@ describe("launch warnings, wired", () => {
       }),
     );
     const launcher = capture(() => useRunLauncher(AGENT), cachedClient());
-    launcher.launch({});
+    launcher.launch({}, "spc_a");
+    await Bun.sleep(0);
     await Bun.sleep(0);
     await Bun.sleep(0);
     expect(warned).toHaveBeenCalledTimes(1);
@@ -104,7 +106,8 @@ describe("launch warnings, wired", () => {
       }),
     );
     const launcher = capture(() => useRunLauncher(AGENT), new QueryClient());
-    launcher.launch({});
+    launcher.launch({}, "spc_a");
+    await Bun.sleep(0);
     await Bun.sleep(0);
     await Bun.sleep(0);
     expect(warned.mock.calls[0]![0]).toBe("Ce run s'exécute sans l'intégration @acme/gmail");
@@ -113,7 +116,8 @@ describe("launch warnings, wired", () => {
   it("a launch with nothing missing toasts nothing", async () => {
     stubs.push(spyOn(client, "POST").mockResolvedValue({ data: { id: "run_1", warnings: [] } }));
     const launcher = capture(() => useRunLauncher(AGENT), cachedClient());
-    launcher.launch({});
+    launcher.launch({}, "spc_a");
+    await Bun.sleep(0);
     await Bun.sleep(0);
     await Bun.sleep(0);
     expect(warned).not.toHaveBeenCalled();
@@ -141,14 +145,17 @@ describe("launch warnings, wired", () => {
       .mockResolvedValueOnce({ data: { ...SCHEDULE, warnings: null } });
     stubs.push(patch);
     const update = capture(() => useUpdateSchedule(), qc);
-    const first = { id: "sch_1", etag: '"1"', enabled: false };
+    const first = { id: "sch_1", etag: '"1"', spaceId: "spc_1", enabled: false };
     await expect(update.mutateAsync(first)).rejects.toMatchObject({ status: 412 });
     expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
     expect(patch).toHaveBeenCalledTimes(1);
     await update.mutateAsync({ ...first, etag: '"2"' });
     for (const [index, etag] of ['"1"', '"2"'].entries()) {
       expect(patch).toHaveBeenNthCalledWith(index + 1, "/api/schedules/{id}", {
-        params: { path: { id: "sch_1" }, header: { "If-Match": etag } },
+        params: {
+          path: { id: "sch_1" },
+          header: { "X-Org-Id": undefined, "X-Space-Id": "spc_1", "If-Match": etag },
+        },
         body: { enabled: false },
       });
     }
@@ -161,7 +168,7 @@ describe("launch warnings, wired", () => {
       }),
     );
     const update = capture(() => useUpdateSchedule(), cachedClient());
-    await update.mutateAsync({ id: "sch_1", etag: '"v1"', enabled: true });
+    await update.mutateAsync({ id: "sch_1", etag: '"v1"', spaceId: "spc_1", enabled: true });
     await Bun.sleep(0);
     expect(warned).toHaveBeenCalledTimes(1);
     expect(warned.mock.calls[0]![0]).toBe(EXPECTED_SCHEDULE);
@@ -172,8 +179,29 @@ describe("the Connecter action", () => {
   const ORG_ID = "org_1";
   const CONNECTABLE = [{ field: "integrations.@acme/gmail", code: "not_connected", message: "x" }];
 
-  /** The action a launch's toast carries for a viewer holding `permissions` in their space. */
-  async function actionFor(permissions: string[], showsStudio = true): Promise<unknown> {
+  const listed = (id: string, permissions: string[], showsStudio = true) => ({
+    id,
+    object: "space",
+    access: "member",
+    personal: false,
+    permissions,
+    shows_studio: showsStudio,
+  });
+
+  /**
+   * The action a launch's toast carries for a viewer holding `permissions` in their space
+   * (`spc_a`), browsed at `browse` and launching into `launchSpace`, `others` listed beside it.
+   */
+  async function actionFor(
+    permissions: string[],
+    showsStudio = true,
+    canAddConnection = true,
+    {
+      spanning = false,
+      launchSpace = "spc_a",
+      others = [],
+    }: { spanning?: boolean; launchSpace?: string; others?: ReturnType<typeof listed>[] } = {},
+  ): Promise<unknown> {
     const qc = cachedClient();
     qc.setQueryData(
       ["orgs"],
@@ -182,32 +210,41 @@ describe("the Connecter action", () => {
     qc.setQueryData(
       $api.queryOptions("get", "/api/spaces", { params: { header: { "X-Org-Id": ORG_ID } } })
         .queryKey,
-      {
-        data: [
-          {
-            id: "spc_a",
-            object: "space",
-            access: "member",
-            personal: false,
-            permissions,
-            shows_studio: showsStudio,
-          },
-        ],
-      },
+      { data: [listed("spc_a", permissions, showsStudio), ...others] },
     );
     stubs.push(
-      spyOn(spaceStore, "getInitialState").mockReturnValue({
-        ...spaceStore.getInitialState(),
-        id: "spc_a",
-      }),
-      spyOn(orgStore, "getInitialState").mockReturnValue({
-        ...orgStore.getInitialState(),
-        id: ORG_ID,
-      }),
       spyOn(client, "POST").mockResolvedValue({ data: { id: "run_1", warnings: CONNECTABLE } }),
+      // Readiness in the launch's space: whether the Connexions tab can add a connection there.
+      spyOn(client, "GET").mockImplementation(((path: string) =>
+        path === "/api/agents/{scope}/{name}/connection-readiness"
+          ? Promise.resolve({
+              response: new Response(null, { status: 200 }),
+              data: {
+                integrations: [
+                  {
+                    integration_package_id: "@acme/gmail",
+                    resolution: { can_add_connection: canAddConnection },
+                  },
+                ],
+              },
+            })
+          : Promise.reject(new Error("unstubbed"))) as never),
     );
-    const launcher = capture(() => useRunLauncher(AGENT), qc);
-    launcher.launch({});
+    const captured: ReturnType<typeof useRunLauncher>[] = [];
+    function Probe() {
+      captured.push(useRunLauncher(AGENT));
+      return null;
+    }
+    renderInSpace(<Probe />, {
+      queryClient: qc,
+      spanning,
+      readSpace: false,
+      orgId: ORG_ID,
+      spaceId: "spc_a",
+    });
+    const launcher = captured[0]!;
+    launcher.launch({}, launchSpace);
+    await Bun.sleep(0);
     await Bun.sleep(0);
     await Bun.sleep(0);
     return (warned.mock.calls[0]![1] as { action?: unknown }).action;
@@ -222,6 +259,10 @@ describe("the Connecter action", () => {
     expect(typeof action.onClick).toBe("function");
   });
 
+  it("is withheld when the launch's space lets the viewer add no connection", async () => {
+    expect(await actionFor(["agents:read", "integrations:read"], true, false)).toBeUndefined();
+  });
+
   it("is withheld from a role without the Studio, where the agent's page is", async () => {
     expect(await actionFor(["agents:read", "integrations:read"], false)).toBeUndefined();
   });
@@ -233,6 +274,28 @@ describe("the Connecter action", () => {
   it("is withheld from a viewer the agent's page is closed to", async () => {
     expect(await actionFor(["integrations:read"])).toBeUndefined();
   });
+
+  it("launched from « Tous les espaces » into a space, opens the agent's Connexions there", async () => {
+    const href = spyOn(launchWarnings, "connectActionHref");
+    stubs.push(href);
+    const action = (await actionFor(["agents:read", "integrations:read"], true, true, {
+      spanning: true,
+      launchSpace: "spc_b",
+      others: [listed("spc_b", ["agents:read", "integrations:read"])],
+    })) as { onClick: () => void };
+    expect(href.mock.results.map((r) => r.value)).toEqual([
+      "/o/acme/s/spc_b/agents/@acme/mailer?section=connections#configuration",
+    ]);
+    action.onClick();
+  });
+
+  it("is judged in the launch's space, not the browsed one", async () => {
+    const action = await actionFor(["agents:read", "integrations:read"], true, true, {
+      launchSpace: "spc_b",
+      others: [listed("spc_b", ["agents:read"])],
+    });
+    expect(action).toBeUndefined();
+  });
 });
 
 describe("schedule writes — the toast follows the server's verdict", () => {
@@ -243,7 +306,7 @@ describe("schedule writes — the toast follows the server's verdict", () => {
       await create.mutateAsync({ cron_expression: "0 9 * * *" });
     } else {
       const update = capture(() => useUpdateSchedule(), cachedClient());
-      await update.mutateAsync({ id: "sch_1", etag: '"v1"', name: "Renamed" });
+      await update.mutateAsync({ id: "sch_1", etag: '"v1"', spaceId: "spc_1", name: "Renamed" });
     }
     await Bun.sleep(0);
     return warned.mock.calls.length;

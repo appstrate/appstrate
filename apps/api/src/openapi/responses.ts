@@ -34,6 +34,18 @@ export const agentNotActiveContent = {
   },
 } as const;
 
+/** The `content` of a 409 that may be `connection_pinned`: `anyOf`, as above. */
+export const connectionPinnedContent = {
+  "application/problem+json": {
+    schema: {
+      anyOf: [
+        { $ref: "#/components/schemas/ProblemDetail" },
+        { $ref: "#/components/schemas/ConnectionPinnedProblem" },
+      ],
+    },
+  },
+} as const;
+
 /** The `content` of a 403 that may be `inline_run_not_allowed_in_space`: `anyOf`, as above. */
 export const inlineRunForbiddenContent = {
   "application/problem+json": {
@@ -646,7 +658,7 @@ export const runListPage = {
           object: { type: "string", enum: ["list"] },
           data: {
             type: "array",
-            items: { $ref: "#/components/schemas/Run" },
+            items: { $ref: "#/components/schemas/RunListRow" },
           },
           total: { type: "integer" },
           hasMore: { type: "boolean" },

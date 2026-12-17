@@ -3,9 +3,6 @@
 // Pure verdicts on what a reader may DO to a package: controls read them so none offers what the server refuses.
 
 import type { LibraryPackageItem, LibraryPlacement } from "../hooks/use-library";
-import type { CataloguePlacement } from "./catalogue-placement";
-import { linkedSpacePath } from "./across-spaces";
-import { packageDetailPath } from "./package-paths";
 import { hasOrgAxis } from "./reach-axes";
 
 export type ActivationRefusal = "notPlaced" | "activate" | "deactivate" | "runtimeBound";
@@ -92,11 +89,10 @@ export function audienceAsked(
  */
 export function mayRemoveFromSpace(
   pkg: Pick<LibraryPackageItem, "placements" | "activation" | "allowed_actions">,
-  spaceId: string | null | undefined,
+  spaceId: string,
   vias: readonly LibraryPlacement["via"][] = ["shared"],
 ): boolean {
   return (
-    !!spaceId &&
     pkg.placements.some(
       (placement) => placement.space_id === spaceId && vias.includes(placement.via),
     ) &&
@@ -118,10 +114,10 @@ export function homeOpensAudience(pkg: Pick<LibraryPackageItem, "allowed_actions
 }
 
 /**
- * Whether « Accès » is the reader's to open: {@link homeOpensAudience}, or a placement deed in one
- * of the spaces the dialog lists (`audienceSpaces`, `useAudienceSpaceIds`): a deed in a space it
- * leaves out, the reader's own personal space, would open a dialog with nothing to change. The
- * dialog enables only what they may change.
+ * Whether « Accès » is the reader's to change: {@link homeOpensAudience}, or a placement deed in
+ * one of the spaces it lists (`audienceSpaces`, `useAudienceSpaceIds`): a deed in a space it
+ * leaves out, the reader's own personal space, would offer nothing to change. « Accès » enables
+ * only what they may change.
  */
 export function mayOpenAudience(pkg: AudienceFacts, audienceSpaces: ReadonlySet<string>): boolean {
   if (homeOpensAudience(pkg)) return true;
@@ -146,19 +142,8 @@ export function audienceLineShown(
 }
 
 /**
- * « Retirer » out of the current space: {@link mayRemoveFromSpace}, unless an offer reaches every
- * team space. Never in « Tous les espaces »: « Accès » removes there.
- */
-export function revokableHere(
-  pkg: AudienceFacts,
-  currentSpaceId: string | null | undefined,
-): boolean {
-  // An offer reaching every team space places the package again where it is removed.
-  return !pkg.access.all_team_spaces && mayRemoveFromSpace(pkg, currentSpaceId);
-}
-
-/**
- * What « Ajouter » does in a team space for a package not running there: `audience` opens « Accès »
+ * What switching a package on does in a team space where it is not running (the catalogue's bulk
+ * activation joins only `activate`): `audience` opens « Accès »
  * when activating asks the audience first ({@link audienceAsked}), `activate` switches it on,
  * `null` when the reader may do neither.
  */
@@ -174,56 +159,14 @@ export function catalogueAdd(
   return gate.allowed ? "activate" : null;
 }
 
-/** The space « Ajouter » was clicked in for a package whose activation asks « Accès » first. */
-export interface AddedThroughAudience {
-  packageId: string;
-  spaceId: string;
-}
-
 /**
- * « Accès » on `packageId` activates where « Ajouter » opened it, as the package page's « Activer »
- * does; opened any other way (« Gérer l'accès… », a link), it only edits the access.
+ * Where a catalogue row leads on the package's sheet: on the spaces map, its « Accès » tab for a
+ * reader who holds the access deed (it is what the map changes); everywhere else, and for anyone
+ * else, the sheet as it opens.
  */
-export function audienceActivation(
-  added: AddedThroughAudience | null,
-  packageId: string,
-): { spaceId: string } | undefined {
-  return added?.packageId === packageId ? { spaceId: added.spaceId } : undefined;
-}
-
-type PagePlacement = Pick<CataloguePlacement, "here" | "activeIn" | "inactiveIn" | "homeSpaceId">;
-
-/**
- * The space a package's own page opens in from the catalogue: the current one when it holds the
- * package; with none (« Tous les espaces »), a space the reader can enter where it runs, else
- * where it is placed switched off, else its home. `null`: nowhere the page could be read.
- */
-export function pageSpace(
-  placement: PagePlacement,
-  enterable: readonly string[],
-  currentSpaceId: string | null,
-): string | null {
-  if (currentSpaceId) return placement.here !== null ? currentSpaceId : null;
-  const reached = (ids: readonly (string | null)[]) =>
-    ids.find((id): id is string => !!id && enterable.includes(id)) ?? null;
-  return (
-    reached(placement.activeIn) ?? reached(placement.inactiveIn) ?? reached([placement.homeSpaceId])
-  );
-}
-
-/**
- * The address of a package's own page from its catalogue sheet, entering the space `pageSpace`
- * picks when it is not the working one; a system package held nowhere opens as is. `null`: no
- * page to offer.
- */
-export function catalogueOpenPage(
-  pkg: Pick<LibraryPackageItem, "id" | "type" | "source">,
-  placement: PagePlacement,
-  enterable: readonly string[],
-  currentSpaceId: string | null,
-  workingSpaceId: string | null,
-): string | null {
-  const space = pageSpace(placement, enterable, currentSpaceId);
-  if (space === null && pkg.source !== "system") return null;
-  return linkedSpacePath(packageDetailPath(pkg.type, pkg.id), space ?? undefined, workingSpaceId);
+export function catalogueRowOpens(
+  layout: "cards" | "table",
+  holdsAudience: boolean,
+): "access" | "sheet" {
+  return layout === "table" && holdsAudience ? "access" : "sheet";
 }

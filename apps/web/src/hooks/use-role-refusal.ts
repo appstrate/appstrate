@@ -2,20 +2,11 @@
 
 import { useTranslation } from "react-i18next";
 import { lowestPresetGranting } from "../lib/lowest-preset";
-import {
-  blamesRole,
-  needPermissions,
-  roleRefusalText,
-  roleRefusesIn,
-  type RoleRefusalFacts,
-  type SpaceNeed,
-} from "../lib/role-refusal";
+import type { RoleRefusalFacts } from "../lib/role-refusal";
 import { spaceLabel } from "../lib/space-label";
-import { useAppConfig } from "./use-app-config";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useCurrentSpaceId } from "./use-scope";
 import { useOrg } from "./use-org";
-import { useOverviewMode } from "./use-overview-mode";
-import type { usePageSpace } from "./use-page-space";
+import { useSpansSpaces } from "./use-spans-spaces";
 import {
   catalogRoleLabel,
   catalogRoleValue,
@@ -45,7 +36,7 @@ export function useRoleRefusal(
   const { currentOrg } = useOrg();
   const { data: spaces } = useSpaces();
   const workingSpaceId = useCurrentSpaceId();
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const space = spaceId ? spaces?.find((row) => row.id === spaceId) : undefined;
   const spaceRole = space?.role;
   const role = spaceRoleLabel(spaceRole, t);
@@ -67,29 +58,7 @@ export function useRoleRefusal(
     personal: space?.personal ?? false,
     space: space ? spaceLabel(space, t) : null,
     spaceId: space?.id ?? null,
-    elsewhere: overview || spaceId !== workingSpaceId,
+    elsewhere: spanning || spaceId !== workingSpaceId,
     held,
   };
-}
-
-/**
- * Why a deed is greyed in « Tous les espaces » (`greyed`): its role refusal in the page's space
- * when the object is there (`among`) and only the role refuses `need`; any other cause keeps
- * « Indisponible dans … ». Undefined while not greyed.
- */
-export function usePageSpaceReason(
-  page: ReturnType<typeof usePageSpace>,
-  greyed: boolean,
-  need: SpaceNeed | undefined,
-  among?: readonly string[],
-): string | undefined {
-  const { t } = useTranslation();
-  const { features } = useAppConfig();
-  const space = greyed ? page.space : undefined;
-  const byRole = !!space && !!need && roleRefusesIn(space, need, among, features);
-  const facts = useRoleRefusal(space?.id, need ? needPermissions(need) : [], byRole);
-  if (!greyed) return undefined;
-  return byRole && blamesRole(facts)
-    ? roleRefusalText(t, "common:pageSpace.roleRefused", facts)
-    : page.unavailable;
 }

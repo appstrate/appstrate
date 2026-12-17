@@ -2,7 +2,7 @@
 
 import { useCallback } from "react";
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { stripScope } from "@appstrate/core/naming";
@@ -10,21 +10,21 @@ import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { $api, client, type components } from "../api/client";
 import { downloadOrToast } from "../lib/blob-download";
-import { APPROVED_TOOLS_HEADER, warnApprovedTools } from "../lib/export-approved-tools";
 import { splitPackageRef } from "../lib/package-paths";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 import { generatedKeyPackage, keepPreviousWithin } from "../lib/query-state";
-import { useListScope, useOrgScope, useSpaceReadScope } from "./use-org-scope";
-import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useListScope, useOrgScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
-import { invalidateLibraries } from "./use-library";
 import { invalidateClientConnections, invalidateIntegrationQueries } from "./use-integrations";
+import { usePackageActSpaceOf } from "./use-library";
+import { useSpaces } from "./use-spaces";
+import { spacesWhere } from "../lib/space-lists";
 import { packagePermission, packageSightPermissions } from "@appstrate/core/permissions";
 import { ApiError } from "../api/errors";
 import {
   packageKeys,
   agentsKeys,
+  invalidateLibraries,
   invalidatePackageCaches,
   invalidatePackageFiles,
   invalidatePaths,
@@ -41,11 +41,12 @@ import type {
   VersionListItem,
   VersionDetailResponse,
 } from "@appstrate/shared-types";
+import { useOrgPath, useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 
 // The package and agent lists keep LEGACY query keys (["packages", ...], ["agents", ...]): the run SSE
-// patcher and the space-switch reset reach them by name. The version reads are typed.
+// patcher and the mutations reach them by name. The version reads are typed.
 
-// Each read gates ITSELF on its route's permission: a custom role may omit it, and the server would refuse.
+// A list gates ITSELF on its route's permission in the space it reads: a custom role may omit it.
 function useCanReadPackages(type: PackageType): boolean {
   const { can } = usePermissions();
   return can(packagePermission(type, "read"));
@@ -54,6 +55,16 @@ function useCanReadPackages(type: PackageType): boolean {
 function useCanSeePackage(type: PackageType): boolean {
   const { can } = usePermissions();
   return packageSightPermissions(type).some(can);
+}
+
+/**
+ * A content read (detail, versions) answers from any space where the package is placed (RBAC §6.8),
+ * so it needs one of `permissions` in SOME space the reader holds a role in. A necessary condition
+ * only: whether the package is placed there is the server's to answer.
+ */
+export function useHoldsInSomeSpace(permissions: readonly string[]): boolean {
+  const { data: spaces } = useSpaces();
+  return spacesWhere(spaces, (can) => permissions.some(can)).length > 0;
 }
 
 // --- Packages — one factory over the package types ---
@@ -108,7 +119,7 @@ function normalizePackageItemDetail(
     auto_installed: d.auto_installed,
     content: d.content,
     manifest: d.manifest,
-    agents: d.agents,
+    dependents: d.dependents,
   };
 }
 
@@ -122,26 +133,22 @@ async function fetchPackageDetail(
   type: PackageType,
   packageId: string,
   version?: string,
-  /** The space to read FROM when not the current one (a package is readable only where placed); the middleware leaves a caller-set header alone. */
+  /** The space to read FROM when not the current one: its per-space fields (`active`, `availability`) answer for it; the middleware leaves a caller-set header alone. */
   spaceId?: string,
 ): Promise<Versioned<AgentDetail | OrgPackageItemDetail>> {
   const path = splitPackageRef(packageId);
   // Omitted: the server picks the draft for a writer, else the latest version. An explicit `draft` is an author's read (`403 draft_not_writable` for others).
   const query = version ? { query: { version } } : {};
-  const headers = spaceHeader(spaceId);
+  const header = scopeHeader({ spaceId });
   if (type === "agent") {
     const { data, response } = await client.GET("/api/packages/agents/{scope}/{name}", {
-      params: { path, ...query },
-      ...headers,
+      params: { path, ...query, header },
     });
     return { ...normalizeAgentDetail(data!), etag: response.headers.get("ETag") };
   }
   const { data, response } = await client.GET(
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}`,
-    {
-      params: { path, ...query },
-      ...headers,
-    },
+    { params: { path, ...query, header } },
   );
   return { ...normalizePackageItemDetail(data!), etag: response.headers.get("ETag") };
 }
@@ -164,8 +171,8 @@ type PackageIndexItem<T extends PackageType> = T extends "integration"
 type Segment = (typeof PACKAGE_TYPE_ROUTE_SEGMENT)[PackageType];
 
 /**
- * One type's INDEX for the current space: the active set (placed and switched on, the launch routes' rule). Packages placed here but switched off (or never switched on) live in the catalogue's per-space view (`/catalogue/:type?view=spaces`).
- * `spanning` (any type but the agent, whose index is `useAgents`): every space the reader reaches instead (`GET /api/orgs/{orgId}/packages/…`), each package once with its `space_ids` — asked by an index PAGE in « Tous les espaces », never by a surface of one space.
+ * One type's INDEX for the current space: the active set (placed and switched on). `spanning`:
+ * every space the reader reaches, each package once with its `space_ids`.
  */
 function usePackageList<T extends PackageType>(
   type: T,
@@ -175,20 +182,24 @@ function usePackageList<T extends PackageType>(
   const scope = useListScope(spanning, useCanReadPackages(type));
   return useQuery({
     queryKey: packageKeys.list(segment, scope.orgId, scope.keySpace),
-    queryFn: () => fetchPackageIndex(type, scope.acrossOrgId),
+    queryFn: () => fetchPackageIndex(type, scope.acrossOrgId, scope.spaceId),
     enabled: scope.enabled,
     // No poll: an index carries nothing a run moves, and the writes that move it invalidate it.
   });
 }
 
-/** The current space's index, or every space's of `acrossOrgId`. Exported for its test. */
 export async function fetchPackageIndex<T extends PackageType>(
   type: T,
   acrossOrgId: string | null,
+  spaceId: string | null = null,
 ): Promise<PackageIndexItem<T>[]> {
   const segment: Segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   const rows = !acrossOrgId
-    ? (await client.GET(`/api/packages/${segment}`)).data!.data
+    ? (
+        await client.GET(`/api/packages/${segment}`, {
+          params: { header: scopeHeader({ spaceId }) },
+        })
+      ).data!.data
     : (
         await client.GET(`/api/orgs/{orgId}/packages/${segment as Exclude<Segment, "agents">}`, {
           params: { path: { orgId: acrossOrgId } },
@@ -241,23 +252,26 @@ function usePackageDetail<T extends PackageType>(
 ) {
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
-  const canSee = useCanSeePackage(type);
+  const seesSomewhere = useHoldsInSomeSpace(packageSightPermissions(type));
 
   return useQuery({
     ...packageDetailQueryOptions(type, { orgId, spaceId }, id!, opts?.version),
-    enabled: canSee && !!orgId && !!spaceId && !!id && (opts?.enabled ?? true),
+    enabled: seesSomewhere && !!orgId && !!spaceId && !!id && (opts?.enabled ?? true),
   });
 }
 
+/** In the package's act space (its home whenever reached), whatever page it starts from. */
 function useDeletePackage(type: PackageType) {
   const qc = useQueryClient();
+  const actSpaceOf = usePackageActSpaceOf();
   const navigate = useNavigate();
+  const orgPath = useOrgPath();
   const { t } = useTranslation("settings");
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
     mutationFn: async (id: string) => {
       await client.DELETE(`/api/packages/${segment}/{scope}/{name}`, {
-        params: { path: splitPackageRef(id) },
+        params: { path: splitPackageRef(id), header: scopeHeader({ spaceId: actSpaceOf(id) }) },
       });
     },
     onSuccess: () => {
@@ -267,19 +281,20 @@ function useDeletePackage(type: PackageType) {
       if (type === "agent") qc.invalidateQueries({ queryKey: agentsKeys.all });
       if (type === "integration") void invalidateIntegrationQueries(qc);
       toast.success(t("packages.deleted"));
-      navigate("/dashboard");
+      navigate(orgPath("catalogue"));
     },
   });
 }
 
-/** Moves `id`'s home (`PUT …/home`); `keepInPreviousHome` is sent explicitly: the server defaults it to `true`. */
+/** `keepInPreviousHome` is sent explicitly: the server defaults it to `true`. */
 export async function movePackageHome(
   id: string,
   homeSpaceId: string,
   keepInPreviousHome: boolean,
+  spaceId: string | null,
 ): Promise<void> {
   await client.PUT("/api/packages/{scope}/{name}/home", {
-    params: { path: splitPackageRef(id) },
+    params: { path: splitPackageRef(id), header: scopeHeader({ spaceId }) },
     body: { home_space_id: homeSpaceId, keep_in_previous_home: keepInPreviousHome },
   });
 }
@@ -298,30 +313,21 @@ export function invalidateAfterMove(qc: QueryClient, type: PackageType): void {
 }
 
 // Re-export factory hooks for direct use
-export {
-  // The imperative read, for a handler that has to KNOW before it writes.
-  fetchPackageDetail,
-  usePackageList,
-  usePackageDetail,
-  useDeletePackage,
-  type PackageType,
-};
+export { usePackageList, usePackageDetail, useDeletePackage, type PackageType };
 
 // --- Agents ---
 
 /**
  * The agent index for the current space: the ACTIVE set ({@link usePackageList}), so a listed agent is a runnable one.
- * `spanning`: every space the reader reaches instead (`GET /api/orgs/{orgId}/agents`), each agent once with its `space_ids` and its counters over them, polled — asked by the agent index and the dashboard in « Tous les espaces », never by a surface of one space.
+ * `spanning`: every space the reader reaches instead (`GET /api/orgs/{orgId}/agents`), each agent once with its `space_ids` and its counters over them, kept live by the organization stream — asked by the agent index and the dashboard in « Tous les espaces », never by a surface of one space.
  * `enabled: false` asks nothing (a surface that does not show it).
  */
 export function useAgents({ spanning = false, enabled = true } = {}) {
   const scope = useListScope(spanning, useCanSeePackage("agent"));
   return useQuery({
     queryKey: agentsKeys.list(scope.orgId, scope.keySpace),
-    queryFn: () => fetchAgents(scope.acrossOrgId),
+    queryFn: () => fetchAgents(scope.acrossOrgId, scope.spaceId),
     enabled: enabled && scope.enabled,
-    // The running and unread counts of other spaces' agents reach no SSE stream here.
-    refetchInterval: scope.refetchInterval,
   });
 }
 
@@ -339,11 +345,13 @@ export function useAgentsAmong(agentIds: readonly string[] | undefined, spanning
   };
 }
 
-/** The current space's agent index, or every space's of `acrossOrgId`. Exported for its test. */
-export async function fetchAgents(acrossOrgId: string | null): Promise<AgentListItem[]> {
+export async function fetchAgents(
+  acrossOrgId: string | null,
+  spaceId: string | null = null,
+): Promise<AgentListItem[]> {
   const { data } = acrossOrgId
     ? await client.GET("/api/orgs/{orgId}/agents", { params: { path: { orgId: acrossOrgId } } })
-    : await client.GET("/api/agents");
+    : await client.GET("/api/agents", { params: { header: scopeHeader({ spaceId }) } });
   // Manifest-derived text can be absent. Fork provenance is detail-only.
   return data!.data.map((a) => ({
     ...a,
@@ -366,8 +374,7 @@ export function usePackageDownload(scope: string | undefined, name: string | und
       await downloadOrToast(
         () =>
           client.GET("/api/packages/{scope}/{name}/{version}/download", {
-            params: { path: { scope, name, version } },
-            ...spaceHeader(spaceId),
+            params: { path: { scope, name, version }, header: scopeHeader({ spaceId }) },
             parseAs: "blob",
           }),
         `${stripScope(scope)}-${name}-${version}.afps`,
@@ -386,20 +393,14 @@ export function useAgentBundleExport(scope: string | undefined, name: string | u
   return useCallback(
     async (version?: string, spaceId?: string) => {
       if (!scope || !name) return;
-      let approvedTools: string | null = null;
       await downloadOrToast(
-        async () => {
-          const result = await client.GET("/api/agents/{scope}/{name}/bundle", {
-            params: { path: { scope, name }, query: { version } },
-            ...spaceHeader(spaceId),
+        () =>
+          client.GET("/api/agents/{scope}/{name}/bundle", {
+            params: { path: { scope, name }, query: { version }, header: scopeHeader({ spaceId }) },
             parseAs: "blob",
-          });
-          approvedTools = result.response.headers.get(APPROVED_TOOLS_HEADER);
-          return result;
-        },
+          }),
         `${stripScope(scope)}-${name}.afps-bundle`,
       );
-      warnApprovedTools(approvedTools);
     },
     [scope, name],
   );
@@ -413,7 +414,7 @@ export function useVersionDetail(
   version: string | undefined,
 ) {
   const scope = useOrgScope();
-  const canRead = useCanReadPackages(type);
+  const readsSomewhere = useHoldsInSomeSpace([packagePermission(type, "read")]);
   return $api.useQuery(
     "get",
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}/versions/{version}`,
@@ -425,7 +426,7 @@ export function useVersionDetail(
     },
     {
       select: (data): VersionDetailResponse => data,
-      enabled: canRead && scope.enabled && !!packageId && !!version,
+      enabled: readsSomewhere && scope.enabled && !!packageId && !!version,
       // Another version of the same package keeps the page drawn while it loads.
       placeholderData: keepPreviousWithin(
         packageId && version ? packageId : undefined,
@@ -440,14 +441,15 @@ export function usePackageVersions(
   packageId: string | undefined,
   spaceId?: string,
 ) {
-  const scope = useSpaceReadScope(packagePermission(type, "read"), spaceId);
+  const scope = useOrgScope(spaceId);
+  const readsSomewhere = useHoldsInSomeSpace([packagePermission(type, "read")]);
   return $api.useQuery(
     "get",
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}/versions`,
     { params: { header: scope.header, path: splitPackageRef(packageId ?? "") } },
     {
       select: (e): VersionListItem[] => e.data,
-      enabled: scope.enabled && !!packageId,
+      enabled: readsSomewhere && scope.enabled && !!packageId,
     },
   );
 }
@@ -456,6 +458,7 @@ export function usePackageVersions(
 
 export function useCreateVersion(type: PackageType, packageId: string) {
   const qc = useQueryClient();
+  const spaceId = useCurrentSpaceId();
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
     meta: { errorHandledByCaller: true },
@@ -471,7 +474,7 @@ export function useCreateVersion(type: PackageType, packageId: string) {
       const { data } = await client.POST(`/api/packages/${segment}/{scope}/{name}/versions`, {
         params: {
           path: splitPackageRef(packageId),
-          ...(etag ? { header: { "If-Match": etag } } : {}),
+          header: { ...scopeHeader({ spaceId }), ...(etag ? { "If-Match": etag } : {}) },
         },
         body: version ? { version } : undefined,
       });
@@ -498,11 +501,15 @@ export function useCreateVersion(type: PackageType, packageId: string) {
 
 export function useDeleteVersion(type: PackageType, packageId: string) {
   const qc = useQueryClient();
+  const spaceId = useCurrentSpaceId();
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
     mutationFn: async (version: string) => {
       await client.DELETE(`/api/packages/${segment}/{scope}/{name}/versions/{version}`, {
-        params: { path: { ...splitPackageRef(packageId), version } },
+        params: {
+          path: { ...splitPackageRef(packageId), version },
+          header: scopeHeader({ spaceId }),
+        },
       });
     },
     onSuccess: () => {
@@ -513,6 +520,7 @@ export function useDeleteVersion(type: PackageType, packageId: string) {
 
 export function useRestoreVersion(type: PackageType, packageId: string) {
   const qc = useQueryClient();
+  const spaceId = useCurrentSpaceId();
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
     mutationFn: async (
@@ -522,7 +530,12 @@ export function useRestoreVersion(type: PackageType, packageId: string) {
       // reflected in `version`/`manifest`/`content`; its `ETag` is the new draft version.
       const { data, response } = await client.POST(
         `/api/packages/${segment}/{scope}/{name}/versions/{version}/restore`,
-        { params: { path: { ...splitPackageRef(packageId), version } } },
+        {
+          params: {
+            path: { ...splitPackageRef(packageId), version },
+            header: scopeHeader({ spaceId }),
+          },
+        },
       );
       return {
         id: data!.id,
@@ -531,15 +544,16 @@ export function useRestoreVersion(type: PackageType, packageId: string) {
       };
     },
     onSuccess: () => {
-      // A restore overwrites the DRAFT artifact wholesale.
+      // A restore overwrites the draft's name and description, which the library rows show.
       invalidatePackageCaches(qc);
+      void invalidateLibraries(qc);
     },
   });
 }
 
 export function useVersionInfo(type: PackageType, packageId: string | undefined) {
   const scope = useOrgScope();
-  const canRead = useCanReadPackages(type);
+  const readsSomewhere = useHoldsInSomeSpace([packagePermission(type, "read")]);
   return $api.useQuery(
     "get",
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}/versions/info`,
@@ -549,7 +563,7 @@ export function useVersionInfo(type: PackageType, packageId: string | undefined)
         latest_published_version: data.latest_published_version ?? null,
         active_version: data.active_version ?? null,
       }),
-      enabled: canRead && scope.enabled && !!packageId,
+      enabled: readsSomewhere && scope.enabled && !!packageId,
     },
   );
 }
@@ -572,8 +586,7 @@ export function useForkPackage() {
       // 201 → the forked package resource, bare: `id` is the new
       // package ID under org scope, `forked_from` the source package ID.
       const { data } = await client.POST("/api/packages/{scope}/{name}/fork", {
-        params: { path: splitPackageRef(packageId) },
-        ...spaceHeader(spaceId),
+        params: { path: splitPackageRef(packageId), header: scopeHeader({ spaceId }) },
         body: name ? { name } : {},
       });
       return { id: data!.id, forked_from: data!.forked_from ?? null };

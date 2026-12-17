@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { z } from "zod";
 import { listenClient, type ListenClient } from "@appstrate/db/client";
 import { logger } from "../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -9,6 +10,7 @@ import {
   runMetricEventSchema,
   connectionUpdateEventSchema,
   chatSessionUpdateEventSchema,
+  resourceChangeEventSchema,
   type RealtimeEvent,
 } from "@appstrate/shared-types";
 
@@ -16,8 +18,15 @@ export type { RealtimeEvent };
 
 type ConnectionUpdate = Extract<RealtimeEvent, { event: "connection_update" }>["data"];
 
-/** Every channel name the fan-out can emit (`ping` is transport-level, not a channel). */
-export type RealtimeChannel = RealtimeEvent["event"];
+/**
+ * The frames of the user-level change feed (`GET /api/realtime/changes`). They reach
+ * {@link ChangeSubscriber}s alone: no space-scoped stream can declare them, so the channel
+ * requirements of `realtime-access.ts` never have to refuse them.
+ */
+export type ChangeFeedEvent = Extract<RealtimeEvent, { event: "resource_change" | "request_done" }>;
+
+/** Every channel a space-scoped stream can carry (`ping` is transport-level, not a channel). */
+export type RealtimeChannel = Exclude<RealtimeEvent, ChangeFeedEvent>["event"];
 
 export const REALTIME_CHANNELS: readonly RealtimeChannel[] = [
   "run_update",
@@ -64,10 +73,68 @@ type Subscriber = {
      */
     readAll: boolean;
   };
-  send: (event: RealtimeEvent) => void;
+  send: (event: Exclude<RealtimeEvent, ChangeFeedEvent>) => void;
 };
 
 const subscribers = new Map<string, Subscriber>();
+
+/** The channels the organization stream (`GET /api/orgs/{orgId}/realtime`) can carry. */
+export const ORG_STREAM_CHANNELS = [
+  "run_update",
+  "chat_session_update",
+] as const satisfies readonly RealtimeChannel[];
+
+/**
+ * What an organization stream may receive, read once when it opens and never patched: a change
+ * that can move it ends the stream ({@link endStreams}).
+ */
+export interface OrgStreamGrants {
+  /** The spaces whose runs the caller reads, each with its `runs:read-all` there. */
+  runSpaces: ReadonlyMap<string, { readAll: boolean }>;
+  channels: ReadonlySet<RealtimeChannel>;
+}
+
+/** One organization stream of one dashboard user. */
+type OrgSubscriber = OrgStreamGrants & {
+  id: string;
+  orgId: string;
+  userId: string;
+  send: (event: Exclude<RealtimeEvent, ChangeFeedEvent>) => void;
+};
+
+const orgSubscribers = new Map<string, OrgSubscriber>();
+
+/**
+ * A change-feed stream: one dashboard user, across every org they belong to. `orgIds` follows
+ * the user's memberships for the life of the stream: loaded when it opens, then kept current by
+ * the `membership_change` channel ({@link handleMembershipChange}). `loading` is set while the
+ * initial read runs and records the membership events seen meanwhile, which win over the read.
+ */
+type ChangeSubscriber = {
+  id: string;
+  userId: string;
+  orgIds: Set<string>;
+  loading: Map<string, "added" | "removed"> | null;
+  /**
+   * The frames addressed to the user while `loading`, in order, each with its org's membership as
+   * the events seen so far tell it (`undefined`: the read decides). Sent once the read answered,
+   * so a write made meanwhile still meets its echo, and its `request_done` stays behind it.
+   */
+  held: { event: ChangeFeedEvent; orgId: string | null; member: boolean | undefined }[];
+  send: (event: ChangeFeedEvent) => void;
+};
+
+/** Send `event` to `sub` when it belongs to `orgId` (`null`: an event of the user's own); hold it while loading. */
+function deliver(sub: ChangeSubscriber, event: ChangeFeedEvent, orgId: string | null): void {
+  if (sub.loading) {
+    const seen = orgId === null ? undefined : sub.loading.get(orgId);
+    sub.held.push({ event, orgId, member: seen === undefined ? undefined : seen === "added" });
+    return;
+  }
+  if (orgId === null || sub.orgIds.has(orgId)) sub.send(event);
+}
+
+const changeSubscribers = new Map<string, ChangeSubscriber>();
 
 /**
  * Channel gate — the cheapest possible check, so it runs FIRST in every
@@ -96,6 +163,9 @@ function anyAccepts(channel: RealtimeChannel): boolean {
   for (const sub of subscribers.values()) {
     if (accepts(sub, channel)) return true;
   }
+  for (const sub of orgSubscribers.values()) {
+    if (sub.channels.has(channel)) return true;
+  }
   return false;
 }
 
@@ -112,10 +182,13 @@ function anyAccepts(channel: RealtimeChannel): boolean {
  * identity to match the frame against is one this gate cannot place, so it
  * receives nothing. Every subscriber therefore says which of the two it is.
  */
-function readsRun(sub: Subscriber, raw: Record<string, unknown>): boolean {
-  if (sub.filter.readAll) return true;
-  if (sub.filter.endUserId !== undefined) return raw.end_user_id === sub.filter.endUserId;
-  if (sub.filter.userId !== undefined) return raw.user_id === sub.filter.userId;
+function readsRun(
+  reader: Pick<Subscriber["filter"], "readAll" | "userId" | "endUserId">,
+  raw: Record<string, unknown>,
+): boolean {
+  if (reader.readAll) return true;
+  if (reader.endUserId !== undefined) return raw.end_user_id === reader.endUserId;
+  if (reader.userId !== undefined) return raw.user_id === reader.userId;
   return false;
 }
 
@@ -148,7 +221,15 @@ function handleRunUpdate(payload: string): void {
       if (sub.filter.packageId && sub.filter.packageId !== raw.package_id) continue;
       // Run-read gate: the payload carries both actor columns
       // (packages/db/src/notify.ts), so ownership is an exact match.
-      if (!readsRun(sub, raw)) continue;
+      if (!readsRun(sub.filter, raw)) continue;
+      sub.send({ event: "run_update", data: parsed.data });
+    }
+    // Under the grant of the frame's OWN space alone, never a union (`runSpaces` is empty
+    // unless `run_update` is one of the stream's channels).
+    for (const sub of orgSubscribers.values()) {
+      if (sub.orgId !== raw.org_id) continue;
+      const grant = sub.runSpaces.get(raw.space_id as string);
+      if (!grant || !readsRun({ readAll: grant.readAll, userId: sub.userId }, raw)) continue;
       sub.send({ event: "run_update", data: parsed.data });
     }
   } catch (err) {
@@ -182,7 +263,7 @@ function handleRunLogInsert(payload: string): void {
       // `run_update` frame of the same run — one uniform rule across the three
       // run channels, rather than this one dropping every frame for want of an
       // actor in its payload.
-      if (!readsRun(sub, raw)) continue;
+      if (!readsRun(sub.filter, raw)) continue;
       sub.send({ event: "run_log", data: parsed.data });
     }
   } catch (err) {
@@ -219,7 +300,7 @@ function handleRunMetric(payload: string): void {
       // Run-read gate: the broadcaster reads the run's actor into the payload
       // (RunMetricNotifyPayload), so cost and token frames follow the same
       // ownership rule as the run itself.
-      if (!readsRun(sub, raw)) continue;
+      if (!readsRun(sub.filter, raw)) continue;
       sub.send({ event: "run_metric", data: parsed.data });
     }
   } catch (err) {
@@ -297,10 +378,233 @@ function handleChatSessionUpdate(payload: string): void {
       if (sub.filter.userId === undefined || sub.filter.userId !== raw.user_id) continue;
       sub.send({ event: "chat_session_update", data: parsed.data });
     }
+    // The caller's own sessions, in its org (`chat_session_update` needs `chat:read` there).
+    for (const sub of orgSubscribers.values()) {
+      if (!sub.channels.has("chat_session_update")) continue;
+      if (sub.orgId !== raw.org_id || sub.userId !== raw.user_id) continue;
+      sub.send({ event: "chat_session_update", data: parsed.data });
+    }
   } catch (err) {
     logger.error("Failed to parse chat_session_update payload", {
       error: getErrorMessage(err),
     });
+  }
+}
+
+/**
+ * `resource_change` as the `notify_resource_change` trigger emits it (`packages/db/src/notify.ts`):
+ * the client frame plus the routing the client never sees — the users it is addressed to (every
+ * registered table has an audience; `null` would mean every member of the org).
+ */
+const resourceChangeNotifySchema = resourceChangeEventSchema.omit({ orgId: true }).extend({
+  org_id: z.string(),
+  user_ids: z.array(z.string()).nullable(),
+});
+
+// `resource_change`: a statement wrote resources of `type` in `org_id`. Delivered to the change
+// feeds of the users it is addressed to (`user_ids`), or of every current member of that org when
+// it names none, and only while they are members. The frame carries the org id so the client can
+// tell which organization moved; no space or user id reaches it.
+function handleResourceChange(payload: string): void {
+  try {
+    if (changeSubscribers.size === 0) return;
+    const parsed = resourceChangeNotifySchema.safeParse(JSON.parse(payload));
+    if (!parsed.success) {
+      logger.error("resource_change payload failed schema validation", {
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+    const { org_id: orgId, user_ids: userIds, type, operation, ids } = parsed.data;
+    const data = { type, orgId, operation, ids };
+    for (const sub of changeSubscribers.values()) {
+      if (userIds !== null && !userIds.includes(sub.userId)) continue;
+      deliver(sub, { event: "resource_change", data }, orgId);
+    }
+  } catch (err) {
+    logger.error("Failed to parse resource_change payload", { error: getErrorMessage(err) });
+  }
+}
+
+/** `request_done` as the request-done middleware emits it (`middleware/request-done.ts`). */
+const requestDoneNotifySchema = z.object({ request_id: z.string(), user_id: z.string() });
+
+// `request_done`: a mutating request of `user_id` answered. Delivered to that user's change feeds
+// alone. Sent after the request's writes committed, on the same LISTEN connection, so it reaches
+// a stream after every `resource_change` frame those writes caused.
+function handleRequestDone(payload: string): void {
+  try {
+    if (changeSubscribers.size === 0) return;
+    const parsed = requestDoneNotifySchema.safeParse(JSON.parse(payload));
+    if (!parsed.success) {
+      logger.error("request_done payload failed schema validation", {
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+    const { request_id: requestId, user_id: userId } = parsed.data;
+    for (const sub of changeSubscribers.values()) {
+      if (sub.userId === userId) deliver(sub, { event: "request_done", data: { requestId } }, null);
+    }
+  } catch (err) {
+    logger.error("Failed to parse request_done payload", { error: getErrorMessage(err) });
+  }
+}
+
+/** The credential a realtime stream was opened with: its revocation ends the stream. */
+export interface StreamCredential {
+  kind: "session" | "api_key";
+  id: string;
+}
+
+/**
+ * Who a realtime stream answers for, as the signals that end streams judge it: the user whose
+ * grants it carries (an API key's creator), the organization it reads (`null`: the change feed,
+ * which follows every membership live), and the credential it was opened with.
+ */
+export interface StreamIdentity {
+  userId: string;
+  orgId: string | null;
+  credential: StreamCredential;
+}
+
+type EndSignal = (stream: StreamIdentity) => boolean;
+
+/** The open SSE streams, by subscriber id. In-process subscribers (`run-wait`) are not streams. */
+const streams = new Map<string, { identity: StreamIdentity; close: () => void }>();
+
+/** One log per stream being authorized: every end signal received since its first read. */
+const authorizing = new Set<EndSignal[]>();
+
+/** End every stream `matches` names, and every stream being authorized that it will name. */
+function endStreams(matches: EndSignal): void {
+  for (const log of authorizing) log.push(matches);
+  for (const [id, stream] of streams) {
+    if (!matches(stream.identity)) continue;
+    streams.delete(id);
+    stream.close();
+  }
+}
+
+/** A signal was lost or unreadable: no stream can trust what it was authorized with. */
+function endEveryStream(reason: string): void {
+  logger.warn("Ending every realtime stream", { reason, count: streams.size });
+  endStreams(() => true);
+}
+
+/**
+ * Start authorizing a stream, BEFORE its first read of a credential or a grant: a signal received
+ * from now on that names the stream's identity ends it as soon as it opens, so a revocation
+ * committed while the route reads is not lost. Every call is followed by `open` or `abandon`.
+ */
+export function beginStreamAuthorization(): {
+  /** Register the stream; `false` when a signal received meanwhile named it (`close` is not kept). */
+  open: (id: string, identity: StreamIdentity, close: () => void) => boolean;
+  abandon: () => void;
+} {
+  const log: EndSignal[] = [];
+  authorizing.add(log);
+  return {
+    open(id, identity, close) {
+      authorizing.delete(log);
+      if (log.some((matches) => matches(identity))) return false;
+      streams.set(id, { identity, close });
+      return true;
+    },
+    abandon() {
+      authorizing.delete(log);
+    },
+  };
+}
+
+/** `membership_change` as the `notify_membership_change` trigger emits it. */
+const membershipChangeNotifySchema = z.object({
+  user_id: z.string(),
+  org_id: z.string(),
+  op: z.enum(["added", "removed", "role_changed"]),
+});
+
+// `membership_change`: a user gained, lost or changed role in an org. Ends that user's space and
+// organization streams there. A gain or loss is also applied to every change feed of that user,
+// in commit order with the `resource_change` frames of later writes, so a frame following a
+// membership is judged against it. A feed still loading its memberships records the event, which
+// then wins over the read ({@link addLoadingChangeSubscriber}).
+export function handleMembershipChange(payload: string): void {
+  try {
+    const parsed = membershipChangeNotifySchema.safeParse(JSON.parse(payload));
+    if (!parsed.success) {
+      logger.error("membership_change payload failed schema validation", {
+        issues: parsed.error.issues,
+      });
+      endEveryStream("unreadable membership_change");
+      return;
+    }
+    const { user_id: userId, org_id: orgId, op } = parsed.data;
+    endStreams((stream) => stream.orgId === orgId && stream.userId === userId);
+    if (op === "role_changed") return;
+    for (const sub of changeSubscribers.values()) {
+      if (sub.userId !== userId) continue;
+      if (op === "added") sub.orgIds.add(orgId);
+      else sub.orgIds.delete(orgId);
+      sub.loading?.set(orgId, op);
+    }
+  } catch (err) {
+    logger.error("Failed to parse membership_change payload", { error: getErrorMessage(err) });
+    endEveryStream("unreadable membership_change");
+  }
+}
+
+/** `authz_change` as the `notify_authz_change` trigger emits it: `null` names every member. */
+const authzChangeNotifySchema = z.object({
+  org_id: z.string(),
+  user_ids: z.array(z.string()).nullable(),
+});
+
+// `authz_change`: a committed statement may have moved grants in `org_id` (`AUTHZ_TABLES`). Ends
+// the space and organization streams there of the users named. The change feed reads no grant.
+function handleAuthzChange(payload: string): void {
+  try {
+    const parsed = authzChangeNotifySchema.safeParse(JSON.parse(payload));
+    if (!parsed.success) {
+      logger.error("authz_change payload failed schema validation", {
+        issues: parsed.error.issues,
+      });
+      endEveryStream("unreadable authz_change");
+      return;
+    }
+    const { org_id: orgId, user_ids: userIds } = parsed.data;
+    endStreams(
+      (stream) => stream.orgId === orgId && (userIds === null || userIds.includes(stream.userId)),
+    );
+  } catch (err) {
+    logger.error("Failed to parse authz_change payload", { error: getErrorMessage(err) });
+    endEveryStream("unreadable authz_change");
+  }
+}
+
+/** `credential_revoked` as the `notify_credential_revoked` trigger emits it. */
+const credentialRevokedNotifySchema = z.object({
+  kind: z.enum(["session", "api_key"]),
+  ids: z.array(z.string()),
+});
+
+// `credential_revoked`: sessions deleted (sign-out, revocation) or API keys revoked or deleted.
+// Ends every stream opened with one of them; its client's reconnection is refused.
+function handleCredentialRevoked(payload: string): void {
+  try {
+    const parsed = credentialRevokedNotifySchema.safeParse(JSON.parse(payload));
+    if (!parsed.success) {
+      logger.error("credential_revoked payload failed schema validation", {
+        issues: parsed.error.issues,
+      });
+      endEveryStream("unreadable credential_revoked");
+      return;
+    }
+    const { kind, ids } = parsed.data;
+    endStreams((stream) => stream.credential.kind === kind && ids.includes(stream.credential.id));
+  } catch (err) {
+    logger.error("Failed to parse credential_revoked payload", { error: getErrorMessage(err) });
+    endEveryStream("unreadable credential_revoked");
   }
 }
 
@@ -311,6 +615,11 @@ const LISTEN_SPECS: Record<string, (payload: string) => void> = {
   run_metric: handleRunMetric,
   connection_update: handleConnectionUpdate,
   chat_session_update: handleChatSessionUpdate,
+  resource_change: handleResourceChange,
+  membership_change: handleMembershipChange,
+  request_done: handleRequestDone,
+  authz_change: handleAuthzChange,
+  credential_revoked: handleCredentialRevoked,
 };
 
 /** One installation: the in-flight (or settled) init, and the channels `listen` resolved for. */
@@ -326,7 +635,9 @@ async function installChannels(
     if (installed.has(channel)) continue;
     // Marked only AFTER the ack: flagging first loses the retry, and
     // re-listening a resolved channel doubles the fan-out.
-    await listen(channel, handler);
+    // A channel re-subscribed after a dropped connection lost what was sent meanwhile (a frame, a
+    // grant change, a revocation): every stream ends, and its client reconnects and resyncs.
+    await listen(channel, handler, () => endEveryStream(`${channel} re-subscribed`));
     installed.add(channel);
   }
   logger.info("Realtime LISTEN channels initialized", { channels: installed.size });
@@ -357,8 +668,60 @@ export function addSubscriber(sub: Subscriber): void {
   subscribers.set(sub.id, sub);
 }
 
+/** Register a change feed whose memberships are already known. */
+export function addChangeSubscriber(sub: {
+  id: string;
+  userId: string;
+  orgIds: Iterable<string>;
+  send: (event: ChangeFeedEvent) => void;
+}): void {
+  changeSubscribers.set(sub.id, { ...sub, orgIds: new Set(sub.orgIds), loading: null, held: [] });
+}
+
+/**
+ * Register a change feed BEFORE reading its memberships, then read them: a membership event
+ * landing while the read runs is applied to the feed and recorded, and the read's result is
+ * merged with the events winning — `orgIds = loaded ∪ added − removed`. Registering after the
+ * read would lose an event committed between the two. The frames arriving meanwhile are held,
+ * then sent in order, each judged by the membership of its moment. A failed read unregisters the
+ * feed.
+ */
+export async function addLoadingChangeSubscriber(
+  sub: { id: string; userId: string; send: (event: ChangeFeedEvent) => void },
+  loadOrgIds: () => Promise<Iterable<string>>,
+): Promise<void> {
+  const loading = new Map<string, "added" | "removed">();
+  const registered: ChangeSubscriber = { ...sub, orgIds: new Set(), loading, held: [] };
+  changeSubscribers.set(sub.id, registered);
+  let loaded: Set<string>;
+  try {
+    loaded = new Set(await loadOrgIds());
+  } catch (err) {
+    changeSubscribers.delete(sub.id);
+    throw err;
+  }
+  for (const orgId of loaded) {
+    if (loading.get(orgId) !== "removed") registered.orgIds.add(orgId);
+  }
+  registered.loading = null;
+  const held = registered.held;
+  registered.held = [];
+  for (const { event, orgId, member } of held) {
+    if (orgId === null || (member ?? loaded.has(orgId))) registered.send(event);
+  }
+}
+
+/** Register an organization stream with the grants its route read. */
+export function addOrgSubscriber(sub: OrgSubscriber): void {
+  orgSubscribers.set(sub.id, sub);
+}
+
+/** Unregister a subscriber of any kind (their ids never collide: each is a fresh UUID). */
 export function removeSubscriber(id: string): void {
   subscribers.delete(id);
+  changeSubscribers.delete(id);
+  orgSubscribers.delete(id);
+  streams.delete(id);
 }
 
 /**
@@ -370,5 +733,5 @@ export function removeSubscriber(id: string): void {
  * the whole test process shares this map.
  */
 export function activeSubscriberCount(): number {
-  return subscribers.size;
+  return subscribers.size + changeSubscribers.size + orgSubscribers.size;
 }

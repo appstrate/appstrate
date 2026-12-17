@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AgentMemoryItem, AgentPinnedSlotItem } from "@appstrate/shared-types";
 import { client } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 import { useListScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { persistenceKeys } from "../lib/query-keys";
@@ -21,11 +21,12 @@ interface PersistenceReach {
   spanning?: boolean;
 }
 
-/** An agent's persistence in the current space, or every space's of `acrossOrgId`. Exported for its test. */
+/** An agent's persistence in `spaceId`, or every space's of `acrossOrgId`. Exported for its test. */
 export async function fetchAgentPersistence(
   packageId: string,
   acrossOrgId: string | null,
   query: { kind: "pinned" | "memory"; runId?: string },
+  spaceId: string | null = null,
 ): Promise<PersistenceResponse> {
   const { scope, name } = splitPackageRef(packageId);
   const { data } = acrossOrgId
@@ -33,7 +34,7 @@ export async function fetchAgentPersistence(
         params: { path: { orgId: acrossOrgId, scope, name }, query },
       })
     : await client.GET("/api/agents/{scope}/{name}/persistence", {
-        params: { path: { scope, name }, query },
+        params: { path: { scope, name }, query, header: scopeHeader({ spaceId }) },
       });
   return data ?? {};
 }
@@ -50,11 +51,11 @@ function usePersistenceQuery<T>(
   // Not implied by any page that shows memory (agent or run detail).
   const scope = useListScope(spanning, can("persistence:read"));
   return useQuery({
-    // Key pinned: use-mutations and the space-switch reset invalidate by its prefix.
+    // Key pinned: use-mutations invalidate by its prefix.
     queryKey: persistenceKeys.list(scope.orgId, scope.keySpace, scopeTag, packageId, query),
-    queryFn: async () => pick(await fetchAgentPersistence(packageId!, scope.acrossOrgId, query)),
+    queryFn: async () =>
+      pick(await fetchAgentPersistence(packageId!, scope.acrossOrgId, query, scope.spaceId)),
     enabled: scope.enabled && !!packageId,
-    refetchInterval: scope.refetchInterval,
   });
 }
 
@@ -124,13 +125,11 @@ export function useDeletePersistenceRow(packageId: string) {
       const { scope, name } = splitPackageRef(packageId);
       if (kind === "pinned") {
         await client.DELETE("/api/agents/{scope}/{name}/persistence/pinned/{id}", {
-          params: { path: { scope, name, id } },
-          ...spaceHeader(spaceId),
+          params: { path: { scope, name, id }, header: scopeHeader({ spaceId }) },
         });
       } else {
         await client.DELETE("/api/agents/{scope}/{name}/persistence/memories/{id}", {
-          params: { path: { scope, name, id } },
-          ...spaceHeader(spaceId),
+          params: { path: { scope, name, id }, header: scopeHeader({ spaceId }) },
         });
       }
     },
@@ -149,8 +148,11 @@ export function useDeleteAgentMemories(packageId: string) {
   return useMutation({
     mutationFn: async (spaceId: string) => {
       const { data } = await client.DELETE("/api/agents/{scope}/{name}/persistence", {
-        params: { path: splitPackageRef(packageId), query: { kind: "memory" } },
-        ...spaceHeader(spaceId),
+        params: {
+          path: splitPackageRef(packageId),
+          query: { kind: "memory" },
+          header: scopeHeader({ spaceId }),
+        },
       });
       return data!;
     },

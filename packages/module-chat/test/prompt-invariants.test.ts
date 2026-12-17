@@ -73,6 +73,22 @@ describe("full persona invariants", () => {
     expect(FULL).not.toContain("connected ones first");
   });
 
+  it("tells a run's absent integration from one it used without an account", () => {
+    expect(FULL).toContain("never present the result as covering that source");
+    expect(FULL).toContain(
+      "Code `integration_served_without_connection` is the exception: the run used that integration without an account",
+    );
+  });
+
+  it("keeps a discovered integration's connection required unless the user asks", () => {
+    expect(FULL).toContain(
+      "Its connection stays required unless the user asks otherwise: only then, and only with an `authentication_from_metadata` warning",
+    );
+    expect(FULL).toContain(
+      'set `_meta["dev.appstrate/connection"].requirement` to `"optional"`, so that',
+    );
+  });
+
   it("keeps the run_and_wait grounding (result is the deliverable)", () => {
     expect(FULL).toContain("run_and_wait");
     expect(FULL).toContain("never fabricate it");

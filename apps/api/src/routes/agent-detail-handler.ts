@@ -3,11 +3,7 @@
 import type { Context } from "hono";
 import type { AgentManifest, AppEnv } from "../types/index.ts";
 import type { AgentDetail } from "@appstrate/shared-types";
-import {
-  getPackage,
-  getPackageForRead,
-  resolveDeclaredSkills,
-} from "../services/package-catalog.ts";
+import { getPackage, resolveDeclaredSkills } from "../services/package-catalog.ts";
 import {
   resolveAgentRunVersion,
   VERSION_SELECTOR_DRAFT,
@@ -21,7 +17,11 @@ import {
 } from "../services/package-versions.ts";
 import { getLastRun, getRunningRunsForPackage } from "../services/state/runs.ts";
 import { isPackageActiveHere } from "../services/space-packages.ts";
-import { inputInForce, readSettingLevels } from "../services/package-settings.ts";
+import {
+  emptySettingLevels,
+  inputInForce,
+  readSettingLevels,
+} from "../services/package-settings.ts";
 import { resolveRunTimeout } from "../services/run-limits.ts";
 import { isToolsWildcard, parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";
@@ -36,11 +36,13 @@ import {
   defaultDefinitionSelector,
   homeWireForCaller,
   homeWritableForPackages,
+  isPackageReadableInSpace,
   packageAccessSpaces,
   packageDetailSpaces,
+  type PackageReach,
 } from "../lib/package-access.ts";
 import { runVisibilityFilter } from "../lib/run-visibility.ts";
-import { packageAvailabilityIn } from "../services/package-library.ts";
+import { detailAvailability } from "../services/package-library.ts";
 
 /**
  * The agent's dependency groups, split by who is entitled to them.
@@ -128,32 +130,35 @@ async function buildDependencyGroups(
  * fork / restore) can echo the full resource instead of an id-only stub,
  * reusing the single GET serializer.
  *
- * `requireAccess` defaults to `true` (the GET semantics: the agent must be
- * ACTIVE in the current space). Mutation responses pass `false` — the caller
- * just wrote the agent within their org, so org-scope is the right gate and the
- * activation gate must not 404 a successful write that nothing switched on.
+ * `reach`: the GET's content read (`requirePackageContentRead`, sight level). A mutation echo
+ * passes none: its caller just wrote the agent, so it reads the full content.
  *
- * Returns `null` when the agent is not found (or not accessible under
- * `requireAccess`), so the GET wrapper can map it to a 404 and mutation
- * callers to a 500 (a just-written agent must be re-readable).
+ * `placedHere: false`: the agent is not placed in the request's space, which then has no input
+ * projection to serve (RBAC spec §6.8); the organization's level is read through its own door.
+ * A mutation echo passes none and reads the space's levels.
+ *
+ * Returns `null` when the agent is not found, so the GET wrapper can map it to a 404 and
+ * mutation callers to a 500 (a just-written agent must be re-readable).
  */
 export async function buildAgentDetailDto(
   c: Context<AppEnv>,
-  opts: { itemId?: string; requireAccess?: boolean; version?: string } = {},
+  opts: { itemId?: string; reach?: PackageReach; version?: string; placedHere?: boolean } = {},
 ): Promise<PackageDetail | null> {
   const scope = getSpaceScope(c);
   const { orgId, spaceId } = scope;
   const itemId = opts.itemId ?? getItemId(c);
-  const requireAccess = opts.requireAccess !== false;
-  // `agents:run` without `agents:read`: the caller is handed what the launch
-  // form needs and nothing an author would call the agent's content — the same
+  // Sight without `agents:read` in any placed space (`agents:run`): the caller is handed what the
+  // launch form needs and nothing an author would call the agent's content — the same
   // fields a system agent already withholds, plus the composition and the
   // authoring metadata (RBAC spec §3.4). The agent's integrations are not
   // content: a launcher connects them, so they stay.
-  const summaryOnly = agentReadIsSummary(c);
+  const summaryOnly = opts.reach !== undefined && opts.reach.readSpaceIds.length === 0;
+  // The stored input is the request space's: its locked values (often credentials) need
+  // `agents:read` THERE, whatever the content read found elsewhere.
+  const lockedValuesHidden = summaryOnly || agentReadIsSummary(c);
 
   const [agent, rawItem, versionCount, latestVersionDate, accessible] = await Promise.all([
-    requireAccess ? getPackageForRead(itemId, orgId, spaceId) : getPackage(itemId, orgId),
+    getPackage(itemId, orgId),
     getOrgItem(orgId, itemId, CONFIG_BY_TYPE.agent),
     getVersionCount(itemId),
     getLatestVersionCreatedAt(itemId),
@@ -203,10 +208,10 @@ export async function buildAgentDetailDto(
     declaredBy: { packageId: agent.id, spaceId },
   });
 
-  const { space: ownSettings, organization: orgSettings } = await readSettingLevels(
-    { orgId, spaceId },
-    agent.id,
-  );
+  const { space: ownSettings, organization: orgSettings } =
+    opts.placedHere === false
+      ? emptySettingLevels()
+      : await readSettingLevels({ orgId, spaceId }, agent.id);
   const { values: storedValues, locked: lockedFields } = ownSettings;
   const inForce = inputInForce(ownSettings, orgSettings);
 
@@ -264,7 +269,7 @@ export async function buildAgentDetailDto(
     // overridable). The three members are always present — a manifest with no
     // `input` section can still carry stored values from an earlier manifest.
     //
-    // A summary read gets the locks but not the values behind them: a locked
+    // A caller without `agents:read` in this space gets the locks but not the values behind them: a locked
     // field is one the launcher never supplies (the run refuses it with 400
     // `locked_input_field`), so its stored value — the editor's, often a
     // credential or an account id — has no place in a launch payload. The
@@ -272,17 +277,19 @@ export async function buildAgentDetailDto(
     // instead of asking for it.
     input: {
       ...(m.input ?? { schema: { type: "object", properties: {} } }),
-      values: summaryOnly ? withoutLockedFields(storedValues, lockedFields) : storedValues,
+      values: lockedValuesHidden ? withoutLockedFields(storedValues, lockedFields) : storedValues,
       locked_fields: lockedFields,
       // The organization's values, which a field the space leaves unset inherits at launch.
       organization: {
-        values: summaryOnly
+        values: lockedValuesHidden
           ? withoutLockedFields(orgSettings.values, lockedFields)
           : orgSettings.values,
       },
       // What a launch starts from: per field the space's value, else the organization's, with the level each comes from.
       in_force: {
-        values: summaryOnly ? withoutLockedFields(inForce.values, lockedFields) : inForce.values,
+        values: lockedValuesHidden
+          ? withoutLockedFields(inForce.values, lockedFields)
+          : inForce.values,
         sources: inForce.sources,
       },
     },
@@ -340,23 +347,20 @@ export async function buildAgentDetailDto(
 }
 
 /**
- * `GET` agent detail: the DTO plus `availability`, the library's projection for
- * the current space (`packageAvailabilityIn`). A summary read omits it: the
- * library lists a package to the callers holding `agents:read`, which a
- * launcher does not.
+ * `GET` agent detail, behind its content read: the DTO plus `availability` in the request's space
+ * ({@link detailAvailability}).
  */
 export async function agentDetailHandler(c: Context<AppEnv>) {
   const itemId = getItemId(c);
-  const detail = await buildAgentDetailDto(c, { version: c.req.query("version") });
+  const placedHere = await isPackageReadableInSpace(c.get("spaceId"), itemId);
+  const detail = await buildAgentDetailDto(c, {
+    reach: c.get("contentRead"),
+    version: c.req.query("version"),
+    placedHere,
+  });
   if (!detail) {
     throw notFound(`Agent '${itemId}' not found`);
   }
-  // After the detail: an agent this space cannot read answers the detail's own 404.
-  const availability = agentReadIsSummary(c)
-    ? undefined
-    : await packageAvailabilityIn(c, itemId, c.get("spaceId"), "agents:read");
-  return sendPackageDetail(
-    c,
-    availability ? { ...detail, body: { ...detail.body, availability } } : detail,
-  );
+  const availability = await detailAvailability(c, itemId, "agent", placedHere);
+  return sendPackageDetail(c, { ...detail, body: { ...detail.body, ...availability } });
 }

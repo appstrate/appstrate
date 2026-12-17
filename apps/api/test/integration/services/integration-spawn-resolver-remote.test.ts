@@ -283,6 +283,60 @@ describe("resolveIntegrationSpawns — unauthenticated integration (AFPS §7.2)"
   });
 });
 
+describe("resolveIntegrationSpawns — an optional connection served without a credential", () => {
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "orga" });
+    await seedPackage({
+      id: INTEG,
+      orgId: ctx.orgId,
+      type: "integration",
+      source: "local",
+      draftManifest: {
+        ...manifest(),
+        _meta: { "dev.appstrate/connection": { requirement: "optional" } },
+      } as never,
+    });
+    await seedSpacePackage(ctx.defaultSpaceId, INTEG);
+  });
+
+  const spawn = (servedWithoutConnection?: string[]) =>
+    resolveIntegrationSpawns({
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      agentManifest: agentManifest(),
+      resolvedConnections: {},
+      ...(servedWithoutConnection ? { servedWithoutConnection } : {}),
+    });
+
+  it("builds one spec with no connection when the kickoff serves it without one", async () => {
+    const { specs, dropped } = await spawn([INTEG]);
+    expect(dropped).toEqual([]);
+    expect(specs).toEqual([
+      {
+        integrationId: INTEG,
+        namespace: INTEG,
+        sourceKind: "remote",
+        manifest: {
+          name: INTEG,
+          version: "0.1.0",
+          server: { url: "https://mcp.example.com/mcp/v1", transport: "streamable-http" },
+        },
+        spawnEnv: {},
+        toolAllowlist: ["search"],
+      },
+    ]);
+  });
+
+  it("builds none when the kickoff neither bound nor served it", async () => {
+    const { specs, dropped } = await spawn();
+    expect(specs).toEqual([]);
+    expect(dropped.map((d) => d.reason)).toEqual(["resolve_error"]);
+  });
+});
+
 describe("resolveIntegrationSpawns — integration bound to the runtime", () => {
   const PLATFORM = "@appstrate/platform";
   let ctx: TestContext;

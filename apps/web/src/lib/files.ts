@@ -3,9 +3,9 @@
 /** Pure, React-free helpers for the files surfaces (run page, Fichiers page). */
 
 import { isFileProducedByRun, PUBLISHED_FILE_LOG_EVENT } from "@appstrate/core/file-uri";
-import { localPreviewKind } from "@appstrate/core/mime";
+import { isImageMime, localPreviewKind } from "@appstrate/core/mime";
 import type { ViewableFile } from "../components/file-viewer";
-import { runDetailPath } from "./package-paths";
+import { runRest, studioPath, type StudioScope } from "./addresses";
 
 /** Minimal shape the helpers read — a structural subset of the `FileDto`. */
 export interface FileLike {
@@ -73,10 +73,10 @@ export function pinPreviewUrl(
   return pinned.fileId === fileId && (pinned.url || !url) ? pinned : { fileId, url };
 }
 
-/** Run-page URL for a file's producing run; `undefined` without a run container or package id (e.g. an inline run's ephemeral shadow). */
-export function fileRunHref(file: FileLike): string | undefined {
+/** Run-page address, in `scope`, of a file's producing run; `undefined` without a run container or package id (e.g. an inline run's ephemeral shadow). */
+export function fileRunHref(file: FileLike, scope: StudioScope): string | undefined {
   if (!file.runId || !file.packageId) return undefined;
-  return runDetailPath(file.packageId, file.runId);
+  return studioPath(scope, runRest(file.packageId, file.runId));
 }
 
 /** Files inside this window (or already past) get the amber "expiring" state. */
@@ -112,6 +112,24 @@ export function fileExpiryInfo(
     soon: diffMs <= FILE_EXPIRY_WARNING_MS,
     expired: diffMs <= 0,
   };
+}
+
+/**
+ * The largest image a list row draws as a thumbnail. There is no server-side thumbnail: the row
+ * downloads the whole image (the grid's cached copy, `useFileImageSrc`), so a larger one keeps its
+ * type icon.
+ */
+export const LIST_THUMBNAIL_MAX_BYTES = 2 * 1024 * 1024;
+
+/** Whether a list row draws `file` as a thumbnail: an image the reader may download, no larger than {@link LIST_THUMBNAIL_MAX_BYTES}. */
+export function hasListThumbnail(file: {
+  mime: string;
+  size: number;
+  capabilities: { download: boolean };
+}): boolean {
+  return (
+    file.capabilities.download && isImageMime(file.mime) && file.size <= LIST_THUMBNAIL_MAX_BYTES
+  );
 }
 
 /** The `type.<kind>` locale suffix a file's mime reads as. */

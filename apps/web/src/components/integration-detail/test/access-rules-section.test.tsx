@@ -101,7 +101,7 @@ function renderSection(
       blockedByOrganization={blockedByOrganization}
       scopeSets={scopeSets}
     />,
-    { overview, queryClient, orgId: ORG_ID, spaceId: SPACE_ID },
+    { spanning: overview, queryClient, orgId: ORG_ID, spaceId: SPACE_ID },
   );
 }
 

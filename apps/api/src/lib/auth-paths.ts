@@ -34,6 +34,7 @@ export function skipAuth(
   if (!path.startsWith("/api/")) return true;
   if (path.startsWith("/api/auth/")) return true; // Better Auth handles its own auth
   if (path.startsWith("/api/realtime/")) return true; // SSE endpoints use cookie auth internally
+  if (ORG_STREAM_PATH_PATTERN.test(path)) return true; // The organization SSE stream, likewise
   if (path === INTEGRATION_CALLBACK_PATH) return true; // Integration OAuth redirect — no session
   if (INTEGRATION_TAGGED_CALLBACK_PATH.test(path)) return true; // Its per-authorization-server twin
   // Hosted connect portal — token/page-cookie authenticated at the
@@ -62,6 +63,9 @@ export function skipAuth(
   }
   return false;
 }
+
+/** `GET /api/orgs/{orgId}/realtime`, the organization stream (`routes/realtime.ts`). */
+const ORG_STREAM_PATH_PATTERN = /^\/api\/orgs\/[^/]+\/realtime$/;
 
 const RUN_SINK_PATH_PATTERN = /^\/api\/runs\/[^/]+\/(events(\/finalize|\/heartbeat)?|mcp)$/;
 

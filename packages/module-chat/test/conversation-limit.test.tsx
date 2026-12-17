@@ -117,7 +117,7 @@ describe("changing the limit of an existing conversation", () => {
       space_ids: touched,
     };
     const detailKey = sessionQueryKey("org_1", row.id);
-    const listKey = sessionsQueryKey("spc_a");
+    const listKey = sessionsQueryKey("org_1", "spc_a");
     function seed(changes: Partial<SessionSummary>) {
       qc.setQueryData<SessionHistory>(detailKey, {
         ...row,

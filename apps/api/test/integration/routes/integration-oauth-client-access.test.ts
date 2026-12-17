@@ -1159,7 +1159,8 @@ describe("converting a personal space to a team space", () => {
 
     const res = await app.request(`/api/spaces/${personal.id}/convert-to-team`, {
       method: "POST",
-      headers: authHeaders(ctx),
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Converted" }),
     });
     expect(res.status, await res.clone().text()).toBe(200);
 

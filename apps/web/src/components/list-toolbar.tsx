@@ -12,7 +12,8 @@
  *
  * - **The row opens ITSELF when something is filtered.** A list you did not filter yourself (a
  *   link someone sent you) has to say why it is short; the badge says "3", the row says which.
- * - **A tick adds, an untick removes, and nothing else happens** (`lib/toggle-value.ts`).
+ * - **A tick adds, an untick removes, and nothing else happens** (`lib/toggle-value.ts`); a
+ *   `single` dimension is a radio list instead (see `FilterSpec.single`).
  * - **The reset is the CALLER's.** These filters live in the URL, and several `setSearchParams`
  *   in one tick each compute from the same committed location: the last wins, so a loop here
  *   would clear one filter and leave the rest.
@@ -24,9 +25,9 @@
 
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Filter, PlusCircle, SlidersHorizontal, X } from "lucide-react";
+import { Check, Circle, Filter, PlusCircle, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
-import { toggleValue } from "../lib/toggle-value";
+import { pickValue, toggleValue } from "../lib/toggle-value";
 import { filterRowOpen, readerFiltered } from "../lib/list-filters";
 import { TOOLBAR_UTILITY } from "../lib/toolbar-button";
 import { Badge } from "@appstrate/ui/components/badge";
@@ -87,6 +88,8 @@ export interface FilterSpec {
    * be undone, and the values it holds (or none) never count as a filter the reader set.
    */
   defaultValues?: readonly string[];
+  /** One value at most (the endpoint takes one): a radio list, a pick closes the menu. */
+  single?: boolean;
 }
 
 /** Beyond this many, the button counts instead of naming. */
@@ -94,11 +97,17 @@ const NAMED_VALUES = 2;
 
 function FacetedFilter({ filter }: { filter: FilterSpec }) {
   const { t } = useTranslation("common");
+  const [open, setOpen] = useState(false);
   const chosen = new Set(filter.values);
   const selected = filter.options.filter((option) => chosen.has(option.value));
+  const pick = (value: string) => {
+    if (!filter.single) return filter.onChange(toggleValue(filter.values, value));
+    filter.onChange(pickValue(filter.values, value));
+    setOpen(false);
+  };
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
           <Button
@@ -150,20 +159,32 @@ function FacetedFilter({ filter }: { filter: FilterSpec }) {
                 return (
                   <CommandItem
                     key={option.value}
-                    onSelect={() => filter.onChange(toggleValue(filter.values, option.value))}
+                    // Two options may share a label (a fork keeps its source's name): cmdk keys
+                    // on `value`, and matches the search on `keywords`.
+                    value={option.value}
+                    keywords={[option.label]}
+                    onSelect={() => pick(option.value)}
                   >
-                    <div
-                      className={cn(
-                        "flex size-4 items-center justify-center rounded-[4px] border",
-                        isSelected
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-input [&_svg]:invisible",
-                      )}
-                    >
-                      <Check className="text-primary-foreground size-3.5" />
-                    </div>
+                    {filter.single ? (
+                      <div className="border-primary text-primary flex size-4 items-center justify-center rounded-full border">
+                        {isSelected && <Circle className="size-2.5 fill-current" />}
+                      </div>
+                    ) : (
+                      <div
+                        className={cn(
+                          "flex size-4 items-center justify-center rounded-[4px] border",
+                          isSelected
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-input [&_svg]:invisible",
+                        )}
+                      >
+                        <Check className="text-primary-foreground size-3.5" />
+                      </div>
+                    )}
                     {option.icon}
-                    <span className="truncate">{option.label}</span>
+                    <span className="truncate" title={option.label}>
+                      {option.label}
+                    </span>
                   </CommandItem>
                 );
               })}

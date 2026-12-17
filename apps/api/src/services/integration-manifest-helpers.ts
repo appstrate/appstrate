@@ -10,6 +10,7 @@ import {
   isUnauthenticatedIntegration,
   selectedApiCallConfigs,
   type IntegrationManifest,
+  type IntegrationSourceKind,
 } from "@appstrate/core/integration";
 import { isToolsWildcard } from "@appstrate/core/dependencies";
 import type { IntegrationSpawnSpec, ManifestDeliveryHttp } from "@appstrate/core/sidecar-types";
@@ -185,6 +186,16 @@ export function syntheticToolNames(manifest: IntegrationManifest): Set<string> {
       config.uploadToolName ? [config.toolName, config.uploadToolName] : [config.toolName],
     ),
   );
+}
+
+/**
+ * An integration's `source.kind` as every read reports it (`source_kind`): `none` when the manifest
+ * names no kind the platform knows, or when there is no manifest to read.
+ */
+export function sourceKindOrNone(
+  manifest: IntegrationManifest | null | undefined,
+): IntegrationSourceKind {
+  return (manifest && getIntegrationSourceKind(manifest)) ?? "none";
 }
 
 /**

@@ -2,7 +2,9 @@
 
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useState, useEffect } from "react";
-import { useParams, useNavigate, useLocation } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router";
+import { ShellPageHeading } from "../components/shell-page-heading";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { FieldError } from "@appstrate/ui/components/field";
@@ -10,8 +12,7 @@ import { ApiError, client, type paths } from "../api/client";
 import { useAuth } from "../hooks/use-auth";
 import { useAcceptInvitation } from "../hooks/use-invitations";
 import { useHostedAuthRedirect, isHostedAuthEnabled } from "../hooks/use-hosted-auth-redirect";
-import { Spinner } from "@appstrate/ui/components/spinner";
-import { AuthLayout } from "../components/auth-layout";
+import { HeadingFormSkeleton } from "../components/loading-skeletons";
 import { AuthLink } from "../components/auth-message";
 import { RegisterForm } from "../components/register-form";
 import { LoginForm } from "../components/login-form";
@@ -50,6 +51,7 @@ function inviteErrorKey(code: string | null, fallback: string): string {
  */
 export function InviteAcceptPage() {
   const { t } = useTranslation(["settings", "common"]);
+  useBreadcrumb([{ label: t("invite.title") }]);
   const { token } = useParams<{ token: string }>();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
@@ -94,30 +96,17 @@ export function InviteAcceptPage() {
   });
 
   if (loading) {
-    return (
-      <AuthLayout>
-        <div className="flex items-center justify-center py-8">
-          <Spinner />
-        </div>
-      </AuthLayout>
-    );
+    return <HeadingFormSkeleton />;
   }
 
   if (serverError && !info) {
     return (
-      <AuthLayout>
-        <div className="flex flex-col gap-6">
-          <div className="flex flex-col items-center gap-2">
-            <h1 className="text-xl font-bold">
-              <span>App</span>strate
-            </h1>
-          </div>
-          <FieldError className="text-center">{serverError}</FieldError>
-          <Button className="w-full" onClick={() => navigate("/")}>
-            {t("invite.goHome")}
-          </Button>
-        </div>
-      </AuthLayout>
+      <div className="flex flex-col gap-6">
+        <FieldError className="text-center">{serverError}</FieldError>
+        <Button className="w-full" onClick={() => navigate("/")}>
+          {t("invite.goHome")}
+        </Button>
+      </div>
     );
   }
 
@@ -125,17 +114,13 @@ export function InviteAcceptPage() {
 
   const inviteBanner = (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col items-center gap-2">
-        <h1 className="text-xl font-bold">
-          <span>App</span>strate
-        </h1>
-        <p className="text-muted-foreground text-center text-sm">
-          {t("invite.description", {
-            inviter: info.inviter_name,
-            org: info.org_name,
-          })}
-        </p>
-      </div>
+      <ShellPageHeading
+        title={t("invite.title")}
+        description={t("invite.description", {
+          inviter: info.inviter_name,
+          org: info.org_name,
+        })}
+      />
       <div className="bg-muted/40 rounded-lg border p-4">
         <div className="text-muted-foreground text-xs">{t("login.email")}</div>
         <div className="text-sm font-medium">{info.email}</div>
@@ -151,24 +136,22 @@ export function InviteAcceptPage() {
 
     if (!emailMatches) {
       return (
-        <AuthLayout>
-          <div className="flex flex-col gap-6">
-            {inviteBanner}
-            <FieldError className="text-center">
-              {t("invite.emailMismatch", {
-                userEmail: user.email,
-                inviteEmail: info.email,
-              })}
-            </FieldError>
-            <Button
-              variant="outline"
-              className="w-full"
-              onClick={() => void logout(token ? `/invite/${token}` : undefined)}
-            >
-              {t("invite.logoutAndRetry")}
-            </Button>
-          </div>
-        </AuthLayout>
+        <div className="flex flex-col gap-6">
+          {inviteBanner}
+          <FieldError className="text-center">
+            {t("invite.emailMismatch", {
+              userEmail: user.email,
+              inviteEmail: info.email,
+            })}
+          </FieldError>
+          <Button
+            variant="outline"
+            className="w-full"
+            onClick={() => void logout(token ? `/invite/${token}` : undefined)}
+          >
+            {t("invite.logoutAndRetry")}
+          </Button>
+        </div>
       );
     }
 
@@ -185,15 +168,13 @@ export function InviteAcceptPage() {
     };
 
     return (
-      <AuthLayout>
-        <div className="flex flex-col gap-6">
-          {inviteBanner}
-          <FieldError>{serverError}</FieldError>
-          <PendingButton className="w-full" onClick={handleAcceptAuthenticated} pending={accepting}>
-            {t("invite.joinOrg", { org: info.org_name })}
-          </PendingButton>
-        </div>
-      </AuthLayout>
+      <div className="flex flex-col gap-6">
+        {inviteBanner}
+        <FieldError>{serverError}</FieldError>
+        <PendingButton className="w-full" onClick={handleAcceptAuthenticated} pending={accepting}>
+          {t("invite.joinOrg", { org: info.org_name })}
+        </PendingButton>
+      </div>
     );
   }
 
@@ -201,24 +182,16 @@ export function InviteAcceptPage() {
   if (oidc) {
     if (serverError) {
       return (
-        <AuthLayout>
-          <div className="flex flex-col gap-6">
-            {inviteBanner}
-            <FieldError className="text-center">{serverError}</FieldError>
-            <Button className="w-full" onClick={() => navigate("/")}>
-              {t("invite.goHome")}
-            </Button>
-          </div>
-        </AuthLayout>
+        <div className="flex flex-col gap-6">
+          {inviteBanner}
+          <FieldError className="text-center">{serverError}</FieldError>
+          <Button className="w-full" onClick={() => navigate("/")}>
+            {t("invite.goHome")}
+          </Button>
+        </div>
       );
     }
-    return (
-      <AuthLayout>
-        <div className="flex items-center justify-center py-8">
-          <Spinner />
-        </div>
-      </AuthLayout>
-    );
+    return <HeadingFormSkeleton />;
   }
 
   // Unauthenticated + OSS: standard signup/login, email pinned; on success this
@@ -252,32 +225,28 @@ export function InviteAcceptPage() {
   );
 
   return (
-    <AuthLayout>
-      <div className="flex flex-col gap-6">
-        {inviteBanner}
-        {verificationLinkFailed && (
-          <FieldError>{t("preferences.verificationLinkExpired")}</FieldError>
-        )}
-        <FieldError>{serverError}</FieldError>
-        {mode === "register" ? (
-          <RegisterForm
-            fixedEmail={info.email}
-            header={null}
-            footer={null}
-            switchAuthSlot={switchToLogin}
-            socialCallbackURL={`/invite/${token}`}
-            redirectAfterSignup={`/invite/${token}`}
-          />
-        ) : (
-          <LoginForm
-            fixedEmail={info.email}
-            header={null}
-            footer={null}
-            switchAuthSlot={switchToRegister}
-            callbackURL={`/invite/${token}`}
-          />
-        )}
-      </div>
-    </AuthLayout>
+    <div className="flex flex-col gap-6">
+      {inviteBanner}
+      {verificationLinkFailed && <FieldError>{t("account.verificationLinkExpired")}</FieldError>}
+      <FieldError>{serverError}</FieldError>
+      {mode === "register" ? (
+        <RegisterForm
+          fixedEmail={info.email}
+          header={null}
+          footer={null}
+          switchAuthSlot={switchToLogin}
+          socialCallbackURL={`/invite/${token}`}
+          redirectAfterSignup={`/invite/${token}`}
+        />
+      ) : (
+        <LoginForm
+          fixedEmail={info.email}
+          header={null}
+          footer={null}
+          switchAuthSlot={switchToRegister}
+          callbackURL={`/invite/${token}`}
+        />
+      )}
+    </div>
   );
 }

@@ -822,4 +822,49 @@ describe("every credential write stamps refresh_checked_at and returns what it w
       .where(eq(integrationConnections.id, created.id));
     expect(row!.failures).toBe(0);
   });
+
+  it("records reconnected_at on the reconnect alone: not on the insert, not on the refresh write-back", async () => {
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const save = (connectionId?: string) =>
+      saveIntegrationConnection(scope, {
+        packageId: GMAIL_PACKAGE_ID,
+        authKey: "primary",
+        accountId: "acct-1",
+        credentials: { access_token: "tok", refresh_token: "rt-1" },
+        clientRef: clientId,
+        expiresAt: new Date(Date.now() - 60_000),
+        actor: { type: "user", id: ctx.user.id },
+        ...(connectionId ? { connectionId } : {}),
+      });
+    const reconnectedAtOf = async (connId: string) =>
+      (
+        await db
+          .select({ at: integrationConnections.reconnectedAt })
+          .from(integrationConnections)
+          .where(eq(integrationConnections.id, connId))
+      )[0]!.at;
+
+    const created = await save();
+    expect(created.reconnected_at).toBeNull();
+    expect(await reconnectedAtOf(created.id)).toBeNull();
+
+    const before = Date.now();
+    const reconnected = await save(created.id);
+    const at = await reconnectedAtOf(created.id);
+    expect(at!.getTime()).toBeGreaterThanOrEqual(before);
+    expect(reconnected.reconnected_at).toBe(at!.toISOString());
+
+    // A past value the refresh would overwrite if it wrote the column.
+    const earlier = new Date("2026-01-02T03:04:05.000Z");
+    await db
+      .update(integrationConnections)
+      .set({ reconnectedAt: earlier })
+      .where(eq(integrationConnections.id, created.id));
+    token.setResponse({ access_token: "access-2", expires_in: 3600 });
+    const outcome = await refreshOf(await readRefreshTarget(created.id), token.url, {
+      kind: "expiring",
+    });
+    expect(outcome).toMatchObject({ status: "refreshed" });
+    expect(await reconnectedAtOf(created.id)).toEqual(earlier);
+  });
 });

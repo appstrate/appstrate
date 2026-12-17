@@ -239,6 +239,9 @@ describe("webhook billing emails", () => {
 
       expect(sentEmails).toHaveLength(1);
       expect(sentEmails[0]!.subject).toContain("expire");
+      expect(sentEmails[0]!.html).toContain(
+        `href="http://localhost:3000/o/${orgId}/settings/billing"`,
+      );
     });
   });
 
@@ -272,6 +275,10 @@ describe("webhook billing emails", () => {
 
       expect(sentEmails).toHaveLength(1);
       expect(sentEmails[0]!.subject).toContain("Echec de paiement");
+      // The call to action opens the organization's billing page, named by its id.
+      expect(sentEmails[0]!.html).toContain(
+        `href="http://localhost:3000/o/${orgId}/settings/billing"`,
+      );
     });
   });
 
@@ -334,6 +341,9 @@ describe("webhook billing emails", () => {
       expect(sentEmails).toHaveLength(1);
       expect(sentEmails[0]?.html).toContain("03/27");
       expect(sentEmails[0]?.html).not.toContain("undefined");
+      expect(sentEmails[0]?.html).toContain(
+        `href="http://localhost:3000/o/${orgId}/settings/billing"`,
+      );
     });
 
     it("sends nothing for a non-card source, which carries no expiry", async () => {

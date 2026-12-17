@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 import { pickModel, withLocalChatModel } from "../../helpers/chat-model.ts";
 
 test("sends image pixels and the PDF to the configured provider and reloads the attached files by reference", async ({
@@ -41,7 +42,7 @@ test("sends image pixels and the PDF to the configured provider and reloads the 
     apiClient,
     { modelId, input: ["text", "image"], reply },
     async (model) => {
-      await page.goto("/chat");
+      await page.goto(addressesOf(browserCtx.org).chat(browserCtx.org.defaultSpaceId));
       await pickModel(page, modelId);
       const message = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
       await expect(message).toHaveAttribute("aria-placeholder", new RegExp(modelId));
@@ -62,7 +63,10 @@ test("sends image pixels and the PDF to the configured provider and reloads the 
       await message.fill("Peux-tu lire ces deux fichiers ?");
       await page.getByRole("button", { name: "Envoyer", exact: true }).click();
       await expect(page.getByText(answer, { exact: true })).toBeVisible();
-      await expect(page).toHaveURL(/\/chat\/[^/]+$/);
+      // A new conversation: its own address, once the first turn created it.
+      await expect(page).toHaveURL(
+        new RegExp(`${addressesOf(browserCtx.org).chat(browserCtx.org.defaultSpaceId)}/[^/]+$`),
+      );
 
       const sessionId = new URL(page.url()).pathname.split("/").at(-1);
       const session = await apiClient.get(
@@ -108,9 +112,10 @@ test.describe("staged attachment touch targets", () => {
   ]) {
     test(`tapping size previews and tapping remove only removes at ${viewport.width}px`, async ({
       authedPage: page,
+      browserCtx,
     }, testInfo) => {
       await page.setViewportSize(viewport);
-      await page.goto("/chat");
+      await page.goto(addressesOf(browserCtx.org).chat(browserCtx.org.defaultSpaceId));
       // A phone's attach is a row of the "+" panel.
       if (viewport.width < 768) await page.getByTestId("composer-plus").tap();
       const choosing = page.waitForEvent("filechooser");

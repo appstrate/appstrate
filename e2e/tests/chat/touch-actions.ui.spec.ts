@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, test } from "../../fixtures/browser.fixture.ts";
+import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
 
 test.describe("chat actions on a touchscreen", () => {
   test.use({ hasTouch: true });
@@ -40,7 +41,7 @@ test.describe("chat actions on a touchscreen", () => {
     );
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.setViewportSize({ width: 844, height: 390 });
-    await page.goto(`/chat/${id}`);
+    await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
     await page.getByRole("textbox", { name: "Message Appstrate…", exact: true }).tap();
     const lift = page.getByRole("button", { name: /^Lever la limite/ });
     await expect(lift).toHaveCSS("width", "40px");
@@ -112,7 +113,7 @@ test.describe("the open conversation's « … » on a phone", () => {
     expect(created.status()).toBe(201);
     const { id } = await created.json();
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`/chat/${id}`);
+    await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
     // The list's drawer is closed (unmounted): the page publishes the trail.
     await expect(page.locator("[data-trail]:visible")).toContainText("Budget mobile");
     const actions = page.getByRole("button", { name: "Actions de la conversation", exact: true });
@@ -126,7 +127,7 @@ test.describe("the open conversation's « … » on a phone", () => {
     await menu.getByRole("button", { name: "Supprimer", exact: true }).tap();
     await page.getByRole("alertdialog").getByRole("button", { name: "Supprimer" }).tap();
     // Deleting the open conversation leaves it for a new one.
-    await expect(page).toHaveURL(/\/chat$/);
+    await expect(page).toHaveURL(addressesOf(browserCtx.org).chat(ALL_SPACES));
     await expect
       .poll(async () => (await orgOnlyClient.get(`${sessions}/${id}`)).status())
       .toBe(404);
@@ -142,7 +143,7 @@ test("a keyboard user sees the focused conversation action and returns to it", a
     title: "Budget clavier",
   });
   expect(created.status()).toBe(201);
-  await page.goto("/chat");
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES));
   const row = page.getByRole("button", { name: /^Budget clavier/ });
   await row.focus();
   await page.keyboard.press("Tab");

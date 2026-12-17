@@ -52,7 +52,7 @@ import {
 import { normaliseMcpToolBody, normaliseMcpToolNamespace } from "@appstrate/afps-shared/mcp-naming";
 import { isPlainObject } from "./safe-json.ts";
 import { JsonPathSyntaxError, parseJsonPath } from "@appstrate/afps-shared/jsonpath";
-import { variableRefs } from "@appstrate/afps-shared/connection-variables";
+import { isVariableTemplate, variableRefs } from "@appstrate/afps-shared/connection-variables";
 import { loginBlockIssues, type LoginBlockView } from "@appstrate/afps-shared/runtime-expression";
 import { z } from "zod";
 import { SCOPE_TOKEN_RE } from "./www-authenticate.ts";
@@ -90,7 +90,19 @@ export const API_META_KEY = "dev.appstrate/api";
 export const OAUTH_META_KEY = "dev.appstrate/oauth";
 export const AUTH_META_KEY = "dev.appstrate/auth";
 export const CONNECT_META_KEY = "dev.appstrate/connect";
+/** Integration-level `_meta` key `{ requirement }`: see {@link connectionRequirement}. */
+export const CONNECTION_META_KEY = "dev.appstrate/connection";
+/**
+ * What an integration asks of a connection, `_meta["dev.appstrate/connection"].requirement`:
+ * `required`, it cannot serve a run without one; `optional`, a remote server called without a
+ * credential when nothing is in reach. Absent: neither (a connection when the agent selects tools).
+ */
+export const CONNECTION_REQUIREMENTS = ["required", "optional"] as const;
+export type ConnectionRequirement = (typeof CONNECTION_REQUIREMENTS)[number];
 const authMetaSchema = z.object({ required: z.boolean().optional() });
+const connectionMetaSchema = z.strictObject({
+  requirement: z.enum(CONNECTION_REQUIREMENTS).optional(),
+});
 const oauthMetaSchema = z.object({
   scope_separator: z.string().optional(),
   refresh_token_issuance: z.string().optional(),
@@ -1270,6 +1282,93 @@ export function isUnauthenticatedIntegration(
 }
 
 /**
+ * The {@link ConnectionRequirement} {@link CONNECTION_META_KEY} states, `null` when it states none
+ * or the manifest breaks {@link findInvalidConnectionRequirement} (a stored manifest may).
+ */
+export function declaredConnectionRequirement(
+  manifest: Pick<IntegrationManifest, "auths" | "source" | "_meta"> | null | undefined,
+): ConnectionRequirement | null {
+  if (!manifest) return null;
+  const declared = connectionMetaSchema.safeParse(metaValue(manifest, CONNECTION_META_KEY)).data
+    ?.requirement;
+  return declared !== undefined && connectionRequirementIssue(manifest, declared) === null
+    ? declared
+    : null;
+}
+
+/**
+ * The integration's {@link ConnectionRequirement}, `null` when it states none: the
+ * {@link declaredConnectionRequirement}, else `required` when an auth carries the per-auth
+ * `_meta["dev.appstrate/auth"].required: true`.
+ */
+export function connectionRequirement(
+  manifest: Pick<IntegrationManifest, "auths" | "source" | "_meta"> | null | undefined,
+): ConnectionRequirement | null {
+  if (!manifest) return null;
+  return (
+    declaredConnectionRequirement(manifest) ??
+    (Object.values(manifest.auths ?? {}).some(appstrateAuthRequired) ? "required" : null)
+  );
+}
+
+/** The integration's connection is `optional` ({@link connectionRequirement}). */
+export function isConnectionOptional(
+  manifest: Pick<IntegrationManifest, "auths" | "source" | "_meta">,
+): boolean {
+  return connectionRequirement(manifest) === "optional";
+}
+
+function connectionRequirementIssue(
+  manifest: unknown,
+  requirement: ConnectionRequirement,
+): string | null {
+  const m = manifest as {
+    auths?: unknown;
+    source?: { kind?: unknown; remote?: { url?: unknown } };
+  };
+  const field = `_meta["${CONNECTION_META_KEY}"].requirement "${requirement}"`;
+  if (m.auths === undefined) {
+    return `${field} requires at least one auth: an integration without auths binds no connection`;
+  }
+  if (requirement === "required") return null;
+  if (m.source?.kind !== "remote") return `${field} requires source.kind "remote"`;
+  const required = isPlainObject(m.auths)
+    ? Object.keys(m.auths).find((key) =>
+        appstrateAuthRequired((m.auths as Record<string, unknown>)[key]),
+      )
+    : undefined;
+  if (required !== undefined) {
+    return `${field} contradicts auth '${required}' marked _meta["${AUTH_META_KEY}"].required: true`;
+  }
+  if (isVariableTemplate(m.source.remote?.url)) {
+    return `${field} requires a source.remote.url without variables: without a connection it does not render`;
+  }
+  return null;
+}
+
+/**
+ * WRITE-path rule of {@link CONNECTION_META_KEY}: `{ requirement }` and nothing else; either value
+ * needs auths; `optional` needs a remote source, no auth marked required, a fixed URL.
+ */
+export function findInvalidConnectionRequirement(
+  manifest: unknown,
+): { path: IssuePath; message: string }[] {
+  const value = metaValue(manifest, CONNECTION_META_KEY);
+  if (value === undefined) return [];
+  const path: IssuePath = ["_meta", CONNECTION_META_KEY];
+  const parsed = connectionMetaSchema.safeParse(value);
+  if (!parsed.success) {
+    return parsed.error.issues.map((issue) => ({
+      path: [...path, ...issue.path.map(String)],
+      message: issue.message,
+    }));
+  }
+  if (parsed.data.requirement === undefined) return [];
+  const issue = connectionRequirementIssue(manifest, parsed.data.requirement);
+  return issue === null ? [] : [{ path: [...path, "requirement"], message: issue }];
+}
+
+/**
  * An unauthenticated integration's `variables` (AFPS §7.2, §7.12): their values live on a
  * connection, which this platform creates only on an auth method. A WRITE-path refusal.
  */
@@ -1308,17 +1407,15 @@ export function manifestAuthKeySet(
 }
 
 /**
- * True when the integration declares at least one auth marked
- * `_meta["dev.appstrate/auth"].required: true`. This vendor flag (set on ~all
- * system integrations; `false` for credential-less public MCP servers like
- * github-mcp) expresses "this integration cannot operate without a connection".
- * The run connection-resolver uses it to keep such an integration ACTIVE even
- * when the agent selected no tools/scopes (otherwise the "inert" skip would let
- * the run launch without ever demanding a connection). `_meta` is preserved on
- * the parsed manifest (AFPS allows open `_meta` on auth objects).
+ * True when the integration cannot operate without a connection: its {@link connectionRequirement}
+ * is `required`, stated by `_meta["dev.appstrate/connection"].requirement` or by an auth marked
+ * `_meta["dev.appstrate/auth"].required: true` (set on ~all system integrations). The run
+ * connection-resolver uses it to keep such an integration ACTIVE even when the agent selected no
+ * tools/scopes (otherwise the "inert" skip would let the run launch without ever demanding a
+ * connection).
  */
 export function manifestHasRequiredAuth(manifest: IntegrationManifest | null | undefined): boolean {
-  return Object.values(manifest?.auths ?? {}).some(appstrateAuthRequired);
+  return connectionRequirement(manifest) === "required";
 }
 
 /**
@@ -2046,6 +2143,11 @@ export const CONNECTION_RESOLUTION_SOURCES = [
 /** The cascade layer that bound a set — drives the audit + UI badge. */
 export type ConnectionResolutionSource = (typeof CONNECTION_RESOLUTION_SOURCES)[number];
 
+/** Where a governance row in force (an admin pin, a default) is stored: the space's own, or the organization's. */
+export const GOVERNANCE_LEVELS = ["space", "organization"] as const;
+
+export type GovernanceLevel = (typeof GOVERNANCE_LEVELS)[number];
+
 /** How to resolve insufficient scopes or replace a connection with no comparable account identity. */
 export const INSUFFICIENT_SCOPES_REMEDIES = [
   "new_connection",
@@ -2065,6 +2167,11 @@ export type ConnectionScopeFit = (typeof CONNECTION_SCOPE_FITS)[number];
 export interface ResolvedConnection {
   connectionId: string;
   source: ConnectionResolutionSource;
+  /**
+   * The level of the governance row that named the connection, on `admin_pin`, `org_default` and
+   * `org_default_enforced`; absent on the other sources and on snapshots that predate it.
+   */
+  level?: GovernanceLevel;
   /**
    * Connection label + account identifier, denormalized at run kickoff so the
    * run's "connexions utilisées" panel survives the connection being renamed
@@ -2091,6 +2198,7 @@ export const resolvedConnectionMapSchema: z.ZodType<ResolvedConnectionMap> = z.r
     z.object({
       connectionId: z.string(),
       source: z.enum(CONNECTION_RESOLUTION_SOURCES),
+      level: z.enum(GOVERNANCE_LEVELS).optional(),
       label: z.string(),
       accountId: z.string(),
     }),
@@ -2255,7 +2363,8 @@ export interface ConnectionResolutionError {
 
 /**
  * The warning codes the resolver emits per integration. Severity is the array (`errors` /
- * `warnings`), never the code; `integration_unbound` alone has no error twin.
+ * `warnings`), never the code. Two have no error twin: `integration_unbound` (a layer chose `[]`)
+ * and `integration_served_without_connection` (an optional connection with nothing in reach).
  */
 export const CONNECTION_RESOLUTION_WARNING_CODES = [
   "not_connected",
@@ -2263,7 +2372,10 @@ export const CONNECTION_RESOLUTION_WARNING_CODES = [
   "auth_key_mismatch",
   "integration_not_active",
   "integration_unbound",
-] as const satisfies readonly (ConnectionResolutionErrorCode | "integration_unbound")[];
+  "integration_served_without_connection",
+] as const satisfies readonly (
+  ConnectionResolutionErrorCode | "integration_unbound" | "integration_served_without_connection"
+)[];
 
 export type ConnectionResolutionWarningCode = (typeof CONNECTION_RESOLUTION_WARNING_CODES)[number];
 
@@ -2277,7 +2389,7 @@ export const RUN_LAUNCH_WARNING_CODES = ["skill_scripts_need_sandbox"] as const;
 
 export type RunLaunchWarningCode = (typeof RUN_LAUNCH_WARNING_CODES)[number];
 
-/** A non-required integration the run starts without; fields as on {@link ConnectionResolutionError}. */
+/** An integration a run starts without, or serves without a credential. */
 export interface ConnectionResolutionWarning extends Pick<
   ConnectionResolutionError,
   | "integrationId"
@@ -2324,4 +2436,6 @@ export interface ConnectionResolutionResult {
   resolved: ResolvedConnectionMap;
   errors: ConnectionResolutionError[];
   warnings: ConnectionResolutionWarning[];
+  /** The optional connections served without a credential: their `not_connected` items. */
+  servedWithoutConnection: ConnectionResolutionError[];
 }

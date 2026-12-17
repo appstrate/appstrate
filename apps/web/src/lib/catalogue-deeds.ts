@@ -7,7 +7,7 @@
  */
 
 import type { LibraryPackageItem } from "../hooks/use-library";
-import { activationGate, mayOpenAudience, revokableHere, runsIn } from "./catalogue-gates";
+import { activationGate, mayOpenAudience, runsIn } from "./catalogue-gates";
 import { mayMoveHome } from "./package-home";
 
 export interface CatalogueDeeds {
@@ -17,15 +17,11 @@ export interface CatalogueDeeds {
    * package ({@link maySwitchSomewhere}) or move its owner ({@link mayMoveHome}).
    */
   audience: boolean;
-  /** « Retirer » out of the current space: {@link revokableHere}. */
-  revokeHere: boolean;
 }
 
-export const NO_CATALOGUE_DEEDS: CatalogueDeeds = { audience: false, revokeHere: false };
+export const NO_CATALOGUE_DEEDS: CatalogueDeeds = { audience: false };
 
 export interface CatalogueDeedContext {
-  /** The space the catalogue stands in; `null` in « Tous les espaces ». */
-  here: string | null | undefined;
   /** The team spaces « Accès » lists (`useAudienceSpaceIds`). */
   audienceSpaces: ReadonlySet<string>;
   /** The spaces the reader lists (`useSpaces`), their personal one included. */
@@ -54,6 +50,5 @@ export function catalogueDeeds(pkg: LibraryPackageItem, ctx: CatalogueDeedContex
       mayOpenAudience(pkg, ctx.audienceSpaces) ||
       maySwitchSomewhere(pkg, ctx.spaces) ||
       mayMoveHome(pkg, ctx.grants),
-    revokeHere: revokableHere(pkg, ctx.here),
   };
 }

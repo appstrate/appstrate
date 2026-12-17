@@ -14,8 +14,7 @@ import {
   invalidateRunDetails,
 } from "../lib/query-keys";
 import { useListScope, useOrgScope } from "./use-org-scope";
-import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useAllSpaces, useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { fileContextHeader, otherSpaceFileContext, type FileContext } from "../lib/file-link";
 import { usePermissions } from "./use-permissions";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
@@ -64,8 +63,6 @@ export function useFiles(filters: FileListFilters = {}) {
     { params: { path: { orgId: across.orgId ?? "" }, query } },
     {
       enabled: spanning && across.enabled && filters.enabled !== false,
-      // The SSE stream carries the working space only: a list spanning spaces polls.
-      refetchInterval: across.refetchInterval,
     },
   );
   return spanning ? inOrg : inSpace;
@@ -75,6 +72,8 @@ export function useFiles(filters: FileListFilters = {}) {
 export function useFilesPaged(
   filters: Pick<FileListFilters, "search" | "purpose" | "runId" | "limit"> & {
     spanning?: boolean;
+    /** The files the runs of this agent (`@scope/name`) produced. */
+    packageId?: string;
   } = {},
 ) {
   const spanning = !!filters.spanning;
@@ -84,6 +83,7 @@ export function useFilesPaged(
   const query = {
     purpose: filters.purpose,
     runId: filters.runId,
+    packageId: filters.packageId,
     q: filters.search || undefined,
     limit: filters.limit ?? 25,
   };
@@ -97,11 +97,10 @@ export function useFilesPaged(
       fetchFilePage(scope.acrossOrgId, { ...query, startingAfter: pageParam }, header, signal),
     ...keysetPaging,
     enabled: scope.enabled,
-    // The previous result stays on screen while a new search or purpose loads.
+    // The previous result stays on screen while a new search, purpose or agent loads.
     meta: { filesScope },
     placeholderData: (previous, previousQuery) =>
       previousQuery?.meta?.filesScope === filesScope ? previous : undefined,
-    refetchInterval: scope.refetchInterval,
   });
 }
 
@@ -124,19 +123,32 @@ export async function fetchFilePage(
 
 /**
  * A single file's metadata with a freshly-minted `preview_url` (short-lived signed token): never
- * cached, refetched on each open. An explicit `context` (a reader link) is asked in ITS space,
- * which the server judges: the current space's grants do not gate it, and no store changes.
+ * cached, refetched on each open. An explicit `context` is asked in ITS space, which the server
+ * judges: the current space's grants do not gate it. Under « Tous les espaces » the file is read
+ * through the organization's endpoint, which finds its space.
  */
 export function useFile(id: string, context?: FileContext) {
   const scope = useOrgScope();
+  const orgId = useCurrentOrgId();
   const { can } = usePermissions();
-  const enabled = !!id && (context !== undefined || (can("files:read") && scope.enabled));
-  return $api.useQuery(
+  const across = useAllSpaces() && context === undefined;
+  const inSpace = $api.useQuery(
     "get",
     "/api/files/{id}",
     { params: { path: { id }, header: fileContextHeader(context) ?? scope.header } },
-    { enabled, staleTime: 0, gcTime: 0 },
+    {
+      enabled: !across && !!id && (context !== undefined || (can("files:read") && scope.enabled)),
+      staleTime: 0,
+      gcTime: 0,
+    },
   );
+  const inOrg = $api.useQuery(
+    "get",
+    "/api/orgs/{orgId}/files/{id}",
+    { params: { path: { orgId: orgId ?? "", id } } },
+    { enabled: across && !!orgId && !!id, staleTime: 0, gcTime: 0 },
+  );
+  return across ? inOrg : inSpace;
 }
 
 /** Invalidate the list and single-file paths (different path strings) plus the org detail carrying the storage total. */

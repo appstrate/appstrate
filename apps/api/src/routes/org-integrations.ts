@@ -2,11 +2,12 @@
 
 /**
  * The organization's view of the OAuth clients (every client, its default), the organization's
- * tool policy, its admin pins and its default connection sets, holding in every (team) space, and
- * the resets of team spaces to the latter two; handlers shared with `routes/integrations.ts`.
+ * tool policy (the only level that approves a tool, and its rule for the tools nobody decided on
+ * yet), its admin pins and its default connection sets, holding in every (team) space, and the
+ * resets of team spaces to the latter two; handlers shared with `routes/integrations.ts`.
  */
 
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type Next } from "hono";
 import type { AuditPayload } from "@appstrate/core/module";
 import { z } from "zod";
 import { scopeTokenSchema } from "@appstrate/core/integration";
@@ -15,8 +16,12 @@ import { readJsonBody } from "@appstrate/core/request-body";
 import type { AppEnv } from "../types/index.ts";
 import { getOrgScope } from "../lib/scope.ts";
 import { getActor } from "../lib/actor.ts";
-import { requireAnyCeiling, requirePermission } from "../middleware/require-permission.ts";
-import { notFound } from "../lib/errors.ts";
+import {
+  permissionDenied,
+  requireAnyCeiling,
+  requirePermission,
+} from "../middleware/require-permission.ts";
+import { invalidRequest, notFound } from "../lib/errors.ts";
 import { requireOrgWideCredential } from "../middleware/require-org-wide-credential.ts";
 import { loadManifestOrThrow } from "../services/integration-connections.ts";
 import { setOrgDefaultIntegrationClient } from "../services/oauth-clients.ts";
@@ -24,8 +29,9 @@ import { recordAuditFromContext, recordAuditsFromContext } from "../services/aud
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import { pinAuditResourceId, removeOwnAdminPin } from "../services/integration-pins-service.ts";
 import { resetSpaces, type GovernanceChange } from "../services/governance-levels.ts";
-import type { VisibleSpace } from "../services/org-package-settings.ts";
+import { overridesAmong, type VisibleSpace } from "../services/org-package-settings.ts";
 import type { Tx } from "../lib/db-helpers.ts";
+import { codeUnitOrder } from "../lib/code-unit-order.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { removeOwnDefault } from "../services/space-integration-defaults-service.ts";
 import {
@@ -39,7 +45,16 @@ import {
   upsertOrgIntegrationDefault,
 } from "../services/org-integration-defaults-service.ts";
 import { assertResettable, loadConfigurable, resetSpaceIdsSchema } from "./org-packages.ts";
-import { assertCatalogPackageRead } from "../lib/package-access.ts";
+import { assertPackageContentRead, mayDecideTools } from "../lib/package-access.ts";
+import { TOOL_ADMISSIONS } from "@appstrate/db/schema";
+import { observedToolNameSchema, toolFingerprintSchema } from "@appstrate/core/sidecar-types";
+import {
+  approveTools,
+  readSpaceToolBlocks,
+  revokeToolApproval,
+  unblockToolInSpaces,
+} from "../services/integration-tool-policy.ts";
+import { setToolAdmission } from "../services/integration-tool-admission.ts";
 import {
   auditedScopeSet,
   createScopeSet,
@@ -48,6 +63,7 @@ import {
   updateScopeSet,
 } from "../services/integration-scope-sets.ts";
 import {
+  auditToolPolicy,
   clientCaller,
   governanceEffectAudit,
   oauthClientListHandlers,
@@ -55,6 +71,7 @@ import {
   setOrgDefaultClientSchema,
   setIntegrationDefaultSchema,
   setPinSchema,
+  toolNameParam,
   toolPolicyHandlers,
   toolPolicyWriteGuards,
 } from "./integrations.ts";
@@ -87,11 +104,46 @@ export const scopeSetUpdateSchema = z
     message: "Set at least one of name, description, scopes",
   });
 
+/** Body of `PUT …/tool-policy/admission`: the rule, whole. */
+export const setToolAdmissionSchema = z
+  .object({ tool_admission: z.enum(TOOL_ADMISSIONS) })
+  .strict();
+
+export const approveToolsSchema = z
+  .object({
+    tools: z
+      .array(
+        z.object({ name: observedToolNameSchema, fingerprint: toolFingerprintSchema }).strict(),
+      )
+      .min(1)
+      .max(100),
+  })
+  .strict();
+
 /** Body of a reset of team spaces to the organization's admin pin or default. */
 export const orgIntegrationResetSchema = z.object({ space_ids: resetSpaceIdsSchema }).strict();
 
 /** An empty description is no description. */
 const descriptionOrNull = (value: string | null | undefined) => value || null;
+
+/**
+ * The tools the spaces of `seen` block on their own, by tool name, each with those spaces by name,
+ * who blocked and when: `GET …/tool-policy/space-blocks`, and its reset's answer.
+ */
+async function spaceBlocksRead(orgId: string, packageId: string, seen: readonly VisibleSpace[]) {
+  const blocks = await readSpaceToolBlocks(orgId, packageId);
+  const byTool = new Map<string, typeof blocks>();
+  for (const block of blocks)
+    byTool.set(block.toolName, [...(byTool.get(block.toolName) ?? []), block]);
+  const tools = [...byTool.keys()].sort(codeUnitOrder).flatMap((toolName) => {
+    const spaces = overridesAmong(seen, byTool.get(toolName)!, (block) => ({
+      blocked_by: block.blockedBy,
+      blocked_at: block.blockedAt.toISOString(),
+    }));
+    return spaces.length > 0 ? [{ tool_name: toolName, spaces }] : [];
+  });
+  return { tools };
+}
 
 export function createOrgIntegrationsRouter() {
   const router = new Hono<AppEnv>();
@@ -181,26 +233,97 @@ export function createOrgIntegrationsRouter() {
     return c.body(null, 204);
   });
 
-  const toolPolicy = toolPolicyHandlers(async (c) => {
+  const toolPolicyTarget = async (c: Context<AppEnv>) => {
     const { orgId } = getOrgScope(c);
     const packageId = packageIdOf(c);
     // 404 a package that is not an integration of the organization before any write.
-    await loadManifestOrThrow({ orgId }, packageId);
-    return { level: { orgId, spaceId: null }, packageId, actor: getActor(c) };
-  });
-  const write = [...toolPolicyWriteGuards(configure), orgWide] as const;
+    const manifest = await loadManifestOrThrow({ orgId }, packageId);
+    return { level: { orgId, spaceId: null }, packageId, actor: getActor(c), manifest };
+  };
+  const toolPolicy = toolPolicyHandlers(toolPolicyTarget);
+  // The ceiling half caps a delegated credential before the home is read.
+  const decideTools = [
+    requireAnyCeiling(["org-integrations:configure", "integrations:write"]),
+    async (c: Context<AppEnv>, next: Next): Promise<void> => {
+      if (await mayDecideTools(c, packageIdOf(c))) return next();
+      throw permissionDenied(c, "org-integrations:configure|integrations:write");
+    },
+  ] as const;
+  const write = [...toolPolicyWriteGuards(...decideTools), orgWide] as const;
   const path = "/:scope{@[^/]+}/:name/tool-policy";
-  router.get(path, configure, toolPolicy.read);
-  router.post(`${path}/approvals`, ...write, toolPolicy.approve);
-  router.delete(`${path}/approvals/:toolName`, ...write, toolPolicy.revoke);
-  router.delete(`${path}/approvals/:toolName/:fingerprint`, ...write, toolPolicy.revoke);
+  router.get(path, ...decideTools, toolPolicy.read);
+  router.put(`${path}/admission`, ...write, async (c) => {
+    const { level, packageId, manifest } = await toolPolicyTarget(c);
+    const body = await readJsonBody(c, setToolAdmissionSchema);
+    await setToolAdmission(c, { orgId: level.orgId, packageId, manifest }, body.tool_admission);
+    return c.json({ tool_admission: body.tool_admission });
+  });
+  router.post(`${path}/approvals`, ...write, async (c) => {
+    const target = await toolPolicyTarget(c);
+    const body = await readJsonBody(c, approveToolsSchema);
+    const approved = await approveTools(target, body.tools, c.get("user")!.id);
+    await auditToolPolicy(c, target, "integration.tool.approved", approved);
+    return c.body(null, 204);
+  });
+  /** Withdraws every approved definition of the tool, or the one `:fingerprint` names. */
+  const revoke = async (c: Context<AppEnv>) => {
+    const target = await toolPolicyTarget(c);
+    const fingerprint = toolFingerprintSchema.optional().safeParse(c.req.param("fingerprint"));
+    if (!fingerprint.success)
+      throw invalidRequest("fingerprint is not a fingerprint", "fingerprint");
+    const revoked = await revokeToolApproval(
+      target,
+      target.manifest,
+      toolNameParam(c),
+      fingerprint.data,
+    );
+    await auditToolPolicy(c, target, "integration.tool.approval_revoked", revoked);
+    return c.body(null, 204);
+  };
+  router.delete(`${path}/approvals/:toolName`, ...write, revoke);
+  router.delete(`${path}/approvals/:toolName/:fingerprint`, ...write, revoke);
   router.post(`${path}/blocks`, ...write, toolPolicy.block);
   router.delete(`${path}/blocks/:toolName`, ...write, toolPolicy.unblock);
+  /**
+   * Each tool the team spaces the reader sees block on their own, with those spaces: what
+   * « Tous les espaces » shows beside the organization's status of each tool.
+   */
+  router.get(`${path}/space-blocks`, requireAnyCeiling(["integrations:read"]), async (c) => {
+    const { orgId } = getOrgScope(c);
+    const { id: packageId, visibleSpaces } = await configurableIntegration(c);
+    return c.json(await spaceBlocksRead(orgId, packageId, visibleSpaces));
+  });
+  /**
+   * Lifts the named spaces' own block of the tool, decided per space on its
+   * `integrations:configure` (the whole request or nothing, as the other resets), each audited as
+   * that space's door audits it. The answer is the read it changed, as the other resets'.
+   */
+  router.post(
+    `${path}/space-blocks/:toolName/reset`,
+    ...toolPolicyWriteGuards(requireAnyCeiling(["integrations:configure"])),
+    async (c) => {
+      const { orgId } = getOrgScope(c);
+      const toolName = toolNameParam(c);
+      const body = await readJsonBody(c, orgIntegrationResetSchema);
+      const { id: packageId, visibleSpaces } = await configurableIntegration(c);
+      assertResettable(c, visibleSpaces, body.space_ids, "integrations:configure");
+      const lifted = await unblockToolInSpaces(orgId, packageId, toolName, body.space_ids);
+      for (const spaceId of lifted) {
+        await auditToolPolicy(
+          c,
+          { level: { orgId, spaceId }, packageId },
+          "integration.tool.unblocked",
+          [{ toolName }],
+        );
+      }
+      return c.json(await spaceBlocksRead(orgId, packageId, visibleSpaces));
+    },
+  );
 
   /** 404 an agent the caller does not read, as an unknown id, before any read or write. */
   const readableAgent = async (c: Context<AppEnv>) => {
     const agentPackageId = c.req.param("agentPackageId")!;
-    const agent = await assertCatalogPackageRead(c, agentPackageId);
+    const agent = await assertPackageContentRead(c, agentPackageId);
     if (agent.type !== "agent") throw notFound(`Package '${agentPackageId}' not found`);
     return agentPackageId;
   };
@@ -209,7 +332,9 @@ export function createOrgIntegrationsRouter() {
    * only (where an organization pin or default is in force), with the spaces it sees there.
    */
   const configurableIntegration = async (c: Context<AppEnv>) => {
-    const integration = await loadConfigurable(c, packageIdOf(c), { teamSpacesOnly: true });
+    const teamSpaces = { teamSpacesOnly: true };
+    const reach = await assertPackageContentRead(c, packageIdOf(c), teamSpaces);
+    const integration = await loadConfigurable(c, reach, teamSpaces);
     if (integration.type !== "integration") {
       throw notFound(`Integration '${integration.id}' not found`);
     }
@@ -220,14 +345,16 @@ export function createOrgIntegrationsRouter() {
   /**
    * One organization level (an agent's pin, the default): its read, and its write, delete and
    * reset answering that read and the schedules they disabled. A reset removes each named space's
-   * own row as that space's delete door does, decided per space on its `integrations:configure`.
+   * own row as that space's delete door does, decided per space on its `integrations:configure`,
+   * and audits it as that door does (`audit.space`); the organization's row has its own name.
    */
   const orgLevel = <T extends { integration: Integration }, S extends AuditPayload, Own>(level: {
-    action: "integration.pin" | "integration.org_default";
+    /** The audited name of each row: action `integration.<name>.*`, resource `integration_<name>`. */
+    audit: Record<"organization" | "space", string>;
     /** Whether its write can disable a schedule, and so answers `schedules_disabled_count`. */
     writeDisablesSchedules: boolean;
     target: (c: Context<AppEnv>) => Promise<T>;
-    resource: (c: Context<AppEnv>, target: T) => { resourceType: string; resourceId: string };
+    resourceId: (c: Context<AppEnv>, target: T) => string;
     read: (orgId: string, target: T) => Promise<object>;
     write: (c: Context<AppEnv>, orgId: string, target: T) => Promise<[S, GovernanceChange<S>]>;
     remove: (orgId: string, target: T) => Promise<GovernanceChange<S>>;
@@ -249,10 +376,17 @@ export function createOrgIntegrationsRouter() {
     const audit = (
       c: Context<AppEnv>,
       target: T,
+      row: "organization" | "space",
       verb: "upserted" | "deleted",
       before: AuditPayload | null,
       after: AuditPayload,
-    ) => ({ ...level.resource(c, target), action: `${level.action}.${verb}`, before, after });
+    ) => ({
+      resourceType: `integration_${level.audit[row]}`,
+      resourceId: level.resourceId(c, target),
+      action: `integration.${level.audit[row]}.${verb}`,
+      before,
+      after,
+    });
 
     return {
       read: async (c: Context<AppEnv>) =>
@@ -265,7 +399,7 @@ export function createOrgIntegrationsRouter() {
           c,
           target,
           written.disabledScheduleIds,
-          [audit(c, target, "upserted", written.previous, after)],
+          [audit(c, target, "organization", "upserted", written.previous, after)],
           level.writeDisablesSchedules,
         );
       },
@@ -273,10 +407,9 @@ export function createOrgIntegrationsRouter() {
         const target = await level.target(c);
         const removed = await level.remove(getOrgScope(c).orgId, target);
         const { previous, disabledScheduleIds } = removed;
+        const after = governanceEffectAudit(null, removed);
         return answer(c, target, disabledScheduleIds, [
-          ...(previous
-            ? [audit(c, target, "deleted", previous, governanceEffectAudit(null, removed))]
-            : []),
+          ...(previous ? [audit(c, target, "organization", "deleted", previous, after)] : []),
         ]);
       },
       reset: async (c: Context<AppEnv>) => {
@@ -296,6 +429,7 @@ export function createOrgIntegrationsRouter() {
             ...audit(
               c,
               target,
+              "space",
               "deleted",
               level.ownAudit(space.previous),
               governanceEffectAudit(space.spaceId, space),
@@ -308,7 +442,7 @@ export function createOrgIntegrationsRouter() {
   };
 
   const pin = orgLevel({
-    action: "integration.pin",
+    audit: { organization: "organization_pin", space: "pin" },
     writeDisablesSchedules: false,
     target: async (c) => {
       const [integration, agentPackageId] = await Promise.all([
@@ -317,10 +451,7 @@ export function createOrgIntegrationsRouter() {
       ]);
       return { integration, agentPackageId };
     },
-    resource: (c, { agentPackageId }) => ({
-      resourceType: "integration_pin",
-      resourceId: pinAuditResourceId(agentPackageId, packageIdOf(c)),
-    }),
+    resourceId: (c, { agentPackageId }) => pinAuditResourceId(agentPackageId, packageIdOf(c)),
     read: (orgId, { integration, agentPackageId }) =>
       readOrgIntegrationPin(orgId, agentPackageId, integration.id, integration.visibleSpaces),
     write: async (c, orgId, { integration, agentPackageId }) => {
@@ -338,10 +469,10 @@ export function createOrgIntegrationsRouter() {
     ownAudit: (previous) => previous,
   });
   const orgDefault = orgLevel({
-    action: "integration.org_default",
+    audit: { organization: "organization_default", space: "org_default" },
     writeDisablesSchedules: true,
     target: async (c) => ({ integration: await configurableIntegration(c) }),
-    resource: (c) => ({ resourceType: "integration_org_default", resourceId: packageIdOf(c) }),
+    resourceId: (c) => packageIdOf(c),
     read: (orgId, { integration }) =>
       readOrgIntegrationDefault(orgId, integration.id, integration.visibleSpaces),
     write: async (c, orgId, { integration }) => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { AppWindow, Plus, X } from "lucide-react";
 import { useLatestWrite } from "../../hooks/use-latest-write";
@@ -11,7 +11,7 @@ import { Button } from "@appstrate/ui/components/button";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { Input } from "@appstrate/ui/components/input";
 import { useSpace, useSpaces, useUpdateSpace, useDeleteSpace } from "../../hooks/use-spaces";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useOrgPath, useCurrentSpaceId } from "../../hooks/use-scope";
 import { ErrorState, EmptyState } from "../../components/page-states";
 import { SettingsSkeleton } from "../../components/loading-skeletons";
 import { FormSkeleton } from "../../components/form-skeleton";
@@ -81,13 +81,12 @@ function GeneralForm({
     visibility: SpaceVisibility;
     default_role: SpaceRolePreset;
     credential_proxy_open: boolean;
-    /** A member's own space: always private, no members but its owner (§3.6). */
-    personal: boolean;
   };
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const { can } = usePermissions();
   const navigate = useNavigate();
+  const orgPath = useOrgPath();
   const updateMutation = useUpdateSpace();
   const deleteMutation = useDeleteSpace();
 
@@ -198,200 +197,172 @@ function GeneralForm({
             />
           </SettingRow>
 
-          {space.personal ? (
-            <p className="text-muted-foreground pb-8 text-sm">
-              {t("spaces.personal.settingsLocked")}
-            </p>
-          ) : (
-            <>
-              {/* A personal space has no appearance of its own: it is drawn as its owner.
-                  A single choice, written as it is picked. */}
-              <SettingRow
-                variant="field"
-                label={t("spaces.appearanceLabel")}
-                description={t("spaces.appearanceDescription")}
-                status={<SaveFeedback {...fieldWriteState(updateMutation, ["icon", "color"])} />}
-              >
-                <div className="w-full min-w-0">
-                  {/* Keyed: no tab carries over to another space. Never disabled by a pending
-                      write — each arrow key on the colours is a PATCH, and disabling would drop
-                      the focus; the writes are serialised, the last pick wins. */}
-                  <AppearancePicker
-                    key={spaceId}
-                    value={{ icon: space.icon, color: space.color }}
-                    allow={["lucide", "emoji"]}
-                    seed={spaceId}
-                    label={space.name}
-                    onChange={(next) => {
-                      if (next.icon !== undefined)
-                        saveAppearance({ field: "icon", value: next.icon });
-                      if (next.color !== undefined)
-                        saveAppearance({ field: "color", value: next.color });
-                    }}
-                  />
-                </div>
-              </SettingRow>
+          {/* A single choice, written as it is picked. */}
+          <SettingRow
+            variant="field"
+            label={t("spaces.appearanceLabel")}
+            description={t("spaces.appearanceDescription")}
+            status={<SaveFeedback {...fieldWriteState(updateMutation, ["icon", "color"])} />}
+          >
+            <div className="w-full min-w-0">
+              {/* Keyed: no tab carries over to another space. Never disabled by a pending
+                  write — each arrow key on the colours is a PATCH, and disabling would drop
+                  the focus; the writes are serialised, the last pick wins. */}
+              <AppearancePicker
+                key={spaceId}
+                value={{ icon: space.icon, color: space.color }}
+                allow={["lucide", "emoji"]}
+                seed={spaceId}
+                label={space.name}
+                onChange={(next) => {
+                  if (next.icon !== undefined) saveAppearance({ field: "icon", value: next.icon });
+                  if (next.color !== undefined)
+                    saveAppearance({ field: "color", value: next.color });
+                }}
+              />
+            </div>
+          </SettingRow>
 
-              <SettingRow
-                variant="field"
-                label={t("spaces.redirectDomains")}
-                description={t("spaces.redirectDomainsHint")}
-              >
-                <div className="flex w-full flex-col gap-2">
-                  {activeDomains.map((domain, index) => (
-                    <div key={index} className="flex w-full items-center gap-2">
-                      <Input
-                        type="text"
-                        value={domain}
-                        className="min-w-0 flex-1"
-                        onChange={(e) =>
-                          setDomains(
-                            activeDomains.map((d, i) => (i === index ? e.target.value : d)),
-                          )
-                        }
-                        placeholder="example.com"
-                        aria-label={t("spaces.domainAriaLabel", { index: index + 1 })}
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={t("spaces.removeDomain")}
-                        onClick={() => setDomains(activeDomains.filter((_, i) => i !== index))}
-                      >
-                        <X />
-                      </Button>
-                    </div>
-                  ))}
-                  {/* An empty row is not a domain: Save ignores it until it is filled. */}
+          <SettingRow
+            variant="field"
+            label={t("spaces.redirectDomains")}
+            description={t("spaces.redirectDomainsHint")}
+          >
+            <div className="flex w-full flex-col gap-2">
+              {activeDomains.map((domain, index) => (
+                <div key={index} className="flex w-full items-center gap-2">
+                  <Input
+                    type="text"
+                    value={domain}
+                    className="min-w-0 flex-1"
+                    onChange={(e) =>
+                      setDomains(activeDomains.map((d, i) => (i === index ? e.target.value : d)))
+                    }
+                    placeholder="example.com"
+                    aria-label={t("spaces.domainAriaLabel", { index: index + 1 })}
+                  />
                   <Button
                     type="button"
-                    variant="outline"
-                    size="sm"
-                    className="self-start"
-                    onClick={() => setDomains([...activeDomains, ""])}
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t("spaces.removeDomain")}
+                    onClick={() => setDomains(activeDomains.filter((_, i) => i !== index))}
                   >
-                    <Plus className="mr-1.5" />
-                    {t("spaces.addDomain")}
+                    <X />
                   </Button>
                 </div>
-              </SettingRow>
+              ))}
+              {/* An empty row is not a domain: Save ignores it until it is filled. */}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="self-start"
+                onClick={() => setDomains([...activeDomains, ""])}
+              >
+                <Plus className="mr-1.5" />
+                {t("spaces.addDomain")}
+              </Button>
+            </div>
+          </SettingRow>
 
-              {/* Who reaches this space without an explicit membership row (RBAC
+          {/* Who reaches this space without an explicit membership row (RBAC
             spec §3.1). Radios rather than a select: the three answers differ
             in consequence, not in degree, and each needs its sentence. */}
-              <SettingRow
-                variant="field"
-                label={t("spaces.visibilityLabel")}
-                description={t("spaces.visibilityHint")}
-                status={<SaveFeedback {...fieldWriteState(updateMutation, "visibility")} />}
+          <SettingRow
+            variant="field"
+            label={t("spaces.visibilityLabel")}
+            description={t("spaces.visibilityHint")}
+            status={<SaveFeedback {...fieldWriteState(updateMutation, "visibility")} />}
+          >
+            <div className="flex w-full flex-col gap-3">
+              <RadioGroup
+                value={activeVisibility}
+                onValueChange={(value) => chooseVisibility(value as SpaceVisibility)}
+                disabled={space.isDefault || updateMutation.isPending}
+                aria-label={t("spaces.visibilityLabel")}
               >
-                <div className="flex w-full flex-col gap-3">
-                  <RadioGroup
-                    value={activeVisibility}
-                    onValueChange={(value) => chooseVisibility(value as SpaceVisibility)}
-                    disabled={space.isDefault || updateMutation.isPending}
-                    aria-label={t("spaces.visibilityLabel")}
-                  >
-                    {SPACE_VISIBILITIES.map((value) => (
-                      <div key={value} className="flex items-start gap-2">
-                        <RadioGroupItem
-                          value={value}
-                          id={`space-visibility-${value}`}
-                          className="mt-1 shrink-0"
-                        />
-                        <Label
-                          htmlFor={`space-visibility-${value}`}
-                          className="flex min-w-0 flex-col items-start gap-1"
-                        >
-                          <span>{t(`spaces.visibility.${value}`)}</span>
-                          <span className="text-muted-foreground text-sm leading-relaxed font-normal">
-                            {t(`spaces.visibilityDesc.${value}`)}
-                          </span>
-                        </Label>
-                      </div>
-                    ))}
-                  </RadioGroup>
-                  <p className="text-muted-foreground text-xs">{t("spaces.adminAccessHint")}</p>
-                  {space.isDefault && (
-                    <p className="text-muted-foreground text-xs">
-                      {t("spaces.visibilityDefaultLocked")}
-                    </p>
-                  )}
-                </div>
-              </SettingRow>
-
-              {/* Only an `open` space has implicit members, so only it has a preset
-            to give them. */}
-              {activeVisibility === "open" && (
-                <SettingRow
-                  variant="field"
-                  label={t("spaces.defaultRoleLabel")}
-                  description={t("spaces.defaultRoleHint")}
-                  status={<SaveFeedback {...fieldWriteState(updateMutation, "default_role")} />}
-                >
-                  <div className="flex w-full flex-col gap-2">
-                    <SpaceRoleSelect
-                      id="space-default-role"
-                      className="w-full sm:w-[240px]"
-                      value={activeDefaultRole}
-                      options={presetOptions}
-                      fallbackLabel={t(`roles.preset.${activeDefaultRole}`)}
-                      // Without the catalogue (failed or not readable) the stored preset still
-                      // shows, read-only; `RoleCatalogState` below says why.
-                      disabled={updateMutation.isPending || !rolesKnown}
-                      loading={rolesLoading}
-                      onValueChange={(value) => commitDefaultRole(value as SpaceRolePreset)}
+                {SPACE_VISIBILITIES.map((value) => (
+                  <div key={value} className="flex items-start gap-2">
+                    <RadioGroupItem
+                      value={value}
+                      id={`space-visibility-${value}`}
+                      className="mt-1 shrink-0"
                     />
-                    <p className="text-muted-foreground text-xs">
-                      {t(`roles.presetDesc.${activeDefaultRole}`)}
-                    </p>
-                    <RoleCatalogState
-                      pending={null}
-                      isLoading={rolesLoading}
-                      rolesKnown={rolesKnown}
-                      error={rolesError}
-                      refetch={() => void refetchRoles()}
-                      emptyMessage={
-                        presetOptions.length === 0 ? t("spaces.noAssignablePresets") : null
-                      }
-                    />
-                    <p className="text-muted-foreground text-xs">{t("spaces.defaultRoleImpact")}</p>
+                    <Label
+                      htmlFor={`space-visibility-${value}`}
+                      className="flex min-w-0 flex-col items-start gap-1"
+                    >
+                      <span>{t(`spaces.visibility.${value}`)}</span>
+                      <span className="text-muted-foreground text-sm leading-relaxed font-normal">
+                        {t(`spaces.visibilityDesc.${value}`)}
+                      </span>
+                    </Label>
                   </div>
-                </SettingRow>
+                ))}
+              </RadioGroup>
+              <p className="text-muted-foreground text-xs">{t("spaces.adminAccessHint")}</p>
+              {space.isDefault && (
+                <p className="text-muted-foreground text-xs">
+                  {t("spaces.visibilityDefaultLocked")}
+                </p>
               )}
-            </>
+            </div>
+          </SettingRow>
+
+          {/* Only an `open` space has implicit members, so only it has a preset
+            to give them. */}
+          {activeVisibility === "open" && (
+            <SettingRow
+              variant="field"
+              label={t("spaces.defaultRoleLabel")}
+              description={t("spaces.defaultRoleHint")}
+              status={<SaveFeedback {...fieldWriteState(updateMutation, "default_role")} />}
+            >
+              <div className="flex w-full flex-col gap-2">
+                <SpaceRoleSelect
+                  id="space-default-role"
+                  className="w-full sm:w-[240px]"
+                  value={activeDefaultRole}
+                  options={presetOptions}
+                  fallbackLabel={t(`roles.preset.${activeDefaultRole}`)}
+                  // Without the catalogue (failed or not readable) the stored preset still
+                  // shows, read-only; `RoleCatalogState` below says why.
+                  disabled={updateMutation.isPending || !rolesKnown}
+                  loading={rolesLoading}
+                  onValueChange={(value) => commitDefaultRole(value as SpaceRolePreset)}
+                />
+                <p className="text-muted-foreground text-xs">
+                  {t(`roles.presetDesc.${activeDefaultRole}`)}
+                </p>
+                <RoleCatalogState
+                  pending={null}
+                  isLoading={rolesLoading}
+                  rolesKnown={rolesKnown}
+                  error={rolesError}
+                  refetch={() => void refetchRoles()}
+                  emptyMessage={presetOptions.length === 0 ? t("spaces.noAssignablePresets") : null}
+                />
+                <p className="text-muted-foreground text-xs">{t("spaces.defaultRoleImpact")}</p>
+              </div>
+            </SettingRow>
           )}
 
-          {/* Drawn on a personal space too, read-only: the server refuses the switch there
-              (`personal_space_immutable`) and it stays open — the space's only member reaches
-              only the connections they put in it. */}
           <SettingRow
             variant="toggle"
             label={
-              <Label
-                htmlFor="space-credential-proxy-open"
-                className={space.personal ? undefined : "cursor-pointer"}
-              >
+              <Label htmlFor="space-credential-proxy-open" className="cursor-pointer">
                 {t("spaces.credentialProxyOpenLabel")}
               </Label>
             }
-            description={
-              space.personal
-                ? t("spaces.personal.credentialProxyAlwaysOpen")
-                : t("spaces.credentialProxyOpenHint")
-            }
-            details={space.personal ? undefined : t("spaces.credentialProxyOpenDetails")}
-            status={
-              space.personal ? undefined : (
-                <SaveFeedback {...fieldWriteState(updateMutation, "credential_proxy_open")} />
-              )
-            }
+            description={t("spaces.credentialProxyOpenHint")}
+            details={t("spaces.credentialProxyOpenDetails")}
+            status={<SaveFeedback {...fieldWriteState(updateMutation, "credential_proxy_open")} />}
           >
             <Switch
               id="space-credential-proxy-open"
               checked={activeProxyOpen}
-              disabled={space.personal || updateMutation.isPending}
+              disabled={updateMutation.isPending}
               onCheckedChange={(checked) => commitProxyOpen(checked === true)}
             />
           </SettingRow>
@@ -403,7 +374,7 @@ function GeneralForm({
           the CONTROL — a button that opens a confirm — which is what the row
           pattern says a destructive setting looks like, rather than a red-bordered
           card that reads as a different kind of screen. */}
-      {!space.isDefault && !space.personal && can("spaces:delete") && (
+      {!space.isDefault && can("spaces:delete") && (
         <SettingsGroup title={t("spaces.dangerZone")}>
           <SettingRow
             variant="action"
@@ -444,7 +415,7 @@ function GeneralForm({
             {
               onSuccess: () => {
                 setConfirmOpen(false);
-                navigate("/org-settings/spaces");
+                navigate(orgPath("settings/spaces"));
               },
               // A space that homes packages refuses (409 `space_homes_packages`,
               // RBAC spec §6.9) and the detail names them — but not how to act

@@ -2,8 +2,17 @@
 
 import type { TFunction } from "i18next";
 import { formatDateField } from "./format-date";
-import { packageDetailPath, runDetailPath } from "./package-paths";
-import { integrationSettingsHref } from "./settings-section-href";
+import {
+  accountPath,
+  isSpaceId,
+  notificationRest,
+  orgPath,
+  packageRest,
+  runRest,
+  sheetRest,
+  studioPath,
+  type StudioScope,
+} from "./addresses";
 import { linkedSpacePath } from "./across-spaces";
 import { connectRequestParams } from "./connect-request-params";
 import type { paths } from "../api/client";
@@ -11,9 +20,6 @@ import type { paths } from "../api/client";
 /** One notification as returned by `GET /api/notifications`. */
 export type NotificationItem =
   paths["/api/notifications"]["get"]["responses"]["200"]["content"]["application/json"]["data"][number];
-
-/** The preferences page listing the caller's own connections, where one is reconnected. */
-const RECONNECT_PATH = "/preferences/connections";
 
 /** What a row says and where it leads (`null` when that page is closed to the caller). */
 interface NotificationRow {
@@ -29,16 +35,21 @@ interface NotificationRow {
 }
 
 /**
- * One row per kind — the notification's page reads it too. Notifications follow
- * the session's ceiling, not the space's reads, so each target is asked of `canReach`.
+ * One row per kind; each target is asked of `canReach` (the session's ceiling, not the space's
+ * reads). A run stays in the page's scope; a package page opens in the notification's space.
  */
 export function notificationRow(
   notification: NotificationItem,
   agentName: (packageId: string) => string | undefined,
   canReach: (target: string) => boolean,
   t: TFunction<["common", "agents"]>,
+  scope: StudioScope,
 ): NotificationRow {
+  const reconnectPath = accountPath("connections");
   const date = formatDateField(notification.createdAt);
+  const ownScope: StudioScope = isSpaceId(notification.spaceId)
+    ? { org: scope.org, space: notification.spaceId }
+    : scope;
   if (notification.type === "credential_needs_reconnection") {
     // The owner's own connections: where a dead connection is reconnected.
     const dead = notification.payload;
@@ -50,7 +61,7 @@ export function notificationRow(
       status: null,
       message: dead ? t(`notifications.credentialCause.${dead.cause}`) : null,
       meta: date,
-      target: canReach(RECONNECT_PATH) ? RECONNECT_PATH : null,
+      target: canReach(reconnectPath) ? reconnectPath : null,
       targetLabel: "notifications.reconnect",
     };
   }
@@ -65,7 +76,7 @@ export function notificationRow(
       status: null,
       message: t("notifications.connectionScopesRequestedHint"),
       meta: date,
-      target: canReach(RECONNECT_PATH) ? RECONNECT_PATH : null,
+      target: canReach(reconnectPath) ? reconnectPath : null,
       targetLabel: "notifications.grantScopes",
     };
   }
@@ -73,7 +84,7 @@ export function notificationRow(
     // The integration's Connexions tab holds the connect dialog: it opens on the requested set.
     const asked = notification.payload;
     const href = asked
-      ? `${packageDetailPath("integration", asked.packageId)}?${connectRequestParams("", asked.auth_key, asked.request_id).toString()}#connections`
+      ? `${studioPath(ownScope, packageRest("integration", asked.packageId))}?${connectRequestParams("", asked.auth_key, asked.request_id).toString()}#connections`
       : null;
     return {
       title: t("notifications.connectionRequested", {
@@ -90,11 +101,9 @@ export function notificationRow(
     };
   }
   if (notification.type === "integration_tools_review") {
-    // The tools wait in the integration's Outils section, where they are settled.
+    // The organization decides on the tools on the integration's sheet, its « Outils » tab.
     const review = notification.payload;
-    const href = review
-      ? integrationSettingsHref(packageDetailPath("integration", review.packageId), "tools")
-      : null;
+    const href = review ? `${orgPath(scope.org, sheetRest(review.packageId))}#tools` : null;
     return {
       title: t("notifications.integrationToolsReview", {
         name: review?.integration_name ?? review?.packageId ?? "",
@@ -108,7 +117,9 @@ export function notificationRow(
   }
   const packageId = notification.payload?.packageId ?? null;
   const href =
-    packageId && notification.runId ? runDetailPath(packageId, notification.runId) : null;
+    packageId && notification.runId
+      ? studioPath(scope, runRest(packageId, notification.runId))
+      : null;
   const target = href && canReach(href) ? href : null;
   const liveName = packageId ? agentName(packageId) : undefined;
   if (notification.type === "agent_message") {
@@ -141,16 +152,15 @@ export function notificationRow(
   };
 }
 
-/**
- * Where a row leads, in the notification's own space: a failed run opens its run, every other
- * kind its own page; either reads it. Another space's is entered on the way (`?enterSpace=`).
- */
+/** A failed run opens its run, other kinds their own page, retargeted by `linkedSpacePath`. */
 export function notificationHref(
   notification: NotificationItem,
   target: string | null,
-  currentSpaceId: string | null,
+  scope: StudioScope,
 ): string {
   const path =
-    notification.type === "run_failed" && target ? target : `/notifications/${notification.id}`;
-  return linkedSpacePath(path, notification.spaceId, currentSpaceId);
+    notification.type === "run_failed" && target
+      ? target
+      : studioPath(scope, notificationRest(notification.id));
+  return linkedSpacePath(path, notification.spaceId);
 }

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { packageDetailQueryOptions } from "./use-packages";
+import type { SpaceStepCopy } from "./use-space-action";
 import { spaceRead, useSpaceEntry } from "./use-space-entry";
-import { useCurrentOrgId } from "./use-org";
+import { useCurrentOrgId } from "./use-scope";
 
 const NO_SPACES: readonly string[] = [];
 
@@ -15,9 +16,13 @@ export function useAgentSpaceAction(
   packageId: string,
   permission: string,
   spaceIds: readonly string[] = NO_SPACES,
+  step?: SpaceStepCopy,
 ) {
   const orgId = useCurrentOrgId();
-  return useSpaceEntry(permission, spaceIds, (spaceId) => [
-    spaceRead(packageDetailQueryOptions("agent", { orgId, spaceId }, packageId)),
-  ]);
+  return useSpaceEntry(
+    permission,
+    spaceIds,
+    (spaceId) => [spaceRead(packageDetailQueryOptions("agent", { orgId, spaceId }, packageId))],
+    step,
+  );
 }

@@ -38,6 +38,7 @@ function overview(
       onOpenJournal={() => {}}
       onOpenResults={() => {}}
     />,
+    { initialEntries: ["/o/acme/s/spc_a/runs"] },
   );
 }
 
@@ -52,7 +53,7 @@ describe("RunSnapshotInspector — the run's facts", () => {
 
   it("links the schedule that fired the run", () => {
     const html = overview(published({ scheduleId: "sch_1", schedule_name: "Rapport du lundi" }));
-    expect(html).toContain('href="/schedules/sch_1"');
+    expect(html).toContain('href="/o/acme/s/spc_a/schedules/sch_1"');
     expect(html).toContain("Rapport du lundi");
   });
 
@@ -60,6 +61,22 @@ describe("RunSnapshotInspector — the run's facts", () => {
     const html = overview(published({ id: "run_abc" }));
     expect(html).toContain(agentsFr["run.infoRunId"]);
     expect(html).toContain("run_abc");
+  });
+
+  it("says the agent used an integration served without a connection, never that it ran without it", () => {
+    const html = overview(
+      published({
+        integrations_unbound: [
+          {
+            integration_package_id: "@acme/browse",
+            code: "integration_served_without_connection",
+            source: null,
+          },
+        ],
+      }),
+    );
+    expect(html).toContain(agentsFr["run.integrationServedWithoutConnection"]);
+    expect(html).not.toContain(agentsFr["run.integrationUnbound"]);
   });
 
   it("says an inline run's details expired once compaction cleared them", () => {

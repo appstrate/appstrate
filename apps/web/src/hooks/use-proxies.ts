@@ -7,6 +7,8 @@ import { useOrgOnlyScope, useOrgScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { invalidateOrgPackageSettings, invalidatePaths, packageKeys } from "../lib/query-keys";
 import { useInvalidatePaths } from "./use-invalidate-paths";
+import { useCurrentSpaceId } from "./use-scope";
+import { scopeHeader } from "../lib/scoping-headers";
 
 /** Wire shape from the OpenAPI spec (components.schemas.OrgProxy). */
 export type OrgProxyInfo = components["schemas"]["OrgProxy"];
@@ -66,12 +68,14 @@ export function useAgentProxy(packageId: string | undefined) {
   );
 }
 
+/** Writes the agent's setting in the page's space. */
 export function useSetAgentProxy(packageId: string) {
   const qc = useQueryClient();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     mutationFn: async (proxyId: string | null) => {
       const { data } = await client.PUT("/api/agents/{scope}/{name}/proxy", {
-        params: { path: splitPackageRef(packageId) },
+        params: { path: splitPackageRef(packageId), header: scopeHeader({ spaceId }) },
         body: { proxyId },
       });
       return data;

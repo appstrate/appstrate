@@ -86,8 +86,8 @@ import {
   renameSession,
   deleteSession,
   dropSessionFromLists,
+  orgSessionsQueryKey,
   sessionQueryKey,
-  SESSIONS_QUERY_KEY,
   type SessionSummary,
 } from "./sessions.ts";
 import {
@@ -513,11 +513,11 @@ const MENU_WIDTH_CLASS = "min-w-40 md:max-w-64";
 
 /** The classes of the element holding a conversation's spaces, in a menu's label or a popover. */
 const CONVERSATION_SPACES_CLASS = cn(
-  "text-muted-foreground flex min-w-0 items-center font-normal [--tile-ring:var(--popover)] max-md:[--tile-ring:var(--background)]",
+  "text-muted-foreground flex min-w-0 flex-col items-start gap-1 font-normal [--tile-ring:var(--popover)] max-md:[--tile-ring:var(--background)]",
   NOTE_TEXT_CLASS,
 );
 
-/** The spaces a conversation reaches, by name; the caller wraps them. */
+/** The spaces a conversation reaches, each named on its own line; the caller wraps them. */
 function ConversationSpaces({
   session,
   t,
@@ -527,10 +527,14 @@ function ConversationSpaces({
   t: ChatTranslate;
   renderSpaces: RenderSpaces;
 }) {
-  // A row shows their tiles alone, and a touch has no hover to read their `title`.
-  return session.space_ids.length > 0
-    ? renderSpaces(session.space_ids)
-    : t("common:overview.title");
+  // A row shows their tiles alone, and a touch has no hover to read their `title`: here every one
+  // is named, none counted away.
+  if (session.space_ids.length === 0) return t("common:overview.title");
+  return session.space_ids.map((id) => (
+    <span key={id} className="flex min-w-0">
+      {renderSpaces([id])}
+    </span>
+  ));
 }
 
 /**
@@ -596,7 +600,7 @@ function ConversationActionsMenu({
     }
     setConfirmingDelete(false);
     setDeleting(false);
-    await dropSessionFromLists(queryClient, session.id);
+    await dropSessionFromLists(queryClient, transport.orgId, session.id);
     if (active) select?.(null);
   };
 
@@ -785,7 +789,7 @@ function ConversationRenameDialog({
     try {
       await renameSession(transport, session.id, next);
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey(transport.orgId) }),
         queryClient.invalidateQueries({ queryKey: sessionQueryKey(transport.orgId, session.id) }),
       ]);
       onClose();

@@ -299,6 +299,7 @@ export const authPaths = {
       operationId: "getSession",
       "x-appstrate-space": { kind: "organization" },
       tags: ["Auth"],
+      security: [],
       summary: "Get current session",
       description: "Returns the current session and user info.",
       responses: {

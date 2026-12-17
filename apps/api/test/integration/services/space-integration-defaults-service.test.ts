@@ -140,7 +140,11 @@ describe("space-integration-defaults-service", () => {
 
     // listSpaceDefaultsForResolver shape
     const resolverMap = await listSpaceDefaultsForResolver(ctx.defaultSpaceId);
-    expect(resolverMap[INTEGRATION_ID]).toEqual({ connectionIds: [connId], enforce: true });
+    expect(resolverMap[INTEGRATION_ID]).toEqual({
+      connectionIds: [connId],
+      enforce: true,
+      level: "space",
+    });
 
     // delete
     const del = await deleteSpaceDefault(scope, INTEGRATION_ID);
@@ -185,7 +189,7 @@ describe("space-integration-defaults-service", () => {
     });
     expect(created.connection_ids).toEqual(expected);
     expect(await listSpaceDefaultsForResolver(ctx.defaultSpaceId)).toEqual({
-      [INTEGRATION_ID]: { connectionIds: expected, enforce: true },
+      [INTEGRATION_ID]: { connectionIds: expected, enforce: true, level: "space" },
     });
 
     // Replacement, not a merge.
@@ -207,7 +211,7 @@ describe("space-integration-defaults-service", () => {
     });
     await db.delete(integrationConnections).where(eq(integrationConnections.id, a));
     expect(await listSpaceDefaultsForResolver(ctx.defaultSpaceId)).toEqual({
-      [INTEGRATION_ID]: { connectionIds: [a, b], enforce: true },
+      [INTEGRATION_ID]: { connectionIds: [a, b], enforce: true, level: "space" },
     });
   });
 

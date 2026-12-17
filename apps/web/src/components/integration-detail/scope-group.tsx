@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { FieldLegend } from "@appstrate/ui/components/field";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { TriangleAlert } from "lucide-react";
@@ -16,7 +17,7 @@ export function ScopeGroup({
 }) {
   return (
     <fieldset className="flex min-w-0 flex-col gap-2" {...props}>
-      <legend className="mb-2 text-xs font-medium">{legend}</legend>
+      <FieldLegend variant="label">{legend}</FieldLegend>
       {children}
     </fieldset>
   );

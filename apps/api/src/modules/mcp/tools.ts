@@ -186,6 +186,7 @@ import {
   type OrgWideToolSpaces,
 } from "./spaces.ts";
 import { connectionIdSetJsonSchema } from "../../openapi/paths/integrations.ts";
+import { SERVED_WITHOUT_CONNECTION_DISTINCTION } from "./agent-prompt-render.ts";
 
 /** Issue an in-process request back through the platform app. */
 export type Dispatch = (req: Request) => Promise<Response>;
@@ -1936,10 +1937,11 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
       (ctx.orgSpaces ? ", space" : "") +
       " }` when the run reaches a terminal status; `error` is the run's own failure" +
       (ctx.orgSpaces ? " and `space` the space it ran in" : "") +
-      ". `warnings` (`[]` when none) lists the " +
-      "integrations the run started without, each with the code that state raises as an error " +
+      ". `warnings` (`[]` when none) names declared " +
+      "integrations, each with the code that state raises as an error " +
       `on a required integration (${WARNING_CODES_PHRASE}; ` +
-      "`integration_unbound` alone: a pin or override bound none), and " +
+      "`integration_unbound` alone: a pin or override bound none): " +
+      `${SERVED_WITHOUT_CONNECTION_DISTINCTION}; and ` +
       `${RUN_LAUNCH_WARNING_PHRASE}. If its wait ends first, it ` +
       `returns \`done:false\` with the run \`id\`. ${RUN_AND_WAIT_RESUME_INSTRUCTION} ` +
       "After `done:true`, do NOT call `getRun` to wait; the run is over. " +
@@ -2729,7 +2731,7 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "only; `none`, its `api_call` tools on the service's HTTP API. " +
       (surface.proxies
         ? "The tools of these integrations are listed by `search` (`integration_tool` kind), with " +
-          "those of active integrations that need no connection; active ones that need one and " +
+          "those of active integrations usable without a connection; active ones that need one and " +
           "lack a usable connection are listed there under `not_ready`. "
         : surface.proxiesClosed
           ? "You cannot call them directly here: an admin closed this space's credential proxy " +
@@ -2740,9 +2742,14 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       `connecting one makes it usable here. It is whole or withheld: more than ${DEFAULT_PACKAGE_HINT_LIMIT} and it is ` +
       "empty with `connectable_integrations.truncated` true and the count in " +
       "`connectable_integrations.total`; `search` finds them by keyword. " +
-      "`unauthenticated_integrations` names the integrations active in THIS space that declare no " +
-      "authentication: they bind no connection, so neither list above names them, and an agent " +
-      "uses one as it is (`integration_package_id`, `name`, `source_kind` (as on `connections`), `version`, `default_tools`; " +
+      "`unauthenticated_integrations` names the integrations active in THIS space used without a " +
+      "connection: those that declare no authentication, which bind none, so neither list above " +
+      "names them, and those whose connection is optional while `connections` names none of " +
+      "theirs, called without a credential (outside a run, a tool the server reserves to an account answers " +
+      "`upstream_connection_required`; `connectable_integrations` names one a connect flow can " +
+      "start for). An integration with an optional connection is listed while nothing of the " +
+      "caller's is connected; a run whose layer chose no connection (`[]`) or registered via " +
+      "`POST /api/runs/remote` does not call it without a credential. An agent uses one as it is (`integration_package_id`, `name`, `source_kind` (as on `connections`), `version`, `default_tools`; " +
       "`published` false: it has no published version, so only a run of a draft reaches it). " +
       "A remote one carries `tools`, read from its server's last stored listing without " +
       "contacting it: `available` tools offered here, `pending_approval` tools waiting for " +

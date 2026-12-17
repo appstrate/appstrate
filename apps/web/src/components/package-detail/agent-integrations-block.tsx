@@ -17,11 +17,7 @@ import {
 import { usePermissions } from "../../hooks/use-permissions";
 import type { ConsumingAgentSummary } from "@appstrate/shared-types";
 import { bindsConnection } from "./binds-connection";
-import { ActivateButton } from "../activate-integration-button";
-import {
-  usePackageActivationFlow,
-  type PackageActivationFlow,
-} from "../package-audience/use-package-activation-flow";
+import { ActivateIntegrationButton } from "../activate-integration-button";
 import { errorMessage } from "../../lib/mutation-error";
 import type { ConnectionSet } from "../../lib/connection-set";
 import { ItemList } from "../item-list";
@@ -39,6 +35,7 @@ import {
 import { usePackageList } from "../../hooks/use-packages";
 import { IntegrationConnectionPicker } from "../integration-connect/integration-connection-picker";
 import {
+  connectionStatus,
   describeResolution,
   requiredNoneLabel,
   unboundLabel,
@@ -427,23 +424,6 @@ function OrganizationPinActions({
   );
 }
 
-/**
- * Owns the « Accès » dialog of « Activer »: the cell outlives the switch (the body below swaps the
- * button for the picker), and the dialog's `onActivated` and a partial-save refusal need it. An
- * integration active here reads the libraries from the cache only: it offers no activation.
- */
-function IntegrationConnectionCell(props: IntegrationConnectionCellProps) {
-  const flow = usePackageActivationFlow(props.entry.id, {
-    enabled: props.state.detail?.active !== true,
-  });
-  return (
-    <>
-      <IntegrationConnectionBody {...props} flow={flow} />
-      {flow.dialog}
-    </>
-  );
-}
-
 interface IntegrationConnectionCellProps {
   /** The agent's dependency; its `required` flag decides whether an inactive one refuses the run. */
   entry: AgentIntegrationEntry;
@@ -452,13 +432,13 @@ interface IntegrationConnectionCellProps {
   scheduleOverrides?: ScheduleOverrides;
 }
 
-function IntegrationConnectionBody({
+/** The connection cell of one declared integration: its picker, or why there is none here. */
+function IntegrationConnectionCell({
   entry,
   state,
   agentPackageId,
   scheduleOverrides,
-  flow,
-}: IntegrationConnectionCellProps & { flow: PackageActivationFlow }) {
+}: IntegrationConnectionCellProps) {
   const { detail, isLoading, error } = state;
   const packageId = entry.id;
   const required = entry.required === true;
@@ -467,8 +447,7 @@ function IntegrationConnectionBody({
     // A placeholder only while a fetch is in flight: a disabled read (no `integrations:read`) never settles.
     // The picker's own wait (`LoadingPicker`), so the cell keeps one shape.
     if (isLoading) return <Skeleton className="h-7 w-32 rounded-md" />;
-    if (state.notPlaced)
-      return <InactiveIntegration packageId={packageId} required={required} flow={flow} />;
+    if (state.notPlaced) return <InactiveIntegration packageId={packageId} required={required} />;
     // Any other failure is named; a disabled read has none to name.
     return error ? (
       <span className={cn(AMBER_TEXT, "text-xs break-words")}>{errorMessage(error)}</span>
@@ -478,8 +457,7 @@ function IntegrationConnectionBody({
   }
 
   // Not active here: a disabled, explanatory control rather than a picker the run gate would reject.
-  if (!detail.active)
-    return <InactiveIntegration packageId={packageId} required={required} flow={flow} />;
+  if (!detail.active) return <InactiveIntegration packageId={packageId} required={required} />;
 
   if (scheduleOverrides) {
     return (
@@ -497,18 +475,16 @@ function IntegrationConnectionBody({
     );
   }
 
-  return <ManagedIntegration entry={entry} agentPackageId={agentPackageId} flow={flow} />;
+  return <ManagedIntegration entry={entry} agentPackageId={agentPackageId} />;
 }
 
 /** Split from the parent so its reads run only once the loading / not-active guards have passed. */
 function ManagedIntegration({
   entry: integration,
   agentPackageId,
-  flow,
 }: {
   entry: AgentIntegrationEntry;
   agentPackageId: string;
-  flow: PackageActivationFlow;
 }) {
   const { t } = useTranslation(["agents", "settings"]);
   const packageId = integration.id;
@@ -519,7 +495,7 @@ function ManagedIntegration({
   // The verdict can know it is off when the detail did not; an `inactive` verdict is a warning,
   // so the run starts without it.
   if (resolution?.warning?.code === "integration_not_active") {
-    return <InactiveIntegration packageId={packageId} required={false} flow={flow} />;
+    return <InactiveIntegration packageId={packageId} required={false} />;
   }
   // AFPS §7.2: an integration declaring no auths binds no connection, there is nothing to pick.
   if (entry?.connection_required === false) {
@@ -561,15 +537,7 @@ function ManagedIntegration({
 }
 
 /** Switched off in this space: the reason and the activation button. Only a required one blocks. */
-function InactiveIntegration({
-  packageId,
-  required,
-  flow,
-}: {
-  packageId: string;
-  required: boolean;
-  flow: PackageActivationFlow;
-}) {
+function InactiveIntegration({ packageId, required }: { packageId: string; required: boolean }) {
   const { t } = useTranslation(["agents"]);
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -579,7 +547,7 @@ function InactiveIntegration({
       >
         {t(required ? "detail.integrationInactive" : UNBOUND_LABEL_KEYS.integration_not_active)}
       </span>
-      <ActivateButton flow={flow} packageId={packageId} />
+      <ActivateIntegrationButton packageId={packageId} />
     </span>
   );
 }
@@ -685,10 +653,11 @@ function IntegrationStatusCell({
   // Settled without a verdict (a failed read, or none for this integration): no status to give,
   // and "checking" would never end.
   if (!entry) return <span className="text-muted-foreground text-xs">—</span>;
-  if (!entry.connection_required || describeResolution(entry.resolution).resolved) {
+  const status = connectionStatus(entry);
+  if (status === "ready") {
     return <Badge variant="success">{t("detail.connectionsTable.ready")}</Badge>;
   }
-  return entry.run_blocking ? (
+  return status === "required" ? (
     <Badge variant="warning">{t("detail.connectionsTable.required")}</Badge>
   ) : (
     <Badge variant="secondary">{t("detail.connectionsTable.unbound")}</Badge>

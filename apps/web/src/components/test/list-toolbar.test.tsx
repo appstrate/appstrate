@@ -5,7 +5,7 @@
  *
  * The filter menus are popovers and stay unmounted until a pointer opens
  * them; there is no DOM here to open one with, so the ticking rule is tested
- * through `toggleValue` directly. What IS testable without a pointer is the
+ * through `toggleValue` and `pickValue` directly. What IS testable without a pointer is the
  * bar's own shape: which controls it puts on the line, and whether the filter
  * row is showing.
  */
@@ -13,7 +13,7 @@
 import { describe, it, expect } from "bun:test";
 import { KeysetListFooter, ListFooter, ListToolbar, type FilterSpec } from "../list-toolbar.tsx";
 import { filterRowOpen, readerFiltered } from "../../lib/list-filters.ts";
-import { toggleValue } from "../../lib/toggle-value.ts";
+import { pickValue, toggleValue } from "../../lib/toggle-value.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
 
@@ -59,6 +59,14 @@ describe("ticking a value", () => {
     // box could never stay ticked.
     expect(toggleValue(["package"], "inline")).toEqual(["package", "inline"]);
     expect(toggleValue([], "me")).toEqual(["me"]);
+  });
+});
+
+describe("picking on a single-value dimension", () => {
+  it("replaces the previous value, and unticking it empties the dimension", () => {
+    expect(pickValue([], "7d")).toEqual(["7d"]);
+    expect(pickValue(["7d"], "24h")).toEqual(["24h"]);
+    expect(pickValue(["7d"], "7d")).toEqual([]);
   });
 });
 

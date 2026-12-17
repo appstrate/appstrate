@@ -6,6 +6,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { createElement } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import { installSpaStorage } from "../../test/fake-storage.ts";
+import type { SpaceScopedInit } from "../../lib/mark-all-read.ts";
 
 installSpaStorage();
 
@@ -31,25 +32,10 @@ describe("useMarkAllRead", () => {
       const { mutation } = mount();
       await mutation.mutateAsync(null);
       await mutation.mutateAsync(["spc_b"]);
-      const inits = put.mock.calls.map((call) => call[1] as { headers?: Record<string, string> });
-      expect(inits[0]?.headers).toBeUndefined();
-      expect(inits[1]?.headers).toEqual({ "X-Space-Id": "spc_b" });
-    } finally {
-      put.mockRestore();
-    }
-  });
-
-  it("refreshes the organization's feeds too, the ones « Tous les espaces » reads", async () => {
-    const put = spyOn(client, "PUT").mockResolvedValue({ data: undefined });
-    try {
-      const { qc, mutation } = mount();
-      const invalidate = spyOn(qc, "invalidateQueries");
-      await mutation.mutateAsync(["spc_a", "spc_b"]);
-      const roots = invalidate.mock.calls.map(
-        (call) => (call[0] as { queryKey: unknown[] }).queryKey[1],
+      const spaces = put.mock.calls.map(
+        (call) => (call[1] as SpaceScopedInit).params.header["X-Space-Id"],
       );
-      expect(roots).toContain("/api/orgs/{orgId}/notifications");
-      expect(roots).toContain("/api/orgs/{orgId}/notifications/unread-count");
+      expect(spaces).toEqual([undefined, "spc_b"]);
     } finally {
       put.mockRestore();
     }

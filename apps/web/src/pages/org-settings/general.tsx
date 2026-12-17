@@ -3,7 +3,7 @@
 import { Card } from "@appstrate/ui/components/card";
 import { Alert } from "@appstrate/ui/components/alert";
 import { useId, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Building, HardDrive } from "lucide-react";
 import { PendingButton } from "@/components/app-ui/pending-button";
@@ -84,7 +84,7 @@ export function OrgSettingsGeneralPage() {
 
   const updateOrgMutation = $api.useMutation("patch", "/api/orgs/{orgId}", {
     onSuccess: () => {
-      // The org list lives under the legacy ["orgs"] key (see use-org.ts).
+      // The org list lives under the pinned ["orgs"] key (`orgKeys`, see use-org.ts).
       void queryClient.invalidateQueries({ queryKey: orgKeys.all });
     },
   });
@@ -216,7 +216,7 @@ export function OrgSettingsGeneralPage() {
       {/* The restrict-package-copy setting, in this app's own grammar: a
           labelled switch in a SettingsGroup, not a card with an
           Activer/Désactiver button. Collaborator SSO lives on its own page
-          (`oauth.tsx`) and the MCP endpoint under Préférences; repeating them
+          (`oauth.tsx`) and the MCP endpoint under Moi ici › Connecter une application; repeating them
           here would be a second place to change one setting. */}
       {canSettings && (
         <>

@@ -2576,4 +2576,22 @@ describe("integration OAuth clients by reach", () => {
     expect(auths.find((a) => a.auth_key === AUTH_KEY)?.required).toBe(true);
     expect(auths.find((a) => a.auth_key === "key")?.required).toBe(false);
   });
+
+  it("auths[].required is true on every auth of an integration whose connection is required", async () => {
+    const manifest = {
+      ...(probeManifest(INTEGRATION) as unknown as Record<string, unknown>),
+      _meta: { "dev.appstrate/connection": { requirement: "required" } },
+    };
+    await db.update(packages).set({ draftManifest: manifest }).where(eq(packages.id, INTEGRATION));
+
+    const { auths } = await getIntegrationAuthStatuses(
+      spaceA,
+      INTEGRATION,
+      memberReader(),
+      null,
+      "usable",
+    );
+    expect(auths.map((a) => a.required)).toEqual(auths.map(() => true));
+    expect(auths.length).toBeGreaterThan(1);
+  });
 });

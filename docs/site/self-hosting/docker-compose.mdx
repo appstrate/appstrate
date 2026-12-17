@@ -133,7 +133,7 @@ The platform, `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` form a version contract. Whe
 curl http://localhost:3000/health
 ```
 
-`/health` returns `status` (`healthy`, `degraded`, `unhealthy` or `starting`), `version`, `uptime_ms` and per-subsystem `checks` (`database`, `agents`, `realtime`). The HTTP status is `503` when the database is unhealthy and while the server is still starting, `200` otherwise. Right after startup `status` stays `degraded` (`checks.agents`) until the run orchestrator has initialized, and run launches answer `503` `run_capacity_starting` until the startup's orphan cleanup and first initialization are done. `GET /` serves the dashboard.
+`/health` returns `status` (`healthy`, `degraded`, `unhealthy`, `starting` or `draining`), `version`, `uptime_ms` and per-subsystem `checks` (`database`, `agents`, `realtime`). The HTTP status is `503` when the database is unhealthy, while the server is still starting and once it is shutting down, `200` otherwise. Right after startup `status` stays `degraded` (`checks.agents`) until the run orchestrator has initialized, and run launches answer `503` `run_capacity_starting` until the startup's orphan cleanup and first initialization are done. `GET /` serves the dashboard.
 
 ## First owner
 

@@ -3,6 +3,8 @@
 import type { BillingEmailType, BillingEmailPropsMap } from "./types.ts";
 import { renderBillingEmail } from "./registry.ts";
 import { logger } from "../logger.ts";
+import { getAppUrl } from "../platform.ts";
+import { billingSettingsUrl } from "./layout.ts";
 
 // Injected by the module's init() — platform provides these
 let _sendMail: ((to: string, subject: string, html: string) => Promise<void>) | null = null;
@@ -97,4 +99,20 @@ export function sendBillingEmail<T extends BillingEmailType>(
       });
     }
   })();
+}
+
+/**
+ * {@link sendBillingEmail} for an email whose call to action is the org's billing page, whose
+ * address `props` receives. Fire-and-forget.
+ */
+export function sendBillingEmailToBillingPage<T extends BillingEmailType>(
+  orgId: string,
+  type: T,
+  props: (billingUrl: string) => BillingEmailPropsMap[T],
+): void {
+  try {
+    sendBillingEmail(orgId, type, props(billingSettingsUrl(getAppUrl(), orgId)));
+  } catch (err) {
+    logger.error("Failed to send billing email", { err, type, orgId });
+  }
 }

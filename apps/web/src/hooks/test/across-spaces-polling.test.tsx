@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A run, schedule, file or agent list spanning spaces polls while mounted: the SSE stream carries
- * the current space only, so a new row (or an agent's running and unread counts) of another space
- * would otherwise never appear. A list of the current space alone does not poll (the stream keeps
- * it live), nor does a package index, which carries nothing a run moves.
+ * A list spanning spaces does not poll: the organization's realtime stream keeps runs and chat
+ * live, and the other resources refresh on navigation and focus like a list inside one space.
+ * Only the notification feed keeps its own backstop poll, in a space and across spaces alike.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -19,7 +18,6 @@ const { useAllSchedules } = await import("../use-schedules.ts");
 const { useFiles, useFilesPaged } = await import("../use-files.ts");
 const { useAgents, usePackageList } = await import("../use-packages.ts");
 const { useNotifications, useUnreadCount } = await import("../use-notifications.ts");
-const { ACROSS_SPACES_POLL_MS } = await import("../../lib/across-spaces.ts");
 
 /** The `refetchInterval` the hook's query was built with, keyed under `prefix`. */
 function intervalOf(useHook: () => unknown, ...prefix: string[]): unknown {
@@ -34,45 +32,21 @@ function intervalOf(useHook: () => unknown, ...prefix: string[]): unknown {
   return (query!.options as { refetchInterval?: unknown }).refetchInterval;
 }
 
-describe("polling a list spanning spaces", () => {
-  it("polls the runs list across spaces, not the current space's", () => {
-    const runs = (spanning: boolean) => () => useRuns({ spanning, limit: 15 });
-    expect(intervalOf(runs(true), "paginated-runs")).toBe(ACROSS_SPACES_POLL_MS);
-    expect(intervalOf(runs(false), "paginated-runs")).toBeUndefined();
-  });
-
-  it("polls the schedules list across spaces, not the current space's", () => {
-    expect(intervalOf(() => useAllSchedules({ spanning: true }), "schedules")).toBe(
-      ACROSS_SPACES_POLL_MS,
-    );
-    expect(intervalOf(() => useAllSchedules(), "schedules")).toBeUndefined();
-  });
-
-  it("polls the agent index across spaces, not the current space's", () => {
-    expect(intervalOf(() => useAgents({ spanning: true }), "agents")).toBe(ACROSS_SPACES_POLL_MS);
-    expect(intervalOf(() => useAgents(), "agents")).toBeUndefined();
-  });
-
-  it("does not poll a package index across spaces", () => {
-    expect(intervalOf(() => usePackageList("skill", true), "packages")).toBeUndefined();
-  });
-
-  it("polls the files list across spaces, not the current space's", () => {
+describe("a list spanning spaces", () => {
+  it("does not poll the runs, schedules, agents, packages or files", () => {
     expect(
-      intervalOf(() => useFilesPaged({ spanning: true }), "get", "/api/orgs/{orgId}/files"),
-    ).toBe(ACROSS_SPACES_POLL_MS);
-    expect(intervalOf(() => useFilesPaged(), "get", "/api/files")).toBeUndefined();
+      intervalOf(() => useRuns({ spanning: true, limit: 15 }), "paginated-runs"),
+    ).toBeUndefined();
+    expect(intervalOf(() => useAllSchedules({ spanning: true }), "schedules")).toBeUndefined();
+    expect(intervalOf(() => useAgents({ spanning: true }), "agents")).toBeUndefined();
+    expect(intervalOf(() => usePackageList("skill", true), "packages")).toBeUndefined();
+    const files = ["get", "/api/orgs/{orgId}/files"];
+    expect(intervalOf(() => useFilesPaged({ spanning: true }), ...files)).toBeUndefined();
+    expect(intervalOf(() => useFiles({ spanning: true }), ...files)).toBeUndefined();
   });
 
-  it("polls a conversation's files across spaces, not the current space's", () => {
-    expect(intervalOf(() => useFiles({ spanning: true }), "get", "/api/orgs/{orgId}/files")).toBe(
-      ACROSS_SPACES_POLL_MS,
-    );
-    expect(intervalOf(() => useFiles(), "get", "/api/files")).toBeUndefined();
-  });
-
-  it("polls the notification feed and its count at one pace, across spaces or in one", () => {
-    // A notification comes of a run or a share: the 5-minute backstop, in the mode too.
+  it("keeps polling the notification feed and its count at one pace, across spaces or in one", () => {
+    // A notification comes of a run or a share: the 5-minute backstop, across spaces too.
     expect(
       intervalOf(
         () => useNotifications({ spanning: true }),

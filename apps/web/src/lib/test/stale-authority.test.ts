@@ -141,7 +141,7 @@ describe("registerSessionCheck", () => {
   let checks: number;
 
   /** A handler whose session check answers `verdict` — after running `during`, mid-check. */
-  const handlerFor = (verdict: boolean | null | Error, during?: () => void) => {
+  const handlerFor = (verdict: boolean | Error, during?: () => void) => {
     registerSessionCheck({
       hasSession: async () => {
         checks += 1;
@@ -195,10 +195,8 @@ describe("registerSessionCheck", () => {
   });
 
   it("revokes nothing when the session could not be checked", async () => {
-    for (const verdict of [null, new TypeError("Failed to fetch")]) {
-      handlerFor(verdict)();
-      await tick();
-    }
+    handlerFor(new TypeError("Failed to fetch"))();
+    await tick();
 
     expect(ended).toBe(0);
     expect(authStore.getState().user).toEqual(signedIn);

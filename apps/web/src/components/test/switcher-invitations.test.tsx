@@ -59,13 +59,13 @@ const trigger = (invitations: PendingInvitation[] | undefined) =>
     <SidebarProvider>
       <OrgSwitcher />
     </SidebarProvider>,
-    { queryClient: client(invitations), overview: false },
+    { queryClient: client(invitations), spanning: false },
   );
 
 const section = (invitations: PendingInvitation[] | undefined, query = "") =>
   renderInSpace(<SwitcherInvitations query={query} onJoined={() => {}} />, {
     queryClient: client(invitations),
-    overview: false,
+    spanning: false,
   });
 
 describe("the closed switcher", () => {

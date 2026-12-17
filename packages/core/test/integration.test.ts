@@ -45,6 +45,13 @@ import {
   acquiresByConnectLogin,
   isUnauthenticatedIntegration,
   findConnectionlessVariables,
+  findInvalidConnectionRequirement,
+  isConnectionOptional,
+  connectionRequirement,
+  declaredConnectionRequirement,
+  manifestHasRequiredAuth,
+  AUTH_META_KEY,
+  CONNECTION_META_KEY,
   getLocalServer,
   getLocalServerTools,
   getLocalServerEnv,
@@ -3148,6 +3155,121 @@ describe("unauthenticated integrations (AFPS §7.2)", () => {
       { path: ["variables"], message: expect.stringContaining("cannot declare variables") },
     ]);
     expect(findConnectionlessVariables(unauthenticated)).toEqual([]);
+  });
+});
+
+describe('connection requirement (_meta["dev.appstrate/connection"])', () => {
+  const optional = { [CONNECTION_META_KEY]: { requirement: "optional" } };
+  const required = { [CONNECTION_META_KEY]: { requirement: "required" } };
+  const { auths: _auths, ...noAuths } = baseManifest({ _meta: optional });
+  const withRequiredAuth = (meta?: object) => {
+    const base = baseManifest(meta ? { _meta: meta } : {}) as { auths: { oauth: object } };
+    return {
+      ...base,
+      auths: { oauth: { ...base.auths.oauth, _meta: { [AUTH_META_KEY]: { required: true } } } },
+    };
+  };
+
+  it("reads one enum, the per-auth required flag standing for `required` when it is absent", () => {
+    expect(connectionRequirement(parse(baseManifest({ _meta: optional })))).toBe("optional");
+    expect(connectionRequirement(parse(baseManifest({ _meta: required })))).toBe("required");
+    expect(connectionRequirement(parse(baseManifest()))).toBeNull();
+    expect(connectionRequirement(parse(withRequiredAuth()))).toBe("required");
+    expect(connectionRequirement(parse(withRequiredAuth(required)))).toBe("required");
+    expect(manifestHasRequiredAuth(parse(baseManifest({ _meta: required })))).toBe(true);
+    expect(manifestHasRequiredAuth(parse(baseManifest({ _meta: optional })))).toBe(false);
+    expect(manifestHasRequiredAuth(parse(withRequiredAuth()))).toBe(true);
+    // The declared value alone: the per-auth flag states nothing at the integration level.
+    expect(declaredConnectionRequirement(parse(baseManifest({ _meta: required })))).toBe(
+      "required",
+    );
+    expect(declaredConnectionRequirement(parse(withRequiredAuth()))).toBeNull();
+  });
+
+  it("is optional only for a remote source declaring auths", () => {
+    expect(isConnectionOptional(parse(baseManifest({ _meta: optional })))).toBe(true);
+    // A value that cannot apply is ignored, never an error.
+    expect(isConnectionOptional(parse(noAuths))).toBe(false);
+    expect(
+      isConnectionOptional(parse(baseManifest({ _meta: optional, source: LOCAL_SOURCE }))),
+    ).toBe(false);
+    expect(isConnectionOptional(parse(baseManifest()))).toBe(false);
+    expect(
+      isConnectionOptional(
+        parse(baseManifest({ _meta: { [CONNECTION_META_KEY]: { requirement: "yes" } } })),
+      ),
+    ).toBe(false);
+    // The retired boolean spelling states nothing.
+    expect(
+      isConnectionOptional(
+        parse(baseManifest({ _meta: { [CONNECTION_META_KEY]: { optional: true } } })),
+      ),
+    ).toBe(false);
+    // `required` holds on any source declaring auths, and on none without them.
+    expect(
+      connectionRequirement(parse(baseManifest({ _meta: required, source: LOCAL_SOURCE }))),
+    ).toBe("required");
+    const { auths: _a, ...requiredNoAuths } = baseManifest({ _meta: required });
+    expect(connectionRequirement(parse(requiredNoAuths))).toBeNull();
+  });
+
+  it("refuses on the write path a value that cannot take effect, or is malformed", () => {
+    const at = (manifest: unknown) =>
+      findInvalidConnectionRequirement(manifest).map((issue) => issue.path.join("."));
+    const field = `_meta.${CONNECTION_META_KEY}.requirement`;
+    expect(at(baseManifest({ _meta: optional }))).toEqual([]);
+    expect(at(baseManifest({ _meta: required }))).toEqual([]);
+    expect(at(baseManifest({ _meta: required, source: LOCAL_SOURCE }))).toEqual([]);
+    expect(at(baseManifest())).toEqual([]);
+    expect(at(baseManifest({ _meta: { [CONNECTION_META_KEY]: {} } }))).toEqual([]);
+    expect(at(noAuths)).toEqual([field]);
+    expect(at({ ...noAuths, _meta: required })).toEqual([field]);
+    expect(at(baseManifest({ _meta: optional, source: LOCAL_SOURCE }))).toEqual([field]);
+    expect(at(baseManifest({ _meta: optional, source: { kind: "none" } }))).toEqual([field]);
+    // Without a connection, no variable renders the URL.
+    expect(
+      at(
+        baseManifest({
+          _meta: optional,
+          source: {
+            kind: "remote",
+            remote: { url: "https://{$variable.tenant}.example.test/mcp", transport: "sse" },
+          },
+        }),
+      ),
+    ).toEqual([field]);
+    // A URL that only mentions a variable is not one a call without a connection can reach.
+    expect(
+      at(
+        baseManifest({
+          _meta: optional,
+          source: {
+            kind: "remote",
+            remote: { url: "https://mcp.example.test/{$variable.}", transport: "sse" },
+          },
+        }),
+      ),
+    ).toEqual([field]);
+    // The per-auth flag says the server does not work without a connection: only `optional`
+    // contradicts it.
+    expect(findInvalidConnectionRequirement(withRequiredAuth(optional))).toEqual([
+      {
+        path: ["_meta", CONNECTION_META_KEY, "requirement"],
+        message: `_meta["${CONNECTION_META_KEY}"].requirement "optional" contradicts auth 'oauth' marked _meta["${AUTH_META_KEY}"].required: true`,
+      },
+    ]);
+    expect(at(withRequiredAuth(required))).toEqual([]);
+    // A stored manifest breaking the rule is not optional: the auth's flag reads `required`.
+    expect(connectionRequirement(parse(withRequiredAuth(optional)))).toBe("required");
+    expect(at(baseManifest({ _meta: { [CONNECTION_META_KEY]: { requirement: "yes" } } }))).toEqual([
+      field,
+    ]);
+    expect(at(baseManifest({ _meta: { [CONNECTION_META_KEY]: { optional: true } } }))).toEqual([
+      `_meta.${CONNECTION_META_KEY}`,
+    ]);
+    expect(at(baseManifest({ _meta: { [CONNECTION_META_KEY]: "yes" } }))).toEqual([
+      `_meta.${CONNECTION_META_KEY}`,
+    ]);
   });
 });
 

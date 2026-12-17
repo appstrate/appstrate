@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, beforeAll, afterEach, mock } from "bun:test";
+import { sql } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
 import {
   addSubscriber,
+  beginStreamAuthorization,
   removeSubscriber,
   initRealtime,
   type RealtimeEvent,
+  type StreamIdentity,
 } from "../../../src/services/realtime.ts";
 import { eventData, pgNotify } from "../../helpers/sse.ts";
 
@@ -780,7 +784,16 @@ describe("realtime service (integration)", () => {
       }, state);
       // The two channels that resolved are NOT listened to again — a second
       // handler on the same channel would double every frame.
-      expect(seen).toEqual(["run_metric", "connection_update", "chat_session_update"]);
+      expect(seen).toEqual([
+        "run_metric",
+        "connection_update",
+        "chat_session_update",
+        "resource_change",
+        "membership_change",
+        "request_done",
+        "authz_change",
+        "credential_revoked",
+      ]);
     });
 
     it("listens on each channel exactly once under concurrent callers", async () => {
@@ -799,6 +812,11 @@ describe("realtime service (integration)", () => {
         "run_metric",
         "connection_update",
         "chat_session_update",
+        "resource_change",
+        "membership_change",
+        "request_done",
+        "authz_change",
+        "credential_revoked",
       ]);
     });
 
@@ -827,6 +845,159 @@ describe("realtime service (integration)", () => {
 
       // Should receive exactly one event, not duplicates.
       expect(send).toHaveBeenCalledTimes(1);
+    });
+  });
+  // ── streams: ended when the authority they were opened with may have changed ──
+
+  describe("stream closing", () => {
+    const ORG = "org-authz-test";
+
+    /**
+     * A stream whose authorization began now; `open()` registers it, as the route does once its
+     * reads are done. `orgId: null` is a change feed.
+     */
+    function stream(identity: Partial<StreamIdentity> = {}) {
+      const id = `stream-${crypto.randomUUID()}`;
+      trackSubscriber(id);
+      const close = mock(() => {});
+      const auth = beginStreamAuthorization();
+      const full: StreamIdentity = {
+        userId: "user-a",
+        orgId: ORG,
+        credential: { kind: "session", id: `sess-${id}` },
+        ...identity,
+      };
+      return {
+        close,
+        credentialId: full.credential.id,
+        open: () => {
+          if (!auth.open(id, full, close)) close();
+        },
+        abandon: () => auth.abandon(),
+      };
+    }
+
+    it("closes at open a stream whose grants changed while they were read", async () => {
+      const ended = stream({ userId: "user-a" });
+      const untouched = stream({ userId: "user-b" });
+      await pgNotify("authz_change", { org_id: ORG, user_ids: ["user-a"] });
+      await wait();
+      ended.open();
+      untouched.open();
+      expect(ended.close).toHaveBeenCalledTimes(1);
+      expect(untouched.close).not.toHaveBeenCalled();
+    });
+
+    it("ends the user's space and organization streams in the org on authz_change, never a change feed", async () => {
+      const named = stream({ userId: "user-a" });
+      const otherUser = stream({ userId: "user-b" });
+      const otherOrg = stream({ userId: "user-a", orgId: "org-other" });
+      const feed = stream({ userId: "user-a", orgId: null });
+      for (const s of [named, otherUser, otherOrg, feed]) s.open();
+      await pgNotify("authz_change", { org_id: ORG, user_ids: ["user-a"] });
+      await wait();
+      expect(named.close).toHaveBeenCalledTimes(1);
+      expect(otherUser.close).not.toHaveBeenCalled();
+      expect(otherOrg.close).not.toHaveBeenCalled();
+      expect(feed.close).not.toHaveBeenCalled();
+
+      await pgNotify("authz_change", { org_id: ORG, user_ids: null });
+      await wait();
+      expect(otherUser.close).toHaveBeenCalledTimes(1);
+      expect(otherOrg.close).not.toHaveBeenCalled();
+    });
+
+    it("ends the user's streams in the org on any membership change", async () => {
+      const removed = stream({ userId: "user-a" });
+      const roleChanged = stream({ userId: "user-b" });
+      const elsewhere = stream({ userId: "user-a", orgId: "org-other" });
+      for (const s of [removed, roleChanged, elsewhere]) s.open();
+      await pgNotify("membership_change", { user_id: "user-a", org_id: ORG, op: "removed" });
+      await pgNotify("membership_change", { user_id: "user-b", org_id: ORG, op: "role_changed" });
+      await wait();
+      expect(removed.close).toHaveBeenCalledTimes(1);
+      expect(roleChanged.close).toHaveBeenCalledTimes(1);
+      expect(elsewhere.close).not.toHaveBeenCalled();
+    });
+
+    it("ends every stream opened with a revoked credential, change feeds included", async () => {
+      const key = stream({ credential: { kind: "api_key", id: "key-1" } });
+      const sameIdOtherKind = stream({ credential: { kind: "session", id: "key-1" } });
+      const feed = stream({ orgId: null, credential: { kind: "session", id: "sess-1" } });
+      for (const s of [key, sameIdOtherKind, feed]) s.open();
+      await pgNotify("credential_revoked", { kind: "api_key", ids: ["key-1"] });
+      await pgNotify("credential_revoked", { kind: "session", ids: ["sess-1", "sess-2"] });
+      await wait();
+      expect(key.close).toHaveBeenCalledTimes(1);
+      expect(sameIdOtherKind.close).not.toHaveBeenCalled();
+      expect(feed.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps no signal for an abandoned authorization", async () => {
+      const abandoned = stream({ userId: "user-a" });
+      abandoned.abandon();
+      await pgNotify("authz_change", { org_id: ORG, user_ids: ["user-a"] });
+      await wait();
+      const later = stream({ userId: "user-a" });
+      later.open();
+      expect(later.close).not.toHaveBeenCalled();
+    });
+
+    it("never ends an in-process subscriber (run-wait)", async () => {
+      const send = mock((_e: RealtimeEvent) => {});
+      const id = `waker-${crypto.randomUUID()}`;
+      trackSubscriber(id);
+      addSubscriber({ id, filter: { readAll: true, orgId: ORG, spaceId: "space-w" }, send });
+      await pgNotify("authz_change", { org_id: ORG, user_ids: null });
+      await db.execute(sql`SELECT pg_notify('authz_change', 'not json')`);
+      await wait();
+      await pgNotify("run_update", {
+        org_id: ORG,
+        space_id: "space-w",
+        id: "run-w",
+        status: "running",
+      });
+      await wait();
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    for (const channel of ["authz_change", "membership_change", "credential_revoked"]) {
+      it(`closes every stream, any org, on an unreadable ${channel}`, async () => {
+        const here = stream();
+        const elsewhere = stream({ orgId: "org-other" });
+        const feed = stream({ orgId: null });
+        for (const s of [here, elsewhere, feed]) s.open();
+        await db.execute(sql`SELECT pg_notify(${channel}, '{"org_id": 42}')`);
+        await db.execute(sql`SELECT pg_notify(${channel}, 'not json')`);
+        await wait();
+        expect(here.close).toHaveBeenCalledTimes(1);
+        expect(elsewhere.close).toHaveBeenCalledTimes(1);
+        expect(feed.close).toHaveBeenCalledTimes(1);
+      });
+    }
+
+    it("closes every stream when any channel re-subscribes: a frame may have been lost", async () => {
+      const resubscribe = new Map<string, () => void>();
+      const channels: string[] = [];
+      await initRealtime(
+        async (channel: string, _handler: unknown, onResubscribe?: () => void) => {
+          channels.push(channel);
+          if (onResubscribe) resubscribe.set(channel, onResubscribe);
+        },
+        { promise: null, installed: new Set<string>() },
+      );
+      expect([...resubscribe.keys()]).toEqual(channels);
+
+      for (const channel of resubscribe.keys()) {
+        const here = stream();
+        const elsewhere = stream({ orgId: "org-other" });
+        const feed = stream({ orgId: null });
+        for (const s of [here, elsewhere, feed]) s.open();
+        resubscribe.get(channel)!();
+        expect(here.close).toHaveBeenCalledTimes(1);
+        expect(elsewhere.close).toHaveBeenCalledTimes(1);
+        expect(feed.close).toHaveBeenCalledTimes(1);
+      }
     });
   });
 });

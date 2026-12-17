@@ -69,7 +69,7 @@ function renderPicker(
     />
   );
   return options.inSpace
-    ? renderInSpace(node, { queryClient: options.queryClient ?? memberClient(), overview: false })
+    ? renderInSpace(node, { queryClient: options.queryClient ?? memberClient(), spanning: false })
     : render(node, { queryClient: options.queryClient });
 }
 
@@ -194,14 +194,15 @@ describe("IntegrationToolPicker — tool status", () => {
 
   it("names the space the statuses are read in when it is not the current one", () => {
     const html = renderOver([], "Équipe Léa");
-    expect(html).toContain(">En attente d’approbation dans Équipe Léa<");
+    // A tool waits for the organization, whatever the space: only a block names it.
+    expect(html).toContain(">En attente de la décision de l’organisation<");
     expect(html).toContain(">Bloqué dans Équipe Léa<");
-    expect(renderOver([])).toContain(">En attente d’approbation dans cet espace<");
+    expect(renderOver([])).toContain(">Bloqué dans cet espace<");
   });
 
   it("shows the reason of each unusable tool and disables adding it", () => {
     const html = renderOver([]);
-    expect(html).toContain(">En attente d’approbation dans cet espace<");
+    expect(html).toContain(">En attente de la décision de l’organisation<");
     expect(html).toContain(">Bloqué dans cet espace<");
     expect(html).toContain(">Absent du serveur à la dernière lecture (");
     // A blocked tool's moved definition changes nothing: its block decides, and says so alone.

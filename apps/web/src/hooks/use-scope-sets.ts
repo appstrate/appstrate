@@ -15,7 +15,6 @@ import {
   CONNECTION_REQUESTS_PATH,
   RECEIVED_CONNECTION_REQUESTS_PATH,
 } from "./use-connection-requests";
-import { invalidateNotificationQueries } from "./use-notifications";
 
 export type IntegrationScopeSet = components["schemas"]["IntegrationScopeSet"];
 
@@ -75,9 +74,9 @@ export function useOrgScopeSets(packageId: string, authKey: string) {
 /**
  * A write moves both lists (the admin's and the one the connect dialog reads) and the connection
  * requests, which show the set's name and derive their status from its scopes; a change of
- * scopes sends notifications again and a deletion removes them.
+ * scopes sends notifications again and a deletion removes them, which the change feed re-reads.
  */
-function useInvalidateScopeSets({ notices }: { notices: boolean }) {
+function useInvalidateScopeSets() {
   const qc = useQueryClient();
   return () => {
     void invalidatePaths(qc, [
@@ -86,7 +85,6 @@ function useInvalidateScopeSets({ notices }: { notices: boolean }) {
       CONNECTION_REQUESTS_PATH,
       RECEIVED_CONNECTION_REQUESTS_PATH,
     ]);
-    if (notices) invalidateNotificationQueries(qc);
   };
 }
 
@@ -94,19 +92,19 @@ export function useCreateScopeSet() {
   return $api.useMutation("post", ORG_SCOPE_SETS, {
     // The editor shows a taken name under the field.
     meta: { errorHandledByCaller: true },
-    onSuccess: useInvalidateScopeSets({ notices: false }),
+    onSuccess: useInvalidateScopeSets(),
   });
 }
 
 export function useUpdateScopeSet() {
   return $api.useMutation("patch", ORG_SCOPE_SET, {
     meta: { errorHandledByCaller: true },
-    onSuccess: useInvalidateScopeSets({ notices: true }),
+    onSuccess: useInvalidateScopeSets(),
   });
 }
 
 export function useDeleteScopeSet() {
   return $api.useMutation("delete", ORG_SCOPE_SET, {
-    onSuccess: useInvalidateScopeSets({ notices: true }),
+    onSuccess: useInvalidateScopeSets(),
   });
 }

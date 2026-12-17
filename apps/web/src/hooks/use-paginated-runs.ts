@@ -3,6 +3,7 @@
 import { partialMatchKey, useInfiniteQuery } from "@tanstack/react-query";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { client } from "../api/client";
+import { scopeHeader } from "../lib/scoping-headers";
 import { useListScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { paginatedRunsKeys } from "../lib/query-keys";
@@ -10,6 +11,7 @@ import type { RunSpaceScope } from "../lib/space-filter";
 import { keysetPaging } from "@appstrate/ui/keyset-paging";
 import type { EnrichedRun, ListEnvelope } from "@appstrate/shared-types";
 import type { RunStatus } from "@appstrate/core/run-status";
+import { periodStartDate, type RunPeriod } from "../lib/run-period";
 
 export type RunKindFilter = "all" | "package" | "inline";
 
@@ -22,8 +24,10 @@ interface UseRunsOptions {
   status?: RunStatus[];
   /** Free text matched against the agent, the error and the run number. */
   search?: string;
-  /** The caller's unread runs only (the runs page). */
+  /** The caller's unread runs only. */
   unread?: boolean;
+  /** Ignored for a schedule's list. */
+  period?: RunPeriod;
   /** Every space the reader reaches (`GET /api/orgs/{orgId}/runs`); ignored for a schedule's list. */
   spanning?: boolean;
   /**
@@ -58,6 +62,7 @@ export function useRuns({
   status,
   search,
   unread,
+  period,
   spanning,
   spaces,
   enabled = true,
@@ -74,6 +79,7 @@ export function useRuns({
   const spaceIdsQuery =
     spaces?.spaceIds && spaces.spaceIds.length > 0 ? spaces.spaceIds : undefined;
 
+  // A key discriminator, never requested: it keeps one agent's or schedule's list apart from the page's.
   const endpoint = scheduleId
     ? `/schedules/${scheduleId}/runs`
     : packageId
@@ -88,6 +94,7 @@ export function useRuns({
     kind,
     statusKey,
     unread,
+    period,
     // The key carries it only where the request does.
     acrossSpaces ? spaces?.spaceKind : undefined,
     acrossSpaces ? spaceIdsQuery?.join(",") : undefined,
@@ -107,7 +114,9 @@ export function useRuns({
           status: statusQuery,
           search,
           unread,
+          period,
           acrossOrgId: scope.acrossOrgId,
+          spaceId: scope.spaceId,
           spaces: { spaceKind: spaces?.spaceKind, spaceIds: spaceIdsQuery },
           limit,
           startingAfter: pageParam,
@@ -118,7 +127,6 @@ export function useRuns({
     placeholderData: (prev, prevQuery) =>
       prevQuery && keepsRunRows(prevQuery.queryKey, currentKey) ? prev : undefined,
     enabled: enabled && scope.enabled,
-    refetchInterval: scope.refetchInterval,
   });
 }
 
@@ -157,12 +165,19 @@ export function useAgentRunsInFlightAcross(packageId: string, { enabled }: { ena
   };
 }
 
-/** One page's request: the filters, the cursor, and the org when it spans its spaces. */
+/** The org when it spans its spaces, else the space it is read in, named on the request. */
 type RunPageRequest = Omit<UseRunsOptions, "spanning" | "enabled"> & {
   limit: number;
   startingAfter?: string;
   acrossOrgId: string | null;
+  spaceId?: string | null;
 };
+
+/** The list schema types a row as optional-keyed (`?fields=`); this page never sends `fields`, so rows are whole. */
+const wholeRows = (page: Omit<RunsPage, "data"> & { data: Partial<EnrichedRun>[] }): RunsPage => ({
+  ...page,
+  data: page.data as EnrichedRun[],
+});
 
 /** One page: a schedule's runs, else the current space's runs, or the org's with `acrossOrgId`. Exported for its test. */
 export async function fetchRunPage(
@@ -174,7 +189,9 @@ export async function fetchRunPage(
     status,
     search,
     unread,
+    period,
     acrossOrgId,
+    spaceId,
     spaces,
     limit,
     startingAfter,
@@ -184,10 +201,14 @@ export async function fetchRunPage(
   const q = search || undefined;
   if (scheduleId) {
     const { data } = await client.GET("/api/schedules/{id}/runs", {
-      params: { path: { id: scheduleId }, query: { limit, startingAfter, status, q } },
+      params: {
+        path: { id: scheduleId },
+        query: { limit, startingAfter, status, q },
+        header: scopeHeader({ spaceId }),
+      },
       signal,
     });
-    return data!;
+    return wholeRows(data!);
   }
   const query = {
     limit,
@@ -198,6 +219,9 @@ export async function fetchRunPage(
     status,
     q,
     unread: unread || undefined,
+    // Counted back from each page's request: a later page's bound moves by the seconds between
+    // them, as « the last 7 days » does.
+    start_date: period ? periodStartDate(period, Date.now()) : undefined,
   };
   if (acrossOrgId) {
     const { data } = await client.GET("/api/orgs/{orgId}/runs", {
@@ -207,8 +231,11 @@ export async function fetchRunPage(
       },
       signal,
     });
-    return data!;
+    return wholeRows(data!);
   }
-  const { data } = await client.GET("/api/runs", { params: { query }, signal });
-  return data!;
+  const { data } = await client.GET("/api/runs", {
+    params: { query, header: scopeHeader({ spaceId }) },
+    signal,
+  });
+  return wholeRows(data!);
 }

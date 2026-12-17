@@ -37,7 +37,7 @@ import { createRolesRouter } from "./routes/roles.ts";
 import { createOrgRolesRouter } from "./routes/org-roles.ts";
 import { createNotificationsRouter } from "./routes/notifications.ts";
 import { createPackagesRouter } from "./routes/packages.ts";
-import { createRealtimeRouter } from "./routes/realtime.ts";
+import { createOrgRealtimeRouter, createRealtimeRouter } from "./routes/realtime.ts";
 import { createEndUsersRouter } from "./routes/end-users.ts";
 import { createUploadsRouter, createUploadContentRouter } from "./routes/uploads.ts";
 import { createFilesRouter, createFilePreviewRouter } from "./routes/files.ts";
@@ -75,6 +75,7 @@ import { getPlatformOperations, registerPlatformApp } from "./lib/platform-app.t
 import { setInProcessRunTransport } from "./services/run-launcher/run-transport.ts";
 import { apiVersion } from "./middleware/api-version.ts";
 import { idempotencyGuard } from "./middleware/idempotency-guard.ts";
+import { requestDone } from "./middleware/request-done.ts";
 import { getCachedOrgApiVersion } from "./services/organizations.ts";
 import { getAppConfig, initAppConfig } from "./lib/app-config.ts";
 import { skipAuth } from "./lib/auth-paths.ts";
@@ -249,6 +250,11 @@ app.use("*", async (c, next) => {
 // below so it covers all of `routes/` and the module routers.
 app.use("*", idempotencyGuard());
 
+// `request_done` on the caller's change feed once a session mutation answered — wraps every
+// router below, module routers and the `/api/orgs/:orgId/*` family included. Definition and
+// exclusions: `middleware/request-done.ts`.
+app.use("/api/*", requestDone());
+
 // Boot phase 1 — migrations, modules, auth, fail-fast config validation.
 // Everything the route table's shape depends on. Phase 2 is kicked off after
 // the export below, so the port binds without waiting for it.
@@ -343,6 +349,8 @@ app.use("/api/orgs/:orgId/*", ...ORG_PATH_MIDDLEWARE);
 // Organization routes (no org context needed — self-managed auth)
 app.route("/api/orgs", orgsRouter);
 app.route("/api/orgs", createCrossSpaceReadsRouter());
+// The organization stream, `/api/orgs/{orgId}/realtime`: pipeline-exempt like `/api/realtime/*`.
+app.route("/api/orgs", createOrgRealtimeRouter());
 
 // User-scoped identity routes — `/api/me/orgs` skips `requireOrgContext`
 // (it is the prerequisite to setting `X-Org-Id`); the other routes run

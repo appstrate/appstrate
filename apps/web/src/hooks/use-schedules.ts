@@ -7,8 +7,7 @@ import { schemaHasFileFields } from "@appstrate/core/form";
 import { ApiError } from "../api/errors";
 import { client } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
-import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { useListScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { packageSightPermissions } from "@appstrate/core/permissions";
@@ -17,6 +16,7 @@ import { useAgentModel } from "./use-models";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { useAgentProxy } from "./use-proxies";
 import { scheduleKeys } from "../lib/query-keys";
+import { scopeHeader } from "../lib/scoping-headers";
 import { launchInput } from "../lib/agent-input";
 import type { ScheduleCreateBody, ScheduleUpdateBody } from "../lib/schedule-payload";
 import type { AgentDetail, EnrichedSchedule } from "@appstrate/shared-types";
@@ -35,23 +35,24 @@ export function useAllSchedules({ spanning = false, enabled = true } = {}) {
   return useQuery({
     // Key pinned: use-global-run-sync invalidates by this prefix on SSE events.
     queryKey: scheduleKeys.list(scope.orgId, scope.keySpace),
-    queryFn: () => fetchSchedules(scope.acrossOrgId),
+    queryFn: () => fetchSchedules(scope.acrossOrgId, undefined, scope.spaceId),
     enabled: enabled && scope.enabled,
-    refetchInterval: scope.refetchInterval,
   });
 }
 
-/** The current space's list, or every space's of `acrossOrgId`; `packageId` narrows it to one agent. */
 export async function fetchSchedules(
   acrossOrgId: string | null,
   packageId?: string,
+  spaceId: string | null = null,
 ): Promise<EnrichedSchedule[]> {
   const query = packageId ? { query: { packageId } } : {};
   const { data } = acrossOrgId
     ? await client.GET("/api/orgs/{orgId}/schedules", {
         params: { path: { orgId: acrossOrgId }, ...query },
       })
-    : await client.GET("/api/schedules", { params: query });
+    : await client.GET("/api/schedules", {
+        params: { ...query, header: scopeHeader({ spaceId }) },
+      });
   return data?.data ?? [];
 }
 
@@ -70,7 +71,7 @@ export function useScheduleById(id: string | undefined) {
         ?.find((s) => s.id === id),
     queryFn: async (): Promise<EnrichedSchedule & { etag?: string | null }> => {
       const { data, response } = await client.GET("/api/schedules/{id}", {
-        params: { path: { id: id! } },
+        params: { path: { id: id! }, header: scopeHeader({ spaceId }) },
       });
       // Non-2xx throws via the client middleware, so `data` is defined here.
       return { ...data!, etag: response.headers.get("ETag") };
@@ -91,9 +92,8 @@ export function useSchedules(
   return useQuery({
     // Key pinned (under the prefix use-global-run-sync invalidates).
     queryKey: scheduleKeys.listForAgent(scope.orgId, scope.keySpace, packageId),
-    queryFn: () => fetchSchedules(scope.acrossOrgId, packageId),
+    queryFn: () => fetchSchedules(scope.acrossOrgId, packageId, scope.spaceId),
     enabled: scope.enabled && !!packageId,
-    refetchInterval: scope.refetchInterval,
   });
 }
 
@@ -115,11 +115,12 @@ export function warnSchedulesDisabled(qc: ReturnType<typeof useQueryClient>, cou
 export function useCreateSchedule(packageId: string) {
   const qc = useQueryClient();
   const toastWarnings = useLaunchWarningsToast();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     mutationFn: async (body: ScheduleCreateBody) => {
       const { scope, name } = splitPackageRef(packageId);
       const { data: created } = await client.POST("/api/agents/{scope}/{name}/schedules", {
-        params: { path: { scope, name } },
+        params: { path: { scope, name }, header: scopeHeader({ spaceId }) },
         body,
       });
       return created!;
@@ -127,7 +128,12 @@ export function useCreateSchedule(packageId: string) {
     onSuccess: (created) => {
       invalidateSchedules(qc);
       if (created.warnings) {
-        toastWarnings({ kind: "schedule", userId: created.userId }, packageId, created.warnings);
+        toastWarnings(
+          { kind: "schedule", userId: created.userId },
+          packageId,
+          created.warnings,
+          spaceId,
+        );
       }
     },
   });
@@ -140,10 +146,11 @@ export function useUpdateSchedule() {
     mutationFn: async ({
       id,
       etag,
+      spaceId,
       ...body
-    }: ScheduleUpdateBody & { id: string; etag: string }) => {
+    }: ScheduleUpdateBody & { id: string; etag: string; spaceId: string }) => {
       const { data: updated } = await client.PATCH("/api/schedules/{id}", {
-        params: { path: { id }, header: { "If-Match": etag } },
+        params: { path: { id }, header: { ...scopeHeader({ spaceId }), "If-Match": etag } },
         body,
       });
       return updated!;
@@ -153,13 +160,14 @@ export function useUpdateSchedule() {
         await qc.invalidateQueries({ queryKey: scheduleKeys.detailAll });
       }
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, { spaceId }) => {
       invalidateSchedules(qc);
       if (updated.warnings) {
         toastWarnings(
           { kind: "schedule", userId: updated.userId },
           updated.packageId,
           updated.warnings,
+          spaceId,
         );
       }
     },
@@ -169,8 +177,11 @@ export function useUpdateSchedule() {
 export function useDeleteSchedule() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      await client.DELETE("/api/schedules/{id}", { params: { path: { id } } });
+    // In the schedule's own space: under « Tous les espaces » the address names none.
+    mutationFn: async ({ id, spaceId }: { id: string; spaceId: string }) => {
+      await client.DELETE("/api/schedules/{id}", {
+        params: { path: { id }, header: scopeHeader({ spaceId }) },
+      });
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: scheduleKeys.listAll });
@@ -209,7 +220,8 @@ export function useScheduleFormDeps(
   const { data: agentDetail, error } = usePackageDetail("agent", packageId, { version });
   const { data: agentModel } = useAgentModel(packageId);
   const { data: agentProxy } = useAgentProxy(packageId);
-  // The detail read gates itself: a caller who may not see the agent gets neither data nor error.
+  // A schedule is this space's: a caller who may not see the agent here is refused, whatever the
+  // detail (read from any space holding it) answers.
   const { can, ready } = usePermissions();
   const denied = !!packageId && ready && !packageSightPermissions("agent").some(can);
 

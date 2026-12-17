@@ -34,13 +34,14 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAui, useAuiState } from "@assistant-ui/react";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
 import { CheckIcon } from "lucide-react";
 import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata";
 import { encodePackageIdPath } from "@appstrate/core/naming";
 import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
+import { followSseStream } from "@appstrate/ui/sse-reconnect";
 // The correlation rule and the origin check in front of it come from core, not
 // from this module: every connect surface applies the same one, and a copy only
 // this module could import is what let the SPA's connect popup ship with no
@@ -82,47 +83,48 @@ type Phase = "idle" | "pending" | "connected" | "error";
 
 /**
  * Open a short-lived SSE stream that resolves when a `connection_update` for
- * `packageId` arrives. Returns a cleanup fn (always — even on the no-op path).
+ * `packageId` arrives. `onReconnect` runs when the stream reopens: a completion
+ * announced while it was down is read from the connections instead. Returns a
+ * cleanup fn (always — even on the no-op path).
  */
 function watchConnectionSse(
   getHeaders: (() => Record<string, string>) | undefined,
   packageId: string | undefined,
   onHit: () => void,
+  onReconnect: () => void,
   callSpaceId?: string,
 ): () => void {
-  if (typeof EventSource === "undefined") return () => {};
   const { orgId, spaceId: workingSpaceId, viewAs } = orgSpaceFromHeaders(getHeaders?.() ?? {});
   const spaceId = callSpaceId ?? workingSpaceId;
   if (!orgId || !spaceId) return () => {};
 
-  let es: EventSource | null = null;
-  try {
-    es = new EventSource(
-      // The org-wide stream (it also carries `connection_update`), declared to
-      // `connection_update` alone: one stream is opened PER rendered card and
-      // the listener below reads nothing else. A role preview travels as
-      // `view_as` — the realtime routes REFUSE the header — and the effect that
-      // opens this depends on `getHeaders`, whose identity moves with the
-      // persona, so entering or leaving reconnects.
-      realtimeRunsUrl({ orgId, spaceId, channels: ["connection_update"], viewAs }),
-      { withCredentials: true },
-    );
-    es.addEventListener("connection_update", (ev) => {
-      try {
-        const d = JSON.parse((ev as MessageEvent).data) as {
-          operation?: string;
-          integrationPackageId?: string;
-        };
-        if (d.operation === "DELETE") return;
-        if (!packageId || d.integrationPackageId === packageId) onHit();
-      } catch {
-        // A malformed frame is not actionable; the other signals still cover us.
-      }
-    });
-  } catch {
-    return () => {};
-  }
-  return () => es?.close();
+  const controller = new AbortController();
+  void followSseStream(
+    // The org-wide stream (it also carries `connection_update`), declared to
+    // `connection_update` alone: one stream is opened PER rendered card and
+    // the listener below reads nothing else. A role preview travels as
+    // `view_as` — the realtime routes REFUSE the header — and the effect that
+    // opens this depends on `getHeaders`, whose identity moves with the
+    // persona, so entering or leaving reconnects.
+    realtimeRunsUrl({ orgId, spaceId, channels: ["connection_update"], viewAs }),
+    controller.signal,
+    {
+      onOpen: (reconnected) => {
+        if (reconnected) onReconnect();
+      },
+      onFrame: ({ event, data }) => {
+        if (event !== "connection_update") return;
+        try {
+          const d = JSON.parse(data) as { operation?: string; integrationPackageId?: string };
+          if (d.operation === "DELETE") return;
+          if (!packageId || d.integrationPackageId === packageId) onHit();
+        } catch {
+          // A malformed frame is not actionable; the other signals still cover us.
+        }
+      },
+    },
+  );
+  return () => controller.abort();
 }
 
 export function OAuthConnectCard({
@@ -211,8 +213,8 @@ export function OAuthConnectCard({
   // connections say it, under the shell's typed key for the list (one cache entry, refreshed by
   // its `connection_update`). Read only by a card nobody is acting on: a flow under way settles
   // through `complete`, which appends the resume this state would suppress.
-  const connections = useQuery({
-    queryKey: [
+  const connectionsKey = useMemo(
+    () => [
       "get",
       "/api/integrations/{packageId}/connections",
       {
@@ -222,6 +224,11 @@ export function OAuthConnectCard({
         },
       },
     ],
+    [packageId, orgId, spaceId],
+  );
+  const qc = useQueryClient();
+  const connections = useQuery({
+    queryKey: connectionsKey,
     queryFn: async (): Promise<{ data: OfferConnection[] }> =>
       (
         await requestInSpace(
@@ -311,6 +318,7 @@ export function OAuthConnectCard({
       getHeaders,
       packageId,
       () => waiter.connected(),
+      () => void qc.invalidateQueries({ queryKey: connectionsKey }),
       callSpaceId,
     );
 
@@ -318,7 +326,7 @@ export function OAuthConnectCard({
       stopListening();
       closeSse();
     };
-  }, [connected, state, packageId, getHeaders, waiter, complete, callSpaceId]);
+  }, [connected, state, packageId, getHeaders, waiter, complete, callSpaceId, qc, connectionsKey]);
 
   // Flip to the expired state when the session lapses, so the button never
   // outlives its link; `start` re-checks for anything the timer misses.

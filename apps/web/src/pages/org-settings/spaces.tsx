@@ -5,17 +5,19 @@ import { requestScopeChange } from "../../hooks/use-unsaved-changes";
 /**
  * The organization's spaces as one table. Personal and ORPHANED personal spaces
  * (owner left, 30-day window, convert or sweep: RBAC spec §3.6) are ordinary
- * rows whose acts join the row's Actions menu; both are irreversible, hence confirmed.
+ * rows whose acts join the row's Actions menu; both are irreversible, hence confirmed,
+ * the conversion by the dialog that names the team space it becomes.
  */
 
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { AppWindow, Plus } from "lucide-react";
-import { useConvertSpaceToTeam, useSpaces, useSweepPersonalSpace } from "../../hooks/use-spaces";
+import { useSpaces, useSweepPersonalSpace } from "../../hooks/use-spaces";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useSpaceSwitcher } from "../../hooks/use-current-space";
+import { useStudioPath } from "../../hooks/use-scope";
+import { isSpaceId } from "../../lib/addresses";
 import { isSpaceEnterable } from "../../lib/space-lists";
 import { spaceLabel } from "../../lib/space-label";
 import { EmptyState, EmptyStateAction } from "../../components/page-states";
@@ -25,55 +27,51 @@ import { SettingsPageActions } from "../../components/settings/settings-page-act
 import type { MenuAction } from "../../lib/menu-action";
 import { useSpaceColumns } from "./space-columns";
 import { NEW_SPACE_PARAM, SpaceCreateModal } from "../../components/space-create-modal";
+import { SpaceConvertModal } from "./space-convert-modal";
 import { useUrlModal } from "../../hooks/use-url-modal";
 
 export function OrgSettingsSpacesPage() {
   const { t } = useTranslation(["settings", "common"]);
   const { data: spaces, isLoading, error } = useSpaces();
   const newSpace = useUrlModal(NEW_SPACE_PARAM);
-  const [pending, setPending] = useState<{ id: string; action: "convert" | "sweep" } | null>(null);
+  const [converting, setConverting] = useState<string | null>(null);
+  const [sweeping, setSweeping] = useState<string | null>(null);
   const navigate = useNavigate();
-  const { switchSpace } = useSpaceSwitcher();
+  const studioPath = useStudioPath();
   const { can } = usePermissions();
-  const convert = useConvertSpaceToTeam();
   const sweep = useSweepPersonalSpace();
-  const busy = convert.isPending || sweep.isPending;
 
+  // The space's settings index: the first entry its sidebar group lists for the caller (a
+  // personal space has no General page).
   const handleSpaceClick = (spaceId: string) => {
-    requestScopeChange(() => {
-      switchSpace(spaceId);
-      navigate("/workspace-settings/general");
-    });
+    if (!isSpaceId(spaceId)) return;
+    requestScopeChange(() => navigate(studioPath("settings", spaceId)));
   };
 
-  const runPending = () => {
-    if (!pending) return;
-    const params = { params: { path: { id: pending.id } } };
-    if (pending.action === "convert") {
-      convert.mutate(params, {
-        onSuccess: () => setPending(null),
-      });
-      return;
-    }
-    sweep.mutate(params, {
-      onSuccess: (result) => {
-        setPending(null);
-        toast.success(
-          t("spaces.personal.swept", {
-            rehomed: result.rehomed_packages,
-            deleted: result.deleted_packages,
-          }),
-        );
+  const runSweep = () => {
+    if (!sweeping) return;
+    sweep.mutate(
+      { params: { path: { id: sweeping } } },
+      {
+        onSuccess: (result) => {
+          setSweeping(null);
+          toast.success(
+            t("spaces.personal.swept", {
+              rehomed: result.rehomed_packages,
+              deleted: result.deleted_packages,
+            }),
+          );
+        },
       },
-    });
+    );
   };
 
   const columns = useSpaceColumns({
     defaultLabel: t("models.default"),
     // Only an orphaned space offers them, each to the permission its route checks.
-    onConvert: can("spaces:write") ? (id) => setPending({ id, action: "convert" }) : undefined,
-    onSweep: can("spaces:delete") ? (id) => setPending({ id, action: "sweep" }) : undefined,
-    actionsBusy: busy,
+    onConvert: can("spaces:write") ? setConverting : undefined,
+    onSweep: can("spaces:delete") ? setSweeping : undefined,
+    actionsBusy: sweep.isPending,
   });
 
   // Reading is the route's gate (`spaces:read`); creating is its own permission.
@@ -117,25 +115,18 @@ export function OrgSettingsSpacesPage() {
         <SpaceCreateModal onClose={newSpace.close} />
       )}
 
+      {converting !== null && can("spaces:write") && (
+        <SpaceConvertModal spaceId={converting} onClose={() => setConverting(null)} />
+      )}
+
       <ConfirmModal
-        open={pending !== null}
-        onClose={() => setPending(null)}
-        title={t(
-          pending?.action === "sweep"
-            ? "spaces.personal.sweepTitle"
-            : "spaces.personal.convertTitle",
-        )}
-        confirmLabel={t(
-          pending?.action === "sweep" ? "spaces.personal.sweep" : "spaces.personal.convert",
-        )}
-        description={
-          pending?.action === "sweep"
-            ? t("spaces.personal.sweepConfirm")
-            : t("spaces.personal.convertConfirm")
-        }
-        variant={pending?.action === "sweep" ? "destructive" : "default"}
-        isPending={busy}
-        onConfirm={runPending}
+        open={sweeping !== null}
+        onClose={() => setSweeping(null)}
+        title={t("spaces.personal.sweepTitle")}
+        confirmLabel={t("spaces.personal.sweep")}
+        description={t("spaces.personal.sweepConfirm")}
+        isPending={sweep.isPending}
+        onConfirm={runSweep}
       />
     </>
   );

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A detail page's Paramètres: sections in a rail (`lib/settings-section-href.ts` owns the URL).
+ * Sections in a rail inside a tab: a Studio page's Configuration, a package sheet's Définition, a
+ * schedule's Paramètres (`lib/settings-section-href.ts` owns the URL).
  * `resolve` maps the URL to the shown section, so a forbidden one falls back identically for
  * the panel and the unsaved-changes guard (`EditorPlaceContext`).
  */
 import { useCallback, type ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router";
 import { EditorPlaceContext } from "../../hooks/use-unsaved-changes";
 import type { EditorPlace } from "../../lib/editor-place";
 import { sectionHref, settingsEditorPlace } from "../../lib/settings-section-href";

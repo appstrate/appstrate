@@ -6,6 +6,7 @@ import {
   invalidatePackageActivation,
   setPackageAccess,
   toastInactiveIntegrations,
+  usePackageActSpaceOf,
   useSetPackageActive,
   type LibraryPackageItem,
 } from "../../hooks/use-library";
@@ -37,7 +38,7 @@ export interface AudienceSave {
  * over: the step is skipped. A space the access joins is never asked: the access places it.
  * `onMoved` hears a written move and `onOffered` the offer's warnings as soon as they stand, so a
  * later step's refusal loses neither. The integrations the spaces the access switched on still lack
- * are toasted once each. The dialog shows the refusal.
+ * are toasted once each. « Accès » shows the refusal.
  */
 export function useAudienceSave(
   packageId: string,
@@ -48,7 +49,7 @@ export function useAudienceSave(
     onMoved,
     onOffered,
   }: {
-    /** The library row the dialog plans on. */
+    /** The library row « Accès » plans on. */
     row: LibraryPackageItem | undefined;
     /** Reads the library row again from the server; rejects when it cannot. */
     reload: () => Promise<LibraryPackageItem | undefined>;
@@ -60,6 +61,9 @@ export function useAudienceSave(
   const { t } = useTranslation("settings");
   const qc = useQueryClient();
   const setActive = useSetPackageActive({ chained: true });
+  const actSpaceOf = usePackageActSpaceOf();
+  // Each write names the space of the row as it stands (`reload` re-reads it after a move).
+  const actSpace = (current: LibraryPackageItem | undefined) => actSpaceOf(packageId, current);
   return useMutation({
     meta: { errorHandledByCaller: true },
     mutationFn: async ({ move, plan }: AudienceSave) => {
@@ -68,14 +72,14 @@ export function useAudienceSave(
       try {
         let current = row;
         if (move) {
-          await movePackageHome(packageId, move.spaceId, move.keep);
+          await movePackageHome(packageId, move.spaceId, move.keep, actSpace(current));
           moved = true;
           onMoved?.();
           current = await reload();
         }
         for (const step of current ? plan(current) : []) {
           if (step.kind === "access") {
-            const written = await setPackageAccess(packageId, step.access);
+            const written = await setPackageAccess(packageId, step.access, actSpace(current));
             const all = written?.warnings ?? [];
             // A space it switched on reports what it lacks there; the rest is the offer's closure.
             toastInactiveIntegrations(
@@ -90,7 +94,7 @@ export function useAudienceSave(
               onOffered?.(offered);
             }
           } else if (step.verb === "remove") {
-            await removePackageFromSpace(packageId, step.spaceId);
+            await removePackageFromSpace(packageId, step.spaceId, actSpace(current));
           } else if (step.verb === "deactivate" || !(await beforeActivate?.(step.spaceId))) {
             const active = step.verb === "activate";
             await setActive.mutateAsync({ spaceId: step.spaceId, packageId, active });

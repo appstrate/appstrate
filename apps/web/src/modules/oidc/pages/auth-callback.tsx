@@ -3,7 +3,7 @@
 /** OIDC callback page: exchanges the code, syncs auth state, redirects to the requested page. */
 
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { handleOidcCallback } from "../lib/oidc";
 import { refreshAuth, AuthRefreshError } from "../../../hooks/use-auth";
 import { authStore } from "../../../stores/auth-store";

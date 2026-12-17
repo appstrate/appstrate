@@ -43,6 +43,7 @@ describe("RunList", () => {
           undefined,
           undefined,
           undefined,
+          undefined,
           25,
         ),
       })
@@ -86,7 +87,7 @@ describe("ResourceErrorState", () => {
         error={new ApiError("not_found", "Integration not found", status)}
         hint="ask-an-admin-hint"
       >
-        <a href="/integrations">back-to-listing</a>
+        <a href="/o/acme/s/spc_a/integrations">back-to-listing</a>
       </ResourceErrorState>,
     );
 
@@ -149,7 +150,7 @@ describe("ErrorBoundary", () => {
   };
 
   it("replaces a crashed page with a retry panel that hides the exception text", () => {
-    const html = commit(mount("/agents"), "/agents", true);
+    const html = commit(mount("/o/acme/s/spc_a/agents"), "/o/acme/s/spc_a/agents", true);
 
     expect(html).toContain(t("error.unexpected"));
     expect(html).not.toContain("o?.map is not a function");
@@ -157,15 +158,15 @@ describe("ErrorBoundary", () => {
   });
 
   it("keeps the panel while the route stays, and shows the page again once it changes", () => {
-    const boundary = mount("/agents");
-    commit(boundary, "/agents", true);
+    const boundary = mount("/o/acme/s/spc_a/agents");
+    commit(boundary, "/o/acme/s/spc_a/agents", true);
 
-    expect(commit(boundary, "/agents")).toContain(t("error.unexpected"));
-    expect(commit(boundary, "/runs")).toBe("<p>routed-content</p>");
+    expect(commit(boundary, "/o/acme/s/spc_a/agents")).toContain(t("error.unexpected"));
+    expect(commit(boundary, "/o/acme/s/spc_a/runs")).toBe("<p>routed-content</p>");
   });
 
   it("does not clear a crash caught in the very commit that changed the route", () => {
-    const html = commit(mount("/agents"), "/runs", true);
+    const html = commit(mount("/o/acme/s/spc_a/agents"), "/o/acme/s/spc_a/runs", true);
 
     expect(html).toContain(t("error.unexpected"));
   });

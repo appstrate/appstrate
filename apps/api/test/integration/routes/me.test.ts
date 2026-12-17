@@ -1359,6 +1359,43 @@ describe("Me API (/api/me)", () => {
         });
       });
 
+      it("names an integration whose connection is optional while none of its connections is in reach", async () => {
+        const id = "@ctx/optional";
+        await seedActive(id, {
+          source: {
+            kind: "remote",
+            remote: { url: "http://127.0.0.1:9/mcp", transport: "streamable-http" },
+          },
+          // The auth `seedConnectionFor` connects.
+          auths: { google: { type: "api_key" } },
+          _meta: { "dev.appstrate/connection": { requirement: "optional" } },
+        });
+        // No connection-create permission: no other list could name it.
+        const { rawKey } = await seedApiKey({
+          createdBy: ctx.user.id,
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          scopes: ["integrations:read", "credential-proxy:call-own"],
+        });
+        const headers = { Authorization: `Bearer ${rawKey}` };
+        const before = await read(headers);
+        expect(before.unauthenticated_integrations.data).toEqual([
+          expect.objectContaining({ integration_package_id: id, source_kind: "remote" }),
+        ]);
+        expect(before.connections).toEqual([]);
+        expect(before.connectable_integrations.data).toEqual([]);
+
+        await seedConnectionFor({
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          integrationId: id,
+          userId: ctx.user.id,
+        });
+        const after = await read(headers);
+        expect(after.unauthenticated_integrations.data).toEqual([]);
+        expect(after.connections.map((e) => e.integration_package_id)).toEqual([id]);
+      });
+
       it("withholds the whole list past the cap, never a prefix", async () => {
         for (let i = 0; i < 16; i++) {
           await seedActive(`@ctx/n${String(i).padStart(2, "0")}`, {});
@@ -1415,7 +1452,6 @@ describe("Me API (/api/me)", () => {
         const search = snapshot!.tools.find((tool) => tool.name === "search")!;
         await db.insert(integrationToolApprovals).values({
           orgId: ctx.orgId,
-          spaceId: ctx.defaultSpaceId,
           packageId: id,
           toolName: "search",
           fingerprint: search.fingerprint,
@@ -1500,7 +1536,11 @@ describe("Me API (/api/me)", () => {
         data: Array<{ connections: Array<{ connection_id: string; locked_by: string | null }> }>;
       };
       expect(body.data.flatMap((g) => g.connections)).toEqual([
-        expect.objectContaining({ connection_id: pinned, locked_by: "admin_pin" }),
+        expect.objectContaining({
+          connection_id: pinned,
+          locked_by: "admin_pin",
+          locked_by_level: "space",
+        }),
       ]);
     });
 
@@ -1939,12 +1979,19 @@ describe("Me API (/api/me)", () => {
 
       const res = await patch(id, { Cookie: ctx.cookie }, { label: "Work" });
       expect(res.status).toBe(200);
-      expect(((await res.json()) as { label: string }).label).toBe("Work");
+      // A rename is no reconnect.
+      expect(await res.json()).toMatchObject({ label: "Work", reconnected_at: null });
 
       for (const spaceId of [ctx.defaultSpaceId, spaceB.id]) {
         expect((await share("PUT", id, { Cookie: ctx.cookie }, spaceId)).status).toBe(204);
       }
       expect(await sharesOf(id)).toEqual([ctx.defaultSpaceId, spaceB.id].toSorted());
+      // Nor is a share.
+      const [stored] = await db
+        .select({ reconnectedAt: integrationConnections.reconnectedAt })
+        .from(integrationConnections)
+        .where(eq(integrationConnections.id, id));
+      expect(stored!.reconnectedAt).toBeNull();
 
       // The pair the access door writes, in the connection's org (a cookie session has no org context):
       // one `space_entered` per target, and the change in the organization (the row has no home).

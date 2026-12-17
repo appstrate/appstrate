@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { $api, type paths } from "../api/client";
+import { $api, client, type paths } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
 import { invalidateOrgPackageSettings, invalidatePaths, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -12,9 +12,10 @@ import {
   type SettingLevel,
 } from "../lib/setting-level";
 import { useOrgOnlyScope } from "./use-org-scope";
-import { useOverviewMode } from "./use-overview-mode";
+import { useSpansSpaces } from "./use-spans-spaces";
 import { usePermissions } from "./use-permissions";
 import { useSpacesFor } from "./use-space-action";
+import { useSpacesReset } from "./use-spaces-reset";
 
 const SETTINGS = "/api/org-packages/{scope}/{name}/settings";
 const RESET = "/api/org-packages/{scope}/{name}/settings/reset";
@@ -52,9 +53,9 @@ export const PACKAGE_LEVELS = {
 
 /** The level settings sections edit: the organization's in « Tous les espaces », else the space's. */
 export function useSettingLevel(type: PackageKind): { level: SettingLevel; canWrite: boolean } {
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { can } = usePermissions();
-  return on
+  return spanning
     ? { level: "organization", canWrite: can(PACKAGE_LEVELS[type].orgPermission) }
     : { level: "space", canWrite: true };
 }
@@ -65,10 +66,10 @@ export function useSettingLevel(type: PackageKind): { level: SettingLevel; canWr
  */
 export function useConfiguresPackage(type: PackageKind, spaceIds: readonly string[]): boolean {
   const { can } = usePermissions();
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { spacePermission, orgPermission } = PACKAGE_LEVELS[type];
   const configures = useSpacesFor({ permission: spacePermission }, spaceIds).offered;
-  return configures || (overview && can(orgPermission));
+  return configures || (spanning && can(orgPermission));
 }
 
 /** A merge into them: an absent field is unchanged, null clears it. */
@@ -115,21 +116,17 @@ export function useResetOrgPackageSettings(
   type: PackageKind,
   target: ResetTarget,
 ): OverridesReset {
-  const qc = useQueryClient();
   const scope = useOrgOnlyScope();
   const path = splitPackageRef(packageId);
-  const mutation = $api.useMutation("post", RESET, {
-    onSuccess: (settings) => {
+  return useSpacesReset(
+    async (spaceIds) =>
+      (await client.POST(RESET, { params: { path }, body: resetBody(target, spaceIds) })).data!,
+    (qc, settings) => {
       qc.setQueryData(
         $api.queryOptions("get", SETTINGS, { params: { path, header: scope.header } }).queryKey,
         settings,
       );
-      PACKAGE_LEVELS[type].invalidate(qc);
+      return PACKAGE_LEVELS[type].invalidate(qc);
     },
-  });
-  return {
-    pendingIds: mutation.isPending ? (mutation.variables?.body.space_ids ?? []) : null,
-    reset: (spaceIds, onSuccess) =>
-      mutation.mutate({ params: { path }, body: resetBody(target, spaceIds) }, { onSuccess }),
-  };
+  );
 }

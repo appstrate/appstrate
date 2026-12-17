@@ -8,7 +8,7 @@
  * by design, no platform headers).
  */
 import { client } from "./client";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 
 /**
  * Test seam, last and defaulted.
@@ -31,8 +31,8 @@ const defaultDeps: UploadDeps = {
 
 /**
  * Stages `file` and returns its `upload://` URI. `spaceId` names the space the upload lands in
- * (the chat, which stages in the caller's personal space); absent, the working space, as the client's
- * middleware fills it.
+ * (the chat, which stages in the caller's personal space; a form, the page's space); absent, the
+ * one the address names, as the client's middleware fills it.
  */
 export async function uploadInSpace(
   file: File,
@@ -46,7 +46,7 @@ export async function uploadInSpace(
       size: file.size,
       mime: file.type || "application/octet-stream",
     },
-    ...spaceHeader(spaceId),
+    params: { header: scopeHeader({ spaceId }) },
     signal,
   });
   if (!desc) throw new Error("upload failed: empty descriptor response");

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import * as React from "react";
-import { Link, type To } from "react-router-dom";
+import { Link, type To } from "react-router";
 import type { LucideIcon } from "lucide-react";
+import { Badge } from "@appstrate/ui/components/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@appstrate/ui/components/tabs";
 import { cn } from "@appstrate/ui/cn";
 import { ShellHeaderTabs } from "@/components/shell-header-slots";
@@ -15,6 +16,8 @@ export interface DetailTab<T extends string> {
   icon?: LucideIcon;
   /** A tab that is an address of its own: drawn as a link, the router owns the switch. */
   href?: To;
+  /** What waits there, counted beside the label; absent or 0 draws nothing. */
+  count?: number;
 }
 
 /** The tabs root of a detail page; the header, the tab bar and the panels all live inside it. */
@@ -36,8 +39,8 @@ export function DetailTabs<T extends string>({
 
 /**
  * Underlined tabs, `end` at the far right (a search, a filter): the tab list of
- * `HeaderTabBar`, and of a page with no shell header of its own (an overlay's)
- * once it draws the band's rule under it. Needs a `<DetailTabs>` above.
+ * `HeaderTabBar`, and of a page that draws it in its own body (a settings page)
+ * with the band's rule under it. Needs a `<DetailTabs>` above.
  */
 export function UnderlineTabList<T extends string>({
   tabs,
@@ -58,7 +61,7 @@ export function UnderlineTabList<T extends string>({
           activateOnFocus={!tabs.some((tab) => tab.href)}
           className="h-11 w-max justify-start gap-1 md:gap-2"
         >
-          {tabs.map(({ value, label, icon: Icon, href }) => (
+          {tabs.map(({ value, label, icon: Icon, href, count }) => (
             <TabsTrigger
               key={value}
               value={value}
@@ -68,6 +71,15 @@ export function UnderlineTabList<T extends string>({
             >
               {Icon && <Icon className="size-4 shrink-0" aria-hidden />}
               {label}
+              {!!count && (
+                <Badge
+                  variant="warning"
+                  className="h-5 min-w-5 rounded-full px-1.5 font-normal tabular-nums"
+                  data-testid={`tab-count-${value}`}
+                >
+                  {count}
+                </Badge>
+              )}
             </TabsTrigger>
           ))}
         </TabsList>

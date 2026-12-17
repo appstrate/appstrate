@@ -6,14 +6,15 @@
  */
 
 import { z } from "zod";
-import { VIEW_AS_ORG_ROLES } from "@appstrate/core/permissions";
+import { VIEW_AS_HEADER, VIEW_AS_ORG_ROLES } from "@appstrate/core/permissions";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { components } from "../api/schema";
 import { queryClient } from "../lib/query-client";
 import { orgKeys, removeOrgScopedQueries } from "../lib/query-keys";
 import { LOCAL_STORAGE_KEYS, createLocalStore, jsonCodec } from "@appstrate/ui/local-storage";
-import { getCurrentOrgId, orgStore } from "./org-store";
+import { currentRequestScope, learnOrgSlugs } from "../lib/request-scope";
+import { useCurrentOrgId } from "../hooks/use-scope";
 
 /** Banner labels are captured on entry: resolving them later needs reads the preview may forbid. */
 const personaSchema = z.object({
@@ -37,45 +38,34 @@ type Organization = components["schemas"]["Organization"];
 
 interface ViewAsState {
   persona: ViewAsPersona | null;
-  returnSpaceId: string | null;
   /** Set when the preview can no longer be restored or applied. State, not a toast: it lands before `<Toaster/>` subscribes. */
   stoppedReason: string | null;
-  commit: (
-    persona: ViewAsPersona | null,
-    stoppedReason: string | null,
-    returnSpaceId: string | null,
-  ) => void;
+  commit: (persona: ViewAsPersona | null, stoppedReason: string | null) => void;
 }
 
-const storedPreviewSchema = personaSchema.extend({ returnSpaceId: z.string().min(1).nullable() });
 const persistedPreview = createLocalStore(
   LOCAL_STORAGE_KEYS.viewAs,
   jsonCodec(
-    (value) => (value === null ? null : storedPreviewSchema.safeParse(value).data),
+    (value) => (value === null ? null : personaSchema.safeParse(value).data),
     () => undefined,
   ),
 );
 
-export function readStoredPreview(): Pick<
-  ViewAsState,
-  "persona" | "returnSpaceId" | "stoppedReason"
-> {
+export function readStoredPreview(): Pick<ViewAsState, "persona" | "stoppedReason"> {
   const value = persistedPreview.read();
-  const empty = { persona: null, returnSpaceId: null, stoppedReason: null };
-  if (value === null) return empty;
+  if (value === null) return { persona: null, stoppedReason: null };
   if (value === undefined) {
     persistedPreview.write(null);
-    return { ...empty, stoppedReason: "invalid_view_as" };
+    return { persona: null, stoppedReason: "invalid_view_as" };
   }
-  const { returnSpaceId, ...persona } = value;
-  return { persona, returnSpaceId, stoppedReason: null };
+  return { persona: value, stoppedReason: null };
 }
 
 export const viewAsStore = createStore<ViewAsState>()((set) => ({
   ...readStoredPreview(),
-  commit: (persona, stoppedReason, returnSpaceId) => {
-    set({ persona, stoppedReason, returnSpaceId });
-    persistedPreview.write(persona && { ...persona, returnSpaceId });
+  commit: (persona, stoppedReason) => {
+    set({ persona, stoppedReason });
+    persistedPreview.write(persona);
   },
 }));
 
@@ -83,11 +73,15 @@ export function useViewAs(): ViewAsPersona | null {
   return useStore(viewAsStore, (s) => s.persona);
 }
 
-/** Reactive {@link getViewAsHeader}: an `EventSource` reads its URL once, so connection-opening effects depend on this. */
+/** Reactive {@link viewAsHeaderFor}: a stream carries it in its URL, read once at connect, so its effects depend on this. */
 export function useViewAsHeader(): string | null {
+  return useViewAsHeaderFor(useCurrentOrgId());
+}
+
+export function useViewAsHeaderFor(orgId: string | null): string | null {
   const persona = useStore(viewAsStore, (s) => s.persona);
-  const orgId = useStore(orgStore, (s) => s.id);
-  return persona && persona.orgId === orgId ? serializeViewAs(persona) : null;
+  const addressOrgId = useCurrentOrgId();
+  return personaHeader(persona, orgId, addressOrgId);
 }
 
 export function useViewAsStopped(): string | null {
@@ -129,34 +123,26 @@ export function toViewAsPersona(
  * `can()` reads it, so persona and listing must land in the same tick, and a
  * failed load must start no preview.
  */
-export function enterViewAs(
-  persona: ViewAsPersona,
-  orgs: Organization[],
-  returnSpaceId: string | null = null,
-): void {
-  const previous = viewAsStore.getState();
-  previous.commit(
-    persona,
-    null,
-    previous.persona?.orgId === persona.orgId ? previous.returnSpaceId : returnSpaceId,
-  );
+export function enterViewAs(persona: ViewAsPersona, orgs: Organization[]): void {
+  viewAsStore.getState().commit(persona, null);
   // Cancel first: an `/api/orgs` in flight under the PREVIOUS authority would
   // overwrite the seeded persona permissions (`exitViewAs` gets this from `invalidateQueries`).
   void queryClient.cancelQueries({ queryKey: orgKeys.all });
   queryClient.setQueryData(orgKeys.all, orgs);
+  // Seeded, not fetched: the listing's slugs are learnt here, as its query would.
+  learnOrgSlugs(orgs);
   removeOrgScopedQueries(queryClient);
 }
 
-/** The ONE exit path ("Quitter", org switch, sign-out, refused persona); returns the space to go back to. */
-export function exitViewAs(reason?: string): string | null {
-  const { persona, returnSpaceId, commit } = viewAsStore.getState();
-  if (!persona) return null;
-  commit(null, reason ?? null, null);
+/** The ONE exit path ("Quitter", org switch, sign-out, refused persona). */
+export function exitViewAs(reason?: string): void {
+  const { persona, commit } = viewAsStore.getState();
+  if (!persona) return;
+  commit(null, reason ?? null);
   removeOrgScopedQueries(queryClient);
   // Invalidated, not refetched: a failed refetch would leave the persona's
   // reduced row serving the caller for good. Exit must need no network.
   void queryClient.invalidateQueries({ queryKey: orgKeys.all });
-  return returnSpaceId;
 }
 
 /** The `X-View-As` grammar the server parses; `; ` separated `key=value` pairs. */
@@ -168,9 +154,33 @@ export function serializeViewAs(persona: ViewAsPersona): string {
   return fields.join("; ");
 }
 
-/** Header for the selected organization only — a persona says nothing about another org. */
-export function getViewAsHeader(): string | null {
-  const { persona } = viewAsStore.getState();
-  if (!persona || persona.orgId !== getCurrentOrgId()) return null;
+/**
+ * A request carries the persona only toward the previewed organization, and only from a page of it:
+ * the Account shell is the reader's own, unpreviewed, and the preview is still on on return.
+ */
+function personaHeader(
+  persona: ViewAsPersona | null,
+  orgId: string | null,
+  addressOrgId: string | null,
+): string | null {
+  if (!persona || !orgId || persona.orgId !== orgId || addressOrgId !== orgId) return null;
   return serializeViewAs(persona);
+}
+
+export function viewAsHeaderFor(
+  orgId: string | null,
+  addressOrgId: string | null = currentRequestScope().orgId,
+): string | null {
+  return personaHeader(viewAsStore.getState().persona, orgId, addressOrgId);
+}
+
+/**
+ * The init of a `/api/me/*` read the persona shapes: the persona rides in its React Query key, so
+ * the Account shell (no persona) never shares its entry.
+ */
+export function personaInit(
+  orgId: string | null,
+  viewAs: string | null,
+): { headers?: Record<string, string> } {
+  return orgId && viewAs ? { headers: { "X-Org-Id": orgId, [VIEW_AS_HEADER]: viewAs } } : {};
 }

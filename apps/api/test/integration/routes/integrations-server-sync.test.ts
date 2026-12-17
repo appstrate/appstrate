@@ -735,9 +735,13 @@ describe("POST /api/integrations/{packageId}/discover — unauthenticated integr
       await seedProxyIntegration(ctx, unauthenticated(guarded.url));
       const res = await syncOpen();
       expect(res.status).toBe(502);
-      expect(((await res.json()) as { detail: string }).detail).toContain(
-        "declares no authentication",
+      expect(res.headers.get("proxy-status")).toBe(
+        "appstrate; error=http_protocol_error; received-status=401",
       );
+      const body = (await res.json()) as { code: string; upstream_status: number; detail: string };
+      expect(body.code).toBe("upstream_authentication_required");
+      expect(body.upstream_status).toBe(401);
+      expect(body.detail).toContain("declares no authentication");
       expect(guarded.authorizations.every((a) => a === null)).toBe(true);
     } finally {
       guarded.stop();

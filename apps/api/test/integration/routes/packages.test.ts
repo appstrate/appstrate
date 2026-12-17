@@ -22,7 +22,7 @@ import {
   seedSpacePackage,
   loseVersionArchive,
 } from "../../helpers/seed.ts";
-import { insertToolApprovals, policyTarget } from "../../helpers/tool-policy.ts";
+import { insertToolApprovals, orgPolicyTarget } from "../../helpers/tool-policy.ts";
 import {
   initSystemIntegrations,
   __resetSystemIntegrationsForTest,
@@ -344,11 +344,10 @@ describe("Packages API", () => {
       });
 
       expect(res.status).toBe(404);
-      // Agents answer this route through their own `agentDetailHandler`, which
-      // spells the word itself — pinned here so it cannot drift away from the
-      // wording the generic handlers derive from `labelSingular`.
+      // The content read answers before any handler, with the text of a package it may not
+      // read: an absent id and an unreadable one are worded alike.
       const body = (await res.json()) as { detail: string };
-      expect(body.detail).toBe("Agent '@pkgorg/does-not-exist' not found");
+      expect(body.detail).toBe("Package '@pkgorg/does-not-exist' not found");
     });
 
     it("returns 404 for package from another org", async () => {
@@ -407,20 +406,74 @@ describe("Packages API", () => {
       expect(body.id).toBe("@pkgorg/detail-skill");
     });
 
+    it("names every package declaring it in `dependents`, with its type", async () => {
+      await seedPackage({
+        id: "@pkgorg/base-skill",
+        homeSpaceId: ctx.defaultSpaceId,
+        orgId: ctx.orgId,
+        type: "skill",
+        createdBy: ctx.user.id,
+        draftManifest: { name: "@pkgorg/base-skill", version: "0.1.0", type: "skill" },
+        draftContent: "# Base",
+      });
+      await activatePackage(
+        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        "@pkgorg/base-skill",
+      );
+      // A skill declaring it: no agent, yet it holds the deletion back as one does.
+      await seedPackage({
+        id: "@pkgorg/wrapper-skill",
+        homeSpaceId: ctx.defaultSpaceId,
+        orgId: ctx.orgId,
+        type: "skill",
+        createdBy: ctx.user.id,
+        draftManifest: {
+          name: "@pkgorg/wrapper-skill",
+          version: "0.1.0",
+          type: "skill",
+          display_name: "Wrapper",
+          dependencies: { skills: { "@pkgorg/base-skill": "^0.1.0" } },
+        },
+      });
+      await seedPackage({
+        id: "@pkgorg/base-user",
+        homeSpaceId: ctx.defaultSpaceId,
+        orgId: ctx.orgId,
+        type: "agent",
+        createdBy: ctx.user.id,
+        draftManifest: {
+          name: "@pkgorg/base-user",
+          version: "0.1.0",
+          type: "agent",
+          dependencies: { skills: { "@pkgorg/base-skill": "^0.1.0" } },
+        },
+      });
+
+      const res = await app.request("/api/packages/skills/@pkgorg/base-skill", {
+        headers: authHeaders(ctx),
+      });
+
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body.dependents).toEqual([
+        { id: "@pkgorg/base-user", display_name: "@pkgorg/base-user", type: "agent" },
+        { id: "@pkgorg/wrapper-skill", display_name: "Wrapper", type: "skill" },
+      ]);
+      expect(body).not.toHaveProperty("agents");
+    });
+
     it("returns 404 for non-existent skill", async () => {
       const res = await app.request("/api/packages/skills/@pkgorg/nope", {
         headers: authHeaders(ctx),
       });
 
       expect(res.status).toBe(404);
-      // The detail names ONE skill, not the plural route label. The singular is
-      // declared per route config (`labelSingular`) rather than sliced off the
-      // plural, so this pins the text a reader of the error actually sees.
+      // The content read's refusal, worded as for an agent.
       const body = (await res.json()) as { detail: string };
-      expect(body.detail).toBe("Skill '@pkgorg/nope' not found");
+      expect(body.detail).toBe("Package '@pkgorg/nope' not found");
     });
 
-    it("returns 404 from custom space when skill is not installed", async () => {
+    it("serves a skill from a custom space where it is not placed, projected there", async () => {
       await seedPackage({
         id: "@pkgorg/hidden-skill",
         orgId: ctx.orgId,
@@ -430,7 +483,7 @@ describe("Packages API", () => {
           name: "@pkgorg/hidden-skill",
           version: "0.1.0",
           type: "skill",
-          description: "Hidden from custom space",
+          description: "Not placed in the custom space",
         },
         draftContent: "# Hidden",
       });
@@ -441,11 +494,13 @@ describe("Packages API", () => {
         createdBy: ctx.user.id,
       });
 
+      // Homed in the default space, where the caller reads skills.
       const res = await app.request("/api/packages/skills/@pkgorg/hidden-skill", {
         headers: { ...authHeaders(ctx), "X-Space-Id": customApp.id },
       });
 
-      expect(res.status).toBe(404);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ id: "@pkgorg/hidden-skill", availability: null });
     });
 
     it("returns 200 from custom space when skill is installed", async () => {
@@ -1760,9 +1815,9 @@ describe("Packages API", () => {
       expect(body.errors?.[0]?.field).toBe(`integrations_configuration.${integrationId}.tools`);
     });
 
-    it("judges a package's selection against its home space's approvals, not the request's", async () => {
+    it("judges a package's selection against the organization's approvals, from any space", async () => {
       await seedGmailIntegration();
-      await insertToolApprovals(policyTarget(ctx, integrationId), [
+      await insertToolApprovals(orgPolicyTarget(ctx, integrationId), [
         { toolName: "delete_message", fingerprint: "a".repeat(64) },
       ]);
       const body = buildAgentBody({ version: "^1.0.0", tools: ["delete_message"] }, "homed");
@@ -2582,7 +2637,7 @@ describe("Packages API", () => {
 
       expect(res.status).toBe(404);
       const body = (await res.json()) as { detail: string };
-      // The answer of an id the caller may not read (`assertCatalogPackageRead`), word for word.
+      // The answer of an id the caller may not read (`assertPackageContentRead`), word for word.
       expect(body.detail).toBe("Package '@pkgorg/no-such-agent' not found");
     });
 

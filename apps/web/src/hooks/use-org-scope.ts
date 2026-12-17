@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCurrentOrgId } from "./use-org";
 import { useRowSpaceGrants } from "./use-permissions";
-import { useCurrentSpaceId } from "./use-current-space";
-import { ACROSS_SPACES_POLL_MS } from "../lib/across-spaces";
+import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { ACROSS_SPACES } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";
 
@@ -14,7 +12,7 @@ export function useOrgScope(targetSpaceId?: string) {
   const spaceId = targetSpaceId ?? workingSpaceId;
   return {
     enabled: !!orgId && !!spaceId,
-    header: scopeHeader(orgId, spaceId),
+    header: scopeHeader({ orgId, spaceId }),
   };
 }
 
@@ -27,11 +25,8 @@ export function useSpaceReadScope(permission: string, spaceId?: string) {
 
 /**
  * The scope of a list: the current space's, or, `spanning`, every space the reader reaches, asked
- * from an org route (`acrossOrgId`, null otherwise); `keySpace` is what its pinned key holds at the
- * space's position (`ACROSS_SPACES` when spanning). Each row of a spanning list is granted by
- * its own space server-side, so the current space's `canRead` does not gate it. The SSE stream
- * carries the current space only, so a spanning list a run moves polls (`refetchInterval`), or
- * it would never see another space's new rows.
+ * from an org route (`acrossOrgId`); `keySpace` is its pinned key's space position. Each row of a
+ * spanning list is granted by its own space server-side, so `canRead` does not gate it.
  */
 export function useListScope(spanning: boolean, canRead: boolean) {
   const orgId = useCurrentOrgId();
@@ -39,9 +34,9 @@ export function useListScope(spanning: boolean, canRead: boolean) {
   return {
     orgId,
     keySpace: spanning ? ACROSS_SPACES : spaceId,
+    spaceId: spanning ? null : spaceId,
     acrossOrgId: spanning ? orgId : null,
     enabled: spanning ? !!orgId : canRead && !!orgId && !!spaceId,
-    refetchInterval: spanning ? ACROSS_SPACES_POLL_MS : undefined,
   };
 }
 

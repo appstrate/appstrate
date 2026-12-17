@@ -44,23 +44,46 @@ describe("isConnectionOwnedBy", () => {
 
 describe("connectionLockHintKey", () => {
   it("names the lock that refuses an unshare or delete, and what unlocks it", () => {
-    expect(connectionLockHintKey("admin_pin", true)).toBe("integration.connection.lock.adminPin");
-    expect(connectionLockHintKey("org_default", true)).toBe(
+    expect(connectionLockHintKey("admin_pin", "space", true)).toBe(
+      "integration.connection.lock.adminPin",
+    );
+    expect(connectionLockHintKey("org_default", "space", true)).toBe(
       "integration.connection.lock.spaceDefault",
     );
   });
 
   it("tells anyone who may not change the default connection whom to ask", () => {
-    expect(connectionLockHintKey("admin_pin", false)).toBe(
+    expect(connectionLockHintKey("admin_pin", "space", false)).toBe(
       "integration.connection.lock.adminPinAsk",
     );
-    expect(connectionLockHintKey("org_default", false)).toBe(
+    expect(connectionLockHintKey("org_default", "space", false)).toBe(
       "integration.connection.lock.spaceDefaultAsk",
     );
   });
 
+  it("says a lock the organization imposes is the organization's", () => {
+    expect(connectionLockHintKey("admin_pin", "organization", true)).toBe(
+      "integration.connection.lock.orgPin",
+    );
+    expect(connectionLockHintKey("org_default", "organization", true)).toBe(
+      "integration.connection.lock.orgDefault",
+    );
+    expect(connectionLockHintKey("admin_pin", "organization", false)).toBe(
+      "integration.connection.lock.orgPinAsk",
+    );
+    expect(connectionLockHintKey("org_default", "organization", false)).toBe(
+      "integration.connection.lock.orgDefaultAsk",
+    );
+  });
+
+  it("reads a lock of unknown level as the space's", () => {
+    expect(connectionLockHintKey("org_default", undefined, true)).toBe(
+      "integration.connection.lock.spaceDefault",
+    );
+  });
+
   it("is null for an unlocked connection", () => {
-    expect(connectionLockHintKey(null, true)).toBeNull();
-    expect(connectionLockHintKey(undefined, false)).toBeNull();
+    expect(connectionLockHintKey(null, null, true)).toBeNull();
+    expect(connectionLockHintKey(undefined, undefined, false)).toBeNull();
   });
 });

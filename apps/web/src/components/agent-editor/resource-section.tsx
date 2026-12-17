@@ -2,11 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { cn } from "@appstrate/ui/cn";
 import { ActivateIntegrationButton } from "../activate-integration-button";
 import { PackageVersionSelect } from "../package-version-select";
-import { packageDetailPath } from "../../lib/package-paths";
 import { matchesSearch } from "../../lib/strings";
 import { useLocalListParams } from "../../lib/list-params";
 import { usePackageList, type PackageType } from "../../hooks/use-packages";
@@ -44,13 +43,16 @@ import {
   TableRow,
 } from "@appstrate/ui/components/table";
 import { rowSpace } from "../../lib/across-spaces";
-import { useCurrentSpaceId, useSpaceLink } from "../../hooks/use-current-space";
-import { deedEntry, usePageSpaceDeed } from "../space-deed";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
+import { useSpaceLink } from "../../hooks/use-current-space";
+import { deedEntry, spacesDeed } from "../space-deed";
+import type { StepChoiceSpace } from "../space-step-dialog";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useSpacesFor } from "../../hooks/use-space-action";
 import { packagePermission } from "@appstrate/core/permissions";
 import { selectsPlatformLog } from "@appstrate/core/integration";
 import { TextSkeleton } from "../loading-skeletons";
+import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 
 type CatalogItem = NonNullable<ReturnType<typeof usePackageList>["data"]>[number];
 
@@ -86,7 +88,7 @@ export function ResourceSection({
   // The picker offers the index, what the working space runs (in « Tous les espaces », any space
   // the reader reaches: the definition is the same everywhere). A declared dependency resolves
   // org-wide (RBAC §6.9), so one outside the index stays listed below.
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { data: items, isLoading, error } = usePackageList(type, spanning);
   // Without the type's read the catalog never loads: the declared
   // entries are then all this section knows, listed by id.
@@ -96,12 +98,13 @@ export function ResourceSection({
   );
   const workingSpaceId = useCurrentSpaceId();
   const linkInSpace = useSpaceLink();
+  const packagePage = usePackagePagePath();
   const readSpace = (item: CatalogItem | undefined) =>
     spanning ? rowSpace(item?.space_ids, workingSpaceId) : undefined;
   const write = packagePermission(type, "write");
   const writers = useSpacesFor({ permission: write });
-  const [importSpaceId, setImportSpaceId] = useState<string | null>(null);
-  const importDeed = usePageSpaceDeed(writers.targets, setImportSpaceId, [write]);
+  const [importSpaces, setImportSpaces] = useState<readonly StepChoiceSpace[] | null>(null);
+  const importDeed = spacesDeed(writers.targets, setImportSpaces);
   const [picking, setPicking] = useState(false);
   const [toolsId, setToolsId] = useState<string | null>(null);
   const toolsEntry = selectedEntries.find((entry) => entry.id === toolsId);
@@ -231,6 +234,7 @@ export function ResourceSection({
                 // Unlisted because the catalog is unreadable, not because it is inactive here.
                 const flagged = isMissing && canReadCatalog;
                 const name = item?.name || entry.id;
+                const page = packagePage(type, entry.id);
                 return (
                   <TableRow key={entry.id} className={cn(flagged && "bg-destructive/5")}>
                     <TableCell>
@@ -272,14 +276,9 @@ export function ResourceSection({
                       </div>
                     </TableCell>
                     <TableCell>
-                      {/* It switches it on in the working space, which the mode does not name. Stays
-                          mounted once it runs: the « Accès » dialog it opened outlives the button. */}
-                      {isIntegration && !spanning && (
-                        <ActivateIntegrationButton
-                          packageId={entry.id}
-                          hidden={!flagged}
-                          enabled={flagged}
-                        />
+                      {/* It switches it on in the working space, which a page spanning spaces does not name. */}
+                      {isIntegration && !spanning && flagged && (
+                        <ActivateIntegrationButton packageId={entry.id} />
                       )}
                       {isMissing ? (
                         !flagged && (
@@ -329,18 +328,20 @@ export function ResourceSection({
                           },
                         ]}
                       >
-                        <DropdownMenuLinkItem
-                          render={
-                            <Link
-                              to={linkInSpace(packageDetailPath(type, entry.id), readSpace(item))}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            />
-                          }
-                        >
-                          <ArrowUpRight />
-                          {t("editor.resourceOpen", { name })}
-                        </DropdownMenuLinkItem>
+                        {page && (
+                          <DropdownMenuLinkItem
+                            render={
+                              <Link
+                                to={linkInSpace(page, readSpace(item))}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              />
+                            }
+                          >
+                            <ArrowUpRight />
+                            {t("editor.resourceOpen", { name })}
+                          </DropdownMenuLinkItem>
+                        )}
                       </TableRowActions>
                     </TableCell>
                   </TableRow>
@@ -351,11 +352,11 @@ export function ResourceSection({
         </div>
       )}
 
-      {importSpaceId && (
+      {importSpaces && (
         <ImportModal
-          spaceId={importSpaceId}
+          spaces={importSpaces}
           type={type}
-          onClose={() => setImportSpaceId(null)}
+          onClose={() => setImportSpaces(null)}
           onImported={addImported}
         />
       )}

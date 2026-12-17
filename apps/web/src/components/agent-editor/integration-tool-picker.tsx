@@ -43,7 +43,7 @@ import { Button } from "@appstrate/ui/components/button";
 import { PackageToolCatalog } from "../package-detail/package-tool-catalog";
 import { unavailableReason } from "../../lib/tool-unavailable-reason";
 import { useIntegrationDetail } from "../../hooks/use-integrations";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import type { ResourceEntry } from "./types";
 import { isPlatformEntry } from "./utils";
@@ -436,7 +436,6 @@ function IntegrationToolPanel({ packageId, spaceId, entry, onChange }: Integrati
                 origin: tool.origin,
                 modified: tool.modified,
                 block_level: tool.block_level,
-                approval_level: tool.approval_level,
                 scopesUnknown:
                   hasOAuthAuth(detail.auths) &&
                   isToolWithoutPermission({ status: tool.status, permissions }),

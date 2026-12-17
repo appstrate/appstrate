@@ -389,10 +389,17 @@ describe("GET /api/integrations/:packageId", () => {
         name: "search",
         description: "Search threads",
         status: "available",
+        organization_status: "available",
         origin: "declared",
         modified: false,
       },
-      { name: "send", status: "available", origin: "declared", modified: false },
+      {
+        name: "send",
+        status: "available",
+        organization_status: "available",
+        origin: "declared",
+        modified: false,
+      },
     ]);
   });
 
@@ -1735,6 +1742,7 @@ describe("GET /api/integrations/callback (public — no session required)", () =
     // "expired" variant — that's keyed on `kind === "revoked"`).
     const res = await app.request(
       "/api/integrations/callback?code=any-code&state=forged-state-never-stored",
+      { headers: { "Accept-Language": "en" } },
     );
     expect(res.status).toBe(200);
     const body = await res.text();
@@ -1762,6 +1770,7 @@ describe("GET /api/integrations/callback (public — no session required)", () =
     // and shown.
     const res = await app.request(
       `/api/integrations/callback?error=${encodeURIComponent("Your account is suspended, call 555-0100")}`,
+      { headers: { "Accept-Language": "en" } },
     );
     expect(res.status).toBe(200);
     const body = await res.text();
@@ -1777,6 +1786,7 @@ describe("GET /api/integrations/callback (public — no session required)", () =
     // code for a failure the provider was not even asked about.
     const res = await app.request(
       "/api/integrations/callback?code=any-code&state=forged-state-never-stored",
+      { headers: { "Accept-Language": "en" } },
     );
     const body = await res.text();
     expect(body).toMatch(/Could not complete the connection/i);
@@ -1788,7 +1798,9 @@ describe("GET /api/integrations/callback (public — no session required)", () =
     // ?code=… without ?state=… — caller is treated as missing-params, not
     // exchanged. The route's pre-handler guard at `if (!code || !state)`
     // is the first line of defence.
-    const res = await app.request("/api/integrations/callback?code=any-code&state=");
+    const res = await app.request("/api/integrations/callback?code=any-code&state=", {
+      headers: { "Accept-Language": "en" },
+    });
     expect(res.status).toBe(200);
     const body = await res.text();
     expect(body).toContain("window.close");
@@ -2261,7 +2273,13 @@ describe("PATCH/PUT/DELETE /api/integrations/:packageId/connections/:connectionI
 
     const locked = await share("DELETE", authHeaders(ctx), id, ctx.defaultSpaceId);
     expect(locked.status).toBe(409);
-    expect(((await locked.json()) as { code: string }).code).toBe("connection_pinned");
+    expect(await locked.json()).toMatchObject({
+      code: "connection_pinned",
+      layer: "admin_pin",
+      level: "space",
+      spaceId: ctx.defaultSpaceId,
+      agent_package_id: "@myorg/agent",
+    });
     expect((await share("DELETE", authHeaders(ctx), id, spaceB)).status).toBe(204);
     expect(await sharesOf(id)).toEqual([ctx.defaultSpaceId]);
   });

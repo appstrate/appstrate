@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { SLUG_REGEX } from "@appstrate/core/naming";
 import {
   SKILL_DESCRIPTION_MAX_LENGTH,
@@ -17,9 +17,10 @@ import { useIntegrationDetail } from "../hooks/use-integrations";
 import { useAuth } from "../hooks/use-auth";
 import { useOrg } from "../hooks/use-org";
 import { newPackageBody, type NewPackageType } from "../lib/new-package-body";
-import { packageDetailPath } from "../lib/package-paths";
+import { createdPackageLanding } from "../lib/creation-landing";
 import { errorMessage } from "../lib/mutation-error";
 import { toLiveSlug, toSlug } from "../lib/strings";
+import { useOrgPath, useStudioPath } from "../hooks/use-scope";
 
 const WORDS = {
   agent: {
@@ -46,10 +47,13 @@ const WORDS = {
  */
 export function CreatePackageModal({
   type,
+  spaceId,
   integrationId,
   onClose,
 }: {
   type: NewPackageType;
+  /** The space the package is created in, and where `integrationId` is resolved. */
+  spaceId: string;
   /** An integration to start an agent with; offered only when it resolves in this space. */
   integrationId?: string;
   onClose: () => void;
@@ -58,7 +62,9 @@ export function CreatePackageModal({
   const { user } = useAuth();
   const { currentOrg } = useOrg();
   const navigate = useNavigate();
-  const create = useCreatePackage(type);
+  const studio = useStudioPath();
+  const org = useOrgPath();
+  const create = useCreatePackage(type, spaceId);
   const [displayName, setDisplayName] = useState("");
   const [id, setId] = useState("");
   const [idEdited, setIdEdited] = useState(false);
@@ -68,7 +74,8 @@ export function CreatePackageModal({
   const [error, setError] = useState<string | null>(null);
   const [useIntegration, setUseIntegration] = useState(true);
   // Never trusted blindly: an id the caller cannot read (or a typo) resolves to nothing and is not offered.
-  const offered = useIntegrationDetail(type === "agent" ? integrationId : undefined).data?.manifest;
+  const offered = useIntegrationDetail(type === "agent" ? integrationId : undefined, spaceId).data
+    ?.manifest;
   const valid =
     displayName.trim() !== "" &&
     SLUG_REGEX.test(id) &&
@@ -96,7 +103,7 @@ export function CreatePackageModal({
         integrationId: offered !== undefined && useIntegration ? integrationId : undefined,
       }),
       {
-        onSuccess: (created) => navigate(packageDetailPath(type, created.id)),
+        onSuccess: (created) => navigate(createdPackageLanding(type, created.id, { studio, org })),
         onError: (err) => setError(errorMessage(err)),
       },
     );
@@ -104,7 +111,7 @@ export function CreatePackageModal({
 
   return (
     <FormModal
-      inSpace
+      inSpace={spaceId}
       onClose={onClose}
       title={t(WORDS[type].title)}
       description={t(WORDS[type].description)}

@@ -278,15 +278,6 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     category: "handler-guarded",
     reason: "loadWebhookForAction: webhooks:delete|org-webhooks:delete",
   },
-  downloadPackageVersion: {
-    category: "handler-guarded",
-    reason:
-      "requirePackageReadPermission: <type>:read (+ home authority for draft/copy-restricted)",
-  },
-  getPackageFileContent: {
-    category: "handler-guarded",
-    reason: "loadFileExplorerPackage → requirePackageReadPermission: <type>:read",
-  },
   getPackageHome: {
     category: "handler-guarded",
     reason: "resolvePackageHome: <type>:read in an accessible placing space, else 404",
@@ -299,10 +290,6 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     category: "handler-guarded",
     reason:
       "resolveFileAcrossSpaces: files:delete, or creator with fileLifecycleCeiling admitting it",
-  },
-  listPackageFiles: {
-    category: "handler-guarded",
-    reason: "loadFileExplorerPackage → requirePackageReadPermission: <type>:read",
   },
   listPackageShares: {
     category: "handler-guarded",
@@ -352,6 +339,16 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     reason: "validateSSEAuth: ceilinged canReadRuns",
   },
   streamAllRuns: { category: "handler-guarded", reason: "validateSSEAuth: ceilinged canReadRuns" },
+  streamChanges: {
+    category: "handler-guarded",
+    reason:
+      "validateChangeFeedAuth: dashboard session cookie only, every bearer and ?token= is a 401",
+  },
+  streamOrgRuns: {
+    category: "handler-guarded",
+    reason:
+      "dashboard session cookie only (every bearer and ?token= is a 401, a non-member a 403); each frame judged by its own space's readableSpacesAcross grant",
+  },
   streamRun: {
     category: "handler-guarded",
     reason: "validateSSEAuth: ceilinged canReadRuns + run ownership or read-all",

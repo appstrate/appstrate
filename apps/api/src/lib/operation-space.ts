@@ -7,12 +7,28 @@ import { skipAuth } from "./auth-paths.ts";
 import { INTEGRATION_CALLBACK_TEMPLATES } from "./integration-callback-url.ts";
 import { isSpaceScopedPath } from "../middleware/space-context.ts";
 
+/**
+ * Where a request-space call naming no space goes: the caller's personal space, `first` (over the
+ * space the context designates) or as a `fallback` (only when none is designated); the single
+ * reachable space always wins. `when` limits it to the bodies whose `field` (a dotted path from
+ * the body's top level) is `absent`, or `equals` a value.
+ */
+const personalDefaultSchema = z.strictObject({
+  personal: z.enum(["first", "fallback"]),
+  when: z
+    .union([
+      z.strictObject({ field: z.string().min(1), absent: z.literal(true) }),
+      z.strictObject({ field: z.string().min(1), equals: z.string() }),
+    ])
+    .optional(),
+});
+
 const scopeSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("organization") }),
   z.strictObject({
     kind: z.literal("request"),
     parameter: z.string().min(1).optional(),
-    default: z.enum(["personal", "personal_for_inline_source"]).optional(),
+    default: personalDefaultSchema.optional(),
   }),
   z.strictObject({ kind: z.literal("aggregate"), permission: z.string().min(1).optional() }),
   z.strictObject({
@@ -73,6 +89,20 @@ const scopeSchema = z.discriminatedUnion("kind", [
 /** How a REST operation selects its space. A target's parameter is in the path unless designated otherwise. */
 export type OperationSpaceScope = z.infer<typeof scopeSchema>;
 
+type PersonalDefault = z.infer<typeof personalDefaultSchema>;
+
+/** Whether the personal space wins over a designated space, or applies only without one. */
+export type PersonalPrecedence = PersonalDefault["personal"];
+
+/** Whether `rule` applies to `body`: always without `when`, else as its field reads. */
+export function personalDefaultApplies(rule: PersonalDefault, body: unknown): boolean {
+  if (!rule.when) return true;
+  const value = rule.when.field
+    .split(".")
+    .reduce<unknown>((node, key) => asRecord(node)[key], body);
+  return "absent" in rule.when ? value === undefined : value === rule.when.equals;
+}
+
 /** Scope enforced by mounted middleware or by the terminal handler's row check. */
 export type MountedSpaceScope =
   { kind: "request" } | { kind: "target"; parameter: string } | { kind: "resource"; source: "row" };
@@ -130,6 +160,18 @@ function schemaFields(
   return fields;
 }
 
+/** The top-level fields of an operation's documented JSON body. */
+function documentedBodyFields(
+  spec: unknown,
+  operation: object,
+  ownFields: (node: Record<string, unknown>) => Set<string> | undefined = (node) =>
+    new Set(Object.keys(asRecord(node.properties))),
+): Set<string> | undefined {
+  const body = resolveObject(spec, asRecord(operation).requestBody);
+  const json = asRecord(asRecord(body?.content)["application/json"]);
+  return schemaFields(spec, json.schema, ownFields);
+}
+
 function validateSpaceFields(
   operationId: string,
   path: string,
@@ -156,9 +198,7 @@ function validateSpaceFields(
     if ("allParameter" in scope && !names.has(scope.allParameter)) fail(scope.allParameter);
     return;
   }
-  const body = resolveObject(spec, asRecord(operation).requestBody);
-  const json = asRecord(asRecord(body?.content)["application/json"]);
-  const fields = schemaFields(spec, json.schema, (node) => {
+  const fields = documentedBodyFields(spec, operation, (node) => {
     const properties = asRecord(node.properties);
     if ("levelParameter" in scope && Object.hasOwn(properties, scope.levelParameter)) {
       const allowed = schemaFields(spec, properties[scope.levelParameter], (part) =>
@@ -229,5 +269,14 @@ export function operationSpaceScope(
     );
   }
   validateSpaceFields(operationId, path, scope, request);
+  const when = scope.kind === "request" ? scope.default?.when : undefined;
+  if (when) {
+    const [top] = when.field.split(".");
+    if (!documentedBodyFields(request.spec, request.operation)?.has(top!)) {
+      throw new Error(
+        `${operationId}: default reads body field ${when.field}, absent from the documented body of ${path}`,
+      );
+    }
+  }
   return scope;
 }

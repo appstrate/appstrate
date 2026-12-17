@@ -141,12 +141,12 @@ function RunDisclosure({
             <>
               {agent ? (
                 <span className="pointer-events-auto flex">
-                  <IntegrationLogoStack integrations={agent.integrations} />
+                  <IntegrationLogoStack integrations={agent.integrations} tilesOnly />
                 </span>
               ) : null}
               {spanning ? (
                 <span className="text-muted-foreground flex text-xs">
-                  <SpaceTilesOf spaceIds={[run.spaceId]} tilesOnly />
+                  <SpaceTilesOf spaceIds={[run.spaceId]} tilesOnly interactive={false} />
                 </span>
               ) : null}
               <RunDuration
@@ -202,7 +202,7 @@ function RunLinesSkeleton() {
 
 /**
  * The runs a conversation launched, one line each, the one the panel holds open (`openRunId`)
- * showing its detail. A run opened from the thread that the polled list does not hold yet reads
+ * showing its detail. A run opened from the thread that the list does not hold yet reads
  * the list again, once; still absent, a note says so.
  */
 export function ConversationRuns({

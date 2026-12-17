@@ -168,6 +168,8 @@ const NOT_SURFACED = new Set([
   "custom",
   "starting",
   "shutting_down",
+  // A realtime stream's refusal: the dashboard's streams reconnect after `Retry-After`, silently.
+  "too_many_streams",
   // RFC 8628 device-flow / token-endpoint answers, read by the CLI. (`access_denied` is one too,
   // but also a provider's answer to a declined consent that a social sign-in page shows: it is in
   // `SOCIAL_AUTH_ERROR_CODES`, with a sentence.)
@@ -211,8 +213,9 @@ const NOT_SURFACED = new Set([
   // A space client's social sign-in: the hosted page shows its own alert, the callback redirects
   // to the login page, whose banner words it (`mapLoginErrorCode`).
   "social_provider_not_configured",
-  // A launch warning, never a refusal: `lib/launch-warnings.ts` words the toast.
+  // Launch warnings, never a refusal: `lib/launch-warnings.ts` words the toast.
   "integration_unbound",
+  "integration_served_without_connection",
   // Warnings of integration discovery and server sync (`POST /api/integrations/discover`,
   // `POST /api/integrations/{packageId}/discover`), never a refusal: `agents.json` words them
   // under `integrationEditor.discover.warning.*`.
@@ -220,6 +223,8 @@ const NOT_SURFACED = new Set([
   "authorization_server_blocked",
   "authorization_server_iss_unsupported",
   "instructions_truncated",
+  "authentication_not_detected",
+  "authentication_from_metadata",
   // A refusal of a chat turn, worded by the chat's turn errors (`chat:turn.error.*`).
   "chat_turn_scope_changed",
   // A refused role preview ends the preview with its own copy (`viewAs.stopped.<code>`).
@@ -332,11 +337,11 @@ describe("errorMessage", () => {
     });
     await i18n.changeLanguage("fr");
     expect(errorMessage(err)).toBe(
-      "Vous n'avez pas les droits nécessaires pour cette action. Vos droits sont détaillés dans Paramètres › Organisation › Mon accès.",
+      "Vous n'avez pas les droits nécessaires pour cette action. Vos droits sont détaillés dans Paramètres › Moi ici › Mon accès.",
     );
     await i18n.changeLanguage("en");
     expect(errorMessage(err)).toBe(
-      "You do not have permission to do this. Your rights are listed in Settings › Organization › My access.",
+      "You do not have permission to do this. Your rights are listed in Settings › Me here › My access.",
     );
     await i18n.changeLanguage("fr");
   });
@@ -368,6 +373,29 @@ describe("errorMessage", () => {
       ],
     });
     expect(errorMessage(dependency)).toBe(agentsFr["error.dependencyOverridesRefused"]);
+  });
+
+  it("says which pin or default holds a connection, from the 409's extension members", async () => {
+    await i18n.changeLanguage("fr");
+    const pinned = (members: Record<string, unknown>) =>
+      problem({ code: "connection_pinned", status: 409, detail: "pinned", ...members });
+    const cases = [
+      [
+        { layer: "admin_pin", level: "space", agent_package_id: "@acme/a" },
+        "error.connectionPinnedSpacePin",
+      ],
+      [
+        { layer: "org_default", level: "space", spaceId: "spc_a" },
+        "error.connectionPinnedSpaceDefault",
+      ],
+      [{ layer: "admin_pin", level: "organization" }, "error.connectionPinnedOrgPin"],
+      [{ layer: "org_default", level: "organization" }, "error.connectionPinnedOrgDefault"],
+      // A body without the members keeps the generic sentence.
+      [{}, "error.connectionPinned"],
+    ] as const;
+    for (const [members, key] of cases) {
+      expect(errorMessage(await pinned(members))).toBe(agentsFr[key]);
+    }
   });
 
   it("words a 'no connection' override on a required integration as the pin's refusal", async () => {

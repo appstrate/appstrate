@@ -4,8 +4,8 @@ import { useCallback, useMemo } from "react";
 import { useOrg } from "./use-org.ts";
 import { useSpaces } from "./use-spaces.ts";
 import type { SpaceGrant } from "../lib/package-permissions.ts";
-import { useCurrentSpaceId } from "./use-current-space.ts";
-import { grantsInRowSpace, isSpaceEnterable } from "../lib/space-lists.ts";
+import { useAddress, useCurrentSpaceId } from "./use-scope.ts";
+import { grantsInRowSpace, permissionSetReady } from "../lib/space-lists.ts";
 import type { OrgRole } from "@appstrate/shared-types";
 import type { CorePermission } from "@appstrate/core/permissions";
 import { hasFullOrgAccess } from "../lib/org-role.ts";
@@ -40,6 +40,7 @@ export function useCanPreviewRole(): boolean {
  */
 export function usePermissions() {
   const { currentOrg } = useOrg();
+  const address = useAddress();
   const spaceId = useCurrentSpaceId();
   const { data: spaces, isLoading: spacesLoading } = useSpaces();
 
@@ -56,10 +57,13 @@ export function usePermissions() {
   const can = useCallback((permission: GateablePermission) => granted.has(permission), [granted]);
 
   // `can` is `false` before the sets load, same as a denial: a gate that REFUSES on it must wait
-  // for `ready` (org known AND a space resolved or none enterable), or a reload flashes "no
-  // access". Only `useSpaceResolver` resolves a space, so `ready` never settles outside MainLayout.
-  const enterableSpaceExists = spaces?.some(isSpaceEnterable) ?? false;
-  const ready = !!currentOrg && !spacesLoading && (!!space || !enterableSpaceExists);
+  // for `ready` (`permissionSetReady`), or a reload flashes "no access". A package sheet reads in a
+  // space of its package, like a Work page.
+  const ready = permissionSetReady({
+    orgKnown: !!currentOrg,
+    readsInSpace: address.level === "work" || !!spaceId,
+    listingLoading: spacesLoading,
+  });
 
   return {
     can,

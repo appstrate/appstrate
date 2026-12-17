@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 import { createAgentWithInputSchema, createIntegration } from "../../helpers/seed.ts";
 import { apiIntegrationManifest } from "../../../apps/api/test/helpers/integration-manifests.ts";
 
@@ -23,7 +24,9 @@ test("keywords and authorization URIs retain their distinct blur, separator and 
     { "If-Match": initial.headers()["etag"]! },
   );
   expect(authored.status(), await authored.text()).toBe(200);
-  await page.goto(`/integrations/${id}?integrationSettings=identity#settings`);
+  // What an integration IS is edited on its sheet's « Définition ».
+  const at = addressesOf(browserCtx.org);
+  await page.goto(at.packageSheet(id, "definition", "identity"));
   const keywords = page.getByPlaceholder("Ajouter un mot-clé (Entrée ou virgule)");
   const group = keywords.locator("..");
   await keywords.fill("  alpha  ");
@@ -46,7 +49,7 @@ test("keywords and authorization URIs retain their distinct blur, separator and 
   const detail = await apiClient.get(`/packages/integrations/${id}`);
   expect((await detail.json()).manifest.keywords).toEqual(["beta"]);
 
-  await page.goto(`/integrations/${id}?integrationSettings=auth-methods#settings`);
+  await page.goto(at.packageSheet(id, "definition", "auth-methods"));
   const uris = page.getByPlaceholder("https://api.example.com/**");
   const uriGroup = uris.locator("..");
   await uris.fill("  https://second.example/**  ");
@@ -88,7 +91,7 @@ test("a role missing from the assignable catalog stays visible and disabled afte
       json: { ...body, data: body.data.filter((role: { key: string }) => role.key !== "operator") },
     });
   });
-  await page.goto("/workspace-settings/general");
+  await page.goto(addressesOf(browserCtx.org).spaceSettings("general"));
   await requested.promise;
   await expect(page.getByRole("textbox", { name: "Nom", exact: true })).toBeVisible();
   const role = page.locator("#space-default-role");
@@ -116,7 +119,9 @@ test("advanced schema values commit on blur and survive collapse, apply, save an
   await createAgentWithInputSchema(apiClient, scope, name, {
     amount: { type: "number", minimum: 2 },
   });
-  await page.goto(`/agents/${scope}/${name}?agentSettings=schema#settings`);
+  await page.goto(
+    addressesOf(browserCtx.org).packageSheet(`${scope}/${name}`, "definition", "schema"),
+  );
   const edit = async () => {
     await page.getByRole("button", { name: "Actions pour amount", exact: true }).click();
     await page.getByRole("menuitem", { name: "Modifier", exact: true }).click();
@@ -188,7 +193,9 @@ test("integration scope picks survive keyboard collapse and are saved on the age
     content: "Test scopes",
   });
   expect(agent.status(), await agent.text()).toBe(201);
-  await page.goto(`/agents/${scope}/${name}?agentSettings=integrations#settings`);
+  await page.goto(
+    addressesOf(browserCtx.org).packageSheet(`${scope}/${name}`, "definition", "integrations"),
+  );
   await page.getByRole("button", { name: `Actions pour ${integration}`, exact: true }).click();
   await page.getByRole("menuitem", { name: /outils/i }).click();
   const dialog = page.getByRole("dialog");
@@ -208,48 +215,4 @@ test("integration scope picks survive keyboard collapse and are saved on the age
   expect((await detail.json()).manifest.integrations_configuration[integration].scopes).toEqual([
     "extra",
   ]);
-});
-
-test("the overlay band follows its viewport scroll across navigation, reopening and mobile widths", async ({
-  authedPage: page,
-}, testInfo) => {
-  for (const width of [1440, 768, 390]) {
-    if (width === 390) {
-      await page.evaluate(() => localStorage.setItem("appstrate:web:theme", "dark"));
-    }
-    await page.setViewportSize({ width, height: 480 });
-    await page.goto("/org-settings/general");
-    const dialog = page.getByRole("dialog");
-    const viewport = dialog.locator("[data-slot=scroll-area-viewport]");
-    const band = viewport.locator(".sticky");
-    await expect(page.getByRole("textbox", { name: "Nom", exact: true })).toBeVisible();
-    await expect(viewport).toBeVisible();
-    await expect(band).not.toHaveClass(/border-b/);
-    await expect
-      .poll(() => viewport.evaluate((node) => node.scrollHeight - node.clientHeight))
-      .toBeGreaterThan(80);
-    await viewport.evaluate((node) => {
-      node.scrollTop = 80;
-    });
-    await expect(band).toHaveClass(/border-b/);
-    await viewport.evaluate((node) => {
-      node.scrollTop = 4;
-    });
-    await expect(band).not.toHaveClass(/border-b/);
-    await viewport.evaluate((node) => {
-      node.scrollTop = 80;
-    });
-    await expect(band).toHaveClass(/border-b/);
-    await page.goto("/preferences/general");
-    await expect(band).toBeVisible();
-    await viewport.evaluate((node) => {
-      node.scrollTop = 0;
-    });
-    await expect(band).not.toHaveClass(/border-b/);
-    await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
-    await page.goto("/org-settings/general");
-    await expect(band).not.toHaveClass(/border-b/);
-    await page.screenshot({ path: testInfo.outputPath(`panel-${width}.png`) });
-  }
 });

@@ -9,11 +9,11 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Lock } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useOrgSlug, useCurrentSpaceId } from "../hooks/use-scope";
 import { useRoleRefusal } from "../hooks/use-role-refusal";
 import { blamesRole, myAccessPath, roleRefusalText } from "../lib/role-refusal";
 
@@ -32,8 +32,10 @@ interface RoleRefusalAsk {
 /** « Voir mon accès », the action beside a refusal that `blamesRole`: the refusing space's rights. */
 export function MyAccessLink({ spaceId }: { spaceId: string | null }) {
   const { t } = useTranslation();
+  const org = useOrgSlug();
+  if (!org) return null;
   return (
-    <Button variant="outline" size="sm" render={<Link to={myAccessPath(spaceId)} />}>
+    <Button variant="outline" size="sm" render={<Link to={myAccessPath(org, spaceId)} />}>
       {t("common:roleRefusal.seeMyAccess")}
     </Button>
   );

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { FieldLegend } from "@appstrate/ui/components/field";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FormItem } from "@/components/app-ui/form-item";
@@ -10,7 +11,7 @@ import { FormModal } from "../form-modal";
 import { ConnectionCheckboxList, type PinnableConnection } from "./connection-checkbox-list";
 import { useUpsertAdminPin, type ListedIntegrationPin } from "../../hooks/use-integrations";
 import type { SettingLevel } from "../../lib/setting-level";
-import { useWorkingSpaceWording } from "../../hooks/use-overview-mode";
+import { useWorkingSpaceWording } from "../../hooks/use-spans-spaces";
 import { errorMessage } from "../../lib/mutation-error";
 import { unavailableConnectionIds } from "../../lib/connection-set";
 import {
@@ -236,9 +237,9 @@ export function PinFormFields({
       </FormItem>
 
       <fieldset className="flex min-w-0 flex-col gap-2">
-        <legend className="mb-2 text-sm font-medium">
+        <FieldLegend variant="label">
           {t("integration.admin.pinManagement.colConnections")}
-        </legend>
+        </FieldLegend>
         {connections.length === 0 && unavailableIds.length === 0 && (
           <p className="text-muted-foreground text-xs italic">{t(LEVEL_KEYS[level].noPinnable)}</p>
         )}

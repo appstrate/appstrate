@@ -365,7 +365,7 @@ const LEVELS = [
     level: "pin",
     layer: "admin_pin",
     path: ORG_PIN_PATH,
-    deleted: "integration.pin.deleted",
+    audit: { organization: "integration.organization_pin", space: "integration.pin" },
     put: (ids: string[], headers?: Record<string, string>) => putOrgPin(ids, false, headers),
     putStrict: (ids: string[]) => putOrgPin(ids),
     putFloor: (ids: string[]) => putOrgPin(ids, true),
@@ -382,6 +382,8 @@ const LEVELS = [
     ownDelete: deleteSpacePin,
     inForce: async (spaceId: string) => (await spacePins(spaceId))[0] ?? null,
     wire: { agent_package_id: AGENT },
+    /** The `connection_pinned` extension members naming it. */
+    pinned: { layer: "admin_pin", level: "organization", agent_package_id: AGENT },
     verdict: () => ({}),
     seedOrgRow: (orgId: string) =>
       db
@@ -393,7 +395,7 @@ const LEVELS = [
     level: "default",
     layer: "org_default",
     path: ORG_DEFAULT_PATH,
-    deleted: "integration.org_default.deleted",
+    audit: { organization: "integration.organization_default", space: "integration.org_default" },
     put: (ids: string[], headers?: Record<string, string>) => putOrgDefault(ids, false, headers),
     putStrict: (ids: string[]) => putOrgDefault(ids, true),
     putFloor: (ids: string[]) => putOrgDefault(ids, true),
@@ -410,6 +412,7 @@ const LEVELS = [
     ownDelete: deleteSpaceDefault,
     inForce: spaceDefault,
     wire: { enforce: false },
+    pinned: { layer: "org_default", level: "organization" },
     verdict: (conn: string) => ({ org_default_connection_ids: [conn] }),
     seedOrgRow: (orgId: string) =>
       db
@@ -420,7 +423,7 @@ const LEVELS = [
 ] as const;
 
 describe.each(LEVELS)("the organization's $level", (level) => {
-  it("audits its writes at the organization's level, a reset as the space's own door", async () => {
+  it("audits its writes under the organization's names, a reset as the space's own door", async () => {
     const conn = await orgConnection();
     expect((await level.put([conn])).status).toBe(200);
     expect((await level.ownPut(team, [conn])).status).toBe(200);
@@ -432,14 +435,10 @@ describe.each(LEVELS)("the organization's $level", (level) => {
         event.spaceId,
         (event.after as { level?: string }).level,
       ]);
-    expect(await levels(level.deleted.replace(/deleted$/, "upserted"))).toEqual([
-      [null, "organization"],
-      [team, "space"],
-    ]);
-    expect(await levels(level.deleted)).toEqual([
-      [team, "space"],
-      [null, "organization"],
-    ]);
+    expect(await levels(`${level.audit.organization}.upserted`)).toEqual([[null, "organization"]]);
+    expect(await levels(`${level.audit.organization}.deleted`)).toEqual([[null, "organization"]]);
+    expect(await levels(`${level.audit.space}.upserted`)).toEqual([[team, "space"]]);
+    expect(await levels(`${level.audit.space}.deleted`)).toEqual([[team, "space"]]);
   });
 
   it("is written with org-integrations:configure only", async () => {
@@ -493,13 +492,13 @@ describe.each(LEVELS)("the organization's $level", (level) => {
     });
     expect((await scheduleState(ownLayer.id)).enabled).toBe(true);
     expect(await level.inForce(team)).toBeNull();
-    expect(await auditCount(level.deleted)).toBe(1);
+    expect(await auditCount(`${level.audit.organization}.deleted`)).toBe(1);
 
     expect(await (await level.remove()).json()).toMatchObject({
       connection_ids: null,
       schedules_disabled_count: 0,
     });
-    expect(await auditCount(level.deleted)).toBe(1);
+    expect(await auditCount(`${level.audit.organization}.deleted`)).toBe(1);
   });
 
   it("removed as a floor, purges the member pins and disables the schedules narrowing it", async () => {
@@ -532,7 +531,7 @@ describe.each(LEVELS)("the organization's $level", (level) => {
       await expectProblem(res, 404, { code: "not_found" });
     }
     expect(await level.ownSpaces()).toEqual([ctx.defaultSpaceId, hidden, personal].sort());
-    expect(await auditsOf(level.deleted)).toEqual([]);
+    expect(await auditsOf(`${level.audit.space}.deleted`)).toEqual([]);
   });
 
   it("is reset whole or not at all: refused on a space where the caller does not configure integrations", async () => {
@@ -566,6 +565,7 @@ describe.each(LEVELS)("the organization's $level", (level) => {
       expect(await resolution(spaceId)).toMatchObject({
         ...level.verdict(conn),
         source: level.layer,
+        level: "organization",
         resolved_connection_ids: [conn],
       });
     }
@@ -582,8 +582,14 @@ describe.each(LEVELS)("the organization's $level", (level) => {
       connection_ids: [spaceConn],
       level: "space",
     });
-    expect((await resolution(team)).resolved_connection_ids).toEqual([spaceConn]);
-    expect((await resolution(ctx.defaultSpaceId)).resolved_connection_ids).toEqual([orgConn]);
+    expect(await resolution(team)).toMatchObject({
+      level: "space",
+      resolved_connection_ids: [spaceConn],
+    });
+    expect(await resolution(ctx.defaultSpaceId)).toMatchObject({
+      level: "organization",
+      resolved_connection_ids: [orgConn],
+    });
 
     expect((await level.ownDelete(team)).status).toBe(200);
     expect(await level.inForce(team)).toMatchObject({
@@ -618,7 +624,12 @@ describe.each(LEVELS)("the organization's $level", (level) => {
 
       const del = () =>
         app.request(`/api/me/connections/${conn}`, { method: "DELETE", headers: authHeaders(ctx) });
-      await expectProblem(await del(), 409, { code: "connection_pinned" });
+      const refused = await expectProblem(await del(), 409, { code: "connection_pinned" });
+      expect(refused).toMatchObject(level.pinned);
+      expect(refused).not.toHaveProperty("spaceId");
+      expect(refused.detail).toContain(
+        level.layer === "admin_pin" ? "an organization admin pin" : "an organization default",
+      );
       expect((await level.remove()).status).toBe(200);
       expect((await del()).status).toBe(204);
     });
@@ -634,7 +645,9 @@ describe.each(LEVELS)("the organization's $level", (level) => {
         headers: json(authHeaders(ctx)),
         body: JSON.stringify({ all_team_spaces: false, space_ids: everyTeamSpace }),
       });
-      await expectProblem(narrow, 409, { code: "connection_pinned" });
+      expect(await expectProblem(narrow, 409, { code: "connection_pinned" })).toMatchObject(
+        level.pinned,
+      );
       const [row] = await db
         .select({ allTeamSpaces: integrationConnections.allTeamSpaces })
         .from(integrationConnections)
@@ -829,8 +842,10 @@ describe("PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}", () =>
     const [event] = await db
       .select()
       .from(auditEvents)
-      .where(and(eq(auditEvents.action, "integration.pin.upserted"), isNull(auditEvents.spaceId)));
+      .where(eq(auditEvents.action, "integration.organization_pin.upserted"));
     expect(event).toMatchObject({
+      spaceId: null,
+      resourceType: "integration_organization_pin",
       resourceId: `${INTEGRATION}#${AGENT}`,
       before: null,
       after: {
@@ -943,11 +958,14 @@ describe("in a team space inheriting the organization's pin", () => {
         headers: inSpace(spaceId),
       });
       expect(res.status).toBe(200);
-      const { data } = (await res.json()) as { data: Array<{ id: string; locked_by: string }> };
-      return data.find((row) => row.id === conn)?.locked_by;
+      const { data } = (await res.json()) as {
+        data: Array<{ id: string; locked_by: string | null; locked_by_level: string | null }>;
+      };
+      const row = data.find((entry) => entry.id === conn);
+      return row && [row.locked_by, row.locked_by_level];
     };
-    expect(await lockIn(team)).toBe("admin_pin");
-    expect(await lockIn(ctx.defaultSpaceId)).toBeNull();
+    expect(await lockIn(team)).toEqual(["admin_pin", "organization"]);
+    expect(await lockIn(ctx.defaultSpaceId)).toEqual([null, null]);
   });
 });
 
@@ -1111,11 +1129,14 @@ describe("the default in force", () => {
         headers: inSpace(spaceId),
       });
       expect(res.status).toBe(200);
-      const { data } = (await res.json()) as { data: Array<{ id: string; locked_by: string }> };
-      return data.find((row) => row.id === conn)?.locked_by;
+      const { data } = (await res.json()) as {
+        data: Array<{ id: string; locked_by: string | null; locked_by_level: string | null }>;
+      };
+      const row = data.find((entry) => entry.id === conn);
+      return row && [row.locked_by, row.locked_by_level];
     };
-    expect(await lockIn(team)).toBe("org_default");
-    expect(await lockIn(ctx.defaultSpaceId)).toBeNull();
+    expect(await lockIn(team)).toEqual(["org_default", "organization"]);
+    expect(await lockIn(ctx.defaultSpaceId)).toEqual([null, null]);
   });
 });
 
@@ -1178,9 +1199,10 @@ describe("PUT /api/org-integrations/{scope}/{name}/default", () => {
     expect(schedules_disabled_count).toBe(0);
     expect(view).toEqual(await orgDefaultView());
     expect(view).toMatchObject({ connection_ids: [conn], enforce: true });
-    const [event] = await auditsOf("integration.org_default.upserted");
+    const [event] = await auditsOf("integration.organization_default.upserted");
     expect(event).toMatchObject({
       spaceId: null,
+      resourceType: "integration_organization_default",
       resourceId: INTEGRATION,
       before: null,
       after: { connectionIds: [conn], enforce: true, level: "organization", memberPinsCleared: [] },
@@ -1199,7 +1221,7 @@ describe("PUT /api/org-integrations/{scope}/{name}/default", () => {
     expect(await memberPinCount(team)).toBe(0);
     expect(await memberPinCount(ctx.defaultSpaceId)).toBe(1);
     expect(await memberPinCount(personal)).toBe(1);
-    const event = (await auditsOf("integration.org_default.upserted")).at(-1);
+    const event = (await auditsOf("integration.organization_default.upserted")).at(-1);
     expect(event!.spaceId).toBeNull();
     expect(event!.after).toMatchObject({
       memberPinsCleared: [{ spaceId: team, userId: ctx.user.id, connectionIds: [mine] }],
@@ -1585,7 +1607,7 @@ describe("a personal space converted to a team space", () => {
 
   async function convert() {
     await db.update(spaces).set({ orphanedAt: new Date() }).where(eq(spaces.id, personal));
-    return convertPersonalSpaceToTeam(ctx.orgId, personal);
+    return convertPersonalSpaceToTeam(ctx.orgId, personal, "Converted");
   }
 
   async function isPersonal(): Promise<boolean> {

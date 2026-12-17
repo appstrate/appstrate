@@ -9,13 +9,16 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
-import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import { createMcpHttpClient, type AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import {
+  forgetProtocolEras,
   legacyMcpHandler,
   modernMcpHandler,
   MODERN_PROTOCOL_VERSION,
   type McpHandler,
 } from "@appstrate/mcp-transport/testing";
+import { matchesAuthorizedUriSpec } from "@appstrate/afps-shared/authorized-uris";
+import { isConnectionOptional, type IntegrationManifest } from "@appstrate/core/integration";
 import { ApiError } from "../../../src/lib/errors.ts";
 import {
   discoverRemoteIntegration,
@@ -29,11 +32,15 @@ const HOSTS = [
   "mcp.noiss.test",
   "mcp.linear.test",
   "mcp.sentry.test",
+  "mcp.prmoffline.test",
   "mcp.atlassian.test",
   "mcp.apikey.test",
   "mcp.legacy.test",
   "mcp.legacyauth.test",
   "mcp.asana.test",
+  "mcp.bound.test",
+  "mcp.redirect.test",
+  "mcp.elsewhere.test",
   "mcp.open.test",
   "www.html.test",
   "mcp.manual.test",
@@ -66,6 +73,18 @@ const HOSTS = [
   "mcp.noscope.test",
   "mcp.guessoffline.test",
   "mcp.guessempty.test",
+  "mcp.lazy.test",
+  "mcp.lazyroot.test",
+  "mcp.lazyother.test",
+  "mcp.lazynone.test",
+  "mcp.lazy5xx.test",
+  "mcp.lazyas5xx.test",
+  "mcp.lazyslow.test",
+  "mcp.lazyget.test",
+  "mcp.lazyblocked.test",
+  "mcp.lazymanual.test",
+  "mcp.lazyslowas.test",
+  "tenant.auth.test",
 ];
 
 let previousAllowlist: string | undefined;
@@ -101,6 +120,12 @@ function fakeFetch(routes: Record<string, Route>) {
   }) as typeof fetch;
   return { fetchImpl, seen };
 }
+
+/** Every POST refused with a bare Bearer challenge, no metadata: the API-key guess. */
+const protectedAnywhere = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+  new Request(String(input), init).method === "POST"
+    ? unauthorized("Bearer")
+    : new Response("not found", { status: 404 })) as typeof fetch;
 
 /** A protected MCP server publishing RFC 9728 metadata and an RFC 8414 document. */
 function protectedServer(
@@ -183,7 +208,7 @@ describe("discoverRemoteIntegration", () => {
           token_endpoint_auth_method: "none",
           required_scopes: ["default"],
           scope_catalog: [{ value: "default", label: "default" }],
-          authorized_uris: ["https://mcp.notion.test/**"],
+          authorized_uris: ["https://mcp.notion.test/mcp"],
           delivery: {
             http: {
               in: "header",
@@ -192,12 +217,10 @@ describe("discoverRemoteIntegration", () => {
               value: "{$credential.access_token}",
             },
           },
-          _meta: {
-            "dev.appstrate/oauth": { scope_separator: " " },
-            "dev.appstrate/auth": { required: true },
-          },
+          _meta: { "dev.appstrate/oauth": { scope_separator: " " } },
         },
       },
+      _meta: { "dev.appstrate/connection": { requirement: "required" } },
     });
     expect(proposal.provenance).toEqual({
       "/display_name": "detected",
@@ -294,6 +317,22 @@ describe("discoverRemoteIntegration", () => {
     );
     const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
     expect(auth.required_scopes).toEqual(["mcp:read", "mcp:invoke"]);
+  });
+
+  it("proposes no offline_access the resource's own metadata lists, as a choice or required", async () => {
+    const { fetchImpl } = fakeFetch(
+      protectedServer("mcp.prmoffline.test", {
+        prm: { scopes_supported: ["mcp:read", "offline_access"] },
+        asScopes: ["mcp:read", "offline_access"],
+      }),
+    );
+    const { manifest } = await discoverRemoteIntegration(
+      { url: "https://mcp.prmoffline.test/mcp", orgSlug: "acme" },
+      { fetchImpl },
+    );
+    const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
+    expect(auth.required_scopes).toEqual(["mcp:read"]);
+    expect(auth.scope_catalog).toEqual([{ label: "mcp:read", value: "mcp:read" }]);
   });
 
   it("keeps an empty scope list empty, offline_access advertised or not", async () => {
@@ -480,6 +519,9 @@ describe("discoverRemoteIntegration", () => {
     const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
     expect(auth.token_endpoint_auth_method).toBe("client_secret_post");
     expect(auth.issuer).toBe("https://mcp.manual.test");
+    // A pre-registered client's connect takes the token's audience from the manifest.
+    expect(auth.resource).toBe("https://mcp.manual.test/mcp");
+    // A protected server's auth is not one its metadata alone suggests.
     expect(warnings.map((w) => w.code)).toEqual(["manual_client_required"]);
   });
 
@@ -561,7 +603,7 @@ describe("discoverRemoteIntegration", () => {
     expect(manifest.auths).toEqual({
       primary: {
         type: "api_key",
-        authorized_uris: ["https://mcp.apikey.test/**"],
+        authorized_uris: ["https://mcp.apikey.test/mcp"],
         credentials: {
           schema: {
             type: "object",
@@ -582,9 +624,9 @@ describe("discoverRemoteIntegration", () => {
             value: "{$credential.api_key}",
           },
         },
-        _meta: { "dev.appstrate/auth": { required: true } },
       },
     });
+    expect(manifest._meta).toEqual({ "dev.appstrate/connection": { requirement: "required" } });
     expect(provenance["/auths/primary"]).toBe("guessed");
   });
 
@@ -620,6 +662,168 @@ describe("discoverRemoteIntegration", () => {
     expect(manifest.source).toEqual({
       kind: "remote",
       remote: { url: "https://mcp.asana.test/sse", transport: "sse" },
+    });
+    // The SSE server names the endpoint its messages go to: the credential keeps the origin.
+    const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
+    expect(auth.authorized_uris).toEqual(["https://mcp.asana.test/**"]);
+  });
+
+  describe("a Streamable HTTP server's credential, bounded to its endpoint", () => {
+    const echo: AppstrateToolDefinition = {
+      descriptor: { name: "echo", inputSchema: { type: "object" } },
+      handler: async () => ({ content: [{ type: "text", text: "ok" }] }),
+    };
+
+    /** The platform's MCP client against `handler` at `url`: every URL it requested. */
+    const requestedUrls = async (url: string, handler: McpHandler): Promise<string[]> => {
+      forgetProtocolEras();
+      const requested: string[] = [];
+      const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(String(input), init);
+        requested.push(req.url);
+        return handler(req);
+      }) as typeof fetch;
+      const client = await createMcpHttpClient(url, { fetch: fetchImpl, bearerToken: "tok" });
+      try {
+        expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["echo"]);
+        expect((await client.callTool({ name: "echo", arguments: {} })).content).toEqual([
+          { type: "text", text: "ok" },
+        ]);
+      } finally {
+        await client.close();
+      }
+      return requested;
+    };
+
+    for (const [url, bound] of [
+      ["https://mcp.bound.test/mcp", "https://mcp.bound.test/mcp"],
+      ["https://mcp.bound.test/mcp/", "https://mcp.bound.test/mcp/"],
+      [
+        "https://mcp.bound.test/mcp?tenant=acme&region=eu",
+        "https://mcp.bound.test/mcp?tenant=acme&region=eu",
+      ],
+      ["https://mcp.bound.test", "https://mcp.bound.test/"],
+      // Spelled as WHATWG serialises it: a query on a bare origin would read as its authority.
+      ["https://mcp.bound.test?tenant=acme", "https://mcp.bound.test/?tenant=acme"],
+      ["https://MCP.bound.test:443/v1/mcp", "https://mcp.bound.test/v1/mcp"],
+    ] as const) {
+      it(`bounds it to ${url} exactly, which every request of the platform's client matches`, async () => {
+        const { manifest } = await discoverRemoteIntegration(
+          { url, orgSlug: "acme" },
+          { fetchImpl: protectedAnywhere },
+        );
+        const auth = (manifest.auths as Record<string, Record<string, unknown>>).primary!;
+        expect(auth.authorized_uris).toEqual([bound]);
+        for (const handler of [
+          modernMcpHandler({ tools: [echo] }),
+          legacyMcpHandler({ tools: [echo] }),
+          // A session (`Mcp-Session-Id` rides a header), its answers as event streams.
+          legacyMcpHandler({ tools: [echo], stateful: true, sse: true }),
+        ]) {
+          const requested = await requestedUrls(url, handler);
+          expect(requested.length).toBeGreaterThan(1);
+          expect(requested.filter((target) => !matchesAuthorizedUriSpec(bound, target))).toEqual(
+            [],
+          );
+        }
+        // Nothing else on the server's origin.
+        for (const sibling of [
+          "https://mcp.bound.test/api/v1/me",
+          "https://mcp.bound.test/mcp/other",
+          "https://mcp.bound.test/mcp?tenant=other",
+        ]) {
+          if (sibling !== bound) expect(matchesAuthorizedUriSpec(bound, sibling)).toBe(false);
+        }
+      });
+    }
+  });
+
+  it("proposes the URL as WHATWG serialises it, the address saved and bounded", async () => {
+    const { manifest } = await discoverRemoteIntegration(
+      { url: "https://MCP.bound.test:443/v1/mcp#section", orgSlug: "acme" },
+      { fetchImpl: protectedAnywhere },
+    );
+    expect((manifest.source as { remote: { url: string } }).remote.url).toBe(
+      "https://mcp.bound.test/v1/mcp",
+    );
+  });
+
+  it("keeps the origin as the bound of an endpoint whose URL holds a `*`, a wildcard there", async () => {
+    const url = "https://mcp.bound.test/mcp/*";
+    const { manifest } = await discoverRemoteIntegration(
+      { url, orgSlug: "acme" },
+      { fetchImpl: protectedAnywhere },
+    );
+    expect((manifest.source as { remote: { url: string } }).remote.url).toBe(url);
+    const auth = (manifest.auths as Record<string, Record<string, unknown>>).primary!;
+    expect(auth.authorized_uris).toEqual(["https://mcp.bound.test/**"]);
+  });
+
+  describe("an endpoint reached through a redirect", () => {
+    const redirect = (status: number, location: string) => () =>
+      new Response(null, { status, headers: { Location: location } });
+    const authOf = (manifest: Record<string, unknown>, key: string) =>
+      (manifest.auths as Record<string, Record<string, unknown>>)[key]!;
+
+    for (const status of [307, 308]) {
+      it(`proposes the endpoint a same-origin ${status} leads to, bounded to it`, async () => {
+        const { fetchImpl } = fakeFetch({
+          "POST https://mcp.redirect.test/mcp": redirect(status, "/mcp/"),
+          "POST https://mcp.redirect.test/mcp/": () => unauthorized("Bearer"),
+        });
+        const { manifest } = await discoverRemoteIntegration(
+          { url: "https://mcp.redirect.test/mcp", orgSlug: "acme" },
+          { fetchImpl },
+        );
+        expect(manifest.source).toEqual({
+          kind: "remote",
+          remote: { url: "https://mcp.redirect.test/mcp/", transport: "streamable-http" },
+        });
+        expect(authOf(manifest, "primary").authorized_uris).toEqual([
+          "https://mcp.redirect.test/mcp/",
+        ]);
+      });
+    }
+
+    it("keeps the URL given when the redirect leaves its origin", async () => {
+      const { fetchImpl } = fakeFetch({
+        "POST https://mcp.redirect.test/cross": redirect(307, "https://mcp.elsewhere.test/mcp"),
+        "POST https://mcp.elsewhere.test/mcp": () => unauthorized("Bearer"),
+      });
+      const { manifest } = await discoverRemoteIntegration(
+        { url: "https://mcp.redirect.test/cross", orgSlug: "acme" },
+        { fetchImpl },
+      );
+      expect((manifest.source as { remote: { url: string } }).remote.url).toBe(
+        "https://mcp.redirect.test/cross",
+      );
+      expect(authOf(manifest, "primary").authorized_uris).toEqual([
+        "https://mcp.redirect.test/cross",
+      ]);
+    });
+
+    it("judges RFC 9728 metadata against the endpoint that answered, not the URL given", async () => {
+      const discover = async (resource: string) => {
+        const { fetchImpl } = fakeFetch({
+          ...protectedServer("mcp.redirect.test", {
+            path: "/v2/mcp",
+            prm: { resource },
+          }),
+          "POST https://mcp.redirect.test/old": redirect(308, "/v2/mcp"),
+        });
+        return discoverRemoteIntegration(
+          { url: "https://mcp.redirect.test/old", orgSlug: "acme" },
+          { fetchImpl },
+        );
+      };
+      const answered = await discover("https://mcp.redirect.test/v2/mcp");
+      expect(answered.provenance["/auths/oauth"]).toBe("detected");
+      expect(authOf(answered.manifest, "oauth").authorized_uris).toEqual([
+        "https://mcp.redirect.test/v2/mcp",
+      ]);
+      // A document naming the URL given describes another resource: the origin's server is guessed.
+      const given = await discover("https://mcp.redirect.test/old");
+      expect(given.provenance["/auths/oauth"]).toBe("guessed");
     });
   });
 
@@ -705,7 +909,7 @@ describe("discoverRemoteIntegration", () => {
     ]);
     const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
     expect(proposal.manifest.auths).toBeUndefined();
-    expect(proposal.warnings).toEqual([]);
+    expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
   });
 
   it("proposes an open modern-only server as unauthenticated", async () => {
@@ -881,6 +1085,308 @@ describe("discoverRemoteIntegration", () => {
     });
     const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
     expect(proposal.manifest.auths).toBeUndefined();
+  });
+
+  /**
+   * An open legacy server at `url` (its connect and `tools/list` answered); `routes` serve the rest,
+   * a request to `url` itself included when they name it.
+   */
+  const openServerWith = (url: string, routes: Record<string, Route>) => {
+    const legacy = legacyMcpHandler({ tools: [echo] });
+    const others = fakeFetch(routes);
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const req = new Request(String(input), init);
+      if (req.url !== url || routes[`${req.method} ${req.url}`])
+        return others.fetchImpl(input, init);
+      const text = req.method === "POST" ? await req.text() : "";
+      return legacy(
+        new Request(req.url, {
+          method: req.method,
+          headers: req.headers,
+          ...(text ? { body: text } : {}),
+        }),
+      );
+    }) as typeof fetch;
+    return { fetchImpl, seen: others.seen };
+  };
+
+  /** An RFC 8414 document for `issuer` offering dynamic client registration and PKCE S256. */
+  const asMetadata = (issuer: string) =>
+    json({
+      issuer,
+      authorization_endpoint: `${issuer}/authorize`,
+      token_endpoint: `${issuer}/token`,
+      registration_endpoint: `${issuer}/register`,
+      code_challenge_methods_supported: ["S256"],
+      authorization_response_iss_parameter_supported: true,
+    });
+
+  /** The RFC 9728 well-known requests among `seen`, in order. */
+  const wellKnownRequests = (seen: string[]) =>
+    seen.filter((key) => key.includes("/.well-known/oauth-protected-resource"));
+
+  describe("an open server publishing RFC 9728 metadata (tools listed anonymously, calls gated)", () => {
+    it("proposes the detected oauth2 auth from the path-suffixed well-known document, required as on a challenge", async () => {
+      const url = "https://mcp.lazy.test/mcp";
+      const issuer = "https://tenant.auth.test";
+      const { fetchImpl, seen } = openServerWith(url, {
+        "GET https://mcp.lazy.test/.well-known/oauth-protected-resource/mcp": () =>
+          json({
+            resource: url,
+            authorization_servers: [`${issuer}/`],
+            scopes_supported: ["browsers:read", "browsers:operate"],
+            bearer_methods_supported: ["header"],
+          }),
+        [`GET ${issuer}/.well-known/oauth-authorization-server`]: () => asMetadata(issuer),
+      });
+      const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
+      expect(proposal.manifest.auths).toEqual({
+        oauth: {
+          type: "oauth2",
+          token_endpoint_auth_method: "none",
+          required_scopes: ["browsers:read", "browsers:operate"],
+          scope_catalog: [
+            { value: "browsers:read", label: "browsers:read" },
+            { value: "browsers:operate", label: "browsers:operate" },
+          ],
+          authorized_uris: ["https://mcp.lazy.test/mcp"],
+          delivery: {
+            http: {
+              in: "header",
+              name: "Authorization",
+              prefix: "Bearer ",
+              value: "{$credential.access_token}",
+            },
+          },
+          _meta: { "dev.appstrate/oauth": { scope_separator: " " } },
+        },
+      });
+      // An optional connection is opted into, never proposed.
+      expect(proposal.manifest._meta).toEqual({
+        "dev.appstrate/connection": { requirement: "required" },
+      });
+      expect(isConnectionOptional(proposal.manifest as IntegrationManifest)).toBe(false);
+      expect(proposal.provenance["/auths/oauth"]).toBe("detected");
+      expect(proposal.provenance["/source/remote/transport"]).toBe("detected");
+      // The auth stands on its metadata alone, and the warning says how to opt in.
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_from_metadata"]);
+      const [optIn] = proposal.warnings;
+      expect(optIn!.message).toContain(
+        `set _meta["dev.appstrate/connection"].requirement to "optional"`,
+      );
+      // Opting in as the warning says, one value at one place, yields a manifest the write rule accepts.
+      const optedIn = {
+        ...proposal.manifest,
+        _meta: { "dev.appstrate/connection": { requirement: "optional" } },
+      };
+      expect(isConnectionOptional(optedIn as unknown as IntegrationManifest)).toBe(true);
+      // The path-suffixed location is read first, and suffices.
+      expect(wellKnownRequests(seen)).toEqual([
+        "GET https://mcp.lazy.test/.well-known/oauth-protected-resource/mcp",
+      ]);
+    });
+
+    it("ignores a root document identifying only the origin (another API of the host)", async () => {
+      const url = "https://mcp.lazyroot.test/mcp";
+      const origin = "https://mcp.lazyroot.test";
+      const { fetchImpl, seen } = openServerWith(url, {
+        [`GET ${origin}/.well-known/oauth-protected-resource`]: () =>
+          json({
+            resource: origin,
+            authorization_servers: [origin],
+            scopes_supported: ["read"],
+            resource_name: "Lazy Root",
+          }),
+        [`GET ${origin}/.well-known/oauth-authorization-server`]: () => asMetadata(origin),
+      });
+      const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
+      expect(proposal.manifest.auths).toBeUndefined();
+      expect(proposal.manifest.display_name).not.toBe("Lazy Root");
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
+      expect(wellKnownRequests(seen)).toEqual([
+        `GET ${origin}/.well-known/oauth-protected-resource/mcp`,
+        `GET ${origin}/.well-known/oauth-protected-resource`,
+      ]);
+      expect(seen).not.toContain(`GET ${origin}/.well-known/oauth-authorization-server`);
+    });
+
+    it("follows the metadata a 401 to the endpoint's GET advertises", async () => {
+      const url = "https://mcp.lazyget.test/mcp";
+      const origin = "https://mcp.lazyget.test";
+      const advertised = `${origin}/meta/prm`;
+      const { fetchImpl, seen } = openServerWith(url, {
+        [`GET ${url}`]: () => unauthorized(`Bearer resource_metadata="${advertised}"`),
+        [`GET ${advertised}`]: () =>
+          json({ resource: url, authorization_servers: [origin], scopes_supported: ["read"] }),
+        [`GET ${origin}/.well-known/oauth-authorization-server`]: () => asMetadata(origin),
+      });
+      const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
+      expect(proposal.manifest.auths).toMatchObject({
+        oauth: { type: "oauth2", token_endpoint_auth_method: "none", required_scopes: ["read"] },
+      });
+      expect(proposal.provenance["/auths/oauth"]).toBe("detected");
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_from_metadata"]);
+      expect(wellKnownRequests(seen)).toEqual([]);
+    });
+
+    it("proposes the auth of metadata naming a blocked authorization server, with its warning", async () => {
+      const url = "https://mcp.lazyblocked.test/mcp";
+      const { fetchImpl, seen } = openServerWith(url, {
+        "GET https://mcp.lazyblocked.test/.well-known/oauth-protected-resource/mcp": () =>
+          json({ resource: url, authorization_servers: ["https://10.0.0.1"] }),
+      });
+      const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
+      // The server published that it is protected: the auth stands, unconnectable as advertised.
+      expect(proposal.manifest.auths).toMatchObject({
+        oauth: { type: "oauth2", resource: url, token_endpoint_auth_method: "client_secret_post" },
+      });
+      expect(proposal.provenance["/auths/oauth"]).toBe("detected");
+      expect(proposal.warnings.map((w) => w.code)).toEqual([
+        "authorization_server_blocked",
+        "authentication_from_metadata",
+      ]);
+      expect(seen.some((key) => key.includes("10.0.0.1"))).toBe(false);
+    });
+
+    it("declares the resource of a pre-registered client, its warnings before the metadata one", async () => {
+      const url = "https://mcp.lazymanual.test/mcp";
+      const origin = "https://mcp.lazymanual.test";
+      const { fetchImpl } = openServerWith(url, {
+        [`GET ${origin}/.well-known/oauth-protected-resource/mcp`]: () =>
+          json({ resource: url, authorization_servers: [origin], scopes_supported: ["read"] }),
+        [`GET ${origin}/.well-known/oauth-authorization-server`]: () =>
+          json({
+            issuer: origin,
+            authorization_endpoint: `${origin}/authorize`,
+            token_endpoint: `${origin}/token`,
+            code_challenge_methods_supported: ["S256"],
+          }),
+      });
+      const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
+      expect(proposal.manifest.auths).toMatchObject({
+        oauth: {
+          type: "oauth2",
+          issuer: origin,
+          resource: url,
+          token_endpoint_auth_method: "client_secret_post",
+        },
+      });
+      expect(proposal.warnings.map((w) => w.code)).toEqual([
+        "manual_client_required",
+        "authentication_from_metadata",
+      ]);
+    });
+
+    it("ignores a document whose resource names another server", async () => {
+      const url = "https://mcp.lazyother.test/mcp";
+      const origin = "https://mcp.lazyother.test";
+      const { fetchImpl } = openServerWith(url, {
+        [`GET ${origin}/.well-known/oauth-protected-resource/mcp`]: () =>
+          json({ resource: "https://elsewhere.test/mcp", authorization_servers: [origin] }),
+        [`GET ${origin}/.well-known/oauth-protected-resource`]: () =>
+          json({ resource: "https://elsewhere.test", authorization_servers: [origin] }),
+        [`GET ${origin}/.well-known/oauth-authorization-server`]: () => asMetadata(origin),
+      });
+      const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
+      expect(proposal.manifest.auths).toBeUndefined();
+      expect(Object.keys(proposal.provenance).some((key) => key.startsWith("/auths"))).toBe(false);
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
+    });
+
+    it("keeps an open server without metadata unauthenticated, never guessing an auth", async () => {
+      const url = "https://mcp.lazynone.test/mcp";
+      const origin = "https://mcp.lazynone.test";
+      // An origin authorization server alone is the challenge path's guess, not a reason here.
+      const { fetchImpl, seen } = openServerWith(url, {
+        [`GET ${origin}/.well-known/oauth-authorization-server`]: () => asMetadata(origin),
+      });
+      const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
+      expect(proposal.manifest.auths).toBeUndefined();
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
+      expect(wellKnownRequests(seen)).toEqual([
+        `GET ${origin}/.well-known/oauth-protected-resource/mcp`,
+        `GET ${origin}/.well-known/oauth-protected-resource`,
+      ]);
+      expect(seen).not.toContain(`GET ${origin}/.well-known/oauth-authorization-server`);
+    });
+
+    it("still proposes the open server when its metadata cannot be read", async () => {
+      const url = "https://mcp.lazy5xx.test/mcp";
+      const origin = "https://mcp.lazy5xx.test";
+      const { fetchImpl } = openServerWith(url, {
+        [`GET ${origin}/.well-known/oauth-protected-resource/mcp`]: () => json({}, 503),
+        [`GET ${origin}/.well-known/oauth-protected-resource`]: () => json({}, 500),
+      });
+      const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
+      expect(proposal.manifest.auths).toBeUndefined();
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
+    });
+
+    it("answers 502 when the server's metadata names an unreadable authorization server", async () => {
+      const url = "https://mcp.lazyas5xx.test/mcp";
+      const origin = "https://mcp.lazyas5xx.test";
+      const { fetchImpl } = openServerWith(url, {
+        [`GET ${origin}/.well-known/oauth-protected-resource/mcp`]: () =>
+          json({ resource: url, authorization_servers: [origin] }),
+        [`GET ${origin}/.well-known/oauth-authorization-server`]: () => json({}, 503),
+        [`GET ${origin}/.well-known/openid-configuration`]: () => json({}, 503),
+      });
+      // Its metadata declared it protected: not an open server for want of its issuer.
+      const err = await refusal(discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl }));
+      expect({ status: err.status, code: err.code }).toEqual({ status: 502, code: "bad_gateway" });
+      expect(err.message).toContain("authorization server metadata");
+    });
+
+    it("still proposes the open server when the metadata lookup outlasts the deadline", async () => {
+      const url = "https://mcp.lazyslow.test/mcp";
+      const { fetchImpl } = openServerWith(url, {});
+      const wellKnown = (target: string) => target.includes("oauth-protected-resource");
+      const slow = hanging(fetchImpl, wellKnown);
+      // The deadline passes exactly when the lookup reaches its first well-known location.
+      const deadline = new AbortController();
+      const proposal = await discoverRemoteIntegration(
+        { url, orgSlug: "acme" },
+        {
+          fetchImpl: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+            if (wellKnown(String(input))) deadline.abort(new Error("deadline"));
+            return slow(input, init);
+          }) as typeof fetch,
+          signal: deadline.signal,
+        },
+      );
+      expect(deadline.signal.aborted).toBe(true);
+      expect(proposal.manifest.auths).toBeUndefined();
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
+    });
+
+    it("answers 502 when the deadline cuts the authorization server lookup of a matching document", async () => {
+      const url = "https://mcp.lazyslowas.test/mcp";
+      const origin = "https://mcp.lazyslowas.test";
+      const { fetchImpl } = openServerWith(url, {
+        [`GET ${origin}/.well-known/oauth-protected-resource/mcp`]: () =>
+          json({ resource: url, authorization_servers: [origin] }),
+      });
+      const asLookup = (target: string) =>
+        target.includes("/.well-known/oauth-authorization-server");
+      const slow = hanging(fetchImpl, asLookup);
+      const deadline = new AbortController();
+      const err = await refusal(
+        discoverRemoteIntegration(
+          { url, orgSlug: "acme" },
+          {
+            fetchImpl: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+              if (asLookup(String(input))) deadline.abort(new Error("deadline"));
+              return slow(input, init);
+            }) as typeof fetch,
+            signal: deadline.signal,
+          },
+        ),
+      );
+      expect(deadline.signal.aborted).toBe(true);
+      // Its metadata declared it protected: never an open server for want of time.
+      expect({ status: err.status, code: err.code }).toEqual({ status: 502, code: "bad_gateway" });
+      expect(err.message).toContain("authorization server metadata");
+    });
   });
 
   it.each([429, 503])(

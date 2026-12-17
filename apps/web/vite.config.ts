@@ -202,7 +202,7 @@ export default defineConfig({
           groups: [
             {
               name: "react-vendor",
-              test: /node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//,
+              test: /node_modules\/(react|react-dom|react-router|scheduler)\//,
             },
             // Query, narrowed from all of `@tanstack/*`: the entry graph needs
             // the query client, while `@tanstack/react-virtual` is reached from

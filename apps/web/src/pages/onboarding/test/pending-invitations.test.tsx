@@ -69,6 +69,7 @@ function page(
       canCreateOrg: account.canCreateOrg ?? true,
     },
     loading: false,
+    signedOutOnPurpose: false,
   });
   try {
     return render(node, { queryClient: qc });
@@ -81,7 +82,7 @@ describe("org creation step of an account with no organization", () => {
   it("shows a pending invitation in place of the form, with the way to create instead", () => {
     const html = page(<OnboardingCreateStep />, [INVITATION]);
 
-    expect(html).toContain(settingsFr["onboarding.invitationsTitle_one"]);
+    // The step's heading is the header's (a portal, not drawn here): the page holds the list.
     expect(html).toContain("Acme");
     // The organization is drawn as everywhere else: its own icon.
     expect(html).toContain("🚀");
@@ -96,14 +97,14 @@ describe("org creation step of an account with no organization", () => {
     expect(decline).not.toContain("bg-primary");
     expect(join).toContain("bg-primary");
     for (const button of [decline!, join!]) expect(button).toMatch(/[" ]h-11[" ]/);
-    expect(html).not.toContain(settingsFr["onboarding.createTitle"]);
-    // Inside the onboarding frame, as the skeleton before it and the form after it,
-    // without the frame's Back/Next row: the list is what moves on.
+    expect(html).not.toContain('id="org-name"');
+    // Inside the onboarding's page, as the skeleton before it and the form after it,
+    // without the page's Back/Next row: the list is what moves on.
     expect(html).toContain("Étape 1 sur");
     expect(html).not.toContain("border-t pt-4");
   });
 
-  it("counts several invitations and names no inviter it does not know", () => {
+  it("lists several invitations and names no inviter it does not know", () => {
     const html = page(<OnboardingCreateStep />, [
       INVITATION,
       {
@@ -115,7 +116,7 @@ describe("org creation step of an account with no organization", () => {
       },
     ]);
 
-    expect(html).toContain("Vous avez 2 invitations en attente");
+    expect(html.match(/aria-label="Rejoindre /g)).toHaveLength(2);
     expect(html).toContain("Globex");
     expect(html.match(/ vous invite/g)).toHaveLength(1);
   });
@@ -123,7 +124,6 @@ describe("org creation step of an account with no organization", () => {
   it("shows the form when no invitation is pending", () => {
     const html = page(<OnboardingCreateStep />, []);
 
-    expect(html).toContain(settingsFr["onboarding.createTitle"]);
     expect(html).toContain('id="org-name"');
     expect(html).not.toContain(settingsFr["onboarding.invitationsCreateOwn"]);
   });
@@ -133,8 +133,6 @@ describe("org creation step of an account with no organization", () => {
 
     expect(html).toContain("animate-pulse");
     expect(html).not.toContain('id="org-name"');
-    // Neither heading is known yet: none is drawn from a default.
-    expect(html).not.toContain(settingsFr["onboarding.createTitle"]);
     expect(html).toContain("Étape 1 sur");
     // The form's frame: its field as a box, its « Créer » not yet usable.
     expect(html).toContain("h-10 w-full");

@@ -31,6 +31,7 @@
 import { buildConnectUrl, connectClaimsFor } from "./connect-session.ts";
 import { fetchIntegrationManifest, type IntegrationManifestCache } from "../integration-service.ts";
 import { connectTarget } from "../integration-connections.ts";
+import { FRESH_CONNECT_CODES } from "../integration-connection-resolver.ts";
 import { acquiresByConnectLogin, partitionScopesByAuthCatalog } from "@appstrate/core/integration";
 import { ApiError, type ResolutionFieldError } from "../../lib/errors.ts";
 import type { ConnectOfferPolicy } from "../../lib/connect-offer-policy.ts";
@@ -55,7 +56,7 @@ const FIELD_PREFIX = "integrations.";
  * Decide whether one 409 item is something the CALLING actor can clear by
  * opening a link, and with which claims. Pure.
  *
- * `not_connected`, or `auth_key_mismatch` on the dep's own auth, qualifies as a fresh
+ * The {@link FRESH_CONNECT_CODES} (`auth_key_mismatch` on the dep's own auth) qualify as a fresh
  * connect (no `connection_id`). `needs_reconnection` qualifies only on a connection the actor
  * owns and can identify, with the id to re-consent in place and no scopes of this agent: a
  * foreign-owned row is somebody else's account, and minting against it would let the caller
@@ -69,17 +70,15 @@ export function connectOfferTarget(e: ResolutionFieldError): ConnectOfferTarget 
   if (!e.field.startsWith(FIELD_PREFIX)) return null;
   const integrationId = e.field.slice(FIELD_PREFIX.length);
   if (!integrationId || !e.auth_key) return null;
-  switch (e.code) {
-    case "not_connected":
-    case "auth_key_mismatch":
-      return { integrationId, authKey: e.auth_key, scopes: e.required_scopes ?? [] };
-    case "needs_reconnection":
-      return !e.remedy && e.owned_by_actor === true && e.connection_id
-        ? { integrationId, authKey: e.auth_key, scopes: [], connectionId: e.connection_id }
-        : null;
-    default:
-      return null;
+  if (FRESH_CONNECT_CODES.has(e.code)) {
+    return { integrationId, authKey: e.auth_key, scopes: e.required_scopes ?? [] };
   }
+  return e.code === "needs_reconnection" &&
+    !e.remedy &&
+    e.owned_by_actor === true &&
+    e.connection_id
+    ? { integrationId, authKey: e.auth_key, scopes: [], connectionId: e.connection_id }
+    : null;
 }
 
 /**

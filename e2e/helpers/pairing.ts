@@ -10,11 +10,6 @@ import { expect, type APIResponse, type Locator, type Page } from "@playwright/t
 import type { ApiClient } from "./api-client.ts";
 import { SUBSCRIPTION_MODE, cornerClose, pickConnectMode, rowConnect } from "./models.ts";
 
-/**
- * A personal subscription is added from Preferences › « Mes clés de modèles », on the row of the
- * configuration it joins (« Connecter », then the subscription among its ways to connect).
- */
-export const SETTINGS_PATH = "/preferences/models";
 export const STORAGE_KEY = "appstrate:web:pendingPairings";
 export const SUCCESS_TOAST = "Abonnement connecté avec succès";
 /** The label the simulated helper names the credential with. */
@@ -35,7 +30,7 @@ interface DisplayedPairing {
 }
 
 /**
- * The Anthropic configuration's row on the Preferences page, where a Claude Code subscription is
+ * The Anthropic configuration's row on the « Paramètres › Moi ici › Mes clés de modèles » page, where a Claude Code subscription is
  * paired: one line per configuration, found by its title (it has no open/fold toggle).
  */
 export function anthropicRow(page: Page): Locator {

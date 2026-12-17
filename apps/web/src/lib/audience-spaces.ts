@@ -5,9 +5,9 @@
 // whether it runs there. The access (the team axis and the team spaces chosen one by one) is one
 // write, which also places the package in the spaces it joins, switched on where the reader may
 // activate; a withdrawal by a reader without the home's share is a step of its own
-// (`DELETE …/shares/{spaceId}`); each switch moved is one step, after the access. Where the dialog
-// chooses no access (a system package, one the deployment activates everywhere) a space has its
-// switch alone. A move of the owner is planned on the row it leaves (`projectMove`).
+// (`DELETE …/shares/{spaceId}`); each switch moved is one step, after the access. A system package is
+// in every space: its ticks stand, locked, and only its switches move. A move of the owner is
+// planned on the row it leaves (`projectMove`).
 
 import type { LibraryPackageItem, LibraryPlacement } from "../hooks/use-library";
 import {
@@ -32,7 +32,7 @@ type AudienceRow = Pick<
   "access" | "home_space_id" | "allowed_actions" | "placements" | "activation"
 >;
 
-/** A team space as the dialog names it; `member`: the reader belongs to it (a share needs it). */
+/** A team space as « Accès » names it; `member`: the reader belongs to it (a share needs it). */
 export type AudienceSpace = TeamSpace & { member: boolean };
 
 type SpaceVerb = "activate" | "share" | "deactivate" | "remove";
@@ -81,17 +81,18 @@ export type AudienceSpaceRow = AudienceSpace &
   };
 
 /**
- * The placement's own state: an inactive one is off. `keptOffAxis` false: a team space the access
- * cannot name (a system package's), whose offer placement the team axis takes away when it goes.
+ * The placement's own state: an inactive one is off. `everywhere`: a system package, in every space
+ * whatever the access; the team axis leaving switches its offer placements off.
  */
 function projectedAfter(
   placement: LibraryPlacement | undefined,
   next: ReachAxes,
-  keptOffAxis: boolean,
+  everywhere: boolean,
 ): SpaceAfter {
-  if (!placement || placement.state === "none") return next.all_team_spaces ? "viaOffer" : "absent";
+  if (!placement || placement.state === "none")
+    return next.all_team_spaces ? "viaOffer" : everywhere ? "off" : "absent";
   const offered = placement.via === "organization";
-  if (offered && !next.all_team_spaces && !keptOffAxis) return "absent";
+  if (offered && !next.all_team_spaces && everywhere) return "off";
   if (placement.state === "inactive") return "off";
   return offered && next.all_team_spaces ? "viaOffer" : "active";
 }
@@ -102,18 +103,21 @@ export const runs = (after: SpaceAfter) => after === "active" || after === "viaO
 /** The package is there, switched on or off, or waiting for its members. */
 const held = (after: SpaceAfter) => after !== "absent";
 
-/** A switch: unticking switches off; a space the reader may share to but not switch on takes `share`. */
-function spaceVerb(
+/**
+ * The tick, the access: unticking removes where the reader may; ticking places it switched on, or
+ * shared, waiting for its members, where the reader may share to the space but not switch it on.
+ */
+function accessVerb(
   row: AudienceRow,
   space: AudienceSpace,
   placement: LibraryPlacement | undefined,
   projected: SpaceAfter,
+  removable: boolean,
 ): { verb: SpaceVerb | null; refusal: ActivationRefusal | null } {
-  const turnsOn = !runs(projected);
-  const gate = activationGate(row, space.id, turnsOn);
-  if (gate.allowed) return { verb: turnsOn ? "activate" : "deactivate", refusal: null };
+  if (held(projected)) return { verb: removable ? "remove" : null, refusal: null };
+  const gate = activationGate(row, space.id, true);
+  if (gate.allowed) return { verb: "activate", refusal: null };
   const shareable =
-    turnsOn &&
     mayChooseSpaces(row) &&
     space.member &&
     row.home_space_id !== space.id &&
@@ -127,18 +131,6 @@ const AFTER_VERB: Record<SpaceVerb, SpaceAfter> = {
   deactivate: "off",
   remove: "absent",
 };
-
-/** The access: unticking removes; ticking places it as {@link spaceVerb} switches it on. */
-function accessVerb(
-  row: AudienceRow,
-  space: AudienceSpace,
-  placement: LibraryPlacement | undefined,
-  projected: SpaceAfter,
-  removable: boolean,
-): { verb: SpaceVerb | null; refusal: ActivationRefusal | null } {
-  if (!held(projected)) return spaceVerb(row, space, placement, projected);
-  return { verb: removable ? "remove" : null, refusal: null };
-}
 
 function spaceSwitch(
   row: LibraryPackageItem,
@@ -181,11 +173,11 @@ export interface AudienceInput {
   /** The team space a move in the draft leaves: listed after the home, ticked while it keeps it. */
   leftSpaceId?: string | null;
   workingSpaceId: string | null;
-  /** The space « Activer » opened the dialog for. */
+  /** The space « Activer » asked « Accès » for. */
   activation?: { spaceId: string; personal: boolean };
 }
 
-/** Everything the dialog shows and a save sends, from one library row. */
+/** Everything « Accès » shows and a save sends, from one library row. */
 export function audiencePlan(
   row: LibraryPackageItem,
   spaces: readonly AudienceSpace[],
@@ -204,14 +196,12 @@ export function audiencePlan(
   const ordered = [...spaces].sort((a, b) => rank(a.id) - rank(b.id));
   // A system package is the deployment's in every space: switched on there, never chosen.
   const choosable = row.source !== "system";
-  // A tick is the access where the dialog chooses one, a switch elsewhere.
-  const byAccess = choosable && offerShown;
   const activationSpaceId = input.activation?.spaceId;
   const placementOf = (spaceId: string) =>
     row.placements.find((entry) => entry.space_id === spaceId);
   const rows: AudienceSpaceRow[] = ordered.map((space) => {
     const placement = placementOf(space.id);
-    const projected = projectedAfter(placement, chosen, choosable);
+    const projected = projectedAfter(placement, chosen, !choosable);
     // The access names team spaces only; the team axis covers them all, none is removed alone.
     const removable =
       choosable &&
@@ -224,26 +214,23 @@ export function audiencePlan(
     const byMove = previous && !current.all_team_spaces && !chosen.all_team_spaces;
     const { verb, refusal } = byMove
       ? { verb: held(projected) ? ("remove" as const) : ("share" as const), refusal: null }
-      : byAccess
-        ? accessVerb(row, space, placement, projected, removable)
-        : spaceVerb(row, space, placement, projected);
+      : accessVerb(row, space, placement, projected, removable);
     const tick = verb && !byMove ? ticks[space.id] : undefined;
-    // « Activer » opened the dialog for a space holding the package switched off: it switches it on.
+    // « Activer » asked for a space holding the package switched off: it switches it on.
     const switchedOn =
-      byAccess &&
       space.id === activationSpaceId &&
       projected === "off" &&
       activationGate(row, space.id, true).allowed;
     const write: SpaceVerb | null = switchedOn
       ? "activate"
-      : tick !== undefined && tick !== (byAccess ? held(projected) : runs(projected))
+      : tick !== undefined && tick !== held(projected)
         ? verb
         : null;
     const unplaced = !placement || placement.state === "none";
     const joins = choosable && (write === "share" || (write === "activate" && unplaced));
     const accessAfter = write ? AFTER_VERB[write] : projected;
     // The switch, where the access leaves the package: a share waiting for its members has none.
-    const switchable = byAccess && held(accessAfter) && accessAfter !== "awaitingMembers";
+    const switchable = held(accessAfter) && accessAfter !== "awaitingMembers";
     const switched = spaceSwitch(
       row,
       space.id,
@@ -263,7 +250,7 @@ export function audiencePlan(
       here: space.id === input.workingSpaceId,
       home: space.id === row.home_space_id,
       previous,
-      checked: byAccess ? held(after) : runs(after) || after === "awaitingMembers",
+      checked: held(after),
       ...switched,
     };
   });
@@ -315,10 +302,8 @@ export function audiencePlan(
     offerShown,
     /** « {home} uniquement » is a mode: a system package has no home, each space switches it. */
     ownShown: choosable,
-    /** Each team space has a tick (its access) and a switch; otherwise its switch alone. */
-    byAccess,
     rows,
-    /** The reader's own personal space, when the package is there: its switch alone. */
+    /** The reader's own personal space, when the package is there: its tick locked, its switch. */
     personal: own,
     /**
      * The access as it stands, the one a narrowing is measured from: the owner a move leaves holds
@@ -335,13 +320,8 @@ export function audiencePlan(
       ...kept,
       space_ids: kept.space_ids.filter((spaceId) => !withdrawals.includes(spaceId)),
     },
-    /**
-     * The team spaces a narrowing names: the rows, the home, a personal space and a system placement
-     * of the space's own (it stands whatever the access) aside.
-     */
-    teamSpaces: rows.filter(
-      (entry) => entry.id !== row.home_space_id && placementOf(entry.id)?.via !== "system",
-    ),
+    /** The team spaces a narrowing names: those the save leaves without the package. */
+    teamSpaces: rows.filter((entry) => !entry.home && !held(entry.after)),
     steps: [
       ...(access ? [{ kind: "access" as const, access }] : []),
       ...switches.map((change) => ({ kind: "space" as const, ...change })),

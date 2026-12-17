@@ -17,15 +17,19 @@ import {
   type AppstrateMcpClient,
 } from "@appstrate/mcp-transport";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { partitionScopesByAuthCatalog } from "@appstrate/core/integration";
 import { SsrfBlockedError } from "@appstrate/core/ssrf";
 import { OBSERVED_TOOLS_MAX_COUNT, observedToolNameSchema } from "@appstrate/core/sidecar-types";
-import { requiredScopesFromChallenge } from "@appstrate/core/www-authenticate";
+import {
+  parseBearerChallenge,
+  requiredScopesFromChallenge,
+} from "@appstrate/core/www-authenticate";
 import { templateHost } from "@appstrate/afps-runtime/resolvers";
 import type { Actor } from "../../lib/actor.ts";
 import { credentialMember, type CredentialStatus } from "../../lib/credential-status-header.ts";
 import { findCause } from "@appstrate/core/error-cause";
 import { egressFetchImpl, isCleartextToUntrustedHost } from "../../lib/egress-host-guard.ts";
-import { ApiError } from "../../lib/errors.ts";
+import { ApiError, type ResolutionFieldError } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import {
   proxyProblem,
@@ -93,19 +97,23 @@ class McpExchangeTooLargeError extends Error {
   }
 }
 
-/** The server refused the connection's credential (HTTP 401 or 403). */
+/** The server refused the exchange's credential, or its lack of one (HTTP 401 or 403). */
 class McpCredentialRejectedError extends Error {
+  /** The scopes the server's `WWW-Authenticate` challenge asks for. */
+  readonly requiredScopes: string[] | undefined;
+  readonly insufficientScope: boolean;
   constructor(
     readonly status: number,
+    challenge: string | null,
+    readonly connectionId: string | null,
     /** The proxy's verdict after its forced refresh, on a 401 it judged. */
-    readonly credential: CredentialStatus | undefined,
-    /** The scopes the server's `WWW-Authenticate` challenge asks for. */
-    readonly requiredScopes: string[] | undefined,
-    /** The connection whose credential was refused: what a reconnect with those scopes targets. */
-    readonly connectionId: string,
+    readonly credential?: CredentialStatus,
   ) {
-    super(`the MCP server refused the connection's credential (HTTP ${status})`);
+    super(`the MCP server refused the call (HTTP ${status})`);
     this.name = "McpCredentialRejectedError";
+    this.requiredScopes = requiredScopesFromChallenge(status, challenge);
+    this.insufficientScope =
+      status === 403 && parseBearerChallenge(challenge ?? "")?.error === "insufficient_scope";
   }
 }
 
@@ -290,7 +298,7 @@ export interface McpOperation {
   signal: AbortSignal;
   /**
    * `work`, unless an exchange fails the operation first: an answer over the exchange bound, or
-   * the server refusing the connection's credential (proxied path). The SDK may swallow either
+   * a 401 or 403. The SDK may swallow either
    * (an SSE stream erroring) and wait for its timeout; the operation answers at once.
    */
   guard<T>(work: Promise<T>): Promise<T>;
@@ -403,9 +411,9 @@ export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperati
       fail(
         new McpCredentialRejectedError(
           result.status,
-          result.credential,
-          requiredScopesFromChallenge(result.status, result.headers.get("www-authenticate")),
+          result.headers.get("www-authenticate"),
           result.connectionId,
+          result.credential,
         ),
       );
     }
@@ -563,6 +571,9 @@ export function directMcpOperation(
       throw failed(err);
     }
     reached(null, String(res.status));
+    if (res.status === 401 || res.status === 403) {
+      fail(new McpCredentialRejectedError(res.status, res.headers.get("www-authenticate"), null));
+    }
     // The journal keeps the status received: a body failing later is not journaled again.
     const relayed = relayAnswer(res.body, {
       request: init?.body,
@@ -654,19 +665,35 @@ export function isCredentialRejection(err: unknown): boolean {
 /** JSON-RPC "Invalid params": to a `tools/call`, the server refused its arguments or tool name. */
 const JSON_RPC_INVALID_PARAMS = -32602;
 
+/** What an exchange carries, which decides what a 401 or 403 asks for. */
+export type RemoteAccess =
+  | { kind: "connection" }
+  | { kind: "unauthenticated" }
+  | {
+      kind: "served_without_connection";
+      connect: ResolutionFieldError;
+      /** The connect target's auth: a challenge's scopes outside its catalog are not asked. */
+      auth: Parameters<typeof partitionScopesByAuthCatalog>[0];
+    };
+
+/** MCP 2025-11-25, Error Handling: a 401, or a 403 `insufficient_scope`, asks for a credential. */
+function asksForCredential(status: number, rejected: McpCredentialRejectedError | undefined) {
+  return status === 401 || (status === 403 && rejected?.insufficientScope === true);
+}
+
 /**
  * The error a failed MCP operation answers: the proxy's own refusal as it is, a server fault as a
- * problem naming the server's origin only, with its `Proxy-Status`. A 401 or 403 of a server whose
- * integration declares no auth is the server asking for one: `bad_gateway`. A JSON-RPC error is
- * `upstream_mcp_error`, but Invalid params answered to the `tools/call` itself, which refuses the
- * caller's own request: `upstream_invalid_params`.
+ * problem naming the server's origin only, with its `Proxy-Status`. A credential asked of an
+ * exchange carrying none ({@link asksForCredential}; else `bad_gateway`): `upstream_authentication_required`
+ * without auths, else `upstream_connection_required`. A JSON-RPC error is `upstream_mcp_error`, but Invalid params
+ * answered to the `tools/call` itself, which refuses the caller's own request: `upstream_invalid_params`.
  */
 export function mcpServerFailure(
   err: unknown,
   input: {
     integrationId: string;
     url: string;
-    unauthenticated?: boolean;
+    access: RemoteAccess;
     failed?: string;
     /** Completes the detail of an answer over the exchange bound. */
     tooLarge?: string;
@@ -700,15 +727,41 @@ export function mcpServerFailure(
       headers: upstreamProxyStatus({ error: "http_response_body_size" }),
     });
   }
-  const status = err instanceof McpCredentialRejectedError ? err.status : httpStatusOf(err);
+  const rejected = err instanceof McpCredentialRejectedError ? err : undefined;
+  const status = rejected?.status ?? httpStatusOf(err);
   if (status === 401 || status === 403) {
-    if (input.unauthenticated) {
-      return gatewayFault(
-        `${server} asks for a credential (HTTP ${status}), but the integration declares no authentication.`,
-        upstreamProxyStatus({ error: "http_protocol_error", receivedStatus: status }),
-      );
+    const asked = upstreamProxyStatus({ error: "http_protocol_error", receivedStatus: status });
+    const withoutCredential =
+      input.access.kind === "served_without_connection" || input.access.kind === "unauthenticated";
+    if (withoutCredential && !asksForCredential(status, rejected)) {
+      return gatewayFault(`${server} refused the call (HTTP 403).`, asked);
     }
-    const rejected = err instanceof McpCredentialRejectedError ? err : undefined;
+    if (input.access.kind === "served_without_connection") {
+      const { connect, auth } = input.access;
+      const { declared } = partitionScopesByAuthCatalog(auth, rejected?.requiredScopes);
+      const requiredScopes = [...new Set([...(connect.required_scopes ?? []), ...declared])];
+      return new ApiError({
+        status: 502,
+        code: "upstream_connection_required",
+        title: "Upstream Connection Required",
+        detail: `${server} asks for a credential (HTTP ${status}), and no connection of integration '${input.integrationId}' is in reach: connect an account on this integration to call it.`,
+        errors: [declared.length > 0 ? { ...connect, required_scopes: requiredScopes } : connect],
+        extensions: { upstream_status: status },
+        headers: asked,
+      });
+    }
+    if (input.access.kind === "unauthenticated") {
+      return new ApiError({
+        status: 502,
+        code: "upstream_authentication_required",
+        title: "Upstream Authentication Required",
+        detail:
+          `${server} asks for a credential (HTTP ${status}), but the integration declares no authentication: ` +
+          "declare the authentication its provider documents on the integration, in the integration editor.",
+        extensions: { upstream_status: status },
+        headers: asked,
+      });
+    }
     const credential = rejected?.credential;
     const requiredScopes = rejected?.requiredScopes;
     const connectionId = rejected?.connectionId;

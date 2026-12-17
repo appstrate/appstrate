@@ -11,8 +11,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { UploadFn } from "@appstrate/ui/schema-form";
 import { uploadInSpace } from "../api/uploads";
 import { invalidateOrgDetail } from "../lib/query-keys";
+import { useCurrentSpaceId } from "./use-scope";
 
-/** Into the space the caller names (the chat stages in the caller's personal space), else the current one. */
+/** The chat stages in the caller's personal space; else the address's. */
 export function useUploadInSpace(): (
   file: File,
   spaceId: string | undefined,
@@ -29,8 +30,8 @@ export function useUploadInSpace(): (
   );
 }
 
-/** {@link useUploadInSpace} into the current space, as a form's file field takes it. */
 export function useUploadClient(): UploadFn {
   const upload = useUploadInSpace();
-  return useCallback((file, signal) => upload(file, undefined, signal), [upload]);
+  const spaceId = useCurrentSpaceId() ?? undefined;
+  return useCallback((file, signal) => upload(file, spaceId, signal), [upload, spaceId]);
 }

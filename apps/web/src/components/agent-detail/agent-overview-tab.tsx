@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { Link, useLocation, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { ChartNoAxesCombined, Database, PlayCircle } from "lucide-react";
 import type { AgentDetail } from "@appstrate/shared-types";
@@ -10,21 +11,24 @@ import {
   useAgentLatestRunAcross,
   useAgentRunsInFlightAcross,
 } from "../../hooks/use-paginated-runs";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
+import { useAgentReach } from "../../hooks/use-agent-reach";
+import { useStudioPath } from "../../hooks/use-scope";
+import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 import { useAgentMemories, useAgentPinned } from "../../hooks/use-persistence";
 import { RunStatusBadge } from "../status-badge";
 import { formatDateField } from "../../lib/format-date";
 import { ScheduledAt } from "../scheduled-at";
-import { latestMemoryDate } from "../../lib/agent-overview";
-import { runDetailPath } from "../../lib/package-paths";
+import { AGENT_RUN_PARAMS, counterQuery, latestMemoryDate } from "../../lib/agent-overview";
+import { runRest } from "../../lib/addresses";
 import { linkedSpacePath } from "../../lib/across-spaces";
-import { agentSettingsHref } from "../../lib/settings-section-href";
+import { agentConfigurationHref } from "../../lib/settings-section-href";
 import { searchOf } from "../../lib/url-search";
 import { OperationalStat } from "../operational-stat";
 import { DetailSectionCard } from "../detail-section-card";
 import { SkeletonBadge, SkeletonLine } from "../skeleton-line";
 import { AvailabilityCard, AvailabilityCardSkeleton } from "../package-detail/availability-card";
+import { DefinitionCard } from "../package-detail/definition-card";
 
 /** A figure read from a query: a placeholder while it loads, « unknown » when the read failed. */
 function QueryValue({
@@ -47,23 +51,65 @@ function QueryValue({
 export function AgentOverviewTab({
   packageId,
   detail,
-  isHistorical,
 }: {
   packageId: string;
   detail: AgentDetail;
-  isHistorical: boolean;
 }) {
-  const { t } = useTranslation("agents");
-  if (isHistorical) {
-    return (
-      <div className="p-3">
-        <p className="text-muted-foreground rounded-lg border p-4 text-sm">
-          {t("detail.overview.historicalUnavailable")}
-        </p>
-      </div>
-    );
-  }
-  return <OperationalSummary packageId={packageId} detail={detail} />;
+  return (
+    <div className="flex flex-col gap-8">
+      <AgentDefinitionCard packageId={packageId} detail={detail} />
+      <OperationalSummary packageId={packageId} detail={detail} />
+    </div>
+  );
+}
+
+/** What the agent is, read-only: its description and what it uses. */
+export function AgentDefinitionCard({
+  packageId,
+  detail,
+}: {
+  packageId: string;
+  detail: AgentDetail;
+}) {
+  const { t } = useTranslation(["agents", "common"]);
+  const packagePath = usePackagePagePath();
+  const skills = detail.dependencies.skills ?? [];
+  const integrations = detail.dependencies.integrations;
+  const uses = (
+    label: string,
+    items: readonly { id: string; name?: string }[],
+    type: "skill" | "integration",
+  ) => (
+    <OperationalStat
+      size="sm"
+      label={label}
+      value={
+        items.length === 0 ? (
+          <span className="text-muted-foreground">—</span>
+        ) : (
+          <span className="flex flex-wrap gap-x-3 gap-y-1">
+            {items.map((item) => {
+              // Its Studio page, named only to a reader it opens for.
+              const to = packagePath(type, item.id);
+              return to ? (
+                <Link key={item.id} to={to} className="text-primary hover:underline">
+                  {item.name || item.id}
+                </Link>
+              ) : (
+                <span key={item.id}>{item.name || item.id}</span>
+              );
+            })}
+          </span>
+        )
+      }
+    />
+  );
+  return (
+    <DefinitionCard packageId={packageId} description={detail.description}>
+      {uses(t("common:nav.skills"), skills, "skill")}
+      {uses(t("common:nav.integrations"), integrations, "integration")}
+    </DefinitionCard>
+  );
 }
 
 /** The live counters, read only where they are shown. */
@@ -72,8 +118,8 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
   const location = useLocation();
   // The detail counts the space it was read in. In « Tous les espaces » the figures follow the
   // tabs instead: the agent's runs, schedules and memory in every space the reader reaches.
-  const { on: spanning } = useOverviewMode();
-  const workingSpaceId = useCurrentSpaceId();
+  const spanning = useSpansSpaces();
+  const studio = useStudioPath();
   const latest = useAgentLatestRunAcross(packageId, { enabled: spanning });
   const active = useAgentRunsInFlightAcross(packageId, { enabled: spanning });
   const latestRun = latest.data?.data[0];
@@ -112,13 +158,11 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
   const activeScheduleCount = schedules?.filter((schedule) => schedule.enabled).length;
   const latestMemory = pinned && memories ? latestMemoryDate(pinned, memories) : undefined;
 
-  const destination = (hash: string, key?: string, value?: string) => {
-    const search = new URLSearchParams(location.search);
-    if (hash === "#runs") search.delete("agentRunStatus");
-    if (hash === "#memory") search.delete("agentMemory");
-    if (key && value) search.set(key, value);
-    return { pathname: location.pathname, search: searchOf(search), hash };
-  };
+  const destination = (hash: "#runs" | "#memory", filter?: readonly [string, string]) => ({
+    pathname: location.pathname,
+    search: searchOf(counterQuery(location.search, hash, filter)),
+    hash,
+  });
   const memoryTo =
     (pinned?.length ?? 0) + (memories?.length ?? 0) > 0 ? destination("#memory") : undefined;
 
@@ -159,11 +203,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               target={
                 lastRun
                   ? {
-                      to: linkedSpacePath(
-                        runDetailPath(packageId, lastRun.id),
-                        lastRun.spaceId,
-                        workingSpaceId,
-                      ),
+                      to: linkedSpacePath(studio(runRest(packageId, lastRun.id)), lastRun.spaceId),
                     }
                   : undefined
               }
@@ -184,7 +224,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 nextSchedule?.next_run_at
-                  ? { to: agentSettingsHref(location.pathname, "schedules") }
+                  ? { to: agentConfigurationHref(location.pathname, "schedules") }
                   : undefined
               }
             />
@@ -209,7 +249,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 (runningRuns ?? 0) > 0
-                  ? { to: destination("#runs", "agentRunStatus", "running") }
+                  ? { to: destination("#runs", [AGENT_RUN_PARAMS.status, "running"]) }
                   : undefined
               }
             />
@@ -222,7 +262,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 activeScheduleCount && activeScheduleCount > 0
-                  ? { to: agentSettingsHref(location.pathname, "schedules") }
+                  ? { to: agentConfigurationHref(location.pathname, "schedules") }
                   : undefined
               }
             />
@@ -247,7 +287,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 pinned && pinned.length > 0
-                  ? { to: destination("#memory", "agentMemory", "pinned") }
+                  ? { to: destination("#memory", ["agentMemory", "pinned"]) }
                   : undefined
               }
             />
@@ -260,7 +300,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 memories && memories.length > 0
-                  ? { to: destination("#memory", "agentMemory", "archive") }
+                  ? { to: destination("#memory", ["agentMemory", "archive"]) }
                   : undefined
               }
             />
@@ -293,10 +333,30 @@ function StatValueSkeleton({ size = "md" }: { size?: "md" | "sm" }) {
  * drawn by the very components the loaded panel uses, labels included — only the values wait.
  */
 export function AgentOverviewSkeleton() {
-  const { t } = useTranslation("agents");
-  const { on: spanning } = useOverviewMode();
+  const { t } = useTranslation(["agents", "common"]);
+  const spanning = useSpansSpaces();
+  // The page's own guess before the detail answers: without `agents:read` the Aperçu is the role's
+  // notice, not the definition.
+  const { fullRead } = useAgentReach();
+  const { scope, name } = useParams<{ scope: string; name: string }>();
+  if (!fullRead) return <Skeleton className="h-[3.25rem] w-full rounded-lg" />;
   return (
     <div className="flex flex-col gap-8">
+      <DefinitionCard
+        packageId={scope && name ? `${scope}/${name}` : undefined}
+        description={<StatValueSkeleton size="sm" />}
+      >
+        <OperationalStat
+          size="sm"
+          label={t("common:nav.skills")}
+          value={<StatValueSkeleton size="sm" />}
+        />
+        <OperationalStat
+          size="sm"
+          label={t("common:nav.integrations")}
+          value={<StatValueSkeleton size="sm" />}
+        />
+      </DefinitionCard>
       <div className="flex flex-col gap-8">
         {/* Drawn out of « Tous les espaces », where the card exists. */}
         {!spanning && <AvailabilityCardSkeleton />}

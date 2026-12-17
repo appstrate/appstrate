@@ -42,6 +42,7 @@ import {
   proxiedMcpOperation,
   untrustedFields,
 } from "../../../src/services/credential-proxy/mcp-over-proxy.ts";
+import { discoverRemoteIntegration } from "../../../src/services/integration-discovery.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedApiKey } from "../../helpers/seed.ts";
@@ -768,6 +769,116 @@ describe("the typed tools of a remote MCP integration", () => {
       runId: null,
       chatSessionId: null,
       method: "POST",
+    });
+  });
+
+  describe("a credential bounded to the server's endpoint exactly (as discovery proposes it)", () => {
+    it("lists and calls the tools of the server it names, a query included", async () => {
+      const url = `${server.url}?tenant=acme`;
+      await seedProxyIntegration(ctx, remote({ url, authorizedUris: [url] }));
+      await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+
+      const { status, remote: tools } = await list();
+      expect(status).toBe(200);
+      expect(tools.map((tool) => tool.remote_name)).toEqual(["search", "create", "forge"]);
+      const res = await post("call", {
+        integration_package_id: ID,
+        name: "search",
+        arguments: { q: "invoices" },
+      });
+      expect(res.status).toBe(200);
+      expect(server.requests.length).toBeGreaterThan(1);
+      expect(
+        server.requests.every((r) => r.headers.get("authorization") === `Bearer ${TOKEN}`),
+      ).toBe(true);
+    });
+
+    it("sends the credential to no other URL of its origin", async () => {
+      await seedProxyIntegration(
+        ctx,
+        remote({ authorizedUris: [`${server.url}?tenant=acme`, `${server.origin}/mcp/other`] }),
+      );
+      await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+
+      const { body, remote: tools } = await list();
+      expect(tools).toEqual([]);
+      expect(body.unlisted.map((entry) => [entry.refusal.status, entry.refusal.code])).toEqual([
+        [403, "unauthorized_target"],
+      ]);
+      expect(server.requests).toEqual([]);
+    });
+
+    /** A server answering MCP at `/mcp/` alone, its `/mcp` redirecting there (FastMCP-style). */
+    const withRedirectingServer = async (
+      status: 307 | 308,
+      use: (origin: string, upstream: FakeMcpServer) => Promise<void>,
+    ) => {
+      const upstream = startFakeMcpServer({
+        tools: ["search"],
+        bearer: TOKEN,
+        challenge: "Bearer",
+      });
+      const front = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(req) {
+          const { pathname } = new URL(req.url);
+          if (pathname === "/mcp")
+            return new Response(null, { status, headers: { Location: "/mcp/" } });
+          if (pathname !== "/mcp/") return new Response("not found", { status: 404 });
+          const body = req.method === "POST" ? await req.text() : undefined;
+          const res = await fetch(upstream.url, { method: req.method, headers: req.headers, body });
+          return new Response(res.body, { status: res.status, headers: res.headers });
+        },
+      });
+      try {
+        await use(`http://127.0.0.1:${front.port}`, upstream);
+      } finally {
+        front.stop(true);
+        upstream.stop();
+      }
+    };
+
+    for (const status of [307, 308] as const) {
+      it(`proposes the endpoint a same-origin ${status} leads to, and lists and calls its tools`, async () => {
+        await withRedirectingServer(status, async (origin, upstream) => {
+          const { manifest } = await discoverRemoteIntegration({
+            url: `${origin}/mcp`,
+            orgSlug: "acme",
+          });
+          const { url } = (manifest.source as { remote: { url: string } }).remote;
+          const auth = (manifest.auths as Record<string, { authorized_uris: string[] }>).primary!;
+          expect(url).toBe(`${origin}/mcp/`);
+          expect(auth.authorized_uris).toEqual([`${origin}/mcp/`]);
+
+          await seedProxyIntegration(ctx, remote({ url, authorizedUris: auth.authorized_uris }));
+          await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+          const { remote: tools } = await list();
+          expect(tools.map((tool) => tool.remote_name)).toEqual(["search"]);
+          const res = await post("call", {
+            integration_package_id: ID,
+            name: "search",
+            arguments: {},
+          });
+          expect(res.status).toBe(200);
+          expect(
+            upstream.authorizations.filter((a) => a === `Bearer ${TOKEN}`).length,
+          ).toBeGreaterThan(1);
+        });
+      });
+    }
+
+    it("cannot reach a redirecting server from the URL given, bounded to that URL", async () => {
+      await withRedirectingServer(307, async (origin, upstream) => {
+        const given = `${origin}/mcp`;
+        await seedProxyIntegration(ctx, remote({ url: given, authorizedUris: [given] }));
+        await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+        const { remote: tools } = await list();
+        // Its declared names alone: the server could not be listed.
+        expect(tools.every((tool) => tool.catalog_unreadable)).toBe(true);
+        // The redirect off the bound is never followed: the credential never reached the server.
+        expect(upstream.authorizations).toEqual([]);
+      });
     });
   });
 

@@ -1,5 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { onboardingPath, type OnboardingStep } from "./addresses";
+
+export type OnboardingStepKey = "create" | OnboardingStep;
+
+/** `plan` only with billing. */
+export function onboardingSteps(billing: boolean): OnboardingStepKey[] {
+  return billing
+    ? ["create", "plan", "model", "members", "done"]
+    : ["create", "model", "members", "done"];
+}
+
+/** `create` names no organization; `null` before `org` is known. */
+export function onboardingStepPath(step: OnboardingStepKey, org: string | null): string | null {
+  if (step === "create") return "/onboarding/create";
+  return org ? onboardingPath(org, step) : null;
+}
+
+export function onboardingNeighbours(
+  steps: readonly OnboardingStepKey[],
+  current: OnboardingStepKey,
+  org: string | null,
+): { next: string | null; prev: string | null } {
+  const index = steps.indexOf(current);
+  const at = (i: number) => {
+    const step = steps[i];
+    return step ? onboardingStepPath(step, org) : null;
+  };
+  return { next: index < 0 ? null : at(index + 1), prev: index < 0 ? null : at(index - 1) };
+}
+
+/** Where `/` opens: the last organization opened, else the first. */
+export function lastOpenedOrg<T extends { id: string }>(
+  orgs: readonly T[],
+  lastOrgId: string | null,
+): T | undefined {
+  return orgs.find((o) => o.id === lastOrgId) ?? orgs[0];
+}
+
 /** Where a user with no organization lands: the form `POST /api/orgs` would accept, else the waiting page. */
 export function orgLessEntry(canCreateOrg: boolean): "/onboarding/create" | "/onboarding/waiting" {
   return canCreateOrg ? "/onboarding/create" : "/onboarding/waiting";

@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
+import type { GovernanceLevel } from "@appstrate/shared-types";
 import {
   invalidateIntegrationQueries,
   useIntegrationReadinessEntry,
@@ -32,10 +33,11 @@ import {
   shownConnectionPick,
   unavailableConnectionIds,
 } from "../../lib/connection-set";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
 import { toastError } from "../../lib/mutation-error";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useCanReach } from "../../hooks/use-can-reach";
+import { useStudioPath } from "../../hooks/use-scope";
 
 /**
  * - `pin`: writes the member `integration_pin` (agent-wide default for this member).
@@ -76,7 +78,7 @@ export type ConnectionPicker = NonNullable<ReturnType<typeof useConnectionPicker
 
 /** One thing wrong with a set, said on its own line (with its way out, in the modal). */
 export type PickerProblem =
-  | { kind: "unavailable"; count: number; fromDefault: boolean }
+  | { kind: "unavailable"; count: number; fromDefault: GovernanceLevel | null }
   | { kind: "imposedUnavailable"; count: number }
   | { kind: "tooLarge" }
   | { kind: "dead"; conn: IntegrationCandidate }
@@ -129,10 +131,11 @@ export function useConnectionPicker(
   const openPopup = deps.openPopup ?? hostedPopup.openPopup;
   const oauthPending = hostedPopup.isPending;
   const qc = useQueryClient();
+  const studio = useStudioPath();
   // Renew/upgrade need `integrations:connect`; adding is the server's `can_add_connection`
   // (includes it): here the grant only tells a role refusal from the admin's block policy.
   const canConnect = usePermissions().can("integrations:connect");
-  const integrationPath = packageDetailPath("integration", integrationId);
+  const integrationPath = studio(packageRest("integration", integrationId));
   const canOpenIntegration = useCanReach()(integrationPath);
 
   const overrideMode = persistence.mode === "override";
@@ -156,8 +159,15 @@ export function useConnectionPicker(
     member_pinned_connection_ids: memberPinnedConnectionIds,
     can_add_connection: canAddConnection,
   } = resolution;
-  const { lockedConnectionIds, lockedBy, additionsAllowed, softDefaultIds, emptyPickerPrompt } =
-    describeResolution(resolution);
+  const {
+    lockedConnectionIds,
+    lockedBy,
+    lockedByOrganization,
+    additionsAllowed,
+    softDefaultIds,
+    softDefaultByOrganization,
+    emptyPickerPrompt,
+  } = describeResolution(resolution);
   // Open to additions, the locked set always binds and the pick only adds to it: it is kept out
   // of the pick, of the ticks and of every write. Closed (or no lock), nothing is imposed here.
   const imposedIds = additionsAllowed ? lockedConnectionIds : [];
@@ -204,7 +214,12 @@ export function useConnectionPicker(
       }) ?? []);
   const shownAddedIds = notImposed(shownIds);
   const pickedNone = explicitIds?.length === 0;
-  const fromDefault = explicitIds === null && softDefaultIds.length > 0;
+  const fromDefault: GovernanceLevel | null =
+    explicitIds === null && softDefaultIds.length > 0
+      ? softDefaultByOrganization
+        ? "organization"
+        : "space"
+      : null;
   // A shown member that is no candidate blocks the run: an imposed one is the admin's to fix.
   const unavailableIds = unavailableConnectionIds(shownAddedIds, candidateIds);
   const imposedUnavailableIds = unavailableConnectionIds(imposedIds, candidateIds);
@@ -376,6 +391,7 @@ export function useConnectionPicker(
     canAddConnection,
     lockedConnectionIds,
     lockedBy,
+    lockedByOrganization,
     closedLock,
     additionsAllowed,
     imposedIds,

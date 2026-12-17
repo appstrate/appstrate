@@ -41,6 +41,7 @@ interface AgentReadinessParams {
   launchOverrides?: LaunchOverrides | null;
   /** The resolver's `noFallback`. */
   noFallback?: boolean;
+  noServeWithoutConnection?: boolean;
   /**
    * Per-call-graph memo for integration manifest fetches. The run kickoff
    * path threads one Map so this readiness pass, the resolver snapshot pass,
@@ -177,6 +178,7 @@ export async function collectAgentReadiness(params: AgentReadinessParams): Promi
     scope: { orgId, spaceId },
     ...(launchOverrides ? { launchOverrides } : {}),
     noFallback: params.noFallback,
+    noServeWithoutConnection: params.noServeWithoutConnection,
     ...(params.manifestCache ? { manifestCache: params.manifestCache } : {}),
   });
   for (const e of resolution.errors) {

@@ -58,11 +58,7 @@ import {
   type RunBoundSelection,
 } from "../integration-connections.ts";
 import { renderRemoteSource } from "../integration-manifest-helpers.ts";
-import {
-  apiCallBlocks,
-  loadToolSpacePolicy,
-  toolBlockedInSpace,
-} from "../integration-tool-catalog.ts";
+import { apiCallBlocks, loadToolPolicy, toolBlockedInSpace } from "../integration-tool-catalog.ts";
 import { listSpaceDefaultsForResolver } from "../space-integration-defaults-service.ts";
 import { listActivePackages } from "../space-packages.ts";
 import type { ConnectionVariables } from "../connect/connection-variables.ts";
@@ -221,7 +217,7 @@ export async function resolveIntegrationProxyCredentials(
   // The space's policy refuses before anything is refreshed: a refused call must not touch the credential.
   const policy = input.mcpTransport
     ? null
-    : await loadToolSpacePolicy(
+    : await loadToolPolicy(
         { orgId: input.orgId, spaceId: input.spaceId },
         input.integrationId,
         manifest,

@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
+import { ALL_SPACES, studioPath } from "../../lib/addresses.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({
@@ -16,7 +17,8 @@ installFakeStorage({
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { OrgSwitcher } = await import("../org-switcher.tsx");
-const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { TEST_ORG, memberSpaceClient, renderInSpace, testSpace } =
+  await import("../../test/space-context.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -32,7 +34,7 @@ const space = (id: string, role: unknown) => ({
 
 const trigger = (
   spaces: ReturnType<typeof space>[],
-  { overview = false, pageSpace }: { overview?: boolean; pageSpace?: string } = {},
+  { overview = false, readFallback }: { overview?: boolean; readFallback?: string } = {},
 ) =>
   renderInSpace(
     <SidebarProvider>
@@ -40,9 +42,14 @@ const trigger = (
     </SidebarProvider>,
     {
       queryClient: memberSpaceClient(spaces),
-      overview,
-      initialEntries: ["/dashboard"],
-      pageSpace: pageSpace ? { pathname: "/dashboard", spaceId: pageSpace } : undefined,
+      spanning: overview,
+      readSpace: false,
+      readFallback: readFallback
+        ? {
+            pathname: studioPath({ org: TEST_ORG.slug, space: overview ? ALL_SPACES : "spc_a" }),
+            spaceId: readFallback,
+          }
+        : undefined,
     },
   );
 
@@ -73,7 +80,7 @@ describe("the switcher's role in the current space", () => {
   it("names no role in « Tous les espaces », even with a page space picked", () => {
     const html = trigger([space("spc_a", OPERATOR), space("spc_b", CUSTOM)], {
       overview: true,
-      pageSpace: "spc_b",
+      readFallback: "spc_b",
     });
 
     expect(html).not.toContain("Comptable");

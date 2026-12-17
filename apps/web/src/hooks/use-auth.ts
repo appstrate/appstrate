@@ -9,28 +9,30 @@ import { toAuthError, toLoginError, toUnlinkError } from "../lib/auth-errors";
 import { EMAIL_CHANGE_CALLBACK_URL, emailWasChanged } from "../lib/auth-flow";
 import type { SocialAuthRequest } from "../lib/social-auth";
 import { clearSession } from "../lib/clear-session";
-import { readSession, rememberSignedIn, sessionExpected } from "../lib/session-read";
+import { readSession, rememberSignedIn, sessionExpected, sessionUser } from "../lib/session-read";
 import { registerSessionCheck } from "../lib/stale-authority";
 import type { InstanceSocialProviderId } from "../lib/social-providers";
 import i18n from "../i18n";
 
-async function fetchProfile(): Promise<AuthProfile | null> {
-  try {
-    const { data } = await client.GET("/api/profile");
-    if (!data) return null;
-    const profile: AuthProfile = {
-      id: data.id,
-      displayName: data.displayName ?? null,
-      language: data.language,
-      canCreateOrg: data.can_create_org,
-    };
-    if (profile.language && profile.language !== i18n.language) {
-      i18n.changeLanguage(profile.language);
-    }
-    return profile;
-  } catch {
-    return null;
+/** Throws when the profile could not be read: the caller decides what a failure proves. */
+async function readProfile(): Promise<AuthProfile | null> {
+  const { data } = await client.GET("/api/profile");
+  if (!data) return null;
+  const profile: AuthProfile = {
+    id: data.id,
+    displayName: data.displayName ?? null,
+    language: data.language,
+    canCreateOrg: data.can_create_org,
+  };
+  if (profile.language && profile.language !== i18n.language) {
+    i18n.changeLanguage(profile.language);
   }
+  return profile;
+}
+
+/** After a sign-in: a profile that failed to load stays `null` (`useCanCreateOrg`'s default). */
+function fetchProfile(): Promise<AuthProfile | null> {
+  return readProfile().catch(() => null);
 }
 
 function setAuthenticatedUser(
@@ -42,18 +44,22 @@ function setAuthenticatedUser(
     user: { id: user.id, email: user.email, emailVerified: user.emailVerified, name: user.name },
     profile,
     loading: false,
+    signedOutOnPurpose: false,
   });
 }
 
+/** What `readSession` asks the server: Better Auth's session, the profile, Better Auth's sign-out. */
+export const sessionReads = {
+  getSession: async () => sessionUser(await authClient.getSession()),
+  getProfile: readProfile,
+  // Best-effort: `clearSession` resets the SPA stores either way.
+  dropCookies: async () => {
+    await authClient.signOut().catch(() => {});
+  },
+};
+
 async function syncAuth(expected: boolean) {
-  const session = await readSession(expected, {
-    getSession: async () => (await authClient.getSession()).data?.user ?? null,
-    getProfile: fetchProfile,
-    // Best-effort: `clearSession` resets the SPA stores either way.
-    dropCookies: async () => {
-      await authClient.signOut().catch(() => {});
-    },
-  });
+  const session = await readSession(expected, sessionReads);
   if (session) setAuthenticatedUser(session.user, session.profile);
   else clearSession();
 }
@@ -67,13 +73,9 @@ function initAuth() {
   });
 }
 
-// Only Better Auth's own "no user" signs out: unlike at boot, a profile that
-// failed to load proves nothing here.
+// Only Better Auth's own "no user" signs out: unlike at boot, the profile is not asked.
 registerSessionCheck({
-  hasSession: async () => {
-    const result = await authClient.getSession();
-    return result.error ? null : !!result.data?.user;
-  },
+  hasSession: async () => !!sessionUser(await authClient.getSession()),
   endSession: async () => {
     await authClient.signOut().catch(() => {});
     clearSession();
@@ -168,7 +170,8 @@ export function useAuth() {
   );
 
   // `redirectTo` is where the user lands after signing in again (invite "log out and retry"); in
-  // OIDC mode it is stashed for the post-re-login callback (`startOidcLogout`).
+  // OIDC mode it is stashed for the post-re-login callback (`startOidcLogout`). Without one, the
+  // next sign-in goes home in either mode: the OIDC logout comes back on `/login` with no `from`.
   const logout = useCallback(async (redirectTo?: string) => {
     const oidcConfig = (window.__APP_CONFIG__ as unknown as Record<string, unknown>)?.oidc;
     if (oidcConfig) {
@@ -180,7 +183,9 @@ export function useAuth() {
       startOidcLogout(redirectTo);
     } else {
       await authClient.signOut();
-      clearSession();
+      // The signed-out tree mounts on the address being read: on the invitation's, which it
+      // draws, otherwise on the bare login page (`signedOutHandOff`).
+      clearSession({ onPurpose: true });
     }
   }, []);
 

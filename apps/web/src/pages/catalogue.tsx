@@ -1,28 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The catalogue as an org-wide overlay destination, like settings. Its floor is
- * the space's library read (`ROUTE_ACCESS`); every control inside is graded by
- * what the reader may do.
+ * The catalogue, a page of the Organization shell. Its floor is the library read (`ROUTE_ACCESS`);
+ * every control inside is graded by what the reader may do. Its kinds are the shell's rail.
  */
-import { Navigate, useLocation, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { OrgCatalogueModal } from "../components/org-catalogue-modal";
+import { Navigate, useLocation, useParams } from "react-router";
+import { OrgCatalogue } from "../components/org-catalogue";
+import { UnavailableState } from "../components/route-gate";
 import {
   catalogueKindAddress,
   catalogueViewOf,
   CATALOGUE_KINDS,
   isCatalogueKind,
 } from "../lib/catalogue-link";
-import { useOverlayBreadcrumb } from "../hooks/use-overlay-breadcrumb";
-import { PanelUnavailable } from "../components/overlay-unavailable";
+import { catalogueTrail } from "../lib/catalogue-trail";
+import { useOrgSlug } from "../hooks/use-scope";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 
-/** `/catalogue` lands on the first kind, on Découvrir unless the query says otherwise; query and entry state ride along. */
+/**
+ * `/o/<org>/catalogue` lands on the first kind from `md` up, on Découvrir unless the query says
+ * otherwise; query and entry state ride along. On a phone the index stays: the shell draws the
+ * kinds as its page (`OrganizationShell`), as a settings scope's index draws its sections.
+ */
 export function CatalogueIndexRedirect() {
+  const org = useOrgSlug();
   const { search, hash, state } = useLocation();
+  if (!org) return <UnavailableState />;
   return (
     <Navigate
-      to={catalogueKindAddress(CATALOGUE_KINDS[0], { search, hash })}
+      to={catalogueKindAddress(org, CATALOGUE_KINDS[0], { search, hash })}
       replace
       state={state}
     />
@@ -30,14 +37,15 @@ export function CatalogueIndexRedirect() {
 }
 
 export function CataloguePage() {
+  const org = useOrgSlug();
   const { type = "" } = useParams();
   const { search } = useLocation();
-  const { t } = useTranslation("common");
-  useOverlayBreadcrumb([{ label: t("nav.catalogue") }]);
+  const { t } = useTranslation(["common", "settings"]);
+  useBreadcrumb(catalogueTrail(t, type));
 
   // A view or a kind the catalogue does not have is an address that does not exist.
   const view = catalogueViewOf(search);
-  if (!isCatalogueKind(type) || view === null) return <PanelUnavailable />;
+  if (!org || !isCatalogueKind(type) || view === null) return <UnavailableState />;
 
-  return <OrgCatalogueModal view={view} type={type} />;
+  return <OrgCatalogue org={org} view={view} type={type} />;
 }

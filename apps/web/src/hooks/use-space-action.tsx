@@ -1,132 +1,152 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Acting from « Tous les espaces »: a row's action runs in the row's space; an action naming no
- * space acts in the page's space (`usePageSpace`) and enters it before continuing. Out of the mode
- * it is the working space's action, unchanged.
+ * Acting from « Tous les espaces » or a package sheet: the act receives its space and every
+ * request it sends names it; the address never moves for it.
  */
 
-import { useCallback } from "react";
+import { useState, type ReactNode } from "react";
 import { routeVerdict } from "../lib/route-access";
 import type { SpaceNeed } from "../lib/role-refusal";
 import { spacesWhere, type SpaceGate } from "../lib/space-lists";
+import type { StepPreselect } from "../lib/space-step";
 import { useAppConfig } from "./use-app-config";
 import { useCanReach } from "./use-can-reach";
-import { useCurrentSpaceId, useSpaceSwitcher } from "./use-current-space";
-import { requestScopeChange } from "./use-unsaved-changes";
-import { spaceStore } from "../stores/space-store";
-import { useOverviewMode } from "./use-overview-mode";
-import { usePageSpace } from "./use-page-space";
+import { useCurrentSpaceId } from "./use-scope";
+import { useSpansSpaces } from "./use-spans-spaces";
 import { usePermissions } from "./use-permissions";
-import { usePageSpaceReason } from "./use-role-refusal";
 import { useSpaces } from "./use-spaces";
+import { useSpaceStep } from "./use-space-step";
 
-/**
- * Performs `act` in `spaceId`: at once in the working space, else after entering it (behind the
- * unsaved-drafts question). Exported for its test.
- */
-export function actInSpace(
-  spaceId: string,
-  act: () => void,
-  switchSpace: (spaceId: string) => void,
-): void {
-  if (spaceId === spaceStore.getState().id) return act();
-  requestScopeChange(() => {
-    switchSpace(spaceId);
-    act();
-  });
-}
-
-function useActInSpace(): (spaceId: string, act: () => void) => void {
-  const { switchSpace } = useSpaceSwitcher();
-  return useCallback((spaceId, act) => actInSpace(spaceId, act, switchSpace), [switchSpace]);
-}
+/** A flow the act opens (a dialog, a launch) is rendered in `spaceId` (`ReadSpaceProvider`). */
+export type SpaceAct = (spaceId: string) => void;
 
 /**
  * Where an action naming no space may act: `targets`, the spaces granting `need` (among `among`
- * when given) in the mode, else the working space when it grants it; `offered` when there is one;
- * `anyOf`, the one to read from when any of them answers the same (the working space first).
+ * when given) across spaces, else the working space when it grants it; `offered` when there is one;
+ * `anyOf`, the one to read from when any of them answers the same (the working space first);
+ * `outside`, how many other spaces of the reader grant `need` but lack the object (outside `among`).
  */
 export function useSpacesFor(need: SpaceNeed, among?: readonly string[]) {
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { can } = usePermissions();
   const canReach = useCanReach();
   const { features } = useAppConfig();
   const { data: spaces } = useSpaces();
   const workingSpaceId = useCurrentSpaceId();
 
-  const admits = (
+  const grants = (
     gate: SpaceGate,
     space: { id: string; personal: boolean; shows_studio: boolean },
   ) =>
-    (!among || among.includes(space.id)) &&
-    ("permission" in need
+    "permission" in need
       ? gate(need.permission)
-      : routeVerdict(need.route, gate, space.shows_studio, features, space.personal) === "granted");
-  const eligible = on ? spacesWhere(spaces, admits) : [];
-  const offered = on
+      : routeVerdict(need.route, gate, space.shows_studio, features, space.personal) === "granted";
+  const holds = (id: string) => !among || among.includes(id);
+  const eligible = spanning
+    ? spacesWhere(spaces, (gate, space) => holds(space.id) && grants(gate, space))
+    : [];
+  const outside = spanning
+    ? spacesWhere(spaces, (gate, space) => !holds(space.id) && grants(gate, space)).length
+    : 0;
+  const offered = spanning
     ? eligible.length > 0
     : "permission" in need
       ? can(need.permission)
       : canReach(need.route);
   const anyOf = (eligible.find((space) => space.id === workingSpaceId) ?? eligible[0])?.id;
   const working = spaces?.find((space) => space.id === workingSpaceId);
-  const targets = on ? eligible : offered && working ? [working] : [];
-  return { on, offered, anyOf, targets };
+  const targets = spanning ? eligible : offered && working ? [working] : [];
+  return { spanning, offered, anyOf, targets, outside };
 }
 
-/** How {@link useSpaceAction} enters a space. */
+/** How an action asks for its space in « Tous les espaces » when several spaces fit. */
+export interface SpaceStepCopy {
+  /** « Lancer “X” dans quel espace ? » */
+  title: string;
+  /** The verb of the confirm button (« Lancer »). */
+  confirm: string;
+  /** Which space the step opens on; the personal one by default. */
+  preselect?: StepPreselect;
+  ownerSpaceId?: string | null;
+  /** Why the reader's other spaces are not offered (« l'agent n'y est pas actif »); no summary line without it. */
+  excludedReason?: string;
+}
+
 interface SpaceActionOptions {
   /**
-   * Before entering another space, reads what the redrawn screen needs and resolves to the `act`
-   * to run once entered; a failed read (it reports itself) runs nothing.
+   * Before acting in a space other than the working one, reads what the act opens there and
+   * resolves to the `act` to run; a failed read (it reports itself) runs nothing.
    */
-  prepare?: (spaceId: string, act: () => void) => Promise<() => void>;
+  prepare?: (spaceId: string, act: SpaceAct) => Promise<SpaceAct>;
+  /** The copy of the space step; every action offered in « Tous les espaces » gives it. */
+  step?: SpaceStepCopy;
 }
 
 /**
- * An action naming no space. In « Tous les espaces » it acts in the page's space (`usePageSpace`)
- * when that space grants `need`. `offered`: show it. `ready`: it can act now (else greyed, with
- * its `reason`: the role refusal when the page's space holds the object and only the role there
- * refuses, else that the page's space cannot serve).
- * `run(act)`: performs `act` in the page's space, entering it first.
- * `runIn(spaceId, act)`: the same in one of `targets`, for a deed that names its own space.
+ * An action naming no space. In a space it acts there. In « Tous les espaces » it acts at once in
+ * the only space that grants `need`, and asks which one (`step`, render it beside the trigger)
+ * when there are several. `runIn`: in one of `targets`, for a deed naming its own space.
  */
 export function useSpaceAction(
   need: SpaceNeed,
   among?: readonly string[],
-  { prepare }: SpaceActionOptions = {},
+  { prepare, step: copy }: SpaceActionOptions = {},
 ) {
-  const { on, targets, offered } = useSpacesFor(need, among);
-  const page = usePageSpace();
-  const actInSpace = useActInSpace();
-  const target = on ? targets.find((space) => space.id === page.spaceId) : undefined;
-  const reason = usePageSpaceReason(page, on && !target, need, among);
+  const { spanning, targets, offered, outside } = useSpacesFor(need, among);
+  const workingSpaceId = useCurrentSpaceId();
+  const { ask, node, pending: picking } = useSpaceStep();
+  const [reading, setReading] = useState(false);
 
-  const actIn = (spaceId: string, act: () => void) => {
-    if (!prepare || spaceId === spaceStore.getState().id) return actInSpace(spaceId, act);
-    prepare(spaceId, act).then(
-      (prepared) => actInSpace(spaceId, prepared),
-      () => undefined,
-    );
+  /** Acts in `spaceId`, once `prepare` has read what the act opens there. Rejects when the read fails. */
+  const actIn = async (spaceId: string, act: SpaceAct) => {
+    if (!prepare || spaceId === workingSpaceId) return act(spaceId);
+    setReading(true);
+    try {
+      (await prepare(spaceId, act))(spaceId);
+    } finally {
+      setReading(false);
+    }
   };
 
-  const run = (act: () => void) => {
-    if (!on) return act();
-    if (target) actIn(target.id, act);
+  const run = (act: SpaceAct) => {
+    if (!spanning) {
+      if (workingSpaceId) act(workingSpaceId);
+      return;
+    }
+    const [only] = targets;
+    if (targets.length === 1 && only) {
+      actIn(only.id, act).catch(() => undefined);
+      return;
+    }
+    if (targets.length < 2 || !copy) return;
+    ask({
+      spaces: targets,
+      title: copy.title,
+      confirm: copy.confirm,
+      preselect: copy.preselect,
+      ownerSpaceId: copy.ownerSpaceId,
+      excluded:
+        copy.excludedReason && outside > 0
+          ? { count: outside, reason: copy.excludedReason }
+          : undefined,
+      onPick: (spaceId) => actIn(spaceId, act),
+    });
   };
 
-  const runIn = (spaceId: string, act: () => void) => {
-    if (targets.some((space) => space.id === spaceId)) actIn(spaceId, act);
+  const runIn = (spaceId: string, act: SpaceAct) => {
+    if (targets.some((space) => space.id === spaceId)) actIn(spaceId, act).catch(() => undefined);
   };
 
+  const step: ReactNode = node;
   return {
-    on,
+    spanning,
     offered,
     targets,
-    ready: !on || !!target,
-    reason,
+    ready: spanning ? targets.length > 0 : !!workingSpaceId,
+    pending: reading || picking,
     run,
     runIn,
+    step,
   };
 }

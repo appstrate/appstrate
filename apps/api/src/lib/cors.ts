@@ -2,6 +2,7 @@
 
 import { cors } from "hono/cors";
 import { VIEW_AS_ACTIVE_HEADER } from "@appstrate/core/permissions";
+import { ECHO_HEADER } from "../middleware/request-done.ts";
 
 /**
  * Every non-safelisted response header a browser client reads; a cross-origin
@@ -18,13 +19,14 @@ export const CORS_EXPOSED_HEADERS: readonly string[] = [
   "RateLimit",
   "RateLimit-Policy",
   "Idempotent-Replayed",
+  // The change-feed client waits for its echo only on this header.
+  ECHO_HEADER,
   "WWW-Authenticate",
   "Content-Disposition",
   "Repr-Digest",
   VIEW_AS_ACTIVE_HEADER,
   "X-Bundle-Integrity",
   "X-Bundle-Version",
-  "Appstrate-Space-Approved-Tools",
   "X-Integrity",
   "X-Yanked",
 ];

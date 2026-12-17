@@ -759,15 +759,16 @@ export async function triggerScheduledRun(
 /**
  * Schedules of `orgId` across the spaces of `grants` — one per space where the
  * caller holds `schedules:read` — oldest first. Powers `GET /api/schedules`
- * (one grant, the request's space) and `GET /api/orgs/{orgId}/schedules`. The
- * run counters of each schedule follow its own space's grant
- * (`runReadCondition`): a schedule's runs live in its space.
+ * (one grant, the request's space) and `GET /api/orgs/{orgId}/schedules`, and
+ * with `id` the two reads of one schedule. The run counters of each schedule
+ * follow its own space's grant (`runReadCondition`): a schedule's runs live in
+ * its space.
  */
 export async function listSchedules(
   orgId: string,
   grants: readonly SpaceGrant[],
   viewer: Actor | null,
-  { packageId }: { packageId?: string } = {},
+  { packageId, id }: { packageId?: string; id?: string } = {},
 ): Promise<EnrichedSchedule[]> {
   if (grants.length === 0) return [];
   const rows = await db
@@ -781,6 +782,7 @@ export async function listSchedules(
           grants.map((g) => g.spaceId),
         ),
         packageId ? eq(schedules.packageId, packageId) : undefined,
+        id ? eq(schedules.id, id) : undefined,
       ),
     )
     .orderBy(asc(schedules.createdAt), asc(schedules.id));
@@ -821,17 +823,6 @@ export async function loadSchedule(id: string, scope: SpaceScope): Promise<Sched
     )
     .limit(1);
   return rows[0] ? toSchedule(rows[0]) : null;
-}
-
-export async function getSchedule(
-  id: string,
-  scope: SpaceScope,
-  viewer: Actor | null,
-  visibility: SQL | undefined,
-): Promise<EnrichedSchedule | null> {
-  const schedule = await loadSchedule(id, scope);
-  if (!schedule) return null;
-  return enrichSchedule(schedule, viewer, visibility);
 }
 
 /** Per-schedule run counters served with the schedule itself (see {@link loadScheduleRunStats}). */
@@ -1054,7 +1045,7 @@ export async function createSchedule(
 
   await upsertScheduleJob(row);
 
-  // Same EnrichedSchedule serializer as getSchedule/listSchedules, so the
+  // Same EnrichedSchedule serializer as listSchedules, so the
   // create response matches the GET detail shape (actor_name/actor_type).
   // Neither a viewer nor a visibility predicate is needed here: the schedule
   // was just created, so it has no runs and every counter is zero for anyone.
@@ -1183,7 +1174,7 @@ export async function updateSchedule(
   if (row.enabled) await upsertScheduleJob(row);
   else await removeScheduleJob(row.id);
 
-  // Same EnrichedSchedule serializer as getSchedule/listSchedules, so the
+  // Same EnrichedSchedule serializer as listSchedules, so the
   // update response matches the GET detail shape (actor/run counters).
   return enrichSchedule(schedule, viewer, visibility);
 }

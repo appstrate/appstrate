@@ -21,6 +21,11 @@ function FieldSet({ className, ...props }: React.ComponentProps<"fieldset">) {
   );
 }
 
+/**
+ * A `<legend>` is never a flex item of its `<fieldset>`, so the fieldset's `gap-*` does not apply
+ * below it: this `mb-3` (12px, same as the label→control gap of `Field`) is the only space under
+ * the legend. Never override it (`mb-0`, `mb-2`…); `sr-only` is the one allowed className.
+ */
 function FieldLegend({
   className,
   variant = "legend",

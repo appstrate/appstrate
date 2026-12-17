@@ -5,11 +5,12 @@
  * set (`connection-requests:*`), and a member answers from the connect dialog (`integrations:connect`).
  */
 
-import { useQueryClient } from "@tanstack/react-query";
-import { $api, type components } from "../api/client";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { $api, client, type components, type paths } from "../api/client";
 import { invalidatePaths } from "../lib/query-keys";
 import { useSpaceReadScope } from "./use-org-scope";
-import { invalidateNotificationQueries } from "./use-notifications";
+import { useCurrentSpaceId } from "./use-scope";
+import { scopeHeader } from "../lib/scoping-headers";
 
 export type ConnectionRequest = components["schemas"]["ConnectionRequest"];
 export type ConnectionRequestRecipient = ConnectionRequest["recipients"][number];
@@ -69,31 +70,57 @@ export function useReceivedConnectionRequests() {
   );
 }
 
-/** A cancellation or a refusal (`notices`) also removes the recipient's notice. */
-function useInvalidateRequests({ notices }: { notices: boolean }) {
+/** A cancellation or a refusal also removes the recipient's notice: the change feed re-reads the bell. */
+function useInvalidateRequests() {
   const qc = useQueryClient();
   return () => {
     void invalidatePaths(qc, [CONNECTION_REQUESTS_PATH, RECEIVED_CONNECTION_REQUESTS_PATH]);
-    if (notices) invalidateNotificationQueries(qc);
   };
 }
 
+type CreateConnectionRequestBody =
+  paths[typeof CONNECTION_REQUESTS_PATH]["post"]["requestBody"]["content"]["application/json"];
+
+/** A request is the page's space's (under « Tous les espaces », the one the page reads in). */
 export function useCreateConnectionRequest() {
-  return $api.useMutation("post", CONNECTION_REQUESTS_PATH, {
+  const spaceId = useCurrentSpaceId();
+  return useMutation({
     // The form shows a recipient the server refuses under the field.
     meta: { errorHandledByCaller: true },
-    onSuccess: useInvalidateRequests({ notices: false }),
+    mutationFn: async ({ body }: { body: CreateConnectionRequestBody }) => {
+      const { data } = await client.POST(CONNECTION_REQUESTS_PATH, {
+        params: { header: scopeHeader({ spaceId }) },
+        body,
+      });
+      return data;
+    },
+    onSuccess: useInvalidateRequests(),
   });
 }
+
+type RequestPath = { params: { path: { id: string } } };
 
 export function useCancelConnectionRequest() {
-  return $api.useMutation("delete", "/api/connection-requests/{id}", {
-    onSuccess: useInvalidateRequests({ notices: true }),
+  const spaceId = useCurrentSpaceId();
+  return useMutation({
+    mutationFn: async ({ params }: RequestPath) => {
+      await client.DELETE("/api/connection-requests/{id}", {
+        params: { ...params, header: scopeHeader({ spaceId }) },
+      });
+    },
+    onSuccess: useInvalidateRequests(),
   });
 }
 
+/** Declined where the request was received: the page's space. */
 export function useDeclineConnectionRequest() {
-  return $api.useMutation("post", "/api/connection-requests/{id}/decline", {
-    onSuccess: useInvalidateRequests({ notices: true }),
+  const spaceId = useCurrentSpaceId();
+  return useMutation({
+    mutationFn: async ({ params }: RequestPath) => {
+      await client.POST("/api/connection-requests/{id}/decline", {
+        params: { ...params, header: scopeHeader({ spaceId }) },
+      });
+    },
+    onSuccess: useInvalidateRequests(),
   });
 }

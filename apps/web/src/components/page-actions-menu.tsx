@@ -2,10 +2,9 @@
 
 import { Children, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
-import { ButtonGroup } from "@appstrate/ui/components/button-group";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,16 +15,11 @@ import { TOOLBAR_ACTION, TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../lib/
 import { MenuActionItem } from "./menu-action";
 import { HeaderActionButton } from "./header-action-button";
 import { DisabledReasonTooltip } from "./disabled-reason-tooltip";
-import { SpaceChoiceDropdown } from "./space-choice-menu";
-import { PageSpaceMenuHead, PageSpacePicker } from "./page-space-picker";
-import { usePageSpace } from "../hooks/use-page-space";
 import { replacingNavigation, type MenuAction } from "../lib/menu-action";
 
 interface PageActionsMenuProps {
   primary?: MenuAction;
   filled?: boolean;
-  /** The part that acts in the page's space: split in « Tous les espaces ». */
-  inPageSpace?: "primary" | "menu";
   actions?: readonly MenuAction[];
   children?: ReactNode;
   disabled?: boolean;
@@ -44,58 +38,38 @@ interface PageActionsMenuProps {
 export function PageActionsMenu({
   primary,
   filled = false,
-  inPageSpace,
   actions,
   children,
   disabled = false,
   contentClassName,
 }: PageActionsMenuProps) {
-  const page = usePageSpace();
-  const split = page.on && page.spaces.length > 0 ? inPageSpace : undefined;
   const { t } = useTranslation("common");
   const offered = (actions ?? []).filter((action) => !action.hidden);
   const hasChildren = Children.toArray(children).length > 0;
-  const splitMenu = split === "menu";
-  const primaryButton =
-    primary && !primary.hidden ? <PageActionButton action={primary} filled={filled} /> : null;
   const button =
-    primaryButton && split === "primary" ? (
-      <ButtonGroup seamless>
-        {primaryButton}
-        <PageSpacePicker />
-      </ButtonGroup>
-    ) : (
-      primaryButton
-    );
+    primary && !primary.hidden ? <PageActionButton action={primary} filled={filled} /> : null;
 
   const empty = offered.length === 0 && !hasChildren;
-  // Kept greyed while the picker may still lead to a space that offers something.
-  const keptEmpty = splitMenu && empty && page.spaces.length > 1;
-  // Split, the picker beside it carries the group's one chevron.
-  const joined = splitMenu && !disabled;
   const trigger = (
     <Button
       type="button"
       variant="outline"
       size="sm"
       className={cn(TOOLBAR_ACTION, TOOLBAR_PHONE_ICON)}
-      disabled={disabled || keptEmpty}
+      disabled={disabled}
       data-page-actions-trigger
     >
       <MoreHorizontal />
       <span className={TOOLBAR_PHONE_LABEL}>{t("pageActions.label")}</span>
-      {!joined && <ChevronDown className="max-sm:hidden" />}
+      <ChevronDown className="max-sm:hidden" />
     </Button>
   );
-  const menu = disabled ? (
+  const menuButton = disabled ? (
     trigger
-  ) : keptEmpty ? (
-    <DisabledReasonTooltip reason={page.unavailable}>{trigger}</DisabledReasonTooltip>
   ) : empty ? null : (
     <DropdownMenu>
       <DropdownMenuTrigger render={trigger} />
       <DropdownMenuContent align="end" className={contentClassName}>
-        {splitMenu && <PageSpaceMenuHead />}
         {offered.map((action) => (
           <MenuActionItem key={action.id} action={action} pageAction />
         ))}
@@ -103,15 +77,6 @@ export function PageActionsMenu({
       </DropdownMenuContent>
     </DropdownMenu>
   );
-  const menuButton =
-    menu && joined ? (
-      <ButtonGroup seamless>
-        {menu}
-        <PageSpacePicker />
-      </ButtonGroup>
-    ) : (
-      menu
-    );
 
   if (!button) return menuButton;
   if (!menuButton) return button;
@@ -125,8 +90,8 @@ export function PageActionsMenu({
 
 /**
  * A page's primary deed as a header button (`HeaderActionButton`, `filled` for Activer), read
- * from the same `MenuAction` a menu entry would be: a link for `to`/`href`, a menu of spaces for
- * `inSpaces`, held back with its `reason`. Marked `data-page-action` with its id, like the menu
+ * from the same `MenuAction` a menu entry would be: a link for `to`/`href`, held back with its
+ * `reason`. Marked `data-page-action` with its id, like the menu
  * entry it replaces. The caller skips a `hidden` one.
  */
 function PageActionButton({ action, filled }: { action: MenuAction; filled: boolean }) {
@@ -149,13 +114,6 @@ function PageActionButton({ action, filled }: { action: MenuAction; filled: bool
       <DisabledReasonTooltip reason={action.reason}>
         <HeaderActionButton {...button} disabled />
       </DisabledReasonTooltip>
-    );
-  }
-  if (action.inSpaces) {
-    return (
-      <SpaceChoiceDropdown choice={action.inSpaces}>
-        <HeaderActionButton {...button} />
-      </SpaceChoiceDropdown>
     );
   }
   const link =

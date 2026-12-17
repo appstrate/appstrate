@@ -2,7 +2,6 @@
 
 import { resolve } from "node:path";
 import { sql, type SQL } from "drizzle-orm";
-import { PLATFORM_META_KEY } from "@appstrate/core/integration";
 import { db, reservePgConnection, toRows } from "@appstrate/db/client";
 import { withSessionAdvisoryLock } from "@appstrate/db/advisory-lock";
 import { logger } from "../logger.ts";
@@ -30,33 +29,6 @@ async function count(database: PendingDatabase, query: SQL): Promise<number> {
   const [row] = toRows<{ pending: number }>(await database.execute(query));
   return row?.pending ?? 0;
 }
-
-/**
- * Over `packages p`: the deployment activates the package in a space with no row and no offer
- * (`isActiveByDefault`, `services/package-activation.ts`), read from the stored manifest, as
- * beta.74 and the release both decide it. Imported by `scripts/migration/0069`; deleted with the
- * `0070` entry.
- */
-export const UPGRADE_ACTIVE_BY_DEFAULT = sql`(p.source = 'system' AND (p.type <> 'integration'
-  OR jsonb_typeof(p.draft_manifest -> '_meta' -> ${PLATFORM_META_KEY}::text) IS NOT DISTINCT FROM 'object'))`;
-
-/**
- * The rows `scripts/migration/0070-settle-space-reach.ts` settles, which it imports: the `0070`
- * entry counts exactly what the script clears. Deleted with that entry.
- */
-export const SPACE_REACH_ROWS = {
-  /** Over `space_packages sp`, `packages p`, `spaces s`: an explicit placement of an offered
-   * organization package in a team space its team axis covers. */
-  axisTeamPlacement: sql`(NOT sp.placed_by_offer AND s.owner_user_id IS NULL
-    AND p.home_space_id IS DISTINCT FROM s.id AND p.source <> 'system'
-    AND EXISTS (SELECT 1 FROM org_package_offers o
-      WHERE o.org_id = s.org_id AND o.package_id = p.id))`,
-  /** Over `integration_connection_shares sh`, `integration_connections c`, `spaces s`: a team
-   * share of a connection whose team axis covers it. */
-  axisConnectionShare: sql`(c.all_team_spaces AND s.owner_user_id IS NULL)`,
-  /** Over `integration_oauth_clients c`: a client still in its former space tier. */
-  formerTierClient: sql`(c.space_id IS NOT NULL)`,
-};
 
 /**
  * What `scripts/migration/0071-declare-sandbox.ts` writes and selects, which it imports: the
@@ -128,34 +100,6 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "the release after the one that ships `0062`: delete this entry, its test case and the README note, " +
       "and add the drizzle migration that makes both `config_id` columns NOT NULL and drops " +
       "`model_provider_credentials.base_url_override`, `org_models.provider_id` and `org_models.credential_id`.",
-  },
-  {
-    script: "scripts/migration/0070-settle-space-reach.ts",
-    opens: { migration: "0128" },
-    // The rows `0070` settles (`SPACE_REACH_ROWS`); the release never writes one.
-    pending: (database) =>
-      count(
-        database,
-        sql`SELECT ((SELECT count(*) FROM space_packages sp
-            JOIN packages p ON p.id = sp.package_id JOIN spaces s ON s.id = sp.space_id
-            WHERE ${SPACE_REACH_ROWS.axisTeamPlacement})
-          + (SELECT count(*) FROM integration_connection_shares sh
-            JOIN integration_connections c ON c.id = sh.connection_id JOIN spaces s ON s.id = sh.space_id
-            WHERE ${SPACE_REACH_ROWS.axisConnectionShare})
-          + (SELECT count(*) FROM integration_oauth_clients c
-            WHERE ${SPACE_REACH_ROWS.formerTierClient}))::int AS pending`,
-      ),
-    consequence:
-      "Space reach not settled (migration 0128 applied, `0070` not). Offers and connections hold " +
-      "team spaces chosen one by one beside their team axis, an access their door refuses, and " +
-      "turning that axis off would keep every one of them; OAuth " +
-      "clients of a single space (`integration_oauth_clients.space_id`) reach every space.",
-    removeWhen:
-      "the release after the one that ships `0070`: delete this entry, `SPACE_REACH_ROWS`, " +
-      "`UPGRADE_ACTIVE_BY_DEFAULT` and their test case, and scripts `0069` and `0070` with them " +
-      "(they import them), and add the drizzle migration that drops " +
-      "`integration_oauth_clients.space_id`: before the `DROP`, a `DO` block RAISEs while any " +
-      "row has `space_id IS NOT NULL`, naming `0070` at this release.",
   },
   {
     script: "scripts/migration/0071-declare-sandbox.ts",

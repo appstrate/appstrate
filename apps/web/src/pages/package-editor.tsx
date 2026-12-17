@@ -24,10 +24,12 @@ import { SourceSection } from "../components/integration-editor/source-section";
 import { getSource, isRemoteSourceUrl } from "../components/integration-editor/utils";
 import { IntegrationIconField } from "../components/integration-editor/integration-icon-field";
 import { AuthsSection } from "../components/integration-editor/auths-section";
-import { IntegrationToolsSection } from "../components/integration-editor/integration-tools-section";
 import { ServerIdentityFill } from "../components/integration-editor/server-identity-fill";
 import type { ServerReadAvailability } from "../lib/integration-server-sync";
-import type { ToolPolicyAccess } from "../components/integration-editor/integration-tool-policy-section";
+import {
+  IntegrationToolsTab,
+  type IntegrationToolsTabProps,
+} from "../components/integration-tools/integration-tools-tab";
 
 import {
   manifestToSchemaFields,
@@ -37,8 +39,6 @@ import {
   fieldsToSchema,
 } from "../components/agent-editor/utils";
 import type { ResourceEntry, SchemaField } from "../components/agent-editor/types";
-import type { ToolCatalogEntry } from "../lib/integration-tool-policy";
-import type { ToolSnapshot } from "../lib/integration-tool-snapshot";
 
 const asNumber = (value: unknown) => (typeof value === "number" ? value : undefined);
 
@@ -50,6 +50,7 @@ function AgentEditorInner({
   homeSpaceId,
   effectiveTimeoutSeconds,
   tab,
+  readOnly,
 }: {
   initialState: EditorState;
   packageId: string;
@@ -63,6 +64,8 @@ function AgentEditorInner({
   effectiveTimeoutSeconds?: number;
   /** The section is the settings rail's, not the editor's. */
   tab: PackageEditorTab;
+  /** Read, not edited: `PackageEditorFrame`'s notice. */
+  readOnly?: ReactNode;
 }) {
   const { t } = useTranslation(["agents", "common"]);
 
@@ -133,6 +136,7 @@ function AgentEditorInner({
   return (
     <PackageEditorFrame
       editor={editor}
+      readOnly={readOnly}
       tabs={[
         { id: "general", label: t("editor.tabGeneral") },
         { id: "schema", label: t("editor.tabSchema") },
@@ -252,13 +256,16 @@ function DraftEditorMount({
  * An agent's definition, edited where it is read: inside its settings, one
  * rail section at a time, over ONE draft — moving from Schémas to Skills keeps
  * what was typed. Remounted clean on a new draft ETag (`DraftEditorMount`).
+ * `readOnly`: the same sections for a reader who cannot change them, disabled under that notice.
  */
 export function AgentDefinitionEditor({
   detail,
   section,
+  readOnly,
 }: {
   detail: Versioned<AgentDetail>;
   section: AgentDefinitionSection;
+  readOnly?: ReactNode;
 }) {
   return (
     <DraftEditorMount id={detail.id} etag={detail.etag}>
@@ -272,6 +279,7 @@ export function AgentDefinitionEditor({
         homeSpaceId={detail.home_space_id}
         effectiveTimeoutSeconds={detail.effective_timeout_seconds}
         tab={section}
+        readOnly={readOnly}
       />
     </DraftEditorMount>
   );
@@ -282,15 +290,21 @@ export function AgentDefinitionEditor({
 function PackageEditorInner({
   initialState,
   packageId,
+  readOnly,
 }: {
   initialState: EditorState;
   packageId: string;
+  readOnly?: ReactNode;
 }) {
   const { t } = useTranslation(["agents", "common"]);
   const editor = usePackageEditor({ type: "skill", initialState, packageId, tab: "general" });
 
   return (
-    <PackageEditorFrame editor={editor} tabs={[{ id: "general", label: t("editor.tabGeneral") }]}>
+    <PackageEditorFrame
+      editor={editor}
+      readOnly={readOnly}
+      tabs={[{ id: "general", label: t("editor.tabGeneral") }]}
+    >
       <MetadataSection value={editor.metadata} onChange={editor.onMetadataChange} />
     </PackageEditorFrame>
   );
@@ -301,23 +315,14 @@ function PackageEditorInner({
 function IntegrationEditorInner({
   initialState,
   packageId,
-  tab,
-  toolCatalog,
-  snapshot,
+  view,
   serverRead,
-  toolPolicy,
 }: {
   initialState: EditorState;
   packageId: string;
-  tab: PackageEditorTab;
-  /** The saved package's tool catalog, shown with the draft's policy. */
-  toolCatalog: ToolCatalogEntry[];
-  /** The server's last listing, summarised above the table. */
-  snapshot?: ToolSnapshot;
+  view: IntegrationEditorView;
   /** Whether the draft's server can be read for its identity; `null`: not a remote source. */
   serverRead: ServerReadAvailability;
-  /** What the Tools section offers about the space's review and blocks, given the draft's declaration. */
-  toolPolicy?: ToolPolicyAccess;
 }) {
   const { t } = useTranslation(["agents", "common"]);
   // Set by `validate` when it refuses the local server: the Source tab flags its empty fields.
@@ -326,7 +331,7 @@ function IntegrationEditorInner({
     type: "integration",
     initialState,
     packageId,
-    tab,
+    tab: view.section,
     validate: (s) => {
       const source = getSource(s.manifest);
       setLocalServerRefused(false);
@@ -405,12 +410,9 @@ function IntegrationEditorInner({
         <AuthsSection manifest={state.manifest} onChange={onManifestChange} />
       )}
 
-      {activeTab === "tools" && (
-        <IntegrationToolsSection
-          packageId={packageId}
-          tools={toolCatalog}
-          snapshot={snapshot}
-          spacePolicy={toolPolicy}
+      {view.section === "tools" && (
+        <IntegrationToolsTab
+          {...view.toolsTab}
           edit={{ manifest: state.manifest, onChange: onManifestChange }}
         />
       )}
@@ -418,48 +420,51 @@ function IntegrationEditorInner({
   );
 }
 
-export type IntegrationDefinitionSection = "general" | "source" | "auths" | "tools";
+export type IntegrationDefinitionSection = "general" | "source" | "auths";
+
+/** A section of the Définition, or the sheet's « Outils » around the draft's declaration. */
+type IntegrationEditorView =
+  | { section: IntegrationDefinitionSection }
+  | { section: "tools"; toolsTab: Omit<IntegrationToolsTabProps, "edit"> };
 
 /** An integration's definition, edited inside its settings — see `AgentDefinitionEditor`. */
-export function IntegrationDefinitionEditor({
-  detail,
-  section,
-  toolCatalog,
-  snapshot,
-  serverRead,
-  toolPolicy,
-}: {
-  detail: Versioned<OrgPackageItemDetail>;
-  section: IntegrationDefinitionSection;
-  toolCatalog: ToolCatalogEntry[];
-  snapshot?: ToolSnapshot;
-  /** Whether the draft's remote server can be read for its identity; `null`: not remote. */
-  serverRead: ServerReadAvailability;
-  /** What the Tools section offers about the space's review and blocks. */
-  toolPolicy?: ToolPolicyAccess;
-}) {
+export function IntegrationDefinitionEditor(
+  props: {
+    detail: Versioned<OrgPackageItemDetail>;
+    /** Whether the draft's remote server can be read for its identity; `null`: not remote. */
+    serverRead?: ServerReadAvailability;
+  } & IntegrationEditorView,
+) {
+  const { detail } = props;
   return (
     <DraftEditorMount id={detail.id} etag={detail.etag}>
       <IntegrationEditorInner
         initialState={{ manifest: detail.manifest ?? {}, etag: detail.etag }}
         packageId={detail.id}
-        tab={section}
-        toolCatalog={toolCatalog}
-        snapshot={snapshot}
-        serverRead={serverRead}
-        toolPolicy={toolPolicy}
+        view={props}
+        serverRead={props.serverRead ?? null}
       />
     </DraftEditorMount>
   );
 }
 
-/** A skill's definition, edited inside its settings. Identité is the one form: SKILL.md and references are files, changed in Explorer › Fichiers. */
-export function PackageDefinitionEditor({ detail }: { detail: Versioned<OrgPackageItemDetail> }) {
+/**
+ * A skill's definition, edited inside its settings. Identité is the one form: SKILL.md and
+ * references are files, changed in Explorer › Fichiers. `readOnly` as `AgentDefinitionEditor`.
+ */
+export function PackageDefinitionEditor({
+  detail,
+  readOnly,
+}: {
+  detail: Versioned<OrgPackageItemDetail>;
+  readOnly?: ReactNode;
+}) {
   return (
     <DraftEditorMount id={detail.id} etag={detail.etag}>
       <PackageEditorInner
         initialState={{ manifest: detail.manifest ?? {}, etag: detail.etag }}
         packageId={detail.id}
+        readOnly={readOnly}
       />
     </DraftEditorMount>
   );

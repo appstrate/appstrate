@@ -10,7 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { createPath, useBlocker, useLocation, type BlockerFunction } from "react-router-dom";
+import { createPath, useBlocker, useLocation, type BlockerFunction } from "react-router";
 import { leavesEditor, type EditorPlace } from "../lib/editor-place";
 
 export interface UnsavedBlocker {
@@ -25,7 +25,7 @@ export const EditorPlaceContext = createContext<EditorPlace>(() => "");
 
 interface Guard {
   id: symbol;
-  /** The location the form renders at (under an overlay, the page beneath it). */
+  /** The location the form renders at. */
   path: string;
   place: EditorPlace;
   dirty: boolean;

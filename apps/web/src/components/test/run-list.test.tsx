@@ -8,7 +8,7 @@ import type { EnrichedRun, ListEnvelope } from "@appstrate/shared-types";
 import commonFr from "../../locales/fr/common.json";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { paginatedRunsKeys } from "../../lib/query-keys.ts";
-import { render } from "../../test/render.tsx";
+import { TEST_ORG, renderInSpace } from "../../test/space-context.ts";
 import { RunList } from "../run-list.tsx";
 import { makeRun } from "../../test/run-fixture.ts";
 
@@ -16,15 +16,24 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 
 const PACKAGE_ID = "@acme/reporter";
-const RUN_HREF = `/agents/${PACKAGE_ID}/runs/run_1`;
+const RUN_HREF = `/o/acme/s/spc_a/agents/${PACKAGE_ID}/runs/run_1`;
+
+/** The agent's Runs tab, in the space `spc_a` of the test organization. */
+const renderList = (queryClient: QueryClient) =>
+  renderInSpace(<RunList packageId={PACKAGE_ID} />, {
+    queryClient,
+    spanning: false,
+    rest: `agents/${PACKAGE_ID}`,
+  });
 
 /** The cache entry `RunList` reads for an agent's first page, left failed by its last fetch. */
 function failedQuery(data: ListEnvelope<EnrichedRun> | undefined): QueryClient {
   const queryClient = new QueryClient();
   const key = paginatedRunsKeys.list(
-    null,
-    null,
+    TEST_ORG.id,
+    "spc_a",
     `/agents/${PACKAGE_ID}/runs`,
+    undefined,
     undefined,
     undefined,
     undefined,
@@ -48,17 +57,13 @@ describe("RunList after a failed fetch", () => {
       total: 1,
       hasMore: false,
     } as unknown as ListEnvelope<EnrichedRun>;
-    const html = render(<RunList packageId={PACKAGE_ID} />, {
-      queryClient: failedQuery(envelope),
-    });
+    const html = renderList(failedQuery(envelope));
     expect(html).toContain(RUN_HREF);
     expect(html).not.toContain(commonFr["error.generic"]);
   });
 
   it("says the listing failed when nothing was ever loaded", () => {
-    const html = render(<RunList packageId={PACKAGE_ID} />, {
-      queryClient: failedQuery(undefined),
-    });
+    const html = renderList(failedQuery(undefined));
     expect(html).not.toContain(RUN_HREF);
     expect(html).toContain(commonFr["error.generic"]);
   });
@@ -72,11 +77,40 @@ describe("RunList inside one agent", () => {
       total: 1,
       hasMore: false,
     } as unknown as ListEnvelope<EnrichedRun>;
-    const html = render(<RunList packageId={PACKAGE_ID} />, {
-      queryClient: failedQuery(envelope),
-    });
+    const html = renderList(failedQuery(envelope));
     expect(html).toContain('data-column="run"');
     expect(html).toContain(">#42<");
     expect(html).not.toContain("bg-identity-");
+  });
+});
+
+describe("RunList narrowed by the runs page's filters", () => {
+  it("reads the list of the chosen agent and period", () => {
+    const queryClient = new QueryClient();
+    const key = paginatedRunsKeys.list(
+      TEST_ORG.id,
+      "spc_a",
+      `/agents/${PACKAGE_ID}/runs`,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "7d",
+      undefined,
+      undefined,
+      undefined,
+      25,
+    );
+    queryClient.setQueryData(key, {
+      pages: [
+        { object: "list", data: [makeRun({ packageId: PACKAGE_ID })], total: 1, hasMore: false },
+      ],
+      pageParams: [undefined],
+    });
+    const html = renderInSpace(<RunList agent={PACKAGE_ID} period="7d" />, {
+      queryClient,
+      spanning: false,
+    });
+    expect(html).toContain(RUN_HREF);
   });
 });

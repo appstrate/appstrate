@@ -1,23 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
+import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { ApiError } from "../../api/errors";
 import { FormField } from "../form-field";
 import { PackageIcon } from "../package-icon";
 import { DiscoveryBadge } from "./discovery-badge";
+import { ScopeGroup } from "../integration-detail/scope-group";
 import { DiscoveryWarnings } from "../integration-editor/discovery-warnings";
 import { errorMessage } from "../../lib/mutation-error";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
 import {
+  credentialTargets,
+  offersSignInWhenNeeded,
+  toggleRequiredScope,
   wizardAuthKind,
+  wizardScopeChoices,
   type DiscoveryResult,
   type WizardAuthKind,
   type WizardEdits,
 } from "../../lib/integration-wizard";
 import { WizardSection } from "./wizard-section";
+import { useStudioPath } from "../../hooks/use-scope";
 
 const AUTH_KEYS: Record<WizardAuthKind, string> = {
   oauthAuto: "integrationWizard.review.auth.oauthAuto",
@@ -29,13 +36,17 @@ const AUTH_KEYS: Record<WizardAuthKind, string> = {
 /**
  * What the analysis found, to check before anything is created: the name and identifier (both
  * editable), the address, the icon and how an account connects, each marked detected or
- * suggested. The integrations this space already reaches at the same address are listed;
- * creating anyway stays possible.
+ * suggested, with the permissions an oauth2 auth requests, each one adjustable. The integrations
+ * this space already reaches at the same address are listed; creating anyway stays possible.
  */
 export function ReviewStep({
   result,
   edits,
   onEditsChange,
+  signInWhenNeeded,
+  onSignInWhenNeededChange,
+  requiredScopes,
+  onRequiredScopesChange,
   icon,
   onCreate,
   creating,
@@ -45,6 +56,10 @@ export function ReviewStep({
   result: DiscoveryResult;
   edits: WizardEdits;
   onEditsChange: (edits: WizardEdits) => void;
+  signInWhenNeeded: boolean;
+  onSignInWhenNeededChange: (checked: boolean) => void;
+  requiredScopes: Record<string, string[]>;
+  onRequiredScopesChange: (requiredScopes: Record<string, string[]>) => void;
   /** The proposal's icon, or the site's raster once re-encoded. */
   icon: string | undefined;
   onCreate: () => void;
@@ -53,8 +68,10 @@ export function ReviewStep({
   createError: unknown;
   onManual: () => void;
 }) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "settings"]);
+  const studio = useStudioPath();
   const { manifest, provenance } = result;
+  const scopeChoices = wizardScopeChoices(manifest);
   const nameTaken = createError instanceof ApiError && createError.code === "name_collision";
   const complete = edits.display_name.trim() !== "" && edits.name.trim() !== "";
   // A value the user changed is theirs: it no longer reads as detected or suggested.
@@ -74,7 +91,7 @@ export function ReviewStep({
                 <li key={match.integration_package_id}>
                   <Link
                     className="text-foreground font-medium underline-offset-4 hover:underline"
-                    to={packageDetailPath("integration", match.integration_package_id)}
+                    to={studio(packageRest("integration", match.integration_package_id))}
                   >
                     {match.display_name}
                   </Link>{" "}
@@ -135,12 +152,79 @@ export function ReviewStep({
         <dt className="text-muted-foreground">{t("integrationWizard.review.connection")}</dt>
         <dd className="flex flex-col gap-1">
           {manifest.auths ? (
-            Object.entries(manifest.auths).map(([key, auth]) => (
-              <span key={key} className="flex flex-wrap items-center gap-2">
-                {t(AUTH_KEYS[wizardAuthKind(auth)])}
-                <DiscoveryBadge provenance={provenance[`/auths/${key}`]} />
-              </span>
-            ))
+            Object.entries(manifest.auths).map(([key, auth]) => {
+              const choice = scopeChoices.find((c) => c.authKey === key);
+              const ticked = requiredScopes[key] ?? [];
+              return (
+                <div key={key} className="flex flex-col gap-3">
+                  <span className="flex flex-wrap items-center gap-2">
+                    {t(AUTH_KEYS[wizardAuthKind(auth)])}
+                    <DiscoveryBadge provenance={provenance[`/auths/${key}`]} />
+                  </span>
+                  {credentialTargets(auth).map((target) =>
+                    target.kind === "exact" ? (
+                      <p
+                        key={target.url}
+                        className="text-muted-foreground text-xs break-all"
+                        data-testid={`integration-wizard-credential-${key}`}
+                      >
+                        {t("integrationWizard.review.credential.exact", { url: target.url })}
+                      </p>
+                    ) : (
+                      <Alert
+                        key={target.origin}
+                        variant="warning"
+                        data-testid={`integration-wizard-credential-${key}`}
+                      >
+                        <AlertDescription className="break-all">
+                          {t("integrationWizard.review.credential.origin", {
+                            origin: target.origin,
+                          })}
+                        </AlertDescription>
+                      </Alert>
+                    ),
+                  )}
+                  {choice && (
+                    <ScopeGroup
+                      legend={t("integration.auth.scopeChoice.groupRequested", { ns: "settings" })}
+                      data-testid={`integration-wizard-scopes-${key}`}
+                    >
+                      <p className="text-muted-foreground text-xs">
+                        {t("integrationWizard.review.scopes.help")}
+                      </p>
+                      {choice.catalog.map((entry) => (
+                        <CheckboxField
+                          key={entry.value}
+                          id={`integration-wizard-scope-${key}-${entry.value}`}
+                          label={<span title={entry.value}>{entry.label ?? entry.value}</span>}
+                          description={entry.description}
+                          checked={ticked.includes(entry.value)}
+                          onCheckedChange={(checked) =>
+                            onRequiredScopesChange(
+                              toggleRequiredScope(
+                                requiredScopes,
+                                key,
+                                entry.value,
+                                checked === true,
+                              ),
+                            )
+                          }
+                          disabled={creating !== null}
+                        />
+                      ))}
+                      {ticked.length === 0 && (
+                        <p
+                          className="text-muted-foreground text-xs"
+                          data-testid={`integration-wizard-scopes-${key}-none`}
+                        >
+                          {t("integrationWizard.review.scopes.none")}
+                        </p>
+                      )}
+                    </ScopeGroup>
+                  )}
+                </div>
+              );
+            })
           ) : (
             <span data-testid="integration-wizard-no-auth">
               {t("integrationWizard.review.auth.none")}
@@ -154,6 +238,17 @@ export function ReviewStep({
           <AlertTitle>{t("integrationWizard.review.urlShared.title")}</AlertTitle>
           <AlertDescription>{t("integrationWizard.review.urlShared.description")}</AlertDescription>
         </Alert>
+      )}
+
+      {offersSignInWhenNeeded(result) && (
+        <CheckboxField
+          id="integration-wizard-sign-in-when-needed"
+          checked={signInWhenNeeded}
+          onCheckedChange={(checked) => onSignInWhenNeededChange(checked === true)}
+          disabled={creating !== null}
+          label={t("integrationWizard.review.signInWhenNeeded")}
+          description={t("integrationWizard.review.signInWhenNeededHelp")}
+        />
       )}
 
       <DiscoveryWarnings warnings={result.warnings} />

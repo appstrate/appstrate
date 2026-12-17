@@ -122,8 +122,8 @@ const billingModule: AppstrateModule = {
       initBillingRedis(ctx.redisUrl);
     }
 
-    // Initialize billing email transport. `getOrgName` is a required member of
-    // the workspace `ModuleInitContext`, so it is read directly — no fallback.
+    // Initialize billing email transport. `getOrgName` is a required member of the workspace
+    // `ModuleInitContext`, so it is read directly — no fallback.
     initBillingEmail({
       sendMail: await ctx.getSendMail(),
       getRecipients: resolveBillingRecipients,

@@ -139,7 +139,8 @@ function BillingOverview() {
         return;
       case "checkout":
         checkoutMutation.mutate(
-          { body: { plan_id: planId, return_url: "/org-settings/billing" } },
+          // No `return_url`: the server's default is this page, by organization id.
+          { body: { plan_id: planId } },
           {
             onSuccess: ({ url }) => {
               window.location.href = url;

@@ -73,6 +73,13 @@ const MCP_TOOL_RESULT = {
   ],
 };
 
+/** Realtime SSE frames: camelCase like every frame of `@appstrate/shared-types/realtime-events`. */
+const REALTIME_FRAMES = {
+  reason: "realtime SSE frame data (`realtime-events.ts`: camelCase on every channel)",
+  // Each event's `data` is a `Realtime…Event` component, which `x-sse-events` references.
+  within: ["#/components/schemas/Realtime"],
+};
+
 export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
   createdAt: UNIVERSAL,
   updatedAt: UNIVERSAL,
@@ -91,6 +98,18 @@ export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
   runNumber: UNIVERSAL,
   runOrigin: UNIVERSAL,
   contextSnapshot: UNIVERSAL,
+
+  requestId: REALTIME_FRAMES,
+  sessionId: REALTIME_FRAMES,
+  startedAt: REALTIME_FRAMES,
+  completedAt: REALTIME_FRAMES,
+  modelError: REALTIME_FRAMES,
+  tokenUsage: REALTIME_FRAMES,
+  costSoFar: REALTIME_FRAMES,
+  costPricingStatus: REALTIME_FRAMES,
+  integrationPackageId: REALTIME_FRAMES,
+  authKey: REALTIME_FRAMES,
+  needsReconnection: REALTIME_FRAMES,
 
   hasMore: PAGINATION,
   startingAfter: PAGINATION,

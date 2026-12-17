@@ -97,7 +97,7 @@ export function JsonEditor({ value, onApply, schema }: JsonEditorProps) {
       )}
       <div className="flex justify-end">
         <Button type="button" onClick={handleApply}>
-          {t("editor.jsonApply")}
+          {t("editor.apply")}
         </Button>
       </div>
     </div>

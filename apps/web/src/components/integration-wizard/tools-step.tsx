@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { ChevronDown } from "lucide-react";
 import type { OrgPackageItemDetail } from "@appstrate/shared-types";
 import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
@@ -14,32 +14,22 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@appstrate/ui/components/collapsible";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "@appstrate/ui/components/field";
-import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { client } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import { RoleLimitNotice } from "../role-limit-notice";
 import { DiscoveryWarnings } from "../integration-editor/discovery-warnings";
-import { getAllowUndeclaredTools } from "../integration-editor/utils";
-import { useCurrentOrgId } from "../../hooks/use-org";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { usePermissions } from "../../hooks/use-permissions";
 import { invalidateIntegrationQueries, useToolSnapshotRefresh } from "../../hooks/use-integrations";
 import { useUpdatePackage } from "../../hooks/use-mutations";
 import { useCreateVersion, type Versioned } from "../../hooks/use-packages";
 import { errorMessage } from "../../lib/mutation-error";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
 import { docsChoice, toolsPublishBody } from "../../lib/integration-wizard";
 import { WizardSection } from "./wizard-section";
+import { useStudioPath, useCurrentSpaceId, useCurrentOrgId } from "../../hooks/use-scope";
+import { scopeHeader } from "../../lib/scoping-headers";
 
 /** What publishing asks of the role in the package's home. */
 const INTEGRATION_WRITE = ["integrations:write"] as const;
@@ -106,6 +96,7 @@ function PublishChoice({
   published: boolean;
 }) {
   const qc = useQueryClient();
+  const studio = useStudioPath();
   const { can } = usePermissions();
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
@@ -119,7 +110,7 @@ function PublishChoice({
     queryKey: ["integration-server-identity", orgId, spaceId, packageId],
     queryFn: async () => {
       const { data } = await client.POST("/api/integrations/{packageId}/discover", {
-        params: { path: { packageId } },
+        params: { path: { packageId }, header: scopeHeader({ spaceId }) },
         body: {},
       });
       return data!;
@@ -132,7 +123,6 @@ function PublishChoice({
   const [includeDocs, setIncludeDocs] = useState(true);
   // Whether a save of THIS session wrote `INTEGRATION.md`: only that file is ever deleted.
   const [docsWritten, setDocsWritten] = useState(false);
-  const [trustAll, setTrustAll] = useState(getAllowUndeclaredTools(draft.manifest ?? {}));
   // Set once the draft is saved: a failed publish is retried alone, on that save.
   const [saved, setSaved] = useState<{ etag: string | null }>();
   // Read when the step opens: our own save sets it afterwards.
@@ -163,7 +153,6 @@ function PublishChoice({
         const result = await update.mutateAsync({
           etag: draft.etag ?? "",
           body: toolsPublishBody(draft.manifest ?? {}, {
-            trustAll,
             version,
             ...(proposal ? { proposed: proposal.manifest } : {}),
             instructions: docs.instructions,
@@ -195,11 +184,6 @@ function PublishChoice({
 
   return (
     <ToolsChoice
-      trustAll={trustAll}
-      onTrustAllChange={(next) => {
-        setTrustAll(next);
-        unsave();
-      }}
       proposal={proposal ?? null}
       includeDocs={includeDocs}
       onIncludeDocsChange={(next) => {
@@ -209,7 +193,7 @@ function PublishChoice({
       // Changes held at mount may be files the step cannot see, or an earlier save of its own: the
       // whole draft is published, so the step warns.
       otherDraftChanges={published && unarchivedAtMount}
-      detailPath={packageDetailPath("integration", packageId)}
+      detailPath={studio(packageRest("integration", packageId))}
       version={version}
       onSubmit={() => void submit()}
       pending={update.isPending || publish.isPending || snapshot.isPending}
@@ -220,10 +204,8 @@ function PublishChoice({
   );
 }
 
-/** Review in each space (nothing declared) or trust the whole server (`allow_undeclared_tools`). */
+/** The publication of the first version: nothing declared, each listed tool follows the organization's rule. */
 export function ToolsChoice({
-  trustAll,
-  onTrustAllChange,
   proposal,
   includeDocs,
   onIncludeDocsChange,
@@ -236,8 +218,6 @@ export function ToolsChoice({
   otherDraftChanges,
   detailPath,
 }: {
-  trustAll: boolean;
-  onTrustAllChange: (trustAll: boolean) => void;
   /** The server's identity read, when it answered: its instructions and warnings. */
   proposal: { instructions: string | null; warnings: { code: string; message: string }[] } | null;
   includeDocs: boolean;
@@ -257,33 +237,6 @@ export function ToolsChoice({
   const { t } = useTranslation("agents");
   return (
     <div className="flex flex-col gap-4">
-      <FieldSet className="gap-3" disabled={pending}>
-        <FieldLegend variant="label" className="mb-0">
-          {t("integrationWizard.tools.modeLabel")}
-        </FieldLegend>
-        <RadioGroup
-          value={trustAll ? "trust" : "review"}
-          onValueChange={(next) => onTrustAllChange(next === "trust")}
-        >
-          {(["review", "trust"] as const).map((mode) => (
-            <Field key={mode} orientation="horizontal" className="items-start">
-              <RadioGroupItem
-                value={mode}
-                id={`integration-wizard-mode-${mode}`}
-                className="mt-1 shrink-0"
-              />
-              <FieldContent>
-                <FieldLabel htmlFor={`integration-wizard-mode-${mode}`} className="text-foreground">
-                  {t(`integrationWizard.tools.mode.${mode}.label`)}
-                </FieldLabel>
-                <FieldDescription>
-                  {t(`integrationWizard.tools.mode.${mode}.description`)}
-                </FieldDescription>
-              </FieldContent>
-            </Field>
-          ))}
-        </RadioGroup>
-      </FieldSet>
       {proposal && <DiscoveryWarnings warnings={proposal.warnings} />}
       {proposal?.instructions && (
         <div className="flex flex-col gap-2">

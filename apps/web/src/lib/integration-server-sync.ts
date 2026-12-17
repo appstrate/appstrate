@@ -3,6 +3,7 @@
 // The editor's server reads: the identity a server proposes merged into the draft, and the
 // connection choice a refusal offers, shared with the tool snapshot's refresh.
 
+import { isConnectionOptional } from "@appstrate/core/integration";
 import { ApiError } from "../api/errors";
 import type { components, paths } from "../api/schema";
 import { fileTextOperation } from "./package-file-drafts";
@@ -65,21 +66,32 @@ export type ServerReadBlock = "sse" | "no_permission" | "no_connection";
 
 export type ServerReadAvailability = "available" | ServerReadBlock | null;
 
+/** {@link isConnectionOptional} of a manifest the wire types loosely. */
+export function manifestConnectionOptional(manifest: unknown): boolean {
+  return isConnectionOptional(manifest as Parameters<typeof isConnectionOptional>[0]);
+}
+
 /**
  * Whether a draft's server can be read: `null` when there is nothing to read (not a remote
  * source), `"available"`, or the reason it cannot yet. A templated URL is not a reason: the
- * server renders it with the chosen connection's variables.
+ * server renders it with the chosen connection's variables. An optional connection is read
+ * without one, through the proxy all the same.
  */
 export function serverReadAvailability(
   source: { kind: string; transport?: string } | null | undefined,
-  access: { unauthenticated: boolean; mayProxy: boolean; hasConnection: boolean },
+  access: {
+    unauthenticated: boolean;
+    mayProxy: boolean;
+    hasConnection: boolean;
+    connectionOptional: boolean;
+  },
 ): ServerReadAvailability {
   if (source?.kind !== "remote") return null;
   if (source.transport === "sse") return "sse";
   // A draft declaring no auths (AFPS §7.2) is read without the credential proxy nor a connection.
   if (access.unauthenticated) return "available";
   if (!access.mayProxy) return "no_permission";
-  return access.hasConnection ? "available" : "no_connection";
+  return access.hasConnection || access.connectionOptional ? "available" : "no_connection";
 }
 
 /** The body of a server read (discover, tool-snapshot refresh): both take the same one. */

@@ -16,12 +16,11 @@ export interface CardItem {
   description?: string | null;
   type: PackageType;
   source?: "system" | "local";
-  /** The version the space runs, drawn as a mono badge on the card. */
-  version?: string | null;
   runningRuns?: number;
   keywords?: string[];
   usedByAgents?: number;
   unreadCount?: number;
+  /** The card's footer row, under a rule at the card's full width (the catalogue's « Ajouter »). */
   actions?: ReactNode;
   autoInstalled?: boolean;
   /** A tile drawn left of the title, instead of the one the type and identity give. */
@@ -34,8 +33,6 @@ export interface CardItem {
   inactiveIntegrations?: string[];
   /** An integration's logo (its manifest `icon`). */
   logo?: string;
-  /** The card's state, top right. */
-  status?: ReactNode;
   /** One muted line under the description. */
   meta?: ReactNode;
 }
@@ -49,7 +46,6 @@ export function agentCardItem(agent: AgentListItem): CardItem {
     description: agent.description ?? null,
     type: "agent",
     source: agent.source,
-    version: agent.version,
     runningRuns: agent.running_runs,
     keywords: agent.keywords,
     unreadCount: agent.unread_count,
@@ -86,7 +82,6 @@ export function packageCardItem(row: PackageIndexRow, type: PackageType): CardIt
     description: row.description ?? null,
     type,
     source: row.source,
-    version: row.version,
     keywords: row.keywords ?? undefined,
     usedByAgents: row.used_by_agents,
     autoInstalled: row.auto_installed,

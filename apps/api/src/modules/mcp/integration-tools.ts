@@ -525,7 +525,7 @@ function toolCallPresentation(
 /**
  * The tool named `name` among a listing read for it, or why none is: the refusal of a name that
  * lists none or several, or the problem the listing answered for it (a remote server whose listing
- * was refused, a tool the space approved that the listing withholds, as the REST door refuses it).
+ * was refused, a tool the organization approved that the listing withholds, as the REST door refuses it).
  * `argument` is the argument that carried the name.
  */
 function resolveToolByName(

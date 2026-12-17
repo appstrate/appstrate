@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { AppWindow, Eye, Plus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
 import { Input } from "@appstrate/ui/components/input";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
-import { Field, FieldDescription, FieldGroup } from "@appstrate/ui/components/field";
+import { Field, FieldDescription, FieldGroup, FieldLegend } from "@appstrate/ui/components/field";
 import { Label } from "@appstrate/ui/components/label";
 import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
 import {
@@ -22,8 +22,8 @@ import {
 import { ApiError } from "../../api/client";
 import { useInviteMember, useOrg, useOrgDetail } from "../../hooks/use-org";
 import { useCanPreviewRole, usePermissions } from "../../hooks/use-permissions";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useCanReach } from "../../hooks/use-can-reach";
+import { useOrgPath, useCurrentSpaceId } from "../../hooks/use-scope";
 import {
   DEFAULT_SPACE_ROLE_VALUE,
   catalogRoleValue,
@@ -315,7 +315,8 @@ function AddSpaceMemberModal({
   excludedUserIds: Set<string>;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const canManageInvitations = useCanReach()("/org-settings/members");
+  const orgPath = useOrgPath();
+  const canManageInvitations = useCanReach()(orgPath("settings/members"));
   const {
     options: roleOptions,
     roles,
@@ -435,7 +436,7 @@ function AddSpaceMemberModal({
           <CopyLinkButton token={invitationToken} />
           {canManageInvitations && (
             <Link
-              to="/org-settings/members"
+              to={orgPath("settings/members")}
               className="text-primary text-sm underline underline-offset-4"
             >
               {t("spaceMembers.manageInvitations")}
@@ -458,7 +459,7 @@ function AddSpaceMemberModal({
       <FieldGroup>
         {canInviteExternal && (
           <fieldset disabled={isPending} className="flex flex-col gap-3">
-            <legend className="mb-3 text-sm font-medium">{t("spaceMembers.addMode")}</legend>
+            <FieldLegend variant="label">{t("spaceMembers.addMode")}</FieldLegend>
             <RadioGroup
               value={mode}
               onValueChange={(value) => {
@@ -583,7 +584,7 @@ function AddSpaceMemberModal({
             <AlertDescription>
               <p>{formError.message}</p>
               {formError.conflict && canManageInvitations && (
-                <Link to="/org-settings/members" className="underline underline-offset-4">
+                <Link to={orgPath("settings/members")} className="underline underline-offset-4">
                   {t("spaceMembers.manageInvitations")}
                 </Link>
               )}

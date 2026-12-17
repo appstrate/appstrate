@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, spyOn } from "bun:test";
+import { describe, it, expect } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
 import {
   ChatConversationSkeleton,
@@ -10,7 +10,8 @@ import {
   DetailPageSkeleton,
   ListPageSkeleton,
   ModelsPageSkeleton,
-  OverlayPanelSkeleton,
+  CataloguePageSkeleton,
+  OrganizationShellSkeleton,
   ScheduleDetailSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
@@ -20,11 +21,30 @@ import { render } from "../../test/render.tsx";
 import { ConversationSkeleton } from "@appstrate/module-chat/conversation-skeleton";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { QueryClient } from "@tanstack/react-query";
-import { orgStore } from "../../stores/org-store";
+import { renderAtAddress } from "../../test/render-at-address.ts";
+import { installThemeEnv } from "../../test/theme-env.ts";
+import { CATALOGUE_KINDS } from "../../lib/catalogue-link.ts";
+import { FILE_ROW_MEDIA } from "../file-tile.tsx";
+import { useListView, type ListView } from "../../stores/list-view-store.ts";
+
+// The rail shells' skeletons draw the shared header, which reads the window as it renders; the route
+// tree, which says what they stand for at an address, reads the document on import.
+installThemeEnv({
+  location: { pathname: "/", origin: "http://localhost" },
+  matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+});
+
+const { routeHandleAt } = await import("../../test/route-tree.ts");
 
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 
 await i18nReady;
+
+/** Picks a screen's cards-or-table view, as its switch does. */
+function ViewAs({ list, view }: { list: string; view: ListView }) {
+  useListView(list)[1](view);
+  return null;
+}
 
 describe("loading skeletons", () => {
   it("announce one status and hide their blocks from assistive technology", () => {
@@ -68,6 +88,34 @@ describe("loading skeletons", () => {
     expect(render(<ListPageSkeleton list="agent" />)).not.toContain(cardGrid);
   });
 
+  it("draws a collection's table rows as its identity rows: media tile, name over sub-line", () => {
+    const nameLine = "w-32 max-w-full text-sm font-medium";
+    const subLine = "w-48 max-w-full text-xs";
+    // The run button's box, held on an agent's row only.
+    const runBox = "invisible shrink-0";
+    const lists = [
+      { list: "agent", media: "size-8 rounded-md", defaultView: "table" },
+      { list: "skill", media: undefined, defaultView: "table" },
+      { list: "integrations", media: "size-7 rounded-md", defaultView: "cards" },
+      { list: "documents", media: FILE_ROW_MEDIA, defaultView: "cards" },
+    ] as const;
+    for (const { list, media, defaultView } of lists) {
+      render(<ViewAs list={list} view="table" />);
+      const html = render(<ListPageSkeleton list={list} views />);
+      render(<ViewAs list={list} view={defaultView} />);
+      expect(count(html, nameLine), list).toBe(3);
+      expect(count(html, subLine), list).toBe(3);
+      expect(count(html, "min-h-12 gap-1.5 py-2"), list).toBe(3);
+      expect(count(html, "shrink-0 size-"), list).toBe(media ? 3 : 0);
+      if (media) expect(count(html, `shrink-0 ${media}`), list).toBe(3);
+      expect(count(html, runBox), list).toBe(list === "agent" ? 3 : 0);
+    }
+    // A list that is not an identity table (runs, schedules) keeps its one bar per row.
+    const plain = render(<ListPageSkeleton />);
+    expect(plain).not.toContain(nameLine);
+    expect(count(plain, "h-3.5 w-full")).toBe(3);
+  });
+
   it("draws a settings table frameless, as the panel's integrated surface does", () => {
     const html = render(<SettingsTableSkeleton />);
     expect(html).not.toContain("bg-card");
@@ -95,23 +143,37 @@ describe("loading skeletons", () => {
     expect(render(<SettingsTableSkeleton toolbar columns />)).toContain("w-[6.5rem]");
   });
 
-  it("draws an overlay's table frameless and a page's in its card", () => {
-    expect(render(<OverlayPanelSkeleton list />)).not.toContain("bg-card");
+  it("draws the catalogue's table frameless and a page's in its card", () => {
+    const at = (path: string) => ({ initialEntries: [path] });
+    expect(render(<CataloguePageSkeleton />, at("/o/acme/catalogue/agent"))).not.toContain(
+      "bg-card",
+    );
     expect(render(<ListPageSkeleton />)).toContain("bg-card");
   });
 
-  it("draws an overlay's phone navigation where the page has it", () => {
-    // The catalogue's kind chips, in the band.
-    const catalogue = render(<OverlayPanelSkeleton list />);
-    expect(count(catalogue, "rounded-full")).toBe(3);
+  it("draws the shell's phone list only on an index, the settings' and the catalogue's", () => {
+    const at = (path: string) => ({ initialEntries: [path], handle: routeHandleAt(path) });
+    const sectionList = /<div class="-mx-3 -mt-3 flex flex-col md:hidden"/;
+    // A kind's list and a sheet: their kinds are the rail's group, the page alone on a phone.
+    for (const path of ["/o/acme/catalogue/agent", "/o/acme/packages/@acme/notes"]) {
+      const html = render(<OrganizationShellSkeleton />, at(path));
+      expect(html, path).not.toMatch(sectionList);
+      expect(html, path).toContain("<aside");
+    }
+    // The catalogue's index: its kinds as the list's rows on a phone, a kind's page from `md` up.
+    const catalogue = render(<OrganizationShellSkeleton />, at("/o/acme/catalogue"));
+    expect(catalogue).toMatch(sectionList);
+    // One touch-sized row per kind in the list, the rail's own rows beside it.
+    expect(count(catalogue, "flex items-center gap-2 px-2 h-11")).toBe(CATALOGUE_KINDS.length);
+    expect(catalogue).toMatch(/<div class="max-md:hidden[ "]/);
     // A settings scope's index: the list's touch-sized rows on a phone, the page from `md` up.
-    const index = render(<OverlayPanelSkeleton />, { initialEntries: ["/org-settings"] });
-    expect(index).toContain("h-11");
-    expect(index).toContain('<div class="max-md:hidden">');
+    const index = render(<OrganizationShellSkeleton />, at("/o/acme/settings"));
+    expect(index).toMatch(sectionList);
+    expect(index).toMatch(/<div class="max-md:hidden[ "]/);
     // A settings page draws its page alone.
-    const page = render(<OverlayPanelSkeleton />, { initialEntries: ["/org-settings/members"] });
-    expect(page).not.toContain("h-11");
-    expect(page).not.toContain('<div class="max-md:hidden">');
+    const page = render(<OrganizationShellSkeleton />, at("/o/acme/settings/members"));
+    expect(page).not.toMatch(sectionList);
+    expect(page).not.toMatch(/<div class="max-md:hidden[ "]/);
   });
 
   it("draws the dashboard's title row with the line under it", () => {
@@ -142,12 +204,14 @@ describe("loading skeletons", () => {
   it("shares the writer's composer shape without waiting for the chat namespace", () => {
     const qc = new QueryClient();
     qc.setQueryData(["orgs"], [{ id: "org_writer", permissions: ["chat:write"] }]);
-    const org = spyOn(orgStore, "getInitialState").mockReturnValue({
-      ...orgStore.getInitialState(),
-      id: "org_writer",
-    });
     try {
-      expect(render(<ChatConversationSkeleton />, { queryClient: qc })).toBe(
+      expect(
+        renderAtAddress(<ChatConversationSkeleton />, {
+          queryClient: qc,
+          orgId: "org_writer",
+          path: "/o/acme/s/all/chat",
+        }),
+      ).toBe(
         render(
           <ConversationSkeleton
             label={i18n.t("common:loading")}
@@ -157,7 +221,6 @@ describe("loading skeletons", () => {
         ),
       );
     } finally {
-      org.mockRestore();
       qc.clear();
     }
   });
@@ -173,7 +236,9 @@ describe("detail page skeleton", () => {
 
   it("draws the tab the address opens on, not always the first one", () => {
     const at = (hash: string) =>
-      render(<ScheduleDetailSkeleton />, { initialEntries: [`/schedules/sched_1${hash}`] });
+      render(<ScheduleDetailSkeleton />, {
+        initialEntries: [`/o/acme/s/spc_a/schedules/sched_1${hash}`],
+      });
     expect(at("#settings")).toContain(rail);
     expect(at("#runs")).toContain("sm:max-w-[280px]");
     expect(at("")).not.toContain(rail);
@@ -184,18 +249,18 @@ describe("detail page skeleton", () => {
 describe("models page skeleton", () => {
   it("draws the collapsed rows in their layout, with the controls each page ends a row with", () => {
     const settings = render(<ModelsPageSkeleton />);
-    const preferences = render(<ModelsPageSkeleton withDefault={false} />);
-    for (const html of [settings, preferences]) {
+    const me = render(<ModelsPageSkeleton withDefault={false} />);
+    for (const html of [settings, me]) {
       expect(count(html, "@container/row")).toBe(3);
       expect(html).toContain("@xl/row:flex-nowrap");
     }
     // Settings: a badge beside the label and the state badge, the menu and the chevron.
     expect(count(settings, "size-7")).toBe(6);
     expect(count(settings, "animate-pulse border-transparent")).toBe(6);
-    // Preferences: label over description alone, as a row the organization provides; its intro first.
-    expect(preferences).not.toContain("size-7");
-    expect(preferences).not.toContain("animate-pulse border-transparent");
-    expect(preferences).toContain("mb-4 w-3/4");
+    // Moi ici: label over description alone, as a row the organization provides; its intro first.
+    expect(me).not.toContain("size-7");
+    expect(me).not.toContain("animate-pulse border-transparent");
+    expect(me).toContain("mb-4 w-3/4");
     expect(settings).not.toContain("mb-4 w-3/4");
   });
 });

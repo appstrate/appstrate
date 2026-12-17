@@ -28,7 +28,7 @@ import {
 import { logger } from "../../../lib/logger.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import {
-  loadToolSpacePolicy,
+  loadToolPolicy,
   resolveEffectiveToolCatalog,
   type ToolSpacePolicy,
 } from "../../integration-tool-catalog.ts";
@@ -362,7 +362,7 @@ function catalogVerdict(
         host.resolvedIntegrationVersions?.[integrationId] ?? null,
       );
       if (!read.ok) return null;
-      const policy = await loadToolSpacePolicy(
+      const policy = await loadToolPolicy(
         { orgId: host.orgId, spaceId: host.spaceId },
         integrationId,
         read.manifest,
