@@ -48,7 +48,7 @@ describe("ServerReadControl", () => {
     ],
     [
       "no_connection",
-      "Connectez d’abord un compte dans l’espace « Atelier » : c’est depuis cet espace que le serveur est lu.",
+      "L’adresse du serveur se construit avec les valeurs d’un compte : connectez d’abord un compte dans l’espace « Atelier », depuis lequel le serveur est lu.",
     ],
   ] as const)("names the space the server is read from when it is %s there", (block, reason) => {
     const html = renderInSpace(control(block), {

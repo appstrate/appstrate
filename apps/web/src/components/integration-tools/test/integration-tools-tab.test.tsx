@@ -4,7 +4,7 @@ import { describe, expect, it } from "bun:test";
 import type { IntegrationManifestView } from "@appstrate/shared-types";
 import { installThemeEnv } from "../../../test/theme-env.ts";
 import type { ToolPolicy } from "../../../lib/integration-tool-policy.ts";
-import type { ToolSnapshot } from "../../../lib/integration-tool-snapshot.ts";
+import { toolSnapshot, type ToolSnapshot } from "../../../lib/integration-tool-snapshot.ts";
 
 installThemeEnv();
 
@@ -52,6 +52,8 @@ const SNAPSHOT = {
   },
   connectionLabel: null,
   refreshBlock: "unpublished",
+  readWithoutConnection: false,
+  refreshWithoutConnection: false,
 } as const;
 
 const tab = ({
@@ -152,5 +154,61 @@ describe("IntegrationToolsTab", () => {
     expect(html).toContain("Leurs scopes se déclarent dans le package");
     expect(html).not.toContain("integration-tools-without-permission-edit-");
     expect(html).not.toContain('data-testid="integration-tools-draft-note"');
+  });
+
+  describe("a server read without a connection", () => {
+    const CONNECTION = "11111111-1111-4111-8111-111111111111";
+    const OAUTH = { auths: { oauth: { type: "oauth2" } } } as unknown as IntegrationManifestView;
+    /** The snapshot the sheet builds: a reader reaching `connections`, the last listing through `listedWith`. */
+    const snapshotOf = (
+      manifest: IntegrationManifestView,
+      listedWith: string | null,
+      connections: { id: string; label: string }[] = [],
+    ) =>
+      toolSnapshot(
+        {
+          active: true,
+          manifest,
+          tool_snapshot: { ...SNAPSHOT.summary, connection_id: listedWith },
+          auths: [{ connections }],
+        },
+        "available",
+        true,
+      )!;
+    const LINE = "Lu sans connexion : un compte connecté peut voir d’autres outils.";
+    const ANONYMOUS_HINT =
+      "La lecture se fait sans connexion, avec la dernière version publiée de l’intégration.";
+    const HINT = "La lecture se fait avec la dernière version publiée de l’intégration.";
+
+    it("says a listing was read without a connection, and that the next read is too", () => {
+      const html = tab({ decides: true, oauth: true, snapshot: snapshotOf(OAUTH, null) });
+      expect(html).toContain('data-testid="integration-tool-snapshot-without-connection"');
+      expect(html).toContain(LINE);
+      expect(html).toContain(ANONYMOUS_HINT);
+      expect(html).not.toContain(HINT);
+    });
+
+    it("says nothing new for an unauthenticated integration", () => {
+      const html = tab({
+        decides: true,
+        oauth: false,
+        snapshot: snapshotOf({} as IntegrationManifestView, null),
+      });
+      expect(html).not.toContain(LINE);
+      expect(html).not.toContain(ANONYMOUS_HINT);
+      expect(html).toContain(HINT);
+    });
+
+    it("names the connection of a connected listing, read again through it", () => {
+      const html = tab({
+        decides: true,
+        oauth: true,
+        snapshot: snapshotOf(OAUTH, CONNECTION, [{ id: CONNECTION, label: "Compte de Léa" }]),
+      });
+      expect(html).toContain("Via la connexion « Compte de Léa »");
+      expect(html).not.toContain(LINE);
+      expect(html).toContain(HINT);
+      expect(html).not.toContain(ANONYMOUS_HINT);
+    });
   });
 });

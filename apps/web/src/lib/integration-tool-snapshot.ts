@@ -3,7 +3,6 @@
 import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import type { paths } from "../api/client";
 import {
-  manifestConnectionOptional,
   serverReadAvailability,
   type ServerReadAvailability,
   type ServerReadBlock,
@@ -24,23 +23,32 @@ export interface ToolSnapshot {
   connectionLabel: string | null;
   /** `null`: the listing can be asked for. */
   refreshBlock: SnapshotRefreshBlock | null;
+  /** The stored listing was read without a connection from a server that takes one. */
+  readWithoutConnection: boolean;
+  /** The next read goes without a connection: the integration takes one and the reader reaches none. */
+  refreshWithoutConnection: boolean;
 }
+
+type ConnectionReach = { auths: readonly { connections: readonly unknown[] }[] };
+
+/** The reader reaches at least one connection of the integration's (`detail.auths`). */
+const reachesConnection = (detail: ConnectionReach) =>
+  detail.auths.some((auth) => auth.connections.length > 0);
 
 /**
  * Whether the server `manifest`'s source names can be read for a reader of `detail`
- * (`serverReadAvailability`): `mayProxy`, the reader holds `credential-proxy:call-own`; a
- * connection of the integration's is what an authenticated read goes through.
+ * (`serverReadAvailability`): `mayProxy`, the reader holds `credential-proxy:call-own`; an
+ * authenticated read goes through a connection of the integration's when the reader reaches one.
  */
 export function manifestServerRead(
   manifest: Parameters<typeof isUnauthenticatedIntegration>[0] & { source?: unknown },
-  detail: { auths: readonly { connections: readonly unknown[] }[] },
+  detail: ConnectionReach,
   mayProxy: boolean,
 ): ServerReadAvailability {
   return serverReadAvailability(readIntegrationSource(manifest.source), {
     unauthenticated: isUnauthenticatedIntegration(manifest),
     mayProxy,
-    hasConnection: detail.auths.some((auth) => auth.connections.length > 0),
-    connectionOptional: manifestConnectionOptional(manifest),
+    hasConnection: reachesConnection(detail),
   });
 }
 
@@ -52,6 +60,7 @@ export function manifestServerRead(
  */
 export function toolSnapshot(
   detail: Pick<IntegrationDetail, "active" | "tool_snapshot"> & {
+    manifest: Parameters<typeof isUnauthenticatedIntegration>[0];
     auths: readonly { connections: readonly { id: string; label: string }[] }[];
   },
   availability: ServerReadAvailability,
@@ -59,6 +68,7 @@ export function toolSnapshot(
 ): ToolSnapshot | undefined {
   if (availability === null || availability === "sse") return undefined;
   const connectionId = detail.tool_snapshot?.connection_id;
+  const authenticated = !isUnauthenticatedIntegration(detail.manifest);
   return {
     summary: detail.tool_snapshot,
     connectionLabel: connectionId
@@ -73,5 +83,7 @@ export function toolSnapshot(
         : availability === "available"
           ? null
           : availability,
+    readWithoutConnection: authenticated && detail.tool_snapshot?.connection_id === null,
+    refreshWithoutConnection: authenticated && !reachesConnection(detail),
   };
 }
