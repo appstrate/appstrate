@@ -2,7 +2,7 @@
 
 # One transcript for the chat and agent runs — plan
 
-**Status (2026-12-17).** Design settled, nothing implemented. The twenty
+**Status (2026-12-17).** Implemented (#2715). The twenty
 decisions are listed in §7; the sections before it state the result. Written on
 top of `feat/agent-loop-outside-sandbox` (#2659), which moves every run's agent
 loop into the API process: since then a chat turn and a run are the same thing
