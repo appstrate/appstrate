@@ -85,7 +85,7 @@ export function NestedRunBlock({
   const host = React.useContext(NestedRunHostContext);
   const ancestors = React.useContext(OpenRunsContext);
   const { runId, launchFailed } = call;
-  const spaceId = call.spaceId ?? host?.spaceId ?? "";
+  const spaceId = call.spaceId ?? host?.spaceId ?? null;
   // A run launched inside this one is read in this run's space by default.
   const innerHost = React.useMemo(() => (host ? { ...host, spaceId } : null), [host, spaceId]);
   const looping = runId !== null && ancestors.includes(runId);
@@ -102,9 +102,9 @@ export function NestedRunBlock({
   // Read from its first opening on, so a folded run keeps counting its steps.
   const [opened, setOpened] = React.useState(shown);
   if (shown && !opened) setOpened(true);
-  const reading = useRunTranscript(opened && host && runId && !looping ? runId : null, {
+  const reading = useRunTranscript(opened && host && spaceId && runId && !looping ? runId : null, {
     orgId: host?.orgId ?? "",
-    spaceId,
+    spaceId: spaceId ?? "",
     viewAs: host?.viewAs ?? null,
     readPage: host?.readPage ?? noPage,
   });
@@ -127,7 +127,7 @@ export function NestedRunBlock({
       ? { label: launchFailed ? t("run.launchFailed") : t(`run.status.${status}`) }
       : undefined;
   const href =
-    runId && host?.runHref
+    runId && spaceId && host?.runHref
       ? host.runHref({ runId, spaceId, ...(call.packageId ? { packageId: call.packageId } : {}) })
       : undefined;
   const link = href ? (
@@ -148,7 +148,7 @@ export function NestedRunBlock({
   );
   const lead = slot?.lead === undefined ? <BotIcon aria-hidden /> : slot.lead;
   const trailing = slot?.trailing === undefined ? link : slot.trailing;
-  const canOpen = runId !== null && host !== null && !unreadable;
+  const canOpen = runId !== null && host !== null && spaceId !== null && !unreadable;
 
   let body: React.ReactNode = null;
   if (shown && canOpen) {

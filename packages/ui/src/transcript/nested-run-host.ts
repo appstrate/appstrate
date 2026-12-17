@@ -8,8 +8,11 @@ import type { RunTranscriptPageReader } from "./run-transcript.ts";
 /** Where nested runs are read, and how a host links to one. */
 export interface NestedRunHost {
   orgId: string;
-  /** The space a run is read in when its call names none: the space of the transcript around it. */
-  spaceId: string;
+  /**
+   * The space a run is read in when its call names none: the space of the transcript around it;
+   * `null` around a transcript read across spaces, where only a run that names its space opens.
+   */
+  spaceId: string | null;
   viewAs?: string | null | undefined;
   readPage: RunTranscriptPageReader;
   /** The run's page; `undefined` when the reader has none to open. */

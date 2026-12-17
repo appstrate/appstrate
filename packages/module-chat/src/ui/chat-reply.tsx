@@ -64,17 +64,20 @@ function transportPageReader(transport: ChatTransport): RunTranscriptPageReader 
   };
 }
 
-/** Where the runs a reply names are read, and their pages; `null` without an org and a space. */
+/**
+ * Where the runs a reply names are read, and their pages; `null` without an org. A conversation
+ * read across spaces has no space of its own: each run is read in the space its call names.
+ */
 function useNestedRunHost(): NestedRunHost | null {
   const transport = useChatTransport();
   const { runHref } = useChatHost();
   return React.useMemo(() => {
     if (!transport) return null;
     const { orgId, spaceId, viewAs } = orgSpaceFromHeaders(transport.getHeaders());
-    if (!orgId || !spaceId) return null;
+    if (!orgId) return null;
     return {
       orgId,
-      spaceId,
+      spaceId: spaceId ?? null,
       viewAs: viewAs ?? null,
       readPage: transportPageReader(transport),
       runHref: ({ runId, spaceId: runSpace, packageId }) =>

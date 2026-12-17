@@ -242,6 +242,26 @@ describe("NestedRunBlock", () => {
     expect(html).not.toContain("transcript.run.loading");
   });
 
+  it("across spaces, opens a run in the space its call names, and only such a run", () => {
+    const acrossSpaces = (node: React.ReactNode) =>
+      renderToStaticMarkup(
+        <TranscriptTextContext value={{ t, locale: "en" }}>
+          <NestedRunHostContext value={{ ...host, spaceId: null }}>{node}</NestedRunHostContext>
+        </TranscriptTextContext>,
+      );
+    const named = call("run_and_wait", AGENT, {
+      response: { id: "run_1", status: "running", packageId: "@acme/digest", spaceId: "spc_2" },
+      runId: "run_1",
+    });
+    const opened = acrossSpaces(block(named, true));
+    expect(opened).toContain('aria-expanded="true"');
+    expect(opened).toContain("transcript.run.loading");
+    expect(opened).toContain('href="/agents/@acme/digest/runs/run_1"');
+    const unnamed = acrossSpaces(block(launched("running"), true));
+    expect(unnamed).not.toContain("aria-expanded");
+    expect(unnamed).not.toContain("transcript.run.loading");
+  });
+
   it("never opens a run inside itself: it says so instead, its page still linked", () => {
     const html = render(
       <OpenRunScope runId="run_1">{block(launched("running"), true)}</OpenRunScope>,
