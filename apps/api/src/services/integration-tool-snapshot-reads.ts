@@ -18,13 +18,17 @@ export interface ToolSnapshot {
 }
 
 /**
- * The snapshots of the integration in the org: of the targets `connectionIds` names (a
- * connection's, or `null` for the shared one), or of every target when it is absent.
+ * The snapshots of the integration in the org: of the targets `connectionIds` names, or of every
+ * target when it is absent.
  */
 export async function readToolSnapshots(
   input: {
     orgId: string;
     packageId: string;
+    /**
+     * A connection's target, or `null` for the shared one. Named beside connections, the shared
+     * target stands in for them only when none of them has a snapshot.
+     */
     connectionIds?: readonly (string | null)[];
   },
   executor: DbOrTx = db,
@@ -41,7 +45,7 @@ export async function readToolSnapshots(
     );
     if (!targets) return [];
   }
-  return executor
+  const snapshots = await executor
     .select({
       connectionId: integrationToolSnapshots.connectionId,
       listedAt: integrationToolSnapshots.listedAt,
@@ -56,4 +60,7 @@ export async function readToolSnapshots(
         targets,
       ),
     );
+  if (connectionIds === undefined) return snapshots;
+  const ofConnections = snapshots.filter((s) => s.connectionId !== null);
+  return ofConnections.length > 0 ? ofConnections : snapshots;
 }

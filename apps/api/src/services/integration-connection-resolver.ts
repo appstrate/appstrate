@@ -127,11 +127,11 @@ export interface IntegrationRequirement {
   /** Effective selection (`tools[]`, else `default_tools`); absent → any auth serves it. */
   effectiveTools?: readonly string[] | "*";
   /**
-   * A read of the server's listing (its tools, its identity), never a tool call: served without
-   * a credential as an optional connection is ({@link servedWithoutConnection}), since an MCP
+   * A read of the server that calls no tool: its listing or its identity. Served without a
+   * credential under the optional-connection rule ({@link servedWithoutConnection}), as an MCP
    * client sends without a token and reads a 200 or a 401.
    */
-  listing?: boolean;
+  serverRead?: boolean;
 }
 
 /**
@@ -314,7 +314,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
       actorEndUserId: input.actorEndUserId ?? null,
       noFallback: input.noFallback,
       noServeWithoutConnection: input.noServeWithoutConnection,
-      listing: req.listing,
+      serverRead: req.serverRead,
       auth,
       ...(availableAuthKeys ? { availableAuthKeys } : {}),
     });
@@ -354,7 +354,8 @@ interface ResolveOneArgs {
   actorEndUserId: string | null;
   noFallback?: boolean;
   noServeWithoutConnection?: boolean;
-  listing?: boolean;
+  /** {@link IntegrationRequirement.serverRead} */
+  serverRead?: boolean;
   /** Already applied to the candidates; kept to name the connect target on `not_connected`. */
   auth: AuthFilter;
   /** Set when the dep's `auth_key` filtered out every live row: the auths those rows use. */
@@ -550,8 +551,8 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
 }
 
 /**
- * THE optional-connection rule: an optional connection, or a listing read of any integration
- * ({@link IntegrationRequirement.listing}); no `auth_key` required, no candidate at all, own or
+ * THE optional-connection rule: an optional connection, or a server read of any integration
+ * ({@link IntegrationRequirement.serverRead}); no `auth_key` required, no candidate at all, own or
  * shared, and a selection that is not only `api_call`/`api_upload` tools (each always injects a
  * connection). A choice to make, a connection to reconnect or a layer's `[]` (any explicit layer)
  * never falls back.
@@ -559,7 +560,7 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
 function servedWithoutConnection(args: ResolveOneArgs): boolean {
   return (
     !args.noServeWithoutConnection &&
-    (args.listing === true || isConnectionOptional(args.manifest)) &&
+    (args.serverRead === true || isConnectionOptional(args.manifest)) &&
     args.auth.requiredAuthKey === undefined &&
     args.candidates.length === 0 &&
     !selectsOnlyApiCallTools(args.manifest, args.agentTools)

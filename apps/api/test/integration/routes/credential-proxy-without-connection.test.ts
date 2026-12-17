@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * A remote integration whose connection is optional (`_meta["dev.appstrate/connection"]`) outside
- * a run: with nothing in reach its server (a fake one on loopback, reached through the operator's
- * `EGRESS_ALLOW_INTERNAL_HOSTS` opt-in) is listed, called and synchronized without a credential;
- * every other selection outcome answers as for any integration, before any exchange. A required
- * connection's server is read the same way by the snapshot refresh and the server sync alone.
+ * A remote server (a fake one on loopback, reached through the operator's
+ * `EGRESS_ALLOW_INTERNAL_HOSTS` opt-in) reached without a credential, outside a run, when nothing
+ * is in reach: an integration whose connection is optional (`_meta["dev.appstrate/connection"]`)
+ * is listed, called and synchronized so; any integration's server read (its listing, its
+ * identity) is too, the shared listing judging the catalog of a caller none of whose connections
+ * listed the server. Every other selection outcome answers as for any integration, before any
+ * exchange.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -14,6 +16,7 @@ import { clearAllCachesLocally } from "@appstrate/core/cache";
 import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
 import { CONNECTION_META_KEY, type IntegrationManifest } from "@appstrate/core/integration";
 import { toolSnapshotConnectionIds } from "../../../src/services/integration-connections.ts";
+import { recordToolSnapshot } from "../../../src/services/integration-tool-snapshots.ts";
 import { drainJournal, journaledCalls } from "../../helpers/connection-calls.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
@@ -217,8 +220,8 @@ describe("an integration whose connection is optional, outside a run", () => {
       expect(body.unlisted).toEqual([]);
       expect(open.requests.length).toBeGreaterThan(0);
       expect(open.requests.every((r) => r.headers.get("authorization") === null)).toBe(true);
-      // The snapshot the listing wrote is the shared one, judged beside the caller's connections:
-      // a server read without a connection writes it for any integration declaring auths.
+      // The listing wrote the shared snapshot, which stands in for a caller's connections until
+      // one of them has its own (`readToolSnapshots`), for any integration declaring auths.
       expect(toolSnapshotConnectionIds(browse(open), [{ id: "c1" }])).toEqual([null, "c1"]);
       expect(toolSnapshotConnectionIds(browse(open, false), [{ id: "c1" }])).toEqual([null, "c1"]);
     });
@@ -649,6 +652,55 @@ describe("an integration whose connection is optional, outside a run", () => {
         true,
       );
       expect((await detailSnapshot())?.connection_id).toBe(id);
+    });
+
+    it("judges the catalog by the shared listing until the caller's connection lists the server", async () => {
+      await seedProxyIntegration(ctx, required(open));
+      expect((await refresh(readKey)).body.tool_snapshot?.connection_id).toBeNull();
+      // A tool only the read without a credential showed.
+      await recordToolSnapshot({
+        orgId: ctx.orgId,
+        packageId: ID,
+        connectionId: null,
+        tools: [{ name: "anonymous_only", inputSchema: { type: "object" } }],
+        truncated: true,
+      });
+
+      const detail = async () => {
+        const res = await getTestApp().request(`/api/integrations/${ID}`, {
+          headers: authHeaders(ctx),
+        });
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as {
+          tool_catalog: { name: string }[];
+          tool_snapshot: { connection_id: string | null } | null;
+        };
+        return {
+          catalog: body.tool_catalog.map((tool) => tool.name).sort(),
+          connectionId: body.tool_snapshot?.connection_id,
+        };
+      };
+      const policyListed = async () => {
+        const res = await getTestApp().request(`/api/integrations/${ID}/tool-policy`, {
+          headers: authHeaders(ctx),
+        });
+        expect(res.status).toBe(200);
+        const { listed } = (await res.json()) as { listed: { name: string }[] };
+        return listed.map((tool) => tool.name).sort();
+      };
+
+      // No connection: the shared listing is the caller's.
+      expect(await detail()).toEqual({
+        catalog: ["anonymous_only", "operate", "read"],
+        connectionId: null,
+      });
+      expect(await policyListed()).toEqual(["anonymous_only", "operate", "read"]);
+
+      // The caller's connection lists the server: its listing alone judges their catalog.
+      const id = await seedProxyConnection(ctx, ID, "oauth", { access_token: TOKEN });
+      expect((await refresh(readKey)).body.tool_snapshot?.connection_id).toBe(id);
+      expect(await detail()).toEqual({ catalog: ["operate", "read"], connectionId: id });
+      expect(await policyListed()).toEqual(["operate", "read"]);
     });
 
     it("never goes without a credential on any other selection outcome, before any exchange", async () => {

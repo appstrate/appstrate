@@ -455,8 +455,8 @@ type ConnectionSelectionContext = {
   spaceDefaults?: Record<string, DefaultState>;
   /** The tool the call runs, when it names one: the selection then serves it (`proxyRequirement`). */
   tool?: string;
-  /** The call only reads the server's listing: nothing in reach serves it without a credential. */
-  listing?: boolean;
+  /** A read of the server that calls no tool (`IntegrationRequirement.serverRead`). */
+  serverRead?: boolean;
   /** How the caller names a connection; the header when omitted. */
   naming?: ConnectionNaming;
 } & ProxySelectionPath;
@@ -571,7 +571,7 @@ export async function selectConnection(
     requirements: [
       {
         ...proxyRequirement(packageId, manifest, context.tool),
-        ...(context.listing ? { listing: true } : {}),
+        ...(context.serverRead ? { serverRead: true } : {}),
       },
     ],
     accessibleConnections: rows,
@@ -3337,9 +3337,8 @@ function summariseToolSnapshot(
 
 /**
  * The snapshot targets that judge a space's tool catalog: the one shared target of an
- * unauthenticated integration, otherwise the caller's listed connections and the shared target,
- * which a listing without a credential writes (an optional connection, or a server read with
- * nothing in reach).
+ * unauthenticated integration, otherwise the caller's listed connections, else the shared target
+ * (a listing read without a credential; `readToolSnapshots` applies the "else").
  */
 export function toolSnapshotConnectionIds(
   manifest: IntegrationManifest,

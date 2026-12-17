@@ -14,9 +14,9 @@ import { ConnectionChoice } from "./connection-choice";
 
 /**
  * The control that reads an integration's remote server: one button, shown disabled with its
- * reason written under it (never only on hover) when the read can only be refused, the refusal inline and, when several connections could
- * answer, the candidates the refusal offers (the chosen one retries). What the read does with the
- * answer, and the mutation behind it, are the caller's.
+ * reason written under it when the read can only be refused, the refusal inline and, when several
+ * connections could answer, the candidates the refusal offers (the chosen one retries). What the
+ * read does with the answer, and the mutation behind it, are the caller's.
  */
 export function ServerReadControl({
   label,
@@ -83,13 +83,11 @@ export function ServerReadControl({
 function useBlockedReason(blockedBy: SnapshotRefreshBlock | null): string | null {
   const { t } = useTranslation(["agents", "settings"]);
   const spaceId = useCurrentSpaceId();
-  const spaceDependent = blockedBy === "inactive" || blockedBy === "no_connection";
-  const { data: spaces } = useSpaces(spaceDependent && !!spaceId);
+  const inSpace = blockedBy === "inactive" || blockedBy === "no_connection" ? blockedBy : null;
+  const { data: spaces } = useSpaces(inSpace !== null && !!spaceId);
   if (!blockedBy) return null;
-  const space = spaceDependent ? spaces?.find((candidate) => candidate.id === spaceId) : undefined;
-  if (!space) return t(`serverRead.blocked.${blockedBy}`);
-  if (blockedBy === "inactive" && space.personal) return t("serverRead.blockedIn.inactivePersonal");
-  return t(`serverRead.blockedIn.${blockedBy as "inactive" | "no_connection"}`, {
-    space: spaceLabel(space, t),
-  });
+  const space = inSpace && spaces?.find((candidate) => candidate.id === spaceId);
+  if (!inSpace || !space) return t(`serverRead.blocked.${blockedBy}`);
+  if (inSpace === "inactive" && space.personal) return t("serverRead.blockedIn.inactivePersonal");
+  return t(`serverRead.blockedIn.${inSpace}`, { space: spaceLabel(space, t) });
 }

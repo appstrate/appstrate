@@ -1912,22 +1912,20 @@ describe("resolveConnections — an integration whose connection is optional", (
     }
   });
 
-  it("serves a listing read of a required connection the same way, and nothing else", () => {
-    const listing = { ...proxyRequirement(INTEG, optionalManifest(false)), listing: true };
-    expect(resolve(listing).servedWithoutConnection.map((e) => e.integrationId)).toEqual([INTEG]);
+  it("serves a server read of a required connection the same way, and nothing else", () => {
+    const read = { ...proxyRequirement(INTEG, optionalManifest(false)), serverRead: true };
+    expect(resolve(read).servedWithoutConnection.map((e) => e.integrationId)).toEqual([INTEG]);
     expect(
       resolve(proxyRequirement(INTEG, optionalManifest(false))).errors.map((e) => e.code),
     ).toEqual(["not_connected"]);
     // A connection in reach, own or shared, is never bypassed.
-    expect(resolve(listing, { accessibleConnections: [conn({})] }).resolved[INTEG]).toHaveLength(1);
+    expect(resolve(read, { accessibleConnections: [conn({})] }).resolved[INTEG]).toHaveLength(1);
     expect(
-      resolve(listing, { accessibleConnections: [conn({ userId: "user_colleague" })] }).errors.map(
-        (e) => e.code,
-      ),
+      resolve(read, {
+        accessibleConnections: [conn({ userId: "user_colleague" })],
+      }).errors.map((e) => e.code),
     ).toEqual(["must_choose_connection"]);
-    expect(resolve(listing, { noServeWithoutConnection: true }).servedWithoutConnection).toEqual(
-      [],
-    );
+    expect(resolve(read, { noServeWithoutConnection: true }).servedWithoutConnection).toEqual([]);
   });
 
   it("is not served when every selected tool is an api_call/api_upload: they inject a connection", () => {
