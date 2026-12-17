@@ -23,7 +23,7 @@ import {
   authHeaders,
   type TestContext,
 } from "../../../apps/api/test/helpers/auth.ts";
-import { setActiveStream } from "../src/resumable.ts";
+import { setActiveStream } from "../src/turn-claim.ts";
 import { registerStopController, unregisterStopController } from "../src/stop-registry.ts";
 
 import { NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";

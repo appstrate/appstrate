@@ -31,6 +31,8 @@ import {
 } from "../../services/files.ts";
 import { recordAuditFromContext } from "../../services/audit.ts";
 import { reachedSpaces } from "../reachable-spaces.ts";
+import { appendTranscriptEntries, listTranscriptEntries } from "../../services/state/transcript.ts";
+import { openTranscriptLive } from "../../services/transcript-live.ts";
 import type { AppEnv } from "../../types/index.ts";
 
 // ---------------------------------------------------------------------------
@@ -100,6 +102,19 @@ function buildPlatformServices(): PlatformServices {
     // carries the same org / actor / request variables a core route audits from.
     audit: {
       record: (c, entry) => recordAuditFromContext(c as Context<AppEnv>, entry),
+    },
+    transcript: {
+      // `tx` is the chat module's own open transaction handle, opaque in the core contract.
+      append: (orgId, owner, entries, tx) =>
+        appendTranscriptEntries(
+          { orgId },
+          owner,
+          entries,
+          tx as Parameters<typeof appendTranscriptEntries>[3],
+        ),
+      list: (orgId, chatSessionId, page) =>
+        listTranscriptEntries({ orgId }, { chatSessionId }, page),
+      openLive: (chatSessionId, turnId) => openTranscriptLive({ chatSessionId }, turnId),
     },
   };
 }

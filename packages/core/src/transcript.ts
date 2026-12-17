@@ -10,8 +10,11 @@
  * with a type of ours. The shape is versioned by {@link TRANSCRIPT_VERSION}, not by theirs.
  *
  * Turns. A turn is one input from outside (a person's message; a run's launch by a person, a
- * schedule or an API caller) and everything the agent does until it settles: a chat turn's id is
- * its assistant message id, and a run has exactly one turn, whose id is the run id. A prompt the
+ * schedule or an API caller) and everything the agent does until it settles. A chat turn's id is
+ * minted by the platform when the person's message arrives (`trn_` + 32 hex): the `user` entry
+ * and every entry answering it carry it. A notice the platform posts into a conversation outside
+ * any turn (a run that finished after its turn) is a turn of its own, `run_notice_` + the run id.
+ * A run has exactly one turn, whose id is the run id. A prompt the
  * platform injects into a loop (a run's output re-prompt or deadline nudge, the chat's final
  * step) opens no turn: it is a `reprompt` step of the turn it serves, never a `user` message.
  *
@@ -66,6 +69,8 @@ const toolCallResponsePartSchema = z.strictObject({
   is_error: z.boolean(),
   duration_ms: z.number().int().nonnegative().optional(),
   acted_space_ids: z.array(z.string().min(1)).optional(),
+  /** How a reader draws the response, when only the response says it (the chat's MCP `_meta`). */
+  presentation: toolPresentationSchema.optional(),
   /** The run this response names (a launch, a wait), which a reader nests. */
   run_id: z.string().min(1).optional(),
 });
@@ -76,6 +81,27 @@ const filePartSchema = z.strictObject({
   uri: z.string().refine(isAttachmentUri, "An 'appfile://' or 'upload://' URI"),
   mime_type: z.string().min(1),
   name: z.string().min(1).optional(),
+  /** Bytes, when the file was stored before the entry. */
+  size: z.number().int().nonnegative().optional(),
+});
+
+/**
+ * An agent the person launched from the composer: the launch instructions the platform resolved
+ * (`prompts/get`) are what the model reads in place of the message's text, which they embed.
+ */
+const agentLaunchPartSchema = z.strictObject({
+  type: z.literal("agent_launch"),
+  name: z.string().min(1).max(64),
+  title: z.string().min(1).max(200),
+  instructions: z.string(),
+});
+
+/** The integration whose connection resumed the conversation (a connect card's message). */
+const integrationResumedPartSchema = z.strictObject({
+  type: z.literal("integration_resumed"),
+  package_id: z.string().min(1).optional(),
+  name: z.string().max(200).optional(),
+  icon: z.string().max(2048).optional(),
 });
 
 /** OpenTelemetry GenAI finish reasons, plus `cancelled` (stopped on request), which is ours. */
@@ -105,6 +131,7 @@ export const TRANSCRIPT_STEP_TYPES = [
   "file_published",
   "log",
   "runtime_ready",
+  "turn_end",
 ] as const;
 export type TranscriptStepType = (typeof TRANSCRIPT_STEP_TYPES)[number];
 
@@ -126,7 +153,16 @@ function entrySchema<R extends z.ZodType, X extends z.ZodRawShape>(reasoningPart
         ...extra,
         kind: z.literal("message"),
         role: z.literal("user"),
-        parts: z.array(z.discriminatedUnion("type", [textPartSchema, filePartSchema])).min(1),
+        parts: z
+          .array(
+            z.discriminatedUnion("type", [
+              textPartSchema,
+              filePartSchema,
+              agentLaunchPartSchema,
+              integrationResumedPartSchema,
+            ]),
+          )
+          .min(1),
       }),
       z.strictObject({
         ...extra,
@@ -216,11 +252,15 @@ export function boundTranscriptEntry(
     case "user":
       return {
         ...entry,
-        parts: entry.parts.map((part) =>
-          part.type === "text"
-            ? { ...part, content: boundText(part.content, partBudgetBytes) }
-            : part,
-        ),
+        parts: entry.parts.map((part) => {
+          if (part.type === "text") {
+            return { ...part, content: boundText(part.content, partBudgetBytes) };
+          }
+          if (part.type === "agent_launch") {
+            return { ...part, instructions: boundText(part.instructions, partBudgetBytes) };
+          }
+          return part;
+        }),
       };
     case "assistant":
       return {
@@ -267,7 +307,7 @@ export function boundTranscriptEntry(
  */
 
 const liveMessageShape = {
-  /** The turn the message belongs to: the run id for a run, the assistant message id for a chat turn. */
+  /** The turn the message belongs to: the run id for a run, the minted turn id for a chat turn. */
   turn_id: z.string().min(1),
   /** The message's key, drawn by its producer when it starts streaming. */
   message: z.string().min(1),

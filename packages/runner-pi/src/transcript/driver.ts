@@ -11,7 +11,8 @@
  *    never entries: the host records what it injects as a step;
  *  - LIVE deltas ({@link TranscriptDriverOptions.onDelta}) from `message_update`, never stored;
  *  - the last-turn verdict (`verdict.ts`), latched on `message_end`, `turn_end` and `agent_end`;
- *  - the usage, added once per model request and once per compaction (`usage.ts`).
+ *  - the usage, added once per model request (`usage.ts`): each request the host's
+ *    {@link TranscriptDriverOptions.requests} meter sees, and each message Pi settles.
  *
  * Every entry is bounded before it leaves: tool arguments and responses at the loop's tool
  * budget, then each part at `TRANSCRIPT_PART_BYTE_LIMIT`.
@@ -39,7 +40,13 @@ import {
   isFailedTurn,
   type SettledTurn,
 } from "./verdict.ts";
-import { createUsageAccumulator, type PiUsage } from "./usage.ts";
+import {
+  createUsageAccumulator,
+  requestUsage,
+  type MeteredRequest,
+  type ModelRequestMeter,
+  type PiUsage,
+} from "./usage.ts";
 
 export type TranscriptStepEntry = Extract<TranscriptEntryBody, { kind: "step" }>;
 type AssistantEntry = Extract<TranscriptEntryBody, { kind: "message"; role: "assistant" }>;
@@ -66,22 +73,36 @@ export interface UsageSnapshot {
  */
 export const MAX_OUTPUT_REJECTIONS = 5;
 
+/** What a host keeps of one tool response in place of Pi's raw result. */
+export interface ToolResponseRecord {
+  response: unknown;
+  presentation?: ToolPresentation;
+  actedSpaceIds?: string[];
+}
+
 export interface TranscriptDriverOptions {
-  /** Each settled entry, bounded. A rejection is dropped: {@link TranscriptDriver.settle} waits. */
-  onEntry: (entry: TranscriptEntryBody) => void | Promise<void>;
+  /**
+   * Each settled entry, bounded, with the Pi message it settles for an assistant entry. A
+   * rejection is dropped: {@link TranscriptDriver.settle} waits.
+   */
+  onEntry: (entry: TranscriptEntryBody, source?: object) => void | Promise<void>;
   /** Each live delta. Absent: none is built. */
   onDelta?: (delta: TranscriptDelta) => void;
-  /**
-   * The loop's usage, after each model request that reported tokens, each billed compaction and
-   * each `agent_end`.
-   */
+  /** The loop's usage, after each model request that reported tokens and each `agent_end`. */
   onUsage?: (snapshot: UsageSnapshot) => void | Promise<void>;
   /** A stop was requested (a cancel, a deadline): an aborted message that follows is no failure. */
   stopRequested?: () => boolean;
   /** How a call of `toolName` with `args` is shown; stamped on its `tool_call` part. */
   toolPresentation?: (toolName: string, args: unknown) => ToolPresentation | undefined;
+  /** What a tool response records of Pi's `result`. Default: the result itself. */
+  toolResponse?: (toolName: string, result: unknown, isError: boolean) => ToolResponseRecord;
   /** Byte budget of one call's arguments and of its response. Default `boundContent`'s. */
   toolResultByteLimit?: number;
+  /**
+   * The session's model requests (`createPiSession`'s `requestMeter`): every paid call, a
+   * compaction's included. Absent: only the messages Pi settles are counted.
+   */
+  requests?: ModelRequestMeter;
   /** The model's rate card: its tiers band the usage. */
   cost?: ModelCost | null;
   /** No rates back the model: no cost is reported. */
@@ -110,6 +131,8 @@ export interface TranscriptDriver {
   cost(): number | undefined;
   /** The loop's failure: `output` refused too often, else the last message's verdict. */
   terminalError(): RunError | undefined;
+  /** Model requests started so far (assistant messages Pi began). */
+  modelCalls(): number;
   /** The last failed message, even one the loop recovered from. */
   lastUpstreamError(): { stopReason: string; message: string } | undefined;
   /** Waits for every entry and usage report handed to the host so far. */
@@ -156,6 +179,7 @@ interface PiCompactionResult {
 }
 type PiEvent =
   | { type: "message_update"; message?: PiMessage; assistantMessageEvent?: PiAssistantMessageEvent }
+  | { type: "message_start"; message?: PiMessage }
   | { type: "message_end"; message?: PiMessage }
   | { type: "turn_end"; message?: PiMessage }
   | { type: "agent_end"; messages?: PiMessage[] }
@@ -185,6 +209,7 @@ type VendorCompactionResult = NonNullable<VendorEvent<"compaction_end">["result"
 type _PiEventConforms = Conforms<
   VendorEvent<
     | "message_update"
+    | "message_start"
     | "message_end"
     | "turn_end"
     | "agent_end"
@@ -257,9 +282,9 @@ export function createTranscriptDriver(
     return tracked;
   };
 
-  const emitEntry = (entry: TranscriptEntryBody): Promise<void> => {
+  const emitEntry = (entry: TranscriptEntryBody, source?: object): Promise<void> => {
     const bounded = boundTranscriptEntry(entry, TRANSCRIPT_PART_BYTE_LIMIT);
-    return track(() => options.onEntry(bounded));
+    return track(() => options.onEntry(bounded, source));
   };
   const emitStep = (
     type: TranscriptStepType,
@@ -271,10 +296,20 @@ export function createTranscriptDriver(
     if (onUsage) void track(() => onUsage({ usage: usage.total(), cost: usage.cost() }));
   };
 
-  // Each message is counted, and latched, once: Pi hands the same object to `message_end`,
-  // `turn_end` and `agent_end`.
+  // Each message is settled, latched and counted once: Pi hands the same object to `message_end`,
+  // `turn_end` and `agent_end`, and the meter sees it as the request's result.
   const settledMessages = new WeakSet<object>();
   const latchedMessages = new WeakSet<object>();
+  const countedRequests = new WeakSet<object>();
+
+  const countRequest = (request: MeteredRequest): void => {
+    if (countedRequests.has(request)) return;
+    countedRequests.add(request);
+    if (!request.usage) return;
+    usage.add(request.usage);
+    if ((request.usage.input ?? 0) > 0 || (request.usage.output ?? 0) > 0) reportUsage();
+  };
+  options.requests?.subscribe(countRequest);
 
   const latch = (message: PiMessage): void => {
     if (latchedMessages.has(message)) return;
@@ -326,21 +361,24 @@ export function createTranscriptDriver(
   const settleAssistantMessage = (message: PiMessage): void => {
     if (settledMessages.has(message)) return;
     settledMessages.add(message);
-    const requestUsage = message.usage ? usage.add(message.usage) : undefined;
+    const ownUsage = message.usage ? requestUsage(message.usage, options.cost) : undefined;
     const finishReason = finishReasonOf(
       { stopReason: message.stopReason, errorMessage: message.errorMessage },
       stopRequested(),
     );
-    void emitEntry({
-      kind: "message",
-      role: "assistant",
-      parts: assistantParts(message),
-      ...(finishReason ? { finish_reason: finishReason } : {}),
-      ...(typeof message.model === "string" && message.model ? { model: message.model } : {}),
-      ...(requestUsage ? { usage: requestUsage } : {}),
-    });
+    void emitEntry(
+      {
+        kind: "message",
+        role: "assistant",
+        parts: assistantParts(message),
+        ...(finishReason ? { finish_reason: finishReason } : {}),
+        ...(typeof message.model === "string" && message.model ? { model: message.model } : {}),
+        ...(ownUsage ? { usage: ownUsage } : {}),
+      },
+      message,
+    );
     latch(message);
-    if ((message.usage?.input ?? 0) > 0 || (message.usage?.output ?? 0) > 0) reportUsage();
+    countRequest(message);
   };
 
   const toolStarts = new Map<string, number>();
@@ -351,6 +389,9 @@ export function createTranscriptDriver(
       const startedAt = toolStarts.get(event.toolCallId);
       toolStarts.delete(event.toolCallId);
       const runId = isError ? undefined : runIdOf(event.result);
+      const kept = options.toolResponse?.(event.toolName ?? "", event.result, isError) ?? {
+        response: event.result,
+      };
       void emitEntry({
         kind: "message",
         role: "tool",
@@ -358,9 +399,11 @@ export function createTranscriptDriver(
           {
             type: "tool_call_response",
             id: event.toolCallId,
-            response: boundContent(event.result, limit),
+            response: boundContent(kept.response, limit),
             is_error: isError,
             ...(startedAt !== undefined ? { duration_ms: Math.max(0, now() - startedAt) } : {}),
+            ...(kept.actedSpaceIds?.length ? { acted_space_ids: kept.actedSpaceIds } : {}),
+            ...(kept.presentation ? { presentation: kept.presentation } : {}),
             ...(runId ? { run_id: runId } : {}),
           },
         ],
@@ -418,9 +461,13 @@ export function createTranscriptDriver(
     }
   };
 
+  let modelCalls = 0;
   session.subscribe((raw) => {
     const event = raw as PiEvent;
     switch (event.type) {
+      case "message_start":
+        if (event.message?.role === "assistant") modelCalls += 1;
+        return;
       case "message_update":
         if (event.message?.role === "assistant" && event.assistantMessageEvent) {
           streamDelta(event.assistantMessageEvent);
@@ -446,10 +493,11 @@ export function createTranscriptDriver(
         if (!event.parentToolCallId) settleToolCall(event);
         return;
       case "compaction_end": {
-        // An aborted or failed pass carries no result: nothing was billed or kept.
+        // Shown on the step, never counted here: the meter counted each summary request, and a
+        // failed pass, which carries no result, was billed all the same.
         const result = event.result;
         if (!result) return;
-        const passUsage = result.usage ? usage.add(result.usage) : undefined;
+        const passUsage = result.usage ? requestUsage(result.usage, options.cost) : undefined;
         const passCost = options.unpriced ? undefined : result.usage?.cost?.total;
         void emitStep("compaction", "info", {
           summary: result.summary,
@@ -461,7 +509,6 @@ export function createTranscriptDriver(
           ...(passUsage ? { usage: passUsage } : {}),
           ...(passCost !== undefined ? { cost: passCost } : {}),
         });
-        if (passUsage) reportUsage();
         return;
       }
     }
@@ -476,6 +523,7 @@ export function createTranscriptDriver(
     usage: () => usage.total(),
     cost: () => usage.cost(),
     terminalError: () => outputExhausted ?? verdict.terminalError(stopRequested()),
+    modelCalls: () => modelCalls,
     lastUpstreamError: () => verdict.lastUpstreamError(),
     async settle() {
       await Promise.allSettled([...pending]);

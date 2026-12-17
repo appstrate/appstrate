@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ChatSkillStatusEntry } from "@appstrate/db/schema";
-import type { TurnScope } from "../src/resumable.ts";
+import type { TurnScope } from "../src/turn-claim.ts";
 
 /** The scope of a session created with no origin space and no limit. */
 export const UNLIMITED_SCOPE: TurnScope = { spaceId: null, restricted: false };

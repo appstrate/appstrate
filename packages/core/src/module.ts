@@ -30,6 +30,7 @@ import type {
 import type { SandboxBackendRegistration } from "./platform-types.ts";
 import type { RunIntegrationUnbound } from "./integration.ts";
 import type { TerminalRunStatus } from "./run-status.ts";
+import type { TranscriptDelta, TranscriptEntry, TranscriptEntryBody } from "./transcript.ts";
 
 // ---------------------------------------------------------------------------
 // Module contract
@@ -1483,6 +1484,18 @@ export interface InProcessDispatchOptions {
   origin?: LaunchOrigin;
 }
 
+/** The live side of one conversation turn (`PlatformServices.transcript.openLive`). */
+export interface ConversationLiveHost {
+  /** A piece of the message in progress; the first one starts a message. */
+  delta(delta: Pick<TranscriptDelta, "kind" | "index" | "delta" | "id" | "name">): void;
+  /** The message in progress is handed to the store: its key, none when nothing streamed. */
+  endMessage(): string | undefined;
+  /** The message `key` is stored. */
+  settled(key: string): void;
+  /** The turn is over. */
+  close(): Promise<void>;
+}
+
 export interface PlatformServices {
   /**
    * Structured JSON logger — the platform's OWN pino instance, so module output
@@ -1692,6 +1705,28 @@ export interface PlatformServices {
    * must not serve a credential confined to spaces to refuse it itself.
    */
   reachableSpaces(c: Context, orgId: string): Promise<ReachedSpaces>;
+  /**
+   * A conversation's transcript (`@appstrate/core/transcript`): the one store and live channel the
+   * runs use, for the owner `chat_session_id`. Entries are appended in order (positions ascend);
+   * the live host streams the message in progress to `GET /api/realtime/transcript`. Injected
+   * because the store and its live channel are the platform's: `transcript_entries` is written by
+   * one writer, and the live frames ride its pub/sub, which a module cannot reach.
+   */
+  transcript: {
+    /** `tx`: a transaction of the platform's database the append joins. */
+    append(
+      orgId: string,
+      owner: { chatSessionId: string; turnId: string },
+      entries: readonly TranscriptEntryBody[],
+      tx?: unknown,
+    ): Promise<number[]>;
+    list(
+      orgId: string,
+      chatSessionId: string,
+      page: { afterId?: number; limit: number },
+    ): Promise<TranscriptEntry[]>;
+    openLive(chatSessionId: string, turnId: string): Promise<ConversationLiveHost>;
+  };
   /**
    * Append one `audit_events` row for a module route's state change; org, space,
    * actor and request metadata come from `c`. `action` e.g. `billing.plan_changed`;

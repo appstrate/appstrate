@@ -279,6 +279,7 @@ const SERVICE_LEDGER: Record<ServiceMember, NamedLedgerEntry> = {
   cleanupSessionFiles: { owners: ["module-chat"] },
   checkUsageAllowed: { owners: ["module-chat"] },
   reachableSpaces: { owners: ["module-chat"] },
+  transcript: { owners: ["module-chat"] },
   setFileStorageLimit: { owners: ["module-billing"] },
   audit: { owners: ["module-billing"] },
 };

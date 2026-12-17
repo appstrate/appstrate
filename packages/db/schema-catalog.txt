@@ -49,8 +49,8 @@ column chat_session_spaces.space_id text not null
 column chat_sessions.active_stream_id text
 column chat_sessions.created_at timestamp with time zone not null default now()
 column chat_sessions.id text not null
-column chat_sessions.last_assistant_seq bigint
-column chat_sessions.last_read_seq bigint
+column chat_sessions.last_answer_entry_id bigint
+column chat_sessions.last_read_entry_id bigint
 column chat_sessions.org_id uuid not null
 column chat_sessions.pinned_skills text[] not null default '{}'::text[]
 column chat_sessions.restricted boolean not null default false

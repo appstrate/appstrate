@@ -61,7 +61,7 @@ export {
   type PiCodingAgentSdk,
 } from "./pi-sdk.ts";
 export type { Api, Model, Message, ExtensionAPI, ExtensionFactory } from "./pi-sdk.ts";
-export type { PiSdkAgentSessionEvent, PiSdkAssistantMessageEvent, PiSdkUsage } from "./pi-sdk.ts";
+export type { PiSdkUsage } from "./pi-sdk.ts";
 
 export { completeText, type CompleteTextInput } from "./one-shot.ts";
 
@@ -86,7 +86,13 @@ export { pickOperatorSidecarEnv, SIDECAR_OPERATOR_ENV_KEYS } from "./sidecar-ope
 export { emitRuntimeReady } from "./runtime-ready.ts";
 
 // The one Pi session subscriber, whatever the surface (a run here, a chat turn).
-export { createTranscriptDriver } from "./transcript/driver.ts";
+export {
+  createTranscriptDriver,
+  type ToolResponseRecord,
+  type TranscriptDriver,
+} from "./transcript/driver.ts";
+export { createAbortRace, settledWithin } from "./transcript/timing.ts";
+export { createModelRequestMeter } from "./transcript/usage.ts";
 
 export { startSinkHeartbeat, type SinkHeartbeatHandle } from "./sink-heartbeat.ts";
 

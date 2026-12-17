@@ -118,6 +118,21 @@ export function inlineUsageRecord(
     (total, request) => addRequestUsage(total, request, cost),
     {},
   );
+  return inlineUsageRecordOf(binding, owner, usage, durationMs);
+}
+
+/**
+ * The usage row of a loop's summed usage (`TranscriptDriver.usage`, banded per request at the
+ * binding's rates). Null when llm-proxy meters the binding itself, or when nothing was spent.
+ */
+export function inlineUsageRecordOf(
+  binding: ResolvedPiChatModelBinding,
+  owner: ChatUsageOwner,
+  usage: TokenUsage,
+  durationMs: number,
+): Omit<ChatUsageRecord, "credentialId"> | null {
+  if (binding.metering.kind !== "inline") return null;
+  const { cost } = binding.metering;
   const { input, output, cacheRead, cacheWrite } = piTokenCounts(usage);
   if (input + output + cacheRead + cacheWrite === 0) return null;
   return {

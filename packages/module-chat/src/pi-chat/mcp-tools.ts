@@ -69,9 +69,8 @@ import {
   READ_RESOURCE_TOOL,
   readResourceToolFactory,
 } from "@appstrate/runner-pi/read-resource-tool";
-import type { UIMessageChunk } from "ai";
 import { fileTypeFromBuffer } from "file-type";
-import { dispatchSpace, stripMcpToolPrefix } from "./ui-stream-mapper.ts";
+import { dispatchSpace, stripMcpToolPrefix } from "./tool-response.ts";
 import {
   mergeConnectOffers,
   offerScopeOf,
@@ -142,7 +141,7 @@ interface PiToolResult {
  * the MODEL, so connect links are redacted there; the connect URLs surface
  * ONLY through the typed `connectOffers` field the connect cards read.
  * `details` (Pi's in-memory UI channel; stripped before persistence by
- * `ui-stream-mapper.ts`) carries the redacted payload — the live URLs live in
+ * `tool-response.ts`) carries the redacted payload — the live URLs live in
  * exactly one place.
  */
 export function toPiToolResult(payload: unknown, scope: OfferScope): PiToolResult {
@@ -318,7 +317,7 @@ interface PlatformMcpTools {
 export interface PiTurnBudget {
   /** Absolute instant this turn ends. */
   deadlineAt: number;
-  /** Model calls completed so far in the turn (`PiChatUiStreamMapper.stepCount`). */
+  /** Model calls started so far in the turn (`TranscriptDriver.modelCalls`). */
   stepCount: () => number;
   /**
    * Trace attribution, and the origin of every run this turn launches, so an orphaned run can
@@ -359,8 +358,6 @@ type BuildPlatformMcpToolsOptions = {
   organization: TurnSpaces;
   /** Auth + org headers (short-lived MCP loopback bearer + org id). */
   headers: Record<string, string>;
-  /** Emits a UI chunk into the live turn stream (used for run_and_wait cards). */
-  writeChunk: (chunk: UIMessageChunk) => void;
   /** Cancellation for tool calls + the run_and_wait poll loop. */
   signal: AbortSignal;
   /** Turn deadline + step counter — bounds run_and_wait and feeds the budget note. */
@@ -513,7 +510,6 @@ export async function buildPlatformMcpTools(
             // Same seam as the handshake above, and this is the tool that needs
             // it most: every `run_and_wait` is a launch POST plus a poll loop.
             fetch: opts.fetch ?? fetch,
-            writeChunk: opts.writeChunk,
             signal: opts.signal,
             turnBudget: opts.turnBudget,
             ...(opts.inlineRunModel ? { inlineRunModel: opts.inlineRunModel } : {}),
@@ -1037,10 +1033,9 @@ function withoutWaitArgument(inputSchema: unknown): Record<string, unknown> {
 }
 
 /**
- * `run_and_wait` Pi tool: launch a run, stream the preliminary + progress cards
- * live into the UI stream, and return the FINAL run payload as the tool result.
- * The intermediate cards and the final tool output share the tool call id, so
- * the client renders one card that updates from launch → running → terminal.
+ * `run_and_wait` Pi tool: launch a run, wait for it, and return the FINAL run payload as the tool
+ * result. While it waits, the call has no response; the run's own transcript is what a reader
+ * follows (the run carries this call's id as its origin).
  */
 function makeRunAndWaitExtension(
   tool: { name: string; description?: string; inputSchema: unknown },
@@ -1052,7 +1047,6 @@ function makeRunAndWaitExtension(
     organization: TurnSpaces;
     /** Transport for the launch POST and the poll loop — see the option above. */
     fetch: typeof fetch;
-    writeChunk: (chunk: UIMessageChunk) => void;
     signal: AbortSignal;
     turnBudget: PiTurnBudget;
     inlineRunModel?: InlineRunModel;
@@ -1161,18 +1155,6 @@ function makeRunAndWaitExtension(
               finalPayload = { ...step.payload, body: projected.body };
             }
           }
-          // Live card: push each step's payload under this tool call id so the
-          // UI reflects launch → progress → terminal before execute resolves.
-          // `preliminary` (AI SDK): the call is not settled until the result below.
-          ctx.writeChunk({
-            type: "tool-output-available",
-            toolCallId,
-            output: {
-              ...toPiToolResult(finalPayload, runAndWaitScope),
-              actedSpaceIds: [target.id],
-            },
-            preliminary: true,
-          });
         }
         // The final step is ALSO delivered as the tool result (tool_execution_end
         // re-emits it under the same id — an idempotent update to the same card).

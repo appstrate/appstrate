@@ -24,12 +24,8 @@
  * `persistNotice` takes the session row's lock and refuses while
  * `active_stream_id` is set, so a turn owns its conversation from start to
  * finalize. The routes below therefore never accept a message —
- * `GET …/sessions/:id` returns the stored
- * messages for the client's read-only history adapter, in `seq` order, as
- * `{ id, content }` nodes assistant-ui's `ai-sdk/v6` format adapter decodes.
- *
- * There is no `parent_id` and no `format` on the wire. Both were columns
- * nothing ever read back, dropped by `0054` — see the `chatMessages` table doc.
+ * `GET …/sessions/:id/transcript` pages the conversation's stored entries, and
+ * `GET /api/realtime/transcript?chat_session_id=` streams them as they land.
  *
  * Rate limiting: `services.http.rateLimit` (platform capability), captured into
  * the router's `ChatPlatformDeps` at module init (see index.ts).
@@ -37,11 +33,11 @@
 
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
-import { and, asc, desc, eq, ilike, isNull, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, desc, eq, ilike, isNull, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type { ConversationAccessParams } from "@appstrate/core/module";
 import { db } from "@appstrate/db/client";
-import { chatMessages, chatSessions, chatSessionSpaces, llmUsage } from "@appstrate/db/schema";
+import { chatSessions, chatSessionSpaces, llmUsage } from "@appstrate/db/schema";
 import {
   PERMISSION_REQUIREMENT_MARKER,
   reportPermissionDenial,
@@ -56,20 +52,18 @@ import {
 } from "@appstrate/core/api-errors";
 import { listResponse, parseListLimit } from "@appstrate/core/list-query";
 import { readJsonBody } from "@appstrate/core/request-body";
-import { setCursorLinkHeader } from "@appstrate/core/pagination-link";
-import { UI_MESSAGE_STREAM_HEADERS } from "ai";
+import { setCursorLinkHeader, setSinceLinkHeader } from "@appstrate/core/pagination-link";
+import { toPublicTranscriptEntry } from "@appstrate/core/transcript";
 import { handleChatStream, pinnedSkillIdsSchema } from "./chat-stream.ts";
 import { readChatCommands } from "./chat-commands.ts";
 import { callerMcpOpener, dispatchFetch } from "./platform-mcp.ts";
 import { callerGrants, turnUsesDrafts } from "./turn-permissions.ts";
 import type { ChatEnv } from "./prompt.ts";
-import { stopStream } from "./stop-registry.ts";
-import { clearActiveStream, getResumableContext, STALE_MARKER_MIN_AGE_MS } from "./resumable.ts";
-import { withSseKeepAlive } from "./sse-keep-alive.ts";
+import { stopTurn } from "./stop-registry.ts";
+import { STALE_MARKER_MIN_AGE_MS } from "./turn-claim.ts";
 import { mintSessionId } from "./session-id.ts";
 import { notifySessionUpdate } from "./realtime.ts";
 import { listSessionIntegrations } from "./session-integrations.ts";
-import { logger } from "./logger.ts";
 import {
   createSession,
   pinnedSkillsOf,
@@ -150,7 +144,6 @@ export const updateSessionSkillsSchema = z
   });
 
 type SessionRow = typeof chatSessions.$inferSelect;
-type MessageRow = typeof chatMessages.$inferSelect;
 
 function toSessionDto(row: SessionRow, touchedSpaceIds: readonly string[]) {
   return {
@@ -158,15 +151,16 @@ function toSessionDto(row: SessionRow, touchedSpaceIds: readonly string[]) {
     id: row.id,
     title: row.title,
     // True while a turn is generating — lets the UI badge an "unread" reply on a
-    // conversation the user has left, and detect when it finishes. Never leaks
-    // the raw stream id.
-    generating: row.activeStreamId != null,
-    // Computed server-side from the two message-pointer watermarks so only a
-    // boolean crosses the wire — no clock anywhere. Unread = an assistant
-    // message landed past the owner's read marker.
+    // conversation the user has left, and detect when it finishes. A marker past
+    // the turn deadline belongs to a turn whose process died (`turn-claim.ts`).
+    generating:
+      row.activeStreamId != null && Date.now() - row.updatedAt.getTime() < STALE_MARKER_MIN_AGE_MS,
+    // Computed server-side from the two transcript-position watermarks so only a
+    // boolean crosses the wire — no clock anywhere. Unread = an answer landed
+    // past the owner's read marker.
     unread:
-      row.lastAssistantSeq != null &&
-      (row.lastReadSeq == null || row.lastReadSeq < row.lastAssistantSeq),
+      row.lastAnswerEntryId != null &&
+      (row.lastReadEntryId == null || row.lastReadEntryId < row.lastAnswerEntryId),
     skill_discovery: row.skillDiscovery,
     pins: pinnedSkillsOf(row),
     spaceId: row.spaceId,
@@ -181,13 +175,6 @@ function toSessionDto(row: SessionRow, touchedSpaceIds: readonly string[]) {
 async function toSessionDtos(rows: SessionRow[]) {
   const touched = await touchedSpaceIds(rows.map((row) => row.id));
   return rows.map((row) => toSessionDto(row, touched.get(row.id) ?? []));
-}
-
-function toMessageDto(row: MessageRow) {
-  return {
-    id: row.messageId,
-    content: row.content,
-  };
 }
 
 /**
@@ -236,14 +223,6 @@ async function getOwnedSession(id: string, scope: SessionScope): Promise<Session
   const session = await findOwnedSession(id, scope);
   if (!session) throw notFound("Chat session not found");
   return session;
-}
-
-async function loadMessages(sessionId: string): Promise<MessageRow[]> {
-  return db
-    .select()
-    .from(chatMessages)
-    .where(eq(chatMessages.sessionId, sessionId))
-    .orderBy(asc(chatMessages.seq));
 }
 
 /**
@@ -371,10 +350,10 @@ export function createChatRouter(deps: ChatPlatformDeps) {
   );
   router.delete("/api/orgs/:orgId/chat/sessions/:id", guard("chat:write"), handlers.remove);
   router.get(
-    "/api/orgs/:orgId/chat/sessions/:id/stream",
+    "/api/orgs/:orgId/chat/sessions/:id/transcript",
     rateLimited(120),
     guard("chat:read"),
-    handlers.resume,
+    handlers.transcript,
   );
   router.post(
     "/api/orgs/:orgId/chat/sessions/:id/stop",
@@ -409,10 +388,8 @@ export function createChatRouter(deps: ChatPlatformDeps) {
     return c.json(commands);
   });
 
-  // POST …/chat — the conversational loop (AI SDK UIMessage stream).
-  // 20/min: every call fans out into metered LLM traffic. The server is the
-  // single writer of messages (user before inference, assistant on finalize) —
-  // there is no client message-write endpoint.
+  // POST …/chat — a message, and the turn answering it (202; the entries stream on
+  // the realtime transcript). 20/min: every call fans out into metered LLM traffic.
   router.post("/api/orgs/:orgId/chat", rateLimited(20), ...actingGuards, (c) =>
     handleChatStream(c, deps),
   );
@@ -429,7 +406,7 @@ function sessionScope(c: Context<ChatEnv>): SessionScope {
   };
 }
 
-/** The session handlers — CRUD, read marker, resume, stop. */
+/** The session handlers — CRUD, transcript page, read marker, stop. */
 function createSessionHandlers(deps: ChatPlatformDeps) {
   return {
     // GET …/sessions — most recent activity first, keyset on `(updatedAt, id)`;
@@ -506,15 +483,46 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
       return c.json(dto, 201);
     },
 
-    // GET …/sessions/:id — the conversation's messages, in seq order (history load)
+    // GET …/sessions/:id — the conversation and what its turns consumed
     get: async (c: Context<ChatEnv>) => {
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
-      const [[dto], messages, usage] = await Promise.all([
+      const [[dto], usage] = await Promise.all([
         toSessionDtos([session]),
-        loadMessages(session.id),
         loadSessionUsage(session.id, session.orgId),
       ]);
-      return c.json({ ...dto, messages: messages.map(toMessageDto), usage });
+      return c.json({ ...dto, usage });
+    },
+
+    // GET …/sessions/:id/transcript — one page of the conversation's entries, as the API serves
+    // them (no reasoning signature), like `GET /api/runs/{id}/transcript`. `after` is the last
+    // entry id the caller holds.
+    transcript: async (c: Context<ChatEnv>) => {
+      const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
+      const afterParam = c.req.query("after");
+      let afterId: number | undefined;
+      if (afterParam !== undefined && afterParam !== "") {
+        afterId = /^(0|[1-9][0-9]{0,15})$/.test(afterParam) ? Number(afterParam) : Number.NaN;
+        if (!Number.isSafeInteger(afterId)) {
+          throw invalidRequest("after must be an entry id (a non-negative integer)", "after");
+        }
+      }
+      const limit = parseListLimit(c, { defaultLimit: 200, maxLimit: 1000 });
+      // One row over the page tells `hasMore` without a COUNT.
+      const rows = await deps.transcript.list(session.orgId, session.id, {
+        ...(afterId !== undefined ? { afterId } : {}),
+        limit: limit + 1,
+      });
+      const hasMore = rows.length > limit;
+      const entries = (hasMore ? rows.slice(0, limit) : rows).map(toPublicTranscriptEntry);
+      const lastId = entries.at(-1)?.id;
+      setSinceLinkHeader({
+        c,
+        publicOrigin: deps.publicOrigin,
+        hasMore,
+        lastId: lastId === undefined ? undefined : Number(lastId),
+        cursorParam: "after",
+      });
+      return c.json(listResponse(entries, { hasMore }));
     },
 
     // GET …/sessions/:id/integrations — the integrations its calls and its runs' calls reached
@@ -626,7 +634,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
       await db
         .update(chatSessions)
         .set({
-          lastReadSeq: sql`GREATEST(coalesce(${chatSessions.lastReadSeq}, 0), coalesce(${chatSessions.lastAssistantSeq}, 0))`,
+          lastReadEntryId: sql`GREATEST(coalesce(${chatSessions.lastReadEntryId}, 0), coalesce(${chatSessions.lastAnswerEntryId}, 0))`,
         })
         .where(eq(chatSessions.id, session.id));
       notifySessionUpdate(session.id, session.orgId, session.userId);
@@ -654,50 +662,12 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
       return c.body(null, 204);
     },
 
-    // GET …/sessions/:id/stream — reconnect to the in-flight turn (resume).
-    // The client's native AI-SDK reconnect (`useChat({ resume: true })`) calls this
-    // on mount: when a turn is generating we replay its recorded bytes + live tail
-    // (so a mid-inference reload continues exactly where it was); otherwise 204.
-    resume: async (c: Context<ChatEnv>) => {
-      // A brand-new, not-yet-sent conversation has no row — nothing to resume.
-      const session = await findOwnedSession(c.req.param("id")!, sessionScope(c));
-      if (!session?.activeStreamId) return c.body(null, 204);
-      const stream = await getResumableContext().resume(session.activeStreamId);
-      if (!stream) {
-        // No recording under the marker's id. Two things look like this: a
-        // live turn whose recording is not there (acquisition still a few
-        // statements away, acquisition failed, key evicted), and a marker
-        // whose producer is gone (crash, restart, an in-memory store on a
-        // previous process). The marker's age tells them apart —
-        // `setActiveStream` stamps `updated_at` with the marker, and no live
-        // turn outlives `STALE_MARKER_MIN_AGE_MS` (the turn deadline plus a
-        // teardown allowance). A young marker is left alone: 204.
-        const markerAgeMs = Date.now() - session.updatedAt.getTime();
-        if (markerAgeMs < STALE_MARKER_MIN_AGE_MS) return c.body(null, 204);
-        // Stale: nothing will ever clear it from here on — `clearActiveStream`
-        // runs from the producer's own teardown, which is the thing that never
-        // happened. Left set, the sidebar polls a spinner forever and
-        // `persistNotice` refuses the session forever. Clear it now — guarded
-        // by the stream id, so a newer turn that already re-marked the session
-        // is untouched — and say so once: the next GET finds no marker and
-        // never reaches this branch.
-        await clearActiveStream(session.id, session.activeStreamId);
-        logger.info("chat resume: cleared stale active stream marker", {
-          chatSessionId: session.id,
-          streamId: session.activeStreamId,
-        });
-        return c.body(null, 204);
-      }
-      // A resumed reader waits through the same silences as the connected one.
-      return new Response(withSseKeepAlive(stream), { headers: UI_MESSAGE_STREAM_HEADERS });
-    },
-
     // POST …/sessions/:id/stop — explicit stop (≠ disconnect): abort the
     // session's in-flight generation. Keyed by session id (the conversation the
-    // client knows); the live stream id is resolved server-side.
+    // client knows); the turn in flight is resolved server-side.
     stop: async (c: Context<ChatEnv>) => {
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
-      if (session.activeStreamId) stopStream(session.activeStreamId);
+      if (session.activeStreamId) stopTurn(session.activeStreamId);
       return c.body(null, 204);
     },
   };

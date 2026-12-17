@@ -27,7 +27,7 @@ import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { db } from "@appstrate/db/client";
-import { chatSessions, chatMessages, llmUsage } from "@appstrate/db/schema";
+import { chatSessions, llmUsage, transcriptEntries } from "@appstrate/db/schema";
 import { getTestApp } from "../../../apps/api/test/helpers/app.ts";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
@@ -39,6 +39,7 @@ import type { ChatModelResolution } from "@appstrate/core/chat-contract";
 import type { UsageRejection } from "@appstrate/core/module";
 import type { UIMessage } from "ai";
 import { reachableSpace } from "./reachable-space.ts";
+import { transcriptService } from "./transcript-service.ts";
 
 // Boot the shared harness (DB migrations, auth, singletons). The handler is
 // invoked directly, but createTestContext needs the initialized platform.
@@ -119,7 +120,8 @@ function fakeDeps(o: DepsOverrides): ChatPlatformDeps {
       o.resolveChatModel ?? (async (): Promise<ChatModelResolution> => ({ subscription: false })),
     recordChatUsage: async () => {},
     checkUsageAllowed: o.checkUsageAllowed,
-  };
+    transcript: transcriptService,
+  } as ChatPlatformDeps;
 }
 
 function userTurn(id: string, text: string): UIMessage {
@@ -140,7 +142,7 @@ describe("chat admission gate (handleChatStream)", () => {
     ctx = await createTestContext({ orgSlug: "chatgate" });
   });
 
-  it("an ephemeral turn blocked by the gate returns 402 and persists nothing", async () => {
+  it("a new conversation's turn blocked by the gate returns 402 and stores no entry", async () => {
     let gateCalls = 0;
     const c = fakeContext({
       orgId: ctx.orgId,
@@ -148,7 +150,7 @@ describe("chat admission gate (handleChatStream)", () => {
       spaceId: ctx.defaultSpaceId,
       // No `id` → ephemeral turn: `ensureSession` never runs, so a rejected turn
       // is guaranteed to write ZERO rows (session AND message).
-      body: { messages: [userTurn("u1", "hello")] },
+      body: { id: "chs_gate", message: userTurn("u1", "hello") },
     });
     const res = await handleChatStream(
       c,
@@ -167,9 +169,9 @@ describe("chat admission gate (handleChatStream)", () => {
     expect(body.code).toBe("over_cap");
     expect(gateCalls).toBe(1);
 
-    // Nothing persisted — the gate runs before the MCP session, the user
-    // message, and inference.
-    await assertDbCount(chatSessions, eq(chatSessions.orgId, ctx.orgId), 0);
+    // No entry — the gate runs before the MCP session, the user message, and inference. The
+    // session row is created before the preamble (see the persisted-session case).
+    await assertDbCount(transcriptEntries, eq(transcriptEntries.orgId, ctx.orgId), 0);
     await assertDbCount(llmUsage, eq(llmUsage.orgId, ctx.orgId), 0);
   });
 
@@ -180,7 +182,7 @@ describe("chat admission gate (handleChatStream)", () => {
         orgId: ctx.orgId,
         user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name ?? "U" },
         spaceId: ctx.defaultSpaceId,
-        body: { messages: [userTurn("u1", "hello")] },
+        body: { id: "chs_gate", message: userTurn("u1", "hello") },
       });
       await handleChatStream(c, fakeDeps({ checkUsageAllowed: async () => REJECTION }));
 
@@ -204,7 +206,7 @@ describe("chat admission gate (handleChatStream)", () => {
       orgId: ctx.orgId,
       user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name ?? "U" },
       spaceId: ctx.defaultSpaceId,
-      body: { id: sessionId, messages: [userTurn("u1", "hello")] },
+      body: { id: sessionId, message: userTurn("u1", "hello") },
     });
     const res = await handleChatStream(c, fakeDeps({ checkUsageAllowed: async () => REJECTION }));
 
@@ -220,9 +222,9 @@ describe("chat admission gate (handleChatStream)", () => {
       .where(eq(chatSessions.id, sessionId));
     expect(session?.id).toBe(sessionId);
     const messages = await db
-      .select({ seq: chatMessages.seq })
-      .from(chatMessages)
-      .where(eq(chatMessages.sessionId, sessionId));
+      .select({ id: transcriptEntries.id })
+      .from(transcriptEntries)
+      .where(eq(transcriptEntries.chatSessionId, sessionId));
     expect(messages).toHaveLength(0);
     await assertDbCount(llmUsage, eq(llmUsage.orgId, ctx.orgId), 0);
   });
@@ -235,7 +237,7 @@ describe("chat admission gate (handleChatStream)", () => {
       orgId: ctx.orgId,
       user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name ?? "U" },
       spaceId: ctx.defaultSpaceId,
-      body: { messages: [userTurn("u1", "hello")] },
+      body: { id: "chs_gate", message: userTurn("u1", "hello") },
     });
     // A subscription model whose credential is dead short-circuits to the
     // reconnect refusal — a clean way to observe the turn past the gate
@@ -261,7 +263,7 @@ describe("chat admission gate (handleChatStream)", () => {
         orgId: ctx.orgId,
         presetId: "sysmodel",
         // Ephemeral turn (no session id in the body) → nothing to attribute.
-        sessionId: null,
+        sessionId: "chs_gate",
         userId: ctx.user.id,
       },
     ]);
@@ -274,7 +276,7 @@ describe("chat admission gate (handleChatStream)", () => {
       orgId: ctx.orgId,
       user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name ?? "U" },
       spaceId: ctx.defaultSpaceId,
-      body: { id: sessionId, messages: [userTurn("u1", "hello")] },
+      body: { id: sessionId, message: userTurn("u1", "hello") },
     });
     const res = await handleChatStream(
       c,
@@ -313,9 +315,9 @@ describe("chat admission gate (handleChatStream)", () => {
     // No user message, no metered usage. (The session ROW shell is created
     // before the preamble on purpose — see the ai-sdk case above.)
     const messages = await db
-      .select({ seq: chatMessages.seq })
-      .from(chatMessages)
-      .where(eq(chatMessages.sessionId, sessionId));
+      .select({ id: transcriptEntries.id })
+      .from(transcriptEntries)
+      .where(eq(transcriptEntries.chatSessionId, sessionId));
     expect(messages).toHaveLength(0);
     await assertDbCount(llmUsage, eq(llmUsage.orgId, ctx.orgId), 0);
   });

@@ -1,32 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The one test that drives `runPiChat` for real.
+ * The suite that drives `runPiChat` for real.
  *
  * Every other chat suite injects a scripted engine so a turn never opens a Pi
- * session against a provider — correct for testing the route, and the reason
- * the engine that now serves 100% of chat sat at ~5% line coverage. Here a
- * local stub plays BOTH servers the engine talks to (the platform MCP endpoint
- * it opens itself, and the llm-proxy the proxy binding points it at), so a
- * genuine `@earendil-works/pi-coding-agent` session runs end to end with no
- * network and no provider key.
+ * session against a provider. Here a local stub plays BOTH servers the engine
+ * talks to (the platform MCP endpoint it opens itself, and the llm-proxy the
+ * proxy binding points it at), so a genuine `@earendil-works/pi-coding-agent`
+ * session runs end to end with no network and no provider key.
  *
  * What it asserts is what only a real session can show:
- *   - the UI-message-stream chunk sequence the client consumes,
+ *   - the transcript entries a turn hands its sink, and the `turn_end` step closing it,
  *   - `before_provider_headers` replacing `Authorization` on the provider
  *     request, with the inert `proxy` runtime key never reaching the wire,
  *   - a proxy-bound turn recording NO inline usage (llm-proxy owns metering,
- *     so an inline row would double-bill),
- *   - the concurrency slot released once the response stream drains.
+ *     so an inline row would double-bill), an inline binding recording one row
+ *     that counts every provider request,
+ *   - the concurrency slot released once the turn ends.
  *
- * It is NOT a second copy of the mapper's unit tests, and it does not assert
+ * It is NOT a second copy of the driver's unit tests, and it does not assert
  * pi-ai's own request shape — that is the SDK's contract, not ours.
  */
 
 import { describe, it, expect, afterAll, afterEach, mock, spyOn } from "bun:test";
-import type { UIMessage } from "ai";
+import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import {
-  turnMetadataFromMessage,
   CHAT_FINAL_STEP_SYSTEM_PROMPT,
   CHAT_TOOL_STEP_BUDGET,
 } from "@appstrate/core/chat-turn-metadata";
@@ -64,18 +62,11 @@ interface Capture {
 }
 
 /**
- * When set, the stub blocks on this before answering `server/discover`. Lets a test
- * prove the UI stream opens BEFORE the handshake: if the `start` chunk were
- * still written after it, reading the first chunk would deadlock rather than
- * return, and the test times out instead of passing for the wrong reason.
+ * When set, the stub blocks on this before answering `server/discover`: a platform MCP whose
+ * handshake never completes. Module-level, so `mcpResponse` awaits it on EVERY handshake; cleared
+ * in `afterEach` because a timed-out test body never reaches its own `finally`, and a gate left
+ * pending would hang every later turn in this file.
  */
-// Module-level, and therefore process-level: `mcpResponse` awaits it on EVERY
-// subsequent handshake. Cleared in `afterEach` rather than in the one test's
-// `finally`, because the failure that test guards against is a TIMEOUT — and a
-// timed-out body never reaches its `finally`. A gate left pending would then
-// hang every later turn in this file at 30 s apiece, burying the one real
-// failure under a cascade. Harmless today only because that test happens to be
-// last in the describe.
 let mcpConnectGate: Promise<void> | null = null;
 
 /** What the stub's handshake advertises (reset in `afterEach`), and how often it ran. */
@@ -450,11 +441,36 @@ function orgModel(): OrgModel {
   };
 }
 
-function userTurn(text: string): UIMessage[] {
-  return [{ id: "u1", role: "user", parts: [{ type: "text", text }] }];
+type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
+type UserPart = UserEntry["parts"][number];
+
+/** A stored user entry: its text, then the files it attaches. */
+function userEntry(id: string, text: string, files: UserPart[] = []): UserEntry {
+  return { id, kind: "message", role: "user", parts: [{ type: "text", content: text }, ...files] };
 }
 
-/** Drive one real turn and collect its UI-message-stream chunks. */
+function assistantEntry(id: string, text: string): TranscriptEntry {
+  return { id, kind: "message", role: "assistant", parts: [{ type: "text", content: text }] };
+}
+
+/** Stored history: user and assistant text entries, ids "1", "2", … in order. */
+function conversation(...turns: Array<["user" | "assistant", string]>): TranscriptEntry[] {
+  return turns.map(([role, text], at) =>
+    role === "user" ? userEntry(String(at + 1), text) : assistantEntry(String(at + 1), text),
+  );
+}
+
+const fileOf = (kind: "image" | "pdf"): UserPart =>
+  kind === "image"
+    ? { type: "file", uri: "appfile://file_live_image", mime_type: "image/png", name: "pixel.png" }
+    : {
+        type: "file",
+        uri: "appfile://file_live_pdf",
+        mime_type: "application/pdf",
+        name: "contract.pdf",
+      };
+
+/** Drive one real turn and collect the entries it hands its sink. */
 async function runTurn(
   mintBearer: () => string,
   abortSignal?: AbortSignal,
@@ -463,7 +479,11 @@ async function runTurn(
     model?: OrgModel;
     binding?: PiChatInput["modelBinding"];
     generation?: PiChatInput["generation"];
-    messages?: UIMessage[];
+    /** The stored entries before the turn's own: ids "1".."n". */
+    history?: TranscriptEntry[];
+    /** The turn's user message; its id follows the history's. */
+    text?: string;
+    files?: UserPart[];
     readAttachment?: PiChatInput["readAttachment"];
     createSession?: PiChatInput["createSession"];
     surfaceKey?: string;
@@ -481,23 +501,46 @@ async function runTurn(
     })!;
   const slot = acquirePiChatSlot();
   expect(slot).not.toBeNull();
+  // Counted: `release()` is idempotent and the capacity counter is shared with every other
+  // suite in this process, so "a slot is available" proves nothing about THIS turn's release.
+  let released = 0;
+  const countedSlot = {
+    release: () => {
+      released += 1;
+      slot!.release();
+    },
+  };
 
   const usage: ChatUsageRecord[] = [];
+  const history = turn.history ?? [];
+  const prompt = userEntry(String(history.length + 1), turn.text ?? "dis bonjour", turn.files);
+  const entries: TranscriptEntryBody[] = [];
+  /** What the sink stored, with the position it answered. */
+  const stored: TranscriptEntry[] = [];
   // The slot lives in module-global state SHARED with every other test file in
-  // this process. A throw between acquire and drain would leave `active`
+  // this process. A throw between acquire and the turn's end would leave `active`
   // permanently incremented and silently skew the capacity suites, so the
   // release is structural rather than trusted to the happy path.
   try {
-    const res = runPiChat({
-      slot: slot!,
+    const outcome = await runPiChat({
+      slot: countedSlot,
       modelBinding: binding,
       presetId: "preset_live",
       modelLabel: LIVE_MODEL_LABEL,
       orgId: "org_live",
       userId: "user_live",
-      chatSessionId: null,
+      chatSessionId: "chs_live",
       ...(turn.requestId ? { requestId: turn.requestId } : {}),
-      messages: turn.messages ?? userTurn("dis bonjour"),
+      history,
+      prompt,
+      sink: {
+        append: async (entry) => {
+          entries.push(entry);
+          const id = Number(prompt.id) + entries.length;
+          stored.push({ ...entry, id: String(id) } as TranscriptEntry);
+          return id;
+        },
+      },
       readAttachment: turn.readAttachment,
       createSession: turn.createSession,
       ...(turn.buildMcpTools ? { buildMcpTools: turn.buildMcpTools } : {}),
@@ -512,41 +555,51 @@ async function runTurn(
         ...(turn.surfaceKey ? { surfaceKey: turn.surfaceKey } : {}),
       },
       abortSignal: abortSignal ?? new AbortController().signal,
-      onError: (error) => String(error),
       recordUsage: (record) => usage.push(record),
     });
-
-    const text = await res.text();
-    const chunks: Array<{ type: string; [k: string]: unknown }> = [];
-    for (const line of text.split("\n")) {
-      if (!line.startsWith("data:")) continue;
-      const data = line.slice(5).trim();
-      if (data && data !== "[DONE]") chunks.push(JSON.parse(data));
-    }
-    return { chunks, usage };
+    return { outcome, entries, stored, prompt, usage, released: () => released };
   } finally {
-    // Idempotent: `releaseOnClose` already fired on the nominal path.
+    // Idempotent: the engine released it on the nominal path.
     slot!.release();
   }
 }
 
+type Turn = Awaited<ReturnType<typeof runTurn>>;
+
+const stepsOf = (entries: TranscriptEntryBody[], type: string) =>
+  entries.filter((entry) => entry.kind === "step" && entry.type === type);
+/** The closing step's data: the turn's footer. */
+const turnEnd = (entries: TranscriptEntryBody[]) =>
+  (stepsOf(entries, "turn_end").at(-1) as { data: Record<string, unknown> } | undefined)?.data;
+/** The turn recorded a failure: an `error` step. */
+const errored = (entries: TranscriptEntryBody[]) => stepsOf(entries, "error").length > 0;
+/** Every part of the turn's entries of one kind, in order. */
+const toolCalls = (entries: TranscriptEntryBody[]) =>
+  entries.flatMap((entry) =>
+    entry.kind === "message" && entry.role === "assistant"
+      ? entry.parts.filter((part) => part.type === "tool_call")
+      : [],
+  );
+const toolResponses = (entries: TranscriptEntryBody[]) =>
+  entries.flatMap((entry) =>
+    entry.kind === "message" && entry.role === "tool" ? entry.parts : [],
+  );
+
 describe("runPiChat against a stub provider", () => {
-  it("streams a full turn, mints a fresh bearer, bills nothing inline, frees the slot", async () => {
+  it("records a full turn, mints a fresh bearer, bills nothing inline, frees the slot", async () => {
     capture.authHeaders.length = 0;
     capture.bodies.length = 0;
     let minted = 0;
-    const { chunks, usage } = await runTurn(() => `loopback-${++minted}`);
+    const { outcome, entries, usage } = await runTurn(() => `loopback-${++minted}`);
 
-    // (1) The client contract: a start, visible text, a finish, no error chunk.
-    const types = chunks.map((c) => c.type);
-    expect(types).toContain("start");
-    expect(types).toContain("finish");
-    expect(types.filter((t) => t === "error")).toEqual([]);
-    const streamed = chunks
-      .filter((c) => c.type === "text-delta")
-      .map((c) => (c as { delta?: string }).delta ?? "")
-      .join("");
-    expect(streamed).toContain(ANSWER);
+    // (1) The transcript contract: the answer, then the closing step, no error step.
+    expect(outcome).toEqual({ finishReason: "stop", answerText: ANSWER });
+    const assistant = entries.filter((e) => e.kind === "message" && e.role === "assistant");
+    expect(assistant).toHaveLength(1);
+    expect(JSON.stringify(assistant[0])).toContain(ANSWER);
+    expect(errored(entries)).toBe(false);
+    expect(entries.at(-1)).toEqual(stepsOf(entries, "turn_end")[0]!);
+    expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
 
     // (2) The provider request actually happened, and its Authorization is the
     // freshly minted loopback bearer — NOT the inert `proxy` runtime key, which
@@ -564,7 +617,7 @@ describe("runPiChat against a stub provider", () => {
     expect(capture.bodies[0]).not.toContain("upstream-model-must-stay-behind-proxy");
     expect(usage).toEqual([]);
 
-    // (4) The slot was released when the response stream drained. `release()` is
+    // (4) The slot was released when the turn ended. `release()` is
     // idempotent, so a second call proving nothing — assert via capacity instead.
     const reacquired = acquirePiChatSlot();
     expect(reacquired).not.toBeNull();
@@ -615,25 +668,19 @@ describe("runPiChat against a stub provider", () => {
     async ({ apiShape, piProvider, prompt, attached }) => {
       capture.bodies.length = 0;
       capture.authHeaders.length = 0;
-      const messages = userTurn("Read this document");
-      messages[0]!.parts.push({
-        type: "file",
-        filename: "contract.pdf",
-        mediaType: "application/pdf",
-        url: "appfile://file_live_pdf",
-      });
       const readAttachment = mock(async () => ({ mime: "application/pdf", bytes: pdfBytes }));
-      const { chunks, usage } = await runTurn(() => "pdf-bearer", undefined, undefined, {
+      const { entries, usage } = await runTurn(() => "pdf-bearer", undefined, undefined, {
         model: { ...orgModel(), apiShape, pi_provider: piProvider, input: ["text", "image"] },
-        messages,
+        text: "Read this document",
+        files: [fileOf("pdf")],
         readAttachment,
       });
       expect(readAttachment).toHaveBeenCalledTimes(1);
       expect(capture.authHeaders).toEqual(["Bearer pdf-bearer"]);
       expect(prompt(JSON.parse(capture.bodies[0]!))).toContainEqual(attached);
       expect(capture.bodies[0]).not.toContain("[pdf:");
-      expect(JSON.stringify(chunks)).not.toContain(pdfData);
-      expect(chunks.some((chunk) => chunk.type === "error")).toBe(false);
+      expect(JSON.stringify(entries)).not.toContain(pdfData);
+      expect(errored(entries)).toBe(false);
       expect(usage).toEqual([]);
     },
     30_000,
@@ -701,36 +748,29 @@ describe("runPiChat against a stub provider", () => {
       async ({ truncated }) => {
         capture.bodies.length = 0;
         // The last assistant alone exceeds Pi's 20k retained tail, so the cut splits that turn.
-        const messages: UIMessage[] = [
-          { id: "old-user", role: "user", parts: [{ type: "text", text: "History marker" }] },
-          { id: "old-answer", role: "assistant", parts: [{ type: "text", text: "Old answer" }] },
-          {
-            id: "split-user",
-            role: "user",
-            parts: [{ type: "text", text: "Prefix marker" + "x".repeat(16_000) }],
-          },
-          {
-            id: "split-answer",
-            role: "assistant",
-            parts: [{ type: "text", text: "y".repeat(90_000) }],
-          },
-          ...userTurn("Continue"),
-        ];
+        const history = conversation(
+          ["user", "History marker"],
+          ["assistant", "Old answer"],
+          ["user", "Prefix marker" + "x".repeat(16_000)],
+          ["assistant", "y".repeat(90_000)],
+        );
         anthropicCompletion = (n) =>
           n <= 2
             ? { input: 60_000, output: 100, truncated: truncated && n === 2 }
             : { input: 12, output: 4 };
-        const { usage, chunks } = await runTurn(() => "unused", undefined, undefined, {
+        const { usage, entries } = await runTurn(() => "unused", undefined, undefined, {
           binding: binding(32_000),
-          messages,
+          history,
+          text: "Continue",
         });
         expect(capture.bodies).toHaveLength(3);
         expect(capture.bodies[0]).toContain("History marker");
         expect(capture.bodies[1]).toContain("Prefix marker");
         expect(capture.bodies[1]).not.toContain("History marker");
-        const finish = chunks.find((c) => c.type === "finish");
-        const turn = turnMetadataFromMessage({ metadata: finish?.messageMetadata });
-        expect(Boolean(turn?.summary)).toBe(!truncated);
+        const summaries = stepsOf(entries, "compaction").flatMap((step) =>
+          step.kind === "step" && typeof step.data.summary === "string" ? [step.data.summary] : [],
+        );
+        expect(summaries.length > 0).toBe(!truncated);
         expect(usage).toHaveLength(1);
         expect(usage[0]).toMatchObject({ inputTokens: 120_012, outputTokens: 204 });
         expect(usage[0]).not.toHaveProperty("tiers");
@@ -765,7 +805,7 @@ describe("runPiChat against a stub provider", () => {
 
     it("records a settled provider call when the session then throws", async () => {
       capture.bodies.length = 0;
-      const { usage, chunks } = await runTurn(() => "unused", undefined, undefined, {
+      const { usage, entries } = await runTurn(() => "unused", undefined, undefined, {
         binding: binding(),
         createSession: async (options) => {
           const { session } = await (await loadPiCodingAgentSdk()).createAgentSession(options);
@@ -777,7 +817,8 @@ describe("runPiChat against a stub provider", () => {
           return { session };
         },
       });
-      expect(chunks.some((c) => c.type === "error")).toBe(true);
+      expect(errored(entries)).toBe(true);
+      expect(turnEnd(entries)).toMatchObject({ finish_reason: "error" });
       expect(usage).toHaveLength(1);
       expect(usage[0]).toMatchObject({ inputTokens: 12, outputTokens: 4 });
     }, 30_000);
@@ -788,10 +829,10 @@ describe("runPiChat against a stub provider", () => {
         capture.bodies.length = 0;
         mcpSurface = connectorSurface([]);
         providerRefusal = (_body, n) => (n === failedAt ? AUTH_REFUSAL : undefined);
-        const { usage, chunks } = await runTurn(() => "unused", undefined, undefined, {
+        const { usage, entries } = await runTurn(() => "unused", undefined, undefined, {
           binding: binding(),
         });
-        expect(chunks.some((c) => c.type === "error")).toBe(true);
+        expect(errored(entries)).toBe(true);
         expect(usage).toHaveLength(failedAt - 1);
         if (failedAt === 2) expect(usage[0]).toMatchObject({ inputTokens: 12, outputTokens: 4 });
       },
@@ -849,15 +890,15 @@ describe("runPiChat against a stub provider", () => {
     async ({ apiShape, piProvider, toolPart, expected }) => {
       capture.bodies.length = 0;
       mcpSurface = connectorSurface([pdfResource]);
-      const { chunks } = await runTurn(() => "tool-read", undefined, undefined, {
+      const { entries } = await runTurn(() => "tool-read", undefined, undefined, {
         model: { ...orgModel(), apiShape, pi_provider: piProvider, input: ["text", "image"] },
       });
       expect(capture.bodies).toHaveLength(2);
       expect(capture.bodies[0]).not.toContain(toolPdfData);
       expect(capture.bodies[1]).not.toContain("[pdf:");
       expected(toolPart(JSON.parse(capture.bodies[1]!)));
-      expect(JSON.stringify(chunks)).not.toContain(toolPdfData);
-      expect(chunks.some((chunk) => chunk.type === "error")).toBe(false);
+      expect(JSON.stringify(entries)).not.toContain(toolPdfData);
+      expect(errored(entries)).toBe(false);
     },
     30_000,
   );
@@ -885,7 +926,7 @@ describe("runPiChat against a stub provider", () => {
   }, 30_000);
 
   it.each([1, CHAT_TOOL_STEP_BUDGET])(
-    "sends a connector PDF received on tool step %i in the next provider request, with only its receipt on SSE",
+    "sends a connector PDF received on tool step %i in the next provider request, with only its receipt in the transcript",
     async (steps) => {
       capture.bodies.length = 0;
       const name = "call_integration_tool";
@@ -922,7 +963,7 @@ describe("runPiChat against a stub provider", () => {
           },
         },
       };
-      const { chunks } = await runTurn(() => "tool-read", undefined, undefined, {
+      const { entries } = await runTurn(() => "tool-read", undefined, undefined, {
         model: { ...orgModel(), apiShape: "openai-responses", input: ["text", "image"] },
       });
       expect(capture.bodies).toHaveLength(steps + 1);
@@ -943,22 +984,15 @@ describe("runPiChat against a stub provider", () => {
         filename: "document.pdf",
         file_data: `data:application/pdf;base64,${data}`,
       });
-      expect(chunks.find((chunk) => chunk.type === "tool-input-available")?.input).toEqual(args);
-      const receipt = chunks.findLast((chunk) => chunk.type === "tool-output-available");
-      expect(JSON.stringify(receipt?.output)).toContain("application/pdf");
-      expect(JSON.stringify(chunks)).not.toContain(data);
+      expect(toolCalls(entries)[0]).toMatchObject({ arguments: args });
+      const receipt = toolResponses(entries).at(-1);
+      expect(JSON.stringify(receipt?.response)).toContain("application/pdf");
+      expect(JSON.stringify(entries)).not.toContain(data);
     },
     30_000,
   );
 
   it("sends real image pixels unless the model is declared text-only, unknown modalities included", async () => {
-    const messages = userTurn("Read this image");
-    messages[0]!.parts.push({
-      type: "file",
-      filename: "pixel.png",
-      mediaType: "image/png",
-      url: "appfile://file_live_image",
-    });
     const bytes = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
       "base64",
@@ -971,16 +1005,17 @@ describe("runPiChat against a stub provider", () => {
     ];
     for (const [input, sent] of cases) {
       capture.bodies.length = 0;
-      const { chunks } = await runTurn(() => "image-bearer", undefined, undefined, {
+      const { entries } = await runTurn(() => "image-bearer", undefined, undefined, {
         model: { ...orgModel(), input },
-        messages,
+        text: "Read this image",
+        files: [fileOf("image")],
         readAttachment,
       });
       const body = capture.bodies[0]!;
       expect(body).toContain("appfile://file_live_image");
       expect(body.includes("data:image/png;base64,")).toBe(sent);
       expect(body).not.toContain("image omitted");
-      expect(chunks.some((chunk) => chunk.type === "error")).toBe(false);
+      expect(errored(entries)).toBe(false);
     }
     expect(readAttachment).toHaveBeenCalledTimes(2);
   }, 30_000);
@@ -1010,42 +1045,15 @@ describe("runPiChat against a stub provider", () => {
     });
 
     /** A user message attaching one file of each kind named. */
-    function attaching(...kinds: ("image" | "pdf")[]): UIMessage[] {
-      const messages = userTurn("Read these files");
-      for (const kind of kinds) {
-        messages[0]!.parts.push(
-          kind === "image"
-            ? {
-                type: "file",
-                filename: "pixel.png",
-                mediaType: "image/png",
-                url: "appfile://file_live_image",
-              }
-            : {
-                type: "file",
-                filename: "contract.pdf",
-                mediaType: "application/pdf",
-                url: "appfile://file_live_pdf",
-              },
-        );
-      }
-      return messages;
-    }
+    const attaching = (...kinds: ("image" | "pdf")[]) => ({
+      text: "Read these files",
+      files: kinds.map(fileOf),
+    });
     const readFiles: PiChatInput["readAttachment"] = async (uri) =>
       uri.endsWith("image")
         ? { mime: "image/png", bytes: Buffer.from(PNG, "base64") }
         : { mime: "application/pdf", bytes: pdfBytes };
-    const answered = (chunks: Awaited<ReturnType<typeof runTurn>>["chunks"]) =>
-      chunks
-        .filter((c) => c.type === "text-delta")
-        .map((c) => (c as { delta?: string }).delta)
-        .join("");
-    const finishTurn = (chunks: Awaited<ReturnType<typeof runTurn>>["chunks"]) =>
-      (
-        chunks.find((c) => c.type === "finish") as {
-          messageMetadata?: { appstrate?: { turn?: Record<string, unknown> } };
-        }
-      ).messageMetadata?.appstrate?.turn;
+    const answered = (turn: Turn) => turn.outcome.answerText;
 
     it("replays a PDF refused on Chat Completions once without it, and the turn answers", async () => {
       capture.bodies.length = 0;
@@ -1053,7 +1061,7 @@ describe("runPiChat against a stub provider", () => {
       const { result, warn } = await recordingWarnAndError(() =>
         runTurn(() => "pdf-refused", undefined, undefined, {
           model: vision(),
-          messages: attaching("pdf"),
+          ...attaching("pdf"),
           readAttachment: readFiles,
         }),
       );
@@ -1061,18 +1069,19 @@ describe("runPiChat against a stub provider", () => {
       expect(capture.bodies[0]).toContain(pdfData);
       expect(capture.bodies[1]).not.toContain(pdfData);
       expect(capture.bodies[1]).toContain(PDF_POINTER);
-      // The failed attempt is forgotten: no error reaches the client, the turn ends as a stop.
-      expect(result.chunks.some((chunk) => chunk.type === "error")).toBe(false);
-      expect(answered(result.chunks)).toContain(ANSWER);
-      expect(finishTurn(result.chunks)).toMatchObject({ finishReason: "stop" });
-      expect(JSON.stringify(finishTurn(result.chunks))).not.toContain("errorCategory");
+      // The failed attempt is forgotten: the turn ends as a stop, with no error category. The
+      // refused request itself stays in the transcript as an errored message and an `error` step.
+      expect(turnEnd(result.entries)).not.toHaveProperty("error_category");
+      expect(answered(result)).toContain(ANSWER);
+      expect(turnEnd(result.entries)).toMatchObject({ finish_reason: "stop" });
+      expect(JSON.stringify(turnEnd(result.entries))).not.toContain("error_category");
       expect(warn.filter(([msg]) => msg === MODEL_ERROR_LOG)).toEqual([]);
       const logged = warn.filter(([msg]) => msg === WITHHELD_LOG);
       expect(logged).toHaveLength(1);
       expect(logged[0]![1]).toEqual({
         orgId: "org_live",
         presetId: "preset_live",
-        chatSessionId: null,
+        chatSessionId: "chs_live",
         api: "openai-completions",
         withheld: ["pdf"],
       });
@@ -1081,40 +1090,30 @@ describe("runPiChat against a stub provider", () => {
     it("retries a refused PDF using the checkpoint produced by the previous turn", async () => {
       const summaryText = "Earlier turns agreed on invoice 731";
       const model = { ...vision("anthropic-messages"), contextWindow: 48_000, maxTokens: 8_192 };
-      const history: UIMessage[] = [
-        { id: "u-old", role: "user", parts: [{ type: "text", text: "Discarded original text" }] },
-        { id: "a-old", role: "assistant", parts: [{ type: "text", text: "Old reply" }] },
-        {
-          id: "u-kept",
-          role: "user",
-          parts: [{ type: "text", text: "Retained question " + "x".repeat(82_000) }],
-        },
-      ];
+      const history = conversation(["user", "Discarded original text"], ["assistant", "Old reply"]);
+      const retained = "Retained question " + "x".repeat(82_000);
       capture.bodies.length = 0;
       // The first response crosses the threshold. The following request is Pi's summary.
       anthropicCompletion = (n) =>
         n === 1 ? { input: 41_000, output: 4 } : { input: 20, output: 8, text: summaryText };
       const previous = await runTurn(() => "test-bearer", undefined, undefined, {
         model,
-        messages: history,
+        history,
+        text: retained,
       });
       expect(capture.bodies).toHaveLength(2);
-      const answer: UIMessage = {
-        id: "a-kept",
-        role: "assistant",
-        parts: [{ type: "text", text: answered(previous.chunks) }],
-        metadata: previous.chunks.find((c) => c.type === "finish")?.messageMetadata,
-      };
-      const checkpoint = turnMetadataFromMessage(answer)?.summary;
-      expect(checkpoint?.text).toContain(summaryText);
-      expect(checkpoint?.keptFrom).toEqual({ messageId: "u-kept", offset: 0 });
+      const compaction = stepsOf(previous.entries, "compaction")[0] as
+        { data: Record<string, unknown> } | undefined;
+      expect(String(compaction?.data.summary)).toContain(summaryText);
+      expect(compaction?.data.kept_from_entry_id).toBe(previous.prompt.id);
 
       capture.bodies.length = 0;
       anthropicCompletion = undefined;
       providerRefusal = refusing(pdfData);
-      const { chunks } = await runTurn(() => "test-bearer", undefined, undefined, {
+      const next = await runTurn(() => "test-bearer", undefined, undefined, {
         model,
-        messages: [...history, answer, ...attaching("pdf")],
+        history: [...history, previous.prompt, ...previous.stored],
+        ...attaching("pdf"),
         readAttachment: readFiles,
       });
       expect(capture.bodies).toHaveLength(2);
@@ -1127,10 +1126,10 @@ describe("runPiChat against a stub provider", () => {
       expect(capture.bodies[0]).toContain(pdfData);
       expect(capture.bodies[1]).not.toContain(pdfData);
       expect(capture.bodies[1]).toContain(PDF_POINTER);
-      expect(answered(chunks)).toContain(ANSWER);
-      expect(chunks.some((c) => c.type === "error")).toBe(false);
-      expect(finishTurn(chunks)).toMatchObject({ finishReason: "stop" });
-      expect(finishTurn(chunks)).not.toHaveProperty("summary");
+      expect(answered(next)).toContain(ANSWER);
+      expect(turnEnd(next.entries)).not.toHaveProperty("error_category");
+      expect(turnEnd(next.entries)).toMatchObject({ finish_reason: "stop" });
+      expect(stepsOf(next.entries, "compaction")).toEqual([]);
     }, 30_000);
 
     const TEXT_TYPES = [
@@ -1144,9 +1143,9 @@ describe("runPiChat against a stub provider", () => {
       async ({ apiShape, textType }) => {
         capture.bodies.length = 0;
         providerRefusal = refusing(pdfData, PNG);
-        const { chunks } = await runTurn(() => "both-refused", undefined, undefined, {
+        const { entries } = await runTurn(() => "both-refused", undefined, undefined, {
           model: vision(apiShape),
-          messages: attaching("image", "pdf"),
+          ...attaching("image", "pdf"),
           readAttachment: readFiles,
         });
         expect(capture.bodies).toHaveLength(3);
@@ -1160,8 +1159,8 @@ describe("runPiChat against a stub provider", () => {
         for (const pointer of [IMAGE_POINTER, PDF_POINTER]) {
           expect(last).toContain(JSON.stringify({ type: textType, text: pointer }).slice(1, -1));
         }
-        expect(chunks.some((chunk) => chunk.type === "error")).toBe(false);
-        expect(finishTurn(chunks)).toMatchObject({ finishReason: "stop" });
+        expect(turnEnd(entries)).not.toHaveProperty("error_category");
+        expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
       },
       30_000,
     );
@@ -1172,12 +1171,12 @@ describe("runPiChat against a stub provider", () => {
         capture.bodies.length = 0;
         mcpSurface = connectorSurface([{ mimeType: "image/png", blob: PNG }, pdfResource]);
         providerRefusal = refusing(toolPdfData, PNG);
-        const { chunks } = await runTurn(() => "tool-refused", undefined, undefined, {
+        const { entries } = await runTurn(() => "tool-refused", undefined, undefined, {
           model: vision(apiShape),
         });
         // Step 1 calls the tool, step 2 carries its files and is refused, its replays answer.
         expect(mcpToolCalls).toBe(1);
-        expect(chunks.filter((chunk) => chunk.type === "tool-input-available")).toHaveLength(1);
+        expect(toolCalls(entries)).toHaveLength(1);
         expect(capture.bodies).toHaveLength(4);
         expect(capture.bodies[1]).toContain(toolPdfData);
         expect(capture.bodies[1]).toContain(PNG);
@@ -1189,8 +1188,8 @@ describe("runPiChat against a stub provider", () => {
         expect(capture.bodies[3]).not.toContain(PNG);
         expect(capture.bodies[3]).toContain(IMAGE_POINTER);
         expect(capture.bodies[3]).toContain(PDF_POINTER);
-        expect(chunks.some((chunk) => chunk.type === "error")).toBe(false);
-        expect(finishTurn(chunks)).toMatchObject({ finishReason: "stop" });
+        expect(turnEnd(entries)).not.toHaveProperty("error_category");
+        expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
       },
       30_000,
     );
@@ -1204,7 +1203,7 @@ describe("runPiChat against a stub provider", () => {
       const { result, warn } = await recordingWarnAndError(() =>
         runTurn(() => "non-file-4xx", undefined, undefined, {
           model: vision(),
-          messages: attaching("image", "pdf"),
+          ...attaching("image", "pdf"),
           readAttachment: readFiles,
         }),
       );
@@ -1212,12 +1211,9 @@ describe("runPiChat against a stub provider", () => {
       expect(capture.bodies).toHaveLength(3);
       expect(capture.bodies[2]).not.toContain(PNG);
       expect(capture.bodies[2]).not.toContain(pdfData);
-      expect(result.chunks.find((c) => c.type === "error")?.errorText).toBe(
-        "appstrate:chat-turn-error:invalid_request",
-      );
-      expect(finishTurn(result.chunks)).toMatchObject({
-        finishReason: "error",
-        errorCategory: "invalid_request",
+      expect(turnEnd(result.entries)).toMatchObject({
+        finish_reason: "error",
+        error_category: "invalid_request",
       });
       const logged = warn.find(([msg]) => msg === MODEL_ERROR_LOG)?.[1] as { err?: string };
       expect(logged.err).toContain("(#1)");
@@ -1236,7 +1232,7 @@ describe("runPiChat against a stub provider", () => {
       const logs = await recordingWarnAndError(async () => {
         const turn = runTurn(() => "stop-during-replay", stopped.signal, undefined, {
           model: vision(),
-          messages: attaching("pdf"),
+          ...attaching("pdf"),
           readAttachment: readFiles,
         });
         await replayArrived;
@@ -1246,9 +1242,10 @@ describe("runPiChat against a stub provider", () => {
       expect(capture.bodies).toHaveLength(2);
       expect(logs.warn.filter(([msg]) => msg === MODEL_ERROR_LOG)).toEqual([]);
       expect(logs.warn.filter(([msg]) => msg === WITHHELD_LOG)).toEqual([]);
-      const { chunks } = logs.result;
-      expect(chunks.map((c) => c.type)).not.toContain("error");
-      expect(JSON.stringify(finishTurn(chunks))).not.toContain("errorCategory");
+      const { entries } = logs.result;
+      expect(turnEnd(entries)).not.toHaveProperty("error_category");
+      expect(turnEnd(entries)).toMatchObject({ finish_reason: "cancelled" });
+      expect(JSON.stringify(turnEnd(entries))).not.toContain("error_category");
     }, 30_000);
 
     it("lets Pi retry a replay that hits a 503", async () => {
@@ -1257,9 +1254,9 @@ describe("runPiChat against a stub provider", () => {
         n === 2
           ? { status: 503, message: "Service unavailable", type: "server_error" }
           : refusing(pdfData)(body);
-      const { chunks } = await runTurn(() => "replay-503", undefined, undefined, {
+      const { entries, outcome } = await runTurn(() => "replay-503", undefined, undefined, {
         model: vision(),
-        messages: attaching("pdf"),
+        ...attaching("pdf"),
         readAttachment: readFiles,
       });
       expect(capture.bodies.length).toBeGreaterThanOrEqual(3);
@@ -1268,8 +1265,8 @@ describe("runPiChat against a stub provider", () => {
         expect(body).not.toContain(pdfData);
         expect(body).toContain(PDF_POINTER);
       }
-      expect(chunks.some((chunk) => chunk.type === "error")).toBe(false);
-      expect(answered(chunks)).toContain(ANSWER);
+      expect(turnEnd(entries)).not.toHaveProperty("error_category");
+      expect(outcome.answerText).toContain(ANSWER);
     }, 30_000);
 
     const STREAMED = [
@@ -1285,16 +1282,21 @@ describe("runPiChat against a stub provider", () => {
         capture.bodies.length = 0;
         providerStreamFailure = (body) =>
           body.includes(pdfData) ? { text: PARTIAL, message: STREAM_FAILURE } : undefined;
-        const { chunks } = await runTurn(() => "streamed-then-failed", undefined, undefined, {
-          model: vision(apiShape),
-          messages: attaching("pdf"),
-          readAttachment: readFiles,
-        });
+        const { entries, outcome } = await runTurn(
+          () => "streamed-then-failed",
+          undefined,
+          undefined,
+          {
+            model: vision(apiShape),
+            ...attaching("pdf"),
+            readAttachment: readFiles,
+          },
+        );
         // No replay: the client already holds the first attempt's words.
-        expect(answered(chunks)).toBe(PARTIAL);
+        expect(outcome.answerText).toBe(PARTIAL);
         expect(capture.bodies).toHaveLength(1);
-        expect(chunks.some((chunk) => chunk.type === "error")).toBe(true);
-        expect(finishTurn(chunks)).toMatchObject({ finishReason: "error" });
+        expect(errored(entries)).toBe(true);
+        expect(turnEnd(entries)).toMatchObject({ finish_reason: "error" });
       },
       30_000,
     );
@@ -1304,15 +1306,15 @@ describe("runPiChat against a stub provider", () => {
       providerStreamFailure = (_body, n) =>
         n === 1 ? { text: PARTIAL, message: "temporarily unavailable: server error" } : undefined;
       providerRefusal = (body, n) => (n > 1 ? refusing(pdfData)(body) : undefined);
-      const { chunks } = await runTurn(() => "partial-retry", undefined, undefined, {
+      const { entries, outcome } = await runTurn(() => "partial-retry", undefined, undefined, {
         model: vision(),
-        messages: attaching("pdf"),
+        ...attaching("pdf"),
         readAttachment: readFiles,
       });
       expect(capture.bodies.map((body) => body.includes(pdfData))).toEqual([true, true]);
-      expect(answered(chunks)).toBe(PARTIAL);
-      expect(chunks.some((chunk) => chunk.type === "error")).toBe(true);
-      expect(finishTurn(chunks)).toMatchObject({ finishReason: "error" });
+      expect(outcome.answerText).toBe(PARTIAL);
+      expect(errored(entries)).toBe(true);
+      expect(turnEnd(entries)).toMatchObject({ finish_reason: "error" });
     }, 30_000);
 
     it("keeps the PDF when the Codex WebSocket reports a quota error", async () => {
@@ -1359,13 +1361,13 @@ describe("runPiChat against a stub provider", () => {
           },
           { pi_provider: "openai-codex", pi_dialect: null },
         );
-        const { chunks } = await runTurn(() => "unused", undefined, undefined, {
+        const { entries } = await runTurn(() => "unused", undefined, undefined, {
           binding,
-          messages: attaching("pdf"),
+          ...attaching("pdf"),
           readAttachment: readFiles,
         });
         expect(requests.map((body) => body.includes(pdfData))).toEqual([true]);
-        expect(finishTurn(chunks)).toMatchObject({ finishReason: "error" });
+        expect(turnEnd(entries)).toMatchObject({ finish_reason: "error" });
       } finally {
         await codex.stop(true);
       }
@@ -1377,16 +1379,21 @@ describe("runPiChat against a stub provider", () => {
         capture.bodies.length = 0;
         providerStreamFailure = (body) =>
           body.includes(pdfData) ? { text: "", message: STREAM_FAILURE } : undefined;
-        const { chunks } = await runTurn(() => "failed-before-content", undefined, undefined, {
-          model: vision(apiShape),
-          messages: attaching("pdf"),
-          readAttachment: readFiles,
-        });
+        const { entries, outcome } = await runTurn(
+          () => "failed-before-content",
+          undefined,
+          undefined,
+          {
+            model: vision(apiShape),
+            ...attaching("pdf"),
+            readAttachment: readFiles,
+          },
+        );
         expect(capture.bodies).toHaveLength(2);
         expect(capture.bodies[1]).toContain(PDF_POINTER);
-        expect(answered(chunks)).toBe(apiShape === "openai-responses" ? "" : ANSWER);
-        expect(chunks.some((chunk) => chunk.type === "error")).toBe(false);
-        expect(finishTurn(chunks)).toMatchObject({ finishReason: "stop" });
+        expect(outcome.answerText).toBe(apiShape === "openai-responses" ? "" : ANSWER);
+        expect(turnEnd(entries)).not.toHaveProperty("error_category");
+        expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
       },
       30_000,
     );
@@ -1397,17 +1404,17 @@ describe("runPiChat against a stub provider", () => {
       // The replay (request 2) calls the tool; request 3 answers.
       mcpSurface = { ...surface, call: { ...surface.call!, steps: 2 } };
       providerRefusal = refusing(pdfData);
-      const { chunks } = await runTurn(() => "later-step", undefined, undefined, {
+      const { entries, outcome } = await runTurn(() => "later-step", undefined, undefined, {
         model: vision(),
-        messages: attaching("pdf"),
+        ...attaching("pdf"),
         readAttachment: readFiles,
       });
       expect(mcpToolCalls).toBe(1);
       expect(capture.bodies).toHaveLength(3);
       expect(capture.bodies[2]).not.toContain(pdfData);
       expect(capture.bodies[2]).toContain(PDF_POINTER);
-      expect(chunks.some((chunk) => chunk.type === "error")).toBe(false);
-      expect(answered(chunks)).toContain(ANSWER);
+      expect(turnEnd(entries)).not.toHaveProperty("error_category");
+      expect(outcome.answerText).toContain(ANSWER);
     }, 30_000);
   });
 
@@ -1432,7 +1439,7 @@ describe("runPiChat against a stub provider", () => {
   }, 30_000);
 
   it("keeps the prompt in the leading system block on a later turn", async () => {
-    // The history is rebuilt from stored messages, which carry no system
+    // The history is rebuilt from stored entries, which carry no system
     // message. On a model that takes mid-conversation system messages, Pi
     // would otherwise send the whole prompt after the user's message as an
     // "Updated system prompt section", with no leading system block.
@@ -1453,12 +1460,8 @@ describe("runPiChat against a stub provider", () => {
     })!;
     // Proves nothing unless the bound model still takes mid-conversation system messages.
     expect(binding.model.compat).toMatchObject({ supportsMidConvoSystemMessages: true });
-    const messages: UIMessage[] = [
-      { id: "u0", role: "user", parts: [{ type: "text", text: "Bonjour" }] },
-      { id: "a0", role: "assistant", parts: [{ type: "text", text: "Salut" }] },
-      ...userTurn("dis bonjour"),
-    ];
-    await runTurn(() => "bearer", undefined, undefined, { binding, messages });
+    const history = conversation(["user", "Bonjour"], ["assistant", "Salut"]);
+    await runTurn(() => "bearer", undefined, undefined, { binding, history });
     const body = JSON.parse(capture.bodies[0]!) as { system?: Array<{ text: string }> };
     expect(body.system ?? []).toContainEqual(
       expect.objectContaining({ text: expect.stringContaining("You are a helpful assistant.") }),
@@ -1487,8 +1490,8 @@ describe("runPiChat against a stub provider", () => {
       mintBearer: () => "bearer",
       dispatch,
     })!;
-    const { chunks } = await runTurn(() => "bearer", undefined, undefined, { binding });
-    expect(chunks.filter((c) => c.type === "error")).toEqual([]);
+    const { entries } = await runTurn(() => "bearer", undefined, undefined, { binding });
+    expect(errored(entries)).toBe(false);
     expect(capture.bodies.length).toBeGreaterThan(0);
     expect(dispatched.length).toBe(capture.bodies.length);
     expect(dispatched.every((url) => url.startsWith("http://in-process.appstrate.invalid/"))).toBe(
@@ -1510,80 +1513,68 @@ describe("runPiChat against a stub provider", () => {
     expect(capture.authHeaders.every((h) => h.startsWith("Bearer fresh-"))).toBe(true);
   }, 30_000);
 
-  it("closes a stopped turn as a plain stop, with no error chunk", async () => {
-    // The engine's OUTER catch is the only place the abort suppression lives:
-    //
-    //     ...(aborted ? {} : { error: err }),
-    //     finishReason: aborted ? "stop" : "error",
-    //
-    // `closePiTurn` itself does not suppress anything — hand it an error and it
-    // emits an `error` chunk whatever `aborted` says (asserted in
-    // `pi-chat-turn-closure.test.ts`). So this decision is only reachable
-    // through the engine, and only on the exit where an exception escapes with
-    // the turn already aborted: a stop that lands during setup, before the
-    // prompt's own try/catch exists to swallow it. Aborting the signal up front
-    // is exactly that shape — `buildPlatformMcpTools` is the first await and it
+  it("closes a stopped turn as cancelled, with no error step", async () => {
+    // The engine's OUTER catch is the only place the abort suppression lives: a failure
+    // that surfaces while the turn is already aborted is a stop, never an `error` step.
+    // That exit is only reachable through the engine, on a stop that lands during setup,
+    // before the prompt's own try/catch exists to swallow it. Aborting the signal up
+    // front is exactly that shape: `buildPlatformMcpTools` is the first await and it
     // throws on an already-aborted signal.
     //
-    // Delete the suppression and this fails twice over: an `error` chunk
-    // appears in the stream, and the persisted metadata gains an
-    // `errorCategory` — a user pressing stop would be shown a failed turn.
+    // Delete the suppression and this fails twice over: an `error` step is recorded,
+    // and the closing step gains an `error_category` — a user pressing stop would be
+    // shown a failed turn.
     const stopped = new AbortController();
     stopped.abort(new Error("stopped by user"));
-    const { chunks } = await runTurn(() => "unused", stopped.signal);
+    const { entries, outcome } = await runTurn(() => "unused", stopped.signal);
 
-    expect(chunks.map((c) => c.type)).toEqual(["start", "finish"]);
-    const finish = chunks.find((c) => c.type === "finish") as {
-      messageMetadata?: { appstrate?: { turn?: Record<string, unknown> } };
-    };
-    expect(finish.messageMetadata?.appstrate?.turn?.finishReason).toBe("stop");
-    // Nothing about the abort is persisted as a failure: no category, no
-    // retryable flag, no request id.
-    expect(finish.messageMetadata?.appstrate?.turn).not.toHaveProperty("errorCategory");
-    expect(JSON.stringify(chunks)).not.toContain("errorCategory");
+    expect(entries.map((e) => (e.kind === "step" ? e.type : e.role))).toEqual(["turn_end"]);
+    expect(turnEnd(entries)).toMatchObject({ finish_reason: "cancelled" });
+    expect(outcome.finishReason).toBe("stop");
+    // Nothing about the abort is recorded as a failure: no category, no retryable flag, no request id.
+    expect(JSON.stringify(entries)).not.toContain("error_category");
+    expect(JSON.stringify(entries)).not.toContain("error_retryable");
   }, 30_000);
 
-  it("stamps the bound model on the finish of BOTH engine exits", async () => {
-    // `closePiTurn` only copies what it is handed (`pi-chat-turn-closure.test.ts`);
-    // what only the engine can show is that each of its two exits hands it the
-    // turn's model. The loop-returned exit is a normal turn; the escaped-
+  it("stamps the bound model on the closing step of BOTH engine exits", async () => {
+    // What only the engine can show is that each of its two exits hands the closing
+    // step the turn's model. The loop-returned exit is a normal turn; the escaped-
     // exception exit is a stop that lands during setup (see the test above).
-    const finishTurn = (chunks: Array<{ type: string; [k: string]: unknown }>) =>
-      (
-        chunks.find((c) => c.type === "finish") as {
-          messageMetadata?: { appstrate?: { turn?: Record<string, unknown> } };
-        }
-      ).messageMetadata?.appstrate?.turn;
-
     const completed = await runTurn(() => "loopback-model");
-    expect(finishTurn(completed.chunks)).toMatchObject({
-      finishReason: "stop",
-      modelId: "preset_live",
-      modelLabel: LIVE_MODEL_LABEL,
+    expect(turnEnd(completed.entries)).toMatchObject({
+      finish_reason: "stop",
+      model_id: "preset_live",
+      model_label: LIVE_MODEL_LABEL,
     });
 
     const stopped = new AbortController();
     stopped.abort(new Error("stopped by user"));
     const escaped = await runTurn(() => "unused", stopped.signal);
-    expect(finishTurn(escaped.chunks)).toMatchObject({
-      finishReason: "stop",
-      modelId: "preset_live",
-      modelLabel: LIVE_MODEL_LABEL,
+    expect(turnEnd(escaped.entries)).toMatchObject({
+      finish_reason: "cancelled",
+      model_id: "preset_live",
+      model_label: LIVE_MODEL_LABEL,
     });
   }, 30_000);
 
   it("logs a turn the provider refused once, at warn, with the raw cause", async () => {
-    // The stream carries the category alone, and the persistence drain ignores
-    // that marker: this line is the only place the provider's answer is kept.
+    // The transcript carries the category alone: this line is the only place the
+    // provider's answer is kept.
     providerRefusal = () => AUTH_REFUSAL;
     const logs = await recordingWarnAndError(() => runTurn(() => "loopback-refused"));
 
-    const errorChunk = logs.result.chunks.find((c) => c.type === "error");
-    expect(errorChunk?.errorText).toBe("appstrate:chat-turn-error:credential_unavailable");
+    expect(turnEnd(logs.result.entries)).toMatchObject({
+      finish_reason: "error",
+      error_category: "credential_unavailable",
+    });
+    expect((stepsOf(logs.result.entries, "error")[0] as { data: unknown }).data).toMatchObject({
+      error_category: "credential_unavailable",
+    });
+    expect(JSON.stringify(logs.result.entries)).not.toContain("Authentication Fails");
     const lines = logs.warn.filter(([msg]) => msg === MODEL_ERROR_LOG);
     expect(lines).toHaveLength(1);
     expect(lines[0]![1]).toMatchObject({
-      chatSessionId: null,
+      chatSessionId: "chs_live",
       orgId: "org_live",
       presetId: "preset_live",
       category: "credential_unavailable",
@@ -1602,29 +1593,22 @@ describe("runPiChat against a stub provider", () => {
     const original = { warn: logger.warn, error: logger.error };
     logger.warn = spy as unknown as typeof logger.warn;
     logger.error = spy as unknown as typeof logger.error;
-    let chunks: Awaited<ReturnType<typeof runTurn>>["chunks"];
+    let entries: Turn["entries"];
     try {
-      ({ chunks } = await runTurn(() => "loopback-refused", undefined, undefined, {
+      ({ entries } = await runTurn(() => "loopback-refused", undefined, undefined, {
         requestId: "req_turn1",
       }));
     } finally {
       Object.assign(logger, original);
     }
 
-    const turn = (
-      chunks.find((c) => c.type === "finish") as {
-        messageMetadata?: { appstrate?: { turn?: Record<string, unknown> } };
-      }
-    ).messageMetadata?.appstrate?.turn;
+    const turn = turnEnd(entries);
     expect(turn).toMatchObject({
-      finishReason: "error",
-      errorCategory: "credential_unavailable",
-      requestId: "req_turn1",
+      finish_reason: "error",
+      error_category: "credential_unavailable",
+      request_id: "req_turn1",
     });
-    expect(chunks.find((c) => c.type === "error")).toMatchObject({
-      errorText: "appstrate:chat-turn-error:credential_unavailable:req_turn1",
-    });
-    const line = logged.find((data) => data.requestId === turn?.requestId);
+    const line = logged.find((data) => data.requestId === turn?.request_id);
     expect(line).toMatchObject({
       msg: "chat turn failed on a model error",
       category: "credential_unavailable",
@@ -1637,9 +1621,9 @@ describe("runPiChat against a stub provider", () => {
     // front, one on a wedged MCP handshake — so neither ever reaches
     // `createAgentSession`, and `typedSession.abort()` in the engine's catch
     // was asserted nowhere. Delete it and every one of those cases still
-    // passes: the client gets its start/finish envelope, the slot is released
-    // on drain, and the Pi loop keeps running against the provider until the
-    // turn deadline, billing tokens nobody will ever read.
+    // passes: the turn closes, the slot is released, and the Pi loop keeps
+    // running against the provider until the turn deadline, billing tokens
+    // nobody will ever read.
     //
     // Parking the provider request is what makes that observable. The engine's
     // own await returns on abort either way (`untilAborted` races the signal),
@@ -1665,251 +1649,91 @@ describe("runPiChat against a stub provider", () => {
       return turn;
     });
 
-    const { chunks } = logs.result;
+    const { entries } = logs.result;
     expect(await providerTornDown).toBe(true);
     // A stop is not a model error, and not a failure: neither line is written.
     expect(logs.warn.filter(([msg]) => msg === MODEL_ERROR_LOG)).toEqual([]);
     expect(logs.error).toEqual([]);
-    // Still a well-formed, non-error turn (same contract as the other stops).
-    // The step chunks in between are whatever the model got through before the
-    // stop — not pinned here, only the envelope and the absence of an error.
-    const types = chunks.map((c) => c.type);
-    expect(types.at(0)).toBe("start");
-    expect(types.at(-1)).toBe("finish");
-    expect(types).not.toContain("error");
-  }, 30_000);
-
-  it("opens the stream before the platform-MCP handshake completes", async () => {
-    // Hold the handshake open. If the `start` chunk were written after session
-    // construction — as it was before — the read below could not return, and
-    // this test would time out rather than pass.
-    let releaseHandshake!: () => void;
-    mcpConnectGate = new Promise<void>((resolve) => {
-      releaseHandshake = resolve;
-    });
-
-    const binding = createPiProxyModelBinding({
-      model: orgModel(),
-      origin: ORIGIN,
-      mintBearer: () => "loopback-early",
-    })!;
-    const slot = acquirePiChatSlot();
-    expect(slot).not.toBeNull();
-
-    try {
-      const res = runPiChat({
-        slot: slot!,
-        modelBinding: binding,
-        presetId: "preset_live",
-        modelLabel: LIVE_MODEL_LABEL,
-        orgId: "org_live",
-        userId: "user_live",
-        chatSessionId: null,
-        messages: userTurn("dis bonjour"),
-        system: "You are a helpful assistant.",
-        generation: {},
-        platformMcp: {
-          url: `${ORIGIN}/api/mcp/o/org_live?renders_cards=true`,
-          headers: {},
-          organization: LIVE_ORGANIZATION,
-        },
-        abortSignal: new AbortController().signal,
-        onError: (error) => String(error),
-        recordUsage: () => {},
-      });
-
-      // Read only as far as the first complete SSE frame.
-      const reader = res.body!.getReader();
-      const decoder = new TextDecoder();
-      let buffered = "";
-      let first: { type?: string } | undefined;
-      while (!first) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffered += decoder.decode(value, { stream: true });
-        for (const line of buffered.split("\n")) {
-          if (!line.startsWith("data:")) continue;
-          const data = line.slice(5).trim();
-          if (data && data !== "[DONE]") {
-            first = JSON.parse(data) as { type?: string };
-            break;
-          }
-        }
-      }
-
-      // The turn is open while the handshake is still blocked.
-      expect(first?.type).toBe("start");
-
-      releaseHandshake();
-      // Drain so the slot releases and no work outlives the test.
-      while (!(await reader.read()).done) {
-        /* drain */
-      }
-    } finally {
-      mcpConnectGate = null;
-      releaseHandshake();
-      slot!.release();
-    }
+    // Still a closed, non-error turn (same contract as the other stops). The entries in
+    // between are whatever the model got through before the stop: not pinned here.
+    expect(errored(entries)).toBe(false);
+    expect(turnEnd(entries)).toMatchObject({ finish_reason: "cancelled" });
+    expect(entries.at(-1)).toEqual(stepsOf(entries, "turn_end")[0]!);
   }, 30_000);
 
   it("releases the slot when a WEDGED platform-MCP handshake is stopped", async () => {
-    // The turn's whole CONSTRUCTION phase used to observe nothing: `turnAbort`
-    // got its first listener only just before the prompt, ~180 lines after the
-    // handshake. A platform MCP that never answers `server/discover` (a DB pool
-    // exhausted by concurrent runs, a module hook that never settles) therefore
-    // parked `execute` forever — `createUIMessageStream` never closed,
-    // `releaseOnClose` never ran, and this slot was held for the life of the
-    // process. Six such turns exhaust `CHAT_PI_MAX_CONCURRENCY` and every later
-    // chat 429s until restart; the user's own `POST …/stop` did nothing, since
-    // it sets exactly the controller nobody was listening to.
+    // The turn's whole CONSTRUCTION phase must observe a stop: a platform MCP that never
+    // answers `server/discover` (a DB pool exhausted by concurrent runs, a module hook that
+    // never settles) would otherwise park the turn forever, hold its slot for the life of the
+    // process, and leave the user's own stop doing nothing. Six such turns exhaust
+    // `CHAT_PI_MAX_CONCURRENCY` and every later chat 429s until restart.
     //
-    // Own timeout, deliberately short: on the unfixed engine this does not
-    // fail, it hangs (for the MCP SDK's 60 s default request timeout, which was
-    // the only bound that existed).
+    // Own timeout, deliberately short: on an engine that does not observe the stop this does
+    // not fail, it hangs (for the MCP SDK's 60 s default request timeout).
+    capture.bodies.length = 0;
     let releaseHandshake!: () => void;
     mcpConnectGate = new Promise<void>((resolve) => {
       releaseHandshake = resolve;
     });
 
-    const binding = createPiProxyModelBinding({
-      model: orgModel(),
-      origin: ORIGIN,
-      mintBearer: () => "never-minted",
-    })!;
-    const slot = acquirePiChatSlot();
-    expect(slot).not.toBeNull();
-    // Counting wrapper: `release()` is idempotent and the capacity counter is
-    // shared with every other suite in this process, so "a slot is available"
-    // proves nothing here. Observe the call itself.
-    let released = 0;
-    const counted = {
-      release: () => {
-        released += 1;
-        slot!.release();
-      },
-    };
-
     const stopped = new AbortController();
     try {
-      const res = runPiChat({
-        slot: counted,
-        modelBinding: binding,
-        presetId: "preset_live",
-        modelLabel: LIVE_MODEL_LABEL,
-        orgId: "org_live",
-        userId: "user_live",
-        chatSessionId: null,
-        messages: userTurn("dis bonjour"),
-        system: "You are a helpful assistant.",
-        generation: {},
-        platformMcp: {
-          url: `${ORIGIN}/api/mcp/o/org_live?renders_cards=true`,
-          headers: {},
-          organization: LIVE_ORGANIZATION,
-        },
-        abortSignal: stopped.signal,
-        onError: (error) => String(error),
-        recordUsage: () => {},
-      });
-
       // Press stop once construction is genuinely parked on the handshake.
       const stopTimer = setTimeout(() => stopped.abort(new Error("stopped by user")), 50);
-      const text = await res.text();
+      const turn = await runTurn(() => "never-minted", stopped.signal);
       clearTimeout(stopTimer);
 
-      // The stream CLOSED — that is what `releaseOnClose` hangs off.
-      expect(released).toBeGreaterThan(0);
-
-      // And it closed as a well-formed turn, not as a bare truncation: the
-      // client still needs a start/finish envelope to reconstruct a message.
-      const chunks: Array<{ type: string }> = [];
-      for (const line of text.split("\n")) {
-        if (!line.startsWith("data:")) continue;
-        const data = line.slice(5).trim();
-        if (data && data !== "[DONE]") chunks.push(JSON.parse(data) as { type: string });
-      }
-      expect(chunks.map((c) => c.type)).toEqual(["start", "finish"]);
+      expect(turn.released()).toBeGreaterThan(0);
+      // It closed as a whole turn, not as a bare truncation: a reader still gets its closing
+      // step, and nothing about the stop is a failure.
+      expect(turn.entries.map((e) => (e.kind === "step" ? e.type : e.role))).toEqual(["turn_end"]);
+      expect(turnEnd(turn.entries)).toMatchObject({ finish_reason: "cancelled" });
+      expect(capture.bodies).toEqual([]);
     } finally {
       mcpConnectGate = null;
       releaseHandshake();
-      slot!.release();
     }
   }, 5_000);
 
   it("releases the slot when the MCP close never settles", async () => {
-    // `await mcpTools?.close()` in the turn's `finally` was the last unbounded
-    // await between the producer and its return: a close that never settles
-    // holds `execute` open, `createUIMessageStream` never closes, and
-    // `releaseOnClose` never frees the slot — the same leak the session-abort
-    // bound closed, re-entered one line later. On the unbounded engine this
-    // test does not fail, it HANGS: `res.text()` never resolves.
+    // `await mcpTools?.close()` at the turn's end is the last unbounded await between the
+    // producer and its return: a close that never settles would hold the turn open and the
+    // slot with it. Unbounded, this test does not fail, it HANGS.
     //
-    // A real close always settles, so the real builder is wrapped and only its
-    // `close` replaced. The real client is closed by hand at the end so it
-    // does not outlive the test.
-    const binding = createPiProxyModelBinding({
-      model: orgModel(),
-      origin: ORIGIN,
-      mintBearer: () => "loopback-close",
-    })!;
+    // A real close always settles, so the real builder is wrapped and only its `close`
+    // replaced. The real client is closed by hand at the end so it does not outlive the test.
     let real: Awaited<ReturnType<typeof buildPlatformMcpTools>> | undefined;
     const buildMcpTools: NonNullable<PiChatInput["buildMcpTools"]> = async (opts) => {
       real = await buildPlatformMcpTools(opts);
       return { ...real, close: () => new Promise<void>(() => {}) };
     };
 
-    let released = 0;
     const warnSpy = mock(() => {});
     const originalWarn = logger.warn;
     logger.warn = warnSpy as unknown as typeof logger.warn;
     const startedAt = Date.now();
     try {
-      const res = runPiChat({
-        slot: {
-          release: () => {
-            released += 1;
-          },
+      const { released, entries, outcome } = await runTurn(
+        () => "loopback-close",
+        undefined,
+        undefined,
+        {
+          buildMcpTools,
+          // The bound is under test, not its production length.
+          windDownGraceMs: 100,
         },
-        modelBinding: binding,
-        presetId: "preset_live",
-        modelLabel: LIVE_MODEL_LABEL,
-        orgId: "org_live",
-        userId: "user_live",
-        chatSessionId: null,
-        messages: userTurn("dis bonjour"),
-        system: "You are a helpful assistant.",
-        generation: {},
-        platformMcp: {
-          url: `${ORIGIN}/api/mcp/o/org_live?renders_cards=true`,
-          headers: {},
-          organization: LIVE_ORGANIZATION,
-        },
-        abortSignal: new AbortController().signal,
-        onError: (error) => String(error),
-        recordUsage: () => {},
-        buildMcpTools,
-        // The bound is under test, not its production length.
-        windDownGraceMs: 100,
-      });
-      const text = await res.text();
+      );
 
-      // The body closed and the slot went with it, within the grace plus the
-      // turn's own construction — far below the 20 s this test allows.
-      expect(released).toBe(1);
+      // The turn returned and the slot went with it, within the grace plus the turn's own
+      // construction — far below the 20 s this test allows.
+      expect(released()).toBe(1);
       expect(Date.now() - startedAt).toBeLessThan(15_000);
       // Said so, in the same shape as the session-abort case.
       const warned = warnSpy.mock.calls.map((c) => (c as unknown[])[0]);
       expect(warned).toContain("Pi chat MCP close did not settle — tearing the turn down anyway");
-      // And the turn the client got is whole: the wedged close cost it nothing.
-      const types = text
-        .split("\n")
-        .filter((l) => l.startsWith("data:"))
-        .map((l) => l.slice(5).trim())
-        .filter((d) => d && d !== "[DONE]")
-        .map((d) => (JSON.parse(d) as { type: string }).type);
-      expect(types.at(0)).toBe("start");
-      expect(types.at(-1)).toBe("finish");
-      expect(types).toContain("text-delta");
+      // And the turn is whole: the wedged close cost it nothing.
+      expect(outcome).toEqual({ finishReason: "stop", answerText: ANSWER });
+      expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
     } finally {
       logger.warn = originalWarn;
       await real?.close();
@@ -1943,17 +1767,15 @@ describe("runPiChat against a stub provider", () => {
       "loaderMs",
       "sessionMs",
       "constructionMs",
-      "firstModelEventMs",
+      "firstDeltaMs",
     ]) {
       expect(typeof fields[key]).toBe("number");
       expect(fields[key] as number).toBeGreaterThanOrEqual(0);
     }
-    expect(fields).toHaveProperty("chatSessionId", null);
+    expect(fields).toHaveProperty("chatSessionId", "chs_live");
     // The model's first event comes after the prompt was issued, which comes
     // after construction — the ordering the numbers must reflect.
-    expect(fields.firstModelEventMs as number).toBeGreaterThanOrEqual(
-      fields.constructionMs as number,
-    );
+    expect(fields.firstDeltaMs as number).toBeGreaterThanOrEqual(fields.constructionMs as number);
   }, 30_000);
 
   it("sends the model byte-identical requests from a cached surface, without a handshake", async () => {
@@ -2000,7 +1822,7 @@ describe("runPiChat against a stub provider", () => {
       return fetch(input as RequestInfo, init);
     };
 
-    const { chunks } = await runTurn(() => "bearer-mcp-fetch", undefined, recording);
+    const { entries } = await runTurn(() => "bearer-mcp-fetch", undefined, recording);
 
     // It reached the transport: the handshake and the tool listing both went
     // through the injected fetch rather than the global one.
@@ -2008,7 +1830,7 @@ describe("runPiChat against a stub provider", () => {
     expect(seen.every((u) => u.includes("/api/mcp/"))).toBe(true);
     // And the turn still completed, so the injection is not merely observed —
     // it is what actually served the handshake.
-    expect(chunks.at(-1)?.type).toBe("finish");
+    expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
   }, 30_000);
 
   describe("a tool result too large for the model's context", () => {
@@ -2043,9 +1865,9 @@ describe("runPiChat against a stub provider", () => {
         return undefined;
       };
 
-      const { chunks } = await runTurn(() => "bearer-large");
+      const { entries } = await runTurn(() => "bearer-large");
 
-      expect(chunks.at(-1)?.type).toBe("finish");
+      expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
       expect(capture.bodies).toHaveLength(3);
       // The model saw the link notice, never the 200 KiB.
       expect(capture.bodies[1]).toContain(
@@ -2100,9 +1922,8 @@ describe("runPiChat against a stub provider", () => {
           }),
         );
 
-        const types = result.chunks.map((chunk) => chunk.type);
-        expect(types.at(-1)).toBe("finish");
-        expect(types).not.toContain("error");
+        expect(turnEnd(result.entries)).toMatchObject({ finish_reason: "stop" });
+        expect(errored(result.entries)).toBe(false);
         expect(capture.bodies[1]).toContain("spill unavailable: blob store full");
         expect(capture.bodies[1]).not.toContain("kept at appstrate://tool-output/");
         expect(tiny.bytesUsed()).toBe(0);
@@ -2191,34 +2012,19 @@ describe("runPiChat against a stub provider", () => {
       expect(chatLargeResultStore().bytesUsed()).toBe(0);
     }, 30_000);
 
-    it("releases a turn's links when its stream cannot be built", () => {
+    it("releases a turn's links when its construction fails", async () => {
       const store = chatLargeResultStore();
       const opened = spyOn(store, "open");
       const disposed = spyOn(store, "dispose");
       try {
-        const input = {
-          slot: { release: () => {} },
-          modelBinding: createPiProxyModelBinding({
-            model: orgModel(),
-            origin: ORIGIN,
-            mintBearer: () => "bearer-unbuilt",
-          })!,
-          presetId: "preset_live",
-          modelLabel: LIVE_MODEL_LABEL,
-          orgId: "org_live",
-          userId: "user_live",
-          chatSessionId: null,
-          messages: userTurn("dis bonjour"),
-          system: "You are a helpful assistant.",
-          generation: {},
-          get platformMcp(): PiChatInput["platformMcp"] {
+        const { entries, outcome } = await runTurn(() => "bearer-unbuilt", undefined, undefined, {
+          buildMcpTools: async () => {
             throw new Error("platform MCP unavailable");
           },
-          abortSignal: new AbortController().signal,
-          onError: (error: unknown) => String(error),
-          recordUsage: () => {},
-        } as PiChatInput;
-        expect(() => runPiChat(input)).toThrow("platform MCP unavailable");
+        });
+        // A failure is a recorded step: the turn never rejects.
+        expect(outcome.finishReason).toBe("error");
+        expect(errored(entries)).toBe(true);
         expect(opened).toHaveBeenCalledTimes(1);
         expect(disposed).toHaveBeenCalledTimes(1);
         expect(disposed.mock.calls[0]![0]).toEqual(opened.mock.calls[0]![0]);
@@ -2239,9 +2045,9 @@ describe("runPiChat against a stub provider", () => {
       // The cached turn calls a tool, so its client connects lazily: it still lists nothing.
       capture.bodies.length = 0;
       providerScript = (step) => (step === 1 ? call(step, "search", { query: "x" }) : undefined);
-      const { chunks } = await runTurn(() => "bearer-list-hit", undefined, undefined, turn);
+      const { entries } = await runTurn(() => "bearer-list-hit", undefined, undefined, turn);
 
-      expect(chunks.at(-1)?.type).toBe("finish");
+      expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
       expect(capture.bodies[1]).toContain("two operations");
       expect(mcpToolLists).toBe(1);
     }, 30_000);

@@ -16,6 +16,8 @@ import {
 } from "../src/transcript/driver.ts";
 import { driveRunTranscript } from "../src/pi-runner.ts";
 import { piTokenCostUsd, usageCostUsd } from "../src/pi-model.ts";
+import { createModelRequestMeter } from "../src/transcript/usage.ts";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { loadPiCodingAgentSdk } from "../src/pi-sdk.ts";
 import {
   createFakeSession,
@@ -418,11 +420,23 @@ describe("transcript driver — usage", () => {
       cost: { total: piTokenCostUsd(COST, usage) },
     });
 
-    function runSession(cost?: ModelCost) {
-      const run = drive(cost ? { cost } : {});
+    // The summary request reaches the driver through the meter, as Pi's compaction sends it.
+    async function runSession(cost?: ModelCost) {
+      const requests = createModelRequestMeter();
+      const summary = createAssistantMessageEventStream();
+      const runtime = { streamSimple: () => summary };
+      requests.install(runtime as never);
+      const run = drive({ requests, ...(cost ? { cost } : {}) });
       for (const usage of [UNDER, OVER]) {
         run.session.endMessage({ stopReason: "stop", usage: priced(usage) });
       }
+      runtime.streamSimple();
+      summary.push({
+        type: "done",
+        reason: "stop",
+        message: { role: "assistant", content: [], usage: priced(COMPACTION) } as never,
+      });
+      await requests.settled();
       run.session.emit({
         type: "compaction_end",
         reason: "threshold",
@@ -434,8 +448,8 @@ describe("transcript driver — usage", () => {
       return run;
     }
 
-    it("carries the band of the requests priced at a tier, which prices Pi's own sum", () => {
-      const { driver, usages, messages } = runSession(COST);
+    it("carries the band of the requests priced at a tier, which prices Pi's own sum", async () => {
+      const { driver, usages, messages } = await runSession(COST);
 
       expect(messages("assistant")[0]!.usage).not.toHaveProperty("tiers");
       expect(messages("assistant")[1]!.usage).toHaveProperty("tiers");
@@ -459,8 +473,8 @@ describe("transcript driver — usage", () => {
       expect(last.cost).toBeCloseTo(usageCostUsd(last.usage, COST), 12);
     });
 
-    it("carries no band without a rate card", () => {
-      const { driver } = runSession();
+    it("carries no band without a rate card", async () => {
+      const { driver } = await runSession();
       expect(driver.usage()).not.toHaveProperty("tiers");
     });
   });
@@ -475,7 +489,8 @@ describe("transcript driver — compaction", () => {
     cost: { total: 0.12 },
   };
 
-  it("records the pass as a step and bills the call the message stream never reports", () => {
+  // The summary requests are billed by the meter (`request-meter.test.ts`): the step shows them.
+  it("records the pass as a step, its usage shown and not counted again", () => {
     const { session, driver, steps, usages } = drive();
     session.endMessage({ stopReason: "stop", usage: USAGE });
     session.emit({
@@ -512,12 +527,12 @@ describe("transcript driver — compaction", () => {
         },
       },
     ]);
-    expect(driver.usage()).toMatchObject({ input_tokens: 40_010, output_tokens: 920 });
-    expect(driver.cost()).toBeCloseTo(0.121, 5);
-    expect(usages).toHaveLength(2);
+    expect(driver.usage()).toMatchObject({ input_tokens: 10, output_tokens: 20 });
+    expect(driver.cost()).toBeCloseTo(0.001, 5);
+    expect(usages).toHaveLength(1);
   });
 
-  it("records and bills nothing for a pass that produced no result", () => {
+  it("records nothing for a pass that produced no result", () => {
     const { session, driver, entries } = drive();
     session.emit({ type: "compaction_end", reason: "threshold", aborted: true, result: undefined });
     expect(entries).toEqual([]);

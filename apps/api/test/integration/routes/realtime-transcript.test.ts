@@ -268,6 +268,23 @@ describe("GET /api/realtime/transcript", () => {
       expect(JSON.parse(frame!.data).parts[0].content).toBe("in the conversation");
     });
 
+    it("sends a conversation's reasoning without its signature", async () => {
+      await appendTranscriptEntry(
+        { orgId: ctx.orgId },
+        { chatSessionId: sessionId, turnId: "turn_1" },
+        {
+          kind: "message",
+          role: "assistant",
+          parts: [{ type: "reasoning", content: "hmm", signature: "sig-stored" }],
+        },
+      );
+      const res = await stream(`/api/realtime/transcript?chat_session_id=${sessionId}`, ctx);
+      expect(res.status).toBe(200);
+      const [frame] = await collectSSEEvents(res.body!, 1, { ignoreEvents: ["ping"] });
+      expect(frame!.data).not.toContain("sig-");
+      expect(JSON.parse(frame!.data).parts).toEqual([{ type: "reasoning", content: "hmm" }]);
+    });
+
     it("answers 404 to another member, and to an unknown conversation", async () => {
       const member = await memberContext(ctx, "admin", "admin");
       const theirs = await stream(`/api/realtime/transcript?chat_session_id=${sessionId}`, member);

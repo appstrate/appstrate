@@ -48,7 +48,8 @@ import { db } from "@appstrate/db/client";
 import { files, runs } from "@appstrate/db/schema";
 import { fileUri } from "@appstrate/core/file-uri";
 import { runPath } from "@appstrate/core/dashboard-addresses";
-import { persistNotice } from "./persistence.ts";
+import { persistNotice, runNoticeTurnId } from "./persistence.ts";
+import type { ChatPlatformDeps } from "./platform-services.ts";
 import { UNNAMED_FILE } from "./ui/run-events.ts";
 import { logger } from "./logger.ts";
 
@@ -57,16 +58,6 @@ interface NoticedFile {
   id: string;
   name: string;
   size: number;
-}
-
-/**
- * Deterministic `chat_messages.message_id` for a run's reconciliation notice —
- * derived from the run id alone, so the `(session_id, message_id)` uniqueness
- * makes a replayed event (at-least-once broadcast, a retried finalize on another
- * replica) a no-op instead of a second copy.
- */
-export function runNoticeMessageId(runId: string): string {
-  return `run_notice_${runId}`;
 }
 
 /** Display ceiling for a file name inside the notice. */
@@ -78,7 +69,7 @@ const NOTICE_NAME_MAX_CHARS = 80;
  * The name is UNTRUSTED: a sub-agent processing injected third-party content
  * picks it, and `sanitizeFilename` only strips path separators and control
  * characters (truncating at 255), so arbitrary prose survives. This notice is
- * persisted with `role: "assistant"` and replayed to the model on the next
+ * stored as an assistant message and replayed to the model on the next
  * turn, so an unquoted name would let a file name become text the orchestrator
  * reads back as its OWN prior statement — prompt injection with the assistant's
  * authority. File names already reach the model through `run_and_wait`'s
@@ -140,7 +131,11 @@ export function runNoticeText(input: {
  *    (see the liveness rationale above), or the notice is already in the
  *    transcript.
  */
-export async function reconcileChatRun(input: { runId: string; orgId: string }): Promise<boolean> {
+export async function reconcileChatRun(input: {
+  runId: string;
+  orgId: string;
+  transcript: ChatPlatformDeps["transcript"];
+}): Promise<boolean> {
   const [run] = await db
     .select({
       chatSessionId: runs.originChatSessionId,
@@ -168,9 +163,10 @@ export async function reconcileChatRun(input: { runId: string; orgId: string }):
   if (published.length === 0) return false;
 
   const posted = await persistNotice({
+    transcript: input.transcript,
     sessionId: chatSessionId,
     orgId: input.orgId,
-    messageId: runNoticeMessageId(input.runId),
+    turnId: runNoticeTurnId(input.runId),
     text: runNoticeText({
       runId: input.runId,
       packageId: run.packageId,

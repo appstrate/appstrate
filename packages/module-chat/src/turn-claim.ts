@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The one turn in flight per conversation: `chat_sessions.active_stream_id` holds the running
+ * turn's id from its claim to its end. A marker older than {@link STALE_MARKER_MIN_AGE_MS} belongs
+ * to a turn that cannot still be running (its process died) and is reclaimed by the next claim.
+ */
+
+import { and, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
+import { chatSessions, type ChatSkillStatusEntry } from "@appstrate/db/schema";
+import { CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
+import { notifySessionUpdate } from "./realtime.ts";
+
+/**
+ * Null every `chat_sessions.active_stream_id` and return how many were set. At boot with no Redis
+ * (one replica): every marker still set belongs to a turn of a process that no longer exists.
+ * With Redis it must not run, another replica may hold a live turn; there a stale marker ages out
+ * ({@link STALE_MARKER_MIN_AGE_MS}).
+ */
+export async function sweepStaleActiveStreams(): Promise<number> {
+  const rows = await db
+    .update(chatSessions)
+    .set({ activeStreamId: null })
+    .where(isNotNull(chatSessions.activeStreamId))
+    .returning({ id: chatSessions.id });
+  return rows.length;
+}
+
+/**
+ * A marker younger than this is never taken over by the next turn's claim (`setActiveStream`).
+ * What bounds a live turn is `CHAT_TURN_DEADLINE_MS`: past it the turn is aborted and its teardown
+ * clears the marker. The claim stamps `updated_at` with the marker, so a marker older than the
+ * deadline plus a teardown allowance is stale by construction.
+ */
+export const STALE_MARKER_MIN_AGE_MS = CHAT_TURN_DEADLINE_MS + 60_000;
+
+/** What a turn read of its conversation and acts on: the claim compares the row against it. */
+export interface TurnScope {
+  spaceId: string | null;
+  restricted: boolean;
+}
+
+/** What claiming a conversation for a turn answered: `claimed`, or why nothing was written. */
+type StreamClaim = "claimed" | "scope_changed" | "in_flight";
+
+/**
+ * Claim a session for a turn: set its in-flight marker (free, or stale by
+ * {@link STALE_MARKER_MIN_AGE_MS}) and `updated_at`, compare-and-set on the `scope` the turn read
+ * (its origin space and limit: the limit PATCH is refused only while a marker is set, so a change
+ * landing between the read and this claim refuses the turn). Writes the turn's verdict on each pin
+ * it read and the row still holds as `skill_status`; a refused claim writes nothing. Answers
+ * `claimed`, `scope_changed` (the scope moved, or the row is gone) or `in_flight` (another turn
+ * holds the conversation).
+ * Emits no signal: the caller's next write does, or `clearActiveStream`.
+ */
+export async function setActiveStream(
+  sessionId: string,
+  streamId: string,
+  scope: TurnScope,
+  skillStatus: Readonly<Record<string, ChatSkillStatusEntry>>,
+): Promise<StreamClaim> {
+  const staleBefore = new Date(Date.now() - STALE_MARKER_MIN_AGE_MS);
+  const claimed = await db
+    .update(chatSessions)
+    .set({
+      activeStreamId: streamId,
+      updatedAt: new Date(),
+      // Only the pins the row still holds: a skills PATCH landing since the turn read them wins.
+      skillStatus: sql`(SELECT coalesce(jsonb_object_agg(key, value), '{}'::jsonb) FROM jsonb_each(${JSON.stringify(skillStatus)}::jsonb) WHERE key = ANY(${chatSessions.pinnedSkills}))`,
+    })
+    .where(
+      and(
+        eq(chatSessions.id, sessionId),
+        eq(chatSessions.restricted, scope.restricted),
+        sql`${chatSessions.spaceId} IS NOT DISTINCT FROM ${scope.spaceId}`,
+        or(isNull(chatSessions.activeStreamId), lt(chatSessions.updatedAt, staleBefore)),
+      ),
+    )
+    .returning({ id: chatSessions.id });
+  if (claimed.length > 0) return "claimed";
+  const [row] = await db
+    .select({
+      activeStreamId: chatSessions.activeStreamId,
+      updatedAt: chatSessions.updatedAt,
+      spaceId: chatSessions.spaceId,
+      restricted: chatSessions.restricted,
+    })
+    .from(chatSessions)
+    .where(eq(chatSessions.id, sessionId))
+    .limit(1);
+  if (!row) return "scope_changed";
+  // A live turn holding the conversation wins over a moved scope: the caller must wait, not resend.
+  if (row.activeStreamId !== null && row.updatedAt >= staleBefore) return "in_flight";
+  // The marker cleared between the two statements, or the scope moved: told apart here.
+  return row.spaceId === scope.spaceId && row.restricted === scope.restricted
+    ? "in_flight"
+    : "scope_changed";
+}
+
+/**
+ * Clear the in-flight marker once a turn finalizes (or fails) — but ONLY when
+ * it still points at THIS turn. A stale marker is taken over by the
+ * next claim (`setActiveStream`); the turn it belonged to, should its teardown
+ * still run, must not wipe the marker of the turn that took it over.
+ */
+export async function clearActiveStream(sessionId: string, streamId: string): Promise<void> {
+  const [row] = await db
+    .update(chatSessions)
+    .set({ activeStreamId: null })
+    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.activeStreamId, streamId)))
+    .returning({ orgId: chatSessions.orgId, userId: chatSessions.userId });
+  // The marker belongs to another turn → no row, no signal.
+  if (row) notifySessionUpdate(sessionId, row.orgId, row.userId);
+}

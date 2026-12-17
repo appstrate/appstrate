@@ -55,6 +55,7 @@ import {
   type TranscriptStepEntry,
 } from "./transcript/driver.ts";
 import { createAbortRace, scheduleDeadlineNudges, settledWithin } from "./transcript/timing.ts";
+import { createModelRequestMeter } from "./transcript/usage.ts";
 import { DEFAULT_CONTEXT_WINDOW } from "@appstrate/core/token-budget";
 import type { ModelApiShape } from "@appstrate/core/sidecar-types";
 import {
@@ -688,6 +689,7 @@ export class PiRunner {
       ...(fileUploader ? [buildPublishFileExtension(fileUploader, recordHarnessStep)] : []),
       ...(hosted ? [workspacelessPrompt(systemPrompt)] : []),
     ];
+    const requests = createModelRequestMeter();
     const session = await createPiSession({
       sdk,
       cwd,
@@ -720,6 +722,7 @@ export class PiRunner {
               routeModelRequests(modelRuntime, this.opts.modelRequests!),
           }
         : {}),
+      requestMeter: requests,
       step: async (step, work) => {
         const done = await work;
         if (step === "modelRuntime") markSetup("modelRuntimeMs");
@@ -743,6 +746,7 @@ export class PiRunner {
       if (!hosted) enableSearchTools(session);
 
       driver = driveRunTranscript(session, internalSink, context.runId, {
+        requests,
         outputRequired,
         cost: sessionModel.cost,
         ...(this.opts.unpriced ? { unpriced: true } : {}),

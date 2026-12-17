@@ -20,13 +20,18 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { asc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { chatMessages, chatSessions, files, runs } from "@appstrate/db/schema";
+import { chatSessions, files, runs, transcriptEntries } from "@appstrate/db/schema";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
 import { seedPackage, seedRun } from "../../../apps/api/test/helpers/seed.ts";
-import { reconcileChatRun, runNoticeMessageId, runNoticeText } from "../src/run-reconcile.ts";
+import { reconcileChatRun as reconcile, runNoticeText } from "../src/run-reconcile.ts";
+import { runNoticeTurnId } from "../src/persistence.ts";
+import { transcriptService } from "./transcript-service.ts";
+
+const reconcileChatRun = (input: { runId: string; orgId: string }) =>
+  reconcile({ ...input, transcript: transcriptService });
 
 describe("orphaned chat run reconciliation", () => {
   let ctx: TestContext;
@@ -85,18 +90,14 @@ describe("orphaned chat run reconciliation", () => {
   }
 
   async function messages(sessionId: string) {
-    return db
-      .select({ messageId: chatMessages.messageId, content: chatMessages.content })
-      .from(chatMessages)
-      .where(eq(chatMessages.sessionId, sessionId))
-      .orderBy(asc(chatMessages.seq));
+    return transcriptService.list(ctx.orgId, sessionId, { limit: 100 });
   }
 
   async function sessionRow(sessionId: string) {
     const [row] = await db
       .select({
         updatedAt: chatSessions.updatedAt,
-        lastAssistantSeq: chatSessions.lastAssistantSeq,
+        lastAnswerEntryId: chatSessions.lastAnswerEntryId,
       })
       .from(chatSessions)
       .where(eq(chatSessions.id, sessionId))
@@ -111,7 +112,7 @@ describe("orphaned chat run reconciliation", () => {
     await reconcileChatRun({ runId: run, orgId: ctx.orgId });
     const [notice] = await messages(session);
     // The whole link, from its `](`: the stored notice names the organization by its id.
-    expect(JSON.stringify(notice!.content)).toContain(
+    expect(JSON.stringify(notice)).toContain(
       `](/o/${ctx.orgId}/s/${ctx.defaultSpaceId}/agents/${packageId}/runs/${run})`,
     );
   });
@@ -139,23 +140,28 @@ describe("orphaned chat run reconciliation", () => {
 
     const rows = await messages(sessionId);
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.messageId).toBe(runNoticeMessageId(runId));
-    const content = rows[0]!.content as { role: string; parts: Array<{ text?: string }> };
-    expect(content.role).toBe("assistant");
-    expect(content.parts[0]?.text).toContain(runId);
-    expect(content.parts[0]?.text).toContain("report.html");
+    // The notice is an assistant message of a turn of its own, one per run.
+    const notice = rows[0] as { role?: string; parts?: Array<{ content?: string }> };
+    const [stored] = await db
+      .select({ turnId: transcriptEntries.turnId })
+      .from(transcriptEntries)
+      .where(eq(transcriptEntries.chatSessionId, sessionId));
+    expect(stored!.turnId).toBe(runNoticeTurnId(runId));
+    expect(notice.role).toBe("assistant");
+    expect(notice.parts?.[0]?.content).toContain(runId);
+    expect(notice.parts?.[0]?.content).toContain("report.html");
 
     // The session is now flagged unread, so the sidebar surfaces the delivery.
     const [session] = await db
       .select({
-        lastAssistantSeq: chatSessions.lastAssistantSeq,
-        lastReadSeq: chatSessions.lastReadSeq,
+        lastAnswerEntryId: chatSessions.lastAnswerEntryId,
+        lastReadEntryId: chatSessions.lastReadEntryId,
       })
       .from(chatSessions)
       .where(eq(chatSessions.id, sessionId))
       .limit(1);
-    expect(session!.lastAssistantSeq).not.toBeNull();
-    expect(session!.lastReadSeq).toBeNull();
+    expect(session!.lastAnswerEntryId).not.toBeNull();
+    expect(session!.lastReadEntryId).toBeNull();
   });
 
   it("does not double-post on a replayed terminal event", async () => {
@@ -170,14 +176,8 @@ describe("orphaned chat run reconciliation", () => {
 
     const rows = await messages(sessionId);
     expect(rows).toHaveLength(1);
-    // …and the replay must not have TOUCHED the row it found either. The
-    // watermark would have survived an upsert anyway — the conflict path
-    // returns the EXISTING row's `seq` and `touchSession` advances
-    // `lastAssistantSeq` by `GREATEST`, so it cannot move — which is why the
-    // discriminating assertion is `updatedAt`. That IS re-stamped by a rewrite,
-    // and `chat_sessions` is listed `desc(updatedAt)`: a replayed
-    // reconciliation would jump the conversation to the top of its owner's
-    // sidebar with nothing new in it.
+    // …and the replay must not have touched the session either: `chat_sessions` is listed
+    // `desc(updatedAt)`, so a replay would lift the conversation to the top with nothing new.
     const after = await sessionRow(sessionId);
     expect(after.updatedAt).toEqual(before.updatedAt);
   });

@@ -3862,8 +3862,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Run a conversational turn (streaming)
-         * @description Receives the running thread (AI SDK UIMessages) and streams the assistant turn (UIMessage stream over SSE). Inference runs on the org's configured models: API-key models are routed through the llm-proxy (key injected server-side), OAuth-subscription models are called natively at the provider's own base URL with the access token held in memory. Either way usage is metered server-side; tool calls dispatch through the organization MCP endpoint, organization-level calls need no space, and space-acting calls resolve their destination under the caller's role there; every space a call acts in, and the space of a file `read_resource` reads or one attached from the file gallery when it is a space of the turn, is recorded on the conversation before the act (its own uploads, stored in the caller's personal space, record none; a call reads any other file by id in the space it names only), and every space disclosed by a search or a configuration refusal is recorded before its result is shown. The conversation stays openable only while the caller reaches all of them with `chat:read`; a call can name only a space of the acting set (the reachable spaces where the caller holds `chat:write`, `chat:read` and `mcp:read` together). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. The space of a request that names none (a default, never a pin): the only space the turn can act in (a limited conversation); a space the user names; for an inline run, a new package or a direct integration tool call, the caller's personal space first, whatever their role there; for any other act, the conversation's origin space; otherwise the call is refused with the eligible spaces, and the assistant asks the user which one before calling again with it. When the space so chosen cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own. `spaceId` and `restricted` set the origin and the limit, and are read only when this turn creates the conversation — an existing one keeps its own. Ignores `X-Space-Id`; admitted when the acting set is not empty. A credential confined to spaces (pinned to one, or carrying a space allowlist, such as the bearer of a chat turn) is refused (403). A user message may carry one `data-agent-prompt` part, `{ name, title }` on the new message (a `text` there is a 400): a launch of an agent from the composer's menu (`listChatCommands`). The turn resolves `name` with `prompts/get` (the message text as its `request`) over the caller's own connection in the turn's spaces, before persisting the message (a name the server does not serve is a 400, nothing written), stores the launch instructions it returns in the part's `data.text`, and shows the model that text in place of the message's own on this turn and every later one. Message persistence is server-owned: the user turn is persisted before inference and the assistant turn when the stream finalizes (survives client disconnect). Rate limited (20/min per caller). Not invocable over MCP (streaming).
+         * Send a message to a conversation
+         * @description Receives the person's new message for the conversation `id` (created by its first message), stores it as the turn's `user` entry and answers `202` with the turn's id and the entry's id; the turn then runs on the server, independently of the connection, and records its entries in the conversation's transcript as they settle, each carrying the turn id: they stream, with the message in progress, on `GET /api/realtime/transcript?chat_session_id=` and page on `getChatSessionTranscript`. `stopChatStream` cancels it. Inference runs on the org's configured models: API-key models are routed through the llm-proxy (key injected server-side), OAuth-subscription models are called natively at the provider's own base URL with the access token held in memory. Either way usage is metered server-side; tool calls dispatch through the organization MCP endpoint, organization-level calls need no space, and space-acting calls resolve their destination under the caller's role there; every space a call acts in, and the space of a file `read_resource` reads or one attached from the file gallery when it is a space of the turn, is recorded on the conversation before the act (its own uploads, stored in the caller's personal space, record none; a call reads any other file by id in the space it names only), and every space disclosed by a search or a configuration refusal is recorded before its result is shown. The conversation stays openable only while the caller reaches all of them with `chat:read`; a call can name only a space of the acting set (the reachable spaces where the caller holds `chat:write`, `chat:read` and `mcp:read` together). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. The space of a request that names none (a default, never a pin): the only space the turn can act in (a limited conversation); a space the user names; for an inline run, a new package or a direct integration tool call, the caller's personal space first, whatever their role there; for any other act, the conversation's origin space; otherwise the call is refused with the eligible spaces, and the assistant asks the user which one before calling again with it. When the space so chosen cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own. `spaceId` and `restricted` set the origin and the limit, and are read only when this turn creates the conversation — an existing one keeps its own. Ignores `X-Space-Id`; admitted when the acting set is not empty. A credential confined to spaces (pinned to one, or carrying a space allowlist, such as the bearer of a chat turn) is refused (403). A message may carry one `data-agent-prompt` part, `{ name, title }`: a launch of an agent from the composer's menu (`listChatCommands`). The turn resolves `name` with `prompts/get` (the message text as its `request`) over the caller's own connection in the turn's spaces, before storing the message (a name the server does not serve is a 400, nothing written), stores the launch instructions it returns in the user entry's `agent_launch` part, and shows the model that text in place of the message's own on this turn and every later one. Each `upload://` file part is stored with the conversation and the entry names its `appfile://`; `uploads` in the answer maps each to its file. Rate limited (20/min per caller).
          */
         post: operations["streamChat"];
         delete?: never;
@@ -3923,7 +3923,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a chat session with its messages */
+        /** Get a chat session */
         get: operations["getChatSession"];
         put?: never;
         post?: never;
@@ -4009,7 +4009,7 @@ export interface paths {
         put?: never;
         /**
          * Stop an in-progress chat generation
-         * @description Explicitly aborts the session's in-flight generation (distinct from a client disconnect, which never cancels generation). The live stream id is resolved server-side from the session. No-op if no turn is generating.
+         * @description Explicitly aborts the session's turn in flight (distinct from a client disconnect, which never cancels a turn). The turn is resolved server-side from the session; it records what it settled and ends with `finish_reason: cancelled`. No-op if no turn is generating.
          */
         post: operations["stopChatStream"];
         delete?: never;
@@ -4018,7 +4018,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/orgs/{orgId}/chat/sessions/{id}/stream": {
+    "/api/orgs/{orgId}/chat/sessions/{id}/transcript": {
         parameters: {
             query?: never;
             header?: never;
@@ -4026,10 +4026,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Resume an in-flight chat turn
-         * @description Reconnect to the session's in-flight generation (the client's native AI-SDK `useChat({ resume: true })` calls this on mount). Returns the live UIMessage stream when a turn is generating, otherwise `204`. Lets a mid-inference page reload continue tokens exactly where they were.
+         * Get a chat session's transcript
+         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each turn's user message, then the assistant messages, tool messages and steps answering it, all carrying the turn's `turn_id`. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous. The same entries stream live on `GET /api/realtime/transcript?chat_session_id=`, with the message in progress. Rate limited (120/min per caller).
          */
-        get: operations["resumeChatStream"];
+        get: operations["getChatSessionTranscript"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7193,12 +7193,6 @@ export interface components {
                 }[];
             }[];
         };
-        ChatMessage: {
-            /** @description Server-generated message id */
-            id: string;
-            /** @description Opaque encoded message */
-            content: unknown;
-        };
         ChatSession: {
             /** @enum {string} */
             object: "chat_session";
@@ -9286,6 +9280,19 @@ export interface components {
                 uri: string;
                 mime_type: string;
                 name?: string;
+                size?: number;
+            } | {
+                /** @constant */
+                type: "agent_launch";
+                name: string;
+                title: string;
+                instructions: string;
+            } | {
+                /** @constant */
+                type: "integration_resumed";
+                package_id?: string;
+                name?: string;
+                icon?: string;
             })[];
         } | {
             id: string;
@@ -9420,6 +9427,98 @@ export interface components {
                 is_error: boolean;
                 duration_ms?: number;
                 acted_space_ids?: string[];
+                presentation?: {
+                    /** @constant */
+                    call: "operation";
+                    tag?: string;
+                    method: string;
+                    subject?: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    };
+                } | {
+                    /** @constant */
+                    call: "proxied_request";
+                    method?: string;
+                    requests?: number;
+                    subject: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    };
+                } | {
+                    /** @constant */
+                    call: "remote_tool";
+                    title: string;
+                    subject: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    };
+                } | {
+                    /** @constant */
+                    call: "search";
+                    count: number;
+                    items: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    }[];
+                } | {
+                    /** @constant */
+                    call: "caller";
+                    subject: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    };
+                };
                 run_id?: string;
             }[];
         }) | {
@@ -9427,7 +9526,7 @@ export interface components {
             /** @constant */
             kind: "step";
             /** @enum {string} */
-            type: "compaction" | "warning" | "error" | "retry" | "deadline" | "reprompt" | "output" | "file_published" | "log" | "runtime_ready";
+            type: "compaction" | "warning" | "error" | "retry" | "deadline" | "reprompt" | "output" | "file_published" | "log" | "runtime_ready" | "turn_end";
             /** @enum {string} */
             level: "debug" | "info" | "warn" | "error";
             data: {
@@ -26524,13 +26623,17 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Conversation ID. Omit for an ephemeral turn. */
-                    id?: string;
-                    messages: ({
-                        /** @description Required on the new message. Historical entries may omit an id. */
-                        id?: string;
+                    /** @description Conversation ID (`chs_` prefix); its first message creates it. */
+                    id: string;
+                    message: {
+                        /** @description The client's id for the message. */
+                        id: string;
                         /** @enum {string} */
-                        role: "user" | "assistant";
+                        role: "user";
+                        /** @description `appstrate.resume` names the integration a message resumes after (its connection was completed). */
+                        metadata?: {
+                            [key: string]: unknown;
+                        };
                         parts: (({
                             /** @constant */
                             type: "text";
@@ -26551,19 +26654,13 @@ export interface operations {
                             data: {
                                 name: string;
                                 title: string;
-                                /** @description On a stored message only. */
-                                text?: string;
                             };
-                        } & {
-                            [key: string]: unknown;
-                        }) | ({
-                            type: string;
                         } & {
                             [key: string]: unknown;
                         }))[];
                     } & {
                         [key: string]: unknown;
-                    })[];
+                    };
                     modelId?: string;
                     /** @description The origin space of a conversation this turn creates, one of the spaces it can act in (else a 400 naming the field). Ignored for an existing conversation. Absent from the overview. */
                     spaceId?: string;
@@ -26574,7 +26671,7 @@ export interface operations {
                     inline_runs_use_chat_model?: boolean;
                     /** @description Details in the assistant's context the integrations and agents of every space of the turn, not only those the conversation already depends on (its origin, the caller's personal space, the spaces it acted in); absent = off. Each space whose details show at least one entry is then recorded on the conversation, which is listed and opened only while its author reaches every space it recorded. */
                     context_all_spaces?: boolean;
-                    /** @description The pins of a conversation this turn creates (see ChatSession `pins`), written with its row; also honoured by an ephemeral turn (no `id`). Ignored for an existing conversation, whose pins change through PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills. */
+                    /** @description The pins of a conversation this turn creates (see ChatSession `pins`), written with its row. Ignored for an existing conversation, whose pins change through PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills. */
                     pins?: string[];
                     /** @description The discovery switch of a conversation this turn creates (see ChatSession `skill_discovery`); absent = on. Same rule as `pins`: ignored for an existing conversation. */
                     skill_discovery?: boolean;
@@ -26582,18 +26679,31 @@ export interface operations {
             };
         };
         responses: {
-            /** @description AI SDK UIMessage stream (text/event-stream) */
-            200: {
+            /** @description The message is stored and its turn started. */
+            202: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/event-stream": string;
+                    "application/json": {
+                        /** @description The turn's id (`trn_` prefix), carried by the user entry and every entry answering it. */
+                        turn_id: string;
+                        /** @description The id of the stored `user` entry. */
+                        user_entry_id: string;
+                        /** @description The stored file each `upload://` of the message became. */
+                        uploads: {
+                            uri: string;
+                            file: {
+                                id: string;
+                                spaceId: string;
+                            };
+                        }[];
+                    };
                 };
             };
-            /** @description No enabled model configured, or invalid body — including a message that is not a valid AI SDK UIMessage, a last message whose JSON exceeds 256 KB, a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
+            /** @description No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             /** @description Usage refused by the `beforeUsage` admission hook; only emitted when a module provides it. RFC 9457 problem+json; `code` is `quota_exceeded` when the org is out of credits, or `subscription_blocked` when its subscription is suspended or cancelled. */
@@ -26777,7 +26887,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Session with full message tree */
+            /** @description The session and its usage. Its entries: `getChatSessionTranscript`. */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -26786,7 +26896,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatSession"] & {
-                        messages: components["schemas"]["ChatMessage"][];
                         /** @description Tokens of every model call metered for the conversation's turns. Runs launched from it are metered to the run. */
                         usage: components["schemas"]["TokenUsage"];
                     };
@@ -26810,7 +26919,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Session deleted (messages cascade) */
+            /** @description Session deleted (its transcript cascades) */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -27002,9 +27111,14 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
-    resumeChatStream: {
+    getChatSessionTranscript: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Return only the entries after this entry id. Anything but a non-negative integer is a 400. */
+                after?: string;
+                /** @description Maximum number of entries to return. Defaults to 200. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description Organization ID. */
@@ -27015,26 +27129,29 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description AI SDK UIMessage stream (text/event-stream) */
+            /** @description Transcript entries (list envelope) */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    Link: components["headers"]["Link"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/event-stream": string;
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        data: components["schemas"]["TranscriptEntry"][];
+                        /** @description True when more entries follow this page — the `Link; rel="next"` header carries the next page's URL. */
+                        hasMore: boolean;
+                    };
                 };
             };
-            /** @description No active stream to resume */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            /** @description `after` or `limit` malformed or out of range (`param` names it). */
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             /** @description Rate limited (120/min per caller) */
             429: components["responses"]["RateLimited"];
         };

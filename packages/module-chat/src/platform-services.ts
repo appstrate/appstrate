@@ -28,6 +28,7 @@ import type { db } from "@appstrate/db/client";
 import type {
   InProcessDispatchOptions,
   ModuleInitContext,
+  PlatformServices,
   ReachableSpaceGrant,
   ReachedSpaces,
   UsageRejection,
@@ -168,6 +169,8 @@ export interface ChatPlatformDeps {
    * entered). A 403 for an end-user.
    */
   reachableSpaces(c: Context, orgId: string): Promise<ReachedSpaces>;
+  /** The conversation transcript: its store and its live channel. */
+  transcript: PlatformServices["transcript"];
 }
 
 /**
@@ -196,5 +199,6 @@ export function buildChatPlatformDeps(ctx: ModuleInitContext): ChatPlatformDeps 
       ctx.services.cleanupSessionFiles(chatSessionId, orgId, tx),
     checkUsageAllowed: (args) => ctx.services.checkUsageAllowed(args),
     reachableSpaces: (c, orgId) => ctx.services.reachableSpaces(c, orgId),
+    transcript: ctx.services.transcript,
   };
 }
