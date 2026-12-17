@@ -209,6 +209,7 @@ jobs:
           [ "$(dial 60011 127.0.0.1 18080)" = "connected" ] || { echo "control dial failed"; exit 1; }
           for target in "1.1.1.1 443" "127.0.0.1 18080" "::1 18080"; do
             # ${target} unquoted: host and port are two arguments.
+            # shellcheck disable=SC2086
             out="$(dial 60000 ${target})"
             case "${out}" in
               dropped | *"Operation not permitted"*) echo "jail uid → ${target}: ${out}" ;;

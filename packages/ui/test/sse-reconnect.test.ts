@@ -10,6 +10,19 @@ import {
   streamBackoff,
 } from "../src/sse-reconnect";
 
+/**
+ * A `setTimeout` that records the waits `sse-reconnect` asks for and runs them at once. A timer
+ * another file of the same test process sets meanwhile keeps its own delay and stays out of
+ * `delays`.
+ */
+function recordingSetTimeout(delays: number[], real: typeof setTimeout): typeof setTimeout {
+  return ((fn: () => void, ms?: number, ...args: unknown[]) => {
+    if (!new Error().stack?.includes("sse-reconnect.ts")) return real(fn, ms, ...args);
+    delays.push(ms ?? 0);
+    return real(fn, 0);
+  }) as typeof setTimeout;
+}
+
 describe("sleepUnlessAborted", () => {
   it("leaves no abort listener behind once the delay elapsed", async () => {
     const controller = new AbortController();
@@ -46,10 +59,7 @@ describe("streamBackoff", () => {
     controller.abort(); // the waits resolve at once; the delays are read from the timers
     const delays: number[] = [];
     const realSetTimeout = globalThis.setTimeout;
-    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
-      delays.push(ms ?? 0);
-      return realSetTimeout(fn, 0);
-    }) as typeof setTimeout;
+    globalThis.setTimeout = recordingSetTimeout(delays, realSetTimeout);
     try {
       const backoff = streamBackoff(new AbortController().signal, () => 1);
       await backoff.wait();
@@ -65,10 +75,7 @@ describe("streamBackoff", () => {
   it("waits at least what the server asked for, once", async () => {
     const delays: number[] = [];
     const realSetTimeout = globalThis.setTimeout;
-    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
-      delays.push(ms ?? 0);
-      return realSetTimeout(fn, 0);
-    }) as typeof setTimeout;
+    globalThis.setTimeout = recordingSetTimeout(delays, realSetTimeout);
     try {
       const backoff = streamBackoff(new AbortController().signal, () => 1);
       backoff.atLeast(3700); // the stream's `retry:`
@@ -102,10 +109,7 @@ describe("followSseStream", () => {
   async function recordingWaits(follow: () => Promise<void>): Promise<number[]> {
     const delays: number[] = [];
     const realSetTimeout = globalThis.setTimeout;
-    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
-      delays.push(ms ?? 0);
-      return realSetTimeout(fn, 0);
-    }) as typeof setTimeout;
+    globalThis.setTimeout = recordingSetTimeout(delays, realSetTimeout);
     try {
       await follow();
     } finally {
