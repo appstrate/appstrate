@@ -40,9 +40,7 @@ export interface ToolExecutionEntry extends ExecutionEntryBase {
   orphaned?: boolean;
   /**
    * Wall time of a tool call in ms (`data.durationMs`); omitted when the runner could
-   * not pair start and end, never a misleading zero. Live frames carry it only on
-   * `verbose=true` streams: `stripPayload` (`apps/api/src/routes/realtime.ts`) drops
-   * `run_log.data` for the non-verbose org-wide stream.
+   * not pair start and end, never a misleading zero.
    */
   durationMs?: number;
   completedAt?: Date | string | null;

@@ -69,6 +69,10 @@ function makeFetchImpl(
     // Match by `<METHOD> <pathPattern>` keys. The patterns are URL-suffix
     // checks so query strings and origins can vary without breaking matches.
     const key = matchRoute(method, urlStr, queues);
+    if (!key && isTranscriptUrl(urlStr)) {
+      // A run whose script names no transcript has stored none.
+      return Response.json({ object: "list", data: [], hasMore: false });
+    }
     if (!key) {
       throw new Error(`unrouted fetch: ${method} ${urlStr}`);
     }
@@ -100,9 +104,15 @@ function matchRoute(
     const [m, ...rest] = key.split(" ");
     const pattern = rest.join(" ");
     if (m !== method) continue;
+    // The run record's key is a prefix of its transcript's: each matches its own.
+    if (isTranscriptUrl(url) !== isTranscriptUrl(pattern)) continue;
     if (url.includes(pattern)) return key;
   }
   return null;
+}
+
+function isTranscriptUrl(url: string): boolean {
+  return new URL(url, "https://app.example.com").pathname.endsWith("/transcript");
 }
 
 interface CapturedWriters {
@@ -234,6 +244,114 @@ describe("runRemote — URL encoding (regression #355)", () => {
   });
 });
 
+describe("runRemote — transcript tail", () => {
+  const prompt = {
+    id: "1",
+    kind: "message",
+    role: "user",
+    parts: [{ type: "text", content: "go" }],
+  };
+  const answer = {
+    id: "2",
+    kind: "message",
+    role: "assistant",
+    parts: [
+      { type: "reasoning", content: "thinking it over" },
+      { type: "text", content: "Working on it." },
+    ],
+  };
+  const output = {
+    id: "5",
+    kind: "step",
+    type: "output",
+    level: "info",
+    data: { output: { n: 1 } },
+  };
+
+  function tailScript(calls: FetchCall[]) {
+    return makeFetchImpl(
+      {
+        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_test_1" } },
+        "GET /api/runs/run_test_1/transcript": [
+          // Tick 1: a full page, followed at once by the rest.
+          { body: { object: "list", data: [prompt], hasMore: true } },
+          { body: { object: "list", data: [answer], hasMore: false } },
+          // Tick 2: nothing new while the run is still running.
+          { body: { object: "list", data: [], hasMore: false } },
+          // The drain after the terminal status: the run's last entry.
+          { body: { object: "list", data: [output], hasMore: false } },
+        ],
+        "GET /api/runs/run_test_1": [
+          { status: 200, body: recordSummary({ status: "running" }) },
+          { status: 200, body: recordSummary({ status: "success" }) },
+        ],
+      },
+      calls,
+    );
+  }
+
+  it("renders each entry through the local sink, the output line before the finalize", async () => {
+    const calls: FetchCall[] = [];
+    const opts = withCapturedWriters(buildBaseOpts({ fetchImpl: tailScript(calls) }));
+    await runToTerminal(opts, new AbortController().signal);
+
+    const stdout = writers.stdout.join("");
+    expect(stdout).toContain("Working on it.");
+    // Collapsed at the default verbosity, as a local run renders it.
+    expect(stdout).not.toContain("thinking it over");
+    expect(stdout).not.toContain("go\n");
+    const outputAt = stdout.indexOf('✓ output: {"n":1}');
+    expect(outputAt).toBeGreaterThan(stdout.indexOf("Working on it."));
+    expect(stdout.indexOf("[run complete]")).toBeGreaterThan(outputAt);
+
+    // Each page starts after the last entry rendered.
+    const pages = calls.filter((c) => c.url.includes("/transcript")).map((c) => new URL(c.url));
+    expect(pages.map((url) => url.searchParams.get("after"))).toEqual([null, "1", "2", "2"]);
+    expect(pages.every((url) => url.searchParams.get("limit") === "200")).toBe(true);
+  });
+
+  it("writes each entry as the same JSONL event a local run writes, without its id", async () => {
+    const calls: FetchCall[] = [];
+    const opts = withCapturedWriters(buildBaseOpts({ fetchImpl: tailScript(calls), json: true }));
+    await runToTerminal(opts, new AbortController().signal);
+
+    const events = writers.stdout
+      .join("")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { type: string; entry?: unknown });
+    const entries = events.filter((e) => e.type === "appstrate.transcript.entry");
+    expect(entries.map((e) => e.entry)).toEqual(
+      [prompt, answer, output].map(({ id: _id, ...entry }) => entry),
+    );
+    expect(events.at(-1)!.type).toBe("appstrate.finalize");
+  });
+
+  it("retries a failed page on the next tick, rendering every entry once", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = makeFetchImpl(
+      {
+        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_test_1" } },
+        "GET /api/runs/run_test_1/transcript": [
+          { status: 503, body: { detail: "unavailable" } },
+          { body: { object: "list", data: [answer], hasMore: false } },
+          { body: { object: "list", data: [], hasMore: false } },
+        ],
+        "GET /api/runs/run_test_1": [
+          { status: 200, body: recordSummary({ status: "running" }) },
+          { status: 200, body: recordSummary({ status: "success" }) },
+        ],
+      },
+      calls,
+    );
+    const opts = withCapturedWriters(buildBaseOpts({ fetchImpl }));
+    await runToTerminal(opts, new AbortController().signal);
+
+    expect(writers.stderr.join("")).toContain("warn: transcript refresh failed (will retry)");
+    expect(writers.stdout.join("").split("Working on it.")).toHaveLength(2);
+  });
+});
+
 describe("runRemote — happy path", () => {
   it("triggers, polls to terminal success, returns exit code 0", async () => {
     const calls: FetchCall[] = [];
@@ -276,8 +394,7 @@ describe("runRemote — happy path", () => {
     expect(writers.stderr.join("")).toContain("→ running @system/hello-world (reporting to");
 
     // Stdout carries the metric line and the `[run complete]` finalize
-    // line — same surface the local human sink emits. The run's transcript
-    // is not tailed: the CLI reads no run log.
+    // line — same surface the local human sink emits. The CLI reads no run log.
     const stdout = writers.stdout.join("");
     expect(stdout).toContain("[run complete]");
     expect(calls.every((c) => !c.url.includes("/logs"))).toBe(true);

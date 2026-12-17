@@ -25,4 +25,7 @@ ALTER TABLE "transcript_entries" ADD CONSTRAINT "transcript_entries_chat_session
 CREATE INDEX "idx_transcript_entries_run" ON "transcript_entries" USING btree ("run_id","id") WHERE "transcript_entries"."run_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "idx_transcript_entries_chat_session" ON "transcript_entries" USING btree ("chat_session_id","id") WHERE "transcript_entries"."chat_session_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "idx_transcript_entries_run_output" ON "transcript_entries" USING btree ("run_id","id") WHERE "transcript_entries"."run_id" IS NOT NULL AND "transcript_entries"."kind" = 'step' AND ("transcript_entries"."entry" ->> 'type') = 'output';--> statement-breakpoint
-CREATE INDEX "idx_transcript_entries_org_id" ON "transcript_entries" USING btree ("org_id");
+CREATE INDEX "idx_transcript_entries_org_id" ON "transcript_entries" USING btree ("org_id");--> statement-breakpoint
+-- The run log rows no longer stream: the transcript does (transcript_entry_insert, installed at boot).
+DROP TRIGGER IF EXISTS "run_logs_notify_trigger" ON "run_logs";--> statement-breakpoint
+DROP FUNCTION IF EXISTS notify_run_log_insert();

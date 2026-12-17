@@ -6,10 +6,10 @@
  *
  * The unit half lives in
  * `services/integration-spawn-resolver-dropped.test.ts` (the resolver returns
- * `dropped[]`, and `recordDroppedIntegrations` writes the rows). This suite
+ * `dropped[]`, and `droppedIntegrationSteps` builds the rows). This suite
  * closes the wiring the unit half cannot reach: `buildRunContext` discovers the
  * drops BEFORE `createRun`, but `transcript_entries.run_id` is a hard FK on `runs.id`, so
- * the marker must be carried across the create boundary and written after it.
+ * the marker must be carried across the create boundary to the loop, which writes it.
  * Getting that order wrong writes nothing — and because the marker write is
  * best-effort by design (a failed log must never fail a ready run), the
  * breakage would be invisible without this test.
@@ -90,6 +90,8 @@ describe("run launch — dropped-integration marker in the transcript", () => {
     expect(res.status).toBe(201);
     const created = (await res.json()) as { id: string };
 
+    // The loop stores the launch's markers: they are there once the run settled.
+    await waitForRunPipelineSettled();
     const rows = await warningSteps(created.id, INTEGRATION_DROPPED_EVENT);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.data.reason).toBe("unbound");
@@ -108,6 +110,8 @@ describe("run launch — dropped-integration marker in the transcript", () => {
     expect(res.status).toBe(201);
     const created = (await res.json()) as { id: string };
 
+    // The loop stores the launch's markers: they are there once the run settled.
+    await waitForRunPipelineSettled();
     const rows = await warningSteps(created.id, INTEGRATION_DROPPED_EVENT);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.data.unbound_code).toBe("integration_unbound");
@@ -128,6 +132,8 @@ describe("run launch — dropped-integration marker in the transcript", () => {
 
     const [run] = await db.select().from(runs).where(eq(runs.id, created.id));
     expect(run!.resolvedConnections).toEqual({ [INTEGRATION]: [] });
+    // The loop stores the launch's markers: they are there once the run settled.
+    await waitForRunPipelineSettled();
     const rows = await warningSteps(created.id, INTEGRATION_DROPPED_EVENT);
     expect(rows.map((r) => r.data.reason)).toEqual(["not_active"]);
   });
@@ -146,6 +152,8 @@ describe("run launch — dropped-integration marker in the transcript", () => {
     expect(res.status).toBe(201);
     const created = (await res.json()) as { id: string };
 
+    // The loop stores the launch's markers: they are there once the run settled.
+    await waitForRunPipelineSettled();
     const rows = await warningSteps(created.id, INTEGRATION_DROPPED_EVENT);
     expect(rows).toHaveLength(0);
   });

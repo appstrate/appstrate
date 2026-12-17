@@ -115,14 +115,16 @@ A finished run exposes:
 - `checkpoint`: the carry-over snapshot of the run (see [Memory](/features/memory)).
 - `connections_used`: the connections bound to the run, for display.
 
-## Logs
+## Transcript
 
 ```bash
-curl "https://your-instance/api/runs/run_0194.../logs?level=info&limit=500" \
+curl "https://your-instance/api/runs/run_0194.../transcript?limit=200" \
   -H "Authorization: Bearer apst_your_key"
 ```
 
-The response is a list envelope. `since=<id>` returns entries with a greater id and is the cursor for tailing. `level` is a minimum severity (`debug`, `info`, `warn`, `error`). `limit` defaults to 1000 and, when more follow, a `Link: rel="next"` header points at the next page. The route is limited to 120 requests per minute. A tool call's arguments and its result inside log data are each truncated at write time (2048 bytes by default), with a marker saying how large they were. Any entry's data is capped at 32 KiB: a larger one keeps its fields, with its largest values cut the same way.
+A run's transcript is what happened, in order: the message that launched it, each assistant message (its text, its reasoning and its tool calls), each tool response, and the steps the run recorded (warnings, errors, the output, published files). The response is a list envelope of entries, each with an `id`. `after=<id>` returns the entries after that one and is the cursor for tailing. `limit` defaults to 200 (at most 1000) and, when more follow, `hasMore` is `true` and a `Link: rel="next"` header points at the next page. The route is limited to 120 requests per minute. A reasoning part never carries the provider's signature. To follow a run as it goes, open its [transcript stream](/features/realtime#transcript-stream) instead: it also carries the message being written.
+
+`GET /api/runs/{id}/logs` keeps serving the log lines of runs recorded before the transcript; a run records none any more.
 
 ## The run page
 
@@ -130,15 +132,15 @@ Open a run from **Runs**, from an agent's runs tab or from a notification. The s
 
 ### Degraded runs
 
-Some things the platform cannot give a run are not errors, so the run starts anyway and records the gap as a `warn` entry in the run's logs. The entries have `type` `system`, and their `data` carries `platform: true`. They are written once, right after the run is created and before the sandbox's own logs, for runs the platform launches, and a failure to write one never fails the run. The run's status is not changed by them. Without them, a run that started with fewer tools would look the same as an agent that chose not to use them. In the web app they appear as warning lines in the **Journal** tab. Over the API, read `GET /api/runs/{id}/logs` (`level=warn` narrows it) and look for these `event` values.
+Some things the platform cannot give a run are not errors, so the run starts anyway and records the gap as a `warning` step of its transcript, of level `warn` (`info` for an absence the launch chose). For a run the platform executes they come right after the message that launched it, and a failure to write one never fails the run. The run's status is not changed by them. Without them, a run that started with fewer tools would look the same as an agent that chose not to use them. Over the API, read `GET /api/runs/{id}/transcript` and look for the steps of `type` `warning` whose `data.code` is one of these values; `data.message` says it in words.
 
-| `event`                      | What it means                                                                                                                                                                                             |
+| `data.code`                  | What it means                                                                                                                                                                                             |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `integration_dropped`        | The agent declares an integration that could not be started, so its tools are unavailable to this run. One entry per drop.                                                                                |
 | `generation_setting_dropped` | A stored generation setting (`temperature` or `reasoning_level`, from the space's defaults or a schedule's override) is refused by the run's model, so the run goes on without it. One entry per setting. |
 | `model_fallback`             | The model chosen for the run is no longer usable, so the run uses the default model instead.                                                                                                              |
 
-`integration_dropped` carries `integrationId`, a `reason`, and optionally a `detail` and a `connectionLabel`. The connection label is set when the drop concerns one bound connection. Several connections bound to one integration form a set that starts whole or not at all: when one of them has no usable credential, the integration is dropped, the lost connection with `no_delivery` and each of the others with `bound_set_incomplete`.
+`integration_dropped` carries `integration_id`, a `reason`, and optionally an `unbound_code`, a `detail` and a `connection_label`. The connection label is set when the drop concerns one bound connection. Several connections bound to one integration form a set that starts whole or not at all: when one of them has no usable credential, the integration is dropped, the lost connection with `no_delivery` and each of the others with `bound_set_incomplete`.
 
 | `reason`                    | Cause                                                                                                                                                                                                                                    |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -152,7 +154,7 @@ Some things the platform cannot give a run are not errors, so the run starts any
 | `bound_set_incomplete`      | Another connection of the same bound set had no usable credential.                                                                                                                                                                       |
 | `resolve_error`             | An unexpected error while resolving it, with its message in `detail`.                                                                                                                                                                    |
 
-`generation_setting_dropped` carries `setting`, `value`, `model` and `reason: "refused_by_model"`. `model_fallback` carries `pinnedModelId`, `model` and `reason: "pinned_model_unavailable"`. Read these entries when an agent seems to be missing a tool or ignoring a setting. An integration whose tool selection is empty is skipped without an entry, because there is nothing to expose. An integration whose `source.server.version` pin cannot be satisfied is a different case: the launch fails with `422 dependency_unresolved` and no run starts.
+`generation_setting_dropped` carries `setting`, `value`, `model` and `reason: "refused_by_model"`. `model_fallback` carries `pinned_model_id`, `model` and `reason: "pinned_model_unavailable"`. Read these entries when an agent seems to be missing a tool or ignoring a setting. An integration whose tool selection is empty is skipped without an entry, because there is nothing to expose. An integration whose `source.server.version` pin cannot be satisfied is a different case: the launch fails with `422 dependency_unresolved` and no run starts.
 
 ## Cancelling
 

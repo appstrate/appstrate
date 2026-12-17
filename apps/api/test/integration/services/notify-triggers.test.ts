@@ -3,7 +3,7 @@
 /**
  * Regression: validate that the NOTIFY trigger functions installed by
  * `createNotifyTriggers` reference columns that actually exist on the
- * `runs` / `run_logs` tables.
+ * `runs` table.
  *
  * Pre-existing realtime tests fire `pg_notify(...)` directly via
  * `db.execute()` — they never exercise the trigger function body, so a
@@ -12,7 +12,7 @@
  * first real INSERT/UPDATE.
  *
  * These tests install the triggers, then perform a real INSERT + UPDATE on
- * `runs` (and INSERT on `run_logs`) to force Postgres to evaluate the
+ * `runs` to force Postgres to evaluate the
  * trigger function bodies against the current schema.
  */
 
@@ -24,9 +24,9 @@ import { createNotifyTriggers } from "@appstrate/db/notify";
 import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
 import { listenClient } from "@appstrate/db/client";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
-import { integrationConnections, runLogs, runs } from "@appstrate/db/schema";
+import { integrationConnections, runs } from "@appstrate/db/schema";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedAgent, seedRun, seedRunLog, seedPackage } from "../../helpers/seed.ts";
+import { seedAgent, seedRun, seedPackage } from "../../helpers/seed.ts";
 import {
   localIntegrationManifest,
   httpHeaderDelivery,
@@ -155,158 +155,15 @@ describe("NOTIFY triggers (regression)", () => {
     expect(received.every((r) => r.status === "running")).toBe(true);
   });
 
-  it("notify_run_log_insert emits the run's scope AND its actor", async () => {
-    // `run_logs` carries no actor column: the trigger resolves it from `runs`
-    // alongside the space, because the SSE fan-out gates each log frame on
-    // `runs:read-all` OR ownership and has nothing else to decide from.
-    const run = await seedRun({
-      packageId: "@notifyorg/trigger-agent",
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      userId: ctx.user.id,
-      status: "running",
-    });
-
-    const received: Array<Record<string, unknown>> = [];
-    await listenClient.listen("run_log_insert", (raw) => {
-      try {
-        const payload = JSON.parse(raw) as Record<string, unknown>;
-        if (payload.run_id === run.id) received.push(payload);
-      } catch {
-        /* ignore */
-      }
-    });
-
-    await seedRunLog({
-      runId: run.id,
-      orgId: ctx.orgId,
-      level: "info",
-      message: "trigger smoke test",
-    });
-    for (let i = 0; i < 40 && received.length === 0; i++) {
-      await new Promise((r) => setTimeout(r, 25));
-    }
-
-    expect(received).toHaveLength(1);
-    expect(received[0]).toMatchObject({
-      run_id: run.id,
-      org_id: ctx.orgId,
-      space_id: ctx.defaultSpaceId,
-      user_id: ctx.user.id,
-      end_user_id: null,
-      message: "trigger smoke test",
-    });
+  it("installs no NOTIFY on run_logs: a run streams through its transcript", async () => {
+    const result = await db.execute(sql`
+      SELECT tgname FROM pg_trigger
+      WHERE tgrelid = 'run_logs'::regclass AND NOT tgisinternal
+    `);
+    // `db.execute` yields `{ rows }` on PGlite and a bare array on postgres.js.
+    const rows = ((result as { rows?: unknown[] }).rows ?? result) as Array<{ tgname: string }>;
+    expect(rows.map((t) => t.tgname)).toEqual([]);
   });
-
-  // The budget the trigger body documents: pg_notify raises above 8 000 bytes,
-  // and it raises INSIDE the trigger, so an over-long payload does not lose a
-  // frame — it aborts the `run_logs` INSERT. Both sides of the `data` cap are
-  // pinned here because the actor columns added to the payload spend part of
-  // the same 8 000.
-  it("notify_run_log_insert replaces oversized log data and keeps the INSERT", async () => {
-    const run = await seedRun({
-      packageId: "@notifyorg/trigger-agent",
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      userId: ctx.user.id,
-      status: "running",
-    });
-
-    const received: Array<Record<string, unknown>> = [];
-    await listenClient.listen("run_log_insert", (raw) => {
-      try {
-        const payload = JSON.parse(raw) as Record<string, unknown>;
-        if (payload.run_id === run.id) received.push(payload);
-      } catch {
-        /* ignore */
-      }
-    });
-
-    // `{"blob":"…"}` — 12 bytes of JSON around the string, so 4 900 characters
-    // is comfortably under the 5 000-byte cap and 6 000 comfortably over it.
-    await seedRunLog({
-      runId: run.id,
-      orgId: ctx.orgId,
-      message: "small data",
-      data: { blob: "x".repeat(4_900) },
-    });
-    await seedRunLog({
-      runId: run.id,
-      orgId: ctx.orgId,
-      message: "large data",
-      data: { blob: "x".repeat(6_000) },
-    });
-    for (let i = 0; i < 40 && received.length < 2; i++) {
-      await new Promise((r) => setTimeout(r, 25));
-    }
-
-    expect(received).toHaveLength(2);
-    expect(received[0]).toMatchObject({ message: "small data" });
-    expect((received[0]!.data as { blob: string }).blob).toHaveLength(4_900);
-    expect(received[1]).toMatchObject({ message: "large data", data: "[payload too large]" });
-  });
-
-  // `left()` counts CHARACTERS while pg_notify's ceiling is BYTES: a 2 000-
-  // character emoji log line is 8 000 bytes on its own. The trigger used to cap
-  // with `LEFT(NEW.message, 2000)`, so such a line made pg_notify raise INSIDE
-  // the trigger and the agent lost the run_logs ROW, not just the live frame.
-  it.each(oversizedTextCases)(
-    "notify_run_log_insert keeps a %s log line and trims its notification by bytes",
-    async (_label, character, count) => {
-      const run = await seedRun({
-        packageId: "@notifyorg/trigger-agent",
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        userId: ctx.user.id,
-        status: "running",
-      });
-
-      const received: Array<Record<string, unknown>> = [];
-      await listenClient.listen("run_log_insert", (raw) => {
-        try {
-          const payload = JSON.parse(raw) as Record<string, unknown>;
-          if (payload.run_id === run.id) received.push(payload);
-        } catch {
-          /* ignore */
-        }
-      });
-
-      // 400 × 3 bytes = 1 200 bytes — inside the 2 000-byte message budget.
-      const fits = "漢".repeat(400);
-      const overflows = character.repeat(count);
-
-      // A trigger error aborts the INSERT. The full message must remain stored;
-      // only the notification has a byte budget.
-      await seedRunLog({ runId: run.id, orgId: ctx.orgId, event: "fits", message: fits });
-      const { id: logId } = await seedRunLog({
-        runId: run.id,
-        orgId: ctx.orgId,
-        type: "log",
-        event: "overflows",
-        message: overflows,
-      });
-      const [row] = await db
-        .select({ message: runLogs.message })
-        .from(runLogs)
-        .where(eq(runLogs.id, logId));
-      expect(row?.message).toBe(overflows);
-      for (let i = 0; i < 40 && received.length < 2; i++) {
-        await new Promise((r) => setTimeout(r, 25));
-      }
-
-      expect(received).toHaveLength(2);
-      // Under budget → delivered verbatim; the budget is bytes, not a blanket
-      // character cap that would mangle CJK that comfortably fits.
-      expect(received[0]).toMatchObject({ event: "fits", message: fits });
-
-      // Over budget → trimmed on whole code points, never mid-character.
-      const trimmed = received[1]!.message as string;
-      const bytes = new TextEncoder().encode(trimmed).length;
-      expect(bytes).toBeLessThanOrEqual(2_000);
-      expect(bytes).toBeGreaterThan(1_900);
-      expect(trimmed).toBe(character.repeat(bytes / new TextEncoder().encode(character).length));
-    },
-  );
 
   // Same defect, worse blast radius: `notify_run_change` interpolates
   // `runs.error`, and it fires on the finalize UPDATE. A raise there rolls the

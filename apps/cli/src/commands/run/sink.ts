@@ -6,7 +6,8 @@
  * Two modes:
  *   - JSONL (`--json`): one RunEvent per line on stdout, as it comes
  *     (`appstrate.transcript.entry`, `appstrate.metric`, …), finalize
- *     event last. Composable with `jq` and other JSONL tools.
+ *     event last. A transcript entry is written without its reasoning
+ *     signatures. Composable with `jq` and other JSONL tools.
  *   - Human (default): the run's transcript, one settled entry at a
  *     time (never token by token), then a summary. Colours via ANSI
  *     escapes — disabled automatically when stdout is not a TTY or when
@@ -46,7 +47,7 @@ import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { RunResult } from "@appstrate/afps-runtime/runner";
 import { readRunMetric, readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
 import { formatBytes } from "@appstrate/core/format";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import { withoutReasoningSignatures, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import {
   formatToolArgsCompact,
   formatToolArgsVerbose,
@@ -268,7 +269,10 @@ function renderStep(
 function createJsonlSink(opts: SinkOptions, writeStdout: Writer): EventSink {
   return {
     async handle(event: RunEvent): Promise<void> {
-      writeStdout(JSON.stringify(event) + "\n");
+      // A reasoning signature proves the text to its model only: it never leaves the run.
+      const read = readTranscriptEntryEvent(event);
+      const line = read?.ok ? { ...event, entry: withoutReasoningSignatures(read.entry) } : event;
+      writeStdout(JSON.stringify(line) + "\n");
     },
     async finalize(result: RunResult): Promise<void> {
       // Emit finalize as a terminal envelope so downstream jq pipelines

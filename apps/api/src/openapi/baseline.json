@@ -4668,6 +4668,114 @@
         }
       }
     },
+    "/api/runs/{id}/transcript": {
+      "get": {
+        "operationId": "getRunTranscript",
+        "tags": ["Runs"],
+        "summary": "Get a run's transcript",
+        "description": "One page of the run's transcript, in order, wrapped in the standard list envelope `{ object: \"list\", data, hasMore }`: the user message that launched it, the assistant messages, the tool messages and the steps the platform recorded. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel=\"next\"` header points at the next page. Entry ids increase along a transcript but are not contiguous (one sequence across every transcript). The same entries stream live on `GET /api/realtime/transcript?runId=`. Rate-limited to 120/min per identity.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,15})$"
+            },
+            "description": "Return only the entries after this entry id. Anything but a non-negative integer is a 400."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 200
+            },
+            "description": "Maximum number of entries to return. Defaults to 200."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transcript entries (list envelope)",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["object", "data", "hasMore"],
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": ["list"]
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TranscriptEntry"
+                      }
+                    },
+                    "hasMore": {
+                      "type": "boolean",
+                      "description": "True when more entries follow this page — the `Link; rel=\"next\"` header carries the next page's URL."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError",
+            "description": "`after` or `limit` malformed or out of range (`param` names it)."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/runs/{id}/cancel": {
       "post": {
         "operationId": "cancelRun",
@@ -6011,7 +6119,7 @@
         },
         "tags": ["Realtime"],
         "summary": "SSE: every change in one space",
-        "description": "Server-Sent Events stream of every channel of one space (`spaceId`): run status, logs and metrics, connection changes and chat session signals. For the runs of every space of an organization, see `GET /api/orgs/{orgId}/realtime`. Supports cookie auth and API key auth via ?token=apst_... query parameter. Each channel reaches only a caller who may receive it; see Channel access below.\n\nEvent format: `event: run_update\\ndata: {\"id\":\"run_...\",\"status\":\"running\",\"packageId\":\"@scope/name\",...}\\n\\n`\n\nEvent types: `run_update` (status change), `run_log` (log entry), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.\n\nEach SSE frame carries an `id:` field of the form `${subscriberId}:${monotonic}`. Ids are globally unique across reconnects (each new EventSource gets a fresh subscriberId). Client-side dedup on `id` is safe. Server-side replay via `Last-Event-ID` is NOT implemented — reconnect lands on the live tail; missed events are not replayed.\n\nChannel selection: pass `channels=` with a comma-separated subset (e.g. `channels=run_update,connection_update`) to receive only those frames. The filter is applied server-side before serialization. Omit it to receive every channel the caller may receive. Note that dropping `run_log` is what keeps a dashboard-wide stream off the per-log firehose.\n\nChannel access: `run_update`, `run_log` and `run_metric` need `runs:read` or `runs:read-all` in the space (for an API key, among its scopes). `chat_session_update` needs `chat:read` in the space, as every chat route does; an API key never holds it. `connection_update` carries only the caller's own rows — those of the stream's space, and the org-scoped ones of its org (`spaceId: null`) — a session always receives it, an API key needs `integrations:read`. A channel the caller may not receive is dropped from the subscription; the stream is refused with 403 only when none of the requested channels (every channel, when `channels` is omitted) remains.\n\nRun visibility: `run_update`, `run_log` and `run_metric` carry only the runs the caller may read — every run in the space with `runs:read-all`, otherwise the runs the caller launched. The single-run stream refuses a run the caller may not read with 404, the same answer as `GET /api/runs/{id}`.",
+        "description": "Server-Sent Events stream of every channel of one space (`spaceId`): run status and metrics, connection changes and chat session signals. For the runs of every space of an organization, see `GET /api/orgs/{orgId}/realtime`. Supports cookie auth and API key auth via ?token=apst_... query parameter. Each channel reaches only a caller who may receive it; see Channel access below.\n\nEvent format: `event: run_update\\ndata: {\"id\":\"run_...\",\"status\":\"running\",\"packageId\":\"@scope/name\",...}\\n\\n`\n\nEvent types: `run_update` (status change), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.\n\nEach SSE frame carries an `id:` field of the form `${subscriberId}:${monotonic}`. Ids are globally unique across reconnects (each new EventSource gets a fresh subscriberId). Client-side dedup on `id` is safe. Server-side replay via `Last-Event-ID` is NOT implemented — reconnect lands on the live tail; missed events are not replayed.\n\nChannel selection: pass `channels=` with a comma-separated subset (e.g. `channels=run_update,connection_update`) to receive only those frames. The filter is applied server-side before serialization. Omit it to receive every channel the caller may receive.\n\nChannel access: `run_update` and `run_metric` need `runs:read` or `runs:read-all` in the space (for an API key, among its scopes). `chat_session_update` needs `chat:read` in the space, as every chat route does; an API key never holds it. `connection_update` carries only the caller's own rows — those of the stream's space, and the org-scoped ones of its org (`spaceId: null`) — a session always receives it, an API key needs `integrations:read`. A channel the caller may not receive is dropped from the subscription; the stream is refused with 403 only when none of the requested channels (every channel, when `channels` is omitted) remains.\n\nRun visibility: `run_update` and `run_metric` carry only the runs the caller may read — every run in the space with `runs:read-all`, otherwise the runs the caller launched. The single-run stream refuses a run the caller may not read with 404, the same answer as `GET /api/runs/{id}`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/SseOrgId"
@@ -6024,9 +6132,6 @@
           },
           {
             "$ref": "#/components/parameters/SseToken"
-          },
-          {
-            "$ref": "#/components/parameters/Verbose"
           },
           {
             "$ref": "#/components/parameters/SseChannels"
@@ -6042,9 +6147,6 @@
                   "x-sse-events": {
                     "run_update": {
                       "$ref": "#/components/schemas/RealtimeRunUpdateEvent"
-                    },
-                    "run_log": {
-                      "$ref": "#/components/schemas/RealtimeRunLogEvent"
                     },
                     "run_metric": {
                       "$ref": "#/components/schemas/RealtimeRunMetricEvent"
@@ -6103,7 +6205,7 @@
         },
         "tags": ["Realtime"],
         "summary": "SSE: single run events",
-        "description": "Server-Sent Events stream for run status + log events. Supports cookie auth and API key auth via ?token=apst_... query parameter. The caller must hold `runs:read` or `runs:read-all` in the space (for an API key, among its scopes); without either the stream is refused with 403.\n\nEvent types: `run_update` (status change), `run_log` (log entry), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.\n\nEach SSE frame carries an `id:` field of the form `${subscriberId}:${monotonic}`. Ids are globally unique across reconnects (each new EventSource gets a fresh subscriberId). Client-side dedup on `id` is safe. Server-side replay via `Last-Event-ID` is NOT implemented — reconnect lands on the live tail; missed events are not replayed.\n\nChannel selection: pass `channels=` with a comma-separated subset (e.g. `channels=run_update,connection_update`) to receive only those frames. The filter is applied server-side before serialization. Omit it to receive every channel the caller may receive. Note that dropping `run_log` is what keeps a dashboard-wide stream off the per-log firehose.\n\nRun visibility: `run_update`, `run_log` and `run_metric` carry only the runs the caller may read — every run in the space with `runs:read-all`, otherwise the runs the caller launched. The single-run stream refuses a run the caller may not read with 404, the same answer as `GET /api/runs/{id}`.",
+        "description": "Server-Sent Events stream for one run's status and metrics (its progress is its transcript: `GET /api/realtime/transcript`). Supports cookie auth and API key auth via ?token=apst_... query parameter. The caller must hold `runs:read` or `runs:read-all` in the space (for an API key, among its scopes); without either the stream is refused with 403.\n\nEvent types: `run_update` (status change), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.\n\nEach SSE frame carries an `id:` field of the form `${subscriberId}:${monotonic}`. Ids are globally unique across reconnects (each new EventSource gets a fresh subscriberId). Client-side dedup on `id` is safe. Server-side replay via `Last-Event-ID` is NOT implemented — reconnect lands on the live tail; missed events are not replayed.\n\nChannel selection: pass `channels=` with a comma-separated subset (e.g. `channels=run_update,connection_update`) to receive only those frames. The filter is applied server-side before serialization. Omit it to receive every channel the caller may receive.\n\nRun visibility: `run_update` and `run_metric` carry only the runs the caller may read — every run in the space with `runs:read-all`, otherwise the runs the caller launched. The single-run stream refuses a run the caller may not read with 404, the same answer as `GET /api/runs/{id}`.",
         "parameters": [
           {
             "name": "id",
@@ -6126,9 +6228,6 @@
             "$ref": "#/components/parameters/SseToken"
           },
           {
-            "$ref": "#/components/parameters/Verbose"
-          },
-          {
             "$ref": "#/components/parameters/SseChannels"
           }
         ],
@@ -6142,9 +6241,6 @@
                   "x-sse-events": {
                     "run_update": {
                       "$ref": "#/components/schemas/RealtimeRunUpdateEvent"
-                    },
-                    "run_log": {
-                      "$ref": "#/components/schemas/RealtimeRunLogEvent"
                     },
                     "run_metric": {
                       "$ref": "#/components/schemas/RealtimeRunMetricEvent"
@@ -6203,7 +6299,7 @@
         },
         "tags": ["Realtime"],
         "summary": "SSE: agent run changes",
-        "description": "Server-Sent Events stream for run changes for a specific agent. Supports cookie auth and API key auth via ?token=apst_... query parameter. The caller must hold `runs:read` or `runs:read-all` in the space (for an API key, among its scopes); without either the stream is refused with 403.\n\nEvent types: `run_update` (status change), `run_log` (log entry), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.\n\nEach SSE frame carries an `id:` field of the form `${subscriberId}:${monotonic}`. Ids are globally unique across reconnects (each new EventSource gets a fresh subscriberId). Client-side dedup on `id` is safe. Server-side replay via `Last-Event-ID` is NOT implemented — reconnect lands on the live tail; missed events are not replayed.\n\nChannel selection: pass `channels=` with a comma-separated subset (e.g. `channels=run_update,connection_update`) to receive only those frames. The filter is applied server-side before serialization. Omit it to receive every channel the caller may receive. Note that dropping `run_log` is what keeps a dashboard-wide stream off the per-log firehose.\n\nRun visibility: `run_update`, `run_log` and `run_metric` carry only the runs the caller may read — every run in the space with `runs:read-all`, otherwise the runs the caller launched. The single-run stream refuses a run the caller may not read with 404, the same answer as `GET /api/runs/{id}`.",
+        "description": "Server-Sent Events stream for run changes for a specific agent. Supports cookie auth and API key auth via ?token=apst_... query parameter. The caller must hold `runs:read` or `runs:read-all` in the space (for an API key, among its scopes); without either the stream is refused with 403.\n\nEvent types: `run_update` (status change), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.\n\nEach SSE frame carries an `id:` field of the form `${subscriberId}:${monotonic}`. Ids are globally unique across reconnects (each new EventSource gets a fresh subscriberId). Client-side dedup on `id` is safe. Server-side replay via `Last-Event-ID` is NOT implemented — reconnect lands on the live tail; missed events are not replayed.\n\nChannel selection: pass `channels=` with a comma-separated subset (e.g. `channels=run_update,connection_update`) to receive only those frames. The filter is applied server-side before serialization. Omit it to receive every channel the caller may receive.\n\nRun visibility: `run_update` and `run_metric` carry only the runs the caller may read — every run in the space with `runs:read-all`, otherwise the runs the caller launched. The single-run stream refuses a run the caller may not read with 404, the same answer as `GET /api/runs/{id}`.",
         "parameters": [
           {
             "name": "packageId",
@@ -6227,9 +6323,6 @@
             "$ref": "#/components/parameters/SseToken"
           },
           {
-            "$ref": "#/components/parameters/Verbose"
-          },
-          {
             "$ref": "#/components/parameters/SseChannels"
           }
         ],
@@ -6243,9 +6336,6 @@
                   "x-sse-events": {
                     "run_update": {
                       "$ref": "#/components/schemas/RealtimeRunUpdateEvent"
-                    },
-                    "run_log": {
-                      "$ref": "#/components/schemas/RealtimeRunLogEvent"
                     },
                     "run_metric": {
                       "$ref": "#/components/schemas/RealtimeRunMetricEvent"
@@ -6314,7 +6404,7 @@
             "name": "channels",
             "in": "query",
             "required": false,
-            "description": "Comma-separated subset of `run_update` and `chat_session_update`. Omit to receive both the caller may receive; unknown names are ignored, and when none is recognised the default applies. A channel this stream never carries (`run_log`, `run_metric`, `connection_update`) is never sent: requested alone, the stream is refused with 403.",
+            "description": "Comma-separated subset of `run_update` and `chat_session_update`. Omit to receive both the caller may receive; unknown names are ignored, and when none is recognised the default applies. A channel this stream never carries (`run_metric`, `connection_update`) is never sent: requested alone, the stream is refused with 403.",
             "schema": {
               "type": "string",
               "example": "run_update,chat_session_update"
@@ -6348,6 +6438,127 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/realtime/transcript": {
+      "get": {
+        "operationId": "streamTranscript",
+        "x-appstrate-space": {
+          "kind": "target",
+          "source": "query",
+          "parameter": "spaceId"
+        },
+        "tags": ["Realtime"],
+        "summary": "SSE: one run's or one conversation's transcript",
+        "description": "Server-Sent Events stream of one transcript: a run's (`runId`) or a conversation's (`chat_session_id`), exactly one of the two. The stream sends the stored entries after the client's position, then the message the model is writing, then what comes, in order, with no entry missing or repeated.\n\nEvents (data schemas: `x-sse-events` of the `200` response):\n- `entry` — one stored entry, as `GET /api/runs/{id}/transcript` serves it (a reasoning part carries no signature). Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.\n- `partial` — the assistant message being streamed, every piece up to `seq`, sent once when the stream joins it midway. `message` keys it; `turn_id` is the run id, or the assistant message id of a chat turn.\n- `delta` — one more piece of that message (`seq` counts from 1; a piece at or below a `partial`'s `seq` is already in it).\n- `settled` — the message is stored: its `entry` was sent before this frame, and the client drops the message in progress.\n- `ping` — keep-alive with empty data, on connect and every 30s.\n\nOnly a run hosted by this platform streams `partial` and `delta`; a run executed elsewhere (`POST /api/runs/remote`) streams its entries only.\n\nPosition: the `Last-Event-ID` header wins; else `after`; neither starts at the first entry. A position that is not a non-negative integer is a 400.\n\nAccess, for a run: the space streams' authentication (`?token=apst_…`, or the session cookie with `orgId` and `spaceId`), `runs:read` or `runs:read-all` in the space (else 403), and the read rule of `GET /api/runs/{id}`: a run the caller may not read answers 404. For a conversation: the dashboard session cookie only (anything else is 401), with `orgId`; the conversation is served exactly when the chat module would open it to the caller, and 404 otherwise.",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "query",
+            "required": false,
+            "description": "The run whose transcript to stream. Exactly one of `runId` and `chat_session_id`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "chat_session_id",
+            "in": "query",
+            "required": false,
+            "description": "The conversation whose transcript to stream (session cookie only). Exactly one of `runId` and `chat_session_id`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The id of the last entry the client holds: the stream starts after it. `Last-Event-ID` wins when both are sent.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,15})$"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "description": "Sent by a reconnecting `EventSource`: the id of the last `entry` received.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,15})$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/SseOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/SseViewAs"
+          },
+          {
+            "$ref": "#/components/parameters/SseSpaceId"
+          },
+          {
+            "$ref": "#/components/parameters/SseToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE stream",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "x-sse-events": {
+                    "entry": {
+                      "$ref": "#/components/schemas/TranscriptEntry"
+                    },
+                    "partial": {
+                      "$ref": "#/components/schemas/TranscriptPartial"
+                    },
+                    "delta": {
+                      "$ref": "#/components/schemas/TranscriptDelta"
+                    },
+                    "settled": {
+                      "$ref": "#/components/schemas/TranscriptSettled"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "429": {
             "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`.",
@@ -43927,21 +44138,11 @@
           "format": "uuid"
         }
       },
-      "Verbose": {
-        "name": "verbose",
-        "in": "query",
-        "required": false,
-        "description": "When true, include full payload with `result` and `data` fields. Default (false) strips large user-content fields for safer consumption by external agents.",
-        "schema": {
-          "type": "boolean",
-          "default": false
-        }
-      },
       "SseChannels": {
         "name": "channels",
         "in": "query",
         "required": false,
-        "description": "Comma-separated list of SSE channels to subscribe to (`run_update`, `run_log`, `run_metric`, `connection_update`, `chat_session_update`). Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default. Declaring only the channels you consume avoids fanning the `run_log` firehose out to a stream that discards it.",
+        "description": "Comma-separated list of SSE channels to subscribe to (`run_update`, `run_metric`, `connection_update`, `chat_session_update`). Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default.",
         "schema": {
           "type": "string",
           "example": "run_update,connection_update"
@@ -49397,72 +49598,6 @@
         ],
         "additionalProperties": false
       },
-      "RealtimeRunLogEvent": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "number"
-          },
-          "runId": {
-            "type": "string"
-          },
-          "orgId": {
-            "type": "string"
-          },
-          "spaceId": {
-            "type": ["string", "null"]
-          },
-          "type": {
-            "type": "string"
-          },
-          "level": {
-            "type": "string",
-            "enum": ["debug", "info", "warn", "error"]
-          },
-          "event": {
-            "type": ["string", "null"]
-          },
-          "message": {
-            "type": ["string", "null"]
-          },
-          "data": {
-            "anyOf": [
-              {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "propertyNames": {
-                      "type": "string"
-                    },
-                    "additionalProperties": {}
-                  },
-                  {
-                    "type": "string"
-                  }
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "createdAt": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "runId",
-          "orgId",
-          "spaceId",
-          "type",
-          "level",
-          "event",
-          "message",
-          "createdAt"
-        ],
-        "additionalProperties": false
-      },
       "RealtimeRunMetricEvent": {
         "type": "object",
         "properties": {
@@ -49624,6 +49759,732 @@
         "required": ["requestId"],
         "additionalProperties": false,
         "description": "The caller's mutating request `requestId` has answered. Sent after the request's writes committed, so every `resource_change` frame they caused reached the stream before it. Announced exactly for the responses carrying `Appstrate-Echo: request_done`."
+      },
+      "TranscriptEntry": {
+        "oneOf": [
+          {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "message"
+                  },
+                  "role": {
+                    "type": "string",
+                    "const": "user"
+                  },
+                  "parts": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "text"
+                            },
+                            "content": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["type", "content"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "file"
+                            },
+                            "uri": {
+                              "type": "string"
+                            },
+                            "mime_type": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": ["type", "uri", "mime_type"],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                "required": ["id", "kind", "role", "parts"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "message"
+                  },
+                  "role": {
+                    "type": "string",
+                    "const": "assistant"
+                  },
+                  "parts": {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "text"
+                            },
+                            "content": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["type", "content"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "reasoning"
+                            },
+                            "content": {
+                              "type": "string"
+                            },
+                            "redacted": {
+                              "type": "boolean",
+                              "const": true
+                            }
+                          },
+                          "required": ["type", "content"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "tool_call"
+                            },
+                            "id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "arguments": {},
+                            "presentation": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "call": {
+                                      "type": "string",
+                                      "const": "operation"
+                                    },
+                                    "tag": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "method": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "subject": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": ["integration", "agent", "skill", "user"]
+                                        },
+                                        "id": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "display_name": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "icons": {
+                                          "minItems": 1,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "src": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "mimeType": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "sizes": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string",
+                                                  "minLength": 1
+                                                }
+                                              },
+                                              "theme": {
+                                                "type": "string",
+                                                "enum": ["light", "dark"]
+                                              }
+                                            },
+                                            "required": ["src"],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "icon": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      },
+                                      "required": ["kind", "id"],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "required": ["call", "method"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "call": {
+                                      "type": "string",
+                                      "const": "proxied_request"
+                                    },
+                                    "method": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "requests": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "subject": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": ["integration", "agent", "skill", "user"]
+                                        },
+                                        "id": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "display_name": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "icons": {
+                                          "minItems": 1,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "src": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "mimeType": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "sizes": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string",
+                                                  "minLength": 1
+                                                }
+                                              },
+                                              "theme": {
+                                                "type": "string",
+                                                "enum": ["light", "dark"]
+                                              }
+                                            },
+                                            "required": ["src"],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "icon": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      },
+                                      "required": ["kind", "id"],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "required": ["call", "subject"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "call": {
+                                      "type": "string",
+                                      "const": "remote_tool"
+                                    },
+                                    "title": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "subject": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": ["integration", "agent", "skill", "user"]
+                                        },
+                                        "id": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "display_name": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "icons": {
+                                          "minItems": 1,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "src": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "mimeType": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "sizes": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string",
+                                                  "minLength": 1
+                                                }
+                                              },
+                                              "theme": {
+                                                "type": "string",
+                                                "enum": ["light", "dark"]
+                                              }
+                                            },
+                                            "required": ["src"],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "icon": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      },
+                                      "required": ["kind", "id"],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "required": ["call", "title", "subject"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "call": {
+                                      "type": "string",
+                                      "const": "search"
+                                    },
+                                    "count": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "items": {
+                                      "maxItems": 8,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "enum": ["integration", "agent", "skill", "user"]
+                                          },
+                                          "id": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "display_name": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "icons": {
+                                            "minItems": 1,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "src": {
+                                                  "type": "string",
+                                                  "minLength": 1
+                                                },
+                                                "mimeType": {
+                                                  "type": "string",
+                                                  "minLength": 1
+                                                },
+                                                "sizes": {
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string",
+                                                    "minLength": 1
+                                                  }
+                                                },
+                                                "theme": {
+                                                  "type": "string",
+                                                  "enum": ["light", "dark"]
+                                                }
+                                              },
+                                              "required": ["src"],
+                                              "additionalProperties": false
+                                            }
+                                          },
+                                          "icon": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        },
+                                        "required": ["kind", "id"],
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": ["call", "count", "items"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "call": {
+                                      "type": "string",
+                                      "const": "caller"
+                                    },
+                                    "subject": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": ["integration", "agent", "skill", "user"]
+                                        },
+                                        "id": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "display_name": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "icons": {
+                                          "minItems": 1,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "src": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "mimeType": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "sizes": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string",
+                                                  "minLength": 1
+                                                }
+                                              },
+                                              "theme": {
+                                                "type": "string",
+                                                "enum": ["light", "dark"]
+                                              }
+                                            },
+                                            "required": ["src"],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "icon": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      },
+                                      "required": ["kind", "id"],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "required": ["call", "subject"],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            }
+                          },
+                          "required": ["type", "id", "name", "arguments"],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "finish_reason": {
+                    "type": "string",
+                    "enum": [
+                      "stop",
+                      "length",
+                      "content_filter",
+                      "tool_call",
+                      "compaction",
+                      "error",
+                      "cancelled"
+                    ]
+                  },
+                  "model": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "usage": {
+                    "$ref": "#/components/schemas/TokenUsage"
+                  }
+                },
+                "required": ["id", "kind", "role", "parts"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "message"
+                  },
+                  "role": {
+                    "type": "string",
+                    "const": "tool"
+                  },
+                  "parts": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "tool_call_response"
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "response": {},
+                        "is_error": {
+                          "type": "boolean"
+                        },
+                        "duration_ms": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "acted_space_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "run_id": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": ["type", "id", "response", "is_error"],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": ["id", "kind", "role", "parts"],
+                "additionalProperties": false
+              }
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "const": "step"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "compaction",
+                  "warning",
+                  "error",
+                  "retry",
+                  "deadline",
+                  "reprompt",
+                  "output",
+                  "file_published",
+                  "log",
+                  "runtime_ready"
+                ]
+              },
+              "level": {
+                "type": "string",
+                "enum": ["debug", "info", "warn", "error"]
+              },
+              "data": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "required": ["id", "kind", "type", "level", "data"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "TranscriptPartial": {
+        "type": "object",
+        "properties": {
+          "turn_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "type": {
+                  "type": "string",
+                  "enum": ["text", "reasoning", "tool_call"]
+                },
+                "content": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": ["index", "type", "content"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["turn_id", "message", "seq", "parts"],
+        "additionalProperties": false
+      },
+      "TranscriptDelta": {
+        "type": "object",
+        "properties": {
+          "turn_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "seq": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["text", "reasoning", "tool_call"]
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "delta": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": ["turn_id", "message", "seq", "kind", "index", "delta"],
+        "additionalProperties": false
+      },
+      "TranscriptSettled": {
+        "type": "object",
+        "properties": {
+          "turn_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": ["turn_id", "message"],
+        "additionalProperties": false
       },
       "RunListRow": {
         "type": "object",

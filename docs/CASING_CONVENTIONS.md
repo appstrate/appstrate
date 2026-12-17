@@ -258,7 +258,7 @@ Two vocabularies of side stay distinct on purpose: `provided_by: organization|me
 
 `notifications.payload` of a `credential_needs_reconnection` row: `packageId` (4b), `integration_name`, `label`, `cause`, `connection_id` (absent when not recorded).
 
-**The one exception — `run_logs.data`** (`GET /api/runs/{id}/logs`, `run_log` SSE, returned verbatim) is the event payload in its producer's vocabulary: runtime/sidecar CloudEvents camelCase (4i, e.g. `integrationId`, `durationMs`, `toolCallId`); platform-written markers reuse that vocabulary (`integrationId` on `integration_dropped`, `exitCode` on `firecracker_console`); the platform's `file` row is `{file_id, uri, name, mime, size, sha256}`.
+**The one exception — `run_logs.data`** (`GET /api/runs/{id}/logs`, returned verbatim) is the event payload in its producer's vocabulary: runtime/sidecar CloudEvents camelCase (4i, e.g. `integrationId`, `durationMs`, `toolCallId`); platform-written markers reuse that vocabulary (`integrationId` on `integration_dropped`, `exitCode` on `firecracker_console`); the platform's `file` row is `{file_id, uri, name, mime, size, sha256}`.
 
 **Opaque, producer-defined** (client- or agent-supplied, returned verbatim): `runs.input`, `runs.result`, `runs.checkpoint`, `package_schedules.input`, `runs.context_snapshot` (caller-supplied environment metadata), `end_users.metadata`, `package_persistence.content`. Manifests (`packages.draft_manifest`, `package_versions.manifest`) are AFPS, hence snake_case by Zone 1. `integration_tool_approvals.definition` is an MCP tool descriptor kept as the server listed it (third-party vocabulary: camelCase `inputSchema`, `outputSchema`, `annotations`), returned as-is, never re-keyed; the same descriptor sits in `integration_tool_snapshots.tools[].definition`. `chat_messages.content` is an AI SDK `UIMessage` (third-party vocabulary), with Appstrate's own `metadata` under 4o.
 
@@ -270,12 +270,11 @@ When adding a JSONB column, decide up front which of the three it is. If a route
 
 **Files**: `apps/api/src/services/realtime.ts` (`snakeToCamel`), `packages/shared-types/src/realtime-events.ts` (the Zod schema of every frame, validated on emit and on receipt).
 
-**Rule**: SSE frames are camelCase at the top level. PG NOTIFY payloads are snake_case (they match the SQL columns); `realtime.ts` camelizes them **shallowly** before broadcast, so nested objects keep their own casing (`tokenUsage: { input_tokens, … }`, and a `run_log` frame's `data` is the `run_logs.data` JSONB with its producer's keys (4g)).
+**Rule**: SSE frames are camelCase at the top level. PG NOTIFY payloads are snake_case (they match the SQL columns); `realtime.ts` camelizes them **shallowly** before broadcast, so nested objects keep their own casing (`tokenUsage: { input_tokens, … }`). The transcript stream (`GET /api/realtime/transcript`) is not a NOTIFY channel: its frames (`entry`, `partial`, `delta`, `settled`) are wire bodies, snake_case like the entries `GET /api/runs/{id}/transcript` serves (`turn_id`, `finish_reason`).
 
 **Channels**:
 
 - `run_update` — `operation`, `id`, `packageId`, `status`, `userId`, `endUserId`, `orgId`, `spaceId`, `scheduleId`, `error`, `startedAt`, `completedAt`, `duration`.
-- `run_log` — `id`, `runId`, `orgId`, `spaceId`, `type`, `level`, `event`, `message`, `data`, `createdAt`.
 - `run_metric` — `runId`, `orgId`, `spaceId`, `packageId`, `tokenUsage`, `costSoFar`, `costPricingStatus`.
 - `connection_update` — `operation`, `id`, `integrationPackageId`, `authKey`, `userId`, `endUserId`, `spaceId`, `needsReconnection`, `deleted`. Actor-scoped server-side via subscriber filter on `userId`/`endUserId`.
 - `chat_session_update` — `sessionId`, `orgId`, `userId` (application-emitted by the chat module).

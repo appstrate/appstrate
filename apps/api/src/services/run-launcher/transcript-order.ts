@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The in-process run's sink, as its transcript needs it:
+ *
+ *  - a run's transcript opens on the message that launched it: every step recorded before the
+ *    runner's first `user` message (the launch's warnings, a tool source's) is held and stored
+ *    right after it, in the order it came;
+ *  - each assistant message the loop streamed live is announced `settled` once its entry is
+ *    stored, so a subscriber always reads the entry before dropping the message in progress.
+ */
+
+import type { RunEvent } from "@appstrate/afps-runtime/types";
+import { TRANSCRIPT_ENTRY_EVENT, transcriptEntryEvent } from "@appstrate/afps-runtime/events";
+import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import { getErrorMessage } from "@appstrate/core/errors";
+import { ApiError } from "../../lib/errors.ts";
+import { logger } from "../../lib/logger.ts";
+import type { InProcessEventSink } from "../run-loop/in-process-sink.ts";
+import type { TranscriptLiveHost } from "../transcript-live.ts";
+import type { TranscriptStep } from "../state/transcript.ts";
+
+export interface OrderedRunSink extends InProcessEventSink {
+  /** Stores the steps still held (no launch message was ever recorded). Idempotent. */
+  flushHeld(): Promise<void>;
+}
+
+/** The entry an event carries, unvalidated: the store validates it. */
+function entryOf(event: RunEvent): TranscriptEntryBody | null {
+  return event.type === TRANSCRIPT_ENTRY_EVENT ? (event.entry as TranscriptEntryBody) : null;
+}
+
+export function orderedRunSink(
+  opened: InProcessEventSink,
+  runId: string,
+  options: { launchSteps?: readonly TranscriptStep[]; live?: TranscriptLiveHost | null } = {},
+): OrderedRunSink {
+  const live = options.live ?? null;
+  let held: RunEvent[] | null = (options.launchSteps ?? []).map((step) =>
+    transcriptEntryEvent(runId, step),
+  );
+
+  const report = (event: RunEvent) => (err: unknown) => {
+    const closed = err instanceof ApiError && err.status === 410;
+    logger[closed ? "debug" : "warn"]("in-process sink dropped a held step", {
+      runId,
+      eventType: event.type,
+      error: getErrorMessage(err),
+    });
+  };
+
+  const release = (): void => {
+    const steps = held ?? [];
+    held = null;
+    for (const step of steps) opened.handle(step).catch(report(step));
+  };
+
+  const handle = (event: RunEvent): Promise<void> => {
+    const entry = entryOf(event);
+    if (held && entry?.kind === "step") {
+      held.push(event);
+      return Promise.resolve();
+    }
+    if (held && entry?.kind === "message" && entry.role === "user") {
+      const stored = opened.handle(event);
+      release();
+      return stored;
+    }
+    if (live && entry?.kind === "message" && entry.role === "assistant") {
+      const key = live.endMessage();
+      const stored = opened.handle(event);
+      if (key)
+        void stored.then(
+          () => live.settled(key),
+          () => {},
+        );
+      return stored;
+    }
+    return opened.handle(event);
+  };
+
+  const flushHeld = async (): Promise<void> => {
+    if (!held) return;
+    const steps = held;
+    held = null;
+    await Promise.all(steps.map((step) => opened.handle(step).catch(report(step))));
+  };
+
+  return {
+    handle,
+    flushHeld,
+    async finalize(result: TerminalRunResult) {
+      await flushHeld();
+      await opened.finalize(result);
+    },
+    emit(event) {
+      const timestamp = typeof event.timestamp === "number" ? event.timestamp : Date.now();
+      handle({ ...event, runId, timestamp } as RunEvent).catch((err) => {
+        const closed = err instanceof ApiError && err.status === 410;
+        logger[closed ? "debug" : "warn"]("in-process sink dropped an event", {
+          runId,
+          eventType: event.type,
+          error: getErrorMessage(err),
+        });
+      });
+    },
+  };
+}

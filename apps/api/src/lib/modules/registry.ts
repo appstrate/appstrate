@@ -30,8 +30,7 @@ import {
   setOrgFileStorageLimit,
 } from "../../services/files.ts";
 import { recordAuditFromContext } from "../../services/audit.ts";
-import { enterableAcrossSpaces, toReachableSpaceWire } from "../reachable-spaces.ts";
-import { credentialConfinedToSpaces } from "../view-as.ts";
+import { reachedSpaces } from "../reachable-spaces.ts";
 import type { AppEnv } from "../../types/index.ts";
 
 // ---------------------------------------------------------------------------
@@ -96,18 +95,7 @@ function buildPlatformServices(): PlatformServices {
     // the org's technical byte ceiling here; the platform enforces it on every
     // write. Billing-neutral: the core stores a byte limit, never a plan/price.
     setFileStorageLimit: setOrgFileStorageLimit,
-    reachableSpaces: async (c, orgId) => {
-      return {
-        spaces: (await enterableAcrossSpaces(c as Context<AppEnv>, orgId)).map((space) => ({
-          ...toReachableSpaceWire(space),
-          isDefault: space.isDefault,
-          personal: space.personal,
-        })),
-        confined: credentialConfinedToSpaces(c as Context<AppEnv>),
-        // The half every space's set above was computed from (`effectiveInSpace`).
-        orgPermissions: [...((c as Context<AppEnv>).get("orgPermissions") ?? [])],
-      };
-    },
+    reachableSpaces: (c, orgId) => reachedSpaces(c as Context<AppEnv>, orgId),
     // Module routes run behind the platform middleware chain, so the context
     // carries the same org / actor / request variables a core route audits from.
     audit: {

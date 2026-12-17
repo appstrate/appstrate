@@ -163,6 +163,10 @@ export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
   referencedOrgId: OAUTH_CLIENTS,
   referencedSpaceId: OAUTH_CLIENTS,
   structuredContent: MCP_TOOL_RESULT,
+  mimeType: {
+    reason: "MCP spec wire name (`Icon.mimeType`) in a tool call's `presentation`",
+    within: ["#/components/schemas/TranscriptEntry/"],
+  },
   mediaType: {
     reason: "AI SDK FileUIPart wire field",
     within: [
@@ -203,6 +207,9 @@ const SNAKE_TWIN_EXCEPTIONS = new Set([
   "#/components/schemas/PackageShare/properties/shared_by/properties/user_id",
   // Internal sidecar↔platform wire, documented snake_case end to end.
   "#/components/schemas/IntegrationCredentialsResponse/properties/auths/items/properties/expires_at",
+  // A transcript entry is snake_case end to end (OpenTelemetry GenAI conventions,
+  // `@appstrate/core/transcript`): the run a tool response launched.
+  "#/components/schemas/TranscriptEntry/oneOf/0/oneOf/2/properties/parts/items/properties/run_id",
   // OAuth 2.0 token endpoint (Zone 1, RFC 6749 wire).
   "#/paths/~1api~1auth~1oauth2~1token/post/responses/200/content/application~1json/schema/properties/expires_at",
 ]);

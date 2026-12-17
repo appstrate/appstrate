@@ -22,7 +22,13 @@ import { asJSONSchemaObject } from "@appstrate/core/form";
 import { abortRun } from "../services/run-tracker.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { idempotency } from "../middleware/idempotency.ts";
-import { notFound, conflict, internalError, type ResolutionFieldError } from "../lib/errors.ts";
+import {
+  notFound,
+  conflict,
+  internalError,
+  invalidRequest,
+  type ResolutionFieldError,
+} from "../lib/errors.ts";
 import {
   runReadCondition,
   runVisibilityFilter,
@@ -80,6 +86,8 @@ import { parseWaitQuery, waitForRunTerminal } from "../services/run-wait.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
+import { toPublicTranscriptEntry } from "@appstrate/core/transcript";
+import { listTranscriptEntries } from "../services/state/transcript.ts";
 
 /**
  * Wire-shape guard for the agent-run body (`POST /agents/{scope}/{name}/run`).
@@ -640,6 +648,45 @@ export function createRunsRouter() {
     // wire shape as every other list endpoint. The RFC 5988 `Link` header
     // and the `since` cursor semantics are unchanged.
     return c.json(listResponse(logs, { hasMore }));
+  });
+
+  // GET /api/runs/:id/transcript — one page of the run's transcript, as the API serves entries
+  // (no reasoning signature). `after` is the last entry id the caller holds; the CLI's remote tail
+  // polls with it. Unlike the log tail, a malformed cursor is a 400: an entry id comes from this
+  // API, never from a stale bookmark.
+  router.get("/runs/:id/transcript", requireRunsRead, rateLimit(120), async (c) => {
+    const runId = c.req.param("id")!;
+    const scope = getSpaceScope(c);
+    const exec = await getRun(scope, runId);
+    if (!exec) throw notFound("Run not found");
+    assertRunVisible(c, exec);
+
+    const afterParam = c.req.query("after");
+    let afterId: number | undefined;
+    if (afterParam !== undefined && afterParam !== "") {
+      afterId = /^(0|[1-9][0-9]{0,15})$/.test(afterParam) ? Number(afterParam) : Number.NaN;
+      if (!Number.isSafeInteger(afterId)) {
+        throw invalidRequest("after must be an entry id (a non-negative integer)", "after");
+      }
+    }
+    const limit = parseListLimit(c, { defaultLimit: 200, maxLimit: 1000 });
+
+    // One row over the page tells `hasMore` without a COUNT.
+    const rows = await listTranscriptEntries(
+      { orgId: scope.orgId },
+      { runId },
+      { ...(afterId !== undefined ? { afterId } : {}), limit: limit + 1 },
+    );
+    const hasMore = rows.length > limit;
+    const entries = (hasMore ? rows.slice(0, limit) : rows).map(toPublicTranscriptEntry);
+    const lastId = entries.at(-1)?.id;
+    setSinceLinkHeader({
+      c,
+      hasMore,
+      lastId: lastId === undefined ? undefined : Number(lastId),
+      cursorParam: "after",
+    });
+    return c.json(listResponse(entries, { hasMore }));
   });
 
   // POST /api/runs/:id/cancel — cancel a running/pending run

@@ -9,7 +9,7 @@ import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { agentLaunchRefusal } from "../hooks/use-agent-readiness";
 import { useRun, useRunLogs } from "../hooks/use-runs";
 import { useRunLauncher, useCancelRun } from "../hooks/use-mutations";
-import { useRunRealtime, type RunMetricEvent, type RunLogEvent } from "../hooks/use-realtime";
+import { useRunRealtime, type RunMetricEvent } from "../hooks/use-realtime";
 import { usePermissions } from "../hooks/use-permissions";
 import { buildLogEntries, buildTurnRows } from "../components/log-utils";
 import { RunModal } from "../components/run-modal";
@@ -23,18 +23,11 @@ import { useMarkRunRead } from "../hooks/use-run-reads";
 import { ACTIVE_RUN_STATUSES, type AgentListItem, type EnrichedRun } from "@appstrate/shared-types";
 import type { components } from "../api/client";
 import { formatDateField } from "../lib/format-date";
-import { isPublishedFileLogEvent } from "../lib/files";
 import { searchOf } from "../lib/url-search";
 import { scopeHeader } from "../lib/scoping-headers";
 import { replayVersion } from "../lib/version-selector";
 import { useRunMemories, useRunPinned } from "../hooks/use-persistence";
-import {
-  agentsKeys,
-  runKeys,
-  invalidateOrgDetail,
-  invalidatePaths,
-  invalidateRunLogs,
-} from "../lib/query-keys";
+import { agentsKeys, runKeys, invalidateRunLogs } from "../lib/query-keys";
 import { inlineRunDisplayName, runPageTitle } from "../lib/run-title";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { RunHeaderActions } from "../components/run-detail/run-header-actions";
@@ -52,9 +45,6 @@ import { findModelFallback } from "../lib/run-model-fallback";
 import { findRunErrorReason } from "../lib/run-error";
 import { useStudioPath, useCurrentSpaceId, useCurrentOrgId } from "../hooks/use-scope";
 import { packageRest } from "../lib/addresses";
-
-/** Wire shape of a persisted log row (spec `RunLog`); `createdAt` is an ISO string. */
-type RunLogEntry = components["schemas"]["RunLog"];
 
 const RUN_DETAIL_TABS = ["overview", "journal", "results"] as const;
 type RunDetailTab = (typeof RUN_DETAIL_TABS)[number];
@@ -182,48 +172,12 @@ function RunDetailBody() {
   const hasRunMemory = runMemoryCount > 0;
   const hasDurableResults = hasOutput || (run?.file_counts.output ?? 0) > 0 || hasRunMemory;
 
-  // Per-run SSE for log inserts + live metric updates. Status patches
+  // Per-run SSE for live metric updates. Status patches
   // come from `useGlobalRunSync` (mounted in the Work shell), which writes
   // directly into the same `["run", orgId, spaceId, runId]`
   // cache key. Terminal-status refetch is also already triggered
   // globally via `invalidateRunAndNotificationQueries`.
   useRunRealtime(isRunning ? runId : null, {
-    onNewLog: useCallback(
-      (newLog: RunLogEvent) => {
-        // `newLog` is runtime-validated by `runLogEventSchema`. Type the patch
-        // against the wire `RunLog` (spec) so this writer and `useRunLogs` agree
-        // on the element type of the shared `runKeys.logs` cache. Spread carries
-        // the matching fields (id/createdAt are ISO strings on both).
-        //
-        // `data` needs a localized narrow, but NOT because the frame is empty:
-        // `use-realtime.ts` opens this stream with `verbose=true`, the flag that
-        // makes `routes/realtime.ts` send `evt.data` rather than
-        // `stripPayload(evt)`, so payloads arrive populated. The cast bridges a
-        // generated-type mismatch: the spec declares `data` as a bare object, so
-        // `schema.d.ts` emits `Record<string, never> | null`.
-        const entry: RunLogEntry = {
-          ...newLog,
-          data: (newLog.data ?? null) as RunLogEntry["data"],
-        };
-        qc.setQueryData<RunLogEntry[]>(runKeys.logs(orgId, spaceId, runId), (prev) => {
-          if (!prev) return [entry];
-          if (prev.some((l) => l.id === entry.id)) return prev;
-          return [...prev, entry];
-        });
-        // A published file arrives as a `type='result' event='file'`
-        // log frame — invalidate the run's files list (the tab body), the
-        // run itself (its `file_counts` drives the tab badge) and the org
-        // storage total those new bytes just moved, without a dedicated SSE
-        // channel. `isPublishedFileLogEvent` tests membership of the set the
-        // sink's own tag is built from — it carries no legacy spelling.
-        if (entry.type === "result" && isPublishedFileLogEvent(entry.event)) {
-          void invalidatePaths(qc, ["/api/files"]);
-          void qc.invalidateQueries({ queryKey: runKeys.detail(orgId, spaceId, runId) });
-          void invalidateOrgDetail(qc);
-        }
-      },
-      [qc, orgId, spaceId, runId],
-    ),
     onMetric: useCallback(
       (metric: RunMetricEvent) => {
         // Patch the cached run row with the running token usage + cost

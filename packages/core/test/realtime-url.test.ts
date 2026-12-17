@@ -16,12 +16,9 @@ describe("realtimeRunsUrl", () => {
         orgId: "org_1",
         spaceId: "spc_1",
         runId: "run/1",
-        verbose: true,
-        channels: ["run_update", "run_log"],
+        channels: ["run_update", "run_metric"],
       }),
-    ).toBe(
-      "/api/realtime/runs/run%2F1?orgId=org_1&spaceId=spc_1&verbose=true&channels=run_update%2Crun_log",
-    );
+    ).toBe("/api/realtime/runs/run%2F1?orgId=org_1&spaceId=spc_1&channels=run_update%2Crun_metric");
   });
 
   it("carries a role preview as view_as and nothing when there is none", () => {

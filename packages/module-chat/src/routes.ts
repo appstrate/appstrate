@@ -39,6 +39,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { and, asc, desc, eq, ilike, isNull, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import type { TokenUsage } from "@appstrate/core/token-usage";
+import type { ConversationAccessParams } from "@appstrate/core/module";
 import { db } from "@appstrate/db/client";
 import { chatMessages, chatSessions, chatSessionSpaces, llmUsage } from "@appstrate/db/schema";
 import {
@@ -215,6 +216,20 @@ async function findOwnedSession(id: string, scope: SessionScope): Promise<Sessio
     .where(and(eq(chatSessions.id, id), openableBy(scope)))
     .limit(1);
   return session;
+}
+
+/**
+ * The `conversationAccess` hook: the platform's transcript stream opens a conversation exactly
+ * when the session routes would. A credential confined to spaces holds no conversation.
+ */
+export async function conversationReadable(params: ConversationAccessParams): Promise<boolean> {
+  if (params.reach.confined) return false;
+  const session = await findOwnedSession(params.chatSessionId, {
+    orgId: params.orgId,
+    userId: params.userId,
+    readable: readableSpaceIds(params.reach.spaces),
+  });
+  return session !== undefined;
 }
 
 async function getOwnedSession(id: string, scope: SessionScope): Promise<SessionRow> {

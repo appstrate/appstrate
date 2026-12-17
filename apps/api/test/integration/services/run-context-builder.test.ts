@@ -9,6 +9,7 @@
 
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { warningSteps } from "../../helpers/transcript.ts";
+import { recordRunStep } from "../../../src/services/state/transcript.ts";
 import {
   ModelGenerationError,
   type ModelGenerationSettings,
@@ -19,7 +20,7 @@ import {
   ModelNotConfiguredError,
   ModelCredentialMissingError,
   modelCredentialIsPresent,
-  recordDroppedGenerationSettings,
+  droppedGenerationSettingSteps,
   type DroppedGenerationSetting,
 } from "../../../src/services/run-context-builder.ts";
 import { getPackage } from "../../../src/services/package-catalog.ts";
@@ -357,7 +358,7 @@ describe("buildRunContext generation settings", () => {
   });
 });
 
-describe("recordDroppedGenerationSettings — warning step", () => {
+describe("droppedGenerationSettingSteps — warning step", () => {
   let ctx: TestContext;
   const agentId = "@droporg/agent";
 
@@ -373,7 +374,9 @@ describe("recordDroppedGenerationSettings — warning step", () => {
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
     });
-    await recordDroppedGenerationSettings({ orgId: ctx.orgId }, run.id, "DeepSeek Flash", dropped);
+    for (const step of droppedGenerationSettingSteps("DeepSeek Flash", dropped)) {
+      await recordRunStep({ orgId: ctx.orgId }, run.id, step);
+    }
     return warningSteps(run.id, GENERATION_SETTING_DROPPED_EVENT);
   }
 

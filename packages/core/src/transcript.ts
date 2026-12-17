@@ -174,6 +174,12 @@ export function transcriptEntryBody(entry: TranscriptEntry): TranscriptEntryBody
 
 /** `entry` as the API serves it: every reasoning `signature` removed. */
 export function toPublicTranscriptEntry(entry: TranscriptEntry): PublicTranscriptEntry {
+  const body = withoutReasoningSignatures(entry);
+  return body === entry ? entry : ({ ...body, id: entry.id } as PublicTranscriptEntry);
+}
+
+/** `entry` without any reasoning `signature`: what may leave the process that produced it. */
+export function withoutReasoningSignatures(entry: TranscriptEntryBody): TranscriptEntryBody {
   if (entry.kind !== "message" || entry.role !== "assistant") return entry;
   return {
     ...entry,
@@ -243,4 +249,109 @@ export function boundTranscriptEntry(
         })),
       };
   }
+}
+
+/**
+ * The live transcript stream (`GET /api/realtime/transcript`) of one owner, a run or a
+ * conversation. A subscriber resuming after the entry it last holds receives, in order, the stored
+ * entries after it, then the message in progress (`partial`), then `delta`s and new `entry`s as
+ * they come, `settled` once a streamed message is stored. Only an `entry` frame carries an SSE
+ * `id` (its position), so a reconnection's `Last-Event-ID` is always the last entry received.
+ *
+ * A message in progress is named by `message`, a key its producer draws when the message starts,
+ * and its pieces are numbered by `seq` from 1. A `partial` holds every piece up to its `seq`; a
+ * reader applies a `delta` of the same `message` only past the `seq` it holds, so a snapshot and
+ * deltas never double. `settled` follows the stored `entry` of the message: the reader drops that
+ * message's pieces. Deltas are never stored, and a runner that sends settled entries only (a CLI
+ * run) produces none.
+ */
+
+const liveMessageShape = {
+  /** The turn the message belongs to: the run id for a run, the assistant message id for a chat turn. */
+  turn_id: z.string().min(1),
+  /** The message's key, drawn by its producer when it starts streaming. */
+  message: z.string().min(1),
+};
+
+/** One block of a message in progress, at its `index` in the message as the model streams it. */
+export const transcriptPartialPartSchema = z.strictObject({
+  index: z.number().int().nonnegative(),
+  type: z.enum(["text", "reasoning", "tool_call"]),
+  /** The text or reasoning so far, or a tool call's arguments as the raw JSON streamed so far. */
+  content: z.string(),
+  /** A tool call's id and name, once streamed. */
+  id: z.string().min(1).optional(),
+  name: z.string().min(1).optional(),
+});
+export type TranscriptPartialPart = z.infer<typeof transcriptPartialPartSchema>;
+
+/** A snapshot of the message in progress: every piece up to `seq`. */
+export const transcriptPartialSchema = z.strictObject({
+  ...liveMessageShape,
+  seq: z.number().int().nonnegative(),
+  parts: z.array(transcriptPartialPartSchema),
+});
+export type TranscriptPartial = z.infer<typeof transcriptPartialSchema>;
+
+/** One piece of the message in progress. */
+export const transcriptDeltaSchema = z.strictObject({
+  ...liveMessageShape,
+  seq: z.number().int().positive(),
+  kind: z.enum(["text", "reasoning", "tool_call"]),
+  index: z.number().int().nonnegative(),
+  delta: z.string(),
+  id: z.string().min(1).optional(),
+  name: z.string().min(1).optional(),
+});
+export type TranscriptDelta = z.infer<typeof transcriptDeltaSchema>;
+
+/** The streamed message is stored: its `entry` was sent before this frame. */
+export const transcriptSettledSchema = z.strictObject(liveMessageShape);
+export type TranscriptSettled = z.infer<typeof transcriptSettledSchema>;
+
+/** What the loop hosting a turn publishes for its subscribers, whichever process they are on. */
+export const transcriptLiveFrameSchema = z.discriminatedUnion("event", [
+  z.strictObject({ event: z.literal("partial"), data: transcriptPartialSchema }),
+  z.strictObject({ event: z.literal("delta"), data: transcriptDeltaSchema }),
+  z.strictObject({ event: z.literal("settled"), data: transcriptSettledSchema }),
+]);
+export type TranscriptLiveFrame = z.infer<typeof transcriptLiveFrameSchema>;
+
+/** The `data` schema of each named frame of the transcript stream (`ping` carries none). */
+export const TRANSCRIPT_STREAM_EVENT_SCHEMAS = {
+  entry: publicTranscriptEntrySchema,
+  partial: transcriptPartialSchema,
+  delta: transcriptDeltaSchema,
+  settled: transcriptSettledSchema,
+} as const;
+
+/** Every frame of the transcript stream; `ping` is the keep-alive, with empty data. */
+export type TranscriptStreamFrame =
+  | { event: "entry"; data: PublicTranscriptEntry }
+  | TranscriptLiveFrame
+  | { event: "ping"; data: "" };
+
+/**
+ * `partial` with `delta` applied: the snapshot a late subscriber receives. A delta at or below the
+ * snapshot's `seq` is already in it and changes nothing.
+ */
+export function applyTranscriptDelta(
+  partial: TranscriptPartial,
+  delta: TranscriptDelta,
+): TranscriptPartial {
+  if (delta.seq <= partial.seq) return partial;
+  const parts = [...partial.parts];
+  const at = parts.findIndex((part) => part.index === delta.index);
+  const current = at === -1 ? undefined : parts[at]!;
+  const next: TranscriptPartialPart = {
+    index: delta.index,
+    type: delta.kind,
+    content: (current?.content ?? "") + delta.delta,
+    ...((delta.id ?? current?.id) ? { id: delta.id ?? current?.id } : {}),
+    ...((delta.name ?? current?.name) ? { name: delta.name ?? current?.name } : {}),
+  };
+  if (at === -1) parts.push(next);
+  else parts[at] = next;
+  parts.sort((a, b) => a.index - b.index);
+  return { ...partial, seq: delta.seq, parts };
 }

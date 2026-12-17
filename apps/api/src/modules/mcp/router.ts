@@ -80,8 +80,8 @@ import type { AppEnv } from "../../types/index.ts";
 import { dispatchInProcess } from "../../lib/platform-app.ts";
 import { dispatchOrigin, type DispatchPin } from "../../lib/internal-dispatch.ts";
 import { ceilingAllows } from "../../lib/permissions.ts";
-import { followRunLogs } from "../../services/realtime-access.ts";
-import type { RunLogEvent } from "@appstrate/shared-types";
+import { followRunTranscript } from "../../services/realtime-access.ts";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
   MCP_RESOURCE_PREFIX,
   deriveMcpResourceUri,
@@ -802,8 +802,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       placeRootAs: (packageId: string, record?: (ids: readonly string[]) => Promise<boolean>) =>
         heldPlacementAuthority(c, packageId, scope.spaceId, record),
       requestId: c.get("requestId"),
-      followRunLogs: (runId: string, onLog: (log: RunLogEvent) => void) =>
-        followRunLogs(
+      followRunTranscript: (runId: string, onEntry: (entry: PublicTranscriptEntry) => void) =>
+        followRunTranscript(
           {
             scope,
             actor,
@@ -811,7 +811,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
             ceilingAllows: (permission) => ceilingAllows(c, permission),
           },
           runId,
-          onLog,
+          onEntry,
         ),
       origin,
       permissions,

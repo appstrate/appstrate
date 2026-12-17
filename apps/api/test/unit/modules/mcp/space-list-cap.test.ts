@@ -43,7 +43,7 @@ function toolsOver(count: number) {
     authorizeBundle: async () => {},
     placeRootAs: async () => null,
     requestId: "req_test",
-    followRunLogs: () => () => {},
+    followRunTranscript: () => () => {},
   });
   return new Map(tools.map((t) => [t.descriptor.name, t]));
 }

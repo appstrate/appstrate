@@ -6,9 +6,9 @@
  * When the assistant launches a run — via `invoke_operation(runAgent|runInline)`
  * or the bundled `run_and_wait` tool — the result carries the created run's
  * `id`. The run line reads that id, fetches the persisted log history once
- * (`GET /api/runs/:id/logs`), then tails new lines live over the run's SSE
- * stream (`GET /api/realtime/runs/:id?verbose=true`). These helpers parse and
- * merge both sources so the React layer (`use-run-log-stream.ts`,
+ * (`GET /api/runs/:id/logs`), then follows the run's status over its SSE
+ * stream (`GET /api/realtime/runs/:id`). These helpers parse and merge those
+ * sources so the React layer (`use-run-log-stream.ts`,
  * `thread-run-line.tsx`) stays a thin shell.
  *
  * The schemas here are deliberately a MINIMAL local subset of the canonical
@@ -124,11 +124,9 @@ export function isRunLaunchOp(opId: string | undefined): opId is RunLaunchOp {
 }
 
 /**
- * Minimal log-line shape shared by the SSE `run_log` frame and the
- * `GET /runs/:id/logs` list rows — both carry the same `run_logs` columns
- * (the SSE event adds org/space ids we ignore). `level` is open-coded rather
- * than enum'd so a future level can't drop a line; `data` may be a record,
- * the literal `"[payload too large]"`, or absent (non-verbose subscribers).
+ * Minimal log-line shape of the `GET /runs/:id/logs` list rows. `level` is open-coded rather
+ * than enum'd so a future level can't drop a line; `data` may be a record, the literal
+ * `"[payload too large]"`, or absent.
  */
 const runLogLineSchema = z.object({
   id: z.number(),
@@ -212,12 +210,6 @@ export function safeJsonParse(text: string): unknown {
   }
 }
 
-/** Parse one SSE `run_log` frame's `data` string into a log line, or undefined. */
-export function parseRunLogFrame(raw: string): RunLogLine | undefined {
-  const parsed = runLogLineSchema.safeParse(safeJsonParse(raw));
-  return parsed.success ? parsed.data : undefined;
-}
-
 /** Parse one SSE `run_update` frame's `data` string, or undefined. */
 export function parseRunUpdateFrame(raw: string): RunUpdateLite | undefined {
   const parsed = runUpdateLiteSchema.safeParse(safeJsonParse(raw));
@@ -296,10 +288,8 @@ export function mergeLogs(
 
 /**
  * Build the per-run SSE URL. Returns `undefined` when org/space context is
- * missing (the caller then renders the line without live progress).
- * `verbose` is REQUIRED: the server strips `run_log.data` for non-verbose
- * subscribers, so without it the line would show empty log entries. Only the two
- * channels the line reads are declared.
+ * missing (the caller then renders the line without live progress). Only the
+ * channel the line reads is declared.
  */
 export function buildRunSseUrl(args: {
   runId: string;
@@ -314,8 +304,7 @@ export function buildRunSseUrl(args: {
     orgId,
     spaceId,
     runId,
-    verbose: true,
-    channels: ["run_update", "run_log"],
+    channels: ["run_update"],
     viewAs,
   });
 }

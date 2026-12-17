@@ -288,7 +288,7 @@ export function handleSSEMessage(
 }
 
 /**
- * The channels the caller can receive, never the `run_log` firehose; connections reach the cache
+ * The channels the caller can receive; connections reach the cache
  * through the change feed (`use-change-feed.ts`). An effect dep: a new set reopens the stream. Exported for its test. */
 export function globalStreamChannels(caller: { readsRuns: boolean; readsChat: boolean }): string {
   return [

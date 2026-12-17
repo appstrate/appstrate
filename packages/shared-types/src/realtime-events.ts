@@ -52,29 +52,6 @@ export const runUpdateEventSchema = z.object({
 });
 export type RunUpdateEvent = z.infer<typeof runUpdateEventSchema>;
 
-/**
- * `run_log` — emitted by the `notify_run_log_insert` trigger. `data` is the
- * log's JSONB, or the literal string `"[payload too large]"` when the row
- * exceeds the NOTIFY size budget, or omitted for non-verbose subscribers
- * (the server strips it via `stripPayload`).
- */
-export const runLogEventSchema = z.object({
-  id: z.number(),
-  runId: z.string(),
-  orgId: z.string(),
-  spaceId: z.string().nullable(),
-  type: z.string(),
-  level: z.enum(["debug", "info", "warn", "error"]),
-  event: z.string().nullable(),
-  message: z.string().nullable(),
-  data: z
-    .union([z.record(z.string(), z.unknown()), z.string()])
-    .nullable()
-    .optional(),
-  createdAt: z.string(),
-});
-export type RunLogEvent = z.infer<typeof runLogEventSchema>;
-
 /** `run_metric` — application-emitted running cost + cumulative token usage. */
 export const runMetricEventSchema = z.object({
   runId: z.string(),
@@ -212,7 +189,6 @@ export type RequestDoneEvent = z.infer<typeof requestDoneEventSchema>;
  */
 export type RealtimeEvent =
   | { event: "run_update"; data: RunUpdateEvent }
-  | { event: "run_log"; data: RunLogEvent }
   | { event: "run_metric"; data: RunMetricEvent }
   | { event: "connection_update"; data: ConnectionUpdateEvent }
   | { event: "chat_session_update"; data: ChatSessionUpdateEvent }
@@ -222,7 +198,6 @@ export type RealtimeEvent =
 /** The `data` schema of each named frame: what the OpenAPI spec publishes under `x-sse-events`. */
 export const REALTIME_EVENT_SCHEMAS = {
   run_update: runUpdateEventSchema,
-  run_log: runLogEventSchema,
   run_metric: runMetricEventSchema,
   connection_update: connectionUpdateEventSchema,
   chat_session_update: chatSessionUpdateEventSchema,

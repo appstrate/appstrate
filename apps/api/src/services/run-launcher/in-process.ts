@@ -59,6 +59,9 @@ import { registerHostedRun } from "../run-tracker.ts";
 import { startRunHeartbeat } from "../run-heartbeat.ts";
 import { acquireRunSlot, runGateStats } from "../run-loop/run-gate.ts";
 import { openInProcessEventSink } from "../run-loop/in-process-sink.ts";
+import { orderedRunSink } from "./transcript-order.ts";
+import { openTranscriptLive, type TranscriptLiveHost } from "../transcript-live.ts";
+import { recordRunStep, type TranscriptStep } from "../state/transcript.ts";
 import { openRunToolSources, type RunToolHost } from "../run-loop/tool-sources/index.ts";
 import {
   createRunResourceResolver,
@@ -188,6 +191,8 @@ interface InProcessRunInput {
   start: () => Promise<boolean>;
   /** Grace added to `plan.timeout` before the safety net aborts the loop. */
   timeoutBootGraceMs?: number;
+  /** The launch's `warning` steps: stored right after the message that launches the run. */
+  launchSteps?: readonly TranscriptStep[];
   deps?: InProcessRunDeps;
 }
 
@@ -368,6 +373,15 @@ function runInputFiles(runId: string, plan: AppstrateRunPlan): RunInputFile[] {
   }));
 }
 
+/** Best-effort: a step that cannot be stored is logged by the store. */
+async function recordLaunchSteps(
+  runId: string,
+  orgId: string,
+  steps: readonly TranscriptStep[],
+): Promise<void> {
+  for (const step of steps) await recordRunStep({ orgId }, runId, step);
+}
+
 export async function runAgentInProcess(input: InProcessRunInput): Promise<InProcessRunResult> {
   const { runId, orgId, spaceId, plan } = input;
   const deps = input.deps ?? {};
@@ -391,6 +405,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   // The run's published files, when its sandbox gives it a workspace.
   let publisher: WorkspacePublisher | undefined;
   let safetyNet: ReturnType<typeof setTimeout> | undefined;
+  let live: TranscriptLiveHost | undefined;
+  let ordered: { flushHeld(): Promise<void> } | undefined;
   let timedOut = false;
   // The error that ended the loop from inside: the run fails with it.
   let loopFailure: Error | undefined;
@@ -422,7 +438,12 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       logger.info("run stopped before its flip to running — its loop does not start", { runId });
       return stopped;
     }
-    const opened = await openInProcessEventSink(runId);
+    live = await openTranscriptLive({ runId }, runId);
+    const opened = orderedRunSink(await openInProcessEventSink(runId), runId, {
+      ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
+      live,
+    });
+    ordered = opened;
     // What `outputs/` holds is published first, its `file_published` steps ahead of the
     // terminal; the pump beats through it, however long it takes. The loop's own terminal then
     // closes the sink: the pump stops just before, so a tick landing between the two does not
@@ -599,6 +620,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       modelRetry: getEnv().MODEL_RETRY_ENABLED,
       modelCompaction: getEnv().MODEL_COMPACTION_ENABLED,
       toolResultByteLimit: getEnv().TOOL_RESULT_BYTE_LIMIT,
+      onDelta: live.delta,
     };
     const runner = deps.createRunner ? deps.createRunner(options) : new PiRunner(options);
 
@@ -618,6 +640,15 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     return { timedOut, stopRequested: false };
   } finally {
     input.signal.removeEventListener("abort", forward);
+    // A run that never recorded its launch message still keeps its launch's warnings.
+    if (ordered) await ordered.flushHeld();
+    else await recordLaunchSteps(runId, orgId, input.launchSteps ?? []);
+    await live?.close().catch((err) => {
+      logger.warn("in-process run: closing its live transcript failed", {
+        runId,
+        error: getErrorMessage(err),
+      });
+    });
     if (safetyNet) clearTimeout(safetyNet);
     heartbeat?.stop();
     // Ends what may still be open under the loop's signal (a tool call, a remote session).

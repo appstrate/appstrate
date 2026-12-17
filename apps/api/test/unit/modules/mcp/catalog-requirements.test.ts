@@ -561,6 +561,10 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
     [["GET"], "/api/realtime/agents/{packageId}/runs"],
   ]),
   ...rowDecided(
+    "SSE: a run's transcript by `validateSSEAuth` and the run's read rule (`mayReadRun`); a conversation's by the dashboard session cookie alone and the `conversationAccess` hook",
+    [[["GET"], "/api/realtime/transcript"]],
+  ),
+  ...rowDecided(
     "SSE: `validateChangeFeedAuth`, the dashboard session cookie alone; frames by org membership and audience",
     [[["GET"], "/api/realtime/changes"]],
   ),

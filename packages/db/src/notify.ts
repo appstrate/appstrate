@@ -14,7 +14,7 @@ import type { PricingStatus } from "./pricing-status.ts";
  * notification — a trigger would only see one row at a time and
  * couldn't sum across the run.
  *
- * Snake-case keys mirror the existing `run_update` / `run_log_insert`
+ * Snake-case keys mirror the existing `run_update` / `transcript_entry_insert`
  * channels so the realtime subscriber's snake-to-camel mapper handles
  * all three identically.
  */
@@ -290,7 +290,7 @@ function resourceTriggerArgs(entry: ResourceTable): string {
 }
 
 /**
- * Install the NOTIFY trigger functions and triggers: runs, run_logs, transcript_entries
+ * Install the NOTIFY trigger functions and triggers: runs, transcript_entries
  * (`transcript_entry_insert`), integration_connections
  * (`connection_update`), the change-feed tables of {@link RESOURCE_TABLES}, `org_members`
  * (`membership_change`), the grant tables of {@link AUTHZ_TABLES} (`authz_change`) and the
@@ -359,51 +359,6 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
         'started_at', to_char(NEW.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
         'completed_at', to_char(NEW.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
         'duration', NEW.duration
-      )::text);
-      RETURN NEW;
-    END;
-    $$ LANGUAGE plpgsql
-  `);
-
-  // Trigger function for run log inserts
-  await db.execute(drizzleSql`
-    CREATE OR REPLACE FUNCTION notify_run_log_insert()
-    RETURNS TRIGGER AS $$
-    DECLARE
-      _space_id text;
-      _user_id text;
-      _end_user_id text;
-    BEGIN
-      -- The run actor rides along with its space: the SSE fan-out gates each
-      -- log frame on runs:read-all OR ownership, and run_logs itself carries
-      -- no actor column to decide that from.
-      SELECT space_id, user_id, end_user_id
-        INTO _space_id, _user_id, _end_user_id
-        FROM runs WHERE id = NEW.run_id;
-      PERFORM pg_notify('run_log_insert', json_build_object(
-        'id', NEW.id,
-        'run_id', NEW.run_id,
-        'org_id', NEW.org_id,
-        'space_id', _space_id,
-        'user_id', _user_id,
-        'end_user_id', _end_user_id,
-        -- Payload budget: pg_notify raises above 8 000 BYTES, and it raises
-        -- INSIDE this trigger, so an over-long frame aborts the run_logs INSERT
-        -- rather than merely losing a frame. Every free-form column is bounded
-        -- in bytes: message carries agent output, and type / event are
-        -- open-ended by design (modules invent their own progress kinds).
-        -- 100 + 400 + 2 000 plus the 5 000-byte data cap, the fixed keys, the
-        -- ids, the two actor columns and the timestamp stay under the ceiling.
-        'type', notify_text_budget(NEW.type, 100),
-        'level', NEW.level,
-        'event', notify_text_budget(NEW.event, 400),
-        'message', notify_text_budget(NEW.message, 2000),
-        'data', CASE
-          WHEN NEW.data IS NULL THEN NULL
-          WHEN octet_length(NEW.data::text) <= 5000 THEN NEW.data
-          ELSE '"[payload too large]"'::jsonb
-        END,
-        'created_at', to_char(NEW.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
       )::text);
       RETURN NEW;
     END;
@@ -513,17 +468,6 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
           OR OLD.duration IS DISTINCT FROM NEW.duration
         )
         EXECUTE FUNCTION notify_run_change();
-    END $$;
-  `);
-
-  await db.execute(drizzleSql`
-    DO $$ BEGIN
-      IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'run_logs_notify_trigger') THEN
-        DROP TRIGGER run_logs_notify_trigger ON run_logs;
-      END IF;
-      CREATE TRIGGER run_logs_notify_trigger
-        AFTER INSERT ON run_logs
-        FOR EACH ROW EXECUTE FUNCTION notify_run_log_insert();
     END $$;
   `);
 

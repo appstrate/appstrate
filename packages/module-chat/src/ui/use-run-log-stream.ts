@@ -8,8 +8,9 @@
  *  1. `GET /api/runs/:id/logs` — the persisted history, so a panel that mounts
  *     late (reopened conversation, or a `run_and_wait` whose run already
  *     finished) still shows everything.
- *  2. `GET /api/realtime/runs/:id?verbose=true` (`followSseStream`) — the live
- *     tail while the run is in flight. Closed as soon as the run goes terminal.
+ *  2. `GET /api/realtime/runs/:id` (`followSseStream`) — the run's status while
+ *     it is in flight (it carries no log line any more: a run's progress is its
+ *     transcript). Closed as soon as the run goes terminal.
  *  3. `GET /api/files?runId=…&purpose=agent_output` — the AUTHORITATIVE list of
  *     what the run produced, read once the run is terminal. The log history is
  *     read in 1000-row pages up to a page cap, and the end-of-run publication frames
@@ -37,7 +38,6 @@ import {
   mergeLogs,
   mergeRunFiles,
   orgSpaceFromHeaders,
-  parseRunLogFrame,
   parseRunResource,
   parseRunUpdateFrame,
   readRunLogPages,
@@ -368,12 +368,7 @@ export function useRunLogStream(
         if (reconnected && !cancelled) void readRunLogPages(fetchLogPage, apply);
       },
       onFrame: ({ event, data }) => {
-        if (event === "run_log") {
-          const line = parseRunLogFrame(data);
-          if (line) apply([line]);
-        } else if (event === "run_update") {
-          onRunUpdate(data);
-        }
+        if (event === "run_update") onRunUpdate(data);
       },
       // The tail was OPENABLE, not necessarily OPEN. A refusal the server would
       // repeat (a 401, a 403, a proxy answering something other than an event

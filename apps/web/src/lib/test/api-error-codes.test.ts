@@ -170,6 +170,9 @@ const NOT_SURFACED = new Set([
   "shutting_down",
   // A realtime stream's refusal: the dashboard's streams reconnect after `Retry-After`, silently.
   "too_many_streams",
+  // A transcript `warning` step's `data.code` (`run-loop/tool-sources`), not a problem: the step's
+  // own `data.message` is what is shown.
+  "integration_unavailable",
   // RFC 8628 device-flow / token-endpoint answers, read by the CLI. (`access_denied` is one too,
   // but also a provider's answer to a declined consent that a social sign-in page shows: it is in
   // `SOCIAL_AUTH_ERROR_CODES`, with a sentence.)

@@ -475,6 +475,23 @@ export interface FirstMatchHooks {
    * database.
    */
   beforeUsage: (params: BeforeUsageParams) => Promise<UsageRejection | null>;
+  /**
+   * May a user read a conversation (a `chat_sessions` row)? Asked before the platform serves a
+   * conversation's transcript (`GET /api/realtime/transcript?chat_session_id=`), answered by the
+   * module that owns conversations: one rule, the module's own, for its routes and the platform's.
+   * With no module providing it, no conversation is readable.
+   */
+  conversationAccess: (params: ConversationAccessParams) => Promise<boolean>;
+}
+
+/** What {@link FirstMatchHooks.conversationAccess} is asked about. */
+export interface ConversationAccessParams {
+  orgId: string;
+  /** The user reading (a dashboard session; under a role preview, the person previewing). */
+  userId: string;
+  chatSessionId: string;
+  /** The caller's reach in `orgId`, as {@link PlatformServices.reachableSpaces} answers it. */
+  reach: ReachedSpaces;
 }
 
 /**

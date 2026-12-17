@@ -1627,7 +1627,6 @@ export type { SocialProviderId, SmtpConfigView, SocialProviderView } from "./oid
 // (apps/api/src/services/realtime.ts) and on receipt (apps/web realtime hooks).
 export {
   runUpdateEventSchema,
-  runLogEventSchema,
   runMetricEventSchema,
   connectionUpdateEventSchema,
   chatSessionUpdateEventSchema,
@@ -1638,7 +1637,6 @@ export {
   runUpdateToRunPatch,
 } from "./realtime-events.ts";
 export type {
-  RunLogEvent,
   RunMetricEvent,
   RunUpdateEvent,
   RealtimeEvent,

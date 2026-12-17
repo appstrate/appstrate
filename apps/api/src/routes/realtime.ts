@@ -22,7 +22,7 @@ import type {
   StreamCredential,
   StreamIdentity,
 } from "../services/realtime.ts";
-import { ApiError, forbidden, notFound, unauthorized } from "../lib/errors.ts";
+import { ApiError, forbidden, invalidRequest, notFound, unauthorized } from "../lib/errors.ts";
 import { API_KEY_PREFIX, validateApiKey } from "../services/api-keys.ts";
 import { getOrgMember, getUserOrganizations } from "../services/organizations.ts";
 import { ceilingAllows, effectivePermissions, toScopeCeiling } from "../lib/permissions.ts";
@@ -47,6 +47,7 @@ import { canReadEveryRun } from "../lib/run-visibility.ts";
 import {
   CHAT_READ_PERMISSION,
   mayFollowRun,
+  mayReadRun,
   subscribedChannels,
   type RealtimeCaller,
 } from "../services/realtime-access.ts";
@@ -59,6 +60,11 @@ import {
   VIEW_AS_QUERY,
 } from "@appstrate/core/permissions";
 import { logger } from "../lib/logger.ts";
+import type { TranscriptStreamFrame } from "@appstrate/core/transcript";
+import { startTranscriptStream } from "../services/transcript-stream.ts";
+import type { TranscriptReadOwner } from "../services/state/transcript.ts";
+import { callHook } from "../lib/modules/module-loader.ts";
+import { reachedSpaces } from "../lib/reachable-spaces.ts";
 import { MAX_STREAMS_PER_PRINCIPAL, RECONNECT_RETRY_MS } from "../lib/realtime-limits.ts";
 import { isInternalDispatch } from "../lib/internal-dispatch.ts";
 import { getSessionForwardingCookies, sessionRealmOf } from "../lib/auth-cookies.ts";
@@ -67,12 +73,15 @@ import type { AppEnv, OrgRole } from "../types/index.ts";
 /**
  * Hard cap on frames queued for one subscriber before we give up on it.
  *
- * Sized well above any legitimate burst: the loudest producer is `run_log`
- * on a verbose single-run stream, and a run that emits 2 000 unread log
- * frames faster than the socket accepts them is a consumer that has stopped
- * reading, not a fast run.
+ * Sized well above any legitimate burst: the loudest producer is a transcript
+ * stream's live deltas, and a model that streams 2 000 unread pieces faster
+ * than the socket accepts them is a consumer that has stopped reading, not a
+ * fast model.
  */
 const MAX_PENDING_EVENTS = 2_000;
+
+/** A transcript stream's stored entries are paged while fewer than this many frames wait. */
+const TRANSCRIPT_DRAIN_LOW_WATER = 100;
 
 /**
  * How long a single frame write may stay unsettled before the connection is
@@ -111,18 +120,6 @@ function acquireStreamSlot(principal: string): () => void {
 /** A stream's credential, with the moment it stops authenticating on its own (`null`: never). */
 type ExpiringCredential = StreamCredential & { expiresAt: Date | null };
 
-/** Strip large user-content fields from SSE payloads for non-verbose consumers. */
-function stripPayload(evt: RealtimeEvent): Record<string, unknown> {
-  if (evt.event === "run_log") {
-    const { data: _data, ...rest } = evt.data;
-    return rest;
-  }
-  // `run_update` carries no user-content field (the trigger never emits
-  // `result`); `run_metric` is bounded numerics + four ids; `connection_update`
-  // is identifiers + flags — all pass through unmodified.
-  return evt.data;
-}
-
 /**
  * Parse the optional `?channels=` subscription filter.
  *
@@ -152,11 +149,6 @@ interface SSEAuthResult {
   orgId: string;
   /** Effective permissions in the streamed space; each channel and route asks it. */
   permissions: ReadonlySet<string>;
-  /**
-   * Gates debug-level `run_log` events only (services/realtime.ts). Read from
-   * `runs:delete`: every run-channel reader holds a run read, which cannot discriminate.
-   */
-  canReadDebugLogs: boolean;
   /** `runs:read-all`: widens the run channels from the caller's runs to the space's (§3.4). */
   canReadEveryRun: boolean;
   spaceId: string;
@@ -266,7 +258,6 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
       orgId: keyInfo.orgId,
       // The ceilinged set, not `grants`: the key's scopes bound every channel.
       permissions,
-      canReadDebugLogs: permissions.has("runs:delete"),
       canReadEveryRun: canReadEveryRun(permissions),
       spaceId: keyInfo.spaceId,
       credential: { kind: "api_key", id: keyInfo.keyId, expiresAt: keyInfo.expiresAt },
@@ -330,7 +321,6 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
     userId: user.id,
     orgId,
     permissions: grants,
-    canReadDebugLogs: grants.has("runs:delete"),
     canReadEveryRun: canReadEveryRun(grants),
     spaceId,
     credential: session.credential,
@@ -455,7 +445,7 @@ async function readOrgStreamGrants(
   userId: string,
   requested: ReadonlySet<RealtimeChannel> | undefined,
 ): Promise<OrgStreamGrants> {
-  // A requested channel this stream never carries (`run_log`, …) is requested from nowhere.
+  // A requested channel this stream never carries (`run_metric`, …) is requested from nowhere.
   const wanted = new Set<RealtimeChannel>(
     ORG_STREAM_CHANNELS.filter((channel) => requested?.has(channel) ?? true),
   );
@@ -508,7 +498,6 @@ interface SpaceStreamFilter {
   packageId?: string;
   orgId: string;
   spaceId: string;
-  isAdmin: boolean;
   /** Caller's `runs:read-all` grant — see {@link SSEAuthResult.canReadEveryRun}. */
   readAll: boolean;
   /**
@@ -537,7 +526,16 @@ interface SpaceStreamFilter {
 type StreamSubscription =
   | { kind: "space"; filter: SpaceStreamFilter }
   | { kind: "changes"; userId: string; loadOrgIds: () => Promise<Iterable<string>> }
-  | { kind: "org"; grants: OrgStreamGrants };
+  | { kind: "org"; grants: OrgStreamGrants }
+  | {
+      kind: "transcript";
+      /** Starts the subscriber (`startTranscriptStream`); resolves with its stop. */
+      start: (
+        subId: string,
+        send: (frame: TranscriptStreamFrame) => void,
+        drained: () => Promise<void>,
+      ) => Promise<() => Promise<void>>;
+    };
 
 type StreamAuthorization = ReturnType<typeof beginStreamAuthorization>;
 
@@ -560,7 +558,7 @@ const beginAuthorization: MiddlewareHandler<AppEnv> = async (c, next) => {
 };
 
 /**
- * Open an SSE stream for a subscription, with verbose toggle and ping keep-alive. It ends when a
+ * Open an SSE stream for a subscription, with ping keep-alive. It ends when a
  * signal names its `identity` (whose grants and credential it carries, services/realtime.ts), when
  * its credential expires, or when the client goes away; the client reconnects after the `retry:`
  * it was sent and is authorized again.
@@ -570,7 +568,6 @@ function openRealtimeStream(
   subId: string,
   subscription: StreamSubscription,
   identity: StreamIdentity & { credential: ExpiringCredential },
-  verbose: boolean,
   onSubscribe?: (send: (evt: RealtimeEvent) => void) => void | Promise<void>,
 ) {
   const auth = authorizations.get(c)!;
@@ -595,13 +592,27 @@ function openRealtimeStream(
   return streamSSE(c, async (stream) => {
     // Queue + signal so events written by PG NOTIFY callbacks are flushed
     // immediately via the stream's own async context (avoids Bun buffering).
-    const pending: { event: string; data: string }[] = [];
+    const pending: { event: string; data: string; id?: string }[] = [];
     let wake: (() => void) | null = null;
+    // A transcript stream's frames carry no stream id: an entry carries its position, so the
+    // client's `Last-Event-ID` is always the last entry it received.
+    const ownIds = subscription.kind === "transcript";
+    let drainWaiters: (() => void)[] = [];
+    const releaseDrainWaiters = () => {
+      const waiters = drainWaiters;
+      drainWaiters = [];
+      for (const resolve of waiters) resolve();
+    };
+    const drained = (): Promise<void> =>
+      pending.length < TRANSCRIPT_DRAIN_LOW_WATER || ended
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => drainWaiters.push(resolve));
     /** Set once nothing more is sent: dropped for being unable to keep up, or ended by an authorization change. */
     let ended = false;
     const end = () => {
       ended = true;
       pending.length = 0;
+      releaseDrainWaiters();
       wake?.();
     };
 
@@ -616,7 +627,7 @@ function openRealtimeStream(
       ? setTimeout(close, Math.min(expiresAt.getTime() - Date.now(), MAX_TIMER_MS))
       : undefined;
 
-    const send = (evt: RealtimeEvent) => {
+    const enqueueFrame = (frame: { event: string; data: string; id?: string }) => {
       if (ended) return;
       // Backpressure policy — DROP THE SUBSCRIBER, don't grow the server.
       //
@@ -644,10 +655,17 @@ function openRealtimeStream(
         });
         return;
       }
-      const payload = verbose ? evt.data : stripPayload(evt);
-      pending.push({ event: evt.event, data: JSON.stringify(payload) });
+      pending.push(frame);
       wake?.();
     };
+    const send = (evt: RealtimeEvent) =>
+      enqueueFrame({ event: evt.event, data: JSON.stringify(evt.data) });
+    const sendTranscript = (frame: TranscriptStreamFrame) =>
+      enqueueFrame({
+        event: frame.event,
+        data: JSON.stringify(frame.data),
+        ...(frame.event === "entry" ? { id: frame.data.id } : {}),
+      });
 
     if (subscription.kind === "space") {
       addSubscriber({ id: subId, filter: subscription.filter, send });
@@ -670,8 +688,26 @@ function openRealtimeStream(
             subscription.loadOrgIds,
           )
         : null;
+    let stopTranscript: (() => Promise<void>) | undefined;
+    const transcriptStarted =
+      subscription.kind === "transcript"
+        ? subscription.start(subId, sendTranscript, drained).then(
+            (stop) => {
+              stopTranscript = stop;
+              if (ended || stream.aborted) void stop();
+            },
+            (err: unknown) => {
+              logger.warn("Transcript stream could not start", {
+                subId,
+                error: err instanceof Error ? err.message : String(err),
+              });
+              end();
+            },
+          )
+        : null;
     stream.onAbort(() => {
       removeSubscriber(subId);
+      void stopTranscript?.();
       wake?.();
     });
     // Belt-and-braces teardown for half-open connections. Hono only wires its
@@ -707,14 +743,14 @@ function openRealtimeStream(
     //     level so SDK consumers know not to rely on resume.
     // HTML SSE spec: https://html.spec.whatwg.org/multipage/server-sent-events.html
     const lastEventIdHeader = c.req.header("Last-Event-ID");
-    if (lastEventIdHeader !== undefined) {
+    if (lastEventIdHeader !== undefined && !ownIds) {
       logger.debug(
         "SSE reconnect with Last-Event-ID — replay not implemented; resuming on live tail",
         { subId, lastEventIdHeader, ...logContext },
       );
     }
     let nextEventId = 0;
-    const allocateId = (): string => `${subId}:${++nextEventId}`;
+    const allocateId = (): string | undefined => (ownIds ? undefined : `${subId}:${++nextEventId}`);
 
     /**
      * Write one frame with a deadline.
@@ -728,7 +764,7 @@ function openRealtimeStream(
     const writeFrame = async (msg: {
       event: string;
       data: string;
-      id: string;
+      id?: string | undefined;
       retry?: number;
     }): Promise<boolean> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -774,7 +810,7 @@ function openRealtimeStream(
         // Drain any queued events
         while (pending.length > 0) {
           const msg = pending.shift()!;
-          if (!(await writeFrame({ ...msg, id: allocateId() }))) {
+          if (!(await writeFrame({ ...msg, id: msg.id ?? allocateId() }))) {
             logger.warn("SSE write deadline exceeded — closing stalled stream", {
               subId,
               deadlineMs: WRITE_DEADLINE_MS,
@@ -784,6 +820,7 @@ function openRealtimeStream(
           }
           lastWrite = Date.now();
         }
+        releaseDrainWaiters();
         if (ended) break;
 
         // Wait for next event or ping timeout, whichever comes first
@@ -815,6 +852,9 @@ function openRealtimeStream(
     } finally {
       clearTimeout(expiry);
       releaseSlot();
+      releaseDrainWaiters();
+      await transcriptStarted;
+      await stopTranscript?.();
       // Single guaranteed unsubscribe point. `onAbort` covers clean
       // disconnects, but the loop can also exit via the backpressure drop or
       // the write deadline — leaving the subscriber registered would keep the
@@ -896,6 +936,52 @@ async function sendInitialRunSnapshot(
   });
 }
 
+/** A position in a transcript, as `Last-Event-ID` or `?after=` carries it. */
+const POSITION = /^(0|[1-9][0-9]{0,15})$/;
+
+/**
+ * The position the client resumes after: the `Last-Event-ID` a reconnecting `EventSource` sends
+ * (the last entry it received), else `?after=` (the last entry of the page it loaded first).
+ */
+function resumePosition(c: Context<AppEnv>): number | undefined {
+  const header = c.req.header("Last-Event-ID");
+  const [raw, param] =
+    header !== undefined && header !== ""
+      ? [header, "Last-Event-ID"]
+      : [c.req.query("after"), "after"];
+  if (raw === undefined || raw === "") return undefined;
+  const position = POSITION.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(position)) {
+    throw invalidRequest(`${param} must be an entry id (a non-negative integer)`, param);
+  }
+  return position;
+}
+
+/** The owner a transcript stream follows: `runId` or `chat_session_id`, exactly one. */
+function transcriptOwner(c: Context<AppEnv>): TranscriptReadOwner {
+  const runId = c.req.query("runId");
+  const chatSessionId = c.req.query("chat_session_id");
+  if (runId && !chatSessionId) return { runId };
+  if (chatSessionId && !runId) return { chatSessionId };
+  throw invalidRequest(
+    "Name exactly one of runId and chat_session_id",
+    runId ? "chat_session_id" : "runId",
+  );
+}
+
+/** The transcript subscription of `owner`, in `orgId`. */
+function transcriptSubscription(
+  orgId: string,
+  owner: TranscriptReadOwner,
+  afterId: number | undefined,
+): StreamSubscription {
+  return {
+    kind: "transcript",
+    start: (subId, send, drained) =>
+      startTranscriptStream({ id: subId, scope: { orgId }, owner, afterId, send, drained }),
+  };
+}
+
 export function createRealtimeRouter() {
   const router = new Hono<AppEnv>();
   router.use("*", beginAuthorization);
@@ -912,7 +998,6 @@ export function createRealtimeRouter() {
 
     const runId = c.req.param("id")!;
     const subId = `run-${runId}-${crypto.randomUUID().slice(0, 8)}`;
-    const verbose = c.req.query("verbose") === "true";
 
     // Refuse the subscription instead of filtering every frame of it, with the
     // same 404 the HTTP run routes answer: a run the caller may not read must
@@ -932,14 +1017,12 @@ export function createRealtimeRouter() {
           runId,
           orgId: validated.orgId,
           spaceId: validated.spaceId,
-          isAdmin: validated.canReadDebugLogs,
           readAll: validated.canReadEveryRun,
           userId: validated.userId,
           channels: subscribedChannels(caller, parseChannels(c.req.query("channels"))),
         },
       },
       validated,
-      verbose,
       (send) =>
         sendInitialRunSnapshot(runId, { orgId: validated.orgId, spaceId: validated.spaceId }, send),
     );
@@ -953,7 +1036,6 @@ export function createRealtimeRouter() {
 
     const packageId = c.req.param("packageId");
     const subId = `agent-${packageId}-${crypto.randomUUID().slice(0, 8)}`;
-    const verbose = c.req.query("verbose") === "true";
 
     return openRealtimeStream(
       c,
@@ -964,7 +1046,6 @@ export function createRealtimeRouter() {
           packageId,
           orgId: validated.orgId,
           spaceId: validated.spaceId,
-          isAdmin: validated.canReadDebugLogs,
           readAll: validated.canReadEveryRun,
           userId: validated.userId,
           channels: subscribedChannels(
@@ -974,7 +1055,6 @@ export function createRealtimeRouter() {
         },
       },
       validated,
-      verbose,
     );
   });
 
@@ -984,7 +1064,6 @@ export function createRealtimeRouter() {
     if (!validated) throw unauthorized("Invalid session or org");
 
     const subId = `all-run-${crypto.randomUUID().slice(0, 8)}`;
-    const verbose = c.req.query("verbose") === "true";
     // A multiplex, not a run stream: refused only when no requested channel is left.
     const channels = subscribedChannels(
       realtimeCaller(c, validated),
@@ -1002,15 +1081,70 @@ export function createRealtimeRouter() {
         filter: {
           orgId: validated.orgId,
           spaceId: validated.spaceId,
-          isAdmin: validated.canReadDebugLogs,
           readAll: validated.canReadEveryRun,
           userId: validated.userId,
           channels,
         },
       },
       validated,
-      verbose,
     );
+  });
+
+  // GET /api/realtime/transcript — one run's or one conversation's transcript: the stored entries
+  // after the client's position, the message in progress, then what comes.
+  router.get("/transcript", async (c) => {
+    const owner = transcriptOwner(c);
+    const afterId = resumePosition(c);
+    const subId = `transcript-${crypto.randomUUID()}`;
+
+    if ("runId" in owner) {
+      // A run's transcript: the space streams' credentials, and the run's own read rule, refused
+      // with the 404 of `GET /api/runs/{id}`.
+      const validated = await validateSSEAuth(c);
+      if (!validated) throw unauthorized("Invalid session or org");
+      requireRunRead(validated);
+      if (!(await mayReadRun(realtimeCaller(c, validated), owner.runId))) {
+        throw notFound("Run not found");
+      }
+      return openRealtimeStream(
+        c,
+        subId,
+        transcriptSubscription(validated.orgId, owner, afterId),
+        validated,
+      );
+    }
+
+    // A conversation's transcript: the dashboard session alone, as the chat's own routes, and the
+    // conversation's access as the module that owns conversations answers it.
+    refuseNonCookieCredential(
+      c,
+      "A conversation's transcript accepts the dashboard session cookie only",
+    );
+    refuseViewAsHeader(c);
+    const session = await sseSession(c);
+    if (!session) throw unauthorized("Invalid or missing session");
+    const { user } = session;
+    const orgId = c.req.query("orgId");
+    if (!orgId) throw invalidRequest("orgId is required with a session cookie", "orgId");
+    const member = await getOrgMember(orgId, user.id);
+    if (!member) throw forbidden("Not a member of this organization");
+    await enterSessionOrg(c, user, orgId, member.role, c.req.query(VIEW_AS_QUERY));
+    c.set(
+      "orgPermissions",
+      orgHalfFor(c, orgId, member.role, await principalGrants(c, orgId)).orgPermissions,
+    );
+    const readable = await callHook("conversationAccess", {
+      orgId,
+      userId: user.id,
+      chatSessionId: owner.chatSessionId,
+      reach: await reachedSpaces(c, orgId),
+    });
+    if (readable !== true) throw notFound("Conversation not found");
+    return openRealtimeStream(c, subId, transcriptSubscription(orgId, owner, afterId), {
+      userId: user.id,
+      orgId,
+      credential: session.credential,
+    });
   });
 
   // GET /api/realtime/changes — the caller's change feed: `resource_change` hints for the orgs
@@ -1027,7 +1161,6 @@ export function createRealtimeRouter() {
         loadOrgIds: async () => (await getUserOrganizations(userId)).map((org) => org.id),
       },
       identity,
-      false,
     );
   });
 
@@ -1078,7 +1211,6 @@ export function createOrgRealtimeRouter() {
       `org-${crypto.randomUUID()}`,
       { kind: "org", grants },
       { userId: user.id, orgId, credential: session.credential },
-      false,
     );
   });
   return router;

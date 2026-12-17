@@ -28,6 +28,7 @@
 
 import type { AppstrateModule, ModuleInitContext } from "@appstrate/core/module";
 import {
+  conversationReadable,
   createChatRouter,
   createSessionSchema,
   updateSessionSchema,
@@ -178,6 +179,11 @@ const chatModule: AppstrateModule = {
   // produced — see `run-reconcile.ts` for the liveness rule and its trade-offs.
   // Event errors are isolated by the loader; the catch is only here so a failure
   // leaves a trace instead of vanishing.
+  // The platform's transcript stream asks the session routes' own rule.
+  hooks: {
+    conversationAccess: conversationReadable,
+  },
+
   events: {
     onRunStatusChange: async (params) => {
       if (params.status === "started") return;

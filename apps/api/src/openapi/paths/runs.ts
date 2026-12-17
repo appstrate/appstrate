@@ -1214,6 +1214,74 @@ const canonicalRunsPaths = {
       },
     },
   },
+  "/api/runs/{id}/transcript": {
+    get: {
+      operationId: "getRunTranscript",
+      tags: ["Runs"],
+      summary: "Get a run's transcript",
+      description:
+        'One page of the run\'s transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: the user message that launched it, the assistant messages, the tool messages and the steps the platform recorded. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous (one sequence across every transcript). The same entries stream live on `GET /api/realtime/transcript?runId=`. Rate-limited to 120/min per identity.',
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        { name: "id", in: "path", required: true, schema: { type: "string" } },
+        {
+          name: "after",
+          in: "query",
+          required: false,
+          schema: { type: "string", pattern: "^(0|[1-9][0-9]{0,15})$" },
+          description:
+            "Return only the entries after this entry id. Anything but a non-negative integer is a 400.",
+        },
+        {
+          name: "limit",
+          in: "query",
+          required: false,
+          schema: { type: "integer", minimum: 1, maximum: 1000, default: 200 },
+          description: "Maximum number of entries to return. Defaults to 200.",
+        },
+      ],
+      responses: {
+        "200": {
+          description: "Transcript entries (list envelope)",
+          headers: {
+            ...STD_RESPONSE_HEADERS,
+            Link: { $ref: "#/components/headers/Link" },
+            RateLimit: { $ref: "#/components/headers/RateLimit" },
+            "RateLimit-Policy": { $ref: "#/components/headers/RateLimitPolicy" },
+          },
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["object", "data", "hasMore"],
+                properties: {
+                  object: { type: "string", enum: ["list"] },
+                  data: {
+                    type: "array",
+                    items: { $ref: "#/components/schemas/TranscriptEntry" },
+                  },
+                  hasMore: {
+                    type: "boolean",
+                    description:
+                      'True when more entries follow this page — the `Link; rel="next"` header carries the next page\'s URL.',
+                  },
+                },
+              },
+            },
+          },
+        },
+        "400": {
+          $ref: "#/components/responses/ValidationError",
+          description: "`after` or `limit` malformed or out of range (`param` names it).",
+        },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "429": { $ref: "#/components/responses/RateLimited" },
+      },
+    },
+  },
   "/api/runs/{id}/cancel": {
     post: {
       operationId: "cancelRun",

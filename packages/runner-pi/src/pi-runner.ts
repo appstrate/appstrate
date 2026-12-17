@@ -50,6 +50,7 @@ import {
   createTranscriptDriver,
   type DrivableSession,
   type TranscriptDriver,
+  type TranscriptDelta,
   type TranscriptDriverOptions,
   type TranscriptStepEntry,
 } from "./transcript/driver.ts";
@@ -279,6 +280,11 @@ export interface PiRunnerOptions {
    * to its response, before each part's own `TRANSCRIPT_PART_BYTE_LIMIT`. Default `DEFAULT_TOOL_RESULT_BYTE_LIMIT`.
    */
   toolResultByteLimit?: number;
+  /**
+   * The pieces of the assistant message being streamed, as they arrive; never stored (the settled
+   * message is a transcript entry). For a host that shows the message live.
+   */
+  onDelta?: (delta: TranscriptDelta) => void;
   /**
    * The loop runs in a host process, not in a workspace of its own: no Pi built-in tool (read,
    * bash, edit, write, grep, find, ls), no skills directory, and credentials held in memory for
@@ -743,6 +749,7 @@ export class PiRunner {
         ...(this.opts.toolResultByteLimit !== undefined
           ? { toolResultByteLimit: this.opts.toolResultByteLimit }
           : {}),
+        ...(this.opts.onDelta ? { onDelta: this.opts.onDelta } : {}),
         toolPresentation: (toolName, args) =>
           presentationOf(session.getToolDefinition(toolName), args),
         ...(signal ? { stopSignal: signal } : {}),

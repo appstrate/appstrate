@@ -155,7 +155,7 @@ const LEDGER: Record<ContractMember, LedgerEntry> = {
   },
   hooks: {
     kind: "extension",
-    owners: ["oidc", "module-billing", "module-codex", "module-claude-code"],
+    owners: ["oidc", "module-billing", "module-chat", "module-codex", "module-claude-code"],
   },
   events: { kind: "extension", owners: ["webhooks", "mcp", "module-billing", "module-chat"] },
   features: {
@@ -241,6 +241,7 @@ const LEDGER: Record<ContractMember, LedgerEntry> = {
  */
 const HOOK_LEDGER: Record<HookMember, NamedLedgerEntry> = {
   beforeUsage: { owners: ["module-billing"] },
+  conversationAccess: { owners: ["module-chat"] },
   beforeSignup: { owners: ["oidc"] },
   afterSignup: { owners: ["oidc"] },
 };

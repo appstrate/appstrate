@@ -91,7 +91,6 @@ describe("run-metric-broadcaster (integration)", () => {
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
         runId,
-        isAdmin: true,
       },
       send,
     });
@@ -137,7 +136,6 @@ describe("run-metric-broadcaster (integration)", () => {
           orgId: ctx.orgId,
           spaceId: ctx.defaultSpaceId,
           runId,
-          isAdmin: true,
         },
         send: resolve,
       });
@@ -163,7 +161,6 @@ describe("run-metric-broadcaster (integration)", () => {
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
         runId,
-        isAdmin: true,
       },
       send,
     });
@@ -194,7 +191,6 @@ describe("run-metric-broadcaster (integration)", () => {
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
         runId,
-        isAdmin: true,
       },
       send,
     });
@@ -237,13 +233,12 @@ describe("run-metric-broadcaster (integration)", () => {
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
         runId,
-        isAdmin: true,
       },
       send: sendOurs,
     });
     addSubscriber({
       id: "sub-other",
-      filter: { readAll: true, orgId: "intruder-org", spaceId: "intruder-space", isAdmin: true },
+      filter: { readAll: true, orgId: "intruder-org", spaceId: "intruder-space" },
       send: sendOther,
     });
 
@@ -267,7 +262,6 @@ describe("run-metric-broadcaster (integration)", () => {
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
         runId,
-        isAdmin: true,
       },
       send,
     });
@@ -375,7 +369,6 @@ describe("run-metric-broadcaster (integration)", () => {
           orgId: ctx.orgId,
           spaceId: ctx.defaultSpaceId,
           runId,
-          isAdmin: true,
         },
         send,
       });
@@ -412,7 +405,6 @@ describe("run-metric-broadcaster (integration)", () => {
           orgId: ctx.orgId,
           spaceId: ctx.defaultSpaceId,
           runId,
-          isAdmin: true,
         },
         send,
       });
@@ -569,7 +561,6 @@ describe("run-metric-broadcaster (integration)", () => {
           orgId: ctx.orgId,
           spaceId: ctx.defaultSpaceId,
           runId,
-          isAdmin: true,
         },
         send,
       });
@@ -623,7 +614,6 @@ describe("run-metric-broadcaster (integration)", () => {
           orgId: ctx.orgId,
           spaceId: ctx.defaultSpaceId,
           runId,
-          isAdmin: true,
         },
         send,
       });
@@ -697,7 +687,6 @@ describe("run-metric-broadcaster (integration)", () => {
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
         runId,
-        isAdmin: true,
       },
       send,
     });
@@ -758,7 +747,7 @@ describe("run-metric-broadcaster (integration)", () => {
     trackSubscriber(subId);
     addSubscriber({
       id: subId,
-      filter: { readAll: true, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, isAdmin: true },
+      filter: { readAll: true, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
       send,
     });
 

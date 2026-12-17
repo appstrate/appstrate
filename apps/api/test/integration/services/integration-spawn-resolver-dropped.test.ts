@@ -15,7 +15,7 @@
  *   1. `resolveIntegrationSpawns` returns every drop on `dropped[]` with a
  *      machine-readable `reason` (the resolver stays free of DB writes, so it
  *      remains testable without a run row).
- *   2. `recordDroppedIntegrations` turns each entry into ONE `warning` step of
+ *   2. `droppedIntegrationSteps` turns each entry into ONE `warning` step of
  *      the run's transcript — the marker the run page reads back. It runs after
  *      `createRun` because `transcript_entries.run_id` is a hard FK.
  */
@@ -24,12 +24,13 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { integrationConnections } from "@appstrate/db/schema";
 import { warningSteps } from "../../helpers/transcript.ts";
+import { recordRunStep } from "../../../src/services/state/transcript.ts";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 
 import type { DroppedIntegration } from "../../../src/services/integration-spawn-resolver.ts";
 import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import {
-  recordDroppedIntegrations,
+  droppedIntegrationSteps,
   INTEGRATION_DROPPED_EVENT,
 } from "../../../src/services/run-context-builder.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
@@ -340,7 +341,19 @@ describe("resolveIntegrationSpawns — dropped[] degradation marker", () => {
   });
 });
 
-describe("recordDroppedIntegrations — warning step", () => {
+/** The steps the launch hands its loop, stored as the loop stores them. */
+async function recordDroppedIntegrations(
+  scope: { orgId: string },
+  runId: string,
+  dropped: readonly DroppedIntegration[],
+  unbound: Parameters<typeof droppedIntegrationSteps>[1] = [],
+): Promise<void> {
+  for (const step of droppedIntegrationSteps(dropped, unbound)) {
+    await recordRunStep(scope, runId, step);
+  }
+}
+
+describe("droppedIntegrationSteps — warning step", () => {
   let ctx: TestContext;
 
   beforeEach(async () => {

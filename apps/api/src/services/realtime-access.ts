@@ -14,10 +14,11 @@ import { canReadRuns } from "@appstrate/core/permissions";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
-import type { RunLogEvent } from "@appstrate/shared-types";
-import { addSubscriber, removeSubscriber, REALTIME_CHANNELS } from "./realtime.ts";
+import { toPublicTranscriptEntry, type PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { addTranscriptSubscriber, removeSubscriber, REALTIME_CHANNELS } from "./realtime.ts";
+import { readTranscriptEntry } from "./state/transcript.ts";
 import type { RealtimeChannel } from "./realtime.ts";
-import { canReadEveryRun, readsRun } from "../lib/run-visibility.ts";
+import { readsRun } from "../lib/run-visibility.ts";
 import type { Permission } from "../lib/permissions.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { logger } from "../lib/logger.ts";
@@ -47,7 +48,6 @@ export const CHAT_READ_PERMISSION = "chat:read" as Permission;
  */
 const CHANNEL_REQUIREMENTS: Record<RealtimeChannel, (caller: RealtimeCaller) => boolean> = {
   run_update: readsRuns,
-  run_log: readsRuns,
   run_metric: readsRuns,
   connection_update: (caller) => caller.ceilingAllows("integrations:read"),
   chat_session_update: (caller) => caller.permissions.has(CHAT_READ_PERMISSION),
@@ -87,48 +87,72 @@ export async function mayFollowRun(caller: RealtimeCaller, runId: string): Promi
 }
 
 /**
- * Deliver the `run_log` frames of `runId` to `onLog` until the returned
- * function is called. Same gates as the SSE run stream — {@link subscribedChannels}
- * and {@link mayFollowRun} — with debug-level lines excluded. The subscriber
- * registers once the visibility check resolves; stopping before that registers
- * nothing. Every API instance LISTENs to the shared PostgreSQL, so the frames
- * arrive whichever instance the run's logs are written from.
+ * May this caller read `runId`'s transcript? A run read, and the run's read rule (RBAC spec §3.4), as
+ * `GET /api/runs/{id}` applies it: a run id with no row in the caller's space answers `false`.
  */
-export function followRunLogs(
+export async function mayReadRun(caller: RealtimeCaller, runId: string): Promise<boolean> {
+  if (!readsRuns(caller)) return false;
+  const [row] = await db
+    .select({ userId: runs.userId, endUserId: runs.endUserId })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.id, runId),
+        eq(runs.orgId, caller.scope.orgId),
+        eq(runs.spaceId, caller.scope.spaceId),
+      ),
+    )
+    .limit(1);
+  return row !== undefined && readsRun(caller.permissions, caller.actor, row);
+}
+
+/**
+ * Deliver each entry appended to `runId`'s transcript to `onEntry` until the returned function is
+ * called, read as the API serves it (no reasoning signature). The run's read rule
+ * ({@link mayReadRun}) is asked once, before anything is delivered; stopping before it answered
+ * registers nothing. Every API instance LISTENs to the shared PostgreSQL, so the entries arrive
+ * whichever instance stores them.
+ */
+export function followRunTranscript(
   caller: RealtimeCaller,
   runId: string,
-  onLog: (log: RunLogEvent) => void,
-  mayFollow: (caller: RealtimeCaller, runId: string) => Promise<boolean> = mayFollowRun,
+  onEntry: (entry: PublicTranscriptEntry) => void,
+  deps: {
+    mayRead?: (caller: RealtimeCaller, runId: string) => Promise<boolean>;
+    read?: typeof readTranscriptEntry;
+  } = {},
 ): () => void {
-  const subId = `run-log-${runId}-${crypto.randomUUID().slice(0, 8)}`;
-  const channels = subscribedChannels(caller, new Set(["run_log"]));
+  const mayRead = deps.mayRead ?? mayReadRun;
+  const read = deps.read ?? readTranscriptEntry;
+  const subId = `run-transcript-${runId}-${crypto.randomUUID().slice(0, 8)}`;
+  const scope = { orgId: caller.scope.orgId };
   let stopped = false;
-  if (channels.size > 0) {
-    void mayFollow(caller, runId)
-      .then((allowed) => {
-        if (!allowed || stopped) return;
-        addSubscriber({
-          id: subId,
-          filter: {
-            runId,
-            orgId: caller.scope.orgId,
-            spaceId: caller.scope.spaceId,
-            isAdmin: false,
-            readAll: canReadEveryRun(caller.permissions),
-            ...(caller.actor.type === "end_user"
-              ? { endUserId: caller.actor.id }
-              : { userId: caller.actor.id }),
-            channels,
-          },
-          send: (evt) => {
-            if (evt.event === "run_log") onLog(evt.data);
-          },
-        });
-      })
-      .catch((err: unknown) => {
-        logger.warn("realtime: run log follow failed", { runId, error: getErrorMessage(err) });
+  let chain: Promise<void> = Promise.resolve();
+  void mayRead(caller, runId)
+    .then((allowed) => {
+      if (!allowed || stopped) return;
+      addTranscriptSubscriber({
+        id: subId,
+        orgId: scope.orgId,
+        owner: { runId },
+        onInsert: (entryId) => {
+          chain = chain
+            .then(async () => {
+              const entry = await read(scope, { runId }, entryId);
+              if (entry && !stopped) onEntry(toPublicTranscriptEntry(entry));
+            })
+            .catch((err: unknown) => {
+              logger.warn("realtime: transcript entry read failed", {
+                runId,
+                error: getErrorMessage(err),
+              });
+            });
+        },
       });
-  }
+    })
+    .catch((err: unknown) => {
+      logger.warn("realtime: run transcript follow failed", { runId, error: getErrorMessage(err) });
+    });
   return () => {
     stopped = true;
     removeSubscriber(subId);

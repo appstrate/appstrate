@@ -133,18 +133,36 @@ export async function recordRunStep(
   }
 }
 
+function ownedBy(scope: OrgScope, owner: TranscriptReadOwner) {
+  return [
+    eq(transcriptEntries.orgId, scope.orgId),
+    "runId" in owner
+      ? eq(transcriptEntries.runId, owner.runId)
+      : eq(transcriptEntries.chatSessionId, owner.chatSessionId),
+  ];
+}
+
+/** The entry of `owner` at position `id`; `null` when `owner` holds none there. */
+export async function readTranscriptEntry(
+  scope: OrgScope,
+  owner: TranscriptReadOwner,
+  id: number,
+): Promise<TranscriptEntry | null> {
+  const [row] = await db
+    .select({ id: transcriptEntries.id, entry: transcriptEntries.entry })
+    .from(transcriptEntries)
+    .where(and(eq(transcriptEntries.id, id), ...ownedBy(scope, owner)))
+    .limit(1);
+  return row ? { ...row.entry, id: String(row.id) } : null;
+}
+
 /** The entries of `owner` after position `afterId`, in order, at most `limit`. */
 export async function listTranscriptEntries(
   scope: OrgScope,
   owner: TranscriptReadOwner,
   page: { afterId?: number; limit: number },
 ): Promise<TranscriptEntry[]> {
-  const filters = [
-    eq(transcriptEntries.orgId, scope.orgId),
-    "runId" in owner
-      ? eq(transcriptEntries.runId, owner.runId)
-      : eq(transcriptEntries.chatSessionId, owner.chatSessionId),
-  ];
+  const filters = ownedBy(scope, owner);
   if (page.afterId !== undefined) filters.push(gt(transcriptEntries.id, page.afterId));
   const rows = await db
     .select({ id: transcriptEntries.id, entry: transcriptEntries.entry })

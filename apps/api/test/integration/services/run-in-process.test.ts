@@ -27,7 +27,11 @@ import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import { PLATFORM_MODEL_TRANSPORT, PiRunner, type PiRunnerOptions } from "@appstrate/runner-pi";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
-import { executeAgentInBackground } from "../../../src/services/run-launcher/execute-background.ts";
+import {
+  executeAgentInBackground,
+  type ExecuteAgentInBackgroundInput,
+} from "../../../src/services/run-launcher/execute-background.ts";
+import { warningStep } from "../../../src/services/state/transcript.ts";
 import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import {
   runAgentInProcess,
@@ -331,7 +335,11 @@ const LONG_LIVED = () => ({ accessToken: "subscription-token", expiresAt: Date.n
 function launch(
   runId: string,
   plan: AppstrateRunPlan,
-  extra: { timeoutBootGraceMs?: number; deps?: InProcessRunDeps } = {},
+  extra: {
+    timeoutBootGraceMs?: number;
+    deps?: InProcessRunDeps;
+    launchSteps?: ExecuteAgentInBackgroundInput["launchSteps"];
+  } = {},
 ) {
   const context: ExecutionContext = { runId, input: {}, memories: [] };
   const { deps, ...rest } = extra;
@@ -478,12 +486,46 @@ describe("in-process run", () => {
         .where(eq(transcriptEntries.runId, runId))
         .orderBy(asc(transcriptEntries.id))
     ).map((row) => row.entry);
-    const started = entries.findIndex(
-      (entry) => entry.kind === "step" && entry.data.message === "loop starting",
-    );
-    expect(started).toBeGreaterThanOrEqual(0);
-    expect(JSON.stringify(entries.slice(started + 1))).toContain('"name":"read_resource"');
+    // The transcript opens on the message that launched the run.
+    expect(entries[0]).toMatchObject({ kind: "message", role: "user" });
+    expect(JSON.stringify(entries.slice(1))).toContain('"name":"read_resource"');
     expectReleased(runId);
+  });
+
+  it("stores the launch's warnings right after the message that launched the run", async () => {
+    const runId = await seedPendingRun();
+    const launchSteps = [
+      warningStep("model_fallback", "first warning", {}),
+      warningStep("integration_dropped", "second warning", {}, "info"),
+    ];
+    await launch(runId, buildPlan(), { launchSteps });
+    expect((await statusOf(runId))?.status).toBe("success");
+
+    const entries = (
+      await db
+        .select({ entry: transcriptEntries.entry })
+        .from(transcriptEntries)
+        .where(eq(transcriptEntries.runId, runId))
+        .orderBy(asc(transcriptEntries.id))
+    ).map((row) => row.entry);
+    expect(entries[0]).toMatchObject({ kind: "message", role: "user" });
+    expect(entries.slice(1, 3)).toEqual(launchSteps);
+    // No platform breadcrumb: every step is one the run's reader is told something by.
+    expect(entries.filter((entry) => entry.kind === "step" && entry.type === "log")).toEqual([]);
+  });
+
+  it("keeps the launch's warnings of a run stopped before its loop started", async () => {
+    const runId = await seedPendingRun();
+    await db.update(runs).set({ status: "cancelled" }).where(eq(runs.id, runId));
+    const launchSteps = [warningStep("model_fallback", "kept", {})];
+    await launch(runId, buildPlan(), { launchSteps });
+    const entries = (
+      await db
+        .select({ entry: transcriptEntries.entry })
+        .from(transcriptEntries)
+        .where(eq(transcriptEntries.runId, runId))
+    ).map((row) => row.entry);
+    expect(entries).toEqual(launchSteps);
   });
 
   it("writes no usage row of its own on the proxy route: the llm-proxy is the producer", async () => {

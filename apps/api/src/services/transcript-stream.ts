@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * One subscriber of a transcript stream (`GET /api/realtime/transcript`): the stored entries of
+ * one owner after the position the client holds, then the message in progress, then what comes.
+ * The route has decided the caller may read the owner; this only orders the frames.
+ *
+ * No gap, no duplicate. The two live sources are subscribed BEFORE the stored entries are read:
+ * the appends (`transcript_entry_insert`, positions only) and the host's frames (pub/sub, see
+ * `transcript-live.ts`). What they deliver while the store is paged is held, then handled in
+ * arrival order once the page is sent; an append is read by its position and skipped when that
+ * position was sent already. A `settled` frame first reads what was stored since the last entry
+ * sent, so the message's entry always precedes it.
+ */
+
+import {
+  toPublicTranscriptEntry,
+  type TranscriptDelta,
+  type TranscriptEntry,
+  type TranscriptLiveFrame,
+  type TranscriptStreamFrame,
+} from "@appstrate/core/transcript";
+import { getErrorMessage } from "@appstrate/core/errors";
+import { logger } from "../lib/logger.ts";
+import type { OrgScope } from "../lib/scope.ts";
+import { addTranscriptSubscriber, removeSubscriber } from "./realtime.ts";
+import {
+  listTranscriptEntries,
+  readTranscriptEntry,
+  type TranscriptReadOwner,
+} from "./state/transcript.ts";
+import { requestTranscriptSnapshot, subscribeTranscriptLive } from "./transcript-live.ts";
+
+/** Entries read per page of the stored transcript. */
+const PAGE_SIZE = 200;
+
+/** Deltas held for a message whose snapshot has not arrived yet; past it the oldest are dropped. */
+const MAX_HELD_DELTAS = 2_000;
+
+type LiveInput = { kind: "insert"; id: number } | { kind: "live"; frame: TranscriptLiveFrame };
+
+export interface TranscriptStreamParams {
+  /** The subscriber id, unique per stream. */
+  id: string;
+  scope: OrgScope;
+  owner: TranscriptReadOwner;
+  /** The last entry the client holds; absent: from the first. */
+  afterId: number | undefined;
+  send: (frame: TranscriptStreamFrame) => void;
+  /** Resolves once what was sent is written: the stored transcript is paged at the client's pace. */
+  drained: () => Promise<void>;
+}
+
+/** Start the stream; resolves with its stop once the stored entries are sent. */
+export async function startTranscriptStream(
+  params: TranscriptStreamParams,
+): Promise<() => Promise<void>> {
+  const { id, scope, owner, afterId, send, drained } = params;
+  const floor = afterId ?? 0;
+  const sent = new Set<number>();
+  let lastSent = floor;
+  /** Per message key, the last `seq` forwarded. */
+  const forwarded = new Map<string, number>();
+  /** Per message key, deltas past a gap, waiting for the snapshot that fills it. */
+  const held = new Map<string, TranscriptDelta[]>();
+  let stopped = false;
+  let replaying = true;
+  const backlog: LiveInput[] = [];
+  let chain: Promise<void> = Promise.resolve();
+
+  const sendEntry = (entry: TranscriptEntry): void => {
+    const position = Number(entry.id);
+    if (position <= floor || sent.has(position)) return;
+    sent.add(position);
+    if (position > lastSent) lastSent = position;
+    send({ event: "entry", data: toPublicTranscriptEntry(entry) });
+  };
+
+  /** Send every entry stored after the last one sent. */
+  const catchUp = async (): Promise<void> => {
+    for (;;) {
+      const page = await listTranscriptEntries(scope, owner, {
+        afterId: lastSent,
+        limit: PAGE_SIZE,
+      });
+      if (stopped) return;
+      for (const entry of page) sendEntry(entry);
+      if (page.length < PAGE_SIZE) return;
+      await drained();
+    }
+  };
+
+  /** Forward the held deltas of `key` that now follow without a gap. */
+  const flushHeld = (key: string): void => {
+    const waiting = held.get(key);
+    if (!waiting) return;
+    waiting.sort((a, b) => a.seq - b.seq);
+    let last = forwarded.get(key) ?? 0;
+    const rest: TranscriptDelta[] = [];
+    for (const delta of waiting) {
+      if (delta.seq <= last) continue;
+      if (delta.seq === last + 1) {
+        send({ event: "delta", data: delta });
+        last = delta.seq;
+      } else rest.push(delta);
+    }
+    forwarded.set(key, last);
+    if (rest.length > 0) held.set(key, rest);
+    else held.delete(key);
+  };
+
+  const handleLive = async (frame: TranscriptLiveFrame): Promise<void> => {
+    const key = frame.data.message;
+    switch (frame.event) {
+      case "partial": {
+        if (frame.data.seq <= (forwarded.get(key) ?? 0)) return;
+        send(frame);
+        forwarded.set(key, frame.data.seq);
+        flushHeld(key);
+        return;
+      }
+      case "delta": {
+        const last = forwarded.get(key) ?? 0;
+        if (frame.data.seq <= last) return;
+        if (frame.data.seq === last + 1) {
+          send(frame);
+          forwarded.set(key, frame.data.seq);
+          flushHeld(key);
+          return;
+        }
+        // Joined mid-message: the snapshot asked for fills the gap.
+        const waiting = held.get(key) ?? [];
+        waiting.push(frame.data);
+        if (waiting.length > MAX_HELD_DELTAS) waiting.shift();
+        held.set(key, waiting);
+        return;
+      }
+      case "settled":
+        await catchUp();
+        if (stopped) return;
+        forwarded.delete(key);
+        held.delete(key);
+        send(frame);
+        return;
+    }
+  };
+
+  const handle = async (input: LiveInput): Promise<void> => {
+    if (stopped) return;
+    if (input.kind === "live") return handleLive(input.frame);
+    if (input.id <= floor || sent.has(input.id)) return;
+    const entry = await readTranscriptEntry(scope, owner, input.id);
+    if (entry && !stopped) sendEntry(entry);
+  };
+
+  const enqueue = (input: LiveInput): void => {
+    if (stopped) return;
+    if (replaying) {
+      backlog.push(input);
+      return;
+    }
+    chain = chain.then(() =>
+      handle(input).catch((err: unknown) => {
+        logger.warn("transcript stream: a live frame failed", {
+          subscriberId: id,
+          error: getErrorMessage(err),
+        });
+      }),
+    );
+  };
+
+  addTranscriptSubscriber({
+    id,
+    orgId: scope.orgId,
+    owner,
+    onInsert: (entryId) => enqueue({ kind: "insert", id: entryId }),
+  });
+  let stopLive: (() => Promise<void>) | undefined;
+  const stop = async (): Promise<void> => {
+    stopped = true;
+    removeSubscriber(id);
+    await stopLive?.();
+  };
+  try {
+    stopLive = await subscribeTranscriptLive(owner, (frame) => enqueue({ kind: "live", frame }));
+    await requestTranscriptSnapshot(owner);
+    await catchUp();
+  } catch (err) {
+    await stop();
+    throw err;
+  }
+  replaying = false;
+  for (const input of backlog.splice(0)) enqueue(input);
+  return stop;
+}

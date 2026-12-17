@@ -363,10 +363,15 @@ property of the call site. `packages/core/src/module.ts` splits the map in two
 (`FirstMatchHooks` / `BroadcastHooks`); the platform's two dispatchers are typed
 to accept only their own half, so the wrong-mode call does not compile.
 
-- **First-match-wins hooks** (`callHook`, `FirstMatchHooks`): `beforeUsage`.
-  Only the first module providing it is called; its answer is authoritative.
-  `beforeUsage` gates metered LLM usage on a surface — a discriminated union
-  over `run` (agent run) and `chat` (chat turn). One verdict is wanted, so a
+- **First-match-wins hooks** (`callHook`, `FirstMatchHooks`): `beforeUsage`,
+  `conversationAccess`. Only the first module providing one is called; its
+  answer is authoritative. `beforeUsage` gates metered LLM usage on a surface —
+  a discriminated union over `run` (agent run) and `chat` (chat turn).
+  `conversationAccess` answers whether a user may read a conversation (its
+  `orgId`, `userId`, `chatSessionId` and the caller's `reach`), for the
+  platform's transcript stream (`GET /api/realtime/transcript?chat_session_id=`);
+  the module that owns conversations provides it (`@appstrate/module-chat`), and
+  with none no conversation's transcript is served. One verdict is wanted, so a
   second implementer would need a merge rule the contract does not define.
 - **Broadcast hooks** (`callAllHooks`, `BroadcastHooks`): `beforeSignup`,
   `afterSignup`. **Every** module providing them is called, in load order, and
