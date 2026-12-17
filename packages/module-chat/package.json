@@ -31,22 +31,22 @@
     "test": "bun test test/"
   },
   "dependencies": {
-    "@ai-sdk/react": "^4.0.196",
+    "@ai-sdk/react": "^4.0.201",
     "@appstrate/core": "workspace:*",
     "@appstrate/db": "workspace:*",
     "@appstrate/mcp-transport": "workspace:*",
     "@appstrate/runner-pi": "workspace:*",
     "@appstrate/ui": "workspace:*",
-    "@assistant-ui/core": "^0.3.38",
-    "@assistant-ui/react": "^0.15.38",
-    "@assistant-ui/react-ai-sdk": "^1.4.25",
+    "@assistant-ui/core": "^0.3.41",
+    "@assistant-ui/react": "^0.15.40",
+    "@assistant-ui/react-ai-sdk": "^1.4.26",
     "@assistant-ui/react-lexical": "^0.2.25",
-    "@assistant-ui/react-markdown": "^0.14.26",
+    "@assistant-ui/react-markdown": "^0.14.27",
     "@lexical/history": "^0.54.0",
     "@lexical/plain-text": "^0.54.0",
     "@lexical/react": "^0.54.0",
     "@lexical/utils": "^0.54.0",
-    "ai": "^7.1.1",
+    "ai": "^7.1.5",
     "assistant-stream": "^0.3.26",
     "drizzle-orm": "^0.45.4",
     "file-type": "^22.3.0",
@@ -67,7 +67,7 @@
     "@appstrate/env": "workspace:*",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "lucide-react": "^1.88.0",
+    "lucide-react": "^1.91.0",
     "react-dom": "^19.3.1"
   }
 }
