@@ -3,7 +3,8 @@
  * A remote integration whose connection is optional (`_meta["dev.appstrate/connection"]`) outside
  * a run: with nothing in reach its server (a fake one on loopback, reached through the operator's
  * `EGRESS_ALLOW_INTERNAL_HOSTS` opt-in) is listed, called and synchronized without a credential;
- * every other selection outcome answers as for any integration, before any exchange.
+ * every other selection outcome answers as for any integration, before any exchange. A required
+ * connection's server is read the same way by the snapshot refresh and the server sync alone.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -20,9 +21,16 @@ import { seedApiKey } from "../../helpers/seed.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import { flushRedis } from "../../helpers/redis.ts";
-import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
+import {
+  authHeaders,
+  createTestContext,
+  memberContext,
+  type TestContext,
+} from "../../helpers/auth.ts";
+import { seedShares } from "../../helpers/connection-shares.ts";
 import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-server.ts";
 import {
+  bearerApiKeyAuth,
   bearerOauthAuth,
   seedProxyConnection,
   seedProxyIntegration,
@@ -209,9 +217,10 @@ describe("an integration whose connection is optional, outside a run", () => {
       expect(body.unlisted).toEqual([]);
       expect(open.requests.length).toBeGreaterThan(0);
       expect(open.requests.every((r) => r.headers.get("authorization") === null)).toBe(true);
-      // The snapshot the listing wrote is the shared one, judged beside the caller's connections.
+      // The snapshot the listing wrote is the shared one, judged beside the caller's connections:
+      // a server read without a connection writes it for any integration declaring auths.
       expect(toolSnapshotConnectionIds(browse(open), [{ id: "c1" }])).toEqual([null, "c1"]);
-      expect(toolSnapshotConnectionIds(browse(open, false), [{ id: "c1" }])).toEqual(["c1"]);
+      expect(toolSnapshotConnectionIds(browse(open, false), [{ id: "c1" }])).toEqual([null, "c1"]);
     });
 
     it("is called without a credential, journaled without a connection", async () => {
@@ -473,5 +482,201 @@ describe("an integration whose connection is optional, outside a run", () => {
     const called = await call("read");
     expect([called.status, called.body.code]).toEqual([404, "credential_not_found"]);
     expect(exchanges()).toBe(0);
+  });
+
+  describe("a required connection, its server read (listing, identity) with nothing in reach", () => {
+    /** {@link browse}'s server behind an ordinary auth: no flag, the connection required. */
+    const required = (server: FakeMcpServer, url = server.url): IntegrationManifest => {
+      const manifest = browse(server, false);
+      const { _meta: _auth, ...oauth } = manifest.auths!.oauth as Record<string, unknown>;
+      return {
+        ...manifest,
+        source: { kind: "remote", remote: { url, transport: "streamable-http" } },
+        auths: { oauth },
+      } as unknown as IntegrationManifest;
+    };
+
+    const refresh = async (
+      key: string,
+      body: Record<string, unknown> = {},
+      extra: Record<string, string> = {},
+    ) => {
+      const res = await getTestApp().request(`/api/integrations/${ID}/tool-snapshot/refresh`, {
+        method: "POST",
+        headers: { ...headers(key, extra), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return {
+        status: res.status,
+        body: (await res.json()) as Problem & {
+          tool_snapshot?: { connection_id: string | null; tool_count: number };
+        },
+      };
+    };
+
+    const discover = async () => {
+      const res = await getTestApp().request(`/api/integrations/${ID}/discover`, {
+        method: "POST",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      return { status: res.status, body: (await res.json()) as Problem };
+    };
+
+    const detailSnapshot = async () => {
+      const res = await getTestApp().request(`/api/integrations/${ID}`, {
+        headers: authHeaders(ctx),
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { tool_snapshot: { connection_id: string | null } | null })
+        .tool_snapshot;
+    };
+
+    let readKey: string;
+    beforeEach(async () => {
+      readKey = await seedKey(["credential-proxy:call-own", "integrations:read"]);
+    });
+
+    it("lists the server without a credential into the shared snapshot, which the detail and policy read", async () => {
+      await seedProxyIntegration(ctx, required(open));
+      expect((await verdict()).status).toBe("none");
+
+      const refreshed = await refresh(readKey);
+      expect(refreshed.status).toBe(200);
+      expect(refreshed.body.tool_snapshot).toMatchObject({ connection_id: null, tool_count: 2 });
+      expect(open.requests.length).toBeGreaterThan(0);
+      expect(open.requests.every((r) => r.headers.get("authorization") === null)).toBe(true);
+      expect((await detailSnapshot())?.connection_id).toBeNull();
+
+      const policy = await getTestApp().request(`/api/integrations/${ID}/tool-policy`, {
+        headers: authHeaders(ctx),
+      });
+      const listed = ((await policy.json()) as { listed: { name: string }[] }).listed;
+      expect(listed.map((tool) => tool.name).sort()).toEqual(["operate", "read"]);
+
+      // Nothing is journaled on a connection, and none exists.
+      const rows = await journaledCalls(ctx, ID);
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((row) => row.connectionId === null)).toBe(true);
+      expect(await db.select().from(integrationConnections)).toEqual([]);
+    });
+
+    it("synchronizes the server's identity without a credential", async () => {
+      await seedProxyIntegration(ctx, required(open));
+      const synced = await discover();
+      expect(synced.status).toBe(200);
+      expect(open.requests.length).toBeGreaterThan(0);
+      expect(open.requests.every((r) => r.headers.get("authorization") === null)).toBe(true);
+    });
+
+    it("answers the server's 401 as upstream_connection_required carrying the connect, recording nothing", async () => {
+      await seedProxyIntegration(ctx, required(gated));
+      const connectKey = await seedKey([
+        "credential-proxy:call-own",
+        "integrations:read",
+        "integrations:connect",
+      ]);
+      const refreshed = await refresh(connectKey, {}, OFFERS);
+      expect([refreshed.status, refreshed.body.code, refreshed.body.upstream_status]).toEqual([
+        502,
+        "upstream_connection_required",
+        401,
+      ]);
+      const [item] = refreshed.body.errors!;
+      expect(item).toMatchObject({ code: "not_connected", auth_key: "oauth" });
+      expect(new URL(String(item!.connect_url)).pathname).toBe("/api/integrations/connect/start");
+      expect(gated.requests.every((r) => r.headers.get("authorization") === null)).toBe(true);
+      expect(await detailSnapshot()).toBeNull();
+
+      const synced = await discover();
+      expect([synced.status, synced.body.code]).toEqual([502, "upstream_connection_required"]);
+    });
+
+    it("keeps a bare 403 a bad_gateway", async () => {
+      await seedProxyIntegration(ctx, required(forbidden));
+      const refreshed = await refresh(readKey);
+      expect([refreshed.status, refreshed.body.code]).toEqual([502, "bad_gateway"]);
+    });
+
+    it("is not attempted when the URL renders only from a connection's variables", async () => {
+      // An api_key auth: an oauth2 one's authorization server would be discovered per connection.
+      await seedProxyIntegration(ctx, {
+        ...remoteIntegrationManifest({
+          name: ID,
+          url: "{$variable.base_url}/mcp",
+          tools_policy: { read: {} },
+          auths: { api_key: bearerApiKeyAuth(["{$variable.base_url}/**"]) },
+        }),
+        variables: {
+          schema: {
+            type: "object",
+            properties: { base_url: { type: "string" } },
+            required: ["base_url"],
+          },
+        },
+      } as IntegrationManifest);
+
+      const refreshed = await refresh(readKey);
+      expect([refreshed.status, refreshed.body.code]).toEqual([404, "credential_not_found"]);
+      const synced = await discover();
+      expect([synced.status, synced.body.code]).toEqual([409, "integration_not_connected"]);
+      expect(exchanges()).toBe(0);
+    });
+
+    it("never calls a tool without a connection, the shared snapshot recorded or not", async () => {
+      await seedProxyIntegration(ctx, required(open));
+      expect((await refresh(readKey)).status).toBe(200);
+      open.requests.length = 0;
+
+      const called = await call("read");
+      expect([called.status, called.body.code]).toEqual([404, "credential_not_found"]);
+      const listed = await list({ integration_package_id: ID });
+      expect(listed.body.tools.filter((tool) => tool.kind === "remote")).toEqual([]);
+      expect(listed.body.not_ready.map((entry) => entry.integration_package_id)).toEqual([ID]);
+      expect(exchanges()).toBe(0);
+    });
+
+    it("lists through a connection in reach, the later listing summarising the detail", async () => {
+      await seedProxyIntegration(ctx, required(open));
+      expect((await refresh(readKey)).body.tool_snapshot?.connection_id).toBeNull();
+      const id = await seedProxyConnection(ctx, ID, "oauth", { access_token: TOKEN });
+      open.requests.length = 0;
+
+      const refreshed = await refresh(readKey);
+      expect(refreshed.body.tool_snapshot?.connection_id).toBe(id);
+      expect(open.requests.length).toBeGreaterThan(0);
+      expect(open.requests.every((r) => r.headers.get("authorization") === `Bearer ${TOKEN}`)).toBe(
+        true,
+      );
+      expect((await detailSnapshot())?.connection_id).toBe(id);
+    });
+
+    it("never goes without a credential on any other selection outcome, before any exchange", async () => {
+      await seedProxyIntegration(ctx, required(open));
+      readKey = await seedKey([
+        "credential-proxy:call",
+        "credential-proxy:call-own",
+        "integrations:read",
+      ]);
+      // A colleague's connection shared into the space, which `credential-proxy:call` reaches: a
+      // choice, never bypassed.
+      const colleague = await memberContext(ctx, "member");
+      const theirs = await seedProxyConnection(colleague, ID, "oauth", { access_token: TOKEN });
+      await seedShares(theirs, [ctx.defaultSpaceId]);
+      expect((await refresh(readKey)).body.code).toBe("must_choose_connection");
+
+      // The caller's own connection, flagged for reconnection.
+      const own = await seedProxyConnection(ctx, ID, "oauth", { access_token: TOKEN }, "acct-2");
+      await db
+        .update(integrationConnections)
+        .set({ needsReconnection: true })
+        .where(eq(integrationConnections.id, own));
+      expect((await refresh(readKey)).body.code).toBe("needs_reconnection");
+
+      // A connection named that is not the caller's to use.
+      const named = await refresh(readKey, { connection_id: crypto.randomUUID() });
+      expect([named.status, named.body.code]).toEqual([404, "credential_not_found"]);
+      expect(exchanges()).toBe(0);
+    });
   });
 });

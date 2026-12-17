@@ -1433,6 +1433,7 @@ export function createIntegrationsRouter() {
   // The server's tools, listed again now, into the snapshot: what the editor and a space's policy
   // read. Read access to the integration plus the right to call outside a run, whether or not the
   // server is authenticated: the listing is a call of the caller's, written to a snapshot others read.
+  // A listing calls no tool: with no connection in reach it goes without a credential (`listing`).
   router.post(
     "/:packageId{@[^/]+/[^/]+}/tool-snapshot/refresh",
     rateLimit(10),
@@ -1450,6 +1451,7 @@ export function createIntegrationsRouter() {
         manifest,
         ...(body.connection_id ? { connectionId: body.connection_id } : {}),
         fresh: true,
+        listing: true,
       });
       if (!catalog.listed) {
         const detail = `The server of integration '${packageId}' could not be listed${catalog.listingFailure ? ` (${catalog.listingFailure})` : ""}.`;

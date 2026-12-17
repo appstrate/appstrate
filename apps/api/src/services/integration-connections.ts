@@ -132,7 +132,6 @@ import {
   displayAccountId,
   allowsUndeclaredTools,
   isUnauthenticatedIntegration,
-  isConnectionOptional,
   declaredConnectionRequirement,
   partitionScopesByAuthCatalog,
   readDefaultTools,
@@ -456,6 +455,8 @@ type ConnectionSelectionContext = {
   spaceDefaults?: Record<string, DefaultState>;
   /** The tool the call runs, when it names one: the selection then serves it (`proxyRequirement`). */
   tool?: string;
+  /** The call only reads the server's listing: nothing in reach serves it without a credential. */
+  listing?: boolean;
   /** How the caller names a connection; the header when omitted. */
   naming?: ConnectionNaming;
 } & ProxySelectionPath;
@@ -567,7 +568,12 @@ export async function selectConnection(
   }
 
   const { resolved, errors, servedWithoutConnection } = resolveConnections({
-    requirements: [proxyRequirement(packageId, manifest, context.tool)],
+    requirements: [
+      {
+        ...proxyRequirement(packageId, manifest, context.tool),
+        ...(context.listing ? { listing: true } : {}),
+      },
+    ],
     accessibleConnections: rows,
     pins: [],
     spaceDefaults: defaults,
@@ -3331,16 +3337,16 @@ function summariseToolSnapshot(
 
 /**
  * The snapshot targets that judge a space's tool catalog: the one shared target of an
- * unauthenticated integration, otherwise the caller's listed connections, plus the shared target
- * when the connection is optional (a listing without a credential writes it).
+ * unauthenticated integration, otherwise the caller's listed connections and the shared target,
+ * which a listing without a credential writes (an optional connection, or a server read with
+ * nothing in reach).
  */
 export function toolSnapshotConnectionIds(
   manifest: IntegrationManifest,
   connections: readonly { id: string }[],
 ): (string | null)[] {
   if (isUnauthenticatedIntegration(manifest)) return [null];
-  const ids = connections.map((c) => c.id);
-  return isConnectionOptional(manifest) ? [null, ...ids] : ids;
+  return [null, ...connections.map((c) => c.id)];
 }
 
 /** Marketplace detail view: the manifest and the per-auth status for the calling actor. */

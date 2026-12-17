@@ -126,6 +126,12 @@ export interface IntegrationRequirement {
   requiredAuthKey?: string;
   /** Effective selection (`tools[]`, else `default_tools`); absent → any auth serves it. */
   effectiveTools?: readonly string[] | "*";
+  /**
+   * A read of the server's listing (its tools, its identity), never a tool call: served without
+   * a credential as an optional connection is ({@link servedWithoutConnection}), since an MCP
+   * client sends without a token and reads a 200 or a 401.
+   */
+  listing?: boolean;
 }
 
 /**
@@ -308,6 +314,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
       actorEndUserId: input.actorEndUserId ?? null,
       noFallback: input.noFallback,
       noServeWithoutConnection: input.noServeWithoutConnection,
+      listing: req.listing,
       auth,
       ...(availableAuthKeys ? { availableAuthKeys } : {}),
     });
@@ -347,6 +354,7 @@ interface ResolveOneArgs {
   actorEndUserId: string | null;
   noFallback?: boolean;
   noServeWithoutConnection?: boolean;
+  listing?: boolean;
   /** Already applied to the candidates; kept to name the connect target on `not_connected`. */
   auth: AuthFilter;
   /** Set when the dep's `auth_key` filtered out every live row: the auths those rows use. */
@@ -542,14 +550,16 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
 }
 
 /**
- * THE optional-connection rule: no `auth_key` required, no candidate at all, own or shared, and a
- * selection that is not only `api_call`/`api_upload` tools (each always injects a connection). A
- * choice to make, a connection to reconnect or a layer's `[]` (any explicit layer) never falls back.
+ * THE optional-connection rule: an optional connection, or a listing read of any integration
+ * ({@link IntegrationRequirement.listing}); no `auth_key` required, no candidate at all, own or
+ * shared, and a selection that is not only `api_call`/`api_upload` tools (each always injects a
+ * connection). A choice to make, a connection to reconnect or a layer's `[]` (any explicit layer)
+ * never falls back.
  */
 function servedWithoutConnection(args: ResolveOneArgs): boolean {
   return (
     !args.noServeWithoutConnection &&
-    isConnectionOptional(args.manifest) &&
+    (args.listing === true || isConnectionOptional(args.manifest)) &&
     args.auth.requiredAuthKey === undefined &&
     args.candidates.length === 0 &&
     !selectsOnlyApiCallTools(args.manifest, args.agentTools)

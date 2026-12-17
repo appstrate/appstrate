@@ -108,8 +108,8 @@ interface ReadCatalog {
 
 /**
  * Holds no credential and decides no access: read only with a connection the selection chose, or
- * without one (an unauthenticated integration, or an optional connection served without one),
- * a catalog then the same for every caller.
+ * without one (an unauthenticated integration, an optional connection served without one, or a
+ * listing read with nothing in reach), a catalog then the same for every caller.
  */
 const catalogCache = createCache<ReadCatalog>({
   name: "remote-integration-tools",
@@ -183,16 +183,21 @@ export async function loadStreamableRemote(
  * The caller's connection, selected as `proxyCall` selects it (for `tool` when given), and the
  * server URL rendered from its variables (AFPS §7.12). An unauthenticated integration binds no
  * connection (`null`): one named is refused before any exchange. Nor does an optional connection
- * served without one (the resolver's rule).
+ * served without one (the resolver's rule), nor a `listing` read with nothing in reach, unless
+ * the URL renders only from a connection's variables.
  */
 export async function resolveRemoteConnection(
   input: Pick<RemoteToolsInput, "scope" | "actor" | "reach" | "integrationId" | "connectOffers"> & {
     connectionId?: string;
+    /** Reads the server's listing and calls no tool: see {@link listRemoteTools}. */
+    listing?: boolean;
   },
   manifest: IntegrationManifest,
   tool?: string,
 ): Promise<ResolvedRemote> {
   const unauthenticated = isUnauthenticatedIntegration(manifest);
+  const listing =
+    input.listing === true && tool === undefined && renderRemoteSource(manifest, null) !== null;
   const selection: ConnectionSelection | null = unauthenticated
     ? null
     : await selectConnection(input.integrationId, manifest, input.connectionId ?? null, {
@@ -201,6 +206,7 @@ export async function resolveRemoteConnection(
         reach: input.reach,
         naming: "connection_id",
         ...(tool !== undefined ? { tool } : {}),
+        ...(listing ? { listing } : {}),
       }).catch(async (err: unknown) => {
         throw await withConnectOffers(err, input);
       });
@@ -416,7 +422,7 @@ export function catalogUnavailable(
 
 export interface RemoteToolCatalog {
   tools: ServerTool[];
-  /** The connection the catalog was read through; `null` for an unauthenticated integration. */
+  /** The connection the catalog was read through; `null` when read without one. */
   connectionId: string | null;
   listed: boolean;
   /**
@@ -449,6 +455,11 @@ export async function listRemoteTools(
     policy?: ToolSpacePolicy;
     /** The connection the caller already resolved: used as is, not selected again. */
     resolved?: ResolvedRemote;
+    /**
+     * A read of the server's tools that calls none (the snapshot refresh): with nothing in reach,
+     * listed without a credential, as an MCP client does, a 401 answering `upstream_connection_required`.
+     */
+    listing?: boolean;
   },
 ): Promise<RemoteToolCatalog> {
   const manifest = streamableRemote(input.integrationId, input.manifest);
