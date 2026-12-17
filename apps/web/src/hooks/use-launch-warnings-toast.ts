@@ -9,6 +9,7 @@ import { authStore } from "../stores/auth-store";
 import { useIntegrationNames } from "./use-integrations";
 import { useRowSpaceGrants } from "./use-permissions";
 import { useCanReach } from "./use-can-reach";
+import { useAppConfig } from "./use-app-config";
 import { splitPackageRef } from "../lib/package-paths";
 import {
   connectActionHref,
@@ -36,6 +37,7 @@ export function useLaunchWarningsToast() {
   const integrationNames = useIntegrationNames();
   const grants = useRowSpaceGrants();
   const canReach = useCanReach();
+  const { localIntegrations } = useAppConfig().features;
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const workingSpaceId = useCurrentSpaceId();
@@ -62,7 +64,7 @@ export function useLaunchWarningsToast() {
     warnings: readonly LaunchWarning[],
     spaceId: string | null,
   ) => {
-    const skills = skillScriptsToast(warnings);
+    const skills = skillScriptsToast(warnings, localIntegrations);
     if (skills) toast.warning(skills.message, { description: skills.description });
     // Checked first: a launch without warnings costs no name lookup.
     const integrationIds = warnedIntegrationIds(warnings);

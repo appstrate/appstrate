@@ -1120,6 +1120,8 @@
   "launchWarnings.skillScripts_other": "Les skills {{names}} ne peuvent pas exécuter leurs scripts",
   "launchWarnings.skillScriptsCause_one": "Cet agent s'exécute sans sandbox : déclarez l'intégration Sandbox pour que le skill puisse lancer ses scripts.",
   "launchWarnings.skillScriptsCause_other": "Cet agent s'exécute sans sandbox : déclarez l'intégration Sandbox pour que les skills puissent lancer leurs scripts.",
+  "launchWarnings.skillScriptsNoSandbox_one": "Cette instance n'a pas de sandbox : le skill s'exécute sans ses scripts.",
+  "launchWarnings.skillScriptsNoSandbox_other": "Cette instance n'a pas de sandbox : les skills s'exécutent sans leurs scripts.",
   "noneChosenBy.adminPin": "choix d'un admin",
   "noneChosenBy.runOverride": "choix pour ce run",
   "noneChosenBy.scheduleOverride": "choix de la planification",

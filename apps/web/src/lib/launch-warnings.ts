@@ -199,9 +199,14 @@ export function launchWarningsToast(input: {
 
 const SKILL_FIELD = "skills.";
 
-/** The toast of the skills whose scripts the run cannot execute, or `null` when none is warned. */
+/**
+ * The toast of the skills whose scripts the run cannot execute, or `null` when none is warned.
+ * `sandboxAvailable`: this instance has a sandbox backend (`features.localIntegrations`); without
+ * one, declaring the Sandbox integration would only make the launch refuse, so the cause says so.
+ */
 export function skillScriptsToast(
   warnings: readonly LaunchWarning[],
+  sandboxAvailable: boolean,
 ): { message: string; description: string } | null {
   const ids = [
     ...new Set(
@@ -217,6 +222,11 @@ export function skillScriptsToast(
       count: ids.length,
       names: ids.join(", "),
     }),
-    description: i18n.t("launchWarnings.skillScriptsCause", { ns: "agents", count: ids.length }),
+    description: i18n.t(
+      sandboxAvailable
+        ? "launchWarnings.skillScriptsCause"
+        : "launchWarnings.skillScriptsNoSandbox",
+      { ns: "agents", count: ids.length },
+    ),
   };
 }
