@@ -21,7 +21,7 @@ The space where you create a package becomes its **home**. Every organization pa
 
 - Only people who can write in the home space edit its draft, publish or restore versions, or delete it. Being in another space that uses it grants nothing.
 - Outside its home, a package runs its **latest published version**. The draft runs only for people who can write it.
-- `GET /api/packages/{scope}/{name}/home` locates a package from its id alone: its type, whether you may edit, delete or share it, and the spaces you can read it from. The CLI uses it.
+- `GET /api/packages/{scope}/{name}/home` locates a package from its id alone: its type, whether you may edit, delete or share it, and the spaces where it is placed and you can see it. The CLI uses it.
 - `PUT /api/packages/{scope}/{name}/home` moves the home. You must hold the type's `write` permission in **both** spaces. The destination can never be a personal space.
 
 ```bash
@@ -86,6 +86,7 @@ curl -X DELETE https://your-instance/api/spaces/spc_.../packages/@acme/support-t
 - If the package is not placed in the space yet, activation can share the package into the space in the same step, when you also hold `<type>:share` in the home space. An API key activates only what is already placed.
 - **Deactivation never deletes anything.** The space keeps its model, proxy, generation settings and stored input values, so activating the package again restores them. Only withdrawing the share removes them.
 - `PATCH /api/spaces/{id}/packages/{scope}/{name}` configures a placed package (`modelId`, `proxyId`, `generation` and `run_size`). It has no `enabled` field: activation is its own act.
+- Reading a package's content (its detail, versions, files and archive, or forking it) needs the type's read permission (`agents:read`, `skills:read`, `integrations:read`) in **one** space where the package is placed, whichever space the request names. The request's space only decides what the detail shows for that space: whether it runs there and its `availability`, which is `null` when the package is not placed there and absent when you lack the type's read there. Without that read anywhere the package is placed, the answer is `404`, as for an unknown id. `agents:run` alone opens an agent's summary (its inputs, outputs and integrations), never its prompt or skills. An API key reads from its own space only.
 - A deactivated agent answers `404 agent_not_active_in_space` on launch and schedule creation, while its detail and runs stay readable. A [schedule](/features/scheduling) of a deactivated agent produces visible failed runs and stays armed, so reactivating resumes it.
 
 Each placement reports `via` (`home`, `shared`, `organization`, `system`) and `state` (`active`, `inactive`, `none`). `inactive` means the space's own row says off, either switched off or placed by someone who could not switch it on there. `none` means no row and a deployment default of off.

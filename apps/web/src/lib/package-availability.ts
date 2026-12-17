@@ -65,3 +65,23 @@ export function availabilityLabel(
     ? { key: keys.sharedBy, params: { name: shared_by.name } }
     : { key: keys.shared, params: {} };
 }
+
+/** Why the package does not run in the working space: switched off there, or not placed there. */
+export type OffHere = "inactive" | "unplaced" | null;
+
+/**
+ * What a skill's page says of the working space: only that it is not placed there. Switched off
+ * there, its availability card says it and its menu switches it on.
+ */
+export function skillOffHere(detail: { availability?: PackageAvailability | null }): OffHere {
+  return detail.availability === null ? "unplaced" : null;
+}
+
+/** A detail's answer for the space it was read from (`availability` is `null` where not placed). */
+export function offHere(detail: {
+  active: boolean;
+  availability?: PackageAvailability | null;
+}): OffHere {
+  if (detail.availability === null) return "unplaced";
+  return detail.active ? null : "inactive";
+}

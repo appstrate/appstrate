@@ -167,6 +167,19 @@ describe("spanningRouteVerdict", () => {
     expect(spanningRouteVerdict("/o/:org/s/:space/schedules/:id", TWO, false)).toBeUndefined();
   });
 
+  it("opens a package's page where some space reads its content, in a space too", () => {
+    const spaces = [space("spc_a", ["runs:read"]), space("spc_b", ["skills:read"])];
+    expect(spanningRouteVerdict("/o/:org/s/:space/skills/:scope/:name", spaces, false)).toBe(
+      "granted",
+    );
+    expect(spanningRouteVerdict("/o/:org/s/:space/integrations/:scope/:name", spaces, false)).toBe(
+      "denied",
+    );
+    expect(opensInScope("/o/:org/s/:space/skills/:scope/:name", spaces, "spc_a")).toBe(true);
+    // CONTROL: the list stays the working space's.
+    expect(opensInScope("/o/:org/s/:space/skills", spaces, "spc_a")).toBe(false);
+  });
+
   it("leaves a list to the working space outside « Tous les espaces »", () => {
     expect(spanningRouteVerdict("/o/:org/s/:space/files", TWO, false)).toBeUndefined();
   });

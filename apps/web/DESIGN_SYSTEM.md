@@ -351,7 +351,8 @@ only the open tab's panel.
    it acts at once in the only space that fits, asks in the space step (`SpaceStepDialog`, through
    `useSpaceAction` / `useSpaceStep`, § 9) when several fit, and is not offered when none fits.
    Build it with `components/space-deed.ts`, and never twice on one page: an integration's « Activer » is its
-   header button, not a menu entry. Placing a package (activate, deactivate, remove) is not one in
+   header button, not a menu entry, and a package switched off or not placed here has it in its
+   band (`PackageOffHereAlert`), never also in its menu. Placing a package (activate, deactivate, remove) is not one in
    « Tous les espaces »: there every placement deed leads to the package sheet's « Accès » tab
    (on Studio pages one « Gérer l'accès… » entry), which decides every space at once: under « Toute l'organisation » it keeps the list, each space
    switched on or off there, with no add nor remove. A reader without the home's share acts per
@@ -397,8 +398,8 @@ only the open tab's panel.
    tool review in « Tous les espaces » is the organization's own policy, not a space's decisions.
 
 3. **The band** between the header and the tabs, for a **present state that
-   blocks and asks for an act** only: a model missing, an agent switched off
-   here (`AgentInactiveAlert`), a schedule the platform disabled. An `Alert`
+   blocks and asks for an act** only: a model missing, a package switched off
+   or not placed here (`PackageOffHereAlert`), a schedule the platform disabled. An `Alert`
    (`packages/ui`) — see § 8 « Notice »; its button goes in `action`. What _happened_ (a run's failure, an integration that lost its
    connection mid-run, files not saved) is never a band: it opens the run's
    overview as a `HealthCard` (`components/run-detail/run-warnings.tsx`).
@@ -1120,7 +1121,10 @@ surface that picks a model uses this component.
 - A choice lists only what the caller may pick (an actor who can run agents, a
   connection the actor can reach).
 - Who reaches a route is declared once in `lib/route-access.ts` and enforced by
-  `RouteGate`; read permissions with `usePermissions().can(...)`. A route the
+  `RouteGate`; read permissions with `usePermissions().can(...)`. A package's Studio page
+  (`readsAcrossSpaces`) opens where some space of the reader's grants its read, whatever the
+  space in the address: its content answers from any space where it is placed (RBAC spec §6.8),
+  and what it does in the working space gates itself there. A route the
   caller may not open says so (`NoAccessState`, in a small dialog when it
   is the catalogue, which has no pane to sit in); a route that does not exist here (module not
   loaded, team-space page in a personal space, an address that matches nothing)

@@ -581,7 +581,9 @@ describe("authorization server chosen per connection (AFPS §7.3)", () => {
     const { res } = await beginHosted(base);
     const { redirect_url } = (await res.json()) as { redirect_url: string };
     const callback = await authorize(redirect_url);
-    const plain = await app.request(`/api/integrations/callback${callback.search}`);
+    // The page renders in the reader's language: read it in English.
+    const english = { headers: { "Accept-Language": "en" } };
+    const plain = await app.request(`/api/integrations/callback${callback.search}`, english);
     expect(await plain.text()).toContain("did not come from the authorization server");
     // The refusal burned the state: the genuine response no longer completes either.
     await app.request(callback.pathname + callback.search);
@@ -592,7 +594,7 @@ describe("authorization server chosen per connection (AFPS §7.3)", () => {
       ((await second.res.json()) as { redirect_url: string }).redirect_url,
     );
     cb2.searchParams.set("iss", "https://gitlab.com");
-    const forged = await app.request(cb2.pathname + cb2.search);
+    const forged = await app.request(cb2.pathname + cb2.search, english);
     expect(await forged.text()).toContain("did not come from the authorization server");
     expect(await db.select().from(integrationConnections)).toHaveLength(0);
     expect(forge.tokenRequests).toHaveLength(0);

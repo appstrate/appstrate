@@ -580,7 +580,9 @@ describe("Agents API", () => {
       expect(body.id).toBe("@myorg/default-installed");
     });
 
-    it("returns 404 from custom space when agent is not installed", async () => {
+    it("serves the content from a custom space where the agent is not placed, projected there", async () => {
+      // Homed in the default space, where the caller reads agents: the content read holds
+      // wherever the request enters; the custom space only decides the per-space projection.
       await seedAgent({ id: "@myorg/custom-hidden", orgId: ctx.orgId, createdBy: ctx.user.id });
 
       const customApp = await seedSpace({
@@ -593,7 +595,12 @@ describe("Agents API", () => {
         headers: { ...authHeaders(ctx), "X-Space-Id": customApp.id },
       });
 
-      expect(res.status).toBe(404);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        id: "@myorg/custom-hidden",
+        active: false,
+        availability: null,
+      });
     });
 
     it("returns 200 from custom space when agent is installed", async () => {

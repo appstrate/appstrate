@@ -178,11 +178,16 @@ for (const type of ["agent", "skill"] as const) {
       });
     });
 
-    it("404s on a package homed in another space and placed nowhere else", async () => {
+    it("answers null for a package homed in another space and placed nowhere else", async () => {
+      // The caller reads it in its home: the content is served, the request's space carries
+      // no placement to describe.
       const res = await app.request(`/api/packages/${SEGMENT[type]}/${shared}`, {
         headers: authHeaders(ctx),
       });
-      expect(res.status).toBe(404);
+      expect(res.status, await res.clone().text()).toBe(200);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body.availability).toBeNull();
+      if (type === "agent") expect(body.active).toBe(false);
     });
   });
 }

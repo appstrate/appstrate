@@ -49,12 +49,15 @@ export function callerReachableSpaces(
   c: Context<AppEnv>,
   orgId: string,
   orgRole: OrgRole | undefined = callerOrgRole(c, orgId),
+  /** The space a read addresses (a `skill://` URI's): entered in place of the request's, only when the set holds it. */
+  enters?: string,
 ): Promise<ReachableSpace[]> {
   const pin = dispatchPin(c)?.spaceId;
-  if (pin !== undefined || c.get("credentialSpaceIds") === undefined) {
+  const set = c.get("credentialSpaceIds");
+  if (pin !== undefined || set === undefined) {
     return reachPinnedTo(c, orgId, orgRole, pin);
   }
-  const entered = c.get("space")?.id;
+  const entered = enters !== undefined && set.includes(enters) ? enters : c.get("space")?.id;
   return entered ? reachPinnedTo(c, orgId, orgRole, entered) : Promise.resolve([]);
 }
 

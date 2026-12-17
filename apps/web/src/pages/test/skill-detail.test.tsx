@@ -195,6 +195,17 @@ describe("the skill's Studio page", () => {
     expect(html).not.toContain(t("skillPage.availability.served"));
   });
 
+  it("says a skill read from another of the reader's spaces is not in this one", () => {
+    // Its content answers from `spc_b`; the space read from never placed it.
+    const html = renderPage(false, <SkillDetailPage />, (qc) => {
+      seedDetail(qc, skillDetail({ availability: null, space_ids: ["spc_b"] }));
+    });
+    expect(html).toContain(t("detail.unplacedHere"));
+    expect(html).toContain("Prend des notes de réunion.");
+    expect(html).not.toContain(i18n.t("settings:packages.availability.here"));
+    expect(html).not.toContain(t("detail.deactivatedHere"));
+  });
+
   it("names, in « Tous les espaces », the spaces it is active in, never the agents", () => {
     const html = renderPage(true, <SkillDetailPage />, (qc) => {
       seedDetail(qc);
@@ -210,7 +221,7 @@ describe("the skill's Studio page", () => {
     expectNoAgentsBlock(html);
   });
 
-  it("answers the unreadable page where the space does not hold the skill", () => {
+  it("answers the unreadable page, naming no space, where no space of the reader's reads the skill", () => {
     const html = renderPage(false, <SkillDetailPage />, (qc) => {
       // The failed read stands: the page mounts on it rather than retrying it.
       qc.setDefaultOptions({ queries: { retryOnMount: false } });
@@ -225,7 +236,7 @@ describe("the skill's Studio page", () => {
           error: new ApiError("not_found", "Package not found", 404),
         });
     });
-    expect(html).toContain(t("skillPage.notInSpace.hint"));
+    expect(html).toContain(i18n.t("common:error.resourceUnavailableHintAcross"));
     expect(html).toContain('href="/o/acme/s/spc_a/skills"');
   });
 });
@@ -259,6 +270,18 @@ describe("the skill page's Actions", () => {
     });
     expect(probe("activate", row)).toContain("<p>shown|</p>");
     expect(probe("deactivate", row)).toContain("<p>none</p>");
+  });
+
+  it("leaves « Activer » to the band where the skill is not placed here: one deed, one place", () => {
+    const row = libraryItem({
+      placements: [{ space_id: "spc_a", via: "home", state: "inactive", shared_by: null }],
+      activation: [{ spaceId: "spc_a", activate: "allowed", deactivate: "allowed" }],
+    });
+    const html = renderPage(false, <DeedProbe of="activate" />, (qc) => {
+      seedDetail(qc, skillDetail({ availability: null, space_ids: ["spc_b"] }));
+      seedLibrary(qc, row);
+    });
+    expect(html).toContain("<p>none</p>");
   });
 
   it("offers neither where the served verdict refuses the reader", () => {

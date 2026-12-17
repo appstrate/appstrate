@@ -223,7 +223,7 @@ const readablePackageSpaceIds = {
   type: "array",
   items: { type: "string", pattern: SPACE_ID_RE.source },
   description:
-    "The reached spaces where the caller can open this package detail, including inactive placements.",
+    "The reached spaces where the package is placed and the caller sees it (the type's `read`; for an agent, `agents:run` too), inactive placements included. The detail answers from any request space to a caller who sees the package in one of them.",
 } as const;
 
 /**
@@ -1500,7 +1500,7 @@ export const schemas = {
           },
         ],
         description:
-          "AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`, else `organization.values`, per field) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of.",
+          "AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`, else `organization.values`, per field) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of. Read from a space where the agent is not placed (`availability: null`), `values`, `organization.values` and `in_force` are empty and `locked_fields` is `[]`.",
       },
       output: {
         type: "object",
@@ -1595,12 +1595,12 @@ export const schemas = {
       active: {
         type: "boolean",
         description:
-          "Whether the agent is ACTIVE in the space this detail was read from — the placement row's `enabled` where the package is placed here, the deployment's default where the space holds no row. Answered by the detail itself so a loaded page needs no second call. READING an agent never requires it to be active, which is why this endpoint answers 200 on `active: false` while `POST …/run`, `POST …/schedules` and `GET …/bundle` answer `404 agent_not_active_in_space`. The agents INDEX carries no such field — it lists the active set — so a page that must render an inactive agent reaches it from the space library. Always emitted.",
+          "Whether the agent is ACTIVE in the space this detail was read from — the placement row's `enabled` where the package is placed here, the deployment's default where the space holds no row, `false` where it is not placed. Answered by the detail itself so a loaded page needs no second call. READING an agent never requires it to be active, which is why this endpoint answers 200 on `active: false` while `POST …/run`, `POST …/schedules` and `GET …/bundle` answer `404 agent_not_active_in_space`. The agents INDEX carries no such field — it lists the active set — so a page that must render an inactive agent reaches it from the space library. Always emitted.",
       },
       availability: {
-        $ref: "#/components/schemas/PackageAvailability",
+        oneOf: [{ $ref: "#/components/schemas/PackageAvailability" }, { type: "null" }],
         description:
-          "The library's projection for the space this detail was read from (`PackageAvailability`): why the agent is placed here, whether the space runs it, and whether this caller may offer it to the organization. Emitted by `GET` alone; a summary read (`agents:run` without `agents:read`) omits it, as does the resource a write echoes.",
+          "The library's projection for the space this detail was read from (`PackageAvailability`): why the agent is placed here, whether the space runs it, and whether this caller may offer it to the organization; null when the package is not placed in the space the detail was read from. Emitted by `GET` alone, and omitted where the agent is placed but the caller lacks `agents:read` in that space; the resource a write echoes omits it.",
       },
       read_space_ids: readablePackageSpaceIds,
       space_ids: {
@@ -2396,9 +2396,9 @@ export const schemas = {
     ],
     properties: {
       availability: {
-        $ref: "#/components/schemas/PackageAvailability",
+        oneOf: [{ $ref: "#/components/schemas/PackageAvailability" }, { type: "null" }],
         description:
-          "The library's projection for the space this detail was read from (`PackageAvailability`): why the package is placed here, whether the space runs it, and whether this caller may offer it to the organization. Emitted by `GET` alone; the resource a write echoes omits it.",
+          "The library's projection for the space this detail was read from (`PackageAvailability`): why the package is placed here, whether the space runs it, and whether this caller may offer it to the organization; null when the package is not placed in the space the detail was read from. Emitted by `GET` alone, and omitted where the package is placed but the caller lacks the type's `read` in that space; the resource a write echoes omits it.",
       },
       id: { type: "string" },
       orgId: {

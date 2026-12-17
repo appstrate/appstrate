@@ -858,7 +858,6 @@
   "integration.defaultConnection.edit": "Edit",
   "integration.defaultConnection.editOrganization": "Edit in “All spaces”",
   "integrations.activate.hint": "Activate this integration from the page header to configure its connections and access.",
-  "integration.notInSpace.hint": "It neither belongs to nor is shared with this space, or it no longer exists. Switch space, or ask an admin to share it here.",
   "integration.notInSpace.back": "Browse this space's integrations",
   "integration.notInSpace.backAcross": "Browse your spaces' integrations",
   "integration.tabs.connections": "Connections",

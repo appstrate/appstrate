@@ -23,6 +23,7 @@ export const STUDIO_ROUTES = {
   },
   "/o/:org/s/:space/agents/:scope/:name": {
     scopes: ANY_SCOPE,
+    readsAcrossSpaces: true,
     anyOf: AGENT_SIGHT,
     operations: ["getAgentPackage"],
   },
@@ -73,6 +74,7 @@ export const STUDIO_ROUTES = {
   // Whether the skill is active here and which agents of the scope declare it; the rest is its sheet's.
   "/o/:org/s/:space/skills/:scope/:name": {
     scopes: ANY_SCOPE,
+    readsAcrossSpaces: true,
     anyOf: ["skills:read"],
     operations: ["getSkill"],
   },
@@ -87,8 +89,11 @@ export const STUDIO_ROUTES = {
     anyOf: ["integrations:write"],
     operations: ["discoverRemoteIntegration", "createIntegrationPackage"],
   },
+  // The space's view of the integration (`getIntegration`) is read where it is placed and its
+  // role reads it; its content opens the page from any space that reads it.
   "/o/:org/s/:space/integrations/:scope/:name": {
     scopes: ANY_SCOPE,
+    readsAcrossSpaces: true,
     anyOf: ["integrations:read"],
     operations: ["getIntegration"],
   },

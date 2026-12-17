@@ -42,7 +42,10 @@ import { ListTabSkeleton, PackageDetailSkeleton } from "../components/loading-sk
 import { SetupGuideSteps } from "../components/package-detail/setup-guide-steps";
 import { isOwnedSource } from "../components/package-detail/owned-source";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
+import { UnplacedPackagePage } from "../components/package-detail/unplaced-package-page";
+import { DefinitionCard } from "../components/package-detail/definition-card";
 import { RoleLimitNotice } from "../components/role-limit-notice";
+import { NoAccessState } from "../components/route-gate";
 import { ConfigAuthBlock } from "../components/integration-detail/config-auth-block";
 import { AccessRulesSection } from "../components/integration-detail/access-rules-section";
 import { ScopeSetsSection } from "../components/integration-detail/scope-sets-section";
@@ -297,12 +300,16 @@ export function IntegrationDetailPage() {
   const { t } = useTranslation(["settings", "common", "agents"]);
   const { scope, name } = useParams<{ scope: string; name: string }>();
   const packageId = scope && name ? `${scope}/${name}` : "";
-  const detailQuery = useIntegrationDetail(packageId || undefined);
-  const { data: detail, error } = detailQuery;
+  // Its content first: it answers from any space reading it, and says whether the working space
+  // holds it. Only then this space's view, which a space not holding it can only refuse.
   const { data: pkg, isLoading: pkgLoading } = usePackageDetail(
     "integration",
     packageId || undefined,
   );
+  const detailQuery = useIntegrationDetail(
+    !pkgLoading && pkg?.availability !== null && packageId ? packageId : undefined,
+  );
+  const { data: detail, error } = detailQuery;
   const spanning = useSpansSpaces();
   const { can } = usePermissions();
   // The package's own detail response is the authority on its home — both the
@@ -355,19 +362,41 @@ export function IntegrationDetailPage() {
   // table names it, and leads where it is set (« Tous les espaces » for the organization's).
   const defaultInForce = useSpaceIntegrationDefault(!spanning && packageId ? packageId : undefined);
 
-  // Only the integration detail gates the page; the package detail brings `source` and
-  // follows in place (badges, read-only alert, actions menu).
+  // This space's view gates the page; the package detail brings `source` and follows in place
+  // (badges, read-only alert, actions menu).
   if (isQueryInFlight(detailQuery)) return <PackageDetailSkeleton type="integration" />;
   if (error || !detail) {
-    // Not placed in this space, or gone: one answer for both, and what the
-    // member can do about either. In « Tous les espaces » the list names every space.
+    // Unread: the package detail has not said yet whether this space holds it.
+    if (pkgLoading) return <PackageDetailSkeleton type="integration" />;
+    // Not placed here: its content is read from another of the reader's spaces.
+    if (pkg?.availability === null)
+      return (
+        <UnplacedPackagePage
+          bar={{
+            id: packageId,
+            displayName: pkg.name,
+            source: pkg.source,
+            type: "integration",
+            icon: pkg.icon,
+            homeOwner,
+            homeSpaceId: pkg.home_space_id,
+            spaceIds: pkg.space_ids,
+          }}
+          definition={<DefinitionCard packageId={packageId} description={pkg.description} />}
+        />
+      );
+    // Placed here, its view this space's role's to open: refused as a route is.
+    if (!spanning && !can("integrations:read")) return <NoAccessState />;
+    // Gone, or read in none of the reader's spaces: one answer for both, and what the member can
+    // do about either. In « Tous les espaces » the list names every space.
     return (
       <UnreadableDetail
         kind="integration"
         id={packageId}
         error={error}
         pending={<PackageDetailSkeleton type="integration" />}
-        hint={t("integration.notInSpace.hint")}
+        // Its content unread too: no space of the reader's holds it for them.
+        hint={pkg ? undefined : t("error.resourceUnavailableHintAcross", { ns: "common" })}
       >
         {canBrowseIntegrations && (
           <Button variant="outline" render={<Link to={studio("integrations")} />}>

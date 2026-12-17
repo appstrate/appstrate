@@ -45,7 +45,7 @@ import {
   upsertOrgIntegrationDefault,
 } from "../services/org-integration-defaults-service.ts";
 import { assertResettable, loadConfigurable, resetSpaceIdsSchema } from "./org-packages.ts";
-import { assertCatalogPackageRead, mayDecideTools } from "../lib/package-access.ts";
+import { assertPackageContentRead, mayDecideTools } from "../lib/package-access.ts";
 import { TOOL_ADMISSIONS } from "@appstrate/db/schema";
 import { observedToolNameSchema, toolFingerprintSchema } from "@appstrate/core/sidecar-types";
 import {
@@ -323,7 +323,7 @@ export function createOrgIntegrationsRouter() {
   /** 404 an agent the caller does not read, as an unknown id, before any read or write. */
   const readableAgent = async (c: Context<AppEnv>) => {
     const agentPackageId = c.req.param("agentPackageId")!;
-    const agent = await assertCatalogPackageRead(c, agentPackageId);
+    const agent = await assertPackageContentRead(c, agentPackageId);
     if (agent.type !== "agent") throw notFound(`Package '${agentPackageId}' not found`);
     return agentPackageId;
   };
@@ -332,7 +332,9 @@ export function createOrgIntegrationsRouter() {
    * only (where an organization pin or default is in force), with the spaces it sees there.
    */
   const configurableIntegration = async (c: Context<AppEnv>) => {
-    const integration = await loadConfigurable(c, packageIdOf(c), { teamSpacesOnly: true });
+    const teamSpaces = { teamSpacesOnly: true };
+    const reach = await assertPackageContentRead(c, packageIdOf(c), teamSpaces);
+    const integration = await loadConfigurable(c, reach, teamSpaces);
     if (integration.type !== "integration") {
       throw notFound(`Integration '${integration.id}' not found`);
     }
