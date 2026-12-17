@@ -258,6 +258,7 @@ function readThroughService(
   packageId = TONE,
 ) {
   const c = new Context<AppEnv>(new Request("http://localhost/"));
+  c.set("orgId", owner.orgId);
   c.set("authMethod", authMethod);
   c.set("permissions", new Set(permissions));
   c.set("authExtra", { [INJECTED_SKILLS_AUTH_EXTRA]: injected });
