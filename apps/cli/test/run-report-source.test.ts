@@ -30,6 +30,7 @@ import {
   type RunCommandOptions,
 } from "../src/commands/run.ts";
 import type { Bundle } from "@appstrate/afps-runtime/bundle";
+import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION } from "@appstrate/afps-runtime/events";
 import type { LocalResolverInputs } from "../src/commands/run/resolver.ts";
 
 const REPORT_CTX = {
@@ -78,6 +79,7 @@ function makeBundle(): Bundle {
 interface CapturedCall {
   url: string;
   body: Record<string, unknown>;
+  headers: Headers;
 }
 
 function installStubFetch(responder: (call: CapturedCall) => Response): {
@@ -90,7 +92,7 @@ function installStubFetch(responder: (call: CapturedCall) => Response): {
     const url = typeof input === "string" ? input : input.toString();
     const raw = init?.body ?? "{}";
     const body = JSON.parse(typeof raw === "string" ? raw : "{}") as Record<string, unknown>;
-    const call: CapturedCall = { url, body };
+    const call: CapturedCall = { url, body, headers: new Headers(init?.headers) };
     calls.push(call);
     return responder(call);
   }) as typeof fetch;
@@ -166,6 +168,16 @@ describe("startReportSession — source discrimination", () => {
       );
     });
   }
+
+  it("states the runner protocol it speaks on the launch", async () => {
+    await startReportSession(
+      { kind: "inline", bundle: makeBundle() },
+      REPORT_CTX,
+      { mode: "true", fallback: "abort" },
+      SNAPSHOT,
+    );
+    expect(stub.calls[0]!.headers.get(RUNNER_PROTOCOL_HEADER)).toBe(RUNNER_PROTOCOL_VERSION);
+  });
 
   it("posts kind: inline with manifest+prompt for path-mode bundles", async () => {
     const reportSource: ReportSource = { kind: "inline", bundle: makeBundle() };

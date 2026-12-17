@@ -31,6 +31,7 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
   addOrgMember,
@@ -194,7 +195,7 @@ describe("a placed-but-switched-off agent", () => {
     // thing in the same words.
     const res = await app.request("/api/runs/remote", {
       method: "POST",
-      headers: { ...headers(), "Content-Type": "application/json" },
+      headers: { ...headers(), "Content-Type": "application/json", ...RUNNER_PROTOCOL_HEADERS },
       body: JSON.stringify({
         source: { kind: "registry", packageId: OFF, stage: "draft" },
         spaceId: ctx.defaultSpaceId,

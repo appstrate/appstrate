@@ -21,6 +21,7 @@ import {
   runs,
 } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../helpers/mcp.ts";
@@ -873,6 +874,7 @@ describe("run MCP server", () => {
           "webhook-id": headers["webhook-id"],
           "webhook-timestamp": headers["webhook-timestamp"],
           "webhook-signature": headers["webhook-signature"],
+          ...RUNNER_PROTOCOL_HEADERS,
         };
       };
 

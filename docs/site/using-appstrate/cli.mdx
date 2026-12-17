@@ -216,6 +216,8 @@ Pass parameters with `--input <json>` or `--input-file <path>`. A platform run s
 
 A platform run outlives the CLI. In an interactive terminal, Ctrl-C cancels the run on the instance. In a script (`--json`, or no TTY on stdin), a signal detaches instead and the run keeps going, which you can force either way with `--cancel-on-exit` or `--no-cancel-on-exit`. A run that needs an integration without a healthy connection is refused with `409 missing_integration_connection`: connect it from the dashboard first. When several of your connections could serve an integration, the refusal lists them, each with the flag that names it. Re-run with `--connection <integration>=<connection-id>` (repeatable) to choose one.
 
+A remote run reports to the instance in the run protocol of the CLI's release. An instance that speaks another version refuses it with `400 runner_protocol_mismatch` before creating the run: update the CLI with `appstrate self-update`.
+
 Most flags that only make sense in one mode are refused in the other, with a message that names them. The environment variables, the flags of a remote run and a CI example are in [Headless and CI runs](#headless-and-ci-runs).
 
 </Accordion>

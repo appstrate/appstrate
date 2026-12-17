@@ -17,3 +17,4 @@ export {
   type BuildEnvelopeOptions,
 } from "./cloudevents.ts";
 export { readRunDiagnostic } from "./diagnostics.ts";
+export { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION } from "./runner-protocol.ts";

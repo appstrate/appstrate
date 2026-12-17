@@ -17,7 +17,11 @@ import {
   UNAVAILABLE_INTEGRATION_REASONS,
   type Bundle,
 } from "@appstrate/afps-runtime/bundle";
-import { verify } from "@appstrate/afps-runtime/events";
+import {
+  RUNNER_PROTOCOL_HEADER,
+  RUNNER_PROTOCOL_VERSION,
+  verify,
+} from "@appstrate/afps-runtime/events";
 import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import { forgetProtocolEras, legacyMcpHandler } from "@appstrate/mcp-transport/testing";
 import { buildApiCallExtensionFactory, integrationOf } from "@appstrate/runner-pi";
@@ -660,6 +664,8 @@ describe("run --local — integration bound to the runtime", () => {
     msgId: string | null;
     authorization: string | null;
     verified: boolean;
+    /** The `Appstrate-Runner-Protocol` header, as the platform reads it. */
+    protocol?: string | null;
   }
   let runServer: ReturnType<typeof Bun.serve>;
   let runServerUrl: string;
@@ -689,6 +695,7 @@ describe("run --local — integration bound to the runtime", () => {
           msgId,
           authorization: req.headers.get("authorization"),
           verified,
+          protocol: req.headers.get(RUNNER_PROTOCOL_HEADER),
         });
         // As the platform: any other verb is a 405, before any signature check.
         if (req.method !== "POST") return new Response(null, { status: 405 });
@@ -723,6 +730,8 @@ describe("run --local — integration bound to the runtime", () => {
     const posts = seen.filter((request) => request.method === "POST");
     expect(posts.length).toBeGreaterThan(1);
     expect(posts.every((request) => request.verified && request.authorization === null)).toBe(true);
+    // A sink call of the run: it states the runner protocol, as every other one does.
+    expect(posts.every((request) => request.protocol === RUNNER_PROTOCOL_VERSION)).toBe(true);
     // A bodiless request (the client's GET stream) is sent no signature.
     expect(seen.filter((request) => request.method !== "POST").every((r) => r.msgId === null)).toBe(
       true,
@@ -763,6 +772,7 @@ describe("run --local — integration bound to the runtime", () => {
           msgId: req.headers.get("webhook-id"),
           authorization: req.headers.get("authorization"),
           verified: req.headers.has("webhook-signature"),
+          protocol: req.headers.get(RUNNER_PROTOCOL_HEADER),
         });
         return legacyMcpHandler({ tools: [echoTool("a"), echoTool("b")] })(req);
       },
@@ -781,6 +791,7 @@ describe("run --local — integration bound to the runtime", () => {
       expect(seen.every((r) => r.msgId === null && !r.verified && r.authorization === null)).toBe(
         true,
       );
+      expect(seen.every((r) => r.protocol === null)).toBe(true);
     } finally {
       plain.stop(true);
     }

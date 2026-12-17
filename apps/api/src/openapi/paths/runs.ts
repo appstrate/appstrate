@@ -1334,12 +1334,13 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Create a remote-backed run (caller executes the agent)",
       description:
-        "Create a run whose agent process runs on the caller's host (CLI, GitHub Action, self-hosted runner) instead of inside a platform container. Returns ephemeral HMAC-signed sink credentials the caller plugs into `HttpSink` to stream `RunEvent`s back via `POST /api/runs/{id}/events`. The secret is returned exactly once and is never retrievable afterwards. Status lifecycle (`pending` → `running` → terminal) flows through the signed-event ingestion routes. Matches the quota/rate-limit gates of classic runs: `per_org_global_rate_per_min` and `max_concurrent_per_org` both apply.\n\nA remote runner addresses one connection per integration (its `api_call` tool carries no connection argument), so a run whose connection cascade binds several connections to an integration is refused with `409 missing_integration_connection` carrying one `remote_binds_one_connection` item per such integration (`field: integrations.<id>`): name one in `connection_overrides` or pick one with a member pin (a set an admin pin or an enforced org default imposes is bound whole and no override or member pin narrows it: only an admin changes it), or run the agent on the platform.\n\n**Permission:** `agents:run`; an `inline` source (a manifest the body carries) also requires `agents:write`. A caller missing either half is refused an `inline` source with `403 inline_run_not_allowed_in_space` (carrying `active_in_spaces`), the same refusal as `POST /api/runs/inline`; a `registry` source asks `agents:run` alone and keeps the plain `403 forbidden`." +
+        "Create a run whose agent process runs on the caller's host (CLI, GitHub Action, self-hosted runner) instead of inside a platform container. Returns ephemeral HMAC-signed sink credentials the caller plugs into `HttpSink` to stream `RunEvent`s back via `POST /api/runs/{id}/events`. The secret is returned exactly once and is never retrievable afterwards. Status lifecycle (`pending` → `running` → terminal) flows through the signed-event ingestion routes. Matches the quota/rate-limit gates of classic runs: `per_org_global_rate_per_min` and `max_concurrent_per_org` both apply.\n\nThe runner states the event protocol it speaks in `Appstrate-Runner-Protocol`, on this request and on every call to the run's sink (events, finalize, heartbeat, run MCP server); a missing or different version is refused with `400 runner_protocol_mismatch`, here before any run is created. The fix is `appstrate self-update`.\n\nA remote runner addresses one connection per integration (its `api_call` tool carries no connection argument), so a run whose connection cascade binds several connections to an integration is refused with `409 missing_integration_connection` carrying one `remote_binds_one_connection` item per such integration (`field: integrations.<id>`): name one in `connection_overrides` or pick one with a member pin (a set an admin pin or an enforced org default imposes is bound whole and no override or member pin narrows it: only an admin changes it), or run the agent on the platform.\n\n**Permission:** `agents:run`; an `inline` source (a manifest the body carries) also requires `agents:write`. A caller missing either half is refused an `inline` source with `403 inline_run_not_allowed_in_space` (carrying `active_in_spaces`), the same refusal as `POST /api/runs/inline`; a `registry` source asks `agents:run` alone and keeps the plain `403 forbidden`." +
         inlineDependencyAuthorization,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/AppstrateVersion" },
         { $ref: "#/components/parameters/IdempotencyKey" },
+        { $ref: "#/components/parameters/RunnerProtocol" },
       ],
       requestBody: {
         required: true,
@@ -1605,6 +1606,7 @@ const canonicalRunsPaths = {
           schema: { type: "string" },
           description: "`v1,<base64 hmac-sha256>`. Space-separated lists supported for rotation.",
         },
+        { $ref: "#/components/parameters/RunnerProtocolSink" },
       ],
       requestBody: {
         required: true,
@@ -1681,6 +1683,7 @@ const canonicalRunsPaths = {
         { name: "webhook-id", in: "header", required: true, schema: { type: "string" } },
         { name: "webhook-timestamp", in: "header", required: true, schema: { type: "string" } },
         { name: "webhook-signature", in: "header", required: true, schema: { type: "string" } },
+        { $ref: "#/components/parameters/RunnerProtocolSink" },
       ],
       requestBody: {
         required: true,
@@ -1792,6 +1795,7 @@ const canonicalRunsPaths = {
         { name: "webhook-id", in: "header", required: true, schema: { type: "string" } },
         { name: "webhook-timestamp", in: "header", required: true, schema: { type: "string" } },
         { name: "webhook-signature", in: "header", required: true, schema: { type: "string" } },
+        { $ref: "#/components/parameters/RunnerProtocolSink" },
       ],
       requestBody: {
         required: false,
@@ -1817,6 +1821,11 @@ const canonicalRunsPaths = {
               },
             },
           },
+        },
+        "400": {
+          description:
+            "`runner_protocol_mismatch` — a remote run's runner sent no `Appstrate-Runner-Protocol`, or not this platform's.",
+          content: problemContent,
         },
         "401": runSinkUnauthorized,
         "404": runSinkNotFound,
@@ -2125,6 +2134,7 @@ const canonicalRunsPaths = {
         { name: "webhook-id", in: "header", required: true, schema: { type: "string" } },
         { name: "webhook-timestamp", in: "header", required: true, schema: { type: "string" } },
         { name: "webhook-signature", in: "header", required: true, schema: { type: "string" } },
+        { $ref: "#/components/parameters/RunnerProtocolSink" },
       ],
       security: [],
       requestBody: jsonRpcRequestBody,

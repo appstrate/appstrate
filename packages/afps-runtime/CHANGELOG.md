@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `RUNNER_PROTOCOL_VERSION` and `RUNNER_PROTOCOL_HEADER` (`Appstrate-Runner-Protocol`) are exported from the events subpath. `HttpSink` sends the header on every event and on finalize; the platform refuses a remote run whose runner sends another version (#2711).
 - The sinks subpath exports `sameOriginRunUrl`, `appendUrlPath` and `runServiceUrl` for resolving delegated run endpoints and their file paths.
 - Removed the private workspace reducer-sink wrapper. `foldEvent` and `reduceEvents` retain the incremental and replay contracts.
 
