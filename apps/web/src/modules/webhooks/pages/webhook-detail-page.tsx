@@ -4,7 +4,12 @@ import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
 import { Badge } from "@appstrate/ui/components/badge";
 import { ResourceErrorState } from "@/components/page-states";
-import { DetailTabPanel, DetailTabs, UnderlineTabList } from "@/components/detail-tabs";
+import {
+  CONTENT_TAB_RULE,
+  DetailTabPanel,
+  DetailTabs,
+  UnderlineTabList,
+} from "@/components/detail-tabs";
 import { UnderlineTabsSkeleton, Waiting } from "@/components/loading-skeletons";
 import { SettingsPageBadges } from "@/components/settings/settings-page-actions";
 import { useBreadcrumb } from "@/stores/breadcrumb-store";
@@ -50,6 +55,7 @@ export function WebhookDetailPage() {
   useBreadcrumb(
     webhook
       ? [
+          { label: t("settings:workspaceSettings.title"), href: studioPath("settings") },
           { label: t("settings:webhooks.pageTitle"), href: studioPath("settings/webhooks") },
           { label: webhook.url },
         ]
@@ -72,7 +78,7 @@ export function WebhookDetailPage() {
 
       {/* The tabs sit under the page's heading, on a rule of their own. */}
       <DetailTabs value={tab} onChange={setTab}>
-        <div className="mb-6 shadow-[inset_0_-1px_0_0_var(--color-border)]">
+        <div className={CONTENT_TAB_RULE}>
           <UnderlineTabList
             tabs={[
               { value: "deliveries", label: t("settings:webhooks.deliveries") },

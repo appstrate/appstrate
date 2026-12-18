@@ -13,6 +13,7 @@ import {
   CataloguePageSkeleton,
   OrganizationShellSkeleton,
   ScheduleDetailSkeleton,
+  SettingsPageSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
   TextSkeleton,
@@ -174,6 +175,26 @@ describe("loading skeletons", () => {
     const page = render(<OrganizationShellSkeleton />, at("/o/acme/settings/members"));
     expect(page).not.toMatch(sectionList);
     expect(page).not.toMatch(/<div class="max-md:hidden[ "]/);
+  });
+
+  it("holds a settings page's head in its content: title, then the tab rows its address promises", () => {
+    const at = (path: string) => ({ initialEntries: [path], handle: routeHandleAt(path) });
+    const underline = "flex h-11 items-center gap-4";
+    const pills = "bg-muted inline-flex h-8";
+    // A rail's entry: the title alone, an entry split in tabs adding its underlined row.
+    const general = render(<SettingsPageSkeleton />, at("/o/acme/settings/general"));
+    expect(general).toContain("data-page-header");
+    expect(count(general, underline)).toBe(0);
+    // A space's: the title and the space's pill, the row of its entries, an entry's own tabs as
+    // the lighter row under it.
+    const members = render(<SettingsPageSkeleton />, at("/o/acme/s/spc_a/settings/members"));
+    expect(members).toContain("h-6 rounded-md border");
+    expect(count(members, underline)).toBe(1);
+    expect(count(members, pills)).toBe(0);
+    const endUsers = render(<SettingsPageSkeleton />, at("/o/acme/s/spc_a/settings/end-users"));
+    expect(count(endUsers, underline)).toBe(1);
+    expect(count(endUsers, pills)).toBe(1);
+    for (const html of [general, members, endUsers]) expect(html).not.toContain("<h1");
   });
 
   it("draws the dashboard's title row with the line under it", () => {

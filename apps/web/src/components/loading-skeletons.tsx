@@ -54,8 +54,11 @@ import { CardGridSkeleton } from "./card-grid";
 import { FILE_ROW_MEDIA, FileTileSkeleton } from "./file-tile";
 import { CellPlaceholder } from "./table-cells";
 import { buttonVariants } from "@appstrate/ui/components/button";
-import { ShellHeaderActions, ShellHeaderTabs } from "./shell-header-slots";
+import { ShellHeaderActions } from "./shell-header-slots";
 import { ShellPageHeading } from "./shell-page-heading";
+import { PageHeading } from "./page-header";
+import { CONTENT_TAB_RULE } from "./detail-tabs";
+import { SPACE_PILL_CLASS } from "./space-name";
 import { ACROSS_SPACES, agentsKeys, packageKeys } from "../lib/query-keys";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { DetailBarSkeleton } from "./detail-bar";
@@ -1146,28 +1149,64 @@ export function DashboardSkeleton() {
   );
 }
 
-/** An underlined tab bar (`UnderlineTabList`): in the header's tab row (`header`), else on its own rule. */
-export function UnderlineTabsSkeleton({
-  count,
-  header = false,
-}: {
-  count: number;
-  header?: boolean;
-}) {
-  const bar = (
-    <div
-      className={cn(
-        "flex h-11 items-center gap-4",
-        !header && "mb-6 shadow-[inset_0_-1px_0_0_var(--color-border)]",
-      )}
-      aria-hidden
-    >
+/** An underlined tab bar (`UnderlineTabList`) in a page's body, on its own rule. */
+export function UnderlineTabsSkeleton({ count }: { count: number }) {
+  return (
+    <div className={cn("flex h-11 items-center gap-4", CONTENT_TAB_RULE)} aria-hidden>
       {Array.from({ length: count }, (_, i) => (
         <Skeleton key={i} className="h-4 w-20" />
       ))}
     </div>
   );
-  return header ? <ShellHeaderTabs>{bar}</ShellHeaderTabs> : bar;
+}
+
+/** A row of pill tabs (`CollectionTabs`): the muted track, a label's place in each tab. */
+function PillTabsSkeleton({ count, className }: { count: number; className?: string }) {
+  return (
+    <div className={className} aria-hidden>
+      <div className="bg-muted inline-flex h-8 items-center gap-1 rounded-md p-0.5">
+        {Array.from({ length: count }, (_, i) => (
+          <div key={i} className="flex h-7 items-center px-2.5">
+            <Skeleton className="bg-background h-3 w-20" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The head of a settings page (`SettingsPane`) before it knows its entry: the title, then the tab
+ * rows the address promises. A space's settings add the pill naming the space beside the title,
+ * and the row of their entries, whose own tabs make a lighter row under it.
+ */
+export function SettingsHeadSkeleton({
+  workspace,
+  entryTabs,
+}: {
+  workspace: boolean;
+  /** How many tabs the entry at this address is split into, if it is. */
+  entryTabs: number | undefined;
+}) {
+  return (
+    <div aria-hidden>
+      <PageHeading
+        variant="collection"
+        title={undefined}
+        aside={
+          workspace && <Skeleton className={cn(SPACE_PILL_CLASS, "w-28 border-transparent")} />
+        }
+      />
+      {workspace ? (
+        <>
+          <UnderlineTabsSkeleton count={SETTINGS_RAIL_PLACEHOLDER.workspace.rows} />
+          {entryTabs && <PillTabsSkeleton count={entryTabs} className="mb-6" />}
+        </>
+      ) : (
+        entryTabs && <UnderlineTabsSkeleton count={entryTabs} />
+      )}
+    </div>
+  );
 }
 
 /** A rail group's rows before its entries are known: a place held, not rows inserted later. */
@@ -1203,17 +1242,15 @@ function RailGroupsSkeleton({ rails, asList }: { rails: readonly number[]; asLis
   );
 }
 
-/** A settings page's first paint: its heading and its entry's tabs in the header, then form rows. */
+/** A settings page's first paint: its head (title and tab rows), then form rows. */
 export function SettingsPageSkeleton() {
   const tabs = settingsTabsAt(useLocation().pathname);
+  const workspace = useRouteHandle().settingsScope === "workspace";
   return (
-    <>
-      <ShellPageHeading title={undefined} />
-      {tabs && <UnderlineTabsSkeleton count={tabs.length} header />}
-      <div className={SETTINGS_PAGE_WIDTH}>
-        <SettingsSkeleton />
-      </div>
-    </>
+    <div className={SETTINGS_PAGE_WIDTH}>
+      <SettingsHeadSkeleton workspace={workspace} entryTabs={tabs?.length} />
+      <SettingsSkeleton />
+    </div>
   );
 }
 

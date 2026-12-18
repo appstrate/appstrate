@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { IdentityTile } from "@appstrate/ui/components/identity-tile";
 import { cn } from "@appstrate/ui/cn";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { useViewer } from "../hooks/use-viewer";
 import { useSpaces, useSpacesOf } from "../hooks/use-spaces";
 import { useCurrentSpaceId } from "../hooks/use-scope";
@@ -185,4 +186,19 @@ export function WorkingSpaceName({
   const spanning = useSpansSpaces();
   const workingSpaceId = useCurrentSpaceId();
   return spanning ? <SpaceNameOf spaceId={spaceId ?? workingSpaceId} {...props} /> : null;
+}
+
+/** The box of {@link CurrentSpacePill}, shared with its skeleton. */
+export const SPACE_PILL_CLASS = "bg-card h-6 rounded-md border pr-2 pl-1 font-medium";
+
+/** The open space, named in a pill beside a title that concerns it (« Réglages de l'espace »). */
+export function CurrentSpacePill() {
+  const spaceId = useCurrentSpaceId();
+  return (
+    <SpaceNameOf
+      spaceId={spaceId}
+      className={cn(SPACE_PILL_CLASS, "max-w-64")}
+      fallback={<Skeleton className={cn(SPACE_PILL_CLASS, "w-28 border-transparent")} />}
+    />
+  );
 }

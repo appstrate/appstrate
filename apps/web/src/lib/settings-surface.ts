@@ -2,6 +2,7 @@
 
 /** What the settings rails share: group titles, placeholders, tabs, and the trail's first entry. */
 import type { PackageType } from "@appstrate/core/validation";
+import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { routeOf } from "./route-match";
 import type { RoutePath, SettingsScope } from "./route-access";
 
@@ -12,13 +13,24 @@ export const SCOPE_LABEL_KEYS: Record<SettingsScope, string> = {
   account: "account.sectionAccount",
 };
 
-/** The trail's first entry, per scope: the scope's index; none for a space's. */
-export const SETTINGS_TRAIL_ROOT_KEY: Record<SettingsScope, string | null> = {
+/** The trail's first entry, per scope: the scope's index. */
+const SETTINGS_TRAIL_ROOT_KEY: Record<SettingsScope, string> = {
   organization: "common:nav.settings",
   me: "settings:unifiedSettings.hereGroup",
   account: "common:userMenu.account",
-  workspace: null,
+  workspace: "settings:workspaceSettings.title",
 };
+
+/** A settings entry's trail: its scope's index, then the entry (`sectionKey`). */
+export function settingsTrail(
+  label: (key: string) => string,
+  scope: SettingsScope | undefined,
+  index: (scope: SettingsScope) => string,
+  sectionKey: string,
+): BreadcrumbEntry[] {
+  const root = scope ? [{ label: label(SETTINGS_TRAIL_ROOT_KEY[scope]), href: index(scope) }] : [];
+  return [...root, { label: label(sectionKey) }];
+}
 
 export const CATALOGUE_KIND_TITLE_KEY: Record<PackageType, string> = {
   agent: "packages.type.agents",

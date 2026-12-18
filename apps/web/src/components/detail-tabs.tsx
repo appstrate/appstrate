@@ -37,10 +37,13 @@ export function DetailTabs<T extends string>({
   );
 }
 
+/** The rule under an underlined tab bar drawn in a page's body, and the gap to what follows. */
+export const CONTENT_TAB_RULE = "mb-6 shadow-[inset_0_-1px_0_0_var(--color-border)]";
+
 /**
  * Underlined tabs, `end` at the far right (a search, a filter): the tab list of
  * `HeaderTabBar`, and of a page that draws it in its own body (a settings page)
- * with the band's rule under it. Needs a `<DetailTabs>` above.
+ * on `CONTENT_TAB_RULE`. Needs a `<Tabs>` above.
  */
 export function UnderlineTabList<T extends string>({
   tabs,
@@ -142,7 +145,8 @@ export interface CollectionTabOption<T extends string> {
 /**
  * Tabs that split ONE collection into parts (organization and space roles, remote and local
  * integrations), unlike the tabs of a detail page, which move between views of one object.
- * They sit at the head of a list's bar, on the line of its search and at its height.
+ * They sit at the head of a list's bar, on the line of its search and at its height. Under a row
+ * of underlined tabs they are the lighter second row (a space's settings entry split in tabs).
  */
 export function CollectionTabs<T extends string>({
   value,

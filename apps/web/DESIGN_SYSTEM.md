@@ -212,9 +212,11 @@ they start with `packages/` or `e2e/`.
     (`OrgSwitcher`), every address under `/o/<org>/s/<space|all>/…`, the chat's
     (`…/chat[/<conversation>]`). A space's settings live here, as the sidebar's group « Espace de
     travail » (`components/nav-org.tsx`, built from `useSettingsSections(SPACE_SETTINGS_SCOPES)`, the `workspace` scope; absent
-    under « Tous les espaces », in the chat and when no entry is reachable): the page's heading and
-    tabs in the header, the page in the settings column, no rail of its own
-    (`pages/settings/space-layout.tsx`).
+    under « Tous les espaces », in the chat and when no entry is reachable). No rail of its own
+    (`pages/settings/space-layout.tsx`): in the settings column the page is titled « Réglages de
+    l'espace » with the space's pill beside it (`CurrentSpacePill`), its entries a row of tabs
+    under the title, an entry's own tabs a lighter pill row under that one; the entry is named by
+    an `<h2>` (seen on a page under it only), the trail reads « Réglages de l'espace › Membres ».
 
   The two rail shells share their blocks (`components/rail-layout.tsx`: `RailLayout`, the rail's
   top row, the phone's « Retour »; `pages/settings/layout.tsx`: `RailGroups`, `SettingsPane`,
@@ -233,10 +235,12 @@ they start with `packages/` or `e2e/`.
   caller reach, one group per scope. An entry may be split into tabs (`SETTINGS_TABS`,
   `lib/settings-surface.ts`; « Utilisateurs finaux »: Comptes, SSO, Moyens de connexion): each tab is
   a route with its own gate, a tab the caller cannot reach is not drawn, the entry stays while one
-  tab is reachable and opens on the first. A settings page puts its heading in the header's lead
-  (`ShellPageHeading`) and the entry's tabs in its tab row (`HeaderTabBar`, `href` per tab, so links
-  activate on click, never on focus), even when only one is left, so the page always names where
-  it is. The skeletons read the same table.
+  tab is reachable and opens on the first. A settings page is drawn as a Studio collection page:
+  the header band carries the trail alone, the content opens on the title (`PageHeading`,
+  `variant="collection"`), its pills beside it and its actions at its right, then the entry's tabs
+  under it (`UnderlineTabList`, `href` per tab, so links activate on click, never on focus), even
+  when only one is left, so the page always names where it is. The skeletons read the same table
+  (`SettingsHeadSkeleton`).
   **Every page publishes its trail** (`useBreadcrumb`), on all four levels, and **the header
   names the tab** from it (`useDocumentTitle` in `ShellBreadcrumb`, never a page's own call):
   « Catalogue › Agents › agent-form », « Catalogue › Agents », « Paramètres › Utilisateurs »,

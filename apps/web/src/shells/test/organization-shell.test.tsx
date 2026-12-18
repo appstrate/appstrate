@@ -157,6 +157,29 @@ describe("the Organization shell", () => {
     expect(phoneBack(shellAt("/o/acme/settings/no-such-page")).href).toBe("/o/acme/settings");
   });
 
+  it("titles a settings page in its content, Studio-style: its h1, then the actions' box", () => {
+    const html = shellAt("/o/acme/settings/general");
+    const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+    expect(header).not.toContain("<h1");
+    const content = page(html);
+    expect(content.match(/<h1/g)).toHaveLength(1);
+    expect(content).toContain(`>${t("settings:orgSettings.tabGeneral")}</h1>`);
+    expect(content.indexOf("data-page-actions")).toBeGreaterThan(content.indexOf("<h1"));
+    // In the settings column, as the page under it.
+    expect(content.indexOf("max-w-5xl")).toBeLessThan(content.indexOf("data-page-header"));
+  });
+
+  it("holds a settings page's title in its content until the permissions land", () => {
+    const html = renderAtAddress(<OrganizationShell />, {
+      path: "/o/acme/settings/general",
+      queryClient: new QueryClient(),
+      handle: routeHandleAt("/o/acme/settings/general"),
+    });
+    const content = page(html);
+    expect(content).toContain("data-page-header");
+    expect(content).not.toContain("<h1");
+  });
+
   it("holds the catalogue's rows in place, on its rail and its phone list, until the permissions land", () => {
     const qc = new QueryClient();
     const html = renderAtAddress(<OrganizationShell />, {

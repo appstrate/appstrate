@@ -4,7 +4,7 @@
  * A page's title block in the shell header's lead row, the place every level gives it: its one
  * `<h1>`, a line under it, and whatever stands beside the title (status pills). A detail page with
  * an identity tile and tabs draws `DetailBar`, which shares this title's type; a page with a
- * heading only (a settings entry, an onboarding step, a sign-in form) draws this.
+ * heading only (an onboarding step, a sign-in form) draws this.
  */
 import type { ReactNode } from "react";
 import { ShellHeaderLead } from "./shell-header-slots";
