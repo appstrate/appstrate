@@ -19,11 +19,11 @@
  * `onRunStatusChange` event, posts a notice naming the run and its published
  * files when that session has no live turn.
  *
- * Liveness is `chat_sessions.active_stream_id IS NULL`. That column is the
- * platform's existing single source of truth for "a turn is generating" (the
- * session DTO's `generating` flag reads exactly it), set when a turn starts and
- * cleared when it finalizes, with the established convention that a stale id
- * whose producer is gone counts as no stream. It is also the SAFE condition
+ * Liveness is `noLiveTurn` (`turn-claim.ts`): `chat_sessions.active_stream_id` is
+ * null, or older than the turn deadline plus a teardown allowance, a dead
+ * process's. That column is the platform's existing single source of truth for
+ * "a turn is generating" (the session DTO's `generating` flag reads the twin,
+ * `liveTurn`), set when a turn starts and cleared when it ends. It is also the SAFE condition
  * rather than merely the convenient one: chat persistence is single-writer, and
  * a notice inserted while a turn is mid-flight would chain onto the in-progress
  * user message and race the assistant message that turn is about to persist.

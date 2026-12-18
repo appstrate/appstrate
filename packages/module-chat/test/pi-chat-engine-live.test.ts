@@ -490,6 +490,8 @@ async function runTurn(
     requestId?: string;
     buildMcpTools?: PiChatInput["buildMcpTools"];
     windDownGraceMs?: number;
+    /** Wraps the sink the turn stores into: a store that fails, a live channel to watch. */
+    sink?: (base: PiChatInput["sink"]) => PiChatInput["sink"];
   } = {},
 ) {
   const binding =
@@ -535,14 +537,14 @@ async function runTurn(
       ...(turn.requestId ? { requestId: turn.requestId } : {}),
       history,
       prompt,
-      sink: {
+      sink: (turn.sink ?? ((base) => base))({
         append: async (entry) => {
           entries.push(entry);
           const id = Number(prompt.id) + entries.length;
           stored.push({ ...entry, id: String(id) } as TranscriptEntry);
           return id;
         },
-      },
+      }),
       readAttachment: turn.readAttachment,
       createSession: turn.createSession,
       ...(turn.buildMcpTools ? { buildMcpTools: turn.buildMcpTools } : {}),
@@ -1551,10 +1553,65 @@ describe("runPiChat against a stub provider", () => {
 
     expect(entries.map((e) => (e.kind === "step" ? e.type : e.role))).toEqual(["turn_end"]);
     expect(turnEnd(entries)).toMatchObject({ finish_reason: "cancelled" });
-    expect(outcome.finishReason).toBe("stop");
+    // The outcome says what the closing step says.
+    expect(outcome.finishReason).toBe("cancelled");
     // Nothing about the abort is recorded as a failure: no category, no retryable flag, no request id.
     expect(JSON.stringify(entries)).not.toContain("error_category");
     expect(JSON.stringify(entries)).not.toContain("error_retryable");
+  }, 30_000);
+
+  it("records a tool result the model read inline whole, and replays it whole on the next turn", async () => {
+    capture.bodies.length = 0;
+    const big = "résultat ".repeat(1_200);
+    expect(Buffer.byteLength(big)).toBeGreaterThan(10_000);
+    mcpSurface = {
+      tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }],
+      call: { name: "echo", arguments: {}, steps: 1, result: {} },
+    };
+    mcpAnswer = () => ({ content: [{ type: "text", text: big }] });
+    const { stored, prompt } = await runTurn(() => "loopback-big");
+
+    const [response] = toolResponses(stored) as Array<{ response: unknown }>;
+    expect(JSON.stringify(response!.response)).not.toContain("__truncated");
+    expect(JSON.stringify(response!.response)).toContain(big.slice(0, 5_000));
+
+    // The next turn's rebuilt history holds it whole: the model keeps what it was given.
+    capture.bodies.length = 0;
+    mcpAnswer = null;
+    mcpSurface = EMPTY_SURFACE;
+    await runTurn(() => "loopback-next", undefined, undefined, {
+      history: [...[prompt, ...stored]],
+      text: "et ensuite ?",
+    });
+    expect(capture.bodies[0]).toContain(big.slice(0, 5_000));
+  }, 30_000);
+
+  it("settles the live message and closes the live channel when the store fails", async () => {
+    const calls: string[] = [];
+    const { outcome } = await runTurn(() => "loopback-store", undefined, undefined, {
+      sink: (base) => ({
+        append: async (entry) => {
+          if (entry.kind === "message" && entry.role === "assistant") {
+            throw new Error("store unavailable");
+          }
+          return base.append(entry);
+        },
+        live: {
+          delta: () => calls.push("delta"),
+          endMessage: () => {
+            calls.push("endMessage");
+            return "live_1";
+          },
+          settled: (key) => calls.push(`settled:${key}`),
+          close: async () => {
+            calls.push("close");
+          },
+        },
+      }),
+    });
+    expect(outcome.answerText).toBe(ANSWER);
+    expect(calls).toContain("settled:live_1");
+    expect(calls.at(-1)).toBe("close");
   }, 30_000);
 
   it("stamps the bound model on the closing step of BOTH engine exits", async () => {

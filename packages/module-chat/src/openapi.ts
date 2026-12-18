@@ -8,6 +8,7 @@
  */
 
 import { catalogueSources } from "./commands.ts";
+import { SESSION_ID_PATTERN } from "./session-id.ts";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "./skills.ts";
 import { chatSkillStatusValues } from "@appstrate/db/schema";
@@ -758,8 +759,9 @@ export const chatPaths = {
               properties: {
                 id: {
                   type: "string",
-                  minLength: 1,
-                  description: "Conversation ID (`chs_` prefix); its first message creates it.",
+                  pattern: SESSION_ID_PATTERN.source,
+                  description:
+                    "Conversation ID (`chs_` followed by 32 lowercase hex digits, as `createChatSession` mints it); its first message creates it.",
                 },
                 message: submittedMessage,
                 modelId: { type: "string" },

@@ -9,7 +9,9 @@
  * The projection stays thin: orphaned tool calls, cross-model tool-call ids, errored messages
  * and reasoning from another model are Pi's job (`pi-ai/dist/api/transform-messages.js`).
  * Reasoning is handed back with its `signature`; Pi keeps it only when the message's model is
- * the one answering, so a historical message is stamped with the model that produced it.
+ * the one answering, so a historical message is stamped with the model that produced it. A
+ * message the turn did not finish (cancelled, cut short) keeps its text and tool calls but no
+ * reasoning: a signed reasoning item with nothing after it is a provider 400 on every later turn.
  */
 
 import type { TranscriptEntry } from "@appstrate/core/transcript";
@@ -213,6 +215,11 @@ export function userModelText(
   });
 }
 
+/** A message that ended before the model finished it: its reasoning is not handed back. */
+function interrupted(finishReason: string | undefined): boolean {
+  return finishReason === "cancelled" || finishReason === "length";
+}
+
 /** Pi's stop reason for a stored finish reason. A stopped message keeps what it said. */
 function stopReasonOf(
   finishReason: string | undefined,
@@ -240,6 +247,14 @@ export interface BuildHistoryOptions {
   baseTokens: number;
   userText: Omit<UserTextContext, "pdfReceipts">;
   checkpoint?: ReplayCheckpoint;
+  /**
+   * The `model` the entries of the turn now running record (`TranscriptDriverOptions.model`),
+   * which names the model apart from the id the session addresses it by (a proxied turn requests
+   * the platform's model entry). Entries recorded under it are handed back as the session's own
+   * model, so Pi keeps their reasoning. Absent when no entry can be attributed to the model now
+   * running: an alias, whose backing may have been repointed to another provider since.
+   */
+  recordedModel?: string;
 }
 
 /**
@@ -249,7 +264,7 @@ export interface BuildHistoryOptions {
 export function buildConversationHistory(
   entries: readonly TranscriptEntry[],
   model: PiHistoryModel,
-  { estimateTokens, baseTokens, userText, checkpoint }: BuildHistoryOptions,
+  { estimateTokens, baseTokens, userText, checkpoint, recordedModel }: BuildHistoryOptions,
 ): ConversationHistory {
   let clock = Date.now();
   const nextTimestamp = () => clock++;
@@ -278,6 +293,13 @@ export function buildConversationHistory(
     }
   }
 
+  // What Pi compares to the session's model: only an entry the running model wrote may match it.
+  const historyModelName = (recorded: string | undefined): string => {
+    if (recorded === undefined) return HISTORY_MODEL_SENTINEL;
+    if (recorded === recordedModel) return model.model;
+    return recorded === model.model ? HISTORY_MODEL_SENTINEL : recorded;
+  };
+
   for (const entry of kept) {
     let message: Message | undefined;
     if (entry.kind === "step") {
@@ -305,11 +327,13 @@ export function buildConversationHistory(
           case "text":
             return part.content ? [{ type: "text", text: part.content }] : [];
           case "reasoning":
+            // Never without its signature: Pi would hand it to the provider as visible text.
+            if (!part.signature || interrupted(entry.finish_reason)) return [];
             return [
               {
                 type: "thinking",
                 thinking: part.content,
-                ...(part.signature ? { thinkingSignature: part.signature } : {}),
+                thinkingSignature: part.signature,
                 ...(part.redacted ? { redacted: true } : {}),
               },
             ];
@@ -328,7 +352,7 @@ export function buildConversationHistory(
           content,
           api: model.api,
           provider: model.provider,
-          model: entry.model ?? HISTORY_MODEL_SENTINEL,
+          model: historyModelName(entry.model),
           usage: historyUsage(0),
           stopReason: stopReasonOf(
             entry.finish_reason,

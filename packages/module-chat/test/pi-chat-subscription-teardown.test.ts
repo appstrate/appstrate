@@ -256,7 +256,7 @@ describe("pi chat turn teardown", () => {
       // a normal ending, so the turn closes with a `cancelled` step and no error.
       const { outcome, entries } = await runStubbedTurn(false);
 
-      expect(outcome.finishReason).toBe("stop");
+      expect(outcome.finishReason).toBe("cancelled");
       const last = entries.at(-1);
       expect(last).toMatchObject({
         kind: "step",

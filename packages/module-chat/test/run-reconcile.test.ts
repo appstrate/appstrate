@@ -88,8 +88,10 @@ describe("orphaned chat run reconciliation", () => {
     return id;
   }
 
+  /** The conversation's messages: a notice is one, closed by a `turn_end` step. */
   async function messages(sessionId: string) {
-    return transcriptService.list(ctx.orgId, sessionId, { limit: 100 });
+    const entries = await transcriptService.list(ctx.orgId, sessionId, { limit: 100 });
+    return entries.filter((entry) => entry.kind === "message");
   }
 
   async function sessionRow(sessionId: string) {

@@ -44,7 +44,8 @@ inachevé.
 - **Redaction des liens de connexion** : dans le forwarder Pi
   (`src/pi-chat/mcp-tools.ts`), les deux canaux de payload sont redactés — le
   canal `content` (seul sérialisé vers le modèle par pi-ai) comme `details`
-  (vue JSON de l'UI, mais persistée). L'URL vivante ne survit qu'à un seul
+  (vue JSON de l'UI, jamais persistée : `chatToolResponse`,
+  `src/pi-chat/tool-response.ts`, ne garde que le contenu du modèle). L'URL vivante ne survit qu'à un seul
   endroit : le champ typé `connectOffers`, que les cartes de connexion lisent
   via `readConnectOffers` (`src/connect-offer.ts`, exposé à l'UI par
   `extractAuthOffers` dans `src/ui/auth-offer.ts`) — jamais en scrapant le

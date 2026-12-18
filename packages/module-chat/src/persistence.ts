@@ -23,7 +23,7 @@ import { userEntryTitleText } from "./message-text.ts";
 import type { UserEntryBody } from "./user-entry.ts";
 import type { ChatPlatformDeps } from "./platform-services.ts";
 import { notifySessionUpdate } from "./realtime.ts";
-import { noLiveTurn } from "./turn-claim.ts";
+import { markerAfterTouch, noLiveTurn } from "./turn-claim.ts";
 import type { ChatSkillSelection, PinnedSkill, SkillSettingsPatch } from "./skills.ts";
 
 /**
@@ -360,6 +360,7 @@ async function touchSession(
     .update(chatSessions)
     .set({
       updatedAt: new Date(),
+      activeStreamId: markerAfterTouch(),
       ...(kind === "answer"
         ? {
             lastAnswerEntryId: sql`GREATEST(coalesce(${chatSessions.lastAnswerEntryId}, 0), ${position})`,
@@ -412,7 +413,7 @@ export function runNoticeTurnId(runId: string): string {
 
 /**
  * Append a server notice (a run's reconciliation, `run-reconcile.ts`) to a conversation as an
- * assistant message of its own turn. Returns false when nothing was written: the session is gone or
+ * assistant message of its own, closed turn. Returns false when nothing was written: the session is gone or
  * another tenant's, a turn is generating on it, or this notice is already there.
  *
  * Liveness is decided inside the write: the transaction locks the session row `FOR UPDATE` where
@@ -455,13 +456,19 @@ export async function persistNotice(input: {
       )
       .limit(1);
     if (existing) return null;
-    const [position] = await input.transcript.append(
+    // Closed like any turn: a reader that finds the transcript ending on an open turn takes the
+    // conversation for generating, and draws two notices in a row as one reply. The step names
+    // no model: no model answered. The replay reads no `turn_end`.
+    const positions = await input.transcript.append(
       orgId,
       { chatSessionId: sessionId, turnId },
-      [{ kind: "message", role: "assistant", parts: [{ type: "text", content: text }] }],
+      [
+        { kind: "message", role: "assistant", parts: [{ type: "text", content: text }] },
+        { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
+      ],
       tx,
     );
-    return touchSession(tx, sessionId, "answer", position!);
+    return touchSession(tx, sessionId, "answer", positions.at(-1)!);
   });
   if (outcome) notifySessionUpdate(sessionId, outcome.orgId, outcome.userId);
   return outcome !== null;

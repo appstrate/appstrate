@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+/** What {@link mintSessionId} mints, and the only shape a send may name. */
+export const SESSION_ID_PATTERN = /^chs_[0-9a-f]{32}$/;
+
 /**
  * A fresh chat-session id, minted either server-side (the create route) or
  * client-side (lazy ChatGPT-style creation). One impl so the `chs_` shape can

@@ -31,7 +31,11 @@ import {
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import type { InlineRunModel } from "@appstrate/core/run-and-wait-client";
 import type { ConversationLiveHost } from "@appstrate/core/module";
-import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
+import {
+  TRANSCRIPT_PART_BYTE_LIMIT,
+  type TranscriptEntry,
+  type TranscriptEntryBody,
+} from "@appstrate/core/transcript";
 import {
   DEFAULT_MODEL_REASONING_LEVEL,
   type ModelGenerationSettings,
@@ -55,6 +59,7 @@ import {
 } from "./pi-turn-closure.ts";
 import { loadAttachmentImages, readPromptPdfs, type ReadAttachment } from "./attachment-inputs.ts";
 import { createFileRefusal } from "./file-refusal.ts";
+import { createEntryAppender } from "./entry-appender.ts";
 import { createTurnPdfInput } from "./native-pdf.ts";
 import { chatToolResponse } from "./tool-response.ts";
 import {
@@ -208,12 +213,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
   const fileRefusal = createFileRefusal(model.api);
 
   // The entries are stored one after the other, in the order the turn hands them.
-  let chain: Promise<unknown> = Promise.resolve();
-  const append = (entry: TranscriptEntryBody): Promise<number> => {
-    const stored = chain.then(() => sink.append(entry));
-    chain = stored.catch(() => {});
-    return stored;
-  };
+  const append = createEntryAppender((entry) => sink.append(entry));
   const recordStep = (
     type: Extract<TranscriptEntryBody, { kind: "step" }>["type"],
     level: Extract<TranscriptEntryBody, { kind: "step" }>["level"],
@@ -359,6 +359,8 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       baseTokens,
       userText: { fileDelivery: delivery, sent: images },
       ...(checkpoint ? { checkpoint } : {}),
+      // An alias records its own id and is read as the unknown model it is (see `BuildHistoryOptions`).
+      ...(input.modelName !== input.presetId ? { recordedModel: input.modelName } : {}),
     });
     const promptText = userModelText(prompt, {
       fileDelivery: delivery,
@@ -463,9 +465,12 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         tokens: sizing.contextWindow,
         ...(modelBinding.windowAssumed ? { assumed: true } : {}),
       },
+      // The chat stores what the model received: a tool result it can read inline (the large-result
+      // budget's cap) is replayed whole on the next turns. The transcript's part limit bounds it.
+      toolResultByteLimit: TRANSCRIPT_PART_BYTE_LIMIT,
       onEntry: async (entry, source) => {
         if (closed) return;
-        let body = entry;
+        let body: TranscriptEntryBody | Promise<TranscriptEntryBody> = entry;
         if (entry.kind === "step" && entry.type === "error") {
           // The provider's own words stay in the server log: the reader gets the verdict.
           const { message: _message, ...verdict } = entry.data;
@@ -477,8 +482,11 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
             typeof entry.data.tokens_after === "number" && entry.data.tokens_after > 0
               ? entry.data.tokens_after
               : undefined;
-          const keptFrom = await keptFromPosition(entry.data.first_kept_entry_id);
-          body = { ...entry, data: { ...entry.data, kept_from_entry_id: String(keptFrom) } };
+          // Handed as a promise: its place in the turn is taken now, whatever the anchor's wait.
+          body = keptFromPosition(entry.data.first_kept_entry_id).then((keptFrom) => ({
+            ...entry,
+            data: { ...entry.data, kept_from_entry_id: String(keptFrom) },
+          }));
         }
         const message = source as PiMessageLike | undefined;
         if (entry.kind === "message" && entry.role === "assistant" && message) {
@@ -495,8 +503,13 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
             : undefined;
         const stored = append(body);
         if (source) positions.set(source, stored);
-        await stored;
-        if (key) sink.live?.settled(key);
+        try {
+          await stored;
+        } finally {
+          // The message leaves the live channel stored or not: a failed write must not keep a
+          // bubble no entry will replace.
+          if (key) sink.live?.settled(key);
+        }
       },
       onDelta: (delta) => {
         if (closed) return;
@@ -554,96 +567,100 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
   }
 
   // Closing: what the driver recorded is settled first, then the turn's own closing steps.
-  await driver?.settle();
-  closed = true;
-  // The session is never reused: a cache warm it would send later is a call no record covers.
-  piSession?.dispose?.();
-  const aborted = turnAbort.signal.aborted;
-  const terminal = driver?.terminalError();
-  let finishReason: ChatTurnFinishReason = failure || terminal ? "error" : "stop";
-  let clientError: ClientTurnError | undefined;
-  if (failure) {
-    clientError = classifyClientTurnError(failure.error, input.requestId);
-    logger.error("Pi chat turn failed", {
-      err: String(failure.error),
-      chatSessionId: input.chatSessionId,
-      ...turnErrorLogIds(input.requestId, clientError),
-      category: clientError.category,
+  let finishReason: ChatTurnFinishReason;
+  try {
+    await driver?.settle();
+    closed = true;
+    // The session is never reused: a cache warm it would send later is a call no record covers.
+    piSession?.dispose?.();
+    const aborted = turnAbort.signal.aborted;
+    const terminal = driver?.terminalError();
+    finishReason = failure || terminal ? "error" : "stop";
+    let clientError: ClientTurnError | undefined;
+    if (failure) {
+      clientError = classifyClientTurnError(failure.error, input.requestId);
+      logger.error("Pi chat turn failed", {
+        err: String(failure.error),
+        chatSessionId: input.chatSessionId,
+        ...turnErrorLogIds(input.requestId, clientError),
+        category: clientError.category,
+      });
+      await recordStep("error", "error", {
+        error_category: clientError.category,
+        retryable: clientError.retryable,
+        ...(clientError.reason ? { reason: clientError.reason } : {}),
+        ...(clientError.requestId ? { request_id: clientError.requestId } : {}),
+      }).catch(() => {});
+    } else if (terminal) {
+      // A replay refused the same way leaves the first failure as the turn's error.
+      const cause = fileRefusal.originalError() ?? terminal.message;
+      clientError = classifyClientTurnError(cause, input.requestId);
+      logger.warn("chat turn failed on a model error", {
+        ...turnErrorLogIds(input.requestId, clientError),
+        orgId: input.orgId,
+        presetId: input.presetId,
+        chatSessionId: input.chatSessionId,
+        category: clientError.category,
+        err: cause,
+      });
+    }
+    const closure = resolveTurnClosure({
+      aborted,
+      abortReason: turnAbort.signal.reason,
+      finishReason,
     });
-    await recordStep("error", "error", {
-      error_category: clientError.category,
-      retryable: clientError.retryable,
-      ...(clientError.reason ? { reason: clientError.reason } : {}),
-      ...(clientError.requestId ? { request_id: clientError.requestId } : {}),
-    }).catch(() => {});
-  } else if (terminal) {
-    // A replay refused the same way leaves the first failure as the turn's error.
-    const cause = fileRefusal.originalError() ?? terminal.message;
-    clientError = classifyClientTurnError(cause, input.requestId);
-    logger.warn("chat turn failed on a model error", {
-      ...turnErrorLogIds(input.requestId, clientError),
-      orgId: input.orgId,
-      presetId: input.presetId,
-      chatSessionId: input.chatSessionId,
-      category: clientError.category,
-      err: cause,
+    // The turn's `turn_end` and its outcome say the same: a stop is `cancelled`, not the step's reason.
+    finishReason = aborted && !closure.deadlineReached ? "cancelled" : closure.finishReason;
+    if (closure.deadlineReached) {
+      logger.warn("chat turn deadline reached", {
+        chatSessionId: input.chatSessionId,
+        deadlineMs: CHAT_TURN_DEADLINE_MS,
+      });
+      await recordStep("deadline", "warn", {
+        message: turnDeadlineNoticeText(CHAT_TURN_DEADLINE_MS),
+        deadline_ms: CHAT_TURN_DEADLINE_MS,
+      }).catch(() => {});
+    }
+    const contextTokens =
+      contextMeasure &&
+      (afterCompaction ?? (lastSettledUsage ? contextMeasure.tokens(lastSettledUsage) : 0));
+    await recordStep("turn_end", "info", {
+      finish_reason: finishReason,
+      model_id: input.presetId,
+      model_label: input.modelLabel,
+      ...(input.connectionLabel ? { connection_label: input.connectionLabel } : {}),
+      step_count: driver?.modelCalls() ?? 0,
+      tool_step_budget: CHAT_TOOL_STEP_BUDGET,
+      tool_step_budget_reached: stepCap?.fired() ?? false,
+      ...(clientError
+        ? {
+            error_category: clientError.category,
+            error_retryable: clientError.retryable,
+            ...(clientError.reason ? { error_reason: clientError.reason } : {}),
+            ...(clientError.requestId ? { request_id: clientError.requestId } : {}),
+          }
+        : {}),
+      ...(contextMeasure && contextTokens
+        ? {
+            context: {
+              tokens: contextTokens,
+              window: contextMeasure.window,
+              compact_at: contextMeasure.compactAt,
+              ...(contextMeasure.windowAssumed ? { window_assumed: true } : {}),
+            },
+          }
+        : {}),
+    }).catch((err: unknown) => {
+      logger.warn("chat turn closing step failed", { err: String(err) });
     });
+    await append.settled();
+  } finally {
+    // The turn is over: its links go, and a tool still finishing past this point is refused one.
+    largeResults.release();
+    clearTimeout(deadline);
+    abortSignal.removeEventListener("abort", forwardAbort);
+    await sink.live?.close().catch(() => {});
   }
-  const closure = resolveTurnClosure({
-    aborted,
-    abortReason: turnAbort.signal.reason,
-    finishReason,
-  });
-  finishReason = closure.finishReason;
-  if (closure.deadlineReached) {
-    logger.warn("chat turn deadline reached", {
-      chatSessionId: input.chatSessionId,
-      deadlineMs: CHAT_TURN_DEADLINE_MS,
-    });
-    await recordStep("deadline", "warn", {
-      message: turnDeadlineNoticeText(CHAT_TURN_DEADLINE_MS),
-      deadline_ms: CHAT_TURN_DEADLINE_MS,
-    }).catch(() => {});
-  }
-  const contextTokens =
-    contextMeasure &&
-    (afterCompaction ?? (lastSettledUsage ? contextMeasure.tokens(lastSettledUsage) : 0));
-  await recordStep("turn_end", "info", {
-    finish_reason: aborted && !closure.deadlineReached ? "cancelled" : finishReason,
-    model_id: input.presetId,
-    model_label: input.modelLabel,
-    ...(input.connectionLabel ? { connection_label: input.connectionLabel } : {}),
-    step_count: driver?.modelCalls() ?? 0,
-    tool_step_budget: CHAT_TOOL_STEP_BUDGET,
-    tool_step_budget_reached: stepCap?.fired() ?? false,
-    ...(clientError
-      ? {
-          error_category: clientError.category,
-          error_retryable: clientError.retryable,
-          ...(clientError.reason ? { error_reason: clientError.reason } : {}),
-          ...(clientError.requestId ? { request_id: clientError.requestId } : {}),
-        }
-      : {}),
-    ...(contextMeasure && contextTokens
-      ? {
-          context: {
-            tokens: contextTokens,
-            window: contextMeasure.window,
-            compact_at: contextMeasure.compactAt,
-            ...(contextMeasure.windowAssumed ? { window_assumed: true } : {}),
-          },
-        }
-      : {}),
-  }).catch((err: unknown) => {
-    logger.warn("chat turn closing step failed", { err: String(err) });
-  });
-  await chain;
-
-  // The turn is over: its links go, and a tool still finishing past this point is refused one.
-  largeResults.release();
-  clearTimeout(deadline);
-  abortSignal.removeEventListener("abort", forwardAbort);
-  await sink.live?.close().catch(() => {});
   if (driver) {
     const metered = driver;
     const meterTurn = (): void => {

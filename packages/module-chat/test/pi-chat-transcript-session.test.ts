@@ -51,7 +51,10 @@ describe("buildConversationHistory", () => {
         ],
       },
     ];
-    const { history, origins } = buildConversationHistory(entries, MODEL, OPTIONS);
+    const { history, origins } = buildConversationHistory(entries, MODEL, {
+      ...OPTIONS,
+      recordedModel: "claude-test",
+    });
 
     expect(origins).toEqual(["1", "2"]);
     const assistant = history[1] as {
@@ -100,6 +103,151 @@ describe("buildConversationHistory", () => {
     expect(built.toolResultCount).toBe(1);
     const result = built.history[2] as { role: string; toolCallId: string; isError: boolean };
     expect(result).toMatchObject({ role: "toolResult", toolCallId: "call_1", isError: false });
+  });
+
+  const assistant = (
+    id: string,
+    finish: "stop" | "cancelled" | "length" | "tool_call",
+    parts: Extract<TranscriptEntry, { role: "assistant" }>["parts"],
+    model = "claude-test",
+  ): TranscriptEntry => ({
+    id,
+    kind: "message",
+    role: "assistant",
+    model,
+    finish_reason: finish,
+    parts,
+  });
+  type Block = { type: string; [key: string]: unknown };
+  const blocks = (message: unknown): Block[] => (message as { content: Block[] }).content;
+
+  it.each(["cancelled", "length"] as const)(
+    "keeps the text and tool calls of a %s message but not its reasoning",
+    (finish) => {
+      const { history } = buildConversationHistory(
+        [
+          user("1", "go"),
+          assistant("2", finish, [
+            { type: "reasoning", content: "je réfléchis", signature: "sig-1" },
+            { type: "text", content: "Début de réponse" },
+            { type: "tool_call", id: "call_1", name: "search", arguments: {} },
+          ]),
+        ],
+        MODEL,
+        { ...OPTIONS, recordedModel: "claude-test" },
+      );
+
+      expect(blocks(history[1]).map((block) => block.type)).toEqual(["text", "toolCall"]);
+      // Stored as a stop on purpose: the partial text is part of the conversation.
+      expect(history[1]).toMatchObject({ stopReason: finish === "length" ? "length" : "toolUse" });
+    },
+  );
+
+  it("drops a message left with nothing once its reasoning goes", () => {
+    const { history, origins } = buildConversationHistory(
+      [
+        user("1", "go"),
+        assistant("2", "cancelled", [{ type: "reasoning", content: "x", signature: "sig-1" }]),
+      ],
+      MODEL,
+      OPTIONS,
+    );
+    expect(origins).toEqual(["1"]);
+    expect(history).toHaveLength(1);
+  });
+
+  it("never hands back a reasoning part without a signature", () => {
+    const { history } = buildConversationHistory(
+      [
+        user("1", "go"),
+        assistant("2", "stop", [
+          { type: "reasoning", content: "sans signature" },
+          { type: "reasoning", content: "signé", signature: "sig-2" },
+          { type: "text", content: "Salut" },
+        ]),
+      ],
+      MODEL,
+      { ...OPTIONS, recordedModel: "claude-test" },
+    );
+    expect(blocks(history[1])).toMatchObject([
+      { type: "thinking", thinking: "signé", thinkingSignature: "sig-2" },
+      { type: "text" },
+    ]);
+  });
+
+  describe("which model wrote a message", () => {
+    /** A proxied turn: the session addresses the platform's model entry, the entries name the upstream model. */
+    const PROXY: PiHistoryModel = {
+      api: "openai-responses",
+      provider: "openai",
+      model: "preset-1",
+    };
+    const written = (model: string) => [
+      user("1", "go"),
+      assistant("2", "stop", [{ type: "text", content: "Salut" }], model),
+    ];
+    const modelOf = (history: unknown[]) => (history[1] as { model: string }).model;
+
+    it("hands a message the running model wrote back as the session's own model", () => {
+      const { history } = buildConversationHistory(written("gpt-5"), PROXY, {
+        ...OPTIONS,
+        recordedModel: "gpt-5",
+      });
+      expect(modelOf(history)).toBe("preset-1");
+    });
+
+    it("keeps another model's own name, whose reasoning Pi then drops", () => {
+      const { history } = buildConversationHistory(written("gpt-4o"), PROXY, {
+        ...OPTIONS,
+        recordedModel: "gpt-5",
+      });
+      expect(modelOf(history)).toBe("gpt-4o");
+    });
+
+    it("reads an alias's messages as an unknown model: its backing may have been repointed", () => {
+      const { history } = buildConversationHistory(written("preset-1"), PROXY, OPTIONS);
+      expect(modelOf(history)).not.toBe("preset-1");
+    });
+
+    it("reads a message that names no model as an unknown one", () => {
+      const { history } = buildConversationHistory(
+        [
+          user("1", "go"),
+          { ...assistant("2", "stop", [{ type: "text", content: "Salut" }]), model: undefined },
+        ],
+        PROXY,
+        { ...OPTIONS, recordedModel: "gpt-5" },
+      );
+      expect(modelOf(history)).not.toBe("preset-1");
+    });
+  });
+
+  it("replays a tool result of the chat's inline budget whole", () => {
+    const text = "x".repeat(10_000);
+    const { history } = buildConversationHistory(
+      [
+        user("1", "liste"),
+        assistant("2", "tool_call", [
+          { type: "tool_call", id: "call_1", name: "search", arguments: {} },
+        ]),
+        {
+          id: "3",
+          kind: "message",
+          role: "tool",
+          parts: [
+            {
+              type: "tool_call_response",
+              id: "call_1",
+              response: { content: [{ type: "text", text }] },
+              is_error: false,
+            },
+          ],
+        },
+      ],
+      MODEL,
+      OPTIONS,
+    );
+    expect(blocks(history[2])).toEqual([{ type: "text", text }]);
   });
 
   it("replays a reprompt step as the instruction the model received", () => {

@@ -26,7 +26,7 @@ import { db, listenClient, toRows } from "@appstrate/db/client";
 import { chatSessions, transcriptEntries } from "@appstrate/db/schema";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
-import { persistNotice, storeUserEntry } from "../src/persistence.ts";
+import { persistNotice, recordAnswer, storeUserEntry } from "../src/persistence.ts";
 import type { UserEntryBody } from "../src/user-entry.ts";
 import { claimTurn } from "../src/chat-stream.ts";
 import { setActiveStream, STALE_MARKER_MIN_AGE_MS, type TurnScope } from "../src/turn-claim.ts";
@@ -159,7 +159,57 @@ describe("persistNotice single-writer guard", () => {
     const sessionId = await createSession();
     const posted = await noticeOf(sessionId, "run_notice_idle");
     expect(posted).toBe(true);
-    expect(await turnIds(sessionId)).toEqual(["run_notice_idle"]);
+    expect(await turnIds(sessionId)).toEqual(["run_notice_idle", "run_notice_idle"]);
+  });
+
+  it("closes the notice's turn, so no reader takes the conversation for open", async () => {
+    const sessionId = await createSession();
+    expect(await noticeOf(sessionId, "run_notice_closed")).toBe(true);
+    expect(await noticeOf(sessionId, "run_notice_closed_next")).toBe(true);
+    const entries = await transcriptService.list(ctx.orgId, sessionId, { limit: 100 });
+    expect(entries.map((e) => (e.kind === "step" ? e.type : e.role))).toEqual([
+      "assistant",
+      "turn_end",
+      "assistant",
+      "turn_end",
+    ]);
+    expect(entries[1]).toMatchObject({ data: { finish_reason: "stop" } });
+    expect(await turnIds(sessionId)).toEqual([
+      "run_notice_closed",
+      "run_notice_closed",
+      "run_notice_closed_next",
+      "run_notice_closed_next",
+    ]);
+  });
+
+  describe("a marker whose process is gone", () => {
+    const staleMarker = async (sessionId: string) => {
+      await db
+        .update(chatSessions)
+        .set({
+          activeStreamId: "strm_dead",
+          updatedAt: new Date(Date.now() - STALE_MARKER_MIN_AGE_MS - 1_000),
+        })
+        .where(eq(chatSessions.id, sessionId));
+    };
+
+    it("is cleared by the notice that lands over it", async () => {
+      const sessionId = await createSession();
+      await staleMarker(sessionId);
+      expect(await noticeOf(sessionId, "run_notice_stale")).toBe(true);
+      expect(await activeStreamId(sessionId)).toBeNull();
+    });
+
+    it("is cleared by an answer write, and a live marker is kept", async () => {
+      const sessionId = await createSession();
+      await staleMarker(sessionId);
+      await recordAnswer(sessionId, 1);
+      expect(await activeStreamId(sessionId)).toBeNull();
+
+      await claimTurn(sessionId, "strm_live", UNLIMITED_SCOPE, NO_SKILL_STATUS);
+      await recordAnswer(sessionId, 2);
+      expect(await activeStreamId(sessionId)).toBe("strm_live");
+    });
   });
 
   it("refuses while a turn owns the session", async () => {

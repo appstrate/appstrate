@@ -14,16 +14,16 @@
  *
  * Persistence is server-authoritative and has exactly TWO writers, both in
  * `persistence.ts`. `POST /api/orgs/:orgId/chat` is the only one on a request
- * path: it stores the user turn before inference and the assistant turn when the
- * stream finalizes (`finalize-stream.ts`). The second is `persistNotice`, which
+ * path: it stores the user entry before inference and the turn's entries as they settle
+ * (`chat-stream.ts`, `pi-chat/engine.ts`). The second is `persistNotice`, which
  * posts a server-authored message into a session with NO live turn — today only
  * the orphaned-run reconciliation (`run-reconcile.ts`), driven by the
  * `onRunStatusChange` event. A conversation runs one turn at a time: a turn
  * claims it by setting `active_stream_id`, refused (409 `chat_turn_in_flight`)
  * while another live turn holds it. The two writers never overlap:
- * `persistNotice` takes the session row's lock and refuses while
- * `active_stream_id` is set, so a turn owns its conversation from start to
- * finalize. The routes below therefore never accept a message —
+ * `persistNotice` takes the session row's lock and refuses while a live turn
+ * holds `active_stream_id` (`noLiveTurn`), so a turn owns its conversation from
+ * start to end. The routes below therefore never accept a message —
  * `GET …/sessions/:id/transcript` pages the conversation's stored entries, and
  * `GET /api/realtime/transcript?chat_session_id=` streams them as they land.
  *
@@ -60,7 +60,7 @@ import { callerMcpOpener, dispatchFetch } from "./platform-mcp.ts";
 import { callerGrants, turnUsesDrafts } from "./turn-permissions.ts";
 import type { ChatEnv } from "./prompt.ts";
 import { stopTurn } from "./stop-registry.ts";
-import { liveTurn, noLiveTurn } from "./turn-claim.ts";
+import { liveTurn, markerAfterTouch, noLiveTurn } from "./turn-claim.ts";
 import { mintSessionId } from "./session-id.ts";
 import { notifySessionUpdate } from "./realtime.ts";
 import { listSessionIntegrations } from "./session-integrations.ts";
@@ -542,7 +542,9 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
               ...(restricted === undefined ? {} : { restricted }),
               ...(spaceId === undefined ? {} : { spaceId }),
               // Renaming reorders the sidebar; limiting or lifting the limit does not (as pins don't).
-              ...(title === undefined ? {} : { updatedAt: new Date() }),
+              ...(title === undefined
+                ? {}
+                : { updatedAt: new Date(), activeStreamId: markerAfterTouch() }),
             })
             .where(
               and(

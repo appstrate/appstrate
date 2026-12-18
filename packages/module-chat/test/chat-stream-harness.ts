@@ -36,7 +36,7 @@ import { chatLoopbackStrategy } from "../src/loopback-auth.ts";
 import type { PiChatInput } from "../src/pi-chat/engine.ts";
 import { userModelText } from "../src/pi-chat/transcript-session.ts";
 import { buildChatPlatformDeps, type ChatPlatformDeps } from "../src/platform-services.ts";
-import type { FirstTurnTitleInput } from "../src/session-title.ts";
+import type { FirstTurnTitleInput, titleFirstTurn } from "../src/session-title.ts";
 import { ensureSession } from "../src/persistence.ts";
 import { reachableSpace } from "./reachable-space.ts";
 import { fakePlatformMcp, type FakeSkill } from "./fake-platform-mcp.ts";
@@ -214,6 +214,8 @@ export interface PostChatOverrides {
   checkUsageAllowed?: ChatPlatformDeps["checkUsageAllowed"];
   /** The transcript store; omitted = the platform's. */
   transcript?: ChatPlatformDeps["transcript"];
+  /** The first turn's title generator; omitted = one that records the call and skips. */
+  generateTitle?: (input: FirstTurnTitleInput) => Promise<unknown>;
 }
 
 /**
@@ -257,6 +259,7 @@ export function useChatHarness() {
     reachable: ReachableSpaceGrant[],
     principalKind: PrincipalKind = "user",
     orgHalf: ReadonlySet<string> = new Set(),
+    generateTitle?: PostChatOverrides["generateTitle"],
   ) {
     const app = new Hono<ChatEnv>();
     // Production's RFC 9457 error boundary renders a non-`ApiError` as a bare 500: keep the error.
@@ -276,7 +279,9 @@ export function useChatHarness() {
       c.set("orgSlug", ctx.org.slug);
       return handleChatStream(c, deps, engine, async (input) => {
         titleCalls.push(input);
-        return "skipped";
+        return ((await generateTitle?.(input)) ?? "skipped") as Awaited<
+          ReturnType<typeof titleFirstTurn>
+        >;
       });
     });
     return app;
@@ -307,6 +312,7 @@ export function useChatHarness() {
       overrides?.reachable ?? [defaultReach(overrides?.permissions)],
       overrides?.principalKind,
       overrides?.orgHalf,
+      overrides?.generateTitle,
     );
     return app.request(`/api/orgs/${ctx.orgId}/chat`, {
       method: "POST",

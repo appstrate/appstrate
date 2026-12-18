@@ -643,6 +643,66 @@ describe("handleChatStream", () => {
     }
   });
 
+  it("frees the conversation when the turn ends, not when its title is generated", async () => {
+    const sessionId = mintSessionId();
+    let releaseTitle!: () => void;
+    const titleHeld = new Promise<void>((resolve) => (releaseTitle = resolve));
+    const { engine } = scriptedEngine("Bonjour le monde");
+    const first = await postChat(sessionId, undefined, engine, {
+      generateTitle: () => titleHeld,
+    });
+    expect(first.status).toBe(202);
+
+    // The turn's `turn_end` is stored: the client unlocks the composer on it.
+    const deadline = Date.now() + 5_000;
+    while ((await activeStreamOf(sessionId)) !== null && Date.now() < deadline) await Bun.sleep(10);
+    expect(await activeStreamOf(sessionId)).toBeNull();
+    expect(h.titleCalls).toHaveLength(1);
+    expect(piChatConcurrencyStats().active).toBe(0);
+
+    // A quick follow-up is a turn of its own, while the title is still being generated.
+    const second = await postChat(sessionId, undefined, scriptedEngine("Encore").engine, {
+      messageId: "u2",
+    });
+    expect(second.status).toBe(202);
+    releaseTitle();
+    await drainTurns();
+  });
+
+  it("reads the history the turn replays once the conversation is claimed", async () => {
+    const sessionId = mintSessionId();
+    await h.seedTurn(sessionId, [ctx.defaultSpaceId], [userText("avant"), assistantText("ok")]);
+    const markers: Array<string | null | undefined> = [];
+    let reads = 0;
+    const { engine, calls } = scriptedEngine();
+    const res = await postChat(sessionId, undefined, engine, {
+      transcript: {
+        ...transcriptService,
+        list: async (...args) => {
+          markers.push(await activeStreamOf(sessionId));
+          const page = await transcriptService.list(...args);
+          reads += 1;
+          // The previous turn's last entry lands after the first read, as its end races a send.
+          if (reads === 1) {
+            await transcriptService.append(
+              ctx.orgId,
+              { chatSessionId: sessionId, turnId: "trn_00000000000000000000000000000001" },
+              [assistantText("arrivé en retard")],
+            );
+          }
+          return page;
+        },
+      },
+    });
+    expect(res.status).toBe(202);
+    await drainTurns();
+
+    // The first read ran before the claim, the last after it.
+    expect(markers[0]).toBeNull();
+    expect(markers.at(-1)).toBeString();
+    expect(JSON.stringify(calls[0]!.history)).toContain("arrivé en retard");
+  });
+
   it("releases the claim and the slot when the user entry cannot be stored", async () => {
     const sessionId = mintSessionId();
     let ran = false;

@@ -364,6 +364,25 @@ describe("chat sessions", () => {
       expect((await updatedAtOf()).getTime()).toBeGreaterThan(before.getTime());
     });
 
+    it("a rename clears a dead process's marker instead of making it live again, and keeps a live one", async () => {
+      const created = await createSession(ctx, { spaceId: spaceB });
+      const markerOf = async () =>
+        (await db.select().from(chatSessions).where(eq(chatSessions.id, created.id)))[0]!
+          .activeStreamId;
+      await db
+        .update(chatSessions)
+        .set({ activeStreamId: "stream_live" })
+        .where(eq(chatSessions.id, created.id));
+      expect((await patch(ctx, created.id, { title: "T1" })).status).toBe(204);
+      expect(await markerOf()).toBe("stream_live");
+      await db
+        .update(chatSessions)
+        .set({ updatedAt: new Date(Date.now() - STALE_MARKER_MIN_AGE_MS - 1_000) })
+        .where(eq(chatSessions.id, created.id));
+      expect((await patch(ctx, created.id, { title: "T2" })).status).toBe(204);
+      expect(await markerOf()).toBeNull();
+    });
+
     it("refuses a limit without an origin space (400 naming the field), but lifts one always", async () => {
       const overview = await createSession(ctx);
       const refused = await patch(ctx, overview.id, { restricted: true });

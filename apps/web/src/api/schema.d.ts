@@ -5430,7 +5430,7 @@ export interface paths {
          *
          *     Events (data schemas: `x-sse-events` of the `200` response):
          *     - `entry` — one stored entry, as `GET /api/runs/{id}/transcript` serves it (a reasoning part carries no signature). Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.
-         *     - `partial` — the assistant message being streamed, every piece up to `seq`, sent once when the stream joins it midway. `message` keys it; `turn_id` is the run id, or the assistant message id of a chat turn.
+         *     - `partial` — the assistant message being streamed, every piece up to `seq`, sent once when the stream joins it midway. `message` keys it; `turn_id` is the run id for a run, and the turn id (`trn_` and 32 hex characters) of a chat turn.
          *     - `delta` — one more piece of that message (`seq` counts from 1; a piece at or below a `partial`'s `seq` is already in it).
          *     - `settled` — the message is stored: its `entry` was sent before this frame, and the client drops the message in progress.
          *     - `end` — a run's transcript only, with empty data: the run is over and every entry was sent. The stream then closes; do not reconnect (an `EventSource` reconnects on its own: close it on this frame). A conversation's stream never ends.
@@ -5442,7 +5442,7 @@ export interface paths {
          *
          *     Position: the `Last-Event-ID` header wins; else `after`; neither starts at the first entry. A position that is not a non-negative integer is a 400.
          *
-         *     Access, for a run: the space streams' authentication (`?token=apst_…`, or the session cookie with `orgId` and `spaceId`), `runs:read` or `runs:read-all` in the space (else 403), and the read rule of `GET /api/runs/{id}`: a run the caller may not read answers 404. For a conversation: the dashboard session cookie only (anything else is 401), with `orgId`; the conversation is served exactly when the chat module would open it to the caller, and 404 otherwise.
+         *     Access, for a run: the space streams' authentication (`?token=apst_…`, or the session cookie with `orgId` and `spaceId`), `runs:read` or `runs:read-all` in the space (else 403), and the read rule of `GET /api/runs/{id}`: a run the caller may not read answers 404. A caller without `agents:read` in the run's space is not sent the run's `system` and `user` messages (the agent's prompt, the task and its resolved input), as `input` is `null` for them, unless the run is an inline one; nobody is sent a system agent's `system` message. For a conversation: the dashboard session cookie only (anything else is 401), with `orgId`; the conversation is served exactly when the chat module would open it to the caller, and 404 otherwise.
          */
         get: operations["streamTranscript"];
         put?: never;
@@ -5808,7 +5808,7 @@ export interface paths {
         };
         /**
          * Get a run's transcript
-         * @description One page of the run's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: the system instructions its model was given (one `system` message, first), the user message that launched it (its task), the assistant messages, the tool messages and the steps the platform recorded. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous (one sequence across every transcript). The same entries stream live on `GET /api/realtime/transcript?runId=`. Rate-limited to 120/min per identity.
+         * @description One page of the run's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: the system instructions its model was given (one `system` message, first), the user message that launched it (its task), the assistant messages, the tool messages and the steps the platform recorded. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous (one sequence across every transcript). The same entries stream live on `GET /api/realtime/transcript?runId=`. A caller without `agents:read` in the run's space is not given the `system` and `user` messages (the agent's prompt, the task and its resolved input), as `input` is `null` for them, unless the run is an inline one; nobody is given a system agent's `system` message. Rate-limited to 120/min per identity.
          */
         get: operations["getRunTranscript"];
         put?: never;
@@ -26606,7 +26606,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Conversation ID (`chs_` prefix); its first message creates it. */
+                    /** @description Conversation ID (`chs_` followed by 32 lowercase hex digits, as `createChatSession` mints it); its first message creates it. */
                     id: string;
                     message: {
                         /** @description The client's id for the message. */

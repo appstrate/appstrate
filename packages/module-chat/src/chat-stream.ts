@@ -69,7 +69,7 @@ import {
 } from "./platform-services.ts";
 import type { TurnSpaces } from "./pi-chat/mcp-tools.ts";
 import { turnCapabilities } from "./capabilities.ts";
-import { mintTurnId } from "./session-id.ts";
+import { mintTurnId, SESSION_ID_PATTERN } from "./session-id.ts";
 import { userEntryOf } from "./user-entry.ts";
 import type { ChatTurnAccepted } from "./attachments.ts";
 
@@ -109,7 +109,11 @@ export const pinnedSkillIdsSchema = z
  */
 export const chatStreamSchema = z
   .object({
-    id: z.string().min(1),
+    // The shape `mintSessionId` mints: the id is also a realtime notification payload, which a
+    // free-form string could push past its limit once the row exists.
+    id: z
+      .string()
+      .regex(SESSION_ID_PATTERN, { error: "Must be a chat session id (chs_ + 32 hex)" }),
     message: submittedChatMessageSchema,
     modelId: z.string().optional(),
     /** The origin space of a conversation this message creates; ignored on an existing one. */
@@ -159,7 +163,7 @@ async function conversationEntries(
  * THE ORDER IS THE INVARIANT, not a preference. Chat persistence has a second
  * writer — `persistNotice`, driving the orphaned-run reconciliation — and the
  * rule it obeys is "a turn owns its conversation from start to finalize",
- * evaluated as `chat_sessions.active_stream_id IS NULL` under the session row's
+ * evaluated as `noLiveTurn` (no marker, or a stale one) under the session row's
  * lock. Were the user message written before the claim, that predicate would be
  * TRUE while a turn was already under way: `onRunStatusChange` →
  * `reconcileChatRun` → `persistNotice` would take the lock, legitimately see
@@ -244,7 +248,24 @@ export async function handleChatStream(
     bodySkills,
     originRequest,
   );
-  const stored = conversation.then(() => conversationEntries(deps, orgId, chatSessionId));
+  // Read for the skills its messages cite, which the caller context needs before the turn can be
+  // claimed. The history the turn replays is read after the claim: a turn still ending is then over.
+  const cited = conversation
+    .then(() => conversationEntries(deps, orgId, chatSessionId))
+    .then((entries) =>
+      // The skills the conversation's messages cite: injected like pins, without a verdict.
+      citedSkills([
+        ...entries.flatMap((entry) =>
+          entry.kind === "message" && entry.role === "user"
+            ? entry.parts.flatMap((part) => (part.type === "text" ? [part.content] : []))
+            : [],
+        ),
+        // The typed text: a directive read as `/label` cites nothing.
+        ...message.parts.flatMap((part) =>
+          part.type === "text" && typeof part.text === "string" ? [part.text] : [],
+        ),
+      ]),
+    );
 
   const origin = selfOrigin();
   const platformFetch = dispatchFetch(deps);
@@ -344,20 +365,6 @@ export async function handleChatStream(
   const phaseAStart = Date.now();
   const phaseBStart = Date.now();
   let phaseBMs = 0;
-  // The skills the conversation's messages cite: injected like pins, without a verdict.
-  const cited = stored.then((entries) =>
-    citedSkills([
-      ...entries.flatMap((entry) =>
-        entry.kind === "message" && entry.role === "user"
-          ? entry.parts.flatMap((part) => (part.type === "text" ? [part.content] : []))
-          : [],
-      ),
-      // The typed text: a directive read as `/label` cites nothing.
-      ...message.parts.flatMap((part) =>
-        part.type === "text" && typeof part.text === "string" ? [part.text] : [],
-      ),
-    ]),
-  );
   const contextBlockPromise: Promise<
     | ({ ok: true } & Awaited<ReturnType<typeof buildCallerContextBlock>>)
     | { ok: false; error: unknown }
@@ -404,11 +411,8 @@ export async function handleChatStream(
       (error: unknown) => ({ ok: false as const, error }),
     );
 
-  const [
-    models,
-    { permissions, capabilities, spaces, organization, scope, openCaller, engaged },
-    history,
-  ] = await Promise.all([listModels(origin, inferenceHeaders, platformFetch), turn, stored]);
+  const [models, { permissions, capabilities, spaces, organization, scope, openCaller, engaged }] =
+    await Promise.all([listModels(origin, inferenceHeaders, platformFetch), turn]);
   let chosen;
   try {
     chosen = pickModel(models, modelId);
@@ -510,7 +514,11 @@ ${contextBlock}`;
 
   let userEntry: Awaited<ReturnType<typeof userEntryOf>>;
   let userPosition: number;
+  let history: TranscriptEntry[];
   try {
+    // The claim holds the conversation: the previous turn has stored its last entry, and the next
+    // writer is this turn's own user entry.
+    history = await conversationEntries(deps, orgId, chatSessionId);
     // Spaces the context block detailed are recorded with the turn they served.
     const recordedDetails = detailedSpaceIds.filter((id) => !engaged.has(id));
     if (recordedDetails.length > 0) {
@@ -596,7 +604,9 @@ ${contextBlock}`;
   };
   const prompt = { ...userEntry.entry, id: String(userPosition) };
 
-  const running = Promise.resolve()
+  // The turn ends when its entries are stored: the conversation is free from then on, the title
+  // (a model call of its own) follows off the turn's path.
+  const turnEnded = Promise.resolve()
     .then(() =>
       runEngine({
         slot,
@@ -650,29 +660,36 @@ ${contextBlock}`;
     )
     .then(async (outcome) => {
       if (lastPosition > userPosition) await recordAnswer(chatSessionId, lastPosition);
-      if (firstTurn) {
-        await generateTitle({
-          sessionId: chatSessionId,
-          orgId,
-          userId: user.id,
-          derived: titleFromText(userEntryTitleText(userEntry.entry.parts)),
-          userText: userEntryTitleText(userEntry.entry.parts),
-          answerText: outcome.answerText,
-          binding: modelBinding,
-          presetId: chosen.id,
-          mintBearer: mintInferenceAuth,
-          recordUsage,
-        });
-      }
+      return outcome;
     })
     .catch((err: unknown) => {
       logger.error("chat turn teardown failed", { chatSessionId, turnId, err: String(err) });
+      return undefined;
     })
     .finally(async () => {
       // Idempotent: the engine frees it itself, but a turn it never reached must not keep it.
       slot.release();
       unregisterStopController(turnId);
       await clearActiveStream(chatSessionId, turnId).catch(() => {});
+    });
+  const running = turnEnded
+    .then(async (outcome) => {
+      if (!firstTurn || !outcome) return;
+      await generateTitle({
+        sessionId: chatSessionId,
+        orgId,
+        userId: user.id,
+        derived: titleFromText(userEntryTitleText(userEntry.entry.parts)),
+        userText: userEntryTitleText(userEntry.entry.parts),
+        answerText: outcome.answerText,
+        binding: modelBinding,
+        presetId: chosen.id,
+        mintBearer: mintInferenceAuth,
+        recordUsage,
+      });
+    })
+    .catch((err: unknown) => {
+      logger.error("chat turn title failed", { chatSessionId, turnId, err: String(err) });
     });
   trackTurn(running);
 

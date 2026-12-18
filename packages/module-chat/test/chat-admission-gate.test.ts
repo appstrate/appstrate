@@ -34,6 +34,7 @@ import { createTestContext, type TestContext } from "../../../apps/api/test/help
 import { assertDbCount } from "../../../apps/api/test/helpers/assertions.ts";
 import { handleChatStream, type ChatEnv } from "../src/chat-stream.ts";
 import { logger } from "../src/logger.ts";
+import { mintSessionId } from "../src/session-id.ts";
 import type { ChatPlatformDeps } from "../src/platform-services.ts";
 import type { ChatModelResolution } from "@appstrate/core/chat-contract";
 import type { UsageRejection } from "@appstrate/core/module";
@@ -139,6 +140,8 @@ const REJECTION: UsageRejection = {
   status: 402,
 };
 
+const GATE_SESSION = mintSessionId();
+
 describe("chat admission gate (handleChatStream)", () => {
   let ctx: TestContext;
 
@@ -155,7 +158,7 @@ describe("chat admission gate (handleChatStream)", () => {
       spaceId: ctx.defaultSpaceId,
       // No `id` → ephemeral turn: `ensureSession` never runs, so a rejected turn
       // is guaranteed to write ZERO rows (session AND message).
-      body: { id: "chs_gate", message: userTurn("u1", "hello") },
+      body: { id: GATE_SESSION, message: userTurn("u1", "hello") },
     });
     const res = await handleChatStream(
       c,
@@ -187,7 +190,7 @@ describe("chat admission gate (handleChatStream)", () => {
         orgId: ctx.orgId,
         user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name ?? "U" },
         spaceId: ctx.defaultSpaceId,
-        body: { id: "chs_gate", message: userTurn("u1", "hello") },
+        body: { id: GATE_SESSION, message: userTurn("u1", "hello") },
       });
       await handleChatStream(c, fakeDeps({ checkUsageAllowed: async () => REJECTION }));
 
@@ -206,7 +209,7 @@ describe("chat admission gate (handleChatStream)", () => {
   });
 
   it("a persisted-session turn blocked by the gate returns 402 and writes no user message or usage row", async () => {
-    const sessionId = "chs_gate_persist";
+    const sessionId = "chs_" + "a".repeat(32);
     const c = fakeContext({
       orgId: ctx.orgId,
       user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name ?? "U" },
@@ -242,7 +245,7 @@ describe("chat admission gate (handleChatStream)", () => {
       orgId: ctx.orgId,
       user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name ?? "U" },
       spaceId: ctx.defaultSpaceId,
-      body: { id: "chs_gate", message: userTurn("u1", "hello") },
+      body: { id: GATE_SESSION, message: userTurn("u1", "hello") },
     });
     // A subscription model whose credential is dead short-circuits to the
     // reconnect refusal — a clean way to observe the turn past the gate
@@ -268,14 +271,14 @@ describe("chat admission gate (handleChatStream)", () => {
         orgId: ctx.orgId,
         presetId: "sysmodel",
         // Ephemeral turn (no session id in the body) → nothing to attribute.
-        sessionId: "chs_gate",
+        sessionId: GATE_SESSION,
         userId: ctx.user.id,
       },
     ]);
   });
 
   it("a subscription turn blocked by the gate returns 402, opens no MCP session and persists no user message", async () => {
-    const sessionId = "chs_gate_subscription";
+    const sessionId = "chs_" + "b".repeat(32);
     const dispatchPaths: string[] = [];
     const c = fakeContext({
       orgId: ctx.orgId,

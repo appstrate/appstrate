@@ -11,10 +11,13 @@
 import { describe, it, expect } from "bun:test";
 import type { operations } from "../../../apps/web/src/api/schema.d.ts";
 import { chatStreamSchema } from "../src/chat-stream.ts";
+import { mintSessionId } from "../src/session-id.ts";
+
+const SESSION_ID = mintSessionId();
 
 function messageWithFileUrl(url: string) {
   return {
-    id: "chs_1",
+    id: SESSION_ID,
     message: {
       id: "msg_1",
       role: "user",
@@ -62,7 +65,7 @@ describe("chatStreamSchema file-part validation", () => {
 
   it("rejects a file part with a missing url", () => {
     const result = chatStreamSchema.safeParse({
-      id: "chs_1",
+      id: SESSION_ID,
       message: {
         id: "msg_1",
         role: "user",
@@ -74,7 +77,7 @@ describe("chatStreamSchema file-part validation", () => {
 
   it("leaves non-file parts untouched", () => {
     const result = chatStreamSchema.safeParse({
-      id: "chs_1",
+      id: SESSION_ID,
       message: { id: "msg_1", role: "user", parts: [{ type: "text", text: "hello" }] },
     });
     expect(result.success).toBe(true);
@@ -86,12 +89,14 @@ describe("chatStreamSchema message and conversation", () => {
 
   it("takes one user message, never a history", () => {
     expect(
-      chatStreamSchema.safeParse({ id: "chs_1", message: { id: "m", role: "user", parts: [text] } })
-        .success,
+      chatStreamSchema.safeParse({
+        id: SESSION_ID,
+        message: { id: "m", role: "user", parts: [text] },
+      }).success,
     ).toBe(true);
     expect(
       chatStreamSchema.safeParse({
-        id: "chs_1",
+        id: SESSION_ID,
         messages: [{ id: "m", role: "user", parts: [text] }],
       }).success,
     ).toBe(false);
@@ -99,7 +104,7 @@ describe("chatStreamSchema message and conversation", () => {
 
   it.each([["assistant"], ["system"], [undefined]])("refuses a %s message", (role) => {
     expect(
-      chatStreamSchema.safeParse({ id: "chs_1", message: { id: "m", role, parts: [text] } })
+      chatStreamSchema.safeParse({ id: SESSION_ID, message: { id: "m", role, parts: [text] } })
         .success,
     ).toBe(false);
   });
@@ -113,7 +118,7 @@ describe("chatStreamSchema message and conversation", () => {
 
 describe("chatStreamSchema body fields", () => {
   const base = {
-    id: "chs_1",
+    id: SESSION_ID,
     message: { id: "msg_1", role: "user", parts: [{ type: "text", text: "salut" }] },
   };
 
@@ -136,7 +141,7 @@ describe("chatStreamSchema body fields", () => {
 
 describe("chatStreamSchema user message metadata", () => {
   const withMetadata = (metadata: unknown) => ({
-    id: "chs_1",
+    id: SESSION_ID,
     message: { id: "msg_1", role: "user", parts: [{ type: "text", text: "go" }], metadata },
   });
 
@@ -162,5 +167,27 @@ describe("chatStreamSchema user message metadata", () => {
     ["a resume icon no surface can draw", { resume: { icon: "not an icon" } }],
   ])("refuses %s as a user message's appstrate metadata", (_, appstrate) => {
     expect(chatStreamSchema.safeParse(withMetadata({ appstrate })).success).toBe(false);
+  });
+});
+
+describe("chatStreamSchema conversation id", () => {
+  const send = (id: string) =>
+    chatStreamSchema.safeParse({
+      id,
+      message: { id: "m", role: "user", parts: [{ type: "text", text: "hi" }] },
+    }).success;
+
+  it("takes the shape a conversation id is minted in", () => {
+    expect(send(mintSessionId())).toBe(true);
+  });
+
+  it.each([
+    ["an id past the realtime payload's room", `chs_${"a".repeat(9_000)}`],
+    ["an id minted nowhere", "chs_1"],
+    ["uppercase hex", `chs_${"A".repeat(32)}`],
+    ["another prefix", `trn_${"a".repeat(32)}`],
+    ["an empty id", ""],
+  ])("refuses %s", (_, id) => {
+    expect(send(id)).toBe(false);
   });
 });

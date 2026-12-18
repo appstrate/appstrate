@@ -43,6 +43,16 @@ export function noLiveTurn(now = Date.now()): SQL {
   )!;
 }
 
+/**
+ * The marker a row keeps through a write that bumps `updated_at` (`SET active_stream_id = …`): its
+ * own while a live turn holds it, null once stale. Bumping `updated_at` alone would make a dead
+ * process's marker read live again for another {@link STALE_MARKER_MIN_AGE_MS}. The predicate sees
+ * the row as it was before the statement.
+ */
+export function markerAfterTouch(now = Date.now()): SQL {
+  return sql`CASE WHEN ${noLiveTurn(now)} THEN NULL ELSE ${chatSessions.activeStreamId} END`;
+}
+
 /** A live turn holds the conversation: the row-side twin of {@link noLiveTurn}. */
 export function liveTurn(
   row: { activeStreamId: string | null; updatedAt: Date },

@@ -34,6 +34,7 @@ import {
   updateSessionSkillsSchema,
 } from "./routes.ts";
 import { chatPaths, chatComponentSchemas } from "./openapi.ts";
+import { chatStreamSchema } from "./chat-stream.ts";
 import { chatLoopbackStrategy } from "./loopback-auth.ts";
 import { buildChatPlatformDeps, type ChatPlatformDeps } from "./platform-services.ts";
 import { drainTurns } from "./inflight.ts";
@@ -141,6 +142,12 @@ const chatModule: AppstrateModule = {
   openApiSchemas() {
     const base = "/api/orgs/{orgId}/chat";
     return [
+      {
+        method: "POST",
+        path: base,
+        jsonSchema: z.toJSONSchema(chatStreamSchema) as Record<string, unknown>,
+        description: "Send a message to a conversation",
+      },
       {
         method: "POST",
         path: `${base}/sessions`,
