@@ -160,18 +160,21 @@ describe("the space's settings entry", () => {
     "webhooks:read",
     "end-users:read",
   ];
-  const ENTRY = "<span>Réglages de l'espace</span>";
+  // The link reads « Réglages » under its group « Espace », named in full for who does not see it.
+  const ENTRY = `aria-label="Réglages de l'espace"`;
   const activeLinks = (html: string) =>
     [...html.matchAll(/<a[^>]*data-active="true"[^>]*>/g)].map((m) => m[0]);
 
-  it("replaces the old group with one entry after Construire, set apart by a rule", () => {
+  it("replaces the old group with a group « Espace » after Construire, headed as the others, no rule", () => {
     const html = navFor([...ADMIN, "agents:read"]);
     expect(html).not.toContain("Espace de travail");
+    expect(html).not.toContain('data-sidebar="separator"');
     const entry = html.indexOf(ENTRY);
-    expect(entry).toBeGreaterThan(html.indexOf("Construire"));
-    expect(html.lastIndexOf('data-sidebar="separator"', entry)).toBeGreaterThan(
-      html.indexOf("<span>Agents</span>"),
-    );
+    const heading = html.lastIndexOf('data-sidebar="group-label"', entry);
+    expect(heading).toBeGreaterThan(html.indexOf("<span>Agents</span>"));
+    expect(html.slice(heading, entry)).toMatch(/^[^>]*>Espace<\/div>/);
+    const link = html.slice(entry, html.indexOf("</a>", entry));
+    expect(link).toContain("<span>Réglages</span>");
     // None of the pages is drawn in the sidebar any more: they sit under its « ⋯ ».
     expect(html).not.toContain("<span>Webhooks</span>");
     expect(html).toContain('href="/o/acme/s/spc_a/settings"');
@@ -192,6 +195,8 @@ describe("the space's settings entry", () => {
     // Webhooks is the one page a personal space keeps.
     expect(navFor(ADMIN, [{ ...testSpace("spc_a", ADMIN), personal: true }])).toContain(ENTRY);
     expect(navFor(["agents:read"])).not.toContain(ENTRY);
+    // Its heading goes with it: it would head nothing.
+    expect(navFor(["agents:read"])).not.toContain(">Espace</div>");
     expect(navFor(["agents:read"])).not.toContain("Pages des réglages");
   });
 
@@ -277,6 +282,10 @@ describe("the space's settings entry in « Tous les espaces »", () => {
     expect(button).toContain('data-sidebar="menu-button"');
     expect(html).not.toContain('href="/o/acme/s/all/settings"');
     expect(html).not.toContain("Réglages de l'espace");
+    // Under the same heading « Espace » as in a space, no rule.
+    const heading = html.lastIndexOf('data-sidebar="group-label"', html.indexOf(ENTRY));
+    expect(html.slice(heading)).toMatch(/^[^>]*>Espace<\/div>/);
+    expect(html).not.toContain('data-sidebar="separator"');
   });
 
   it("lists the spaces that qualify, each with its pages judged by its own grants", () => {

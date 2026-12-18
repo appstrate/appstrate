@@ -2,7 +2,7 @@
 
 /**
  * The Work table, under `/o/:org/s/:space`: the chat and the Studio, its space settings pages
- * (the sidebar's « Réglages de l'espace » entry), and an unknown page of a space. It mounts the
+ * (the sidebar's group « Espace », « Réglages »), and an unknown page of a space. It mounts the
  * Work shell once, as its layout. Access: `./access/work.ts`.
  *
  * One address outside a space is the table's too: the organization's bare address (`/o/:org`),

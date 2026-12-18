@@ -117,6 +117,11 @@ they start with `packages/` or `e2e/`.
   Planifications (last: a schedule is a trigger you set up, like an agent). The order
   is declared once there; the collapsed bar, the phone sheet and the active state
   all read it.
+  After them, a group « Espace » holds the one entry to the space's settings
+  (`components/nav-space-settings.tsx`), headed like the two others, never set apart by a
+  rule: « Réglages » in a space (its tooltip, menu title and accessible name « Réglages de
+  l'espace », the heading being hidden on the collapsed bar), « Réglages d'un espace » under
+  « Tous les espaces »; a group whose entries are all closed to the caller is not drawn.
 - The sidebar collapses completely (shadcn `offcanvas`, Cmd+B); the header then
   carries the burger and the hover peek. On a phone it is a `Sheet`. Navigation
   state is not duplicated: the header's trail is not drawn by the page, a
@@ -210,9 +215,10 @@ they start with `packages/` or `e2e/`.
     `/account/devices`), linked from the page.
   - **Work** (`shells/work-shell.tsx`): Studio and the chat, one sidebar, one space selector
     (`OrgSwitcher`), every address under `/o/<org>/s/<space|all>/…`, the chat's
-    (`…/chat[/<conversation>]`). A space's settings live here, as the sidebar's group « Espace de
-    travail » (`components/nav-org.tsx`, built from `useSettingsSections(SPACE_SETTINGS_SCOPES)`, the `workspace` scope; absent
-    under « Tous les espaces », in the chat and when no entry is reachable). No rail of its own
+    (`…/chat[/<conversation>]`). A space's settings live here, reached from the Studio sidebar's
+    group « Espace » (`components/nav-space-settings.tsx`: « Réglages », its pages under a « ⋯ »;
+    « Réglages d'un espace » under « Tous les espaces »; absent in the chat and when no page is
+    reachable). No rail of its own
     (`pages/settings/space-layout.tsx`): in the settings column the page is titled « Réglages de
     l'espace » with the space's pill beside it (`CurrentSpacePill`), its entries a row of tabs
     under the title, an entry's own tabs a lighter pill row under that one; the entry is named by

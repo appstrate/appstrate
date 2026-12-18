@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Studio sidebar's one entry to a space's settings, after Construire. In a space, « Réglages
- * de l'espace » opens the settings index and a « ⋯ » lists its pages; in « Tous les espaces »,
- * « Réglages d'un espace » has no page of its own and opens a menu of the spaces whose settings
- * the caller reaches, each page judged in that space: a space opens its settings index, its
- * submenu its pages. Absent when no page qualifies.
+ * The Studio sidebar's one entry to a space's settings, in a group « Espace » after Construire,
+ * drawn as the other groups are (a heading, no rule). In a space, « Réglages » opens the settings
+ * index and a « ⋯ » lists its pages; its tooltip, its menu's title and its accessible name keep
+ * « Réglages de l'espace », since the heading is hidden on the collapsed bar and is no part of the
+ * link's name. In « Tous les espaces », « Réglages d'un espace » has no page of its own and opens a
+ * menu of the spaces whose settings the caller reaches, each page judged in that space: a space
+ * opens its settings index, its submenu its pages. Absent when no page qualifies.
  */
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Check, Ellipsis, LayoutGrid, Settings } from "lucide-react";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,12 +27,12 @@ import {
 } from "@appstrate/ui/components/dropdown-menu";
 import {
   SidebarGroup,
+  SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSkeleton,
-  SidebarSeparator,
 } from "@appstrate/ui/components/sidebar";
 import { ALL_SPACES } from "../lib/addresses";
 import { isUnder } from "../lib/route-access";
@@ -74,10 +77,10 @@ function InSpaceEntry({ spaceId }: { spaceId: string }) {
       <SidebarMenuButton
         isActive={active}
         tooltip={label}
-        render={<Link to={index} aria-current={active ? "page" : undefined} />}
+        render={<Link to={index} aria-label={label} aria-current={active ? "page" : undefined} />}
       >
         <Settings />
-        <span>{label}</span>
+        <span>{t("nav.spaceSettingsShort")}</span>
       </SidebarMenuButton>
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -153,24 +156,32 @@ function AllSpacesEntry() {
   );
 }
 
-/** Set apart from Construire by a rule, under no heading. */
-function EntryFrame({ children }: { children: ReactNode }) {
+/** A group « Espace » after Construire, headed as Activité and Construire are (`NavOrg`). */
+function EntryFrame({ heading, children }: { heading?: ReactNode; children: ReactNode }) {
+  const { t } = useTranslation();
   return (
-    <>
-      <SidebarSeparator />
-      <SidebarGroup>
-        <SidebarMenu>
-          <SidebarMenuItem>{children}</SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarGroup>
-    </>
+    <SidebarGroup>
+      {heading ?? <SidebarGroupLabel>{t("nav.section.space")}</SidebarGroupLabel>}
+      <SidebarMenu>
+        <SidebarMenuItem>{children}</SidebarMenuItem>
+      </SidebarMenu>
+    </SidebarGroup>
   );
 }
 
-/** The entry's place while the permissions load, so the sidebar does not move when it lands. */
+/**
+ * The group's place while the permissions load, its heading drawn as `NavOrg` draws the other
+ * groups', so the sidebar does not move when it lands.
+ */
 export function NavSpaceSettingsSkeleton() {
   return (
-    <EntryFrame>
+    <EntryFrame
+      heading={
+        <div className="flex h-8 items-center px-2">
+          <Skeleton className="h-3 w-20" />
+        </div>
+      }
+    >
       <SidebarMenuSkeleton showIcon />
     </EntryFrame>
   );

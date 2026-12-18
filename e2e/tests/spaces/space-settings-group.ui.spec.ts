@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A space's settings are one entry of the Studio sidebar, after Construire. In a space,
- * « Réglages de l'espace » opens them and its « ⋯ » lists their pages (Général, Membres, Clés API,
- * Webhooks, Utilisateurs finaux); under « Tous les espaces », « Réglages d'un espace » opens a menu
- * of the spaces, each leading to its settings and a submenu of its pages. Nothing in the chat. On the page, the header band
- * carries the trail alone: the title « Réglages de l'espace » and the row of pages open the content.
+ * A space's settings are one entry of the Studio sidebar, in a group « Espace » right after
+ * Construire, headed as the other groups are (no rule). In a space, « Réglages » (named « Réglages
+ * de l'espace ») opens them and its « ⋯ » lists their pages (Général, Membres, Clés API, Webhooks,
+ * Utilisateurs finaux); under « Tous les espaces », « Réglages d'un espace » opens a menu of the
+ * spaces, each leading to its settings and a submenu of its pages. Nothing in the chat. On the
+ * page, the header band carries the trail alone: the title « Réglages de l'espace » and the row of
+ * pages open the content.
  */
 
 import type { Page } from "@playwright/test";
@@ -22,6 +24,22 @@ const pagesButton = (page: Page) =>
   sidebar(page).getByRole("button", { name: "Pages des réglages de l'espace", exact: true });
 const spacesButton = (page: Page) =>
   sidebar(page).getByRole("button", { name: "Réglages d'un espace", exact: true });
+const group = (page: Page, heading: string) =>
+  sidebar(page)
+    .locator('[data-sidebar="group"]')
+    .filter({
+      has: page.locator('[data-sidebar="group-label"]').getByText(heading, { exact: true }),
+    });
+
+/** The group « Espace » shows, holds the entry, and follows Construire's with no rule between. */
+async function expectSpaceGroupAfterBuild(page: Page, role: "link" | "button", name: string) {
+  const space = group(page, "Espace");
+  await expect(space.locator('[data-sidebar="group-label"]')).toBeVisible();
+  await expect(space.getByRole(role, { name, exact: true })).toHaveCount(1);
+  const next = group(page, "Construire").locator("xpath=following-sibling::*[1]");
+  await expect(next.locator('[data-sidebar="group-label"]')).toHaveText("Espace");
+  await expect(sidebar(page).locator('[data-sidebar="separator"]')).toHaveCount(0);
+}
 
 test("in a space the entry opens the settings and its « ⋯ » lists their pages", async ({
   authedPage: page,
@@ -31,6 +49,9 @@ test("in a space the entry opens the settings and its « ⋯ » lists their page
   await page.goto(at.studio("agents"));
   await expect(entry(page)).toHaveAttribute("href", at.studio("settings"));
   await expect(entry(page)).not.toHaveAttribute("data-active", "true");
+  // Headed by the group « Espace », the entry reads « Réglages », its name the full one.
+  await expectSpaceGroupAfterBuild(page, "link", "Réglages de l'espace");
+  await expect(entry(page)).toHaveText("Réglages");
   // The former « Espace de travail » group, and its five links, are gone.
   await expect(sidebar(page).getByText("Espace de travail", { exact: true })).toHaveCount(0);
   for (const name of PAGES) {
@@ -128,6 +149,7 @@ test("under « Tous les espaces » the entry opens a menu of the spaces, each le
   const target = await createSpace(orgOnlyClient, `Réglages cible ${Date.now()}`);
   await page.goto(at.all("agents"));
   await expect(spacesButton(page)).toHaveAttribute("aria-haspopup", "menu");
+  await expectSpaceGroupAfterBuild(page, "button", "Réglages d'un espace");
   await expect(entry(page)).toHaveCount(0);
   await expect(pagesButton(page)).toHaveCount(0);
 

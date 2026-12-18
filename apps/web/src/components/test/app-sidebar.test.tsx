@@ -195,7 +195,7 @@ describe("the space's settings entry", () => {
     );
 
   it("sits in the Studio's sidebar and never in the chat's", () => {
-    expect(render("studio")).toContain("<span>Réglages de l'espace</span>");
+    expect(render("studio")).toContain(`aria-label="Réglages de l'espace"`);
     expect(render("chat")).not.toContain("Réglages de l'espace");
   });
 });
