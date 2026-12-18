@@ -61,6 +61,8 @@ const DEFAULT_RECORD_POLL_FAILURE_BUDGET_MS = 120_000;
 const FINAL_DRAIN_ATTEMPTS = 5;
 /** Wait before the tail tries again after a 429 that names no `Retry-After`. */
 const DEFAULT_RATE_LIMIT_WAIT_MS = 10_000;
+/** Longest wait of the final drain: a `Retry-After` is the platform's, and the CLI must exit. */
+const DEFAULT_MAX_DRAIN_WAIT_MS = 60_000;
 /** Entries asked per transcript page; a full page is followed at once by the next. */
 const TRANSCRIPT_PAGE_LIMIT = 200;
 
@@ -208,6 +210,8 @@ export interface RunRemoteOptions {
   transcriptIntervalMs?: number;
   /** How long the record poll may fail without a success before the CLI gives up (ms). Default 120000. */
   recordFailureBudgetMs?: number;
+  /** Cap on each wait of the final transcript drain, `Retry-After` included (ms). Default 60000. */
+  maxDrainWaitMs?: number;
   /** Per-request timeout (ms). Default 30000. */
   requestTimeoutMs?: number;
   /**
@@ -244,6 +248,7 @@ export async function runRemote(
   const pollIntervalMs = opts.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const transcriptIntervalMs = opts.transcriptIntervalMs ?? pollIntervalMs * 2;
   const recordFailureBudgetMs = opts.recordFailureBudgetMs ?? DEFAULT_RECORD_POLL_FAILURE_BUDGET_MS;
+  const maxDrainWaitMs = opts.maxDrainWaitMs ?? DEFAULT_MAX_DRAIN_WAIT_MS;
   const requestTimeoutMs = opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const writeStderr = opts.writeStderr ?? ((chunk) => process.stderr.write(chunk));
   const writeStdout = opts.writeStdout ?? ((chunk) => process.stdout.write(chunk));
@@ -323,6 +328,23 @@ export async function runRemote(
   let lastTailAt = 0;
   let tailNotBefore = 0;
   let warnedUnreadableEntry = false;
+  let transcriptRouteAnswered = false;
+  let transcriptUnavailable = false;
+  /**
+   * An instance older than the transcript route answers it 404 (or 405) from the first read: the
+   * run is shown without its transcript, and its own status decides the exit code. Once a page
+   * was served, the same answer is a failure like any other.
+   */
+  const markedUnavailable = (err: unknown): boolean => {
+    if (transcriptRouteAnswered || !(err instanceof RemoteRunError)) return false;
+    if (err.status !== 404 && err.status !== 405) return false;
+    transcriptUnavailable = true;
+    writeStderr(
+      `warn: ${opts.instance} serves no run transcript (GET /api/runs/{id}/transcript answered ${err.status}), ` +
+        "so the run's messages and tool calls are not shown — upgrade the instance to see them.\n",
+    );
+    return true;
+  };
   /** Render every entry stored after `transcriptAfter`. Throws when a page cannot be fetched. */
   const tailTranscript = async (): Promise<void> => {
     lastTailAt = Date.now();
@@ -331,6 +353,7 @@ export async function runRemote(
         fetchImpl,
         requestTimeoutMs,
       });
+      transcriptRouteAnswered = true;
       for (const { id, entry } of page.entries) {
         if (entry) await consoleSink.handle(transcriptEntryEvent(runId, entry));
         else if (!warnedUnreadableEntry) {
@@ -347,10 +370,12 @@ export async function runRemote(
   };
   /** One tick's tail: paced, and a failed page is retried on a later tick. */
   const tailOnTick = async (): Promise<void> => {
+    if (transcriptUnavailable) return;
     if (Date.now() < Math.max(tailNotBefore, lastTailAt + transcriptIntervalMs)) return;
     try {
       await tailTranscript();
     } catch (err) {
+      if (markedUnavailable(err)) return;
       if (err instanceof RemoteRunError && err.status === 429) {
         tailNotBefore = Date.now() + (err.retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS);
       }
@@ -358,27 +383,32 @@ export async function runRemote(
         writeStderr(`warn: transcript refresh failed (will retry): ${getErrorMessage(err)}\n`);
     }
   };
-  /** The tail once the run is terminal: retried, and `false` when entries are still missing. */
+  /**
+   * The tail once the run is terminal: retried, and `false` when entries are still missing. Each
+   * wait is capped and ends on the run's signal; once it has fired, a failed attempt is the last.
+   */
   const drainTranscript = async (): Promise<boolean> => {
-    // A 429 already named when the tail may come back.
-    const rateLimited = tailNotBefore - Date.now();
-    if (rateLimited > 0) await sleep(rateLimited);
     for (let attempt = 1; ; attempt++) {
+      if (transcriptUnavailable) return true;
+      // Set by a 429 (its `Retry-After`) or by the previous failed attempt.
+      const wait = Math.min(tailNotBefore - Date.now(), maxDrainWaitMs);
+      if (wait > 0) await sleepAbortable(wait, signal).catch(() => {});
       try {
         await tailTranscript();
         return true;
       } catch (err) {
-        if (attempt >= FINAL_DRAIN_ATTEMPTS) {
+        if (markedUnavailable(err)) return true;
+        if (attempt >= FINAL_DRAIN_ATTEMPTS || signal.aborted) {
           writeStderr(
             `error: the run's transcript is incomplete — it could not be read to the end: ${getErrorMessage(err)}\n`,
           );
           return false;
         }
-        const wait =
-          err instanceof RemoteRunError && err.status === 429
+        tailNotBefore =
+          Date.now() +
+          (err instanceof RemoteRunError && err.status === 429
             ? (err.retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS)
-            : pollIntervalMs;
-        await sleep(wait);
+            : pollIntervalMs);
       }
     }
   };

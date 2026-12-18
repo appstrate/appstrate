@@ -272,19 +272,6 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       : readBundleFromBuffer(bundleSource.bytes);
   const bundleLabel = bundleSource.label;
 
-  // ─── 3a. Optional: register run + build reporting session ─────────
-  const reportSession = await resolveReportSession(opts, bundle, bundleSource, resolverInputs);
-
-  // ─── 3b. Build the integration api_call resolver ──────────────────
-  // Serverless `apiCall` integrations (the unified integration
-  // surface) get credential-injected HTTP calls; the resolver yields one
-  // `{ns}__api_call` tool per integration.
-  const effectiveResolverInputs =
-    resolverInputs && reportSession
-      ? appendResolverHeaders(resolverInputs, reportSession.proxyHeaders)
-      : resolverInputs;
-  const integrationResolver = buildIntegrationResolver(mode, effectiveResolverInputs);
-
   // ─── 5. Parse input ────────────────────────────────────────────────
   // Layers 1-2 of the platform's input resolution, applied here because a
   // locally executed bundle never reaches the server's resolver: author
@@ -320,6 +307,28 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   };
   const snapshot = opts.snapshot ? await loadSnapshotFile(path.resolve(opts.snapshot)) : {};
   const context = mergeSnapshotIntoContext(baseContext, snapshot);
+  // Refused before a run is registered on the instance, which would record it failed. The task
+  // does not depend on which integrations get wired.
+  renderLocalPrompt(cliPromptInputs(bundle, context, [], new Set()));
+  // `--verbose` / `--quiet` are mutually exclusive (commander does not
+  // enforce this for us — we treat the combination as user error).
+  if (opts.verbose && opts.quiet) {
+    throw new Error("--verbose and --quiet are mutually exclusive");
+  }
+
+  // ─── 6a. Optional: register run + build reporting session ─────────
+  const reportSession = await resolveReportSession(opts, bundle, bundleSource, resolverInputs);
+
+  // ─── 6b. Build the integration api_call resolver ──────────────────
+  // Serverless `apiCall` integrations (the unified integration
+  // surface) get credential-injected HTTP calls; the resolver yields one
+  // `{ns}__api_call` tool per integration.
+  const effectiveResolverInputs =
+    resolverInputs && reportSession
+      ? appendResolverHeaders(resolverInputs, reportSession.proxyHeaders)
+      : resolverInputs;
+  const integrationResolver = buildIntegrationResolver(mode, effectiveResolverInputs);
+
   // The integrations the platform bound this run to none of: told to the agent, tools withheld.
   // One that gives the run its workspace is served here by Pi's own tools, never withheld.
   const { served: servedLocally, unavailable } = localRunIntegrations(
@@ -353,11 +362,6 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   }
 
   // ─── 9. Run ───────────────────────────────────────────────────────
-  // `--verbose` / `--quiet` are mutually exclusive (commander does not
-  // enforce this for us — we treat the combination as user error).
-  if (opts.verbose && opts.quiet) {
-    throw new Error("--verbose and --quiet are mutually exclusive");
-  }
   const verbosity = resolveVerbosity({
     verbose: opts.verbose,
     quiet: opts.quiet,
@@ -376,7 +380,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   // PiRunner entirely. Without this safety net the run sits open
   // until the watchdog times out.
   const runnerFinalize = reportSession ? attachFinalizeTracker(reportSession.httpSink) : null;
-  const sink: EventSink = launchOrderedSink(
+  const sink = launchOrderedSink(
     reportSession ? new CompositeSink([consoleSink, reportSession.httpSink]) : consoleSink,
   );
   announceLaunch({
@@ -405,6 +409,12 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
     if (cleanupPromise !== null) return cleanupPromise;
     cleanupPromise = (async (): Promise<void> => {
       heartbeat?.stop();
+      // Steps held for a user message the run never reached (a cancel, a setup failure): handed
+      // over before the run is closed, so neither the output nor the transcript loses them.
+      const heldFlushed = sink.flush().catch((err: unknown) => {
+        if (!opts.json)
+          process.stderr.write(`warn: event delivery failed: ${getErrorMessage(err)}\n`);
+      });
       // Safety-net finalize: notify the platform immediately on cancel
       // or setup-time failure. Cheap (single signed POST), idempotent
       // (server CAS on `sink_closed_at IS NULL`), and turns a 60-second
@@ -420,15 +430,17 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
         const aborted = shutdownSignal.aborted;
         const pending =
           runnerFinalize() ??
-          reportSession.httpSink.finalize({
-            ...emptyRunResult(),
-            status: aborted ? "cancelled" : "failed",
-            error: {
-              message: aborted
-                ? "Runner cancelled by user (CLI received signal)."
-                : "Runner exited before completion (CLI bootstrap or teardown error).",
-            },
-          });
+          heldFlushed.then(() =>
+            reportSession.httpSink.finalize({
+              ...emptyRunResult(),
+              status: aborted ? "cancelled" : "failed",
+              error: {
+                message: aborted
+                  ? "Runner cancelled by user (CLI received signal)."
+                  : "Runner exited before completion (CLI bootstrap or teardown error).",
+              },
+            }),
+          );
         await finalizeWithin(reportSession.httpSink, pending, SAFETY_NET_FINALIZE_TIMEOUT_MS).catch(
           (err) => {
             if (!opts.json) {
@@ -436,6 +448,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
             }
           },
         );
+      } else {
+        await heldFlushed;
       }
       // The run is over: no report request may outlive it, or a stalled
       // platform would keep the process from exiting.

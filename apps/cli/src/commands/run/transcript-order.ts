@@ -16,13 +16,32 @@ function entryOf(event: RunEvent): TranscriptEntryBody | null {
   return event.type === TRANSCRIPT_ENTRY_EVENT ? (event.entry as TranscriptEntryBody) : null;
 }
 
-export function launchOrderedSink(inner: EventSink): EventSink {
+export interface LaunchOrderedSink extends EventSink {
+  /**
+   * Hands over the steps still held. For a run that ends before its user message (a cancel, a
+   * setup failure) and is closed without this sink's `finalize`.
+   */
+  flush(): Promise<void>;
+}
+
+export function launchOrderedSink(inner: EventSink): LaunchOrderedSink {
   let held: RunEvent[] | null = [];
-  /** Hands over the steps still held, in order, once. */
-  const flushHeld = async (): Promise<void> => {
-    const steps = held;
+  // Settles once the held steps are handed over: every later event waits for it, so none
+  // overtakes them. A failed hand-over does not block the events after it.
+  let handedOver: Promise<unknown> = Promise.resolve();
+  const handOver = (first: RunEvent | null): Promise<void> => {
+    const steps = held ?? [];
     held = null;
-    for (const step of steps ?? []) await inner.handle(step);
+    const done = (async () => {
+      if (first) await inner.handle(first);
+      for (const step of steps) await inner.handle(step);
+    })();
+    handedOver = done.catch(() => {});
+    return done;
+  };
+  const flush = async (): Promise<void> => {
+    if (held) return handOver(null);
+    await handedOver;
   };
   return {
     async handle(event) {
@@ -31,12 +50,14 @@ export function launchOrderedSink(inner: EventSink): EventSink {
         held.push(event);
         return;
       }
+      if (held && entry?.kind === "message" && entry.role === "user") return handOver(event);
+      await handedOver;
       await inner.handle(event);
-      if (held && entry?.kind === "message" && entry.role === "user") await flushHeld();
     },
     async finalize(result) {
-      await flushHeld();
+      await flush();
       await inner.finalize(result);
     },
+    flush,
   };
 }

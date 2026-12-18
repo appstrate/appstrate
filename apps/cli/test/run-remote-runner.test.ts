@@ -430,6 +430,100 @@ describe("runRemote — transcript tail resilience", () => {
     expect(calls.filter((c) => c.url.includes("/transcript")).length).toBeGreaterThan(2);
   });
 
+  for (const status of [404, 405]) {
+    it(`stops tailing on an instance whose transcript route answers ${status}, exiting on the run's status`, async () => {
+      const calls: FetchCall[] = [];
+      const fetchImpl = makeFetchImpl(
+        {
+          ...trigger,
+          "GET /api/runs/run_test_1/transcript": { status, body: { detail: "Not Found" } },
+          "GET /api/runs/run_test_1": [running, running, running, done],
+        },
+        calls,
+      );
+      const outcome = await runToTerminal(
+        withCapturedWriters(buildBaseOpts({ fetchImpl })),
+        new AbortController().signal,
+      );
+      expect(outcome.exitCode).toBe(0);
+      expect(writers.stderr.join("").split("serves no run transcript")).toHaveLength(2);
+      expect(writers.stderr.join("")).not.toContain("transcript is incomplete");
+      expect(calls.filter((c) => c.url.includes("/transcript"))).toHaveLength(1);
+    });
+  }
+
+  it("fails on a 404 once the transcript route has served a page", async () => {
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1/transcript": [
+          { body: { object: "list", data: [answer], hasMore: false } },
+          { status: 404, body: { detail: "Not Found" } },
+        ],
+        "GET /api/runs/run_test_1": [running, done],
+      },
+      [],
+    );
+    const outcome = await runToTerminal(
+      withCapturedWriters(buildBaseOpts({ fetchImpl })),
+      new AbortController().signal,
+    );
+    expect(outcome.exitCode).toBe(1);
+    expect(writers.stderr.join("")).toContain("transcript is incomplete");
+    expect(writers.stderr.join("")).not.toContain("serves no run transcript");
+  });
+
+  it("caps the final drain's wait, whatever Retry-After names", async () => {
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1/transcript": [
+          { status: 429, headers: { "Retry-After": "3600" }, body: { detail: "slow down" } },
+          { body: { object: "list", data: [answer], hasMore: false } },
+        ],
+        "GET /api/runs/run_test_1": done,
+      },
+      [],
+    );
+    const startedAt = Date.now();
+    const outcome = await runToTerminal(
+      withCapturedWriters(buildBaseOpts({ fetchImpl, maxDrainWaitMs: 50 })),
+      new AbortController().signal,
+    );
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+    expect(outcome.exitCode).toBe(0);
+    expect(writers.stdout.join("")).toContain("Working on it.");
+  });
+
+  it("ends the final drain's wait on the run's signal, the transcript incomplete", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1/transcript": {
+          status: 429,
+          headers: { "Retry-After": "3600" },
+          body: { detail: "slow down" },
+        },
+        "GET /api/runs/run_test_1": done,
+        "POST /api/runs/run_test_1/cancel": { status: 200, body: {} },
+      },
+      calls,
+    );
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 100);
+    const startedAt = Date.now();
+    const outcome = await runToTerminal(
+      withCapturedWriters(buildBaseOpts({ fetchImpl })),
+      controller.signal,
+    );
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+    expect(outcome.exitCode).toBe(1);
+    expect(writers.stderr.join("")).toContain("transcript is incomplete");
+    // The tick's read, then one drain attempt: none is retried once the signal has fired.
+    expect(calls.filter((c) => c.url.includes("/transcript"))).toHaveLength(2);
+  });
+
   it("skips an entry it cannot read with one warning, and goes on after it", async () => {
     const calls: FetchCall[] = [];
     const future = { id: "3", kind: "step", type: "from_the_future", level: "info", data: {} };
