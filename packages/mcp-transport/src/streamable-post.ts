@@ -130,7 +130,7 @@ function createStatelessTransport(post: McpPost | null): WebStandardStreamableHT
 export function serveAuthenticatedStatelessPost(
   server: Server,
   request: Request,
-  body: ArrayBuffer | Uint8Array,
+  body: ArrayBuffer | Uint8Array<ArrayBuffer>,
   post: McpPost | null,
 ): Promise<Response> {
   const forwarded = new Request(request.url, {

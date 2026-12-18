@@ -127,7 +127,7 @@ interface DualEraPost {
   serverInfo: Implementation;
   options: CreateMcpServerOptions;
   request: Request;
-  body: ArrayBuffer | Uint8Array;
+  body: ArrayBuffer | Uint8Array<ArrayBuffer>;
   /** `parseMcpPost` of `body`. */
   post: McpPost | null;
 }
