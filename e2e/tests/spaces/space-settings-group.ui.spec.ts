@@ -160,8 +160,11 @@ test("under « Tous les espaces » the entry opens a menu of the spaces, each le
   await expect(page.getByRole("menu")).toHaveCount(0);
 
   // From the keyboard, ArrowRight opens its pages, ArrowLeft goes back, Enter enters the space's.
+  // The pointer is moved off first: left on the row the last click hit, its hover would reopen
+  // the submenu ArrowLeft closes.
   await page.goto(at.all("agents"));
-  await spacesButton(page).click();
+  await page.mouse.move(0, 0);
+  await spacesButton(page).press("Enter");
   await spaceItem.focus();
   await page.keyboard.press("ArrowRight");
   await expect(membres).toBeVisible();
