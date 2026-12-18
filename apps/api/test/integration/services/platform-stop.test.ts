@@ -130,6 +130,8 @@ describe("platform stop — hosted and queued runs", () => {
     const running = await gate.acquire("run_other", new AbortController().signal);
     const queuedId = await seedRun(ctx, { status: "pending" });
     const queued = gate.acquire(queuedId, host(queuedId).signal);
+    // Its wait may end while the stop is still running (the queued beat finds the run finalised).
+    queued.catch(() => {});
     while (gate.queuedRuns().length === 0) await Bun.sleep(5);
     gate.close();
 
