@@ -21,6 +21,7 @@
 import {
   boundTranscriptEntry,
   TRANSCRIPT_PART_BYTE_LIMIT,
+  type TranscriptDelta as TranscriptStreamDelta,
   type TranscriptEntryBody,
   type TranscriptStepLevel,
   type TranscriptStepType,
@@ -53,12 +54,14 @@ type AssistantEntry = Extract<TranscriptEntryBody, { kind: "message"; role: "ass
 type AssistantPart = AssistantEntry["parts"][number];
 
 /**
- * A live piece of the assistant message being streamed. `index` is the block's position in that
- * message as Pi streams it; the settled entry, which replaces the deltas, drops empty blocks.
+ * A live piece of the assistant message being streamed: a stream `delta` frame before the host
+ * names its turn, message and `seq`. `index` is the block's position in that message as Pi streams
+ * it; the settled entry, which replaces the deltas, drops empty blocks.
  */
-export type TranscriptDelta =
-  | { kind: "text" | "reasoning"; index: number; delta: string }
-  | { kind: "tool_call"; index: number; delta: string; id?: string; name?: string };
+export type TranscriptDelta = Pick<
+  TranscriptStreamDelta,
+  "kind" | "index" | "delta" | "id" | "name"
+>;
 
 /** What the driver reads of the loop's usage, at each moment a host reports it. */
 export interface UsageSnapshot {

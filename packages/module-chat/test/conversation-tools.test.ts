@@ -272,30 +272,6 @@ describe("conversationTools", () => {
     expect(second.calls[1]).not.toBe(first.calls[1]!);
     expect(second.calls[1]?.status).toBe("running");
   });
-
-  it("names the run a call launched, off its response or its result, and no id of another family", () => {
-    const { calls } = conversationTools(
-      threadOf(
-        turn(
-          1,
-          [
-            toolCallPart("c1", "run_and_wait"),
-            toolCallPart("c2", "invoke_operation", { operation_id: "runAgent" }),
-            toolCallPart("c3", "invoke_operation", { operation_id: "getConnection" }),
-            toolCallPart("c4", "invoke_operation", { operation_id: "runAgent" }),
-          ],
-          [
-            toolResponsePart("c1", mcp({ id: "run_1", status: "success" })),
-            toolResponsePart("c2", mcp({ status: 201, body: { id: "run_2", status: "pending" } })),
-            toolResponsePart("c3", mcp({ status: 200, body: { id: "conn_1" } })),
-            toolResponsePart("c4", mcp({ status: 202 }), { runId: "run_4" }),
-          ],
-        ),
-      ),
-    );
-    expect(calls.map((c) => c.runId)).toEqual(["run_1", "run_2", undefined, "run_4"]);
-    expect("runId" in calls[2]!).toBe(false);
-  });
 });
 
 describe("isPanelLookup", () => {

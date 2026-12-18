@@ -6,24 +6,22 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { runFailureMessage } from "@appstrate/module-chat/run-events";
-import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
-import { OpenRunScope } from "@appstrate/ui/transcript/nested-run";
 import { transcriptBlocks, transcriptItems } from "@appstrate/ui/transcript/rows";
-import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { TranscriptView } from "@appstrate/ui/transcript/transcript-view";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { RunStatus } from "@appstrate/core/run-status";
 import { Button } from "@appstrate/ui/components/button";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { ErrorState } from "../../components/page-states";
-import { TextSkeleton } from "../../components/loading-skeletons";
+import { JournalRowsSkeleton, TextSkeleton } from "../../components/loading-skeletons";
 import { RunCostReadout } from "../../components/run-cost-readout";
 import { StructuredOutputBody } from "../../components/run-detail/run-results-view";
+import { RunTranscriptScope } from "../../components/run-detail/run-execution-view";
 import type { components } from "../../api/client";
 import { useFiles } from "../../hooks/use-files";
 import { useCancelRun } from "../../hooks/use-mutations";
 import { useRunPageHref } from "../../hooks/use-run-page-href";
-import { useNestedRunHost, useRunTranscriptIn } from "../../hooks/use-run-transcript";
+import { useRunTranscriptIn } from "../../hooks/use-run-transcript";
 import { producedRunFiles } from "../../lib/files";
 import { readShown } from "./use-conversation-lists";
 import { ConversationFileRow } from "./conversation-file-row";
@@ -32,6 +30,9 @@ import type { StoredSidebarFile } from "./conversation-sidebar-state";
 
 /** The height the run's transcript scrolls in, under its detail's other sections. */
 const TRANSCRIPT_HEIGHT = 288;
+
+/** The box the run's transcript is drawn in, and its rows on their way. */
+const TRANSCRIPT_BOX_CLASS = "bg-muted/40 rounded-md py-1";
 
 /** A section of an open run's detail: a small heading (under the tab's) over its content. */
 function DetailSection({ title, children }: { title: string; children: ReactNode }) {
@@ -81,16 +82,8 @@ function RunFiles({
  * at its bottom.
  */
 function RunTranscript({ run, running }: { run: EnrichedRun; running: boolean }) {
-  const { t, i18n } = useTranslation("chat");
+  const { t } = useTranslation("chat");
   const transcript = useRunTranscriptIn(run.id, run.spaceId);
-  const host = useNestedRunHost(run.spaceId);
-  const text = useMemo(
-    () => ({
-      t: (key: string, params?: Record<string, string | number>) => t(key, params ?? {}),
-      locale: i18n.language,
-    }),
-    [t, i18n.language],
-  );
   const items = useMemo(
     () => transcriptItems(transcript.entries, transcript.live, { running }),
     [transcript.entries, transcript.live, running],
@@ -102,28 +95,28 @@ function RunTranscript({ run, running }: { run: EnrichedRun; running: boolean })
     return <ErrorState error={transcript.error} compact />;
   }
   if (items.length === 0) {
-    return transcript.status === "loading" ? <TextSkeleton lines={2} /> : null;
+    return transcript.status === "loading" ? (
+      <DetailSection title={t("context.runs.log")}>
+        <JournalRowsSkeleton rows={3} className={TRANSCRIPT_BOX_CLASS} />
+      </DetailSection>
+    ) : null;
   }
   return (
     <DetailSection title={t("context.runs.log")}>
-      <TranscriptTextContext value={text}>
-        <NestedRunHostContext value={host}>
-          <OpenRunScope runId={run.id}>
-            <TranscriptView
-              blocks={blocks}
-              open={open}
-              onOpenChange={(id, next) => setOpen((prev) => ({ ...prev, [id]: next }))}
-              running={running}
-              followTail={followTail}
-              onFollowTailChange={setFollowTail}
-              aria-label={t("context.runs.log")}
-              className="bg-muted/40 rounded-md py-1"
-              style={{ maxHeight: TRANSCRIPT_HEIGHT }}
-              initialHeight={TRANSCRIPT_HEIGHT}
-            />
-          </OpenRunScope>
-        </NestedRunHostContext>
-      </TranscriptTextContext>
+      <RunTranscriptScope run={run}>
+        <TranscriptView
+          blocks={blocks}
+          open={open}
+          onOpenChange={(id, next) => setOpen((prev) => ({ ...prev, [id]: next }))}
+          running={running}
+          followTail={followTail}
+          onFollowTailChange={setFollowTail}
+          aria-label={t("context.runs.log")}
+          className={TRANSCRIPT_BOX_CLASS}
+          style={{ maxHeight: TRANSCRIPT_HEIGHT }}
+          initialHeight={TRANSCRIPT_HEIGHT}
+        />
+      </RunTranscriptScope>
     </DetailSection>
   );
 }

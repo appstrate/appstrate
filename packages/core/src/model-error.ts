@@ -31,8 +31,8 @@
  * Stable, provider-neutral class for a failed model call.
  *
  * These five are the whole vocabulary and adding a sixth is a contract change:
- * the values are PERSISTED (chat history carries them as a turn's
- * `errorCategory`) and a reader that meets an unknown
+ * the values are PERSISTED (the `error_category` of a transcript's `error` and
+ * `turn_end` steps) and a reader that meets an unknown
  * one has no sentence for it. In particular there is no separate class for an
  * account the provider refuses to serve — `credential_unavailable` already
  * covers "the provider account is dead", whatever made it dead, and its

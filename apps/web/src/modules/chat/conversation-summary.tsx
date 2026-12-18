@@ -37,12 +37,7 @@ import {
   useConversationIntegrations,
   useConversationRuns,
 } from "./use-conversation-lists";
-import {
-  TOOL_STATUS_LABEL,
-  useConversationMessages,
-  useConversationTools,
-  useToolLabel,
-} from "./use-conversation-tools";
+import { TOOL_STATUS_LABEL, useConversationTools, useToolLabel } from "./use-conversation-tools";
 import { useConversationTabs } from "./use-conversation-tabs";
 
 /** The latest lines each group of the activity draws before its "See all". */
@@ -465,8 +460,7 @@ export function ConversationSummary({
   const { t } = useTranslation("chat");
   const now = useNowTick();
   const query = useSessionDetail(conversationId, { enabled: active });
-  const { tools } = useConversationTools(conversationId, active);
-  const { messages } = useConversationMessages(conversationId, active);
+  const { tools, messages } = useConversationTools(conversationId, active);
   const { tabs } = useConversationTabs("summary");
   const shows = (tab: ConversationSidebarTab) => tabs.some(({ id }) => id === tab);
   const seeAll = (tab: ConversationSidebarTab) => () => dispatch({ type: "select-tab", tab });

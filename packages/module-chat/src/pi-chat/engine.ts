@@ -20,6 +20,7 @@ import {
   routeModelRequests,
   settledWithin,
   type PiCodingAgentSdk,
+  type PiSdkUsage,
   type TranscriptDriver,
 } from "@appstrate/runner-pi";
 import {
@@ -44,7 +45,6 @@ import { applyOperationIndexPolicy } from "../operation-index.ts";
 import { logger } from "../logger.ts";
 import { classifyClientTurnError, turnErrorLogIds, type ClientTurnError } from "../turn-error.ts";
 import { fileDelivery } from "../file-input.ts";
-import type { PiUsage } from "./pi-events.ts";
 import { buildPlatformMcpTools, type TurnSpaces } from "./mcp-tools.ts";
 import type { PiChatSlot } from "./concurrency.ts";
 import { createStepCapController, type PiChatSession } from "./turn-control.ts";
@@ -163,7 +163,7 @@ interface PiMessageLike {
   role?: string;
   content?: unknown;
   stopReason?: string;
-  usage?: PiUsage;
+  usage?: PiSdkUsage;
 }
 
 function firstText(message: PiMessageLike | undefined): string {
@@ -238,9 +238,9 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
   // Set once the turn closes: a Pi event arriving later records nothing after `turn_end`.
   let closed = false;
   let contextMeasure:
-    | { window: number; compactAt: number; windowAssumed?: true; tokens: (u: PiUsage) => number }
+    | { window: number; compactAt: number; windowAssumed?: true; tokens: (u: PiSdkUsage) => number }
     | undefined;
-  let lastSettledUsage: PiUsage | undefined;
+  let lastSettledUsage: PiSdkUsage | undefined;
   let afterCompaction: number | undefined;
   let answerText = "";
   let failure: { error: unknown } | undefined;
@@ -443,9 +443,9 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         if (message) {
           const own = positions.get(message);
           if (own) return own;
-          if (message.role === "user" && repromptPosition) {
-            if (firstText(message) === CHAT_FINAL_STEP_SYSTEM_PROMPT) return repromptPosition;
-          }
+          const reprompt =
+            message.role === "user" && firstText(message) === CHAT_FINAL_STEP_SYSTEM_PROMPT;
+          if (reprompt && repromptPosition) return repromptPosition;
         }
       }
       return Number(prompt.id);

@@ -30,8 +30,8 @@ import {
   type TranscriptBlock,
 } from "@appstrate/ui/transcript/rows";
 import { SubjectStack as SharedSubjectStack } from "@appstrate/ui/transcript/subject-glyph";
-import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { chatSourceOf, replyItems, turnEndOf } from "./chat-thread.ts";
+import { readTranscriptPage } from "./chat-route.ts";
 import { MarkdownText } from "./markdown-text.tsx";
 import { useChatHost, useChatTransport, type ChatTransport } from "./runtime-context.ts";
 import { orgSpaceFromHeaders, requestInSpace } from "./run-events.ts";
@@ -51,16 +51,12 @@ import { LoadingLine, ThinkingStatus, TurnClock } from "./thinking-status.tsx";
 
 /** A page of a run's transcript through the chat's transport, asked in the run's space. */
 function transportPageReader(transport: ChatTransport): RunTranscriptPageReader {
-  return async (runId, { after, limit }, scope) => {
+  return (runId, { after, limit }, scope) => {
     const query = new URLSearchParams({ limit: String(limit), ...(after ? { after } : {}) });
-    const res = await requestInSpace(
-      transport.request,
-      scope.spaceId,
-    )(`/api/runs/${encodeURIComponent(runId)}/transcript?${query}`);
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`run transcript: HTTP ${res.status}`);
-    const body = asRecordOrNull(await res.json());
-    return { data: Array.isArray(body?.data) ? body.data : [], hasMore: body?.hasMore === true };
+    return readTranscriptPage(
+      requestInSpace(transport.request, scope.spaceId),
+      `/api/runs/${encodeURIComponent(runId)}/transcript?${query}`,
+    );
   };
 }
 

@@ -7,13 +7,8 @@ import {
   autoPresentFile,
   requestInSpace,
   buildRunSseUrl,
-  extractAgentLabel,
   extractRunFiles,
-  extractRunId,
-  extractRunPackageId,
-  extractRunStatus,
   isRunAutoPresentEligible,
-  isTerminalStatus,
   mergeRunFiles,
   orgSpaceFromHeaders,
   parseRunResource,
@@ -51,11 +46,7 @@ describe("shouldOpenLiveTail", () => {
 });
 
 describe("run-events helpers", () => {
-  it("identifies terminal statuses", () => {
-    expect(isTerminalStatus("success")).toBe(true);
-    expect(isTerminalStatus("failed")).toBe(true);
-    expect(isTerminalStatus("running")).toBe(false);
-    expect(isTerminalStatus(undefined)).toBe(false);
+  it("keys a run's status line, and auto-presents only a run seen in flight", () => {
     expect(isRunAutoPresentEligible("pending", "pending")).toBe(true);
     expect(isRunAutoPresentEligible("running", "running")).toBe(true);
     expect(isRunAutoPresentEligible("success", "success")).toBe(false);
@@ -88,29 +79,6 @@ describe("run-events helpers", () => {
     expect(runOutcomeText("failed", undefined, t)).toBe("<run.status.failed>");
     expect(runOutcomeText("cancelled", "stopped", t)).toBe("<run.status.cancelled>");
     expect(runOutcomeText("success", undefined, t)).toBe("<run.status.success>");
-  });
-
-  it("extracts run id and status from invoke and run_and_wait results", () => {
-    expect(extractRunId({ status: 201, body: { id: "run_body" } })).toBe("run_body");
-    expect(extractRunId({ id: "run_top" })).toBe("run_top");
-    expect(extractRunId({ id: "conn_1" })).toBeUndefined();
-
-    expect(extractRunStatus({ status: 201, body: { status: "running" } })).toBe("running");
-    expect(extractRunStatus({ id: "run_x", status: "success" })).toBe("success");
-    expect(extractRunStatus({ status: 201 })).toBeUndefined();
-  });
-
-  it("extracts display labels and run package ids", () => {
-    expect(extractAgentLabel({ path_params: { scope: "@acme", name: "writer" } })).toBe(
-      "@acme/writer",
-    );
-    expect(extractAgentLabel({ kind: "inline", manifest: { display_name: "Tool" } })).toBe("Tool");
-    expect(extractAgentLabel({ kind: "inline", manifest: {} })).toBe("Run inline");
-    expect(extractAgentLabel({})).toBeUndefined();
-
-    expect(extractRunPackageId({ body: { packageId: "@acme/writer" } })).toBe("@acme/writer");
-    expect(extractRunPackageId({ packageId: "@acme/writer" })).toBe("@acme/writer");
-    expect(extractRunPackageId({ body: { package_id: "@acme/snake" } })).toBeUndefined();
   });
 
   it("parses JSON and run updates", () => {
@@ -150,7 +118,6 @@ describe("run-events helpers", () => {
       status: "success",
       packageId: "@inline/run",
       startedAt: "2026-06-30T00:00:00Z",
-      completedAt: "2026-06-30T00:00:42Z",
       duration: 42_000,
     });
     // A failed run's own message is kept: the line settles on it.

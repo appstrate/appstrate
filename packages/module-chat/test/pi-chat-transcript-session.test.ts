@@ -2,8 +2,9 @@
 
 /**
  * The model's memory of a conversation, rebuilt every turn from its stored transcript entries:
- * reasoning signatures handed back, tool exchanges paired, the newest compaction honoured, an
- * agent launch's instructions in place of the message's own.
+ * reasoning signatures handed back, tool exchanges paired, the newest compaction honoured. What a
+ * user entry reads as (`userModelText`) is asserted through the route (`chat-stream-launch`,
+ * `attachments`).
  */
 
 import { describe, it, expect } from "bun:test";
@@ -11,7 +12,6 @@ import type { TranscriptEntry } from "@appstrate/core/transcript";
 import {
   buildConversationHistory,
   resolveSummaryCheckpoint,
-  userModelText,
   type PiHistoryModel,
 } from "../src/pi-chat/transcript-session.ts";
 
@@ -143,41 +143,5 @@ describe("resolveSummaryCheckpoint", () => {
   it("falls back to an older compaction when the newest names no earlier entry", () => {
     const entries = [user("1", "a"), compaction("2", "1"), user("3", "b"), compaction("4", "9")];
     expect(resolveSummaryCheckpoint(entries)?.text).toBe("résumé 2");
-  });
-});
-
-describe("userModelText", () => {
-  it("shows an agent launch's instructions in place of the typed text", () => {
-    const texts = userModelText(
-      {
-        id: "1",
-        parts: [
-          { type: "text", content: "pour la facture" },
-          {
-            type: "agent_launch",
-            name: "invoicer",
-            title: "Facturation",
-            instructions: "Prépare la facture du mois.",
-          },
-        ],
-      },
-      OPTIONS.userText,
-    );
-    expect(texts.join("\n")).toContain("Prépare la facture du mois.");
-  });
-
-  it("names an attached file by its stored reference", () => {
-    const texts = userModelText(
-      {
-        id: "1",
-        parts: [
-          { type: "text", content: "lis ça" },
-          { type: "file", uri: "appfile://file_1", mime_type: "text/csv", name: "data.csv" },
-        ],
-      },
-      OPTIONS.userText,
-    );
-    expect(texts.join("\n")).toContain("appfile://file_1");
-    expect(texts.join("\n")).toContain("data.csv");
   });
 });

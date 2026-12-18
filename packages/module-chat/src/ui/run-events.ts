@@ -20,21 +20,13 @@
 
 import { z } from "zod";
 import type { ChatRequest } from "./runtime-context.ts";
-import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { RunStatus } from "@appstrate/core/run-status";
+import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { fileUri, isFileProducedByRun, parseFileUri } from "@appstrate/core/file-uri";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
-
-/** Operation ids whose result launches a run we can follow. */
-const RUN_LAUNCH_OPS = ["runAgent", "runInline"] as const;
-type RunLaunchOp = (typeof RUN_LAUNCH_OPS)[number];
-
-export function isTerminalStatus(status: string | null | undefined): status is RunStatus {
-  return typeof status === "string" && TERMINAL_RUN_STATUSES.has(status as RunStatus);
-}
 
 /**
  * Whether `useRunStatus` should open the live SSE tail for a run.
@@ -53,7 +45,7 @@ export function shouldOpenLiveTail(args: {
   initialStatus: string | null | undefined;
   hasSseContext: boolean;
 }): boolean {
-  return args.hasSseContext && !isTerminalStatus(args.initialStatus);
+  return args.hasSseContext && !isTerminalRunStatus(args.initialStatus);
 }
 
 /**
@@ -65,7 +57,7 @@ export function isRunAutoPresentEligible(
   phase: "pending" | "running" | "success" | "error",
   initialStatus: string | null | undefined,
 ): boolean {
-  return (phase === "pending" || phase === "running") && !isTerminalStatus(initialStatus);
+  return (phase === "pending" || phase === "running") && !isTerminalRunStatus(initialStatus);
 }
 
 /**
@@ -108,13 +100,8 @@ export function runOutcomeText(
   error: string | undefined,
   t: (key: string) => string,
 ): string {
-  if (!isTerminalStatus(status)) return t(status === "running" ? "run.running" : "run.starting");
+  if (!isTerminalRunStatus(status)) return t(status === "running" ? "run.running" : "run.starting");
   return runFailureMessage(status, error) ?? t(runStatusLineKey(status));
-}
-
-/** Is this op-id one whose result we can mine for a launched run id? */
-export function isRunLaunchOp(opId: string | undefined): opId is RunLaunchOp {
-  return !!opId && (RUN_LAUNCH_OPS as readonly string[]).includes(opId);
 }
 
 /** Minimal `run_update` SSE frame — only the lifecycle fields the panel reads. */
@@ -124,57 +111,15 @@ const runUpdateLiteSchema = z.object({
   packageId: z.string().nullable().optional(),
   error: z.string().nullable().optional(),
   startedAt: z.string().nullable().optional(),
-  completedAt: z.string().nullable().optional(),
   duration: z.number().nullable().optional(),
 });
 type RunUpdateLite = z.infer<typeof runUpdateLiteSchema>;
 
-/** The same subset from `GET /api/runs/:id`, its snake_case timestamps mapped onto the frame's. */
+/** The same subset from `GET /api/runs/:id`, its snake_case timestamp mapped onto the frame's. */
 const runResourceLiteSchema = runUpdateLiteSchema
-  .omit({ startedAt: true, completedAt: true })
-  .extend({
-    started_at: z.string().nullable().optional(),
-    completed_at: z.string().nullable().optional(),
-  })
-  .transform(({ started_at, completed_at, ...rest }): RunUpdateLite => ({
-    ...rest,
-    startedAt: started_at,
-    completedAt: completed_at,
-  }));
-
-/**
- * Pull the launched run id out of a tool-call result. The invoke-operation
- * envelope is `{ status, body }` (the run resource lives in `body`); the
- * bundled `run_and_wait` tool returns the run resource at the top level. Try
- * `body.id` first, then a top-level `id`. Guarded to `run_`-prefixed strings
- * so an unrelated id (e.g. a connection id) can never spin up run progress UI.
- */
-export function extractRunId(result: unknown): string | undefined {
-  const unwrapped = asRecordOrNull(unwrapMcpResult(result));
-  if (!unwrapped) return undefined;
-  const fromBody = asRecordOrNull(unwrapped.body)?.id;
-  if (typeof fromBody === "string" && fromBody.startsWith("run_")) return fromBody;
-  const top = unwrapped.id;
-  if (typeof top === "string" && top.startsWith("run_")) return top;
-  return undefined;
-}
-
-/**
- * Pull the run status out of a launch result, when present (`body.status` for
- * the invoke envelope, top-level `status` for `run_and_wait`). Returns the raw
- * string — callers decide whether it is a known/terminal status.
- */
-export function extractRunStatus(result: unknown): string | undefined {
-  const unwrapped = asRecordOrNull(unwrapMcpResult(result));
-  if (!unwrapped) return undefined;
-  const fromBody = asRecordOrNull(unwrapped.body)?.status;
-  if (typeof fromBody === "string") return fromBody;
-  // Top-level `status` is the run's own status only when no HTTP envelope wraps
-  // it — guard against the envelope's numeric HTTP `status`.
-  const top = unwrapped.status;
-  if (typeof top === "string") return top;
-  return undefined;
-}
+  .omit({ startedAt: true })
+  .extend({ started_at: z.string().nullable().optional() })
+  .transform(({ started_at, ...rest }): RunUpdateLite => ({ ...rest, startedAt: started_at }));
 
 /** Best-effort `JSON.parse`, `undefined` on malformed input. */
 export function safeJsonParse(text: string): unknown {
@@ -243,29 +188,6 @@ export function orgSpaceFromHeaders(headers: Record<string, string> | undefined)
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
-/**
- * Derive a human label for the launched run from the launch tool-call args.
- * Handles both shapes: `invoke_operation` (`operation_id` + `path_params`) and
- * the `run_and_wait` tool (`kind` + `scope`/`name`/`manifest`). Returns the
- * agent id (`@scope/name`) for an agent run, the manifest's display name/name
- * for an inline run, or a generic "Run inline" / undefined fallback.
- */
-export function extractAgentLabel(args: Record<string, unknown> | undefined): string | undefined {
-  if (!args) return undefined;
-  const pathParams = asRecordOrNull(args.path_params);
-  const scope = nonEmptyString(pathParams?.scope) ?? nonEmptyString(args.scope);
-  const name = nonEmptyString(pathParams?.name) ?? nonEmptyString(args.name);
-  if (scope && name) return `${scope}/${name}`;
-
-  const manifest = asRecordOrNull(args.manifest);
-  const manifestName = nonEmptyString(manifest?.display_name) ?? nonEmptyString(manifest?.name);
-  if (manifestName) return manifestName;
-
-  const isInline =
-    nonEmptyString(args.kind) === "inline" || nonEmptyString(args.operation_id) === "runInline";
-  return isInline ? "Run inline" : undefined;
 }
 
 /**
@@ -425,7 +347,7 @@ export function shouldRaiseSweepDone(args: {
   status: string | null | undefined;
   producedFileRead: SweepRead;
 }): boolean {
-  return isTerminalStatus(args.status) && args.producedFileRead === "ok";
+  return isTerminalRunStatus(args.status) && args.producedFileRead === "ok";
 }
 
 /**
@@ -457,7 +379,7 @@ export function autoPresentFile(args: {
   status: RunStatus | undefined;
   sweepDone: boolean;
 }): ChatRunFile | undefined {
-  if (!isTerminalStatus(args.status) || !args.sweepDone) return undefined;
+  if (!isTerminalRunStatus(args.status) || !args.sweepDone) return undefined;
   return args.files.length === 1 ? args.files[0] : undefined;
 }
 
@@ -511,14 +433,6 @@ export function resolveAttachmentContent(
   if (id) return { kind: "file", id, ...(part?.spaceId ? { spaceId: part.spaceId } : {}) };
   const uploaded = resolvedUploads.get(uri);
   return uploaded ? { kind: "file", ...uploaded } : { kind: "inert", uri };
-}
-
-/** Run package id from a launch result (`body.packageId`, then top-level). */
-export function extractRunPackageId(result: unknown): string | undefined {
-  const unwrapped = asRecordOrNull(unwrapMcpResult(result));
-  if (!unwrapped) return undefined;
-  const body = asRecordOrNull(unwrapped.body);
-  return nonEmptyString(body?.packageId) ?? nonEmptyString(unwrapped.packageId);
 }
 
 /**

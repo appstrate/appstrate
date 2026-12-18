@@ -1,17 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Same rule as every block below, and it holds for TYPES as much as values: a
-// line here is only what something OUTSIDE the package imports FROM THE BARREL.
-// `preserveRequestedThinkingLevel`
-// lost its last such reader and came off this list.
-//
-// So did fifteen `Options`/payload types across the blocks below — an options
-// type is re-exported next to its function by reflex, but no consumer here ever
-// names one (they pass an object literal). Every symbol dropped for either
-// reason stays exported from its own module for in-package use; only the
-// re-export line goes. knip is what sees this now: `includeEntryExports` is on
-// for this workspace (`knip.config.ts`), so a barrel line with no reader fails
-// the gate instead of being invisible.
+// A line here is only what something OUTSIDE the package imports FROM THE
+// BARREL, types as much as values: an options type its callers never name (they
+// pass an object literal) stays exported from its own module only. knip enforces
+// it: `includeEntryExports` is on for this workspace (`knip.config.ts`), so a
+// barrel line with no reader fails the gate.
 export {
   PiRunner,
   HOSTED_SESSION_AGENT_DIR,

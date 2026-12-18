@@ -18,6 +18,7 @@ import { Waiting } from "../../components/loading-skeletons";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { RowSpaceName } from "../../components/run-row";
 import { formatDuration } from "../../lib/format-duration";
+import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import {
   TOOL_STATUS_LABEL,
   actsInSeveralSpaces,
@@ -69,8 +70,8 @@ function ToolCallStep({
   onOpenChange: (open: boolean) => void;
   onShowInThread: () => void;
 }) {
-  const { t, i18n } = useTranslation("chat");
-  const chatT = useChatTranslate();
+  const { t } = useTranslation("chat");
+  const words = useTranscriptWords();
   const openItem = useOpenItem(open);
   return (
     <CallStep
@@ -97,7 +98,7 @@ function ToolCallStep({
         missedLabel={t("context.tools.notInThread")}
         onShowInThread={onShowInThread}
       />
-      <TranscriptTextContext value={{ t: chatT, locale: i18n.language }}>
+      <TranscriptTextContext value={words}>
         <ToolResponseDetail
           input={call.input}
           output={call.output}

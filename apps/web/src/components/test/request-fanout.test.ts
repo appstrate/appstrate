@@ -356,7 +356,7 @@ describe("run cache reconciliation on reconnect", () => {
     expect([count('["get","/api/spaces"]'), count('["orgs"]')]).toEqual([2, 2]);
   });
 
-  it("reconciles every run family of a space's frame, org-wide, except the logs", () => {
+  it("reconciles every run family of a space's frame, org-wide", () => {
     // The throttled per-frame keys narrow to one space; after a gap the frames of ANY space may
     // be lost, so each family's key must be a prefix of one the reconciliation refetches.
     const reconciled = orgRunKeys("org_1").map((key) => JSON.stringify(key));

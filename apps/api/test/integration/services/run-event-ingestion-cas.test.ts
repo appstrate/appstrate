@@ -24,9 +24,10 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { runs, transcriptEntries } from "@appstrate/db/schema";
+import { runs } from "@appstrate/db/schema";
 import { encrypt } from "@appstrate/connect";
 import { truncateAll } from "../../helpers/db.ts";
+import { runTranscript } from "../../helpers/transcript.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage } from "../../helpers/seed.ts";
 import { getRunSinkContext, ingestRunEvent } from "../../../src/services/run-event-ingestion.ts";
@@ -140,11 +141,7 @@ describe("run event ingestion — CAS closed against finalize (CRIT-12)", () => 
     expect(row.lastEventSequence).toBe(0); // sequence not advanced
     expect(row.sinkClosedAt).not.toBeNull();
 
-    const logs = await db
-      .select()
-      .from(transcriptEntries)
-      .where(eq(transcriptEntries.runId, runId));
-    expect(logs).toHaveLength(0); // no event row leaked past the closed sink
+    expect(await runTranscript(runId)).toHaveLength(0); // no event row leaked past the closed sink
   });
 
   it("updateRun refuses to set an ACTIVE status on a terminal run (monotone status)", async () => {
@@ -186,10 +183,6 @@ describe("run event ingestion — CAS closed against finalize (CRIT-12)", () => 
     // First ingested event flips pending → running (owned by the same CAS tx).
     expect(row.status).toBe("running");
 
-    const logs = await db
-      .select()
-      .from(transcriptEntries)
-      .where(eq(transcriptEntries.runId, runId));
-    expect(logs.length).toBeGreaterThan(0);
+    expect((await runTranscript(runId)).length).toBeGreaterThan(0);
   });
 });

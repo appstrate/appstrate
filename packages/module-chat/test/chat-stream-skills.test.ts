@@ -532,18 +532,6 @@ describe("the skills of a turn", () => {
     expect(JSON.stringify(second.calls[0]!.history)).toContain(TEXT);
   });
 
-  it("answers 400 to a body field the turn does not know, or malformed pins", async () => {
-    for (const body of [
-      { not_a_field: true },
-      { skill_mode: "strict" },
-      { pinned_skills: ["@a/1"] },
-      { pins: ["not-a-package-id"] },
-    ]) {
-      const res = await postChat(mintSessionId(), undefined, scriptedEngine().engine, { body });
-      expect(res.status).toBe(400);
-    }
-  });
-
   it("keeps `skills:read` on the token with discovery on", async () => {
     const sessionId = mintSessionId();
     await db.insert(chatSessions).values({

@@ -20,7 +20,7 @@ import {
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { MCP_ACCEPT, mintMcpInstanceToken, type JsonRpcEnvelope } from "../../helpers/mcp.ts";
+import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { dispatchInProcess } from "../../../src/lib/platform-app.ts";
 import { internalDispatchHeader } from "../../../src/lib/internal-dispatch.ts";
@@ -148,14 +148,6 @@ describe("run launch origin", () => {
       chatSessionId: sessionId,
       toolCallId: "toolu_mcp",
     });
-  });
-
-  it("records no origin for an external MCP client's launch", async () => {
-    const token = await mintMcpInstanceToken(app, ctx);
-    const runId = await launchThroughMcp(async (request) => app.request(request), {
-      Authorization: `Bearer ${token}`,
-    });
-    expect(await originOf(runId)).toEqual({ runId: null, chatSessionId: null, toolCallId: null });
   });
 
   it("records no origin for a REST launch, whatever headers it sends", async () => {

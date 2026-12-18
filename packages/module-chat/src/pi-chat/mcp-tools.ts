@@ -321,9 +321,9 @@ export interface PiTurnBudget {
   stepCount: () => number;
   /**
    * Trace attribution, and the origin of every run this turn launches, so an orphaned run can
-   * still report back (C3). Null on an ephemeral turn.
+   * still report back (C3).
    */
-  chatSessionId?: string | null;
+  chatSessionId?: string;
   /** Clock seam (tests inject a fixed now). */
   now?: () => number;
 }
@@ -654,7 +654,7 @@ function platformToolSource(
   tools: readonly Tool[],
   getClient: () => Promise<AppstrateMcpClient>,
   turnSignal: AbortSignal,
-  chatSessionId: string | null | undefined,
+  chatSessionId: string | undefined,
 ): { source: ToolSource; received: (args: object) => CallToolResult | undefined } {
   const upstream = new Map(tools.map((tool) => [stripMcpToolPrefix(tool.name), tool]));
   const announced = [...upstream].map(([name, tool]) => ({

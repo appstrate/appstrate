@@ -186,7 +186,7 @@ export function orgRunKeys(orgId: string): readonly (readonly unknown[])[] {
   ];
 }
 
-/** Refetch the run families after a gap. Run LOGS are absent on purpose: a refetch drops the breadcrumbs run-detail appends. */
+/** Refetch the run families after a gap. */
 function reconcileRunQueries(qc: QueryClient, orgId: string) {
   for (const queryKey of [runKeys.all, ...orgRunKeys(orgId)]) {
     qc.invalidateQueries({ queryKey }, KEEP_IN_FLIGHT);

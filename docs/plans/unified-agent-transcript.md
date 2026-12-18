@@ -2,13 +2,8 @@
 
 # One transcript for the chat and agent runs — plan
 
-**Status (2026-12-17).** Implemented (#2715). The twenty
-decisions are listed in §7; the sections before it state the result. Written on
-top of `feat/agent-loop-outside-sandbox` (#2659), which moves every run's agent
-loop into the API process: since then a chat turn and a run are the same thing
-— one Pi session in one process — yet each still has its own driver, its own
-event mapping, its own storage and its own renderer. The work starts once #2659
-is merged.
+**Status (2026-12-17).** Implemented (#2715). The decisions are listed in §7; the sections
+before it state the result.
 
 **Goal.** One event model, one stored shape, one live stream, one renderer, from
 the Pi session to the screen. A chat turn and a run stay two objects (a
@@ -17,157 +12,20 @@ thought, a tool call or a system step is produced, stored, streamed and shown
 the same way on both. The run Journal and the chat thread become two
 compositions of the same components.
 
-Every code reference below cites the tree at `975eb81c2`.
-
 ---
 
-## 1. What is shared today, and what is not
+## 1. Why
 
-### 1.1 Engine — shared core, two drivers
+Since #2659 every run's agent loop runs in the API process, so a chat turn and a run are the same
+thing: one Pi session in one process. Each still had its own driver (a run's session bridge, the
+chat's AI SDK stream mapper) with diverging verdict, abort and usage rules, its own storage
+(`run_logs`, one row per event; `chat_messages`, one AI SDK `UIMessage` per message), its own live
+stream and its own renderer (the Journal's log viewer, the chat thread, and a third reader for a
+run shown in the chat). A run kept no reasoning, and no type was shared between the two.
 
-Both create the session with `createPiSession` (`packages/runner-pi/src/pi-session.ts:115`):
-runs at `packages/runner-pi/src/pi-runner.ts:734`, chat at
-`packages/module-chat/src/pi-chat/engine.ts:609`. Thinking-level preparation
-(`prepareRequestedThinkingLevel`, `pi-runner.ts:683` / `engine.ts:492`), request
-routing (`routeModelRequests`, `pi-runner.ts:763` / `engine.ts:648`), compaction
-settings (`derivePiCompactionSettings`, `pi-runner.ts:707` / `engine.ts:480`), the
-tool wrapper (`toolSourceFactories`, `run-loop/tool-sources/index.ts:284` /
-`pi-chat/mcp-tools.ts:705`), the large-result primitives (`large-result/`) and the
-usage arithmetic (`addRequestUsage`, `pi-model.ts:161`) are one implementation each.
-
-Written twice, with diverging rules:
-
-| Concern                   | Runs                                                                              | Chat                                                                                               | Divergence                                                                                                                                                                                                              |
-| ------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Last-turn verdict         | `isTerminalErrorStop` `pi-runner.ts:1483`, `getTerminalError` `:1952`             | `captureMessageEnd`/`captureFailure` `ui-stream-mapper.ts:381-416`, `mapStopReason` `:92`          | runs fail on `error` **and** `aborted` (unless requested); chat fails on `error` only and maps `aborted` to `other`. Chat also latches failures on `turn_end`/`agent_end`; the run bridge has no `turn_end` case at all |
-| Abort race + bounded stop | `pi-runner.ts:493-512`, `:822-840`, `:913-918`, `settledWithin` `:1205`           | `engine.ts:323-358`, `:741-747`, `settledWithin` `:223`                                            | two `settledWithin`, two abort races                                                                                                                                                                                    |
-| Deadline                  | watchdog `pi-runner.ts:500-505`, terminal `:524-592`, nudges `deadline-nudges.ts` | `ChatTurnDeadlineError` `engine.ts:330`, `pi-turn-closure.ts:45-82`                                | nudges on runs only                                                                                                                                                                                                     |
-| Usage capture             | bridge `message_end`/`compaction_end`, `accumulateUsage` `pi-runner.ts:1608`      | wraps `modelRuntime.streamSimple` `engine.ts:653-657` → `inlineUsageRecord` `model-binding.ts:109` | captured at two different points                                                                                                                                                                                        |
-| `compaction_end`          | usage + breadcrumb `pi-runner.ts:1824`                                            | summary + anchor `ui-stream-mapper.ts:235`                                                         | each keeps half of the event                                                                                                                                                                                            |
-| OAuth vs proxy binding    | `run-launcher/in-process.ts:282-335`                                              | `model-binding.ts:243-257`                                                                         | same two constructors, chosen twice; only runs pass stream bounds                                                                                                                                                       |
-| Large-result store        | `in-process.ts:95`, `:455`                                                        | `pi-chat/large-results.ts:42-129`                                                                  | two setups, own limits                                                                                                                                                                                                  |
-| Step cap                  | none                                                                              | `createStepCapController` `turn-control.ts:62`                                                     | chat only — kept that way (§2.2)                                                                                                                                                                                        |
-
-The system prompt (`run-launcher/prompt-builder.ts:56` vs `chat-stream.ts:679`) is
-legitimately different: the two products ask different things of the model. It
-stays out of scope.
-
-### 1.2 Events — the same Pi events, mapped twice
-
-- **Runs.** `installSessionBridge` (`pi-runner.ts:1577`, subscribe `:1673`) turns
-  `message_end`, `tool_execution_start/end`, `compaction_end`, `agent_end` into
-  `RunEvent`s built by `packages/afps-runtime/src/runner/event-builders.ts:34-210`:
-  `appstrate.progress` with the kind in `data.event` (`assistant_message`, `turn`,
-  tool start, tool result, `compaction`, `output_reprompt`, nudges, runtime-ready),
-  `appstrate.error`, `appstrate.metric`, plus `output.emitted` and `file.published`
-  from the harness tools (`harness-tools.ts:127,164`). It forwards **no**
-  `message_update` (`pi-runner.ts:1357-1362`).
-- **Chat.** `PiChatUiStreamMapper.map` (`ui-stream-mapper.ts:188`, subscribe
-  `engine.ts:683`) turns `message_update` (text, thinking, tool-call deltas),
-  `message_end`, `tool_execution_end`, `turn_end`, `agent_end`, `compaction_end`
-  into AI SDK `UIMessageChunk`s (`reasoning-start/delta/end` at `:275-290`).
-
-**Reasoning is lost on runs.** At `message_end` the bridge keeps only
-`c.type === "text"` blocks (`pi-runner.ts:1806`); nothing in run ingestion stores
-thinking. The chat stores its text but never its `thinkingSignature`, so a later
-turn never hands the model its earlier reasoning
-(`pi-chat/structured-session.ts:257-262`).
-
-The `RunEvent` envelope is the open `@afps-spec/types` type (re-exported
-`afps-runtime/src/types/index.ts:9`); the `appstrate.*` payloads exist only as
-builder functions, with no schema and no version (`dataschema` was withdrawn,
-`afps-runtime/src/events/cloudevents.ts:13-37`). Producers: the in-process loop
-(`run-loop/in-process-sink.ts`, no HTTP) and the CLI, which runs `PiRunner`
-locally behind an `HttpSink` (`apps/cli/src/commands/run/report.ts:229`) after
-`POST /api/runs/remote`, which checks no client version
-(`apps/api/src/routes/runs-remote.ts`).
-
-### 1.3 Storage — two shapes
-
-- **`run_logs`** (`packages/db/src/schema/runs.ts:476-500`): one row per event,
-  `type`/`level`/`event`/`message`/`data` jsonb, written by `persistRunEvent`
-  (`run-launcher/appstrate-event-sink.ts:42-160`). Assistant text lands in
-  `message` with `data.event = "assistant_message"`; tool args in `data.args`
-  untruncated (`pi-runner.ts:1867-1876`); tool results cut to
-  `TOOL_RESULT_BYTE_LIMIT` (default 2048, `afps-runtime/src/runner/tool-result.ts`).
-  A `data` over 32 KB is **dropped whole**, not truncated
-  (`lib/jsonb-schemas.ts:79-81`, `state/runs.ts:135-145`). The run's result lives
-  in `runs.result`; the `output` rows are read back only to recover the output of
-  a run that stopped before finishing (`readLastEmittedOutput`,
-  `state/runs.ts:2097`, called by `applyRecoveredOutput`,
-  `run-event-ingestion.ts:845`).
-- **`chat_messages`** (`packages/db/src/schema/chat.ts:185-205`): one row per
-  message, `content` = an AI SDK `UIMessage` minus its id (`{role, parts,
-metadata}`), rebuilt from the stream (`finalize-stream.ts:187-199`,
-  `stream-parse.ts:92-138`) and upserted (`persistence.ts:408-418,484-492`). The
-  history is linear, ordered by `seq`, with one server writer (`chat.ts:150-176`).
-  Tool outputs keep `presentation`, `actedSpaceIds`, `durationMs` under
-  `providerMetadata.appstrate` (`ui-stream-mapper.ts:346-371,507-529`). These rows
-  are the model's only memory: every turn rebuilds a fresh Pi session from them
-  (`structured-session.ts`).
-
-No type is shared between the two transcripts. `@appstrate/core/mcp-presentation`
-(the stamped « subject · verb » of a tool call) is used by the chat and the MCP
-module only; run logs carry `data.integration {id, tool, title}` instead.
-
-### 1.4 Rendering — two views, and a third reader
-
-- **Journal**: `apps/web/src/components/log-viewer.tsx` (975 lines) +
-  `log-utils.ts` (633), parsed by `buildLogEntries` (`log-utils.ts:260-412`) into
-  `log` / `agent` / `tool` / `runtime` entries, with virtualisation
-  (`log-viewer.tsx:626-633`), filters (`:588-623`), search, copy, a detail sheet
-  (`:845`), live tail through `useRunLogs` + `useRunRealtime`. It re-declares the
-  `"assistant_message"` literal (`log-utils.ts:204`) instead of importing
-  `ASSISTANT_MESSAGE_PROGRESS_EVENT` (`event-builders.ts:31`).
-- **Chat thread**: `packages/module-chat/src/ui/` on `@assistant-ui/react`
-  (`thread.tsx` 1093 lines, `activity-group.tsx`, `reasoning.tsx`, `tool-uis.tsx`,
-  `use-call-presentation.ts` read its state). Already pure, plain-props
-  components: `activity-line.tsx`, `call-step.tsx`, `run-line.tsx`,
-  `json-view.tsx`, `tool-call-detail.tsx`, `ThinkingStatus`; pure logic:
-  `tool-presentation.ts`, `tool-result.ts`.
-- **A third run reader**: a run launched from the chat is shown by
-  `use-run-log-stream.ts` (420 lines) + `run-events.ts` (756), its own pager and
-  SSE tail over the same `GET /api/runs/{id}/logs`, keeping only the last eight
-  `event === "log"` rows (`run-events.ts:372-401`).
-
-Duplicated presentation: tool naming (`log-utils.ts:575-592` vs
-`tool-presentation.ts:161-221`), `api_call` labelling (`log-utils.ts:176-182` vs
-`tool-presentation.ts:188-204`), integration icons (`useJournalIntegrations`
-fetching `/api/integrations` vs the stamped `PresentationSubject`), tool status
-(`ToolExecutionStatus` `log-utils.ts:26` vs `ToolPhase` `tool-result.ts:51`).
-
-### 1.5 Defects found on the way — fixed on `main` by #2714
-
-Four items came out of this study; #2714 fixed all four on today's shapes,
-independently of the unification (issues #2710 to #2713):
-
-1. A `run_logs.data` over 32 KB was dropped whole (§1.3). Tool arguments are now
-   bounded at the producer by the tool-result rule (`truncateToolResult`), and
-   the store cuts an oversized row with a visible marker and a warning instead of
-   nulling it (#2710).
-2. `POST /api/runs/remote` checked no client version. The runner now sends
-   `RUNNER_PROTOCOL_VERSION` in the `Appstrate-Runner-Protocol` header
-   (`@appstrate/afps-runtime/events`) on the launch and on every sink call; the
-   platform refuses a missing or different value before creating the run, with
-   `runner_protocol_mismatch` naming `appstrate self-update` (#2711). §2.6 builds
-   on it.
-3. The chat's comment that a failure outside the stream « never emits a
-   `message_end` » described an older Pi. On Pi 1.10 `Agent.handleRunFailure`
-   emits `message_end` before `turn_end`, which is what the run bridge relies on;
-   a test running Pi's real `Agent` now pins it (#2712).
-4. `buildCloudEventEnvelope` stripped a top-level `toolCallId`. Only `type`,
-   `runId` and `timestamp` leave `data` now, and the inverse
-   (`runEventFromEnvelope`) sits next to the builder (#2713).
-
-### 1.6 External readers of today's shape
-
-- The **CLI** produces run events (§1.2) and is the only external producer.
-- The **GitHub Action** (`appstrate/github-action`) does not use the CLI: it
-  launches through `POST /api/agents/{scope}/{name}/run` and reads
-  `GET /api/realtime/runs/{id}`, rendering the `message` of each `run_log` frame
-  into the CI log (`src/stream.ts:82-88`). It is an external consumer of the
-  realtime contract this plan changes (§5, §6.1). The Action is pinned as
-  `@main` in its README and has no release tag.
+The external readers of the run stream are the CLI (`appstrate run`, the only external producer of
+run events) and the GitHub Action (`appstrate/github-action`), which reads
+`GET /api/realtime/runs/{id}` directly (§6.1).
 
 ---
 
@@ -183,37 +41,17 @@ cover keeps our names as step entries. The schema is ours and carries its own
 version: the conventions are still at "Development" status, and a change there
 moves nothing here.
 
-```ts
-TRANSCRIPT_VERSION = 1
-
-TranscriptEntry =
-  | { kind: "message"; id; role: "user" | "assistant" | "tool";
-      parts: Array<
-        | { type: "text"; content }
-        | { type: "reasoning"; content; redacted?: true;
-            signature?: Opaque }              // server-only, never on the API
-        | { type: "tool_call"; id; name; arguments;
-            presentation?: ToolPresentation }
-        | { type: "tool_call_response"; id; response: BoundedContent;
-            is_error; duration_ms?; acted_space_ids?; run_id? }
-        | { type: "file" | "uri" | "blob"; mime_type; modality; … }
-      >;
-      finish_reason?: "stop" | "length" | "content_filter" | "tool_call"
-        | "compaction" | "error" | "cancelled";   // last one is ours
-      model?; usage? }
-  | { kind: "step"; type: "compaction" | "warning" | "error" | "retry"
-      | "deadline" | "output" | "file_published" | "log" | "runtime_ready"
-      | …;                                        // extensible enum
-      level; data }
-```
+The schema is `packages/core/src/transcript.ts`: a `message` entry of role `user`,
+`assistant` (`text`, `reasoning`, `tool_call` parts, `finish_reason`, `model`, `usage`) or `tool`
+(`tool_call_response` parts), or a `step` entry of a `type`, a `level` and `data`.
 
 - **Bounded at the producer, never dropped at the store.** Each text and
-  reasoning part, tool argument and tool response has a byte budget with an
-  explicit `{ truncated: true, bytes }` marker, the structure kept (the existing
-  `tool-result.ts` rule, generalised). The store keeps the backstop #2714 put on
-  `run_logs`: an entry still over the row budget is cut with the same marker and
-  a warning, never dropped (§1.5-1).
-- **Reasoning is kept.** Shown collapsed, as the chat shows it today, to anyone
+  reasoning part, tool argument and tool response has a byte budget
+  (`TRANSCRIPT_PART_BYTE_LIMIT`), cut with the explicit marker of
+  `@appstrate/core/bounded-content`, the structure kept. The store bounds an
+  entry still over `TRANSCRIPT_ENTRY_BYTE_LIMIT` again, with a warning, and
+  never drops it.
+- **Reasoning is kept.** Shown collapsed, to anyone
   who may read the run or the conversation, no new permission. Its `signature`
   (Pi's `thinkingSignature`, or the encrypted payload of a fully redacted block)
   is stored opaque: the API schema excludes it, the renderer never sees it, and
@@ -227,13 +65,13 @@ TranscriptEntry =
   labels and fetching icons.
 - A run's launch prompt is its first `user` message, so the Journal starts with
   the task, as a conversation starts with the question.
-- A tool response that names a run carries its `run_id`, which the renderer uses
+- A tool response that names a run carries its `runId`, which the renderer uses
   to nest that run (§2.7).
 
 ### 2.2 One driver — `packages/runner-pi/src/transcript/`
 
 One subscriber to the Pi session, used by `PiRunner` and `runPiChat`, owning
-everything §1.1 lists as written twice:
+everything each surface used to write on its own:
 
 - emits **settled entries** (at `message_end`, `tool_execution_end`,
   `compaction_end`, and system events) and **live deltas** (`message_update`:
@@ -267,7 +105,7 @@ closure notice.
   calls appends rows as it goes; an interrupted chat turn keeps every entry it
   settled. An assistant message is one row carrying its reasoning and its tool
   calls; each tool response is a row of its own.
-- **Realtime**: one `pg_notify` per row, as `run_logs` does today, feeding the
+- **Realtime**: one `pg_notify` per row, feeding the
   stream of §2.4 for both owners.
 - **Access** follows the owner: run visibility for a run's entries, the
   conversation's access for a conversation's. Organization deletion and the
@@ -325,13 +163,13 @@ stream half of `finalize-stream.ts` go with them.
 
 ### 2.6 Wire version for external runners
 
-Built by #2714 (§1.5-2): the runner sends `RUNNER_PROTOCOL_VERSION` in
+The runner sends `RUNNER_PROTOCOL_VERSION` (`2`: the transcript) in
 `Appstrate-Runner-Protocol` on the launch and on every sink call, and the
 platform refuses any other value before any run row or cost, naming
 `appstrate self-update` (`NO_TRANSITIONAL_CODE.md` §1: refuse the old form,
-never accept both). PR 2 raises that constant in the same commit that changes
-what a runner posts; no second header or version is added. `TRANSCRIPT_VERSION`
-stays the version of the stored entry shape, which the API also serves.
+never accept both). It is raised in the same commit that changes what a runner
+posts; there is no second header or version. `TRANSCRIPT_VERSION` numbers the
+entry shape.
 
 ### 2.7 One renderer — `packages/ui/src/transcript/`
 
@@ -393,52 +231,12 @@ until it has run.
 
 ---
 
-## 4. Pull requests, in order
-
-| #   | Content                                                                                                                                                                                                                                                    | Deletes                                                                                                                                                                                                                                                       |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | _After #2659 is merged._ `@appstrate/core/transcript`: schemas, `TRANSCRIPT_VERSION`, bounding helpers; the `runs.origin_*` columns filled by the in-process dispatch                                                                                      | —                                                                                                                                                                                                                                                             |
-| 2   | `transcript_entries` + the driver of §2.2 adopted by `PiRunner`; runs write entries; tool sources stamp `ToolPresentation`; the stream of §2.4 for runs; `RUNNER_PROTOCOL_VERSION` raised; `run_log` frames leave the realtime routes (`run_update` stays) | `assistant_message` / tool start / tool result builders and bridge cases; the `appstrate.error` row path; `run_logs` writes                                                                                                                                   |
-| 3   | `runPiChat` on the same driver; the chat writes entries and replays signatures; the stream of §2.4 for conversations; §2.5                                                                                                                                 | `ui-stream-mapper.ts`, `stream-parse.ts`, the stream half of `finalize-stream.ts`, `resumable.ts`; the chat's verdict, abort race, `settledWithin`, `streamSimple` usage capture, its large-result setup; `ai`, `@ai-sdk/react`, `@assistant-ui/react-ai-sdk` |
-| 4   | `packages/ui/src/transcript/`; the Journal and the chat thread render through it; nested runs; `useRunTranscript`                                                                                                                                          | `log-viewer.tsx`, `log-utils.ts`, `useJournalIntegrations`, `use-run-log-stream.ts`, the log half of `run-events.ts`, the assistant-ui-coupled rendering of `activity-group.tsx`, `reasoning.tsx`, `tool-uis.tsx`                                             |
-| 5   | The data script and its boot-guard entry (§3)                                                                                                                                                                                                              | —                                                                                                                                                                                                                                                             |
-| 6   | _Next release._ Drop `run_logs`, `chat_messages`; delete the guard entry                                                                                                                                                                                   | the tables                                                                                                                                                                                                                                                    |
-
-PRs 2 to 5 change the stored shape and ship in one release: merged back to back
-inside one release window, never with a release cut between them. The GitHub
-Action's `v2` (§6.1) is published with that release.
-
----
-
-## 5. Risks
-
-- **Row size.** Reasoning can be long. Budgeted at the producer (§2.1); measure
-  the p95 message size on real runs before choosing the budget.
-- **Ordering.** Today a running tool shows from `tool_execution_start`. Pi emits
-  the assistant `message_end` (which carries the `tool_call` parts) before running
-  them, so « call without response » is the running state; verify it with a
-  parallel-tool turn.
-- **Partial snapshot across replicas.** The snapshot of §2.4 must reach a
-  subscriber on another replica mid-message; test it on the Redis pub/sub with
-  two API processes, and the reconnect path with a dropped connection mid-entry.
-- **External consumers.** An outdated CLI is refused by PR 1 before PR 2 changes
-  the shape; the release notes give the upgrade command. The GitHub Action reads
-  the realtime contract directly (§1.6); an Action older than `v2` loses its
-  live lines against the new platform but still reports the run's outcome (§6.1).
-- **assistant-ui external store.** Its documented handlers cover send, cancel,
-  running state, resume and attachments; cover the switch with round-trip tests
-  (entries → assistant-ui parts → rendered thread) on the existing chat fixtures.
-- **OpenTelemetry names** are at "Development" status; `TRANSCRIPT_VERSION`
-  absorbs a later rename on our side.
-
----
-
 ## 6. Points settled after the grilling
 
 ### 6.1 The GitHub Action follows the new stream in a `v2`, the platform keeps no `run_log` frame
 
-The platform keeps no `run_log`-shaped frame for the Action. In PR 2 the
-`run_log` frames leave `GET /api/realtime/runs` and `GET /api/realtime/runs/{id}`
+The platform keeps no `run_log`-shaped frame for the Action. The `run_log`
+frames are gone from `GET /api/realtime/runs` and `GET /api/realtime/runs/{id}`
 (a breaking change of the OpenAPI contract, recorded by `detect:breaking`);
 `run_update` frames stay, since a run's status still lives in `runs`.
 
@@ -529,8 +327,8 @@ a turn is what answers one message.
 14. A run named by a tool response unfolds into its full transcript, at any
     depth, loaded on expansion, with a loop guard.
 15. Runs and the chat switch in the same release, with one operator step.
-16. The unification starts after #2659 is merged. The four defects found on
-    the way were fixed on `main` first, by #2714 (§1.5).
+16. The unification builds on #2659 (the loop in the platform) and #2714 (the
+    runner protocol header, producer-side bounding).
 17. Live resume by stored entries after the last id, then the partial snapshot,
     then deltas; the resumable byte store is deleted.
 18. The reasoning signature is stored opaque, never shown or exposed, and handed

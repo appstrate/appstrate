@@ -21,6 +21,7 @@ import { transcriptStep } from "@appstrate/afps-runtime/events";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
 import type { OrgScope } from "../../lib/scope.ts";
 import { logger } from "../../lib/logger.ts";
+import { invalidRequest } from "../../lib/errors.ts";
 
 export type TranscriptStep = Extract<TranscriptEntryBody, { kind: "step" }>;
 
@@ -142,6 +143,25 @@ function ownedBy(scope: OrgScope, owner: TranscriptReadOwner) {
   ];
 }
 
+/** An entry position as a client sends it (`?after=`, `Last-Event-ID`): int8-safe digits. */
+const POSITION = /^(0|[1-9][0-9]{0,15})$/;
+
+/**
+ * The position `raw` names; `undefined` when absent or empty. Anything else is a 400 naming
+ * `param`: a position comes from this API, never from a stale bookmark.
+ */
+export function parseTranscriptPosition(
+  raw: string | undefined,
+  param: string,
+): number | undefined {
+  if (raw === undefined || raw === "") return undefined;
+  const position = POSITION.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(position)) {
+    throw invalidRequest(`${param} must be an entry id (a non-negative integer)`, param);
+  }
+  return position;
+}
+
 /** The entry of `owner` at position `id`; `null` when `owner` holds none there. */
 export async function readTranscriptEntry(
   scope: OrgScope,
@@ -160,7 +180,7 @@ export async function readTranscriptEntry(
 export async function listTranscriptEntries(
   scope: OrgScope,
   owner: TranscriptReadOwner,
-  page: { afterId?: number; limit: number },
+  page: { afterId?: number | undefined; limit: number },
 ): Promise<TranscriptEntry[]> {
   const filters = ownedBy(scope, owner);
   if (page.afterId !== undefined) filters.push(gt(transcriptEntries.id, page.afterId));

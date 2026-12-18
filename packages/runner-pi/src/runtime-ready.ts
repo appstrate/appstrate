@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Single-shot "runtime ready" signal emitted by any Pi-based runner
- * (CLI `apps/cli/src/commands/run.ts`, GitHub Action) after the bundle
- * is loaded and providers are wired, but before `PiRunner.run()` starts.
+ * Single-shot "runtime ready" step a host emits (the CLI,
+ * `apps/cli/src/commands/run.ts`) after the bundle is loaded and providers
+ * are wired, but before `PiRunner.run()` starts.
  *
  * Purpose: give the user (dashboard or terminal) a first transcript entry
  * immediately on cold starts (Docker pull + workspace init + dynamic tool
  * imports can take seconds) instead of a silent gap between `status=pending`
  * and the first tool call. The platform flips `pending → running` on *any*
  * first event, so this step doubles as the liveness transition.
- *
- * Lives in `@appstrate/runner-pi` so every Pi-based runner emits the same step.
  */
 
 import type { EventSink } from "@appstrate/afps-runtime/interfaces";
@@ -21,7 +19,7 @@ export interface RuntimeReadyPayload {
   /**
    * Count of the extension factories wired when the runtime reports ready:
    * every integration tool.
-   * The CLI has no sidecar boot report. Its run log carries this count for diagnosis.
+   * The CLI has no sidecar boot report: its transcript carries this count for diagnosis.
    */
   extensions: number;
   /** Caller-computed elapsed ms since its own "boot start" (the CLI's command entry). */

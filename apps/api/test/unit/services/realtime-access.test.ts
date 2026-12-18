@@ -41,12 +41,6 @@ function insert(overrides: Record<string, unknown> = {}): Record<string, unknown
     org_id: "org_1",
     run_id: "run_1",
     chat_session_id: null,
-    turn_id: "run_1",
-    kind: "step",
-    space_id: "spc_1",
-    user_id: "user_1",
-    end_user_id: null,
-    created_at: "2026-12-17T00:00:00.000Z",
     ...overrides,
   };
 }

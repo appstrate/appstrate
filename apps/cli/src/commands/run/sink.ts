@@ -18,9 +18,8 @@
  *   - assistant text: always
  *   - reasoning: `verbose` only (collapsed otherwise, as in the dashboard)
  *   - tool calls and responses: hidden in `quiet`; name + presentation
- *     label + args (200 chars) + result (100 chars) in `normal`, parity
- *     with the web log viewer; pretty-printed args + result up to ~2 KB
- *     in `verbose`
+ *     label + args (200 chars) + result (100 chars) in `normal`;
+ *     pretty-printed args + result up to ~2 KB in `verbose`
  *   - `error` / `warning` steps: always, `⚠` on stderr
  *   - `output` / `file_published` steps: always, `✓` on stdout
  *   - `deadline` / `reprompt` / `compaction` / `log` steps and the boot
@@ -48,12 +47,12 @@ import type { RunResult } from "@appstrate/afps-runtime/runner";
 import { readRunMetric, readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
 import { formatBytes } from "@appstrate/core/format";
 import { withoutReasoningSignatures, type TranscriptEntryBody } from "@appstrate/core/transcript";
+import { isTruncationMarker } from "@appstrate/core/bounded-content";
 import {
   formatToolArgsCompact,
   formatToolArgsVerbose,
   formatToolPresentation,
   formatToolResult,
-  isTruncationMarker,
   type Verbosity,
 } from "./format.ts";
 
@@ -63,8 +62,8 @@ interface SinkOptions {
   /** Write the final RunResult JSON to this path. Optional. */
   outputPath?: string;
   /**
-   * Tool-call rendering verbosity. `normal` (default) matches the web
-   * log viewer's level of detail; `verbose` reveals full args + result;
+   * Tool-call rendering verbosity. `normal` (default) previews args and
+   * result; `verbose` reveals full args + result;
    * `quiet` suppresses tool lines entirely (assistant text + errors
    * still print so the run is never silent).
    */

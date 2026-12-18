@@ -18,6 +18,9 @@ import {
   type TranscriptState,
 } from "./transcript-state.ts";
 
+/** Entries read per page, whichever transcript. */
+export const TRANSCRIPT_PAGE = 500;
+
 /** Where one transcript is read. */
 export interface TranscriptSource {
   /** Changes exactly when another transcript is followed (owner, organization, preview). */

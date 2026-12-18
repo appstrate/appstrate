@@ -9,15 +9,16 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { asc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { runs, transcriptEntries } from "@appstrate/db/schema";
+import { runs } from "@appstrate/db/schema";
 import { transcriptEntryEvent, transcriptStep } from "@appstrate/afps-runtime/events";
 import { encrypt } from "@appstrate/connect";
 import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
+import { runTranscript, runTranscriptRows } from "../../helpers/transcript.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage } from "../../helpers/seed.ts";
 import { gone } from "@appstrate/core/api-errors";
@@ -71,12 +72,9 @@ function progress(runId: string, message: string): RunEvent {
 
 /** The message of each stored entry of the run, in order. */
 async function progressMessages(runId: string): Promise<unknown[]> {
-  const rows = await db
-    .select({ entry: transcriptEntries.entry })
-    .from(transcriptEntries)
-    .where(eq(transcriptEntries.runId, runId))
-    .orderBy(asc(transcriptEntries.id));
-  return rows.map(({ entry }) => (entry.kind === "step" ? entry.data.message : entry.kind));
+  return (await runTranscript(runId)).map((entry) =>
+    entry.kind === "step" ? entry.data.message : entry.kind,
+  );
 }
 
 async function readRun(runId: string) {
@@ -190,11 +188,7 @@ describe("in-process event sink", () => {
     });
     await sink.handle(progress(runId, "after"));
 
-    const rows = await db
-      .select()
-      .from(transcriptEntries)
-      .where(eq(transcriptEntries.runId, runId))
-      .orderBy(asc(transcriptEntries.id));
+    const rows = await runTranscriptRows(runId);
     expect(rows.map((row) => row.turnId)).toEqual([runId, runId, runId]);
     expect(rows[0]!.entry).toEqual({
       kind: "message",

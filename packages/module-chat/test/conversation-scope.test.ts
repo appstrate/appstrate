@@ -1,41 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { conversationTurnCan, outcomeSpaceOf } from "../src/ui/conversation-scope.ts";
-import { responseOutcome } from "@appstrate/ui/transcript/tool-presentation";
+import { conversationTurnCan } from "../src/ui/conversation-scope.ts";
+import { callSpaceOf } from "../src/ui/chat-call.ts";
 import { toolResponsePart } from "./thread-fixture.tsx";
 
-describe("outcomeSpaceOf", () => {
-  const outcome = (extra: Parameters<typeof toolResponsePart>[2]) =>
-    responseOutcome(toolResponsePart("c1", {}, extra));
+describe("callSpaceOf", () => {
+  const space = (
+    response: unknown,
+    extra: Parameters<typeof toolResponsePart>[2],
+  ): string | undefined => callSpaceOf({ response: toolResponsePart("c1", response, extra) });
 
-  it("reads the space the call's response says it acted in", () => {
-    expect(outcomeSpaceOf(outcome({ acted_space_ids: ["spc_a"] }))).toBe("spc_a");
-  });
-
-  it("prefers the resolved target, a failure's included", () => {
-    expect(outcomeSpaceOf(outcome({ acted_space_ids: ["spc_caller", "spc_target"] }))).toBe(
-      "spc_target",
-    );
+  it("reads the space the call's response says it acted in, the resolved target last", () => {
+    expect(space({}, { acted_space_ids: ["spc_a"] })).toBe("spc_a");
+    expect(space({}, { acted_space_ids: ["spc_caller", "spc_target"] })).toBe("spc_target");
     expect(
-      outcomeSpaceOf(
-        responseOutcome(
-          toolResponsePart("c1", "forbidden", {
-            is_error: true,
-            acted_space_ids: ["spc_caller", "spc_target"],
-          }),
-        ),
-      ),
+      space("forbidden", { is_error: true, acted_space_ids: ["spc_caller", "spc_target"] }),
     ).toBe("spc_target");
   });
 
-  it("honors an organization-only receipt", () => {
-    expect(outcomeSpaceOf({ actedSpaceIds: [] })).toBeUndefined();
-  });
-
-  it("is undefined while the call runs, or for a response that names no space", () => {
-    expect(outcomeSpaceOf(undefined)).toBeUndefined();
-    expect(outcomeSpaceOf(outcome({}))).toBeUndefined();
+  it("is undefined while the call runs, for an organization-only receipt, or none", () => {
+    expect(callSpaceOf({})).toBeUndefined();
+    expect(space({}, { acted_space_ids: [] })).toBeUndefined();
+    expect(space({}, {})).toBeUndefined();
   });
 });
 

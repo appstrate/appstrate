@@ -51,12 +51,6 @@ const NOTIFY_DEFAULTS: Record<string, Record<string, unknown>> = {
     org_id: "org-default",
     run_id: "exec-default",
     chat_session_id: null,
-    turn_id: "exec-default",
-    kind: "step",
-    space_id: "spc-default",
-    user_id: null,
-    end_user_id: null,
-    created_at: "2026-01-01T00:00:00.000Z",
   },
   run_metric: {
     run_id: "exec-default",

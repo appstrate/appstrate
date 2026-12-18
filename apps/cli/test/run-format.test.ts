@@ -2,10 +2,8 @@
 
 /**
  * Unit tests for the run-command format helpers — pure functions, no
- * stdout / streams / files. Verifies the parity contract with the web
- * log viewer (`apps/web/src/components/log-utils.ts → formatToolArgs`):
- * same compact rendering shape, same 200-char ceiling, same null/undef
- * skipping. Adding a new verbosity tier lands here first.
+ * stdout / streams / files: the compact rendering shape, its 200-char
+ * ceiling, null/undef skipping. Adding a new verbosity tier lands here first.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -17,7 +15,6 @@ import {
   formatToolArgsVerbose,
   formatToolPresentation,
   formatToolResult,
-  isTruncationMarker,
   resolveVerbosity,
   unwrapMcpContent,
 } from "../src/commands/run/format.ts";
@@ -184,27 +181,11 @@ describe("unwrapMcpContent", () => {
   });
 });
 
-describe("isTruncationMarker", () => {
-  it("recognises the bridge's truncation marker", () => {
-    expect(isTruncationMarker({ __truncated: true, bytes: 9999, limit: 2048 })).toBe(true);
-    expect(
-      isTruncationMarker({
-        __truncated: true,
-        bytes: 9999,
-        limit: 2048,
-        reason: "size",
-        preview: "...",
-      }),
-    ).toBe(true);
-  });
-
-  it("rejects non-marker values", () => {
-    expect(isTruncationMarker(null)).toBe(false);
-    expect(isTruncationMarker(undefined)).toBe(false);
-    expect(isTruncationMarker("string")).toBe(false);
-    expect(isTruncationMarker({ __truncated: true })).toBe(false); // missing bytes/limit
-    expect(isTruncationMarker({ __truncated: false, bytes: 1, limit: 1 })).toBe(false);
-    expect(isTruncationMarker({ bytes: 1, limit: 1 })).toBe(false);
+describe("formatToolResult — a value JSON cannot serialise", () => {
+  it("names the marker instead of printing it", () => {
+    expect(formatToolResult({ __truncated: true, reason: "non_serialisable" }, "normal")).toBe(
+      "(not serialisable)",
+    );
   });
 });
 

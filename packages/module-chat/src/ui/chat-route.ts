@@ -12,14 +12,20 @@ import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { appstrateResumeSchema } from "@appstrate/core/chat-turn-metadata";
 import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
-import type { TranscriptSource } from "@appstrate/ui/transcript/use-transcript";
+import { TRANSCRIPT_PAGE, type TranscriptSource } from "@appstrate/ui/transcript/use-transcript";
 import type { ChatSkillSelection } from "../skills.ts";
 import type { ChatTurnAccepted } from "../attachments.ts";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
-import { actsIn, errorStatus, jsonInit, type ChatTransport } from "./runtime-context.ts";
+import {
+  actsIn,
+  errorStatus,
+  jsonInit,
+  type ChatRequest,
+  type ChatTransport,
+} from "./runtime-context.ts";
 import { sendWithDirectives } from "./directive-send.ts";
 import { resumedPartOf } from "./resume-metadata.ts";
-import type { UserPart } from "./chat-thread.ts";
+import type { UserPart } from "@appstrate/ui/transcript/rows";
 
 /** The chat route `suffix` (`/sessions`, `` for the turn) of the transport's organization. */
 export function chatPath(transport: Pick<ChatTransport, "orgId">, suffix = ""): string {
@@ -166,8 +172,24 @@ export async function sendTurn(
   return (await res.json()) as ChatTurnAccepted;
 }
 
-/** Entries read per page of a conversation's transcript. */
-const TRANSCRIPT_PAGE = 500;
+/**
+ * A transcript page through `request`: `null` when the server holds no such transcript (404, the
+ * request having thrown it), the other failures thrown.
+ */
+export async function readTranscriptPage(
+  request: ChatRequest,
+  path: string,
+): Promise<{ data: unknown[]; hasMore: boolean } | null> {
+  let res: Response;
+  try {
+    res = await request(path);
+  } catch (error) {
+    if (errorStatus(error) === 404) return null;
+    throw error;
+  }
+  const body = asRecordOrNull(await res.json());
+  return { data: Array.isArray(body?.data) ? body.data : [], hasMore: body?.hasMore === true };
+}
 
 /**
  * Where conversation `id`'s transcript is read: its stored pages, then its live stream, which the
@@ -179,17 +201,13 @@ export function conversationTranscriptSource(
 ): TranscriptSource {
   return {
     key: `${transport.orgId}:${id}:${transport.getHeaders()[VIEW_AS_HEADER] ?? ""}`,
-    async loadPage(after) {
+    loadPage(after) {
       const query = new URLSearchParams({ limit: String(TRANSCRIPT_PAGE) });
       if (after) query.set("after", after);
-      let res: Response;
-      try {
-        res = await transport.request(chatPath(transport, `/sessions/${id}/transcript?${query}`));
-      } catch (error) {
-        if (errorStatus(error) === 404) return null;
-        throw error;
-      }
-      return (await res.json()) as { data: unknown[]; hasMore: boolean };
+      return readTranscriptPage(
+        transport.request,
+        chatPath(transport, `/sessions/${id}/transcript?${query}`),
+      );
     },
     streamUrl: (after) =>
       realtimeTranscriptUrl({

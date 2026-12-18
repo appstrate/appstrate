@@ -2,10 +2,10 @@
 
 import { describe, expect, it } from "bun:test";
 import {
-  RUN_TRANSCRIPT_PAGE,
   runTranscriptSource,
   type RunTranscriptPageReader,
 } from "../src/transcript/run-transcript.ts";
+import { TRANSCRIPT_PAGE } from "../src/transcript/use-transcript.ts";
 
 describe("runTranscriptSource", () => {
   const scope = { orgId: "org_1", spaceId: "spc_1" };
@@ -20,8 +20,8 @@ describe("runTranscriptSource", () => {
     expect(await source.loadPage(null)).toEqual({ data: [], hasMore: false });
     await source.loadPage("42");
     expect(calls).toEqual([
-      { runId: "run_1", query: { after: null, limit: RUN_TRANSCRIPT_PAGE }, at: scope },
-      { runId: "run_1", query: { after: "42", limit: RUN_TRANSCRIPT_PAGE }, at: scope },
+      { runId: "run_1", query: { after: null, limit: TRANSCRIPT_PAGE }, at: scope },
+      { runId: "run_1", query: { after: "42", limit: TRANSCRIPT_PAGE }, at: scope },
     ]);
   });
 

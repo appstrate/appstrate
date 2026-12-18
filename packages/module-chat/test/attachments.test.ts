@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Chat file attachments (Phase 1) — the composer→file pipeline.
- *
- * Covers the module-side lifecycle end to end against the real platform:
- *  - an `upload://` file part materializes into a chat-session-scoped file
- *    and the part is rewritten to the stable `appfile://` URI, both in memory
- *    and once persisted into `chat_messages.content`;
+ * Chat file attachments — the composer→file pipeline, end to end against the real platform:
+ *  - an `upload://` file part materializes into a chat-session-scoped file and the stored user
+ *    entry carries the stable `appfile://` URI;
  *  - the retired `document://` URI scheme is refused (#1177);
  *  - an `appfile://` belonging to another user is rejected (container ACL);
- *  - file parts flatten to the model-facing `[Attached file: …]` block in
- *    both the transcript builder and the shared serializer;
+ *  - a file part reads as its `[Attached file: …]` pointer line for the model (`userModelText`);
  *  - a quota rejection surfaces as the platform's RFC 9457 error, not a crash.
  */
 

@@ -29,6 +29,7 @@
 // slightly different variant (no GB tier, integer KB above 10) — visual
 // difference is negligible for the truncation blurb.
 import { formatBytes } from "@appstrate/core/format";
+import { isTruncationMarker, type TruncationMarker } from "@appstrate/core/bounded-content";
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
 
 export type Verbosity = "quiet" | "normal" | "verbose";
@@ -78,7 +79,7 @@ export const RESULT_PREVIEW_CHARS = 100;
 export const RESULT_VERBOSE_CHARS = 2048;
 
 /**
- * Format tool args for compact display. Mirrors the web log viewer:
+ * Format tool args for compact display:
  *   `key: value, key2: value2`
  * truncated at {@link ARGS_PREVIEW_CHARS} with a trailing ellipsis. Null /
  * undefined values are skipped — they carry no signal for the operator.
@@ -136,28 +137,6 @@ export function unwrapMcpContent(value: unknown): string | null {
 }
 
 /**
- * Detect the bridge's truncation marker — emitted by
- * `boundContent` in `@appstrate/core/bounded-content` when a tool result
- * exceeds the wire-transport ceiling. The marker is a structured
- * payload (`{ __truncated: true, bytes, limit, preview, reason }`)
- * intentionally serialisable so platform/web consumers can render it
- * uniformly.
- */
-interface TruncationMarker {
-  __truncated: true;
-  bytes: number;
-  limit: number;
-  preview?: string;
-  reason?: string;
-}
-
-export function isTruncationMarker(v: unknown): v is TruncationMarker {
-  if (!v || typeof v !== "object") return false;
-  const m = v as Record<string, unknown>;
-  return m.__truncated === true && typeof m.bytes === "number" && typeof m.limit === "number";
-}
-
-/**
  * Best-effort MCP-text extractor for truncated JSON previews.
  *
  * The bridge serialises the tool result *then* truncates the byte
@@ -196,7 +175,8 @@ function extractMcpTextFromTruncatedJson(preview: string): string | null {
 }
 
 /**
- * Render a truncation marker as a human-readable preview. Tries to
+ * Render a truncation marker (`@appstrate/core/bounded-content`) as a
+ * human-readable preview. Tries to
  * unwrap a JSON-encoded MCP envelope inside `preview` (the bridge
  * stringifies the original payload before truncating, so a tool
  * returning `{content:[{type:"text",text:"..."}]}` lands here as a
@@ -210,8 +190,9 @@ function extractMcpTextFromTruncatedJson(preview: string): string | null {
  * Both paths fall back to the raw preview if no MCP shape is detected.
  */
 function formatTruncationMarker(m: TruncationMarker): string {
+  if (m.reason === "non_serialisable") return "(not serialisable)";
   const sizeBlurb = `(truncated ${formatBytes(m.bytes)} > ${formatBytes(m.limit)})`;
-  const preview = m.preview ?? "";
+  const preview = m.preview;
   if (!preview) return sizeBlurb;
   let body = preview;
   try {

@@ -88,26 +88,16 @@ function usageRejectionResponse(rejection: UsageRejection): Response {
 }
 
 /**
- * TTL for the Pi-engine path's loopback bearer. The Pi chat engine
- * opens its platform MCP client once per turn with these headers, so the token
- * must outlive the whole turn (up to CHAT_MAX_STEPS steps, each able to
- * long-poll a run's status for ~55 s). 30 min is a generous ceiling for a
- * single interactive turn.
+ * TTL of the turn's platform-MCP bearer: the engine opens its MCP client once per turn with it, so
+ * it outlives the turn (`CHAT_TURN_DEADLINE_MS`).
  */
 const ENGINE_LOOPBACK_TTL_MS = 30 * 60_000;
 
-/**
- * The engine that drives a turn. Injectable ONLY so tests can script a turn
- * without standing up a real Pi session against a real provider — production
- * always gets {@link runPiChat}. There is no second engine to select.
- */
 /**
  * The engine that drives a turn. Injectable ONLY so tests can script a turn without a real Pi
  * session against a real provider — production always gets {@link runPiChat}.
  */
 export type ChatEngine = (input: PiChatInput) => Promise<ChatTurnOutcome>;
-
-export { CHAT_MESSAGE_MAX_BYTES } from "@appstrate/core/chat-message";
 
 export const pinnedSkillIdsSchema = z
   .array(z.string().regex(scopedNameRegex, { error: "Must be a package id in @scope/name form" }))
@@ -174,7 +164,6 @@ async function conversationEntries(
  * TRUE while a turn was already under way: `onRunStatusChange` →
  * `reconcileChatRun` → `persistNotice` would take the lock, legitimately see
  * NULL, and commit a notice between this turn's user entry and its answer.
- *
  */
 export async function claimTurn(
   sessionId: string,
@@ -300,7 +289,6 @@ export async function handleChatStream(
       })),
       originSpaceId: originSpace?.id,
       touch: async (touchedSpaceId) => {
-        if (!chatSessionId) return;
         await touchSessionSpaces(
           { id: chatSessionId, orgId, userId: user.id, originSpaceId: conv.spaceId },
           [touchedSpaceId],
@@ -340,18 +328,13 @@ export async function handleChatStream(
       restricted: conv.restricted,
       // The page the dashboard opens it on: in its origin space while the caller acts there,
       // else under every space. The org id, not the slug: a rename keeps the address working.
-      conversation: chatSessionId
-        ? {
-            id: chatSessionId,
-            url: new URL(
-              chatConversationPath(
-                { org: orgId, space: originSpace?.id ?? ALL_SPACES },
-                chatSessionId,
-              ),
-              deps.publicOrigin,
-            ).href,
-          }
-        : undefined,
+      conversation: {
+        id: chatSessionId,
+        url: new URL(
+          chatConversationPath({ org: orgId, space: originSpace?.id ?? ALL_SPACES }, chatSessionId),
+          deps.publicOrigin,
+        ).href,
+      },
       spaces,
       organization,
       permissions,
@@ -507,6 +490,10 @@ ${contextBlock}`;
   const recordUsage = (record: Omit<ChatUsageRecord, "credentialId">) =>
     recordTurnUsage({ ...record, credentialId: subscriptionCredentialId }, deps.recordChatUsage);
 
+  const attachmentSpaces = spaces.map((space) => ({
+    id: space.id,
+    permissions: new Set(space.permissions),
+  }));
   const turnId = mintTurnId();
   const claimStart = Date.now();
   try {
@@ -537,10 +524,6 @@ ${contextBlock}`;
         recordedDetails,
       );
     }
-    const attachmentSpaces = spaces.map((space) => ({
-      id: space.id,
-      permissions: new Set(space.permissions),
-    }));
     userEntry = await userEntryOf(message, launch, (uri) =>
       deps.resolveChatAttachment({
         orgId,
@@ -597,10 +580,6 @@ ${contextBlock}`;
     { ttlMs: ENGINE_LOOPBACK_TTL_MS },
   );
   const mcpUrl = platformMcpUrl(origin, orgId);
-  const attachmentSpaces = spaces.map((space) => ({
-    id: space.id,
-    permissions: new Set(space.permissions),
-  }));
 
   const live = await deps.transcript.openLive(chatSessionId, turnId).catch((err: unknown) => {
     logger.warn("chat turn live channel unavailable", { chatSessionId, err: String(err) });

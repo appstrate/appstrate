@@ -139,17 +139,13 @@ export function transcriptFrameAction(frame: {
   event?: string | undefined;
   data: string;
 }): TranscriptAction | null {
-  const event = frame.event;
-  if (event !== "entry" && event !== "partial" && event !== "delta" && event !== "settled") {
-    return null;
-  }
   let json: unknown;
   try {
     json = JSON.parse(frame.data);
   } catch {
     return null;
   }
-  switch (event) {
+  switch (frame.event) {
     case "entry": {
       const parsed = TRANSCRIPT_STREAM_EVENT_SCHEMAS.entry.safeParse(json);
       return parsed.success ? { type: "entries", entries: [parsed.data] } : null;
@@ -166,5 +162,7 @@ export function transcriptFrameAction(frame: {
       const parsed = TRANSCRIPT_STREAM_EVENT_SCHEMAS.settled.safeParse(json);
       return parsed.success ? { type: "settled", message: parsed.data.message } : null;
     }
+    default:
+      return null;
   }
 }

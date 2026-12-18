@@ -4,8 +4,8 @@
  * Producer ↔ consumer contract for Pi tool results.
  *
  * The Pi engine's tool layer (`toPiToolResult` / `mcpResultToPi`, then
- * `withTurnBudgetNote`) writes the shape the chat UI (`extractRunId`,
- * `extractRunStatus`, `deriveToolPhase`) reads. Both sides had tests and both
+ * `withTurnBudgetNote`) writes the shape the chat UI (`runCallOf`, `deriveToolPhase`)
+ * reads. Both sides had tests and both
  * passed while the run card was broken in production: the producer tests
  * asserted the note's text, the UI tests unwrapped hand-written envelopes, and
  * nothing fed one into the other. So this file builds the payload with the REAL
@@ -25,8 +25,10 @@ import {
   type PiTurnBudget,
 } from "../src/pi-chat/mcp-tools.ts";
 import { splitConnectPayload } from "../src/connect-offer.ts";
-import { extractRunId, extractRunStatus } from "../src/ui/run-events.ts";
 import { deriveToolPhase } from "@appstrate/ui/transcript/tool-result";
+import { runCallOf } from "@appstrate/ui/transcript/run-call";
+import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
+import { assistantEntry, toolCallPart, toolEntry, toolResponsePart } from "./thread-fixture.tsx";
 
 const NOW = 1_800_000_000_000;
 
@@ -39,6 +41,22 @@ const BUDGET: PiTurnBudget = {
 
 /** What the UI sees for a completed tool call. */
 const complete = (result: unknown) => ({ status: { type: "complete" }, result });
+
+const RUN_AND_WAIT = { scope: "@inline", name: "r" };
+const RUN_AGENT = { operation_id: "runAgent" };
+
+/** The run the thread reads off call `name(args)` answered with `result`, stored as the chat stores it. */
+function runOf(name: string, args: unknown, result: unknown) {
+  const [item] = transcriptItems(
+    [
+      assistantEntry("a1", [toolCallPart("c1", name, args)]),
+      toolEntry("t1", [toolResponsePart("c1", result)]),
+    ],
+    [],
+    { running: false },
+  ) as [ToolCallItem];
+  return runCallOf(item);
+}
 
 describe("Pi tool result → chat UI (producer/consumer boundary)", () => {
   it("appends a model-facing note the UI must tolerate", () => {
@@ -61,8 +79,10 @@ describe("Pi tool result → chat UI (producer/consumer boundary)", () => {
     };
     const result = withTurnBudgetNote(toPiToolResult(payload, splitConnectPayload), BUDGET);
 
-    expect(extractRunId(result)).toBe(payload.id);
-    expect(extractRunStatus(result)).toBe("success");
+    expect(runOf("run_and_wait", RUN_AND_WAIT, result)).toMatchObject({
+      runId: payload.id,
+      status: "success",
+    });
     expect(deriveToolPhase(complete(result))).toBe("success");
   });
 
@@ -76,8 +96,10 @@ describe("Pi tool result → chat UI (producer/consumer boundary)", () => {
     };
     const result = withTurnBudgetNote(toPiToolResult(payload, splitConnectPayload), BUDGET);
 
-    expect(extractRunId(result)).toBe(payload.id);
-    expect(extractRunStatus(result)).toBe("cancelled");
+    expect(runOf("run_and_wait", RUN_AND_WAIT, result)).toMatchObject({
+      runId: payload.id,
+      status: "cancelled",
+    });
     // A cancellation carries a non-empty `error`, which `isErrorPayload` treats
     // as a failure. This phase is inert in the card once a run id exists:
     // `StatusIcon` ignores `phase` whenever the run has a status, and the
@@ -106,8 +128,10 @@ describe("Pi tool result → chat UI (producer/consumer boundary)", () => {
       BUDGET,
     );
 
-    expect(extractRunId(result)).toBe(envelope.body.id);
-    expect(extractRunStatus(result)).toBe("pending");
+    expect(runOf("invoke_operation", RUN_AGENT, result)).toMatchObject({
+      runId: envelope.body.id,
+      status: "pending",
+    });
     expect(deriveToolPhase(complete(result))).toBe("success");
   });
 
@@ -124,7 +148,7 @@ describe("Pi tool result → chat UI (producer/consumer boundary)", () => {
       BUDGET,
     );
 
-    expect(extractRunId(result)).toBeUndefined();
+    expect(runOf("invoke_operation", RUN_AGENT, result)?.runId ?? null).toBeNull();
     expect(deriveToolPhase(complete(result))).toBe("error");
   });
 });

@@ -13,6 +13,7 @@
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { truncateAll } from "../../helpers/db.ts";
+import { runTranscriptRows } from "../../helpers/transcript.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedAgent, seedRun } from "../../helpers/seed.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
@@ -25,9 +26,9 @@ import { _resetRunMetricBroadcasterForTests } from "../../../src/services/run-me
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { ModelCost } from "@appstrate/core/module";
 import { db } from "@appstrate/db/client";
-import { transcriptEntries, llmUsage, runs } from "@appstrate/db/schema";
+import { llmUsage, runs } from "@appstrate/db/schema";
 import { transcriptEntryEvent, transcriptStep } from "@appstrate/afps-runtime/events";
-import { eq, and, asc } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 
 describe("persistRunEvent", () => {
   let ctx: TestContext;
@@ -69,14 +70,6 @@ describe("persistRunEvent", () => {
     return persistRunEvent(db, { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, runId, e, opts);
   }
 
-  async function loadEntries() {
-    return db
-      .select()
-      .from(transcriptEntries)
-      .where(and(eq(transcriptEntries.runId, runId), eq(transcriptEntries.orgId, ctx.orgId)))
-      .orderBy(asc(transcriptEntries.id));
-  }
-
   it("appends a transcript entry with the run as owner and turn", async () => {
     const step = transcriptStep("output", "info", { output: { a: 1 } });
     await persist(transcriptEntryEvent(runId, step));
@@ -88,9 +81,9 @@ describe("persistRunEvent", () => {
       }),
     );
 
-    const rows = await loadEntries();
+    const rows = await runTranscriptRows(runId);
     expect(rows).toMatchObject([
-      { runId, chatSessionId: null, turnId: runId, kind: "step", entry: step },
+      { orgId: ctx.orgId, runId, chatSessionId: null, turnId: runId, kind: "step", entry: step },
       { runId, turnId: runId, kind: "message", entry: { role: "assistant" } },
     ]);
   });
@@ -101,7 +94,7 @@ describe("persistRunEvent", () => {
       entry: { kind: "step", type: "not-a-step", level: "info", data: {} },
     });
 
-    const rows = await loadEntries();
+    const rows = await runTranscriptRows(runId);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.entry).toMatchObject({
       kind: "step",
@@ -122,7 +115,7 @@ describe("persistRunEvent", () => {
     ]) {
       await persist(event(type, { message: "x", data: { a: 1 } }));
     }
-    expect(await loadEntries()).toHaveLength(0);
+    expect(await runTranscriptRows(runId)).toHaveLength(0);
   });
 
   // ---------------------------------------------------------------------

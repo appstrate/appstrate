@@ -12,8 +12,8 @@
  * first real INSERT/UPDATE.
  *
  * These tests install the triggers, then perform a real INSERT + UPDATE on
- * `runs` to force Postgres to evaluate the
- * trigger function bodies against the current schema.
+ * `runs` to force Postgres to evaluate the trigger function bodies against
+ * the current schema.
  */
 
 import { describe, it, beforeAll, afterAll, beforeEach, expect } from "bun:test";
@@ -153,16 +153,6 @@ describe("NOTIFY triggers (regression)", () => {
     }
     expect(received).toHaveLength(4);
     expect(received.every((r) => r.status === "running")).toBe(true);
-  });
-
-  it("installs no NOTIFY on run_logs: a run streams through its transcript", async () => {
-    const result = await db.execute(sql`
-      SELECT tgname FROM pg_trigger
-      WHERE tgrelid = 'run_logs'::regclass AND NOT tgisinternal
-    `);
-    // `db.execute` yields `{ rows }` on PGlite and a bare array on postgres.js.
-    const rows = ((result as { rows?: unknown[] }).rows ?? result) as Array<{ tgname: string }>;
-    expect(rows.map((t) => t.tgname)).toEqual([]);
   });
 
   // Same defect, worse blast radius: `notify_run_change` interpolates

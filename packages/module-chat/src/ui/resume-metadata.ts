@@ -5,7 +5,8 @@ import {
   type AppstrateResumeMetadata,
 } from "@appstrate/core/chat-turn-metadata";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
-import { chatSourceOf, type UserPart } from "./chat-thread.ts";
+import type { UserPart } from "@appstrate/ui/transcript/rows";
+import { chatSourceOf } from "./chat-thread.ts";
 
 type ResumedPart = Extract<UserPart, { type: "integration_resumed" }>;
 

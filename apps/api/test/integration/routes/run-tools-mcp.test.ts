@@ -18,11 +18,11 @@ import {
   packagePersistence,
   packages,
   runs,
-  transcriptEntries,
 } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { truncateAll } from "../../helpers/db.ts";
+import { runTranscript, runTranscriptRows } from "../../helpers/transcript.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../helpers/mcp.ts";
 import {
@@ -182,10 +182,7 @@ describe("run MCP server", () => {
         message: "halfway there",
       });
       expect(result.isError).toBeUndefined();
-      const rows = await db
-        .select()
-        .from(transcriptEntries)
-        .where(eq(transcriptEntries.runId, run.id));
+      const rows = await runTranscriptRows(run.id);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
         orgId: ctx.orgId,
@@ -209,9 +206,7 @@ describe("run MCP server", () => {
         expect(result.isError).toBe(true);
         expect(result.content[0]!.text).toContain(`${tool}: invalid arguments`);
       }
-      expect(
-        await db.select().from(transcriptEntries).where(eq(transcriptEntries.runId, run.id)),
-      ).toHaveLength(0);
+      expect(await runTranscript(run.id)).toHaveLength(0);
       expect(
         await db.select().from(packagePersistence).where(eq(packagePersistence.runId, run.id)),
       ).toHaveLength(0);
@@ -273,9 +268,7 @@ describe("run MCP server", () => {
       const sent = await db.select().from(notifications).where(eq(notifications.runId, run.id));
       expect(sent.map((r) => r.spaceId)).toEqual([space.id]);
       // A transcript entry has no space column: it belongs to the run, which lives in that space.
-      expect(
-        await db.select().from(transcriptEntries).where(eq(transcriptEntries.runId, run.id)),
-      ).toHaveLength(1);
+      expect(await runTranscript(run.id)).toHaveLength(1);
 
       const history = await callTool(path, bearer(run.id), "run_history", {
         fields: ["checkpoint"],
@@ -844,11 +837,7 @@ describe("run MCP server", () => {
         message: "from the CLI",
       });
       expect(result.isError).toBeUndefined();
-      const rows = await db
-        .select()
-        .from(transcriptEntries)
-        .where(eq(transcriptEntries.runId, run.id));
-      expect(rows.map((r) => r.entry)).toMatchObject([{ data: { message: "from the CLI" } }]);
+      expect(await runTranscript(run.id)).toMatchObject([{ data: { message: "from the CLI" } }]);
 
       await callTool(path(run.id), signed(SECRET), "note", { content: "CLI fact" });
       const [memory] = await db

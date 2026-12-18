@@ -216,18 +216,10 @@ export const publicTranscriptEntrySchema = entrySchema(publicReasoningPartSchema
 });
 export type PublicTranscriptEntry = z.infer<typeof publicTranscriptEntrySchema>;
 
-export type TranscriptPart = Extract<TranscriptEntryBody, { kind: "message" }>["parts"][number];
-
-/** `entry` without its position: the body a loop produces and a row stores. */
-export function transcriptEntryBody(entry: TranscriptEntry): TranscriptEntryBody {
-  const { id: _id, ...body } = entry;
-  return body as TranscriptEntryBody;
-}
-
 /** `entry` as the API serves it: every reasoning `signature` removed. */
 export function toPublicTranscriptEntry(entry: TranscriptEntry): PublicTranscriptEntry {
-  const body = withoutReasoningSignatures(entry);
-  return body === entry ? entry : ({ ...body, id: entry.id } as PublicTranscriptEntry);
+  // `withoutReasoningSignatures` copies every other key, `id` included.
+  return withoutReasoningSignatures(entry) as PublicTranscriptEntry;
 }
 
 /** `entry` without any reasoning `signature`: what may leave the process that produced it. */

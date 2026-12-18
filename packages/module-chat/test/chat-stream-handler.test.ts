@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect, beforeEach, spyOn } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, chatSessionSpaces, files, uploads } from "@appstrate/db/schema";
 import { uploadStream } from "@appstrate/db/storage";
@@ -20,7 +20,7 @@ import {
   createFileFromStream,
   resolveChatAttachment,
 } from "../../../apps/api/src/services/files.ts";
-import { CHAT_MESSAGE_MAX_BYTES } from "../src/chat-stream.ts";
+import { CHAT_MESSAGE_MAX_BYTES } from "@appstrate/core/chat-message";
 import { drainTurns } from "../src/inflight.ts";
 import { mintSessionId } from "../src/session-id.ts";
 import { logger } from "../src/logger.ts";
@@ -64,13 +64,7 @@ describe("handleChatStream", () => {
   });
 
   const activeStreamOf = async (sessionId: string) =>
-    (
-      await db
-        .select({ activeStreamId: chatSessions.activeStreamId })
-        .from(chatSessions)
-        .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, ctx.orgId)))
-        .limit(1)
-    )[0]?.activeStreamId;
+    (await h.sessionRow(sessionId))?.activeStreamId;
 
   describe("the 202 contract", () => {
     it("accepts a first message: the turn id, the stored user entry, then the entries the engine appends", async () => {
@@ -361,7 +355,7 @@ describe("handleChatStream", () => {
     expect(res.status).toBe(400);
     expect(res.headers.get("content-type") ?? "").toContain("application/problem+json");
     expect(calls).toEqual([]);
-    expect(await db.select().from(chatSessions).where(eq(chatSessions.id, sessionId))).toEqual([]);
+    expect(await h.sessionRow(sessionId)).toBeUndefined();
     expect(await h.allEntries()).toEqual([]);
   });
 
@@ -379,11 +373,13 @@ describe("handleChatStream", () => {
     expect(await activeStreamOf(sessionId)).toBeNull();
   });
 
-  it("answers 400 to a body field the turn does not know, the browser's history included", async () => {
+  it("answers 400 to a body field the turn does not know, the browser's history included, or malformed pins", async () => {
     for (const body of [
       { not_a_field: true },
       { messages: [{ id: "u0", role: "user", parts: [{ type: "text", text: "hi" }] }] },
       { history: [] },
+      { pinned_skills: ["@a/1"] },
+      { pins: ["not-a-package-id"] },
     ]) {
       const { engine, calls } = scriptedEngine();
       const res = await postChat(mintSessionId(), undefined, engine, { body });
@@ -528,11 +524,11 @@ describe("handleChatStream", () => {
       .from(files)
       .where(eq(files.chatSessionId, sessionId));
     expect(held.map((file) => file.spaceId)).toEqual([personal.id, personal.id]);
-    expect(
-      await db.select().from(chatSessionSpaces).where(eq(chatSessionSpaces.sessionId, sessionId)),
-    ).toEqual([]);
-    const [row] = await db.select().from(chatSessions).where(eq(chatSessions.id, sessionId));
-    expect(row).toMatchObject({ spaceId: ctx.defaultSpaceId, restricted: true });
+    expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
+    expect(await h.sessionRow(sessionId)).toMatchObject({
+      spaceId: ctx.defaultSpaceId,
+      restricted: true,
+    });
     expect(await tokenSpaceIds(input)).toEqual([ctx.defaultSpaceId]);
 
     // The turn reads both, the earlier turn's included, though the personal space is not its.
@@ -578,7 +574,7 @@ describe("handleChatStream", () => {
       `max is ${CHAT_MESSAGE_MAX_BYTES}`,
     );
     expect(calls).toEqual([]);
-    expect(await db.select().from(chatSessions).where(eq(chatSessions.id, sessionId))).toEqual([]);
+    expect(await h.sessionRow(sessionId)).toBeUndefined();
     expect(await h.allEntries()).toEqual([]);
   });
 

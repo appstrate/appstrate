@@ -86,23 +86,6 @@ function ownTarget(toolName: string, input: unknown): { Icon: LucideIcon; target
   }
 }
 
-/** What a call's response says of it, failed or not: how it is shown, how long it ran, where. */
-export interface CallOutcome {
-  presentation?: ToolPresentation;
-  durationMs?: number;
-  /** The spaces the call acted in, the last being the target (empty: organization-wide). */
-  actedSpaceIds?: readonly string[];
-}
-
-export function responseOutcome(response: ToolResponsePart | undefined): CallOutcome | undefined {
-  if (!response) return undefined;
-  return {
-    ...(response.presentation ? { presentation: response.presentation } : {}),
-    ...(response.duration_ms !== undefined ? { durationMs: response.duration_ms } : {}),
-    ...(response.acted_space_ids ? { actedSpaceIds: response.acted_space_ids } : {}),
-  };
-}
-
 /** POST draws an action, not a creation: it does not say what the request does. */
 function methodIcon(method: string): LucideIcon | undefined {
   switch (method) {

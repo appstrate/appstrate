@@ -7,7 +7,7 @@
  * stamped with a `runId` is one too. The renderer draws such a call as that run (`nested-run.tsx`).
  */
 
-import { terminalRunStatusValues } from "@appstrate/core/run-status";
+import { terminalRunStatusValues, type TerminalRunStatus } from "@appstrate/core/run-status";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import type { ToolCallItem } from "./transcript-rows.ts";
@@ -43,7 +43,9 @@ function runResource(response: unknown): Record<string, unknown> | null {
   return typeof unwrapped.id === "string" && unwrapped.id.startsWith("run_") ? unwrapped : null;
 }
 
-export function isTerminalRunStatus(status: string | null | undefined): boolean {
+export function isTerminalRunStatus(
+  status: string | null | undefined,
+): status is TerminalRunStatus {
   return typeof status === "string" && TERMINAL.has(status);
 }
 

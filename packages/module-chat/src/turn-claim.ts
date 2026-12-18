@@ -6,7 +6,7 @@
  * to a turn that cannot still be running (its process died) and is reclaimed by the next claim.
  */
 
-import { and, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, type ChatSkillStatusEntry } from "@appstrate/db/schema";
 import { CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
@@ -35,6 +35,22 @@ export async function sweepStaleActiveStreams(): Promise<number> {
  */
 export const STALE_MARKER_MIN_AGE_MS = CHAT_TURN_DEADLINE_MS + 60_000;
 
+/** No live turn holds the conversation: its marker is unset, or stale. */
+export function noLiveTurn(now = Date.now()): SQL {
+  return or(
+    isNull(chatSessions.activeStreamId),
+    lt(chatSessions.updatedAt, new Date(now - STALE_MARKER_MIN_AGE_MS)),
+  )!;
+}
+
+/** A live turn holds the conversation: the row-side twin of {@link noLiveTurn}. */
+export function liveTurn(
+  row: { activeStreamId: string | null; updatedAt: Date },
+  now = Date.now(),
+): boolean {
+  return row.activeStreamId !== null && now - row.updatedAt.getTime() <= STALE_MARKER_MIN_AGE_MS;
+}
+
 /** What a turn read of its conversation and acts on: the claim compares the row against it. */
 export interface TurnScope {
   spaceId: string | null;
@@ -47,7 +63,7 @@ type StreamClaim = "claimed" | "scope_changed" | "in_flight";
 /**
  * Claim a session for a turn: set its in-flight marker (free, or stale by
  * {@link STALE_MARKER_MIN_AGE_MS}) and `updated_at`, compare-and-set on the `scope` the turn read
- * (its origin space and limit: the limit PATCH is refused only while a marker is set, so a change
+ * (its origin space and limit: the limit PATCH is refused only while a live turn holds it, so a change
  * landing between the read and this claim refuses the turn). Writes the turn's verdict on each pin
  * it read and the row still holds as `skill_status`; a refused claim writes nothing. Answers
  * `claimed`, `scope_changed` (the scope moved, or the row is gone) or `in_flight` (another turn
@@ -60,7 +76,7 @@ export async function setActiveStream(
   scope: TurnScope,
   skillStatus: Readonly<Record<string, ChatSkillStatusEntry>>,
 ): Promise<StreamClaim> {
-  const staleBefore = new Date(Date.now() - STALE_MARKER_MIN_AGE_MS);
+  const now = Date.now();
   const claimed = await db
     .update(chatSessions)
     .set({
@@ -74,7 +90,7 @@ export async function setActiveStream(
         eq(chatSessions.id, sessionId),
         eq(chatSessions.restricted, scope.restricted),
         sql`${chatSessions.spaceId} IS NOT DISTINCT FROM ${scope.spaceId}`,
-        or(isNull(chatSessions.activeStreamId), lt(chatSessions.updatedAt, staleBefore)),
+        noLiveTurn(now),
       ),
     )
     .returning({ id: chatSessions.id });
@@ -91,7 +107,7 @@ export async function setActiveStream(
     .limit(1);
   if (!row) return "scope_changed";
   // A live turn holding the conversation wins over a moved scope: the caller must wait, not resend.
-  if (row.activeStreamId !== null && row.updatedAt >= staleBefore) return "in_flight";
+  if (liveTurn(row, now)) return "in_flight";
   // The marker cleared between the two statements, or the scope moved: told apart here.
   return row.spaceId === scope.spaceId && row.restricted === scope.restricted
     ? "in_flight"

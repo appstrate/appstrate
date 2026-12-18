@@ -58,8 +58,7 @@ From `.`:
   `emitRuntimeReady`, `startSinkHeartbeat`.
 - **MCP forwarding** — `mcpContentToPi`, `mcpToolForwardFactory`.
 - **Transcript** — `createTranscriptDriver` (the one Pi session subscriber, run or
-  chat), `settledWithin`, `createAbortRace`, `scheduleDeadlineNudges`,
-  `filePublishedStep`.
+  chat), `createModelRequestMeter`, `settledWithin`, `createAbortRace`.
 
 ## What it handles
 

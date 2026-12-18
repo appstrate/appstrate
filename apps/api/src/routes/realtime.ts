@@ -62,7 +62,7 @@ import {
 import { logger } from "../lib/logger.ts";
 import type { TranscriptStreamFrame } from "@appstrate/core/transcript";
 import { startTranscriptStream } from "../services/transcript-stream.ts";
-import type { TranscriptReadOwner } from "../services/state/transcript.ts";
+import { parseTranscriptPosition, type TranscriptReadOwner } from "../services/state/transcript.ts";
 import { callHook } from "../lib/modules/module-loader.ts";
 import { reachedSpaces } from "../lib/reachable-spaces.ts";
 import { MAX_STREAMS_PER_PRINCIPAL, RECONNECT_RETRY_MS } from "../lib/realtime-limits.ts";
@@ -433,6 +433,33 @@ async function enterSessionOrg(
   // Set now so a refusal below also carries the marker (`errorHandler` stamps it).
   if (persona) c.set("viewAs", persona);
   return persona;
+}
+
+/**
+ * Enter `orgId` (a 400 when absent) for a stream that takes the dashboard session cookie alone
+ * (`refusal`: the 401 any other credential gets): the member's org context and org half, as the
+ * HTTP pipeline writes them.
+ */
+async function enterOrgBySessionCookie(
+  c: Context<AppEnv>,
+  orgId: string | undefined,
+  refusal: string,
+): Promise<{ user: SessionUser; orgId: string; credential: ExpiringCredential }> {
+  refuseNonCookieCredential(c, refusal);
+  refuseViewAsHeader(c);
+  const session = await sseSession(c);
+  if (!session) throw unauthorized("Invalid or missing session");
+  if (!orgId) throw invalidRequest("orgId is required with a session cookie", "orgId");
+  const member = await getOrgMember(orgId, session.user.id);
+  // The answer of the HTTP pipeline to a non-member (`requireOrgPathMembership`).
+  if (!member) throw forbidden("Not a member of this organization");
+  await enterSessionOrg(c, session.user, orgId, member.role, c.req.query(VIEW_AS_QUERY));
+  // The org half the pipeline writes (`orgPathContext`), read by `effectiveInSpace`.
+  c.set(
+    "orgPermissions",
+    orgHalfFor(c, orgId, member.role, await principalGrants(c, orgId)).orgPermissions,
+  );
+  return { ...session, orgId };
 }
 
 /**
@@ -936,25 +963,15 @@ async function sendInitialRunSnapshot(
   });
 }
 
-/** A position in a transcript, as `Last-Event-ID` or `?after=` carries it. */
-const POSITION = /^(0|[1-9][0-9]{0,15})$/;
-
 /**
  * The position the client resumes after: the `Last-Event-ID` a reconnecting `EventSource` sends
  * (the last entry it received), else `?after=` (the last entry of the page it loaded first).
  */
 function resumePosition(c: Context<AppEnv>): number | undefined {
   const header = c.req.header("Last-Event-ID");
-  const [raw, param] =
-    header !== undefined && header !== ""
-      ? [header, "Last-Event-ID"]
-      : [c.req.query("after"), "after"];
-  if (raw === undefined || raw === "") return undefined;
-  const position = POSITION.test(raw) ? Number(raw) : Number.NaN;
-  if (!Number.isSafeInteger(position)) {
-    throw invalidRequest(`${param} must be an entry id (a non-negative integer)`, param);
-  }
-  return position;
+  return header
+    ? parseTranscriptPosition(header, "Last-Event-ID")
+    : parseTranscriptPosition(c.req.query("after"), "after");
 }
 
 /** The owner a transcript stream follows: `runId` or `chat_session_id`, exactly one. */
@@ -1116,22 +1133,10 @@ export function createRealtimeRouter() {
 
     // A conversation's transcript: the dashboard session alone, as the chat's own routes, and the
     // conversation's access as the module that owns conversations answers it.
-    refuseNonCookieCredential(
+    const { user, orgId, credential } = await enterOrgBySessionCookie(
       c,
+      c.req.query("orgId"),
       "A conversation's transcript accepts the dashboard session cookie only",
-    );
-    refuseViewAsHeader(c);
-    const session = await sseSession(c);
-    if (!session) throw unauthorized("Invalid or missing session");
-    const { user } = session;
-    const orgId = c.req.query("orgId");
-    if (!orgId) throw invalidRequest("orgId is required with a session cookie", "orgId");
-    const member = await getOrgMember(orgId, user.id);
-    if (!member) throw forbidden("Not a member of this organization");
-    await enterSessionOrg(c, user, orgId, member.role, c.req.query(VIEW_AS_QUERY));
-    c.set(
-      "orgPermissions",
-      orgHalfFor(c, orgId, member.role, await principalGrants(c, orgId)).orgPermissions,
     );
     const readable = await callHook("conversationAccess", {
       orgId,
@@ -1143,7 +1148,7 @@ export function createRealtimeRouter() {
     return openRealtimeStream(c, subId, transcriptSubscription(orgId, owner, afterId), {
       userId: user.id,
       orgId,
-      credential: session.credential,
+      credential,
     });
   });
 
@@ -1178,24 +1183,10 @@ export function createOrgRealtimeRouter() {
   const router = new Hono<AppEnv>();
   router.use("/:orgId/realtime", beginAuthorization);
   router.get("/:orgId/realtime", async (c) => {
-    refuseNonCookieCredential(
+    const { user, orgId, credential } = await enterOrgBySessionCookie(
       c,
+      c.req.param("orgId"),
       "The organization stream accepts the dashboard session cookie only",
-    );
-    refuseViewAsHeader(c);
-    const session = await sseSession(c);
-    if (!session) throw unauthorized("Invalid or missing session");
-    const { user } = session;
-    const orgId = c.req.param("orgId");
-
-    const member = await getOrgMember(orgId, user.id);
-    // The answer of the HTTP pipeline to a non-member (`requireOrgPathMembership`).
-    if (!member) throw forbidden("Not a member of this organization");
-    await enterSessionOrg(c, user, orgId, member.role, c.req.query(VIEW_AS_QUERY));
-    // The org half the pipeline writes (`orgPathContext`), read by `effectiveInSpace`.
-    c.set(
-      "orgPermissions",
-      orgHalfFor(c, orgId, member.role, await principalGrants(c, orgId)).orgPermissions,
     );
     const grants = await readOrgStreamGrants(
       c,
@@ -1210,7 +1201,7 @@ export function createOrgRealtimeRouter() {
       c,
       `org-${crypto.randomUUID()}`,
       { kind: "org", grants },
-      { userId: user.id, orgId, credential: session.credential },
+      { userId: user.id, orgId, credential },
     );
   });
   return router;

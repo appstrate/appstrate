@@ -791,6 +791,10 @@ function ConversationInner({
     ],
   );
 
+  useEffect(() => {
+    publishLiveConversation(id, { messages, running });
+  }, [id, messages, running]);
+  useEffect(() => () => withdrawLiveConversation(id), [id]);
   // LOCAL-FIRST sidebar state for this conversation. The turn's lifecycle is known right here
   // (`running`) — waiting for the server round-trip (NOTIFY → SSE → refetch) leaves the spinner
   // blind for seconds. So on every send we patch our own row into the cache (spinner on, fresh
@@ -798,10 +802,6 @@ function ConversationInner({
   // and also creates the row for a brand-new conversation the server hasn't persisted yet). When
   // the turn settles we flip the spinner off and invalidate once to reconcile the server-derived
   // fields (title, unread, authoritative updatedAt).
-  useEffect(() => {
-    publishLiveConversation(id, { messages, running });
-  }, [id, messages, running]);
-  useEffect(() => () => withdrawLiveConversation(id), [id]);
   const wasRunning = useRef(false);
   useEffect(() => {
     const listKey = sessionsQueryKey(listOrgId, filterSpaceId);

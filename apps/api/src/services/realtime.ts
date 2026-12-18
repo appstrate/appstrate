@@ -4,6 +4,7 @@ import { z } from "zod";
 import { listenClient, type ListenClient } from "@appstrate/db/client";
 import { logger } from "../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
+import type { TranscriptReadOwner } from "./state/transcript.ts";
 import {
   runUpdateEventSchema,
   runMetricEventSchema,
@@ -237,9 +238,9 @@ function handleRunUpdate(payload: string): void {
 // `run_metric` carries the running cumulative cost + token usage
 // emitted by the event sink after each `appstrate.metric` event,
 // throttled per run by the broadcaster. Routed to the same
-// org/space/run/actor filters as `run_update` — no isolation rule of its own. Those filters are the ONLY gate for
-// this channel; do not relax without updating the broadcaster payload
-// contract.
+// org/space/run/actor filters as `run_update` — no isolation rule of its
+// own. Those filters are the ONLY gate for this channel; do not relax
+// without updating the broadcaster payload contract.
 function handleRunMetric(payload: string): void {
   try {
     if (!anyAccepts("run_metric")) return;
@@ -367,7 +368,7 @@ const transcriptEntryInsertSchema = z.object({
 interface TranscriptSubscriber {
   id: string;
   orgId: string;
-  owner: { runId: string } | { chatSessionId: string };
+  owner: TranscriptReadOwner;
   onInsert: (entryId: number) => void;
 }
 

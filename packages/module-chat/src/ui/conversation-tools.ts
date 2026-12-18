@@ -10,21 +10,10 @@
  */
 
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
-import {
-  deriveToolPhase,
-  extractErrorMessage,
-  outcomePayloadOf,
-  unwrapToolResult,
-} from "@appstrate/ui/transcript/tool-result";
-import { presentationMethod, responseOutcome } from "@appstrate/ui/transcript/tool-presentation";
-import { outcomeSpaceOf } from "./conversation-scope.ts";
-import { extractRunId } from "./run-events.ts";
-import type {
-  AssistantThreadMessage,
-  ChatThreadMessage,
-  ToolCallPart,
-  ToolResponsePart,
-} from "./chat-thread.ts";
+import { presentationMethod } from "@appstrate/ui/transcript/tool-presentation";
+import { toolCallOutcome, transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
+import { callSpaceOf } from "./chat-call.ts";
+import type { AssistantThreadMessage, ChatThreadMessage } from "./chat-thread.ts";
 
 /** `running` only while the call's turn runs: a call left without an outcome after it failed. */
 export type ConversationToolStatus = "running" | "success" | "error";
@@ -50,8 +39,6 @@ export interface ConversationToolCall {
   lookup: boolean;
   /** The space the call acted in, stamped on it by the chat. */
   spaceId?: string;
-  /** The run the call launched, read off its result (`extractRunId`). */
-  runId?: string;
 }
 
 export interface ConversationTools {
@@ -71,18 +58,6 @@ export function isPanelLookup(
   return method === "GET" || method === "HEAD";
 }
 
-function statusOf(
-  response: ToolResponsePart | undefined,
-  turnRuns: boolean,
-): ConversationToolStatus {
-  // No outcome yet: running while its turn runs, cut short in a turn that ended.
-  if (!response) return turnRuns ? "running" : "error";
-  if (response.is_error) return "error";
-  return deriveToolPhase({ status: { type: "complete" }, result: response.response }) === "error"
-    ? "error"
-    : "success";
-}
-
 /** A reply settles once: its calls are derived once per state. */
 const byMessage = new WeakMap<
   AssistantThreadMessage,
@@ -97,37 +72,31 @@ const byMessages = new WeakMap<
 function toolCall(
   message: AssistantThreadMessage,
   turn: number,
-  turnRuns: boolean,
-  call: ToolCallPart,
-  response: ToolResponsePart | undefined,
+  item: ToolCallItem,
 ): ConversationToolCall {
-  const status = statusOf(response, turnRuns);
-  const outcome = responseOutcome(response);
-  const result = response && !response.is_error ? response.response : undefined;
-  const error =
-    status !== "error"
-      ? undefined
-      : extractErrorMessage(response?.is_error ? response.response : outcomePayloadOf(result));
-  const presentation = outcome?.presentation ?? call.presentation;
-  const spaceId = outcomeSpaceOf(outcome);
-  const runId = response?.runId ?? (result !== undefined ? extractRunId(result) : undefined);
+  // A call cut short in a turn that ended (`interrupted`) failed.
+  const status = item.state === "running" || item.state === "success" ? item.state : "error";
+  const { output, error } = toolCallOutcome(item);
+  const { presentation } = item;
+  const durationMs = item.response?.duration_ms;
+  const spaceId = callSpaceOf(item);
   return {
-    toolCallId: call.id,
+    toolCallId: item.callId,
     messageId: message.id,
     turn,
-    toolName: call.name,
-    input: call.arguments,
-    output: result !== undefined ? unwrapToolResult(result) : undefined,
+    toolName: item.name,
+    input: item.arguments,
+    output,
     ...(presentation ? { presentation } : {}),
     status,
     ...(error ? { error } : {}),
-    ...(outcome?.durationMs !== undefined ? { durationMs: outcome.durationMs } : {}),
-    lookup: isPanelLookup(call.lookup === true, presentation, status),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    lookup: isPanelLookup(item.lookup, presentation, status),
     ...(spaceId ? { spaceId } : {}),
-    ...(runId ? { runId } : {}),
   };
 }
 
+/** The calls of `message`'s assistant entries, each with its response (a lone response is none). */
 function messageCalls(
   message: AssistantThreadMessage,
   turn: number,
@@ -135,20 +104,11 @@ function messageCalls(
 ): ConversationToolCall[] {
   const cached = byMessage.get(message);
   if (cached && cached.turn === turn && cached.turnRuns === turnRuns) return cached.calls;
-  const responses = new Map<string, ToolResponsePart>();
-  for (const entry of message.entries) {
-    if (entry.kind === "message" && entry.role === "tool") {
-      for (const part of entry.parts) responses.set(part.id, part);
-    }
-  }
-  const calls: ConversationToolCall[] = [];
-  for (const entry of message.entries) {
-    if (entry.kind !== "message" || entry.role !== "assistant") continue;
-    for (const part of entry.parts) {
-      if (part.type !== "tool_call") continue;
-      calls.push(toolCall(message, turn, turnRuns, part, responses.get(part.id)));
-    }
-  }
+  const calls = transcriptItems(message.entries, [], { running: turnRuns }).flatMap((item) =>
+    item.kind === "tool" && item.entryId !== item.responseEntryId
+      ? [toolCall(message, turn, item)]
+      : [],
+  );
   byMessage.set(message, { turn, turnRuns, calls });
   return calls;
 }

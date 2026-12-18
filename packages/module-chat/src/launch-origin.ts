@@ -14,10 +14,10 @@ const current = new AsyncLocalStorage<LaunchOrigin>();
 
 /**
  * `run()` with every platform hop it makes attributed to the conversation's tool call. Without a
- * conversation (an ephemeral turn) there is no origin to record and `run()` runs as is.
+ * conversation there is no origin to record and `run()` runs as is.
  */
 export function withChatToolCall<T>(
-  chatSessionId: string | null | undefined,
+  chatSessionId: string | undefined,
   toolCallId: string | undefined,
   run: () => T,
 ): T {

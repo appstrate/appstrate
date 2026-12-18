@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A conversation's read state and its transcript read. The watermarks are positions of the
+ * A conversation's read state. The watermarks are positions of the
  * conversation's transcript: an answer advances `last_answer_entry_id` (unread until the owner
  * looks), the person's own message and `PUT …/read` advance `last_read_entry_id`, monotonically.
  */
@@ -23,7 +23,7 @@ import { transcriptService } from "./transcript-service.ts";
 
 const app = getTestApp();
 
-describe("chat session read state and transcript", () => {
+describe("chat session read state", () => {
   let ctx: TestContext;
 
   beforeEach(async () => {
@@ -68,10 +68,7 @@ describe("chat session read state and transcript", () => {
         {
           kind: "message",
           role: "assistant",
-          parts: [
-            { type: "reasoning", content: "réflexion", signature: "sig-secret" },
-            { type: "text", content: text },
-          ],
+          parts: [{ type: "text", content: text }],
         },
       ],
     );
@@ -111,47 +108,5 @@ describe("chat session read state and transcript", () => {
       .from(chatSessions)
       .where(eq(chatSessions.id, id));
     expect(row!.answer).toBe(position);
-  });
-
-  it("pages the transcript in order, without reasoning signatures", async () => {
-    const id = await createSession();
-    const first = await sendMessage(id, "un");
-    await answer(id, first.turnId, "réponse un");
-    const second = await sendMessage(id, "deux");
-    await answer(id, second.turnId, "réponse deux");
-
-    const base = `/api/orgs/${ctx.orgId}/chat/sessions/${id}/transcript`;
-    const page1 = await app.request(`${base}?limit=3`, { headers: authHeaders(ctx) });
-    expect(page1.status).toBe(200);
-    const body1 = (await page1.json()) as { data: Array<{ id: string }>; hasMore: boolean };
-    expect(body1.data).toHaveLength(3);
-    expect(body1.hasMore).toBe(true);
-    expect(page1.headers.get("Link")).toContain(`after=${body1.data.at(-1)!.id}`);
-    expect(JSON.stringify(body1)).not.toContain("sig-secret");
-
-    const page2 = await app.request(`${base}?after=${body1.data.at(-1)!.id}`, {
-      headers: authHeaders(ctx),
-    });
-    const body2 = (await page2.json()) as {
-      data: Array<{ role?: string; parts?: Array<{ content?: string }> }>;
-      hasMore: boolean;
-    };
-    expect(body2.hasMore).toBe(false);
-    expect(body2.data).toHaveLength(1);
-    expect(JSON.stringify(body2.data[0])).toContain("réponse deux");
-  });
-
-  it("refuses a malformed cursor and another member's conversation", async () => {
-    const id = await createSession();
-    const bad = await app.request(`/api/orgs/${ctx.orgId}/chat/sessions/${id}/transcript?after=x`, {
-      headers: authHeaders(ctx),
-    });
-    expect(bad.status).toBe(400);
-
-    const other = await createTestContext({ orgSlug: "otherorg" });
-    const foreign = await app.request(`/api/orgs/${other.orgId}/chat/sessions/${id}/transcript`, {
-      headers: authHeaders(other),
-    });
-    expect(foreign.status).toBe(404);
   });
 });

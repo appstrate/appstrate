@@ -19,19 +19,14 @@ import { getExternalStoreMessages, type ThreadMessageLike } from "@assistant-ui/
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
-import { transcriptItems, type TranscriptItem } from "@appstrate/ui/transcript/rows";
+import {
+  transcriptItems,
+  type StepEntry,
+  type TranscriptItem,
+  type UserPart,
+} from "@appstrate/ui/transcript/rows";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
-
-type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
-type UserEntry = Extract<MessageEntry, { role: "user" }>;
-type AssistantEntry = Extract<MessageEntry, { role: "assistant" }>;
-type ToolEntry = Extract<MessageEntry, { role: "tool" }>;
-type StepEntry = Extract<PublicTranscriptEntry, { kind: "step" }>;
-
-export type UserPart = UserEntry["parts"][number];
-export type ToolCallPart = Extract<AssistantEntry["parts"][number], { type: "tool_call" }>;
-export type ToolResponsePart = ToolEntry["parts"][number];
 
 export interface UserThreadMessage {
   id: string;

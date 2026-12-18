@@ -8,7 +8,8 @@
 
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { transcriptEntryEvent, transcriptStep } from "@appstrate/afps-runtime/events";
+import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
+import { warningStep } from "../../state/transcript.ts";
 import {
   CONNECTION_PARAM,
   declaresConnectionParam,
@@ -256,11 +257,11 @@ async function openSources(
       input.emit(
         transcriptEntryEvent(
           host.id,
-          transcriptStep("warning", "warn", {
-            message: `Integration '${integrationId}' did not start: ${getErrorMessage(error)}`,
-            code: "integration_unavailable",
-            integration_id: integrationId,
-          }),
+          warningStep(
+            "integration_unavailable",
+            `Integration '${integrationId}' did not start: ${getErrorMessage(error)}`,
+            { integration_id: integrationId },
+          ),
         ),
       ),
     ).catch(() => {});

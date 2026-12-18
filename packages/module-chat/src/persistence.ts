@@ -6,7 +6,7 @@
  * themselves are the platform's transcript store (`ChatPlatformDeps.transcript`).
  */
 
-import { and, eq, inArray, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { isForeignKeyViolation } from "@appstrate/db/errors";
 import { db } from "@appstrate/db/client";
@@ -23,7 +23,7 @@ import { userEntryTitleText } from "./message-text.ts";
 import type { UserEntryBody } from "./user-entry.ts";
 import type { ChatPlatformDeps } from "./platform-services.ts";
 import { notifySessionUpdate } from "./realtime.ts";
-import { STALE_MARKER_MIN_AGE_MS } from "./turn-claim.ts";
+import { noLiveTurn } from "./turn-claim.ts";
 import type { ChatSkillSelection, PinnedSkill, SkillSettingsPatch } from "./skills.ts";
 
 /**
@@ -416,8 +416,9 @@ export function runNoticeTurnId(runId: string): string {
  * another tenant's, a turn is generating on it, or this notice is already there.
  *
  * Liveness is decided inside the write: the transaction locks the session row `FOR UPDATE` where
- * no live turn holds it (`active_stream_id` null or stale), the serialization point a starting turn's claim contends on, so the
- * notice commits before the turn starts or the turn wins and the notice is skipped.
+ * no live turn holds it (`active_stream_id` null or stale), the serialization point a starting
+ * turn's claim contends on, so the notice commits before the turn starts or the turn wins and the
+ * notice is skipped.
  */
 export async function persistNotice(input: {
   transcript: ChatPlatformDeps["transcript"];
@@ -436,10 +437,7 @@ export async function persistNotice(input: {
           eq(chatSessions.id, sessionId),
           eq(chatSessions.orgId, orgId),
           // A marker past the turn deadline is a dead process's: the notice may land.
-          or(
-            isNull(chatSessions.activeStreamId),
-            lt(chatSessions.updatedAt, new Date(Date.now() - STALE_MARKER_MIN_AGE_MS)),
-          ),
+          noLiveTurn(),
         ),
       )
       .limit(1)

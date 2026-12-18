@@ -8,13 +8,8 @@
 import { describe, it, expect } from "bun:test";
 import { BookOpenIcon, EyeIcon, FileTextIcon, PlugIcon, Trash2Icon, ZapIcon } from "lucide-react";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
-import {
-  responseOutcome,
-  showCall,
-  subjectIconSrc,
-} from "@appstrate/ui/transcript/tool-presentation";
+import { showCall, subjectIconSrc } from "@appstrate/ui/transcript/tool-presentation";
 import { isPanelLookup } from "../src/ui/conversation-tools.ts";
-import { toolResponsePart } from "./thread-fixture.tsx";
 
 /** The FR bundle's verbs and tags; a key it lacks shows its default value, else the key. */
 const FR: Record<string, string> = {
@@ -59,27 +54,6 @@ const integrationCall = (args: Record<string, unknown>, presentation: ToolPresen
     },
     t,
   );
-
-describe("responseOutcome", () => {
-  it("reads the presentation, the duration and the spaces off the response, a failure's included", () => {
-    const presentation = { call: "caller", subject: { kind: "user", id: "u1" } } as const;
-    expect(
-      responseOutcome(
-        toolResponsePart("c1", "403", {
-          is_error: true,
-          presentation,
-          duration_ms: 12,
-          acted_space_ids: ["spc_a"],
-        }),
-      ),
-    ).toEqual({ presentation, durationMs: 12, actedSpaceIds: ["spc_a"] });
-  });
-
-  it("is empty for a response that says none, undefined while there is no response", () => {
-    expect(responseOutcome(toolResponsePart("c1", {}))).toEqual({});
-    expect(responseOutcome(undefined)).toBeUndefined();
-  });
-});
 
 describe("showCall — an operation", () => {
   it("names it « domain · verb », identified by its id", () => {

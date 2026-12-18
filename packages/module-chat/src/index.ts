@@ -162,17 +162,16 @@ const chatModule: AppstrateModule = {
     ];
   },
 
-  // A run launched from a chat turn can outlive it (the audited `report.html`
-  // landed 2 minutes after its turn was killed). On every terminal transition,
-  // check whether the launching session is idle and, if so, tell it what the run
-  // produced — see `run-reconcile.ts` for the liveness rule and its trade-offs.
-  // Event errors are isolated by the loader; the catch is only here so a failure
-  // leaves a trace instead of vanishing.
   // The platform's transcript stream asks the session routes' own rule.
   hooks: {
     conversationAccess: conversationReadable,
   },
 
+  // A run launched from a chat turn can outlive it. On every terminal transition,
+  // check whether the launching session is idle and, if so, tell it what the run
+  // produced — see `run-reconcile.ts` for the liveness rule and its trade-offs.
+  // Event errors are isolated by the loader; the catch is only here so a failure
+  // leaves a trace instead of vanishing.
   events: {
     onRunStatusChange: async (params) => {
       if (params.status === "started") return;

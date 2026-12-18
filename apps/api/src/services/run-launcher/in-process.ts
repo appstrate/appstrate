@@ -373,15 +373,6 @@ function runInputFiles(runId: string, plan: AppstrateRunPlan): RunInputFile[] {
   }));
 }
 
-/** Best-effort: a step that cannot be stored is logged by the store. */
-async function recordLaunchSteps(
-  runId: string,
-  orgId: string,
-  steps: readonly TranscriptStep[],
-): Promise<void> {
-  for (const step of steps) await recordRunStep({ orgId }, runId, step);
-}
-
 export async function runAgentInProcess(input: InProcessRunInput): Promise<InProcessRunResult> {
   const { runId, orgId, spaceId, plan } = input;
   const deps = input.deps ?? {};
@@ -642,7 +633,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     input.signal.removeEventListener("abort", forward);
     // A run that never recorded its launch message still keeps its launch's warnings.
     if (ordered) await ordered.flushHeld();
-    else await recordLaunchSteps(runId, orgId, input.launchSteps ?? []);
+    else for (const step of input.launchSteps ?? []) await recordRunStep({ orgId }, runId, step);
     await live?.close().catch((err) => {
       logger.warn("in-process run: closing its live transcript failed", {
         runId,

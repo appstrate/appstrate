@@ -11,7 +11,7 @@
  * engine appends what a turn records through `input.sink`, so the route's OWN responsibilities —
  * admission, the model binding it hands the engine, the stored user entry, the in-flight marker's
  * lifecycle — are asserted without an upstream call. What the engine does with the binding is
- * covered by `pi-chat-engine-transcript.test.ts` and `pi-chat-model-binding.test.ts`.
+ * covered by `pi-chat-engine-live.test.ts` and `pi-chat-model-binding.test.ts`.
  *
  * There is no platform-MCP handshake here: the engine opens its own MCP connection from
  * `platformMcp.url`; the route only mints the bearer.
@@ -21,7 +21,7 @@ import { beforeEach, afterEach, expect } from "bun:test";
 import { Hono } from "hono";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { transcriptEntries } from "@appstrate/db/schema";
+import { chatSessions, chatSessionSpaces, transcriptEntries } from "@appstrate/db/schema";
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { INJECTED_SKILLS_AUTH_EXTRA } from "@appstrate/core/chat-contract";
 import type { PrincipalKind, ReachableSpaceGrant } from "@appstrate/core/module";
@@ -338,6 +338,21 @@ export function useChatHarness() {
     return rows.map((row) => row.turnId);
   }
 
+  /** The conversation's row; undefined when no turn created it. */
+  const sessionRow = async (sessionId: string) =>
+    (await db.select().from(chatSessions).where(eq(chatSessions.id, sessionId)))[0];
+
+  /** The spaces recorded as touched by the conversation (its origin aside), sorted. */
+  const touchedSpacesOf = async (sessionId: string): Promise<string[]> =>
+    (
+      await db
+        .select({ spaceId: chatSessionSpaces.spaceId })
+        .from(chatSessionSpaces)
+        .where(eq(chatSessionSpaces.sessionId, sessionId))
+    )
+      .map((row) => row.spaceId)
+      .sort();
+
   /** Every transcript row of the test database: a refused turn leaves none. */
   const allEntries = () => db.select().from(transcriptEntries);
 
@@ -367,6 +382,8 @@ export function useChatHarness() {
     entriesOf,
     turnIdsOf,
     allEntries,
+    sessionRow,
+    touchedSpacesOf,
     seedTurn,
   };
 }

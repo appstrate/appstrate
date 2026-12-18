@@ -28,7 +28,7 @@
 
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { describe, it, expect, beforeEach, afterEach, afterAll, spyOn, type Mock } from "bun:test";
-import { asc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, llmUsage, packages, transcriptEntries } from "@appstrate/db/schema";
 import { and } from "drizzle-orm";
@@ -48,6 +48,7 @@ import { seedPackage, seedPackageVersion } from "../../helpers/seed.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
 import { failTranscriptInsert, clearTranscriptFault } from "../../helpers/transcript-fault.ts";
+import { runTranscriptRows } from "../../helpers/transcript.ts";
 import {
   finalizeRun,
   getRunSinkContext,
@@ -176,15 +177,6 @@ function logStepData(message: string): Record<string, unknown> {
   return { entry: transcriptStep("log", "info", { message }) };
 }
 
-/** The run's stored transcript entries, in order. */
-function entriesOf(runId: string) {
-  return db
-    .select()
-    .from(transcriptEntries)
-    .where(eq(transcriptEntries.runId, runId))
-    .orderBy(asc(transcriptEntries.id));
-}
-
 /** The `message` of a stored step. */
 function stepMessage(row: { entry: TranscriptEntryBody }): unknown {
   return row.entry.kind === "step" ? row.entry.data.message : undefined;
@@ -217,7 +209,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
 
     // Event appended its transcript entry (the write-through confirming the
     // dispatch completed without throwing).
-    const logs = await entriesOf(runId);
+    const logs = await runTranscriptRows(runId);
     expect(logs.length).toBeGreaterThan(0);
   });
 
@@ -249,7 +241,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(body.outcome).toBe("persisted");
     expect(body.sequence).toBe(1);
 
-    const logs = await entriesOf(runId);
+    const logs = await runTranscriptRows(runId);
     expect(logs).toHaveLength(0);
   });
 
@@ -272,7 +264,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(res.status).toBe(400);
 
     // Loud means loud: nothing was persisted behind the 400.
-    const logs = await entriesOf(runId);
+    const logs = await runTranscriptRows(runId);
     expect(logs).toHaveLength(0);
   });
 
@@ -431,7 +423,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(after?.lastEventSequence).toBe(11);
     expect(after?.sinkClosedAt).not.toBeNull();
 
-    const logs = await entriesOf(runId);
+    const logs = await runTranscriptRows(runId);
     const gapLogs = logs
       .map(stepMessage)
       .filter((message) => typeof message === "string" && message.startsWith("gap-"));
@@ -467,7 +459,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
     expect(row?.lastEventSequence).toBe(3);
 
-    const logs = await entriesOf(runId);
+    const logs = await runTranscriptRows(runId);
     const messages = logs.map(stepMessage);
     expect(messages).toContain("stranded-2");
     expect(messages).toContain("live-3");
@@ -498,7 +490,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(row?.lastEventSequence).toBe(2);
     expect(row?.sinkClosedAt).not.toBeNull();
 
-    const logs = await entriesOf(runId);
+    const logs = await runTranscriptRows(runId);
     expect(logs.map(stepMessage)).toContain("stranded-2");
     // Post-CAS cleanup: nothing will ever drain this buffer again.
     expect(await buffer.peekLowest(runId)).toBeNull();
@@ -535,7 +527,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
     expect(row?.lastEventSequence).toBe(3);
 
-    const logs = await entriesOf(runId);
+    const logs = await runTranscriptRows(runId);
     expect(logs.map(stepMessage)).toContain("ooo-3");
   });
 
@@ -555,7 +547,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(body.outcome).toBe("persisted");
     expect(body.sequence).toBe(1);
 
-    const logs = await entriesOf(runId);
+    const logs = await runTranscriptRows(runId);
     expect(logs.length).toBeGreaterThan(0);
   });
 
@@ -610,7 +602,9 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(b.status).toBe(200);
 
     // Exactly one row, regardless of which request won the CAS.
-    const logs = (await entriesOf(runId)).filter((row) => stepMessage(row) === "racing-event");
+    const logs = (await runTranscriptRows(runId)).filter(
+      (row) => stepMessage(row) === "racing-event",
+    );
     expect(logs).toHaveLength(1);
 
     // Sequence counter advanced exactly once.
@@ -650,7 +644,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
       expect(row?.lastEventSequence).toBe(0);
 
       // No log row was inserted.
-      const logs = await entriesOf(runId);
+      const logs = await runTranscriptRows(runId);
       expect(logs).toHaveLength(0);
     } finally {
       await clearTranscriptFault();
@@ -702,7 +696,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
       // real ingestion, not a stale-key passthrough).
       const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
       expect(row?.lastEventSequence).toBe(1);
-      expect((await entriesOf(runId)).map(stepMessage)).toEqual(["__poison__"]);
+      expect((await runTranscriptRows(runId)).map(stepMessage)).toEqual(["__poison__"]);
     } finally {
       await clearTranscriptFault();
     }
@@ -725,7 +719,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(res.status).toBe(200);
     expect(((await res.json()) as { outcome: string }).outcome).toBe("persisted");
 
-    const rows = await entriesOf(runId);
+    const rows = await runTranscriptRows(runId);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ orgId: ctx.orgId, turnId: runId, kind: "step", entry: step });
   });
@@ -759,7 +753,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
       expect(res.status).toBe(200);
     }
 
-    const rows = await entriesOf(runId);
+    const rows = await runTranscriptRows(runId);
     expect(rows.map((row) => row.entry)).toEqual(entries);
     expect(rows.map((row) => row.kind)).toEqual(["message", "message", "message"]);
     expect(new Set(rows.map((row) => row.turnId))).toEqual(new Set([runId]));
@@ -779,7 +773,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
 
     const [run] = await db.select().from(runs).where(eq(runs.id, runId));
     expect(run?.lastEventSequence).toBe(1);
-    const rows = await entriesOf(runId);
+    const rows = await runTranscriptRows(runId);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.entry).toMatchObject({
       kind: "step",
@@ -795,7 +789,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
       buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("after"), 2),
     );
     expect(next.status).toBe(200);
-    expect((await entriesOf(runId)).map(stepMessage)).toContain("after");
+    expect((await runTranscriptRows(runId)).map(stepMessage)).toContain("after");
   });
 
   it("stores an entry over the row budget bounded with its marker, never dropped", async () => {
@@ -811,7 +805,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const res = await postEvent(runId, buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, { entry }, 1));
     expect(res.status).toBe(200);
 
-    const [row] = await entriesOf(runId);
+    const [row] = await runTranscriptRows(runId);
     expect(row).toBeDefined();
     expect(Buffer.byteLength(JSON.stringify(row!.entry))).toBeLessThanOrEqual(
       TRANSCRIPT_ENTRY_BYTE_LIMIT,
@@ -835,7 +829,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(res.status).toBe(200);
     const [run] = await db.select().from(runs).where(eq(runs.id, runId));
     expect(run?.lastEventSequence).toBe(1);
-    expect(await entriesOf(runId)).toEqual([]);
+    expect(await runTranscriptRows(runId)).toEqual([]);
   });
 });
 
@@ -2428,7 +2422,7 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     expect(persisted?.output).toEqual({ wrong: 1 });
 
     // The validation failure also leaves its structured trail in the transcript.
-    const steps = (await entriesOf(runId)).map((r) => r.entry);
+    const steps = (await runTranscriptRows(runId)).map((r) => r.entry);
     expect(steps).toEqual([
       {
         kind: "step",
@@ -2458,7 +2452,7 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     const [a, b] = await Promise.all([postFinalize(runId, body), postFinalize(runId, body)]);
     // The loser may see 200 (CAS no-op past the gate) or 410 (gate refused it).
     expect([a.status, b.status]).toContain(200);
-    expect(await entriesOf(runId)).toHaveLength(1);
+    expect(await runTranscriptRows(runId)).toHaveLength(1);
   });
 
   it("output tool never called fails with a tool-not-called message, not a bare validation error", async () => {
@@ -2673,7 +2667,7 @@ describe("Postgres-poisoned values (#1501)", () => {
     });
   const readRun = async (runId: string) =>
     (await db.select().from(runs).where(eq(runs.id, runId)).limit(1))[0]!;
-  const readLogs = (runId: string) => entriesOf(runId);
+  const readLogs = (runId: string) => runTranscriptRows(runId);
   const isPlaceholder = (row: { entry: TranscriptEntryBody }) =>
     row.entry.kind === "step" && row.entry.data.code === "event_rejected";
   /** Step messages in sequence order, placeholders shown as `<dropped>`. */

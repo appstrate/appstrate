@@ -3,7 +3,7 @@
 /**
  * Under « Tous les espaces » the address names no space, so a read names its own (spec §5.3): a
  * surface in no page space (a list, a shell widget) reads with no `X-Space-Id`, and a run's page
- * reads the run's logs, memory and agent in the run's OWN space, found by the organization's route.
+ * reads the run's transcript, memory and agent in the run's OWN space, found by the organization's route.
  */
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";

@@ -65,6 +65,22 @@ export function subscribedChannels(
   );
 }
 
+/** Does the caller's run read rule (RBAC spec §3.4) admit `runId`? `null`: no row in its space. */
+async function runReadVerdict(caller: RealtimeCaller, runId: string): Promise<boolean | null> {
+  const [row] = await db
+    .select({ userId: runs.userId, endUserId: runs.endUserId })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.id, runId),
+        eq(runs.orgId, caller.scope.orgId),
+        eq(runs.spaceId, caller.scope.spaceId),
+      ),
+    )
+    .limit(1);
+  return row ? readsRun(caller.permissions, caller.actor, row) : null;
+}
+
 /**
  * May this caller follow `runId`? A run it may not read answers `false`, so the
  * caller refuses it like the HTTP run routes do (404). A run id with no row
@@ -72,38 +88,15 @@ export function subscribedChannels(
  * row, and the fan-out's run-read gate still filters every frame of it.
  */
 export async function mayFollowRun(caller: RealtimeCaller, runId: string): Promise<boolean> {
-  const [row] = await db
-    .select({ userId: runs.userId, endUserId: runs.endUserId })
-    .from(runs)
-    .where(
-      and(
-        eq(runs.id, runId),
-        eq(runs.orgId, caller.scope.orgId),
-        eq(runs.spaceId, caller.scope.spaceId),
-      ),
-    )
-    .limit(1);
-  return !row || readsRun(caller.permissions, caller.actor, row);
+  return (await runReadVerdict(caller, runId)) !== false;
 }
 
 /**
- * May this caller read `runId`'s transcript? A run read, and the run's read rule (RBAC spec §3.4), as
+ * May this caller read `runId`'s transcript? A run read, and the run's read rule, as
  * `GET /api/runs/{id}` applies it: a run id with no row in the caller's space answers `false`.
  */
 export async function mayReadRun(caller: RealtimeCaller, runId: string): Promise<boolean> {
-  if (!readsRuns(caller)) return false;
-  const [row] = await db
-    .select({ userId: runs.userId, endUserId: runs.endUserId })
-    .from(runs)
-    .where(
-      and(
-        eq(runs.id, runId),
-        eq(runs.orgId, caller.scope.orgId),
-        eq(runs.spaceId, caller.scope.spaceId),
-      ),
-    )
-    .limit(1);
-  return row !== undefined && readsRun(caller.permissions, caller.actor, row);
+  return readsRuns(caller) && (await runReadVerdict(caller, runId)) === true;
 }
 
 /**

@@ -41,19 +41,22 @@ export function orderedRunSink(
     transcriptEntryEvent(runId, step),
   );
 
+  /** A write the sink refused: at debug once the run is closed (410), else a warning. */
   const report = (event: RunEvent) => (err: unknown) => {
     const closed = err instanceof ApiError && err.status === 410;
-    logger[closed ? "debug" : "warn"]("in-process sink dropped a held step", {
+    logger[closed ? "debug" : "warn"]("in-process sink dropped an event", {
       runId,
       eventType: event.type,
       error: getErrorMessage(err),
     });
   };
 
-  const release = (): void => {
-    const steps = held ?? [];
+  /** Store the held steps, in order, once (each write is started before this returns). */
+  const flushHeld = async (): Promise<void> => {
+    if (!held) return;
+    const steps = held;
     held = null;
-    for (const step of steps) opened.handle(step).catch(report(step));
+    await Promise.all(steps.map((step) => opened.handle(step).catch(report(step))));
   };
 
   const handle = (event: RunEvent): Promise<void> => {
@@ -64,7 +67,7 @@ export function orderedRunSink(
     }
     if (held && entry?.kind === "message" && entry.role === "user") {
       const stored = opened.handle(event);
-      release();
+      void flushHeld();
       return stored;
     }
     if (live && entry?.kind === "message" && entry.role === "assistant") {
@@ -80,13 +83,6 @@ export function orderedRunSink(
     return opened.handle(event);
   };
 
-  const flushHeld = async (): Promise<void> => {
-    if (!held) return;
-    const steps = held;
-    held = null;
-    await Promise.all(steps.map((step) => opened.handle(step).catch(report(step))));
-  };
-
   return {
     handle,
     flushHeld,
@@ -96,14 +92,8 @@ export function orderedRunSink(
     },
     emit(event) {
       const timestamp = typeof event.timestamp === "number" ? event.timestamp : Date.now();
-      handle({ ...event, runId, timestamp } as RunEvent).catch((err) => {
-        const closed = err instanceof ApiError && err.status === 410;
-        logger[closed ? "debug" : "warn"]("in-process sink dropped an event", {
-          runId,
-          eventType: event.type,
-          error: getErrorMessage(err),
-        });
-      });
+      const full = { ...event, runId, timestamp } as RunEvent;
+      handle(full).catch(report(full));
     },
   };
 }

@@ -27,7 +27,7 @@ export function useConversationMessages(conversationId: string | null, active: b
   };
 }
 
-/** The conversation's calls, read as {@link useConversationMessages} reads its messages. */
+/** The conversation's calls, beside the messages they are read from ({@link useConversationMessages}). */
 export function useConversationTools(conversationId: string | null, active: boolean) {
   const { messages, running, error } = useConversationMessages(conversationId, active);
   const tools = useMemo(
@@ -35,7 +35,7 @@ export function useConversationTools(conversationId: string | null, active: bool
       messages === undefined ? undefined : messages && conversationTools(messages, { running }),
     [messages, running],
   );
-  return { tools, error };
+  return { tools, messages, error };
 }
 
 /** The call as its line in the thread shows it (`showCall`): label, target, what it acted on. */

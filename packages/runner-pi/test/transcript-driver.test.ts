@@ -304,6 +304,31 @@ describe("transcript driver — verdict", () => {
     });
   });
 
+  it("classifies the failure on its error step, the provider's reason included", () => {
+    const cases = [
+      {
+        errorMessage: "401 Incorrect API key provided: sk-***",
+        data: { error_category: "credential_unavailable", retryable: false },
+      },
+      {
+        errorMessage:
+          '400 {"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.280 does not support this model","details":{"error_code":"claude_code_version_too_old"}}}',
+        data: {
+          error_category: "invalid_request",
+          retryable: false,
+          reason: "runtime_version_too_old",
+        },
+      },
+    ];
+    for (const { errorMessage, data } of cases) {
+      const { session, driver, steps } = drive();
+      session.endMessage({ stopReason: "error", errorMessage });
+      expect(driver.terminalError()?.message).toBe(errorMessage);
+      const { message: _message, ...classified } = steps("error")[0]!.data;
+      expect(classified).toEqual(data);
+    }
+  });
+
   it("forgives a failure the loop recovered from, but remembers it upstream", () => {
     const { session, driver } = drive();
     session.endMessage({ stopReason: "error", errorMessage: "503 overloaded" });
@@ -311,6 +336,30 @@ describe("transcript driver — verdict", () => {
 
     expect(driver.terminalError()).toBeUndefined();
     expect(driver.lastUpstreamError()).toEqual({ stopReason: "error", message: "503 overloaded" });
+  });
+
+  it("is the last assistant message's: a failure after a success fails the loop", () => {
+    const { session, driver } = drive();
+    expect(driver.terminalError()).toBeUndefined();
+    expect(driver.lastUpstreamError()).toBeUndefined();
+    session.endMessage({ stopReason: "stop", content: [{ type: "text", text: "partial" }] });
+    expect(driver.lastUpstreamError()).toBeUndefined();
+    session.endMessage({ stopReason: "error", errorMessage: "final-turn failure" });
+    expect(driver.terminalError()?.message).toBe("final-turn failure");
+  });
+
+  it("is not masked by a trailing non-assistant message (a compaction summary)", () => {
+    const { session, driver } = drive();
+    session.endMessage({ stopReason: "error", errorMessage: "prompt is too long (overflow)" });
+    session.endMessage({ role: "compactionSummary", content: [{ type: "text", text: "summary" }] });
+    expect(driver.terminalError()?.message).toBe("prompt is too long (overflow)");
+  });
+
+  it("remembers the most recent failure upstream", () => {
+    const { session, driver } = drive();
+    session.endMessage({ stopReason: "error", errorMessage: "first" });
+    session.endMessage({ stopReason: "aborted", errorMessage: "second" });
+    expect(driver.lastUpstreamError()).toEqual({ stopReason: "aborted", message: "second" });
   });
 
   it("reads an abort after a requested stop as cancelled, never as a failure", () => {
@@ -325,16 +374,31 @@ describe("transcript driver — verdict", () => {
     expect(steps("error")).toEqual([]);
   });
 
+  it("keeps a real error message while a stop is requested", () => {
+    const { session, driver, steps } = drive({ stopRequested: () => true });
+    session.endMessage({ stopReason: "error", errorMessage: "Codex error: server_error" });
+    expect(steps("error").map((step) => step.data.message)).toEqual(["Codex error: server_error"]);
+    expect(driver.terminalError()?.message).toBe("Codex error: server_error");
+    expect(driver.lastUpstreamError()?.message).toBe("Codex error: server_error");
+  });
+
   it("fails an abort nobody asked for", () => {
     const { session, driver } = drive();
     session.endMessage({ stopReason: "aborted", errorMessage: "socket hang up" });
     expect(driver.terminalError()?.message).toBe("socket hang up");
+    expect(driver.lastUpstreamError()).toEqual({
+      stopReason: "aborted",
+      message: "socket hang up",
+    });
   });
 
   it("fails with a generic message an error turn that carries none", () => {
     const { session, driver } = drive();
     session.endMessage({ stopReason: "error" });
     expect(driver.terminalError()?.message).toBe("The agent's final model turn ended in an error");
+    expect(driver.lastUpstreamError()?.message).toBe(
+      "The agent's final model turn ended in an error",
+    );
   });
 
   it("latches the last assistant of agent_end when no message_end reported it", () => {
@@ -709,8 +773,17 @@ describe("transcript driver — the `output` tool", () => {
     session.endMessage({ stopReason: "aborted", errorMessage: "Request was aborted" });
 
     expect(driver.terminalError()).toBeUndefined();
+    expect(driver.lastUpstreamError()).toBeUndefined();
     expect(steps("error")).toEqual([]);
     expect(messages("assistant")[0]!.finish_reason).toBe("cancelled");
+  });
+
+  it("keeps a failure latched before `output` as the upstream cause", () => {
+    const { session, driver } = drive({ outputRequired: true });
+    session.endMessage({ stopReason: "error", errorMessage: "upstream 503" });
+    outputEnd(session, false);
+    session.endMessage({ stopReason: "aborted" });
+    expect(driver.lastUpstreamError()?.message).toBe("upstream 503");
   });
 
   it("still fails a genuine error turn after `output`", () => {

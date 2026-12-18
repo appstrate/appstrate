@@ -16,10 +16,10 @@ import { runProducedFilesPath } from "@appstrate/core/run-and-wait-client";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { followSseStream } from "@appstrate/ui/sse-reconnect";
 import { useChatTransport } from "./runtime-context.ts";
+import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import {
   requestInSpace,
   buildRunSseUrl,
-  isTerminalStatus,
   mergeRunFiles,
   orgSpaceFromHeaders,
   parseRunResource,
@@ -35,61 +35,27 @@ import type { RunStatus } from "@appstrate/core/run-status";
 interface RunStatusStream {
   status: RunStatus | undefined;
   packageId: string | undefined;
-  /** ISO timestamp the run started executing, once a `run_update` reports it. */
+  /** ISO timestamp the run started executing, once reported. */
   startedAt: string | undefined;
-  /** ISO timestamp the run reached a terminal status, once reported. */
-  completedAt: string | undefined;
-  /**
-   * Server-authoritative duration in ms (`runs.duration`), once reported.
-   * This is the same value the run page shows — prefer it over a local
-   * `completedAt - startedAt` computation, which diverges whenever the
-   * runner supplied its own execution-window `durationMs` at finalize.
-   */
+  /** `runs.duration` in ms, once reported: what the run page shows. */
   duration: number | undefined;
   /** The run's own failure message (`runs.error`), once reported. */
   error: string | undefined;
   /**
-   * Files this run PRODUCED, read from `/api/files` once it ended. Empty until that read lands:
-   * the caller unions it with the files its launch result lists, it never replaces them.
+   * Files this run PRODUCED (`/api/files`), read once it ended and on `refreshFiles`. The caller
+   * unions it with the files its launch result lists, never replaces them.
    */
   producedFiles: ChatRunFile[];
-  /**
-   * The authoritative read came back with more rows than its page held (the
-   * route clamps `limit` to 100). The line says so rather than showing a
-   * silently truncated chips row; it does not page. Never endangers the
-   * auto-present rule — a truncated page holds ≥100 entries, never exactly 1.
-   */
+  /** The read held more rows than its page (the route clamps `limit` to 100): the line says so. */
   producedFilesTruncated: boolean;
   /**
-   * POSITIVE completion signal: the hook has actually finished reading this
-   * run's produced-file set, so `producedFiles` is the complete set and the auto-present rule may count it (`autoPresentFile`).
-   *
-   * The invariant, decided in one place (`shouldRaiseSweepDone`): **no
-   * evidence, no flag; and no flag means nothing is presented, never an error
-   * and never a spinner.** A read that merely FINISHED is not evidence — the
-   * flag is raised only when the authoritative `/api/files` read answered 2xx
-   * with a parsed list envelope (an envelope listing zero files counts: a run
-   * that produced nothing is a complete answer).
-   *
-   * Raised from the two — and only two — places that know no further
-   * publication can arrive:
-   *
-   *  - the terminal `run_update` handler, once the `/api/files` read settled. This is the path for a run that
-   *    was in flight (or of unknown status) when the line mounted.
-   *  - the one-shot run read, when no live tail is opened at all (missing
-   *    `X-Org-Id` / `X-Space-Id`, or an `initialStatus`
-   *    already terminal — `shouldOpenLiveTail`) and the run comes back
-   *    terminal — nothing else will ever report on this run. A line that
-   *    mounts on an already-finished run takes THIS path: no stream, the
-   *    authoritative `/api/files` read alone.
-   *
-   * Never inferred from the ABSENCE of a live tail: the SSE handshake loses the race against
-   * the two plain GETs fired in the same tick, and no handshake happens at all when no SSE is
-   * opened. A run answering `/runs/:id` with `success` a few ms before its stream connects
-   * would be read as settled on a partial file set.
-   *
-   * When neither path fires (both reads failed, run still in flight) the flag
-   * stays false and nothing is auto-presented: no evidence, no presentation.
+   * POSITIVE completion signal: `producedFiles` is the run's complete set, so the auto-present
+   * rule may count it (`autoPresentFile`). No evidence, no flag (`shouldRaiseSweepDone`): raised
+   * only when the `/api/files` read answered a list envelope (zero files included) for a terminal
+   * run, by the terminal `run_update` handler, or by the one-shot run read when no live tail opens.
+   * Never inferred from the ABSENCE of a tail: its handshake loses the race against the two GETs
+   * fired in the same tick, so a run answering `success` before its stream connects would read as
+   * settled on a partial set.
    */
   sweepDone: boolean;
   /** The caller may not read runs, so nothing above will ever be fetched. */
@@ -133,11 +99,10 @@ export function useRunStatus(
   const transport = useChatTransport();
   const { runs: readsRuns, files: readsFiles } = access;
   const [status, setStatus] = useState<RunStatus | undefined>(
-    isTerminalStatus(initialStatus) ? initialStatus : undefined,
+    isTerminalRunStatus(initialStatus) ? initialStatus : undefined,
   );
   const [packageId, setPackageId] = useState<string | undefined>(undefined);
   const [startedAt, setStartedAt] = useState<string | undefined>(undefined);
-  const [completedAt, setCompletedAt] = useState<string | undefined>(undefined);
   const [duration, setDuration] = useState<number | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const [producedFiles, setProducedFiles] = useState<ChatRunFile[]>([]);
@@ -158,10 +123,9 @@ export function useRunStatus(
   const [subscribedRunId, setSubscribedRunId] = useState(runId);
   if (subscribedRunId !== runId) {
     setSubscribedRunId(runId);
-    setStatus(isTerminalStatus(initialStatus) ? initialStatus : undefined);
+    setStatus(isTerminalRunStatus(initialStatus) ? initialStatus : undefined);
     setPackageId(undefined);
     setStartedAt(undefined);
-    setCompletedAt(undefined);
     setDuration(undefined);
     setError(undefined);
     setProducedFiles([]);
@@ -232,7 +196,6 @@ export function useRunStatus(
         setStatus((prev) => prev ?? (run.status as RunStatus));
         if (run.packageId) setPackageId((prev) => prev ?? run.packageId ?? undefined);
         if (run.startedAt) setStartedAt((prev) => prev ?? run.startedAt ?? undefined);
-        if (run.completedAt) setCompletedAt((prev) => prev ?? run.completedAt ?? undefined);
         if (typeof run.duration === "number")
           setDuration((prev) => prev ?? run.duration ?? undefined);
         if (run.error) setError((prev) => prev ?? run.error ?? undefined);
@@ -243,7 +206,7 @@ export function useRunStatus(
         // it instead — it lands after a strictly larger read.
         //
         // The authoritative read is the whole of the evidence here.
-        if (!willTail && isTerminalStatus(run.status)) {
+        if (!willTail && isTerminalRunStatus(run.status)) {
           const producedFileRead = await readProducedFiles();
           if (!cancelled && shouldRaiseSweepDone({ status: run.status, producedFileRead })) {
             setSweepDone(true);
@@ -278,10 +241,9 @@ export function useRunStatus(
       setStatus(update.status as RunStatus);
       if (update.packageId) setPackageId(update.packageId);
       if (update.startedAt) setStartedAt(update.startedAt);
-      if (update.completedAt) setCompletedAt(update.completedAt);
       if (typeof update.duration === "number") setDuration(update.duration);
       if (update.error) setError(update.error);
-      if (isTerminalStatus(update.status) && !swept) {
+      if (isTerminalRunStatus(update.status) && !swept) {
         swept = true;
         // The authoritative produced-file read; `sweepDone` is raised only on its evidence
         // (`shouldRaiseSweepDone` owns that rule).
@@ -336,7 +298,6 @@ export function useRunStatus(
     status,
     packageId: packageId ?? initialPackageId,
     startedAt,
-    completedAt,
     duration,
     error,
     producedFiles,

@@ -38,8 +38,8 @@ import { logger } from "./logger.ts";
 interface TurnBudgetContext {
   /** Absolute wall-clock instant the turn ends (`turnStart + CHAT_TURN_DEADLINE_MS`). */
   turnDeadlineAt: number;
-  /** Chat session the turn belongs to, for the refusal's log line. Null on an ephemeral turn. */
-  chatSessionId?: string | null;
+  /** Chat session the turn belongs to, for the refusal's log line. */
+  chatSessionId?: string;
   /** Clock seam (tests inject a fixed now). */
   now?: () => number;
 }

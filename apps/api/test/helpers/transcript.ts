@@ -3,6 +3,21 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { transcriptEntries } from "@appstrate/db/schema";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+
+/** The run's stored transcript rows, in append order. */
+export function runTranscriptRows(runId: string) {
+  return db
+    .select()
+    .from(transcriptEntries)
+    .where(eq(transcriptEntries.runId, runId))
+    .orderBy(asc(transcriptEntries.id));
+}
+
+/** The run's stored transcript entries, in append order. */
+export async function runTranscript(runId: string): Promise<TranscriptEntryBody[]> {
+  return (await runTranscriptRows(runId)).map((row) => row.entry);
+}
 
 /** A run's `warning` step, its `message` and `code` lifted out of `data`. */
 export interface WarningStepRow {

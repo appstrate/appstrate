@@ -38,10 +38,10 @@ describe("chat launch origin", () => {
     ]);
   });
 
-  it("gives no origin to a hop outside a tool call, nor to an ephemeral turn's", async () => {
+  it("gives no origin to a hop outside a tool call, nor to one without a conversation", async () => {
     const { fetch, seen } = recordingFetch();
     await fetch("http://localhost/api/models");
-    await withChatToolCall(null, "toolu_2", () => fetch("http://localhost/api/runs/inline"));
+    await withChatToolCall(undefined, "toolu_2", () => fetch("http://localhost/api/runs/inline"));
     expect(seen.map((hop) => hop.options)).toEqual([undefined, undefined]);
   });
 

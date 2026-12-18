@@ -7,7 +7,6 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 import { actsIn, useChatHost, type ChatHost } from "./runtime-context.ts";
-import type { CallOutcome } from "@appstrate/ui/transcript/tool-presentation";
 
 export interface ConversationScope {
   /**
@@ -113,14 +112,4 @@ export function limitedSpaceOf(
   scope: Pick<ConversationScope, "originSpaceId" | "restricted">,
 ): string | undefined {
   return scope.restricted && scope.originSpaceId ? scope.originSpaceId : undefined;
-}
-
-/**
- * The space a tool call acted in, as its response says it (`acted_space_ids`, the last being the
- * target): read from the call, never from the conversation's present limit, which can change
- * afterwards. `undefined` while it runs, and for a call that acts in no space.
- */
-export function outcomeSpaceOf(outcome: CallOutcome | undefined): string | undefined {
-  const resolved = outcome?.actedSpaceIds;
-  return resolved?.[resolved.length - 1];
 }

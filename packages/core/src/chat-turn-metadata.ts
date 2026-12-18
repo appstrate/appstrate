@@ -8,7 +8,7 @@ import type { ModelErrorCategory } from "./model-error.ts";
 /**
  * The chat surface's name for {@link ModelErrorCategory} — an ALIAS, not a
  * second vocabulary. It stays because the values are persisted under this name
- * (on immutable chat messages) and
+ * (the `error_category` of a chat turn's `turn_end` step) and
  * because out-of-tree readers import it; the rules that produce them live in
  * `./model-error.ts`, shared with the run surface.
  */

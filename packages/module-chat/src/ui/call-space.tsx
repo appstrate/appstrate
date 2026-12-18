@@ -3,7 +3,7 @@
 import { useChatHost } from "./runtime-context.ts";
 
 /**
- * The space a tool call acted in (`outcomeSpaceOf`, the one its response names), named by the host. In a
+ * The space a tool call acted in (`callSpaceOf`, the one its response names), named by the host. In a
  * thread column under 30rem (`@container/thread`, `thread.tsx`), or outside any thread column, a
  * line has no room for the name: the space's tile stands alone, the name in its title.
  */

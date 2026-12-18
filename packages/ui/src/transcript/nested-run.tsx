@@ -72,6 +72,21 @@ export interface NestedRunBlockProps {
   breakout?: React.ReactNode;
 }
 
+/** The link to a run's own page, as a run's header draws it. */
+export function RunPageLink({ href }: { href: string }) {
+  const { t } = useTranscriptText();
+  return (
+    <a
+      href={href}
+      className="hover:text-foreground flex h-full shrink-0 items-center"
+      title={t("run.openPage")}
+      aria-label={t("run.openPage")}
+    >
+      <ExternalLinkIcon className="size-3.5" />
+    </a>
+  );
+}
+
 export function NestedRunBlock({
   item,
   call,
@@ -130,16 +145,7 @@ export function NestedRunBlock({
     runId && spaceId && host?.runHref
       ? host.runHref({ runId, spaceId, ...(call.packageId ? { packageId: call.packageId } : {}) })
       : undefined;
-  const link = href ? (
-    <a
-      href={href}
-      className="hover:text-foreground flex h-full shrink-0 items-center"
-      title={t("run.openPage")}
-      aria-label={t("run.openPage")}
-    >
-      <ExternalLinkIcon className="size-3.5" />
-    </a>
-  ) : null;
+  const link = href ? <RunPageLink href={href} /> : null;
   const name = (
     <>
       <CallName label={title} running={inFlight} />

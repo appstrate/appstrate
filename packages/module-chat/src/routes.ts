@@ -60,7 +60,7 @@ import { callerMcpOpener, dispatchFetch } from "./platform-mcp.ts";
 import { callerGrants, turnUsesDrafts } from "./turn-permissions.ts";
 import type { ChatEnv } from "./prompt.ts";
 import { stopTurn } from "./stop-registry.ts";
-import { STALE_MARKER_MIN_AGE_MS } from "./turn-claim.ts";
+import { liveTurn, noLiveTurn } from "./turn-claim.ts";
 import { mintSessionId } from "./session-id.ts";
 import { notifySessionUpdate } from "./realtime.ts";
 import { listSessionIntegrations } from "./session-integrations.ts";
@@ -153,8 +153,7 @@ function toSessionDto(row: SessionRow, touchedSpaceIds: readonly string[]) {
     // True while a turn is generating — lets the UI badge an "unread" reply on a
     // conversation the user has left, and detect when it finishes. A marker past
     // the turn deadline belongs to a turn whose process died (`turn-claim.ts`).
-    generating:
-      row.activeStreamId != null && Date.now() - row.updatedAt.getTime() < STALE_MARKER_MIN_AGE_MS,
+    generating: liveTurn(row),
     // Computed server-side from the two transcript-position watermarks so only a
     // boolean crosses the wire — no clock anywhere. Unread = an answer landed
     // past the owner's read marker.
@@ -572,10 +571,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
                 eq(chatSessions.id, session.id),
                 restricted === undefined
                   ? undefined
-                  : or(
-                      eq(chatSessions.restricted, restricted),
-                      isNull(chatSessions.activeStreamId),
-                    ),
+                  : or(eq(chatSessions.restricted, restricted), noLiveTurn()),
                 spaceId === undefined ? undefined : isNull(chatSessions.spaceId),
               ),
             )

@@ -14,9 +14,8 @@ import type { PricingStatus } from "./pricing-status.ts";
  * notification — a trigger would only see one row at a time and
  * couldn't sum across the run.
  *
- * Snake-case keys mirror the existing `run_update` / `transcript_entry_insert`
- * channels so the realtime subscriber's snake-to-camel mapper handles
- * all three identically.
+ * Snake-case keys mirror the `run_update` channel so the realtime
+ * subscriber's snake-to-camel mapper handles both identically.
  */
 export interface RunMetricNotifyPayload {
   /** The run id (matches `subscriber.filter.runId`). */
@@ -366,37 +365,17 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
   `);
 
   // Trigger function for transcript entry inserts. Ids only: an entry can be far over the
-  // 8 000-byte NOTIFY ceiling, so a subscriber reads the row by id. The audience rides along
-  // because transcript_entries carries no actor column: a run's space and actor, or a
-  // conversation's author and origin space.
+  // 8 000-byte NOTIFY ceiling, so a subscriber reads the row by id. Who may read the owner is
+  // decided when the stream opens, never per frame.
   await db.execute(drizzleSql`
     CREATE OR REPLACE FUNCTION notify_transcript_entry_insert()
     RETURNS TRIGGER AS $$
-    DECLARE
-      _space_id text;
-      _user_id text;
-      _end_user_id text;
     BEGIN
-      IF NEW.run_id IS NOT NULL THEN
-        SELECT space_id, user_id, end_user_id
-          INTO _space_id, _user_id, _end_user_id
-          FROM runs WHERE id = NEW.run_id;
-      ELSE
-        SELECT space_id, user_id
-          INTO _space_id, _user_id
-          FROM chat_sessions WHERE id = NEW.chat_session_id;
-      END IF;
       PERFORM pg_notify('transcript_entry_insert', json_build_object(
         'id', NEW.id,
         'org_id', NEW.org_id,
         'run_id', NEW.run_id,
-        'chat_session_id', NEW.chat_session_id,
-        'turn_id', notify_text_budget(NEW.turn_id, 200),
-        'kind', NEW.kind,
-        'space_id', _space_id,
-        'user_id', _user_id,
-        'end_user_id', _end_user_id,
-        'created_at', to_char(NEW.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+        'chat_session_id', NEW.chat_session_id
       )::text);
       RETURN NEW;
     END;

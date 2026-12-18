@@ -27,14 +27,14 @@ import {
   type TranscriptFilter,
   type TranscriptItem,
 } from "@appstrate/ui/transcript/rows";
-import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { TranscriptView } from "@appstrate/ui/transcript/transcript-view";
+import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { OpenRunScope } from "@appstrate/ui/transcript/nested-run";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useUrlModal } from "../../hooks/use-url-modal";
-import { useNestedRunHost } from "../../hooks/use-run-transcript";
+import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
 import { useFillHeight } from "../../hooks/use-fill-height";
 import { triggerBlobDownload } from "../../lib/blob-download";
 import { ENTRY_PARAM, entryLink, transcriptExport } from "../../lib/run-journal";
@@ -42,6 +42,29 @@ import { ListToolbar, type FilterSpec } from "../list-toolbar";
 import { JournalRowsSkeleton } from "../loading-skeletons";
 import { PageActionsMenu } from "../page-actions-menu";
 import { EmptyState, ErrorState } from "../page-states";
+
+/**
+ * Around a run's transcript (its Journal, its detail in the chat's panel): the words it is drawn
+ * with, where the runs it names are read (in its own space), and the run marked open so a run
+ * naming it does not open it again inside itself.
+ */
+export function RunTranscriptScope({
+  run,
+  children,
+}: {
+  run: { id: string; spaceId: string };
+  children: ReactNode;
+}) {
+  const words = useTranscriptWords();
+  const host = useNestedRunHost(run.spaceId);
+  return (
+    <TranscriptTextContext value={words}>
+      <NestedRunHostContext value={host}>
+        <OpenRunScope runId={run.id}>{children}</OpenRunScope>
+      </NestedRunHostContext>
+    </TranscriptTextContext>
+  );
+}
 
 /**
  * The run's Journal: its transcript ({@link TranscriptView}) under a toolbar that filters it by
@@ -59,15 +82,8 @@ export function RunExecutionView({
   headerActions?: ReactNode;
   initialFilter?: TranscriptFilter | undefined;
 }) {
-  const { t: chatT } = useTranslation("chat");
   const { t, i18n } = useTranslation(["agents", "common"]);
-  const text = useMemo(
-    () => ({
-      t: (key: string, params?: Record<string, string | number>) => chatT(key, params ?? {}),
-      locale: i18n.language,
-    }),
-    [chatT, i18n.language],
-  );
+  const text = useTranscriptWords();
   const running = (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status);
   const entryParam = useUrlModal(ENTRY_PARAM);
   const [query, setQuery] = useState("");
@@ -77,7 +93,6 @@ export function RunExecutionView({
   const cardRef = useRef<HTMLDivElement>(null);
   const fillHeight = useFillHeight(cardRef);
   const { copied, copy } = useCopyToClipboard();
-  const nestedRuns = useNestedRunHost(run.spaceId);
 
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language);
   const items = useMemo(
@@ -104,7 +119,7 @@ export function RunExecutionView({
   const filterSpecs: FilterSpec[] = [
     {
       id: "kind",
-      label: t("log.filterKind"),
+      label: t("log.filterType"),
       values: filters,
       options: TRANSCRIPT_FILTERS.map((value) => ({ value, label: t(`log.kind.${value}`) })),
       onChange: setFilters,
@@ -174,87 +189,83 @@ export function RunExecutionView({
   }
 
   return (
-    <TranscriptTextContext value={text}>
-      <NestedRunHostContext value={nestedRuns}>
-        <OpenRunScope runId={run.id}>
-          <div className="min-w-0">
-            <ListToolbar
-              search={{ value: query, onChange: setQuery, placeholder: t("log.search") }}
-              filters={filterSpecs}
-              onReset={reset}
-              actions={
-                <div className="flex items-center gap-2">
-                  {headerActions}
-                  <PageActionsMenu>
-                    <DropdownMenuItem onClick={() => void copy(transcriptAsText(shown, text.t))}>
-                      {copied ? <Check /> : <Copy />}
-                      {copied ? t("common:btn.copied") : t("log.copyTranscript")}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={exportJson}>
-                      <Download />
-                      {t("log.exportJson")}
-                    </DropdownMenuItem>
-                    <DropdownMenuCheckboxItem
-                      closeOnClick
-                      checked={followTail}
-                      onCheckedChange={(checked) => setFollowTail(checked)}
-                    >
-                      {t("log.autoScroll")}
-                    </DropdownMenuCheckboxItem>
-                  </PageActionsMenu>
-                </div>
-              }
-            />
-
-            {/* The Journal's own card: it ends where the page does, and its list scrolls inside it. */}
-            <div
-              ref={cardRef}
-              className="bg-card relative flex min-w-0 flex-col overflow-hidden rounded-lg border"
-              style={{ height: fillHeight }}
-            >
-              {body}
-              {running && !followTail && shown.length > 0 && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="absolute right-3 bottom-3 shadow-md"
-                  onClick={() => setFollowTail(true)}
+    <RunTranscriptScope run={run}>
+      <div className="min-w-0">
+        <ListToolbar
+          search={{ value: query, onChange: setQuery, placeholder: t("log.search") }}
+          filters={filterSpecs}
+          onReset={reset}
+          actions={
+            <div className="flex items-center gap-2">
+              {headerActions}
+              <PageActionsMenu>
+                <DropdownMenuItem onClick={() => void copy(transcriptAsText(shown, text.t))}>
+                  {copied ? <Check /> : <Copy />}
+                  {copied ? t("common:btn.copied") : t("log.copyTranscript")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={exportJson}>
+                  <Download />
+                  {t("log.exportJson")}
+                </DropdownMenuItem>
+                <DropdownMenuCheckboxItem
+                  closeOnClick
+                  checked={followTail}
+                  onCheckedChange={(checked) => setFollowTail(checked)}
                 >
-                  <ArrowDown />
-                  {t("log.jumpToLatest")}
-                </Button>
-              )}
+                  {t("log.autoScroll")}
+                </DropdownMenuCheckboxItem>
+              </PageActionsMenu>
             </div>
+          }
+        />
 
-            <Sheet open={!!selected} onOpenChange={(next) => !next && entryParam.close()}>
-              <SheetContent
-                side="right"
-                aria-describedby={undefined}
-                className="flex w-[min(92vw,36rem)] flex-col gap-3 overflow-y-auto p-4 sm:max-w-none"
-              >
-                <SheetTitle>{t("log.inspectorTitle")}</SheetTitle>
-                {selected && (
-                  <>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <CopyButton
-                        variant="text"
-                        label={t("log.copyEntry")}
-                        value={JSON.stringify(selected, null, 2)}
-                      />
-                      <CopyButton
-                        variant="text"
-                        label={t("log.copyLink")}
-                        getValue={() => entryLink(window.location.href, selected.id)}
-                      />
-                    </div>
-                    <JsonView value={selected} />
-                  </>
-                )}
-              </SheetContent>
-            </Sheet>
-          </div>
-        </OpenRunScope>
-      </NestedRunHostContext>
-    </TranscriptTextContext>
+        {/* The Journal's own card: it ends where the page does, and its list scrolls inside it. */}
+        <div
+          ref={cardRef}
+          className="bg-card relative flex min-w-0 flex-col overflow-hidden rounded-lg border"
+          style={{ height: fillHeight }}
+        >
+          {body}
+          {running && !followTail && shown.length > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="absolute right-3 bottom-3 shadow-md"
+              onClick={() => setFollowTail(true)}
+            >
+              <ArrowDown />
+              {t("log.jumpToLatest")}
+            </Button>
+          )}
+        </div>
+
+        <Sheet open={!!selected} onOpenChange={(next) => !next && entryParam.close()}>
+          <SheetContent
+            side="right"
+            aria-describedby={undefined}
+            className="flex w-[min(92vw,36rem)] flex-col gap-3 overflow-y-auto p-4 sm:max-w-none"
+          >
+            <SheetTitle>{t("log.inspectorTitle")}</SheetTitle>
+            {selected && (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <CopyButton
+                    variant="text"
+                    label={t("log.copyEntry")}
+                    value={JSON.stringify(selected, null, 2)}
+                  />
+                  <CopyButton
+                    variant="text"
+                    label={t("log.copyLink")}
+                    getValue={() => entryLink(window.location.href, selected.id)}
+                  />
+                </div>
+                <JsonView value={selected} />
+              </>
+            )}
+          </SheetContent>
+        </Sheet>
+      </div>
+    </RunTranscriptScope>
   );
 }

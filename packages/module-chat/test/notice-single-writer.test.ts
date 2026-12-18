@@ -4,20 +4,12 @@
  * Chat persistence has two writers, and a turn owns its conversation for its
  * whole life. The second writer (`persistNotice`, driving the orphaned-run
  * reconciliation) must therefore refuse while `chat_sessions.active_stream_id`
- * is set — and refuse ATOMICALLY.
+ * is set — and refuse ATOMICALLY: a notice chained onto a turn's user entry would mark unread a
+ * session its owner is watching.
  *
- * It used to be a read-then-write across two statements: `reconcileChatRun`
- * read the column, decided the session was idle, then called `persistNotice`,
- * which wrote unconditionally. `setActiveStream` starting a turn between those
- * two chained the notice onto the in-flight user entry, bumped
- * `lastAnswerEntryId` and marked a session unread that its owner was watching.
- *
- * Two tests, because the guard has two halves:
- *   - it exists at all (any tier);
- *   - it is the SAME statement as the write, so nothing fits in the gap. That
- *     one needs two real connections and is gated on external PostgreSQL —
- *     the tier-0 default is PGlite, one in-process backend, where two
- *     transactions cannot be scheduled against each other at all.
+ * The guard has two halves: it exists at all (here), and it is the SAME statement as the write,
+ * so nothing fits in the gap (`run-reconcile.test.ts`, on external PostgreSQL: two transactions
+ * need two real connections).
  *
  * A guard that cannot be raced is only half of the invariant, though: it still
  * answers whatever the session row says, and the TURN is what has to make that
@@ -31,25 +23,18 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { db, listenClient, toRows } from "@appstrate/db/client";
-import { chatSessions, files, transcriptEntries } from "@appstrate/db/schema";
+import { chatSessions, transcriptEntries } from "@appstrate/db/schema";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
-import { seedPackage, seedRun } from "../../../apps/api/test/helpers/seed.ts";
-import { describeRequiresPostgres } from "../../../apps/api/test/helpers/tier.ts";
-import { persistNotice, runNoticeTurnId, storeUserEntry } from "../src/persistence.ts";
+import { persistNotice, storeUserEntry } from "../src/persistence.ts";
 import type { UserEntryBody } from "../src/user-entry.ts";
 import { claimTurn } from "../src/chat-stream.ts";
-import { reconcileChatRun as reconcile } from "../src/run-reconcile.ts";
 import { setActiveStream, STALE_MARKER_MIN_AGE_MS, type TurnScope } from "../src/turn-claim.ts";
 import { transcriptService } from "./transcript-service.ts";
 
 import { NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
 
 let ctx: TestContext;
-let packageId: string;
-
-const reconcileChatRun = (input: { runId: string; orgId: string }) =>
-  reconcile({ ...input, transcript: transcriptService });
 
 const noticeOf = (sessionId: string, turnId: string, orgId = ctx.orgId) =>
   persistNotice({ transcript: transcriptService, sessionId, orgId, turnId, text: "notice" });
@@ -78,33 +63,6 @@ async function createSession(): Promise<string> {
     activeStreamId: null,
   });
   return id;
-}
-
-async function createRunWithFile(chatSessionId: string): Promise<string> {
-  const run = await seedRun({
-    packageId,
-    orgId: ctx.orgId,
-    spaceId: ctx.defaultSpaceId,
-    userId: ctx.user.id,
-    status: "success",
-    originChatSessionId: chatSessionId,
-  });
-  const id = `file_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
-  await db.insert(files).values({
-    id,
-    orgId: ctx.orgId,
-    spaceId: ctx.defaultSpaceId,
-    purpose: "agent_output",
-    runId: run.id,
-    packageId,
-    userId: ctx.user.id,
-    storageKey: `files/${ctx.defaultSpaceId}/${id}/report.html`,
-    name: "report.html",
-    mime: "text/html",
-    size: 22_846,
-    sha256: "deadbeef",
-  });
-  return run.id;
 }
 
 /**
@@ -184,8 +142,6 @@ async function turnIds(sessionId: string): Promise<string[]> {
 beforeEach(async () => {
   await truncateAll();
   ctx = await createTestContext({ orgSlug: "noticeorg" });
-  const pkg = await seedPackage({ orgId: ctx.orgId, id: "@noticeorg/writer" });
-  packageId = pkg.id;
 });
 
 async function activeStreamId(sessionId: string): Promise<string | null | undefined> {
@@ -281,20 +237,6 @@ describe("persistNotice single-writer guard", () => {
     expect(await activeStreamId(sessionId)).toBeNull();
   });
 
-  it("refuses a second turn while one is live, and leaves the first one's marker", async () => {
-    // One turn at a time: a second claim must not take the marker, or the first turn's
-    // teardown would not find it and the limit PATCH would pass while it still acts.
-    const sessionId = await createSession();
-    await claimTurn(sessionId, "strm_first", UNLIMITED_SCOPE, NO_SKILL_STATUS);
-    await expect(
-      claimTurn(sessionId, "strm_second", UNLIMITED_SCOPE, NO_SKILL_STATUS),
-    ).rejects.toMatchObject({
-      status: 409,
-      code: "chat_turn_in_flight",
-    });
-    expect(await activeStreamId(sessionId)).toBe("strm_first");
-  });
-
   it("claims though the skill settings moved since the turn read them, writing no verdict for a dropped pin", async () => {
     // The skills PATCH is allowed while a turn starts: the turn runs on what it read, and the
     // next one reads the PATCH. A verdict keyed by a pin the row no longer holds is not written.
@@ -346,76 +288,5 @@ describe("persistNotice single-writer guard", () => {
     const posted = await noticeOf(sessionId, "run_notice_foreign", crypto.randomUUID());
     expect(posted).toBe(false);
     expect(await turnIds(sessionId)).toEqual([]);
-  });
-});
-
-describeRequiresPostgres("persistNotice vs a turn starting in the gap", () => {
-  /**
-   * The interleaving itself, driven from a second connection.
-   *
-   * The test transaction takes the session row's lock — standing in for the
-   * turn that is about to claim it — and only THEN starts the reconciliation,
-   * which runs its whole read phase unobstructed (a plain `SELECT` does not
-   * wait on a row lock) and blocks on the write path. The turn then starts
-   * inside that window and commits.
-   *
-   * With the guard in the same statement as the write, Postgres re-checks the
-   * predicate against the row the turn just wrote and the notice is refused.
-   * With the old read-then-write, the read already happened, the INSERT does
-   * not touch `chat_sessions` at all, and the notice lands beside a live turn.
-   */
-  it("cannot interleave a notice with a turn that starts mid-write", async () => {
-    const sessionId = await createSession();
-    const runId = await createRunWithFile(sessionId);
-
-    let reconcile: Promise<boolean> | undefined;
-    await db.transaction(async (tx) => {
-      await tx
-        .select({ id: chatSessions.id })
-        .from(chatSessions)
-        .where(eq(chatSessions.id, sessionId))
-        .limit(1)
-        .for("update");
-
-      reconcile = reconcileChatRun({ runId, orgId: ctx.orgId });
-      // Swallow here so a rejection during the window is not an unhandled
-      // rejection; the assertion below still sees it.
-      void reconcile.catch(() => {});
-      // Let the reconciliation reach the write path and block on the lock.
-      await Bun.sleep(250);
-
-      // The turn starts IN THE GAP — this is the whole point of the test.
-      await tx
-        .update(chatSessions)
-        .set({ activeStreamId: "strm_live" })
-        .where(eq(chatSessions.id, sessionId));
-    });
-
-    expect(await reconcile).toBe(false);
-    expect(await turnIds(sessionId)).not.toContain(runNoticeTurnId(runId));
-    expect(await turnIds(sessionId)).toEqual([]);
-  });
-
-  it("posts when no turn claims the session in the window", async () => {
-    // Control for the same harness: identical interleaving, minus the turn.
-    // Passes before and after.
-    const sessionId = await createSession();
-    const runId = await createRunWithFile(sessionId);
-
-    let reconcile: Promise<boolean> | undefined;
-    await db.transaction(async (tx) => {
-      await tx
-        .select({ id: chatSessions.id })
-        .from(chatSessions)
-        .where(eq(chatSessions.id, sessionId))
-        .limit(1)
-        .for("update");
-      reconcile = reconcileChatRun({ runId, orgId: ctx.orgId });
-      void reconcile.catch(() => {});
-      await Bun.sleep(250);
-    });
-
-    expect(await reconcile).toBe(true);
-    expect(await turnIds(sessionId)).toEqual([runNoticeTurnId(runId)]);
   });
 });

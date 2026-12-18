@@ -967,6 +967,25 @@ describe("runPiChat against a stub provider", () => {
         model: { ...orgModel(), apiShape: "openai-responses", input: ["text", "image"] },
       });
       expect(capture.bodies).toHaveLength(steps + 1);
+      // Each tool exchange is stored between the model calls; a spent budget asks for the final
+      // answer as a `reprompt` step of the same turn.
+      const budgetSpent = steps === CHAT_TOOL_STEP_BUDGET;
+      const kinds: string[] = entries.map((e) => (e.kind === "step" ? e.type : e.role));
+      expect(kinds).toEqual([
+        ...Array.from({ length: steps }, () => ["assistant", "tool"]).flat(),
+        ...(budgetSpent ? ["reprompt"] : []),
+        "assistant",
+        "turn_end",
+      ]);
+      expect(turnEnd(entries)).toMatchObject({
+        step_count: steps + 1,
+        tool_step_budget_reached: budgetSpent,
+      });
+      if (budgetSpent) {
+        expect(stepsOf(entries, "reprompt")[0]).toMatchObject({
+          data: { text: CHAT_FINAL_STEP_SYSTEM_PROMPT, reason: "tool_step_budget" },
+        });
+      }
       expect(capture.bodies.slice(0, steps).some((body) => body.includes(data))).toBe(false);
       const last = JSON.parse(capture.bodies.at(-1)!);
       if (steps === CHAT_TOOL_STEP_BUDGET) {
@@ -1635,7 +1654,16 @@ describe("runPiChat against a stub provider", () => {
     const providerTornDown = new Promise<boolean>((resolve) => {
       settle = resolve;
     });
-    providerPark = { arrived, settle };
+    // One tool exchange settles first; the provider request after it is the one parked.
+    capture.bodies.length = 0;
+    mcpSurface = {
+      tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }],
+      call: { name: "echo", arguments: {}, steps: 1, result: {} },
+    };
+    mcpAnswer = () => {
+      providerPark = { arrived, settle };
+      return { content: [{ type: "text", text: "echo:ping" }] };
+    };
 
     const stopped = new AbortController();
     const logs = await recordingWarnAndError(async () => {
@@ -1652,9 +1680,10 @@ describe("runPiChat against a stub provider", () => {
     // A stop is not a model error, and not a failure: neither line is written.
     expect(logs.warn.filter(([msg]) => msg === MODEL_ERROR_LOG)).toEqual([]);
     expect(logs.error).toEqual([]);
-    // Still a closed, non-error turn (same contract as the other stops). The entries in
-    // between are whatever the model got through before the stop: not pinned here.
+    // Still a closed, non-error turn (same contract as the other stops), keeping the exchange it
+    // settled before the stop.
     expect(errored(entries)).toBe(false);
+    expect(JSON.stringify(toolResponses(entries))).toContain("echo:ping");
     expect(turnEnd(entries)).toMatchObject({ finish_reason: "cancelled" });
     expect(entries.at(-1)).toEqual(stepsOf(entries, "turn_end")[0]!);
   }, 30_000);

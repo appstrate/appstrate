@@ -11,10 +11,12 @@
  */
 
 import * as React from "react";
-import { ExternalLinkIcon } from "lucide-react";
-import { NestedRunBlock, type NestedRunBlockProps } from "@appstrate/ui/transcript/nested-run";
-import { runCallLabel } from "@appstrate/ui/transcript/run-call";
-import type { RunStatus } from "@appstrate/core/run-status";
+import {
+  NestedRunBlock,
+  RunPageLink,
+  type NestedRunBlockProps,
+} from "@appstrate/ui/transcript/nested-run";
+import { isTerminalRunStatus, runCallLabel } from "@appstrate/ui/transcript/run-call";
 import { useCanIn, useChatHost } from "./runtime-context.ts";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
 import { runReadAccess, useRunStatus } from "./use-run-status.ts";
@@ -22,7 +24,6 @@ import {
   autoPresentFile,
   extractRunFiles,
   isRunAutoPresentEligible,
-  isTerminalStatus,
   mergeRunFiles,
   runStatusLineKey,
   type ChatRunFile,
@@ -74,9 +75,8 @@ export function ChatRunBlock({
     runReadAccess((permission) => canIn(spaceId, permission)),
   );
   // `useRunStatus` seeds its status at mount: a launch result turning terminal later reaches here.
-  const status =
-    live.status ?? (isTerminalStatus(call.status) ? (call.status as RunStatus) : undefined);
-  const terminal = isTerminalStatus(status);
+  const status = live.status ?? (isTerminalRunStatus(call.status) ? call.status : undefined);
+  const terminal = isTerminalRunStatus(status);
   const files = React.useMemo(
     () => mergeRunFiles(initialFiles, live.producedFiles),
     [initialFiles, live.producedFiles],
@@ -128,16 +128,7 @@ export function ChatRunBlock({
         ) : (
           <AgentGlyph agent={agent} label={title} />
         ),
-        trailing: href ? (
-          <a
-            href={href}
-            className="hover:text-foreground flex h-full shrink-0 items-center"
-            title={t("run.openPage")}
-            aria-label={t("run.openPage")}
-          >
-            <ExternalLinkIcon className="size-3.5" />
-          </a>
-        ) : null,
+        trailing: href ? <RunPageLink href={href} /> : null,
         under: (
           <>
             <span role="status" className="sr-only">

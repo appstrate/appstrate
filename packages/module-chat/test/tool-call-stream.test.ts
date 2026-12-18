@@ -4,9 +4,6 @@
  * One turn's tool calls, from Pi's events to what the transcript stores: the `tool_call` part the
  * model's message carries and the `tool_call_response` part its result settles into (presentation,
  * acted spaces, error flag, duration), as the chat's `createTranscriptDriver` records them.
- *
- * The thread and the context panel that read these parts are on the UI messages until the UI
- * migrates to the transcript: their half of this test returns with that migration.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -103,7 +100,9 @@ describe("a turn's tool calls, as the transcript stores them", () => {
       args: { query: "issues" },
       result: {
         content: text({ results: [] }),
-        details: {},
+        // The lighter copy the tool kept is what the transcript stores.
+        persistedContent: [{ type: "text", text: "réduit" }],
+        details: { raw: "secret" },
         presentation: { call: "search", count: 1, items: [GITHUB] },
         actedSpaceIds: ["spc_alpha"],
       },
@@ -153,6 +152,7 @@ describe("a turn's tool calls, as the transcript stores them", () => {
     expect(turn.responses.map((r) => r.id)).toEqual(["s1", "g1", "m1"]);
     expect(turn.responses[0]).toMatchObject({
       is_error: false,
+      response: { content: [{ type: "text", text: "réduit" }] },
       presentation: { call: "search", count: 1, items: [GITHUB] },
       acted_space_ids: ["spc_alpha"],
     });
@@ -172,6 +172,7 @@ describe("a turn's tool calls, as the transcript stores them", () => {
     for (const r of turn.responses) {
       expect(JSON.stringify(r.response)).not.toContain("presentation");
       expect(JSON.stringify(r.response)).not.toContain("details");
+      expect(JSON.stringify(r.response)).not.toContain("secret");
     }
     expect(turn.responses[1]).not.toHaveProperty("acted_space_ids");
   });

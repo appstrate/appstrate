@@ -8,10 +8,12 @@
 
 import { useMemo } from "react";
 import { realtimeTranscriptUrl } from "@appstrate/core/realtime-url";
-import { useTranscript, type TranscriptReading, type TranscriptSource } from "./use-transcript.ts";
-
-/** Entries read per page. */
-export const RUN_TRANSCRIPT_PAGE = 500;
+import {
+  TRANSCRIPT_PAGE,
+  useTranscript,
+  type TranscriptReading,
+  type TranscriptSource,
+} from "./use-transcript.ts";
 
 export interface RunTranscriptScope {
   orgId: string;
@@ -37,7 +39,7 @@ export function runTranscriptSource(
 ): TranscriptSource {
   return {
     key: `${scope.orgId}:${scope.spaceId}:${runId}:${scope.viewAs ?? ""}`,
-    loadPage: (after) => readPage(runId, { after, limit: RUN_TRANSCRIPT_PAGE }, scope),
+    loadPage: (after) => readPage(runId, { after, limit: TRANSCRIPT_PAGE }, scope),
     streamUrl: (after) =>
       realtimeTranscriptUrl({
         runId,

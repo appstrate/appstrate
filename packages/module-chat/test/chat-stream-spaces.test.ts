@@ -124,7 +124,7 @@ describe("a turn across the acting set", () => {
         reach.filter((grant) => [ctx.defaultSpaceId, spaceB].includes(grant.id)),
       ),
     );
-    const [row] = await db.select().from(chatSessions).where(eq(chatSessions.id, sessionId));
+    const row = await h.sessionRow(sessionId);
     // Started from the overview: no origin space, no limit.
     expect(row).toMatchObject({
       id: sessionId,
@@ -136,13 +136,6 @@ describe("a turn across the acting set", () => {
   });
 
   describe("what the spaces hold", () => {
-    const touched = async (sessionId: string) =>
-      (
-        await db
-          .select({ spaceId: chatSessionSpaces.spaceId })
-          .from(chatSessionSpaces)
-          .where(eq(chatSessionSpaces.sessionId, sessionId))
-      ).map((row) => row.spaceId);
     /** The reach with `agents:run` in Beta too, so its agents are read there. */
     const runningInBoth = () =>
       reach.map((space) =>
@@ -187,7 +180,7 @@ describe("a turn across the acting set", () => {
       expect(asked).toEqual([ctx.defaultSpaceId]);
       expect(calls[0]!.system).toContain("- `@acme/alpha` — in Alpha");
       expect(calls[0]!.system).not.toContain("@acme/beta");
-      expect(await touched(sessionId)).toEqual([]);
+      expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
     });
 
     it("details every space when the turn asks, recording each that showed an entry before the model reads it", async () => {
@@ -197,7 +190,7 @@ describe("a turn across the acting set", () => {
       // Queued when inference starts: a touch written later would land after this read.
       let touchedAtInference: Promise<string[]> | undefined;
       const engine: ChatEngine = (input) => {
-        touchedAtInference = touched(sessionId);
+        touchedAtInference = h.touchedSpacesOf(sessionId);
         return scripted(input);
       };
       const res = await postChat(sessionId, undefined, engine, {
@@ -256,7 +249,7 @@ describe("a turn across the acting set", () => {
         expect(asked.sort()).toEqual([ctx.defaultSpaceId, personalId].sort());
         expect(calls[0]!.system).toContain("- `@acme/mine` — in Mon espace");
         expect(calls[0]!.system).not.toContain("@acme/beta");
-        expect(await touched(sessionId)).toEqual([]);
+        expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
       });
 
       it("is read with every space but, unlike them, never recorded", async () => {
@@ -271,7 +264,7 @@ describe("a turn across the acting set", () => {
         await drainTurns();
         await drainTurns();
         expect(asked.sort()).toEqual([ctx.defaultSpaceId, spaceB, personalId].sort());
-        expect(await touched(sessionId)).toEqual([spaceB]);
+        expect(await h.touchedSpacesOf(sessionId)).toEqual([spaceB]);
       });
     });
 
@@ -293,7 +286,7 @@ describe("a turn across the acting set", () => {
       });
       expect(res.status).toBe(409);
       expect(calls).toEqual([]);
-      expect(await touched(sessionId)).toEqual([]);
+      expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
     });
 
     it("details a space the conversation touched earlier without being asked", async () => {
@@ -326,23 +319,11 @@ describe("a turn across the acting set", () => {
       expect(res.status).toBe(202);
       await drainTurns();
       await drainTurns();
-      expect(await touched(sessionId)).toEqual([]);
+      expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
     });
   });
 
   describe("the origin space (`spaceId`)", () => {
-    const touchedBy = async (sessionId: string) =>
-      (
-        await db
-          .select({ spaceId: chatSessionSpaces.spaceId })
-          .from(chatSessionSpaces)
-          .where(eq(chatSessionSpaces.sessionId, sessionId))
-      )
-        .map((row) => row.spaceId)
-        .sort();
-    const rowOf = async (sessionId: string) =>
-      (await db.select().from(chatSessions).where(eq(chatSessions.id, sessionId)))[0]!;
-
     it("is named in the prompt as a fact, and is stored as the origin of a new conversation", async () => {
       const sessionId = mintSessionId();
       const { engine, calls } = scriptedEngine();
@@ -357,9 +338,9 @@ describe("a turn across the acting set", () => {
       expect(calls[0]!.system).toContain(`This conversation was opened in Beta (\`${spaceB}\`).`);
       // The default pins nothing: the turn acts on the organization endpoint.
       expect(new URL(calls[0]!.platformMcp.url).pathname).toBe(`/api/mcp/o/${ctx.orgId}`);
-      expect(await rowOf(sessionId)).toMatchObject({ spaceId: spaceB, restricted: false });
+      expect(await h.sessionRow(sessionId)).toMatchObject({ spaceId: spaceB, restricted: false });
       // The origin space is touched by definition, recorded nowhere else.
-      expect(await touchedBy(sessionId)).toEqual([]);
+      expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
     });
 
     it("names no space in the overview, even with an organization default, storing no origin", async () => {
@@ -375,7 +356,7 @@ describe("a turn across the acting set", () => {
       await drainTurns();
       expect(calls[0]!.system).not.toContain("This conversation was opened in");
       expect(calls[0]!.system).not.toContain("default space");
-      expect(await rowOf(sessionId)).toMatchObject({ spaceId: null, restricted: false });
+      expect(await h.sessionRow(sessionId)).toMatchObject({ spaceId: null, restricted: false });
     });
 
     it("names no space from the overview: nothing stored", async () => {
@@ -386,8 +367,8 @@ describe("a turn across the acting set", () => {
       await drainTurns();
       await drainTurns();
       expect(calls[0]!.system).not.toContain("This conversation was opened in");
-      expect(await rowOf(sessionId)).toMatchObject({ spaceId: null, restricted: false });
-      expect(await touchedBy(sessionId)).toEqual([]);
+      expect(await h.sessionRow(sessionId)).toMatchObject({ spaceId: null, restricted: false });
+      expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
     });
 
     it("is read from the turn body only when the turn creates the conversation", async () => {
@@ -418,11 +399,11 @@ describe("a turn across the acting set", () => {
       expect([...(await tokenSpaceIds(calls[0]!))!].sort()).toEqual(
         [ctx.defaultSpaceId, spaceB].sort(),
       );
-      expect(await rowOf(sessionId)).toMatchObject({
+      expect(await h.sessionRow(sessionId)).toMatchObject({
         spaceId: ctx.defaultSpaceId,
         restricted: false,
       });
-      expect(await touchedBy(sessionId)).toEqual([]);
+      expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
     });
 
     it("does not validate them on a turn of an existing conversation", async () => {
@@ -437,7 +418,7 @@ describe("a turn across the acting set", () => {
       expect(res.status).toBe(202);
       await drainTurns();
       await drainTurns();
-      expect(await rowOf(sessionId)).toMatchObject({ spaceId: null, restricted: false });
+      expect(await h.sessionRow(sessionId)).toMatchObject({ spaceId: null, restricted: false });
     });
 
     it("refuses an invalid origin with a 400 naming the field, before anything is written", async () => {
@@ -452,9 +433,7 @@ describe("a turn across the acting set", () => {
         expect(res.status).toBe(400);
         expect(((await res.json()) as { param?: string }).param).toBe(param);
         expect(calls).toEqual([]);
-        expect(await db.select().from(chatSessions).where(eq(chatSessions.id, sessionId))).toEqual(
-          [],
-        );
+        expect(await h.sessionRow(sessionId)).toBeUndefined();
       }
     });
   });
@@ -504,7 +483,7 @@ describe("a turn across the acting set", () => {
           reach.filter((grant) => grant.id === spaceB),
         ),
       );
-      const [row] = await db.select().from(chatSessions).where(eq(chatSessions.id, sessionId));
+      const row = await h.sessionRow(sessionId);
       expect(row).toMatchObject({ spaceId: spaceB, restricted: true });
     });
 
@@ -630,14 +609,6 @@ describe("a turn across the acting set", () => {
   });
 
   describe("recording the spaces it touches", () => {
-    const touched = async (sessionId: string) =>
-      (
-        await db
-          .select({ spaceId: chatSessionSpaces.spaceId })
-          .from(chatSessionSpaces)
-          .where(eq(chatSessionSpaces.sessionId, sessionId))
-      ).map((row) => row.spaceId);
-
     async function organizationOf(sessionId: string, reachable: ReachableSpaceGrant[] = reach) {
       const { res, calls } = await turn(sessionId, {}, reachable);
       expect(res.status).toBe(202);
@@ -667,9 +638,9 @@ describe("a turn across the acting set", () => {
       if (typeof record !== "function") throw new Error("missing recorder");
       await expect(record(spaceC)).rejects.toThrow("outside the turn");
       await record(ctx.defaultSpaceId);
-      expect(await touched(sessionId)).toEqual([]);
+      expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
       await record(spaceB);
-      expect(await touched(sessionId)).toEqual([spaceB]);
+      expect(await h.touchedSpacesOf(sessionId)).toEqual([spaceB]);
     });
 
     it("records a named space once, notifies on growth only, and reads the space of a URI", async () => {
@@ -688,7 +659,7 @@ describe("a turn across the acting set", () => {
       } finally {
         notified.mockRestore();
       }
-      expect(await touched(sessionId)).toEqual([spaceB]);
+      expect(await h.touchedSpacesOf(sessionId)).toEqual([spaceB]);
 
       // Only files are looked up: a missing one, or no file at all, has no space.
       expect(await organization.fileSpace("appfile://file_missing00")).toBeUndefined();
@@ -933,7 +904,7 @@ describe("a turn across the acting set", () => {
 
       expect(requests[0]!.spaces.map((space) => space.id)).toEqual([ctx.defaultSpaceId, spaceB]);
       expect([...requests[0]!.spaces[1]!.permissions]).toContain("agents:write");
-      expect(await touched(sessionId)).toEqual([spaceB]);
+      expect(await h.touchedSpacesOf(sessionId)).toEqual([spaceB]);
     });
   });
 });

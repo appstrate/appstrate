@@ -5,7 +5,6 @@ import {
   boundTranscriptEntry,
   publicTranscriptEntrySchema,
   toPublicTranscriptEntry,
-  transcriptEntryBody,
   transcriptEntryBodySchema,
   TRANSCRIPT_VERSION,
   type TranscriptEntry,
@@ -147,14 +146,6 @@ describe("toPublicTranscriptEntry", () => {
   it("serves other entries as they are", () => {
     const entry = { ...toolResponse, id: "8" } as TranscriptEntry;
     expect(toPublicTranscriptEntry(entry)).toBe(entry);
-  });
-});
-
-describe("transcriptEntryBody", () => {
-  it("drops the position only", () => {
-    const body = transcriptEntryBody({ ...toolResponse, id: "9" } as TranscriptEntry);
-    expect(body).toEqual(toolResponse);
-    expect(parse(body).success).toBe(true);
   });
 });
 

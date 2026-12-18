@@ -36,6 +36,7 @@ import {
   setPermissionDenialHandler,
 } from "@appstrate/core/permissions";
 import { createChatRouter } from "../src/routes.ts";
+import { STALE_MARKER_MIN_AGE_MS } from "../src/turn-claim.ts";
 import { appendTranscriptEntry } from "../../../apps/api/src/services/state/transcript.ts";
 import { buildChatPlatformDeps } from "../src/platform-services.ts";
 
@@ -176,6 +177,7 @@ describe("chat sessions", () => {
       };
       expect(page.hasMore).toBe(true);
       expect(page.data.map((entry) => entry.id)).toEqual([String(ids[0]), String(ids[1])]);
+      expect(first.headers.get("Link")).toContain(`after=${ids[1]}`);
       expect(JSON.stringify(page.data)).not.toContain("sig-");
       expect(page.data[0]!.parts[0]).toEqual({ type: "reasoning", content: "hmm" });
 
@@ -532,6 +534,12 @@ describe("chat sessions", () => {
       // Restating the limit changes nothing, so the turn does not stand in the way.
       expect((await patch(ctx, created.id, { restricted: true })).status).toBe(204);
       expect(await restrictedOf(created.id)).toBe(true);
+      // A marker past the turn deadline is a dead process's: it no longer stands in the way.
+      await db
+        .update(chatSessions)
+        .set({ updatedAt: new Date(Date.now() - STALE_MARKER_MIN_AGE_MS - 1_000) })
+        .where(eq(chatSessions.id, created.id));
+      expect((await patch(ctx, created.id, { restricted: false })).status).toBe(204);
     });
   });
 
