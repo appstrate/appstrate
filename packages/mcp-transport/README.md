@@ -1,6 +1,7 @@
 # `@appstrate/mcp-transport`
 
-Thin adapter on top of the official `@modelcontextprotocol/sdk` that lets
+Thin adapter on top of the official MCP TypeScript SDK
+(`@modelcontextprotocol/server` and `@modelcontextprotocol/client`) that lets
 Appstrate components register their tools and consume them through the
 **Model Context Protocol** wire format with zero bespoke JSON-RPC code.
 
@@ -54,70 +55,75 @@ const result = await pair.client.callTool({
 await pair.close();
 ```
 
-### Build a Server without an in-process client
+### Serve tools over HTTP
 
-When you need to expose tools over an HTTP/stdio/subprocess transport,
-use `createMcpServer()` directly:
-
-A stateless endpoint builds a fresh pair per request. `parseMcpPost` reads
-the body once and tells whether a request asked for progress; answer JSON
-unless it did, and let `serveStatelessPost` serve it — it closes the pair at
-once for JSON, and only once the stream is over for SSE:
+A stateless endpoint builds a fresh server per POST. `parseMcpPost` reads the
+body once and tells whether a request asked for progress:
 
 ```ts
-import { createMcpServer, parseMcpPost, serveStatelessPost } from "@appstrate/mcp-transport";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { parseMcpPost, serveDualEraPost } from "@appstrate/mcp-transport";
 
 app.post("/mcp", async (c) => {
   const body = await c.req.arrayBuffer();
-  const post = parseMcpPost(body);
-  const server = createMcpServer(tools, { name: "my-server", version: "1.0" });
-  const transport = new WebStandardStreamableHTTPServerTransport({
-    sessionIdGenerator: undefined, // stateless
-    enableJsonResponse: !post?.requestsProgress, // SSE only when progress was asked for
-  });
-  const request = new Request(c.req.url, { method: "POST", headers: c.req.raw.headers, body });
-  return serveStatelessPost(server, transport, request, post);
+  return serveDualEraPost(
+    {
+      tools,
+      serverInfo: { name: "my-server", version: "1.0" },
+      options: {}, // resources, prompts, skills, instructions
+      request: c.req.raw,
+      body,
+      post: parseMcpPost(body),
+    },
+    logger,
+  );
 });
 ```
 
-The sidecar (`runtime-pi/sidecar/mcp.ts`) and the platform's run-tools server
-(`apps/api/src/services/run-tools-mcp.ts`) serve POSTs this way, on the 2025 era
-only. The platform's MCP module router serves both eras: 2025 requests this way
-(`serveAuthenticatedStatelessPost`), 2026-07-28 ones on the v2 SDK's
-`createMcpHandler`, both from one `createMcpSurface`. A tool handler reports progress without risking its
-result with `notifyDetached(extra, notification, onError)`, and a client
-requests it per call with `callTool(args, { onProgress })` — which also turns
-the call's timeout into an idle timeout.
+A tool handler reports progress without risking its result with
+`notifyDetached(extra, notification, onError)`, and a client requests it per
+call with `callTool(args, { onProgress })` — which also turns the call's
+timeout into an idle timeout.
 
 ## API surface
 
-### `createMcpServer(tools, info?)`
+### `serveModernPost(post, logger)` / `serveDualEraPost(post, logger)`
 
-Builds an SDK `Server` with `tools/list` + `tools/call` handlers wired to
-the supplied registry. Validates each descriptor (non-empty name, valid
-character set, `inputSchema.type === "object"`) and rejects duplicates.
+One authenticated POST served by the v2 SDK `Server` built from `tools` and
+the providers. Each registered descriptor is validated (non-empty name, valid
+character set, `inputSchema.type === "object"`) and duplicates are rejected;
+a registration error throws to the caller.
 
-### `createMcpSurface(tools, options)`
+- `serveModernPost` serves MCP 2026-07-28 alone (`createMcpHandler`, a 2025
+  request refused). The sidecar's `/mcp` (`runtime-pi/sidecar/mcp.ts`) is
+  served this way.
+- `serveDualEraPost` also serves a 2025 request (`isLegacyRequest`, or a body
+  that did not parse) on the same server, over a stateless transport that
+  answers JSON unless a progress token asks for SSE. The platform's `/api/mcp`
+  and its run MCP server (`/internal/mcp`, `apps/api/src/services/run-tools-mcp.ts`)
+  are served this way.
 
-The SDK-neutral half of `createMcpServer`: the capabilities, instructions and
-`methods`, one handler per MCP method name (`tools/list`, `resources/read`,
-`skills/get`, ...; resources, prompts and skills only when their provider is
-given), with descriptors validated and duplicates rejected. `methodEntries(surface)`
-lists them as `(method, handler)` pairs for a server built on another SDK to
-register in a loop.
+Descriptors and results go out verbatim on 2026-07-28. On 2025 the SDK's own
+codec carries a 2026-07-28 tool down: an `outputSchema` whose root is not an
+object (SEP-2106) is listed wrapped as `{result: <schema>}`, and the tool's
+`structuredContent` sent as `{result: <value>}`. The output is validated
+against the tool's own schema on either era. A resource provider answers an
+unknown resource with `ResourceNotFoundError`, which goes out as `-32602`
+with `data.uri` on both eras (the provider contracts: `src/surface.ts`). On
+2026-07-28, out-of-band errors are logged: a request the SDK refused (4xx) at
+debug, any other as a fault.
 
 ### `createInProcessPair(tools, options?)`
 
-Convenience: returns `{ server, client, close }` where both halves are
-already connected via `InMemoryTransport.createLinkedPair()`. Used for
-first-party tools where subprocess overhead is unjustifiable.
+The same server, in-process, with a v2 SDK `Client` connected to it on the
+`initialize` handshake over `InMemoryTransport.createLinkedPair()`: returns
+`{ client, close }`. Used for first-party tools where subprocess overhead is
+unjustifiable.
 
 ### `createMcpHttpClient(url, options?)`
 
-A connected `AppstrateMcpClient` over Streamable HTTP, on the v2 client SDK
-(`@modelcontextprotocol/client`). This section is the reference for how it
-picks a **protocol era**; other documents link here rather than restate it.
+A connected `AppstrateMcpClient` over Streamable HTTP, on the v2 client SDK.
+This section is the reference for how it picks a **protocol era**; other
+documents link here rather than restate it.
 
 - **Negotiation** is the SDK's `'auto'` mode: a `server/discover` probe in the
   MCP 2026-07-28 shape (stateless; version and identity in each request's
@@ -141,31 +147,50 @@ picks a **protocol era**; other documents link here rather than restate it.
   with a 4xx other than 401/403 is re-probed at once; an outage (refused
   connection, timeout, 5xx) keeps the verdict and surfaces its own error.
 - **`era: "modern"`** pins 2026-07-28 (the SDK's pin mode), for a
-  first-party server modern by construction: the platform's own `/api/mcp`,
-  which the chat reaches in-process. The probe is the whole handshake, under
-  the same 10 s bound: a 5xx, a timeout, an auth refusal or a fault of the
-  injected `fetch` fails the connect as itself, and a server answering with no
-  modern evidence fails it too. `initialize` is never sent, and the verdict
-  cache is neither read nor written.
-- **`era: "legacy"`** skips the probe, for a first-party server legacy by
-  construction: the sidecar's `/mcp`, and the platform's run-tools server
-  the CLI reaches. It neither reads nor writes the verdict cache either.
+  first-party server modern by construction: the sidecar's `/mcp`, and the
+  platform's own `/api/mcp`, which the chat reaches in-process. The probe is
+  the whole handshake, under the same 10 s bound: a 5xx, a timeout, an auth
+  refusal or a fault of the injected `fetch` fails the connect as itself, and
+  a server answering with no modern evidence fails it too. `initialize` is
+  never sent, and the verdict cache is neither read nor written.
 
 `getProtocol()` says which era was negotiated.
 
 **Tools.** `tools/list` pages are raw requests, never the SDK's `listTools()`
 (which answers `[]` to a server advertising no `tools` capability).
-`listTools()` walks every page, up to 64, and throws past that. On a modern
-connection a tool with an invalid `x-mcp-header` is excluded and reported
-through `onWarning`. A server repeating its cursor throws too, never a
-partial list. The definitions of the session's last complete `listTools()`
-are handed to each `callTool`, installed in one swap once the walk ends: a
-failed walk leaves them untouched, a call made mid-walk sees the previous set,
-and `listToolsPage()` only reads. The SDK validates the output against the
-tool's `outputSchema` in both eras, and on a modern connection mirrors
-`x-mcp-header` parameters. A modern call made before any listing gets both
-only through the SDK's own recovery, so list first (current consumers do). A
-tool whose `outputSchema` cannot compile is refused before the call is sent. A
+`listTools()` walks every page, up to 64, and throws past that; a server
+repeating its cursor throws too, never a partial list. It answers the usable
+`tools` and the `excluded` ones, each with a one-line reason naming what is
+wrong. One rule, in either era, since every reader (the sidecar, the CLI, the
+server's tool sync) serves or proposes the tools to a run, whose client is on
+2026-07-28 and whose model is handed each input schema: an entry is kept,
+verbatim, when it is a `Tool` as that client reads one (the SDK's `ToolSchema`
+with the wire's `inputSchema.$schema` string and without `execution`, which
+the 2026-07-28 wire deleted: the SDK keeps its per-revision wire schemas
+private), its `inputSchema.properties` and `required`, if any, are an object
+and an array of strings (JSON Schema's own constraint, which the model
+provider may enforce on the whole request), its `x-mcp-header` declarations
+are valid (SEP-2243) and its `outputSchema`, if any, compiles with the SDK's
+validator. `_meta` is not judged: sanitising drops one that is not an object.
+An entry without a name is skipped.
+
+**Limit: one entry can cost the whole list on 2026-07-28.** On a modern
+connection the SDK checks the page against its wire schema before any entry
+is read, so a page holding one entry whose `inputSchema` root is not
+`type: "object"`, or whose `outputSchema` is not a JSON object (`true`, a
+string), fails `listTools()` as a whole: a host lists no tool of that server.
+The error is the SDK's `InvalidResult`, whose message names the entry at fault
+(`invalidResultOf` reads it as one bounded line). On a 2025 connection (every
+stdio, HTTP+SSE and in-process one is), the page is read entry by entry, and
+such an entry is excluded alone.
+
+The definitions of the session's last complete `listTools()` are handed to
+each `callTool`, installed in one swap once the walk ends: a failed walk
+leaves them untouched, a call made mid-walk sees the previous set, and
+`listToolsPage()` only reads. The SDK validates the output against the tool's
+`outputSchema` in both eras, and on a modern connection mirrors `x-mcp-header`
+parameters. A modern call made before any listing gets both only through the
+SDK's own recovery, so list first (current consumers do). A
 `HeaderMismatch` (-32020) on a modern call refreshes the list and resends the
 call once. On a legacy connection -32020 is the server's own error and is
 never resent.
@@ -179,29 +204,54 @@ up to 48 MiB, including the JSON envelope and base64. The same limit applies to 
 on a shared SSE connection, so independent reads can continue for the life of the session.
 Each read fetches the current resource. The client does not retain resource bodies between calls.
 
-`wrapClient(client, transport)` gives the same surface over a connected v1
-SDK `Client`: in-process pairs, stdio subprocesses, the HTTP+SSE transport.
-Their servers are 2025-era by construction. `listTools()` walks the pages
-there too, and the v1 client validates outputs against every page's tools,
-installed only once the walk completes.
+### `connectMcpClient(transport, options?)` / `createMcpSseClient(url, options)` / `wrapClient(client, transport)`
+
+The same `AppstrateMcpClient` surface on the v2 client SDK over any other
+transport: `connectMcpClient` connects over a non-HTTP one (stdio, the
+`SubprocessTransport`) on the SDK's default `initialize` handshake,
+`createMcpSseClient` over the deprecated HTTP+SSE transport, and `wrapClient`
+wraps a `Client` already connected (an in-process pair). Tools are listed and
+called as above, on the era the connection negotiated.
+
+### `exposeTool(tool, { integrationId, namespace, isTaken })`
+
+Turns a listed third-party tool into the one its host serves: named
+`{namespace}__{name}`, sanitised (`sanitiseToolDescriptor`, which leaves an
+`outputSchema` of any root shape as it is, descriptions aside), stamped with
+its integration. It answers `name_collision` instead when no free name is
+left. The definition was judged when its page was read: a host reports a
+`listTools()` exclusion as `invalid_definition`, its reason as the `detail`.
+Sanitising only drops, truncates or strips, so what it emits is still a
+definition the rule keeps. The sidecar's `McpHost` and the CLI's
+`run --local` go through it; a host's own tools do not.
 
 ### `@appstrate/mcp-transport/testing`
 
 Fake servers of each era as `Request → Response` handlers, for consumer
-tests: `legacyMcpHandler` (v1 SDK, stateless), `modernMcpHandler` (written
-from the 2026-07-28 spec; `legacy` makes it dual-era, `refuseFirst` answers
--32022 first), both paginating by `pageSize`, `handlerFetch`, and
-`forgetProtocolEras()` to reset the per-endpoint era cache between tests.
+tests: `legacyMcpHandler` (this package's server on its 2025 leg; stateless
+unless `stateful`, JSON unless `sse`), `modernMcpHandler` (written from the
+2026-07-28 spec; `legacy` makes it dual-era, `refuseFirst` answers -32022
+first), both paginating by `pageSize`, `inProcessTransport`, `handlerFetch`,
+and `forgetProtocolEras()` to reset the per-endpoint era cache between tests.
+`modernMcpRequestInit(method, params, options)` is the 2026-07-28 request a
+test sends a server of its own (`_meta` and the mirrored headers), and
+`compileOutputSchema` the engine a served tool's `structuredContent` is
+checked with.
 
 ### Re-exports from the SDK
 
+The errors a provider throws and the types it returns, from the v2 SDK, so a
+consumer needs no dependency of its own on it:
+
 ```ts
-import { McpError, ErrorCode } from "@appstrate/mcp-transport";
-import type { CallToolResult, Tool } from "@appstrate/mcp-transport";
+import { ProtocolError, ProtocolErrorCode, ResourceNotFoundError } from "@appstrate/mcp-transport";
+import type { CallToolResult, ReadResourceResult, Tool } from "@appstrate/mcp-transport";
 ```
 
-For everything else — server transports, request schemas — import directly
-from `@modelcontextprotocol/sdk` (the server side stays on v1).
+A `ProtocolError` a handler throws reaches the client with its code, message
+and `data` on either era; any other error is an internal error (-32603). For
+anything else, import from `@modelcontextprotocol/server` or
+`@modelcontextprotocol/client` directly.
 
 ## Stability
 

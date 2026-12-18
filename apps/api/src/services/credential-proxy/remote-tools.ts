@@ -7,7 +7,6 @@
  * connection at all.
  */
 
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   createMcpHttpClient,
   isRequestTimeout,
@@ -15,6 +14,8 @@ import {
   stripReservedResultMeta,
   toolDefinitionFingerprint,
   type AppstrateMcpClient,
+  type AppstrateTool,
+  type CallToolResult,
   type ToolDescriptorReduction,
 } from "@appstrate/mcp-transport";
 import { createCache } from "@appstrate/core/cache";
@@ -64,7 +65,6 @@ import {
   mcpServerFailure,
   proxiedMcpOperation,
   untilAborted,
-  untrustedFields,
   untrustedText,
   type RemoteAccess,
 } from "./mcp-over-proxy.ts";
@@ -97,7 +97,7 @@ const MAX_CACHED_CATALOGS = 128;
 
 /** A sanitised descriptor and the steps that brought it within the schema budget. */
 interface SanitisedTool {
-  tool: Tool;
+  tool: AppstrateTool;
   reduced: ToolDescriptorReduction[];
   /** Of the descriptor as listed, before sanitising: what the organization approves. */
   fingerprint: string;
@@ -291,7 +291,8 @@ export async function withConnectOffers<E>(
  */
 export function offeredRemoteToolNames(
   manifest: IntegrationManifest,
-  listed: readonly (Pick<Tool, "name" | "description"> & { fingerprint?: string })[] | undefined,
+  listed:
+    readonly (Pick<AppstrateTool, "name" | "description"> & { fingerprint?: string })[] | undefined,
   policy: ToolSpacePolicy,
 ): Set<string> {
   const open = allowsUndeclaredTools(manifest);
@@ -361,11 +362,6 @@ export async function withMcpSession<T>(
         client = await createMcpHttpClient(url, {
           fetch: operation.fetch,
           signal: operation.signal,
-          onWarning: (message, data) =>
-            logger.warn(untrustedText(message), {
-              integrationId: input.integrationId,
-              ...untrustedFields(data),
-            }),
         });
         return use(client, operation.signal);
       })(),
@@ -393,9 +389,9 @@ interface ServerTool {
   name: string;
   description?: string;
   title?: string;
-  input_schema: Tool["inputSchema"];
+  input_schema: AppstrateTool["inputSchema"];
   /** Present when the server declares one. */
-  output_schema?: NonNullable<Tool["outputSchema"]>;
+  output_schema?: NonNullable<AppstrateTool["outputSchema"]>;
   /** The schema shown is partial: the budget steps applied, in order. Absent when none was. */
   schema_reduced?: ToolDescriptorReduction[];
 }
@@ -479,12 +475,12 @@ export async function listRemoteTools(
     described === undefined ? (input.cachedOnly ? "not_cached" : "timeout") : undefined;
   if (described === undefined && !input.signal.aborted && !input.cachedOnly) {
     const load = async () => {
-      let listed: { tools: Tool[]; truncated: boolean } | undefined;
+      let listed: Awaited<ReturnType<typeof listToolPages>> | undefined;
       const catalog = await withMcpSession(
         { ...input, connectionId, timeoutMs: timeouts.listMs, signal: null },
         url,
         async (client, signal) => {
-          listed = await listToolPages(client, signal);
+          listed = await listToolPages(client, signal, input.integrationId);
           return boundedCatalog(
             listed.tools.map((tool) => ({
               ...sanitiseToolDescriptor(tool),
@@ -594,7 +590,7 @@ export async function listRemoteTools(
 }
 
 /** The server's display name for a sanitised tool: `title`, else `annotations.title`, if not blank. */
-function serverTitle(tool: Tool): Pick<ServerTool, "title"> {
+function serverTitle(tool: AppstrateTool): Pick<ServerTool, "title"> {
   const title = [tool.title, tool.annotations?.title]
     .map((candidate) => candidate?.trim())
     .find(Boolean);

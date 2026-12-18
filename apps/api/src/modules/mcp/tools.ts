@@ -30,18 +30,22 @@
  * — the org comes from the URL/token, and the org-context middleware pins it.
  */
 
-import { DEFAULT_REQUEST_TIMEOUT_MSEC } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
+  DEFAULT_REQUEST_TIMEOUT_MSEC,
   notifyDetached,
+  ProtocolError,
+  ProtocolErrorCode,
   RESOURCE_BLOB_MAX_BYTES,
   RESOURCE_OVERSIZED_NOTE,
   RESOURCE_TEXT_MAX_BYTES,
+  ResourceNotFoundError,
   type AppstrateRequestExtra,
   type AppstrateResourceProvider,
+  type AppstrateTool,
   type AppstrateToolDefinition,
+  type CallToolResult,
   type ReadResourceResult,
+  type Tool,
 } from "@appstrate/mcp-transport";
 import {
   enrichTerminalRunAndWaitStep,
@@ -2381,11 +2385,11 @@ async function readSkillResource(ctx: McpToolContext, uri: string): Promise<Read
   try {
     return await ctx.skills.read(uri);
   } catch (err) {
-    if (!(err instanceof McpError)) throw err;
+    if (!(err instanceof ProtocolError)) throw err;
+    const notFound = err instanceof ResourceNotFoundError;
     throw new ToolRefusal({
-      code: err.code === RESOURCE_NOT_FOUND_ERROR_CODE ? "not_found" : "invalid_argument",
-      error:
-        err.code === RESOURCE_NOT_FOUND_ERROR_CODE ? `Skill file not found: ${uri}` : err.message,
+      code: notFound ? "not_found" : "invalid_argument",
+      error: notFound ? `Skill file not found: ${uri}` : err.message,
       arguments: ["uri"],
     });
   }
@@ -2535,13 +2539,10 @@ function buildFileResourceReader(ctx: McpToolContext): {
   };
 }
 
-/** JSON-RPC code for an unknown resource (MCP 2025-11-25, resources "Error Handling"). */
-export const RESOURCE_NOT_FOUND_ERROR_CODE = -32002;
-
 /**
  * `resources/read` for `appfile://` URIs: a refusal is a JSON-RPC error here, as
  * the resource protocol has no tool-result channel. A file that does not
- * resolve is `-32002`; a malformed URI is `-32602`. No `list()`: files surface
+ * resolve is a {@link ResourceNotFoundError}; a malformed URI is `-32602`. No `list()`: files surface
  * only via `resource_link`, so `resources/list` is empty.
  */
 export function buildFileResourceProvider(ctx: McpToolContext): AppstrateResourceProvider {
@@ -2551,11 +2552,8 @@ export function buildFileResourceProvider(ctx: McpToolContext): AppstrateResourc
       reader.read(uri).catch((err: unknown) => {
         if (!(err instanceof ToolRefusal)) throw err;
         const { code, error } = err.refusal;
-        throw new McpError(
-          code === "not_found" ? RESOURCE_NOT_FOUND_ERROR_CODE : ErrorCode.InvalidParams,
-          error,
-          { uri },
-        );
+        if (code === "not_found") throw new ResourceNotFoundError(uri, error);
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error, { uri });
       }),
   };
 }
@@ -2849,7 +2847,7 @@ function spaceIdProperty(
   spaces: OrgWideSpaces,
   kind: (typeof TOOL_SPACE_RULES)[McpToolName]["kind"],
   perOperation: boolean,
-): Record<string, unknown> {
+): { type: "string"; enum?: string[]; description: string } {
   const reached = describeSpaceList(spaces.reachable);
   let description: string;
   if (kind === "search")
@@ -2926,7 +2924,7 @@ function withSpaceArgument(
     need === null || space.surface[need];
   const granted = grantedSpaces(spaces, holds(act));
   const schema = tool.descriptor.inputSchema;
-  const descriptor: Tool = {
+  const descriptor: AppstrateTool = {
     ...tool.descriptor,
     // Leading: clients cap long descriptions, and this is the part that varies.
     description: granted

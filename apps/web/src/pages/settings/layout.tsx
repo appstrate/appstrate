@@ -15,14 +15,15 @@ import { OrgPagesOutlet } from "../../components/route-gate";
 import { SettingsPageActionTargetProvider } from "../../components/settings/settings-page-actions";
 import { RailLink } from "../../components/settings/rail-link";
 import { RailGroup, SETTINGS_PAGE_WIDTH } from "../../components/settings/rail-shell";
-import { ShellPageHeading } from "../../components/shell-page-heading";
-import { ShellHeaderActions, ShellHeaderTabs } from "../../components/shell-header-slots";
+import { PageHeading, PAGE_TITLE_CLASS } from "../../components/page-header";
+import { SpaceSettingsHeading } from "../../components/space-name";
 import { Tabs } from "@appstrate/ui/components/tabs";
-import { HeaderTabBar } from "../../components/detail-tabs";
+import { cn } from "@appstrate/ui/cn";
+import { CollectionTabs, ContentTabBar } from "../../components/detail-tabs";
 import {
   PlaceholderRows,
+  SettingsHeadSkeleton,
   SettingsSkeleton,
-  UnderlineTabsSkeleton,
 } from "../../components/loading-skeletons";
 import { useCurrentOrgId, useCurrentSpaceId } from "../../hooks/use-scope";
 import { useRouteHandle } from "../../hooks/use-route-handle";
@@ -34,9 +35,11 @@ import {
 import type { SettingsScope } from "../../lib/route-access";
 import { settingsSectionKey } from "../../lib/settings-section";
 import {
-  SETTINGS_RAIL_PLACEHOLDER,
-  SETTINGS_TRAIL_ROOT_KEY,
+  SCOPE_LABEL_KEYS,
+  SETTINGS_RAIL_ROWS,
   settingsTabsAt,
+  settingsTrail,
+  type RailScope,
 } from "../../lib/settings-surface";
 import {
   activeSettingsItem,
@@ -44,6 +47,7 @@ import {
   settingsContentKey,
   type SettingsNavItem,
   type SettingsNavSection,
+  type SettingsNavTab,
 } from "./navigation";
 import { useSettingsSections } from "./use-settings-sections";
 import { useRailReady, useSectionListIsPage, useSettingsAddress } from "./use-settings-shell";
@@ -62,7 +66,7 @@ export function RailGroups({
   asList,
   leading: Leading,
 }: {
-  scopes: readonly SettingsScope[];
+  scopes: readonly RailScope[];
   sections: SettingsNavSection[];
   activeItem: SettingsNavItem | undefined;
   ready: boolean;
@@ -76,11 +80,17 @@ export function RailGroups({
     // One run of groups, no rule between them: a group's title marks its scope.
     <div className="flex-1 [&>section+section]:pt-0">
       {Leading && <Leading ready={ready} asList={asList} />}
-      {ready
-        ? sections.map((section) => (
-            <RailGroup key={section.scope} title={label(section.labelKey)}>
-              <nav className="mt-1.5 flex flex-col gap-0.5" aria-label={label(section.labelKey)}>
-                {section.items.map((item) => (
+      {scopes.map((scope) => {
+        const title = label(SCOPE_LABEL_KEYS[scope]);
+        const items = ready
+          ? sections.find((section) => section.scope === scope)?.items
+          : undefined;
+        if (ready && !items) return null;
+        return (
+          <RailGroup key={scope} title={title}>
+            {items ? (
+              <nav className="mt-1.5 flex flex-col gap-0.5" aria-label={title}>
+                {items.map((item) => (
                   <RailLink
                     key={item.to}
                     item={item}
@@ -90,16 +100,12 @@ export function RailGroups({
                   />
                 ))}
               </nav>
-            </RailGroup>
-          ))
-        : scopes.map((scope) => {
-            const group = SETTINGS_RAIL_PLACEHOLDER[scope];
-            return (
-              <RailGroup key={scope} title={label(group.labelKey)}>
-                <PlaceholderRows rows={group.rows} asList={asList} />
-              </RailGroup>
-            );
-          })}
+            ) : (
+              <PlaceholderRows rows={SETTINGS_RAIL_ROWS[scope]} asList={asList} />
+            )}
+          </RailGroup>
+        );
+      })}
     </div>
   );
 }
@@ -123,21 +129,48 @@ function SectionTrail({ entries }: { entries: BreadcrumbEntry[] }) {
   return null;
 }
 
+/** A space entry's own tabs: a lighter row of links under the row of entries, the URL's marked. */
+function EntryTabs({
+  item,
+  pathname,
+}: {
+  item: SettingsNavItem & { tabs: readonly SettingsNavTab[] };
+  pathname: string;
+}) {
+  const { t } = useTranslation("settings");
+  return (
+    <div className="mb-6">
+      <CollectionTabs
+        value={item.tabs.find((tab) => tab.to === pathname)?.to ?? ""}
+        options={item.tabs.map((tab) => ({ value: tab.to, label: t(tab.labelKey) }))}
+        label={t(item.labelKey)}
+        hrefOf={(to) => to}
+      />
+    </div>
+  );
+}
+
+const hasTabs = (
+  item: SettingsNavItem | undefined,
+): item is SettingsNavItem & { tabs: readonly SettingsNavTab[] } => !!item?.tabs;
+
 /**
- * The page under a settings entry: heading, pills and actions in the header, its tabs, its trail,
- * and the keyed outlet. An address the rail lists no entry for draws the outlet alone, whose own
- * gate says why.
+ * The page under a settings entry, Studio-style: the shell header carries the trail alone, the
+ * content opens on the title (its one `<h1>`), the actions at its right. A space's settings, which
+ * no rail lists, title the page « Réglages de l'espace », the space beside it, and carry their
+ * entries as a row of tabs, an entry's own tabs under it; the entry is named by an `<h2>` there
+ * (seen only on a page under it, a webhook, its pills beside it). An address the rail lists no
+ * entry for draws the outlet alone (a space's row of entries stays), whose own gate says why.
  */
 export function SettingsPane({
   scopes,
   sections,
   ready,
-  wide = false,
 }: {
+  /** The shell's scopes: an address whose route names none (`settingsScope`) reads as the first, if any. */
   scopes: readonly SettingsScope[];
   sections: SettingsNavSection[];
   ready: boolean;
-  wide?: boolean;
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const { pathname } = useLocation();
@@ -150,73 +183,75 @@ export function SettingsPane({
   const pageTrail = useStore(breadcrumbStore, (s) => s.entries);
 
   const activeItem = activeSettingsItem(sections, pathname);
-  const activeTab = activeItem?.tabs?.find((tab) => tab.to === pathname);
+  const onTab = activeItem?.tabs?.some((tab) => tab.to === pathname) ?? false;
   const sectionKey = settingsSectionKey(activeItem, pathname);
   const subPageTitle =
-    activeItem && !activeTab && pathname !== activeItem.to
+    activeItem && !onTab && pathname !== activeItem.to
       ? pageTrail[pageTrail.length - 1]?.label
       : undefined;
-  const placeholderTabs = settingsTabsAt(pathname);
   const { settingsScope } = useRouteHandle();
   const contentKey = settingsContentKey(settingsScope, orgId, spaceId);
   const scope = settingsScope ?? scopes[0];
-  const rootKey = scope ? SETTINGS_TRAIL_ROOT_KEY[scope] : null;
-  const root: BreadcrumbEntry[] =
-    scope && rootKey ? [{ label: t(rootKey), href: address.index(scope) }] : [];
+  const workspace = scope === "workspace";
+  const entries = sections.flatMap((section) => section.items);
 
-  return (
+  // Until the permissions land no entry is reachable, so none is active yet: the head's places
+  // that depend on them (title of an entry, tab rows) are held rather than pushed in later.
+  const head = !ready ? (
+    <SettingsHeadSkeleton workspace={workspace} entryTabs={settingsTabsAt(pathname)?.length} />
+  ) : workspace ? (
     <>
-      {sectionKey && <SectionTrail entries={[...root, { label: t(sectionKey) }]} />}
-      {/* Until the permissions land no entry is reachable, so none is active yet: the heading's
-          place is held, and the tab row's on an entry with tabs, rather than pushed in later. */}
-      {!ready && (
-        <>
-          <ShellPageHeading title={undefined} />
-          {placeholderTabs && (
-            <ShellHeaderTabs>
-              <UnderlineTabsSkeleton count={placeholderTabs.length} />
-            </ShellHeaderTabs>
-          )}
-        </>
-      )}
-      {activeItem && (
-        <>
-          <ShellPageHeading
-            title={
-              subPageTitle ? (
-                <span className="break-all">{subPageTitle}</span>
-              ) : (
-                t(activeItem.labelKey)
-              )
-            }
-            aside={<div ref={setBadgeTarget} className="flex shrink-0 items-center gap-2" />}
-          />
-          <ShellHeaderActions>
-            <div ref={setActionTarget} data-page-actions className="flex items-center gap-2" />
-          </ShellHeaderActions>
-        </>
-      )}
-      {activeItem?.tabs && (
-        <Tabs value={activeTab?.to ?? null}>
-          <HeaderTabBar
-            tabs={activeItem.tabs.map((tab) => ({
-              value: tab.to,
-              label: t(tab.labelKey),
-              href: tab.to,
+      <SpaceSettingsHeading actionsRef={setActionTarget} />
+      {entries.length > 0 && (
+        <Tabs value={activeItem?.to ?? null}>
+          <ContentTabBar
+            label={t("workspaceSettings.title")}
+            tabs={entries.map((item) => ({
+              value: item.to,
+              label: t(item.labelKey),
+              href: item.to,
             }))}
           />
         </Tabs>
       )}
-      <div
-        key={contentKey}
-        data-settings-content-scope={scope}
-        className={wide ? undefined : SETTINGS_PAGE_WIDTH}
-      >
+      {hasTabs(activeItem) && <EntryTabs item={activeItem} pathname={pathname} />}
+      {activeItem && (
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-x-3 gap-y-1",
+            subPageTitle && "mb-4 min-h-9",
+          )}
+        >
+          <h2 className={subPageTitle ? cn("break-all", PAGE_TITLE_CLASS) : "sr-only"}>
+            {subPageTitle ?? t(activeItem.labelKey)}
+          </h2>
+          {/* Where a page under the entry portals its status pills (`SettingsPageBadges`). */}
+          <div ref={setBadgeTarget} className="flex shrink-0 items-center gap-2 empty:hidden" />
+        </div>
+      )}
+    </>
+  ) : (
+    activeItem && (
+      <PageHeading
+        variant="collection"
+        title={
+          subPageTitle ? <span className="break-all">{subPageTitle}</span> : t(activeItem.labelKey)
+        }
+        actionsRef={setActionTarget}
+      />
+    )
+  );
+
+  return (
+    <div className={SETTINGS_PAGE_WIDTH}>
+      {sectionKey && <SectionTrail entries={settingsTrail(t, scope, address.index, sectionKey)} />}
+      {head}
+      <div key={contentKey} data-settings-content-scope={scope}>
         <SettingsPageActionTargetProvider target={actionTarget} badgeTarget={badgeTarget}>
           <OrgPagesOutlet />
         </SettingsPageActionTargetProvider>
       </div>
-    </>
+    </div>
   );
 }
 

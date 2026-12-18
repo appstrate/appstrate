@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect } from "bun:test";
-import { ErrorCode, McpError, ResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { afterEach, describe, it, expect } from "bun:test";
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
+import { ResultSchema } from "@modelcontextprotocol/core";
 import {
   createInProcessPair,
   createMcpHttpClient,
-  createMcpServer,
-  parseMcpPost,
-  serveStatelessPost,
   wrapClient,
   type AppstrateResourceProvider,
   type AppstrateSkillProvider,
 } from "../src/index.ts";
-import { handlerFetch } from "../src/testing.ts";
+import { forgetProtocolEras, handlerFetch, legacyMcpHandler } from "../src/testing.ts";
+import { createServer } from "../src/server.ts";
 import type { SkillEntry } from "@appstrate/core/skill-uri";
 
 const ENTRY: SkillEntry = {
@@ -36,11 +34,11 @@ const skills = {
   list: () => [ENTRY],
   get: (uri: string) => {
     if (uri === ENTRY.uri) return ENTRY;
-    throw new McpError(ErrorCode.InvalidParams, `Unknown skill: ${uri}`);
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown skill: ${uri}`);
   },
 };
 
-describe("createMcpServer — skills extension (SEP-2640)", () => {
+describe("createInProcessPair — skills extension (SEP-2640)", () => {
   it("declares the extension next to the resources capability", async () => {
     const pair = await createInProcessPair([], { resources, skills });
     try {
@@ -84,8 +82,8 @@ describe("createMcpServer — skills extension (SEP-2640)", () => {
           () => undefined,
           (e: unknown) => e,
         );
-        expect(err).toBeInstanceOf(McpError);
-        expect((err as McpError).code).toBe(ErrorCode.InvalidParams);
+        expect(err).toBeInstanceOf(ProtocolError);
+        expect((err as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams);
       }
     } finally {
       await pair.close();
@@ -101,35 +99,26 @@ describe("createMcpServer — skills extension (SEP-2640)", () => {
           () => undefined,
           (e: unknown) => e,
         );
-      expect(err).toBeInstanceOf(McpError);
-      expect((err as McpError).code).toBe(ErrorCode.MethodNotFound);
+      expect(err).toBeInstanceOf(ProtocolError);
+      expect((err as ProtocolError).code).toBe(ProtocolErrorCode.MethodNotFound);
     } finally {
       await pair.close();
     }
   });
 
   it("rejects a skill provider without a resource provider", () => {
-    expect(() => createMcpServer([], undefined, { skills })).toThrow(
+    expect(() => createServer([], { name: "t", version: "0" }, { skills })).toThrow(
       "the skills extension requires a resource provider",
     );
   });
 });
 
-/** A stateless HTTP server on the v1 SDK answering with `skills`. */
+// Each HTTP connect negotiates and remembers the endpoint legacy: forgotten for the next file.
+afterEach(() => forgetProtocolEras());
+
+/** A stateless 2025-era HTTP server answering with `skills`. */
 function skillsFetch(provider: AppstrateSkillProvider): typeof fetch {
-  return handlerFetch(async (request) => {
-    if (request.method !== "POST") return new Response(null, { status: 405 });
-    const body = await request.arrayBuffer();
-    return serveStatelessPost(
-      createMcpServer([], undefined, { resources, skills: provider }),
-      new WebStandardStreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-      }),
-      new Request(request.url, { method: "POST", headers: request.headers, body }),
-      parseMcpPost(body),
-    );
-  });
+  return handlerFetch(legacyMcpHandler({ resources, skills: provider }));
 }
 
 describe("AppstrateMcpClient.listSkills", () => {
@@ -149,7 +138,6 @@ describe("AppstrateMcpClient.listSkills", () => {
   it("lists the entries over HTTP, sending `meta` as the request `_meta`", async () => {
     const { provider, metas } = recording();
     const client = await createMcpHttpClient("http://mcp.test/mcp", {
-      era: "legacy",
       fetch: skillsFetch(provider),
     });
     try {
@@ -193,7 +181,6 @@ describe("AppstrateMcpClient.listSkills", () => {
     const seen: unknown[] = [];
     const second = { ...ENTRY, uri: ENTRY.uri.replace("tone", "other") };
     const client = await createMcpHttpClient("http://mcp.test/mcp", {
-      era: "legacy",
       fetch: pagedFetch((params) => {
         seen.push(params);
         return params.cursor === "p2"
@@ -211,7 +198,6 @@ describe("AppstrateMcpClient.listSkills", () => {
 
   it("refuses a server repeating its cursor, with no partial list", async () => {
     const client = await createMcpHttpClient("http://mcp.test/mcp", {
-      era: "legacy",
       fetch: pagedFetch(() => ({ skills: [ENTRY], nextCursor: "again" })),
     });
     try {
@@ -224,7 +210,6 @@ describe("AppstrateMcpClient.listSkills", () => {
   it("accepts an entry whose `resources` is `dynamic`", async () => {
     const dynamic = { ...ENTRY, resources: "dynamic" as const };
     const client = await createMcpHttpClient("http://mcp.test/mcp", {
-      era: "legacy",
       fetch: pagedFetch(() => ({ skills: [ENTRY, dynamic] })),
     });
     try {
@@ -236,7 +221,6 @@ describe("AppstrateMcpClient.listSkills", () => {
 
   it("fails the whole list on a malformed entry", async () => {
     const client = await createMcpHttpClient("http://mcp.test/mcp", {
-      era: "legacy",
       fetch: skillsFetch({
         list: () =>
           [ENTRY, { ...ENTRY, resources: [{ ...ENTRY.resources[0]!, size: "42" }] }] as never,

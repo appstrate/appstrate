@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Validate both structured MCP refusals and the successful REST projection with the SDK validator.
+// Validate both structured MCP refusals and the successful REST projection with the engine the
+// MCP server checks a tool's `structuredContent` with.
 
 import { describe, expect, it } from "bun:test";
-import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
-import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation";
+import { compileOutputSchema } from "@appstrate/mcp-transport/testing";
 import { runAndWaitStepsWithFiles } from "@appstrate/core/run-and-wait-client";
 import { getRunAndWaitOutputSchema } from "../../../../src/modules/mcp/catalog.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 
 await registerTestPlatformApp();
 
-const validate = new AjvJsonSchemaValidator().getValidator(
-  getRunAndWaitOutputSchema() as JsonSchemaType,
-);
+const compiled = compileOutputSchema(getRunAndWaitOutputSchema());
+if (!compiled.ok) throw new Error(compiled.error);
+const { validate } = compiled;
 
 const warning = {
   field: "integrations.@appstrate/gmail",

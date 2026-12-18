@@ -6,8 +6,7 @@
  *   - `api_call` spilling oversized / binary upstream responses to
  *     `resource_link` blocks.
  *
- * The tests reuse the same `rpc()` JSON-RPC helper pattern as
- * `mcp.test.ts` to keep the wire contract honest.
+ * The tests drive the wire with the agent's own requests (`mcpRpc`).
  */
 
 import { createInProcessPair, wrapClient } from "@appstrate/mcp-transport";
@@ -15,6 +14,7 @@ import { McpHost } from "../mcp-host.ts";
 import { describe, it, expect, mock } from "bun:test";
 import { buildSidecarRuntimeDeps, type AppDeps } from "../app.ts";
 import { createTestApp } from "./helpers/authed-app.ts";
+import { mcpRpc, type McpMessage } from "./helpers/mcp-request.ts";
 import { buildApiCallHost } from "./helpers/api-call-host.ts";
 import { type CredentialsResponse } from "../helpers.ts";
 import { noJournal } from "./helpers/call-journal.ts";
@@ -79,34 +79,8 @@ const integResCreds = async (): Promise<CredentialsResponse> => ({
   credentialFieldName: "access_token",
 });
 
-async function rpc(
-  app: ReturnType<typeof createTestApp>,
-  payload: { method: string; params?: Record<string, unknown>; id?: number },
-): Promise<{
-  status: number;
-  json: { result?: unknown; error?: { code: number; message: string } };
-}> {
-  const res = await app.request("/mcp", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      // The sidecar's DNS-rebinding guard requires a recognised Host;
-      // Hono's in-process app.request() does not synthesise one.
-      Host: "localhost",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      method: payload.method,
-      ...(payload.params !== undefined ? { params: payload.params } : {}),
-      id: payload.id ?? 1,
-    }),
-  });
-  return {
-    status: res.status,
-    json: (await res.json()) as { result?: unknown; error?: { code: number; message: string } },
-  };
-}
+const rpc = (app: ReturnType<typeof createTestApp>, payload: McpMessage) =>
+  mcpRpc<{ result?: unknown; error?: { code: number; message: string } }>(app, payload);
 
 describe("POST /mcp — api_call resource spillover", () => {
   it("returns a resource_link block for binary upstream responses", async () => {
@@ -642,14 +616,14 @@ describe("POST /mcp — resources/list + resources/read", () => {
     expect(readResult.contents[0]!.blob).toBeUndefined();
   });
 
-  it("rejects reads for unknown URIs with ResourceNotFound (-32002)", async () => {
+  it("rejects reads for unknown URIs as resource not found (-32602)", async () => {
     const app = await makeResourcesApp();
     const res = await rpc(app, {
       method: "resources/read",
       params: { uri: "appstrate://tool-output/run-test/01HZX0Q3ABCDEFGHJKMNPQRSTV" },
     });
     expect(res.json.error).toBeDefined();
-    expect(res.json.error!.code).toBe(-32002);
+    expect(res.json.error!.code).toBe(-32602);
     expect(res.json.error!.message).toMatch(/Resource not found/);
   });
 
@@ -660,7 +634,7 @@ describe("POST /mcp — resources/list + resources/read", () => {
       params: { uri: "appstrate://tool-output/run-other/01HZX0Q3ABCDEFGHJKMNPQRSTV" },
     });
     expect(res.json.error).toBeDefined();
-    expect(res.json.error!.code).toBe(-32002);
+    expect(res.json.error!.code).toBe(-32602);
   });
 
   it("rejects reads for malformed URIs", async () => {
@@ -670,6 +644,6 @@ describe("POST /mcp — resources/list + resources/read", () => {
       params: { uri: "file:///etc/passwd" },
     });
     expect(res.json.error).toBeDefined();
-    expect(res.json.error!.code).toBe(-32002);
+    expect(res.json.error!.code).toBe(-32602);
   });
 });

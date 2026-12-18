@@ -178,7 +178,7 @@ async function getSkill(
 
 /** What `resources/read` answers for a URI the caller may not read, whether or not it exists. */
 const NOT_FOUND = {
-  error: expect.objectContaining({ code: -32002, data: { uri: expect.any(String) } }),
+  error: expect.objectContaining({ code: -32602, data: { uri: expect.any(String) } }),
 };
 
 const DRAFT_CHANGED = {

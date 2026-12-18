@@ -30,7 +30,7 @@ import { orgHomePath, orgPath, readAddress } from "../lib/addresses";
 import { orgTile } from "../lib/identity-tile-props";
 import { isUnder, type SettingsScope } from "../lib/route-access";
 import { PACKAGE_TYPE_ICON } from "../lib/package-type-icon";
-import { CATALOGUE_KIND_TITLE_KEY } from "../lib/settings-surface";
+import { CATALOGUE_KIND_TITLE_KEY, type RailScope } from "../lib/settings-surface";
 import {
   RailGroups,
   SectionListPage,
@@ -53,7 +53,7 @@ function restOf(pathname: string): string {
 }
 
 const SCOPES = ["organization", "me"] as const satisfies readonly SettingsScope[];
-const NO_SCOPES: readonly SettingsScope[] = [];
+const NO_SCOPES: readonly RailScope[] = [];
 
 /** The catalogue's kinds: each is an address, the view and filters following the reader along it. */
 function CatalogueGroup({ ready, asList }: RailGroupsContext) {

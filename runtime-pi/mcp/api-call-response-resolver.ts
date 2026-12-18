@@ -63,7 +63,7 @@ interface ResultContentBlock {
 interface ToolResult {
   content: ResultContentBlock[];
   isError?: boolean;
-  structuredContent?: Record<string, unknown>;
+  structuredContent?: unknown;
   _meta?: Record<string, unknown>;
 }
 

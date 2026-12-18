@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect } from "bun:test";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { afterEach, describe, it, expect } from "bun:test";
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
 import {
   createInProcessPair,
   createMcpHttpClient,
-  createMcpServer,
-  parseMcpPost,
-  serveStatelessPost,
   wrapClient,
   type AppstratePromptProvider,
 } from "../src/index.ts";
-import { handlerFetch } from "../src/testing.ts";
+import { forgetProtocolEras, handlerFetch, legacyMcpHandler } from "../src/testing.ts";
 
 const PROMPT = {
   name: "run-demo",
@@ -24,7 +20,8 @@ const PROMPT = {
 const prompts: AppstratePromptProvider = {
   list: () => [PROMPT],
   get: (name, args) => {
-    if (name !== "run-demo") throw new McpError(ErrorCode.InvalidParams, "Unknown prompt");
+    if (name !== "run-demo")
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Unknown prompt");
     return {
       messages: [
         { role: "user" as const, content: { type: "text" as const, text: args.request ?? "" } },
@@ -33,21 +30,12 @@ const prompts: AppstratePromptProvider = {
   },
 };
 
-/** A stateless HTTP server on the v1 SDK serving `provider`. */
+// Each HTTP connect negotiates and remembers the endpoint legacy: forgotten for the next file.
+afterEach(() => forgetProtocolEras());
+
+/** A stateless 2025-era HTTP server serving `provider`. */
 function promptsFetch(provider: AppstratePromptProvider): typeof fetch {
-  return handlerFetch(async (request) => {
-    if (request.method !== "POST") return new Response(null, { status: 405 });
-    const body = await request.arrayBuffer();
-    return serveStatelessPost(
-      createMcpServer([], undefined, { prompts: provider }),
-      new WebStandardStreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-      }),
-      new Request(request.url, { method: "POST", headers: request.headers, body }),
-      parseMcpPost(body),
-    );
-  });
+  return handlerFetch(legacyMcpHandler({ prompts: provider }));
 }
 
 /** {@link promptsFetch}, with `method` answered by `page(params)` instead. */
@@ -74,7 +62,7 @@ async function withHttpClient(
   fetch: typeof globalThis.fetch,
   fn: (client: HttpClient) => Promise<void>,
 ): Promise<void> {
-  const client = await createMcpHttpClient("http://mcp.test/mcp", { era: "legacy", fetch });
+  const client = await createMcpHttpClient("http://mcp.test/mcp", { fetch });
   try {
     await fn(client);
   } finally {
@@ -91,8 +79,8 @@ describe("AppstrateMcpClient prompts", () => {
       const got = await client.getPrompt({ name: "run-demo", arguments: { request: "hi" } });
       expect(got.messages[0]!.content).toEqual({ type: "text", text: "hi" });
       const error = await client.getPrompt({ name: "run-other" }).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(McpError);
-      expect((error as McpError).code).toBe(ErrorCode.InvalidParams);
+      expect(error).toBeInstanceOf(ProtocolError);
+      expect((error as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams);
     } finally {
       await client.close();
     }

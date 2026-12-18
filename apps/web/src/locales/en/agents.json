@@ -348,6 +348,7 @@
   "run.unavailableTools.reason.blocked_in_space": "Blocked in this space",
   "run.unavailableTools.reason.definition_not_approved": "Definition not approved by the organization",
   "run.unavailableTools.reason.name_collision": "Name already taken by another tool",
+  "run.unavailableTools.reason.invalid_definition": "Invalid definition sent by the server",
   "run.unavailableTools.reason.unknown": "Unavailable",
   "run.unavailableTools.manage": "Manage tools",
   "packageTools.reason.missing": "Not on the server at the last read",

@@ -15,10 +15,8 @@
  */
 
 import { beforeEach, describe, it, expect } from "bun:test";
-import { createMcpHttpClient } from "../src/index.ts";
-import { createMcpServer, type AppstrateToolDefinition } from "../src/index.ts";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { forgetProtocolEras } from "../src/testing.ts";
+import { createMcpHttpClient, type AppstrateToolDefinition } from "../src/index.ts";
+import { forgetProtocolEras, handlerFetch, legacyMcpHandler } from "../src/testing.ts";
 
 function noopTool(): AppstrateToolDefinition {
   return {
@@ -36,25 +34,9 @@ function noopTool(): AppstrateToolDefinition {
  * tests. Used for the "succeeds-eventually" path.
  */
 function buildWorkingFetch(): typeof fetch {
-  const handler = async (request: Request): Promise<Response> => {
-    const server = createMcpServer([noopTool()], { name: "test", version: "0.0.0" });
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-      enableDnsRebindingProtection: false,
-    });
-    try {
-      await server.connect(transport);
-      return await transport.handleRequest(request);
-    } finally {
-      await transport.close();
-      await server.close();
-    }
-  };
-  return ((req: Request | string | URL, init?: RequestInit) => {
-    const request = req instanceof Request ? req : new Request(req as string, init);
-    return handler(request);
-  }) as typeof fetch;
+  return handlerFetch(
+    legacyMcpHandler({ tools: [noopTool()], serverInfo: { name: "test", version: "0.0.0" } }),
+  );
 }
 
 /**

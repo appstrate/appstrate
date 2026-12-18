@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { IdentityTile } from "@appstrate/ui/components/identity-tile";
 import { cn } from "@appstrate/ui/cn";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { useViewer } from "../hooks/use-viewer";
 import { useSpaces, useSpacesOf } from "../hooks/use-spaces";
 import { useCurrentSpaceId } from "../hooks/use-scope";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
+import { PageHeading } from "./page-header";
 import { spaceTile } from "../lib/identity-tile-props";
 import { spaceLabel, spaceLabels } from "../lib/space-label";
 import { STACK_TILE, TileStack } from "@appstrate/ui/components/tile-stack";
@@ -185,4 +187,29 @@ export function WorkingSpaceName({
   const spanning = useSpansSpaces();
   const workingSpaceId = useCurrentSpaceId();
   return spanning ? <SpaceNameOf spaceId={spaceId ?? workingSpaceId} {...props} /> : null;
+}
+
+const SPACE_PILL_CLASS = "bg-card h-6 rounded-md border pr-2 pl-1 font-medium";
+
+/**
+ * A space's settings' title, « Réglages de l'espace », the open space named in a pill beside it.
+ * Constant, so drawn as is while the rest of the head waits (`SettingsHeadSkeleton`).
+ */
+export function SpaceSettingsHeading({ actionsRef }: { actionsRef?: Ref<HTMLDivElement> }) {
+  const { t } = useTranslation("settings");
+  const spaceId = useCurrentSpaceId();
+  return (
+    <PageHeading
+      variant="collection"
+      title={t("workspaceSettings.title")}
+      aside={
+        <SpaceNameOf
+          spaceId={spaceId}
+          className={cn(SPACE_PILL_CLASS, "max-w-64")}
+          fallback={<Skeleton className={cn(SPACE_PILL_CLASS, "w-28 border-transparent")} />}
+        />
+      }
+      actionsRef={actionsRef}
+    />
+  );
 }

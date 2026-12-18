@@ -5,7 +5,7 @@
  * client fetches nothing, one per theme. Shapes from Lucide (ISC licence, https://lucide.dev).
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@appstrate/mcp-transport";
 import lucide from "@iconify-json/lucide/icons.json";
 import { parseIcon } from "@appstrate/core/appearance";
 import { escapeHtml } from "@appstrate/core/html";

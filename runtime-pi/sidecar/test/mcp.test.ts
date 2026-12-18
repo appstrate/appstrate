@@ -24,6 +24,7 @@ import {
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
 import { noJournal } from "./helpers/call-journal.ts";
+import { mcpRequestInit, mcpRpc as rpc } from "./helpers/mcp-request.ts";
 
 /** A tool answering its own arguments as JSON text. */
 const echoTool: AppstrateToolDefinition = {
@@ -50,39 +51,6 @@ function makeDeps(overrides?: Partial<AppDeps>): AppDeps {
   };
 }
 
-/**
- * Issue a JSON-RPC request directly to the `/mcp` endpoint via Hono's
- * in-process `app.request()`. We bypass the SDK's `Client` here because
- * its `StreamableHTTPClientTransport` requires a real fetch loop, and
- * the in-process transport variants do not interop with a Hono app.
- * This is sufficient to validate wire-format correctness — the SDK
- * Server is the one parsing the request, so any malformed payload
- * surfaces as a JSON-RPC error response we can assert on.
- */
-async function rpc(
-  app: ReturnType<typeof createTestApp>,
-  body: { method: string; params?: unknown },
-): Promise<{ status: number; json: Record<string, unknown> }> {
-  const res = await app.request("/mcp", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      // Hono's `app.request()` does not synthesise a Host header. Real
-      // HTTP/1.1 clients (the agent container, mcp-inspector, the SDK
-      // Client) always send one. We set it explicitly here so the
-      // sidecar's DNS-rebinding guard (`ALLOWED_HOSTNAMES`) accepts
-      // the test request.
-      Host: "localhost",
-    },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }),
-  });
-  const text = await res.text();
-  // The sidecar answers JSON unless the request carries a progressToken
-  // (then SSE); these requests carry none, so the body is one JSON-RPC envelope.
-  return { status: res.status, json: JSON.parse(text) };
-}
-
 describe("ALL /mcp — Host header validation (DNS-rebinding defence)", () => {
   // The sidecar runs the host-header check itself (port-tolerant)
   // because the SDK's built-in `allowedHosts` does an exact match
@@ -92,16 +60,7 @@ describe("ALL /mcp — Host header validation (DNS-rebinding defence)", () => {
   // call.
 
   function rawMcp(app: ReturnType<typeof createTestApp>, host: string | null) {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-    };
-    if (host !== null) headers.Host = host;
-    return app.request("/mcp", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-    });
+    return app.request("/mcp", mcpRequestInit({ method: "tools/list" }, host));
   }
 
   it("accepts the docker bridge alias (sidecar:8080)", async () => {
@@ -150,21 +109,44 @@ describe("ALL /mcp — Host header validation (DNS-rebinding defence)", () => {
   });
 });
 
-describe("POST /mcp — initialize", () => {
-  it("returns server capabilities advertising tools support", async () => {
+describe("POST /mcp — protocol era", () => {
+  it("answers server/discover advertising tools support", async () => {
     const app = createTestApp(makeDeps());
-    const res = await rpc(app, {
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "test", version: "0" },
-      },
-    });
+    const res = await rpc(app, { method: "server/discover" });
     expect(res.status).toBe(200);
-    const result = res.json.result as { capabilities: { tools?: unknown }; serverInfo: unknown };
+    const result = res.json.result as {
+      capabilities: { tools?: unknown };
+      _meta: Record<string, unknown>;
+    };
     expect(result.capabilities.tools).toBeDefined();
-    expect(result.serverInfo).toMatchObject({ name: "appstrate-sidecar" });
+    expect(result._meta["io.modelcontextprotocol/serverInfo"]).toMatchObject({
+      name: "appstrate-sidecar",
+    });
+  });
+
+  // Its only client is the agent of the same release, on 2026-07-28.
+  it("refuses a 2025 initialize", async () => {
+    const app = createTestApp(makeDeps());
+    const res = await app.request("/mcp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        Host: "localhost",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "test", version: "0" },
+        },
+      }),
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: { code: number } }).error.code).toBe(-32022);
   });
 });
 
@@ -224,55 +206,15 @@ describe("POST /mcp — tools/list", () => {
   });
 });
 
-describe("POST /mcp — answer format", () => {
-  async function callEcho(meta?: Record<string, unknown>): Promise<Response> {
-    const app = createTestApp(makeDeps());
-    return app.request("/mcp", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        Host: "localhost",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "echo", arguments: {}, ...(meta ? { _meta: meta } : {}) },
-      }),
-    });
-  }
-
-  it("answers JSON when the call asks for no progress", async () => {
-    const res = await callEcho();
-    expect(res.headers.get("content-type")).toStartWith("application/json");
-    expect(((await res.json()) as { id: number }).id).toBe(1);
-  });
-
-  it("streams over SSE, opened at once, when the call carries a progressToken", async () => {
-    const res = await callEcho({ progressToken: "agent_tok" });
-    expect(res.headers.get("content-type")).toStartWith("text/event-stream");
-    const text = await res.text();
-    // The open comment first, then the result frame: the server lived until the
-    // tool answered, it was not torn down when the response was returned.
-    expect(text.startsWith(": stream open\n\n")).toBe(true);
-    const frame = text.split("\n").find((line) => line.startsWith("data: "));
-    expect(JSON.parse(frame!.slice("data: ".length))).toMatchObject({ id: 1, result: {} });
-  });
-});
-
-describe("GET /mcp", () => {
-  it("is answered and closed at once, not held open for the run", async () => {
+describe("/mcp — verbs", () => {
+  it.each(["GET", "DELETE"])("answers %s with 405 and Allow: POST", async (method) => {
     const app = createTestApp(makeDeps());
     const res = await app.request("/mcp", {
-      method: "GET",
+      method,
       headers: { Accept: "text/event-stream", Host: "localhost" },
     });
-    const drained = await Promise.race([
-      res.text().then(() => true),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2_000)),
-    ]);
-    expect(drained).toBe(true);
+    expect(res.status).toBe(405);
+    expect(res.headers.get("allow")).toBe("POST");
   });
 });
 
@@ -351,7 +293,7 @@ describe("POST /mcp — protocol errors", () => {
   it("returns -32601 MethodNotFound for unsupported methods", async () => {
     const app = createTestApp(makeDeps());
     const res = await rpc(app, { method: "sampling/createMessage" });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(404);
     const error = res.json.error as { code: number };
     expect(error.code).toBe(-32601);
   });

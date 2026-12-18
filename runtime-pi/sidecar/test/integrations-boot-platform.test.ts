@@ -14,6 +14,7 @@ import {
   forgetProtocolEras,
   handlerFetch,
   legacyMcpHandler,
+  modernMcpHandler,
 } from "@appstrate/mcp-transport/testing";
 
 /**
@@ -47,7 +48,9 @@ beforeEach(() => forgetProtocolEras());
 
 describe("connectPlatformIntegration", () => {
   it("opens {platformApiUrl}/internal/mcp with the run token on every request", async () => {
-    const serve = handlerFetch(legacyMcpHandler({ tools: [log] }));
+    const serve = handlerFetch(
+      modernMcpHandler({ tools: [log], legacy: legacyMcpHandler({ tools: [log] }) }),
+    );
     const seen: { url: string; auth: string | null; rpcMethod?: string }[] = [];
     const fetchFn = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const request = new Request(String(input), init);
@@ -60,7 +63,7 @@ describe("connectPlatformIntegration", () => {
       return serve(request);
     }) as typeof fetch;
 
-    const client = await connectPlatformIntegration(spec, {
+    const client = await connectPlatformIntegration({
       platformApiUrl: `${PLATFORM_API_URL}/`,
       runToken: "run-token",
       fetchFn,
@@ -71,10 +74,9 @@ describe("connectPlatformIntegration", () => {
     } finally {
       await client.close();
     }
-    // Built by `createMcpServer`, legacy by construction: no era probe.
+    // The platform serves both eras: the sidecar speaks 2026-07-28 to it.
     expect(seen.flatMap((request) => request.rpcMethod ?? [])).toEqual([
-      "initialize",
-      "notifications/initialized",
+      "server/discover",
       "tools/list",
     ]);
     for (const request of seen) {
@@ -96,7 +98,7 @@ describe("connectPlatformIntegration", () => {
     process.env.APPSTRATE_MCP_TOOL_TIMEOUT_MS = "200";
     let client: Awaited<ReturnType<typeof connectPlatformIntegration>> | undefined;
     try {
-      client = await connectPlatformIntegration(spec, {
+      client = await connectPlatformIntegration({
         platformApiUrl: PLATFORM_API_URL,
         runToken: "run-token",
         fetchFn: handlerFetch(legacyMcpHandler({ tools: [hung] })),
@@ -134,7 +136,6 @@ describe("connectPlatformIntegration", () => {
     try {
       await expect(
         connectPlatformIntegration(
-          spec,
           { platformApiUrl: `http://127.0.0.1:${server.port}`, runToken: "run-token" },
           { connectDeadlineMs: 2_000 },
         ),

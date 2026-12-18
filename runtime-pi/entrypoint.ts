@@ -503,8 +503,8 @@ try {
   mcpClient = await createMcpHttpClient(`${sidecarUrl.replace(/\/$/, "")}/mcp`, {
     clientInfo: { name: "appstrate-runtime-pi", version: "1.0" },
     extraHeaders: { [SIDECAR_AUTH_HEADER]: sidecarAuthToken },
-    // The sidecar's `/mcp` is on the v1 SDK, legacy by construction: no era probe per run.
-    era: "legacy",
+    // The sidecar's `/mcp` serves 2026-07-28 only, shipped with this runtime: no era probe.
+    era: "modern",
     // Operator-tunable per-call tool timeout (absent →
     // SDK default). The same `APPSTRATE_MCP_TOOL_TIMEOUT_MS` knob is
     // honoured sidecar-side, so both legs of an integration tool call

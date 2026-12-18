@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@appstrate/mcp-transport";
 import type { RunAndWaitArgumentCode } from "@appstrate/core/run-and-wait-client";
 import { internalDispatchHeader } from "../../lib/internal-dispatch.ts";
 
