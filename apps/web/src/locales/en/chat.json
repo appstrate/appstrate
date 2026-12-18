@@ -228,6 +228,7 @@
   "threads.showMore": "Show more",
   "threads.generating": "In progress",
   "threads.unread": "Unread reply",
+  "conversation.readFailed.partial": "This conversation could not be read in full: what you see is partial.",
   "conversation.loadFailed.title": "Conversation unreadable",
   "conversation.loadFailed.hint": "Its history could not be read in full. Your messages are intact.",
   "conversation.loadFailed.retry": "Retry",

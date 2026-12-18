@@ -4,7 +4,10 @@
 
 import { describe, it, expect } from "bun:test";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
-import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
+import {
+  TranscriptStreamRefused,
+  type TranscriptReading,
+} from "@appstrate/ui/transcript/use-transcript";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
 import { makeRun } from "../../../test/run-fixture.ts";
@@ -80,5 +83,29 @@ describe("RunExecutionView", () => {
     const loading = journal(reading({ entries: [], lastId: null, status: "loading" }));
     expect(loading).not.toContain("Aucun journal pour ce run");
     expect(loading).toContain('aria-busy="true"');
+  });
+
+  it("keeps saying a part while a retry reads again, its retry off until it has read", () => {
+    const failed = { status: "error" as const, error: new TypeError("network") };
+    const shown = journal(reading({ ...failed, retrying: true }));
+    expect(shown).toContain("Le journal n’a pas pu être lu en entier");
+    expect(shown).toMatch(/<button[^>]*disabled=""[^>]*>Réessayer/);
+    expect(shown).toContain("Fini.");
+    expect(journal(reading({ ...failed, retrying: false }))).not.toMatch(
+      /<button[^>]*disabled=""[^>]*>Réessayer/,
+    );
+  });
+
+  it("words a refused stream for the reader, never the refusal's own English", () => {
+    const html = journal(
+      reading({
+        entries: [],
+        lastId: null,
+        status: "error",
+        error: new TranscriptStreamRefused(403),
+      }),
+    );
+    expect(html).toContain("Le suivi en direct de ce journal a été refusé");
+    expect(html).not.toContain("transcript stream refused");
   });
 });

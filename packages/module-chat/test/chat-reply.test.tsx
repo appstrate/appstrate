@@ -129,6 +129,22 @@ describe("a settled reply", () => {
     expect(html).toContain("turn.notice.cancelled");
   });
 
+  it("draws an image the model wrote as a link, never fetched, and none nested in a link", () => {
+    const html = render([
+      assistantEntry(
+        "e_a",
+        "![graph](https://attacker.example/?d=1) [![badge](https://img.example/b.png)](https://site.example/)",
+      ),
+      turnEndEntry("e_end"),
+    ]);
+    expect(html).not.toContain("<img");
+    expect(html).toContain('href="https://attacker.example/?d=1"');
+    expect(html).toContain(">graph<");
+    expect(html).toContain('href="https://site.example/"');
+    expect(html).not.toContain("https://img.example/b.png");
+    expect(html).toContain(">badge<");
+  });
+
   it("says an answer is partial when the step budget cut the turn", () => {
     const html = render([
       assistantEntry("e_a", "début"),

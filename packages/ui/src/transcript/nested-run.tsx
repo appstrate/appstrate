@@ -30,8 +30,8 @@ import {
 import { CallLine, CallName } from "./call-step.tsx";
 import { isTerminalRunStatus, runCallLabel, runSummary, type RunCall } from "./run-call.ts";
 import { NestedRunHostContext, OpenRunsContext } from "./nested-run-host.ts";
+import { useNestedRunReading } from "./nested-run-reading.ts";
 import { usePublishedFiles } from "./published-files.ts";
-import { useRunTranscript } from "./run-transcript.ts";
 import type { AgentGlyph } from "./subject-glyph.tsx";
 import { nestedRunItems, transcriptBlocks, type ToolCallItem } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
@@ -142,16 +142,12 @@ export function NestedRunBlock({
   // Read from its first opening on, so a folded run keeps counting its steps.
   const [opened, setOpened] = React.useState(shown);
   if (shown && !opened) setOpened(true);
-  const reading = useRunTranscript(opened && host && spaceId && runId && !looping ? runId : null, {
-    orgId: host?.orgId ?? "",
-    spaceId: spaceId ?? "",
-    viewAs: host?.viewAs ?? null,
-    readPage: host?.readPage ?? noPage,
-    ...(host?.onStreamRejected ? { onStreamRejected: host.onStreamRejected } : {}),
+  const { reading, ended, inFlight } = useNestedRunReading({
+    runId: opened && !looping ? runId : null,
+    spaceId,
+    host,
+    goes,
   });
-  // Its own transcript ended: whatever the response said, the run is over.
-  const ended = reading.complete;
-  const inFlight = goes && !ended;
   usePublishedFiles(reading, slot?.onFilesPublished, { firstReadIsNews: true });
   const items = React.useMemo(
     () => nestedRunItems(reading.entries, reading.live, { running: inFlight }),
@@ -261,8 +257,4 @@ export function NestedRunBlock({
       {breakout}
     </div>
   );
-}
-
-async function noPage() {
-  return null;
 }

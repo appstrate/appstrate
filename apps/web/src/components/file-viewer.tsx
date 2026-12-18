@@ -116,9 +116,17 @@ function MarkdownPreview({
 
   if (state.failed) return <ErrorState message={unavailable} />;
   if (state.text === undefined) return <TextSkeleton lines={6} />;
+  return <MarkdownFileText text={state.text} />;
+}
+
+/**
+ * A markdown file's text, drawn. A file here is a run's or a person's (a model may have written
+ * it, a prompt may have steered it): its images are links, never fetched (exfiltration).
+ */
+export function MarkdownFileText({ text }: { text: string }) {
   return (
     <div className="bg-background size-full overflow-auto p-4">
-      <Markdown>{state.text}</Markdown>
+      <Markdown noRemoteImages>{text}</Markdown>
     </div>
   );
 }

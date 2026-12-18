@@ -30,6 +30,18 @@ describe("Markdown of a text a model wrote", () => {
     expect(out).toContain('rel="noopener noreferrer"');
   });
 
+  it("draws an image inside a link as its text: no link nested in the link", () => {
+    const out = html("[![badge](https://img.example/b.png)](https://site.example/)");
+    expect(out.match(/<a /g)?.length).toBe(1);
+    expect(out).toContain('href="https://site.example/"');
+    expect(out).not.toContain("https://img.example/b.png");
+    expect(out).toContain(">badge<");
+  });
+
+  it("puts none of react-markdown's own props on the link", () => {
+    expect(html("[x](https://site.example/)")).not.toContain("node=");
+  });
+
   it("keeps a path of the app in the app", () => {
     const out = html("[run](/runs/run_1)");
     expect(out).not.toContain("target=");

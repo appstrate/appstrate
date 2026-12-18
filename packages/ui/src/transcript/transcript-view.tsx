@@ -21,8 +21,14 @@ export interface TranscriptViewProps {
   onOpenChange: (id: string, open: boolean) => void;
   /** The transcript still grows: its last activity stays open, a call unanswered runs. */
   running: boolean;
-  /** The entry a link names: its block opens, its line is marked and scrolled to on load. */
+  /** The entry the reader looks at (a link, its detail): its block opens, its line is marked. */
   focusEntryId?: string | null | undefined;
+  /**
+   * The entry a followed link names (at load, Back, Forward): the list scrolls to it once it is
+   * held, and again whenever another is named. The list's own opening of a line is no anchor: it
+   * must not move the list under the reader.
+   */
+  anchorEntryId?: string | null | undefined;
   /** Keep the newest line in view as lines arrive. */
   followTail?: boolean;
   /** The reader scrolled away from the end (`false`), or back to it (`true`). */
@@ -47,6 +53,7 @@ export function TranscriptView({
   onOpenChange,
   running,
   focusEntryId,
+  anchorEntryId,
   followTail = false,
   onFollowTailChange,
   itemActions,
@@ -58,7 +65,7 @@ export function TranscriptView({
   initialHeight = 600,
 }: TranscriptViewProps) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
-  // The entry the list was last positioned on: a link names another, or one past the pages read.
+  // The anchor the list was last positioned on: a link names another, or one past the pages read.
   const positionedOn = React.useRef<string | null>(null);
 
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -77,19 +84,19 @@ export function TranscriptView({
   React.useEffect(() => {
     const plan = scrollPlan({
       blocks,
-      focusEntryId,
+      anchorEntryId,
       positionedOn: positionedOn.current,
       followTail,
     });
-    if (plan?.to === "anchor") {
-      positionedOn.current = focusEntryId ?? null;
+    positionedOn.current = plan.positionedOn;
+    if (plan.move?.to === "anchor") {
       // The tail would take the list back to the end on the next line.
       leaveTail();
-      virtualizer.scrollToIndex(plan.index, { align: "center" });
-    } else if (plan?.to === "tail") {
+      virtualizer.scrollToIndex(plan.move.index, { align: "center" });
+    } else if (plan.move?.to === "tail") {
       virtualizer.scrollToIndex(blocks.length - 1, { align: "end" });
     }
-  }, [blocks, focusEntryId, followTail, virtualizer]);
+  }, [blocks, anchorEntryId, followTail, virtualizer]);
 
   React.useEffect(() => {
     const element = scrollRef.current;

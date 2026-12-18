@@ -41,11 +41,16 @@ export interface TranscriptSource {
 const PAGE_RETRY_DELAY_MS = 1000;
 const PAGE_RETRIES = 1;
 
-/** The stream answered with a refusal the server would repeat (a 4xx other than 429). */
-class TranscriptStreamRefused extends Error {
+/** The stream answered with a refusal the server would repeat (a 4xx other than 429, 404 aside). */
+export class TranscriptStreamRefused extends Error {
   constructor(readonly status: number) {
     super(`transcript stream refused (${status})`);
   }
+}
+
+/** The status the stream was refused with, when `error` is that refusal; `null` otherwise. */
+export function transcriptStreamRefusal(error: unknown): number | null {
+  return error instanceof TranscriptStreamRefused ? error.status : null;
 }
 
 /** A failure carrying no HTTP answer, or a 5xx, 408 or 429; a refusal comes back unchanged. */
@@ -56,8 +61,9 @@ export function isTransientFailure(error: unknown): boolean {
 }
 
 /**
- * `missing`: the owner does not exist for the caller. `error`: the transcript could not be read in
- * full (a page, or the stream refused): the entries held are a part of it.
+ * `missing`: the owner does not exist for the caller (a page or the stream answered 404). `error`:
+ * the transcript could not be read in full (a page, or the stream refused): the entries held are a
+ * part of it. A retry keeps `error` until it reads again: what is held stays a part meanwhile.
  */
 export type TranscriptStatus = "loading" | "ready" | "missing" | "error";
 
@@ -65,6 +71,8 @@ export interface TranscriptReading extends TranscriptState {
   status: TranscriptStatus;
   /** The failure behind `error`. */
   error: unknown;
+  /** A retry after an `error` is under way. */
+  retrying: boolean;
   /** After an `error`: reads again from the last entry held. */
   retry: () => void;
 }
@@ -75,7 +83,13 @@ interface Snapshot extends StoredReading {
 
 type StoredReading = Omit<TranscriptReading, "retry">;
 
-const IDLE: Snapshot = { ...EMPTY_TRANSCRIPT, key: null, status: "loading", error: null };
+const IDLE: Snapshot = {
+  ...EMPTY_TRANSCRIPT,
+  key: null,
+  status: "loading",
+  error: null,
+  retrying: false,
+};
 
 function createTranscriptStore() {
   let snapshot = IDLE;
@@ -97,7 +111,14 @@ function createTranscriptStore() {
       if (next !== snapshot) publish({ ...snapshot, ...next });
     },
     setStatus: (status: TranscriptStatus, error: unknown = null) =>
-      publish({ ...snapshot, status, error }),
+      publish({ ...snapshot, status, error, retrying: false }),
+    /** A retry starts: a failed reading stays failed (and says so) until it reads again. */
+    retrying: () =>
+      publish(
+        snapshot.status === "error"
+          ? { ...snapshot, retrying: true }
+          : { ...snapshot, status: "loading", error: null, retrying: false },
+      ),
   };
 }
 
@@ -132,7 +153,7 @@ export function useTranscript(source: TranscriptSource | null): TranscriptReadin
     if (key === null) return;
     // Another transcript starts afresh; the same one (a retry) resumes after the last entry held.
     if (store.getSnapshot().key !== key) store.reset(key);
-    else store.setStatus("loading");
+    else store.retrying();
     const controller = new AbortController();
     const { signal } = controller;
     const loadPage = (after: string | null) =>
@@ -161,7 +182,9 @@ export function useTranscript(source: TranscriptSource | null): TranscriptReadin
         // Nothing reopens it: what is held was read, what follows will not arrive.
         onRefused: (res) => {
           store.dispatch({ type: "reopened" });
-          store.setStatus("error", new TranscriptStreamRefused(res.status));
+          // Gone since its pages were read (deleted elsewhere): the owner no longer exists.
+          if (res.status === 404) store.setStatus("missing");
+          else store.setStatus("error", new TranscriptStreamRefused(res.status));
         },
       });
     };

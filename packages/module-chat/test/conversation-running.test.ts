@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "bun:test";
-import { conversationRunning } from "../src/ui/conversation-running.ts";
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { conversationRunning, useServerSaysIdle } from "../src/ui/conversation-running.ts";
+import { container, installDomShim } from "./dom-shim.ts";
+
+installDomShim();
 
 const base = {
   sending: false,
@@ -32,5 +37,79 @@ describe("conversationRunning", () => {
 
   it("never reads the server's silence while a send is out", () => {
     expect(conversationRunning({ ...base, sending: true, serverSaysIdle: true })).toBe(true);
+  });
+});
+
+const GRACE_MS = 5_000;
+/** Moves the fake clock by `ms`, the timers it reaches firing inside `act`. */
+const wait = (ms: number) => act(() => jest.advanceTimersByTime(ms));
+
+/** Mounts the hook with a short grace; `update` re-renders it, `read` is what it last returned. */
+function mountIdle(props: {
+  serverGenerating: boolean | undefined;
+  sending: boolean;
+  activity: unknown;
+}) {
+  let last = false;
+  function Probe(p: typeof props) {
+    last = useServerSaysIdle(p.serverGenerating, p.sending, p.activity, GRACE_MS);
+    return null;
+  }
+  const root = createRoot(container());
+  act(() => root.render(createElement(Probe, props)));
+  return {
+    update: (next: typeof props) => act(() => root.render(createElement(Probe, next))),
+    read: () => last,
+    unmount: () => act(() => root.unmount()),
+  };
+}
+
+describe("useServerSaysIdle", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it("says idle only once the server kept saying so for the grace", () => {
+    const probe = mountIdle({ serverGenerating: false, sending: false, activity: 1 });
+    expect(probe.read()).toBe(false);
+    wait(GRACE_MS / 2);
+    expect(probe.read()).toBe(false);
+    wait(GRACE_MS);
+    expect(probe.read()).toBe(true);
+    probe.unmount();
+  });
+
+  it("starts the grace over each time the transcript moves", () => {
+    const probe = mountIdle({ serverGenerating: false, sending: false, activity: 1 });
+    wait(GRACE_MS * 0.75);
+    probe.update({ serverGenerating: false, sending: false, activity: 2 });
+    wait(GRACE_MS * 0.75);
+    // 1.5 graces since the start, but under one since the transcript moved.
+    expect(probe.read()).toBe(false);
+    wait(GRACE_MS);
+    expect(probe.read()).toBe(true);
+    probe.unmount();
+  });
+
+  it("stops saying idle the moment a send goes out, and waits a full grace after it", () => {
+    const probe = mountIdle({ serverGenerating: false, sending: false, activity: 1 });
+    wait(GRACE_MS * 1.5);
+    expect(probe.read()).toBe(true);
+    probe.update({ serverGenerating: false, sending: true, activity: 1 });
+    expect(probe.read()).toBe(false);
+    probe.update({ serverGenerating: false, sending: false, activity: 1 });
+    expect(probe.read()).toBe(false);
+    wait(GRACE_MS * 1.5);
+    expect(probe.read()).toBe(true);
+    probe.unmount();
+  });
+
+  it("never says idle while the server says a turn runs, or says nothing", () => {
+    const probe = mountIdle({ serverGenerating: true, sending: false, activity: 1 });
+    wait(GRACE_MS * 1.5);
+    expect(probe.read()).toBe(false);
+    probe.update({ serverGenerating: undefined, sending: false, activity: 1 });
+    wait(GRACE_MS * 1.5);
+    expect(probe.read()).toBe(false);
+    probe.unmount();
   });
 });

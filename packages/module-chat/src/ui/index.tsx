@@ -103,6 +103,7 @@ import {
 } from "./chat-route.ts";
 import { convertChatMessage, createChatThread, type PendingTurn } from "./chat-thread.ts";
 import { conversationGate } from "./conversation-gate.ts";
+import { ConversationReadBanner } from "./conversation-read-banner.tsx";
 import { conversationRunning, useServerSaysIdle } from "./conversation-running.ts";
 import { turnRefusalOf } from "../turn-error.ts";
 import { useConversationLimit } from "./conversation-limit.ts";
@@ -555,12 +556,15 @@ const Conversation = memo(function Conversation({
     persisted: persistedAtMount,
     row: history.isPending ? "pending" : history.data === null ? "missing" : "read",
     transcript: transcript.status,
+    entries: transcript.entries.length,
   });
   // No composer on a 404: the server would create a session under that id.
   if (gate === "missing") {
     return <ConversationNotFound canWrite={canWrite} onNew={rest.onConversationChange} />;
   }
-  if (gate === "error") return <ConversationLoadFailed onRetry={transcript.retry} />;
+  if (gate === "error") {
+    return <ConversationLoadFailed onRetry={transcript.retry} retrying={transcript.retrying} />;
+  }
   if (gate === "loading") {
     return (
       <ConversationSkeleton
@@ -591,7 +595,7 @@ const Conversation = memo(function Conversation({
   );
 });
 
-function ConversationLoadFailed({ onRetry }: { onRetry: () => void }) {
+function ConversationLoadFailed({ onRetry, retrying }: { onRetry: () => void; retrying: boolean }) {
   const { t } = useChatHost();
   return (
     <div
@@ -604,7 +608,14 @@ function ConversationLoadFailed({ onRetry }: { onRetry: () => void }) {
     >
       <p className="text-sm font-medium">{t("conversation.loadFailed.title")}</p>
       <p className="text-muted-foreground max-w-sm text-sm">{t("conversation.loadFailed.hint")}</p>
-      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={onRetry}
+        disabled={retrying}
+        aria-busy={retrying}
+      >
         {t("conversation.loadFailed.retry")}
       </Button>
     </div>
@@ -872,11 +883,19 @@ function ConversationInner({
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <Thread
-        composerTools={composerTools}
-        initialComposerDraft={initialComposerDraft}
-        messageQueue={messageQueue}
-      />
+      {/* The same tree with or without the banner: its slot is kept, so the thread never remounts. */}
+      <div className="flex min-h-0 flex-1 flex-col">
+        {transcript.status === "error" ? (
+          <ConversationReadBanner onRetry={transcript.retry} retrying={transcript.retrying} />
+        ) : null}
+        <div className="min-h-0 flex-1">
+          <Thread
+            composerTools={composerTools}
+            initialComposerDraft={initialComposerDraft}
+            messageQueue={messageQueue}
+          />
+        </div>
+      </div>
     </AssistantRuntimeProvider>
   );
 }

@@ -228,6 +228,7 @@
   "threads.showMore": "Afficher plus",
   "threads.generating": "Opération en cours",
   "threads.unread": "Réponse non lue",
+  "conversation.readFailed.partial": "Cette conversation n’a pas pu être lue en entier : ce que vous voyez est partiel.",
   "conversation.loadFailed.title": "Conversation illisible",
   "conversation.loadFailed.hint": "Son historique n’a pas pu être lu en entier. Vos messages sont intacts.",
   "conversation.loadFailed.retry": "Réessayer",

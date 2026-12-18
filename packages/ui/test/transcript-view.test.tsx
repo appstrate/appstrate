@@ -134,36 +134,46 @@ describe("TranscriptView", () => {
 describe("scrollPlan", () => {
   const blocks = transcriptBlocks(transcriptItems(entries, [], { running: false }), { fold: true });
   const none = { positionedOn: null, followTail: false };
+  const anchor = (id: string) => ({ to: "anchor", index: blockIndexOfEntry(blocks, id) });
 
   it("goes to the entry a link names, wherever the page it came with put it", () => {
-    const plan = scrollPlan({ blocks, focusEntryId: "7", ...none });
-    expect(plan).toEqual({ to: "anchor", index: blockIndexOfEntry(blocks, "7") });
+    expect(scrollPlan({ blocks, anchorEntryId: "7", ...none })).toEqual({
+      move: anchor("7"),
+      positionedOn: "7",
+    });
     // Blocks of the first page only: the entry is not held, nothing moves yet.
-    expect(scrollPlan({ blocks: blocks.slice(0, 1), focusEntryId: "7", ...none })).toBeNull();
+    expect(scrollPlan({ blocks: blocks.slice(0, 1), anchorEntryId: "7", ...none })).toEqual({
+      move: null,
+      positionedOn: null,
+    });
   });
 
   it("positions once per link, and again when the link changes", () => {
     expect(
-      scrollPlan({ blocks, focusEntryId: "7", positionedOn: "7", followTail: false }),
+      scrollPlan({ blocks, anchorEntryId: "7", positionedOn: "7", followTail: false }).move,
     ).toBeNull();
-    expect(scrollPlan({ blocks, focusEntryId: "1", positionedOn: "7", followTail: false })).toEqual(
-      {
-        to: "anchor",
-        index: blockIndexOfEntry(blocks, "1"),
-      },
+    expect(
+      scrollPlan({ blocks, anchorEntryId: "1", positionedOn: "7", followTail: false }).move,
+    ).toEqual(anchor("1"));
+  });
+
+  it("forgets the link once none is followed, so following it again repositions", () => {
+    const left = scrollPlan({ blocks, anchorEntryId: null, positionedOn: "7", followTail: false });
+    expect(left).toEqual({ move: null, positionedOn: null });
+    expect(scrollPlan({ blocks, anchorEntryId: "7", ...left, followTail: false }).move).toEqual(
+      anchor("7"),
     );
   });
 
   it("follows the tail only when no link is waiting to be positioned", () => {
     expect(
-      scrollPlan({ blocks, focusEntryId: null, positionedOn: null, followTail: true }),
+      scrollPlan({ blocks, anchorEntryId: null, positionedOn: null, followTail: true }).move,
     ).toEqual({ to: "tail" });
-    expect(scrollPlan({ blocks, focusEntryId: "7", positionedOn: null, followTail: true })).toEqual(
-      {
-        to: "anchor",
-        index: blockIndexOfEntry(blocks, "7"),
-      },
-    );
-    expect(scrollPlan({ blocks: [], focusEntryId: null, ...none, followTail: true })).toBeNull();
+    expect(
+      scrollPlan({ blocks, anchorEntryId: "7", positionedOn: null, followTail: true }).move,
+    ).toEqual(anchor("7"));
+    expect(
+      scrollPlan({ blocks: [], anchorEntryId: null, ...none, followTail: true }).move,
+    ).toBeNull();
   });
 });

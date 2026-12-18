@@ -4,25 +4,34 @@ import { useTranslation } from "react-i18next";
 import { TriangleAlert } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { EmptyState } from "./page-states";
-import { errorDetail } from "../lib/mutation-error";
+import { transcriptReadHint } from "../lib/transcript-read-hint";
 
 /**
  * A transcript that could not be read in full, with the way to read it again. Alone while nothing
- * was read; as a line above the entries held otherwise, so a part never reads as the whole.
+ * was read; as a line above the entries held otherwise, so a part never reads as the whole. It
+ * stays while a retry runs, its button off, until the transcript is read.
  */
 export function TranscriptReadError({
   error,
   onRetry,
   partial,
+  retrying = false,
   compact,
 }: {
   error: unknown;
   onRetry: () => void;
   /** Some entries were read: the failure is a line above them. */
   partial: boolean;
+  /** A retry is under way. */
+  retrying?: boolean;
   compact?: boolean;
 }) {
   const { t } = useTranslation(["agents", "common"]);
+  const retry = (
+    <Button variant="outline" size="sm" onClick={onRetry} disabled={retrying} aria-busy={retrying}>
+      {t("common:btn.retry")}
+    </Button>
+  );
   if (partial) {
     return (
       <div
@@ -31,23 +40,19 @@ export function TranscriptReadError({
       >
         <TriangleAlert aria-hidden className="size-4 shrink-0" />
         <span className="min-w-0 flex-1">{t("agents:log.partial")}</span>
-        <Button variant="outline" size="sm" onClick={onRetry}>
-          {t("common:btn.retry")}
-        </Button>
+        {retry}
       </div>
     );
   }
   return (
     <EmptyState
       message={t("common:error.generic")}
-      hint={errorDetail(error)}
+      hint={transcriptReadHint(error)}
       icon={TriangleAlert}
       tone="danger"
       compact={compact}
     >
-      <Button variant="outline" size="sm" onClick={onRetry}>
-        {t("common:btn.retry")}
-      </Button>
+      {retry}
     </EmptyState>
   );
 }

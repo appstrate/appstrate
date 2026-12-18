@@ -98,6 +98,7 @@ function RunTranscript({ run, running }: { run: EnrichedRun; running: boolean })
       <TranscriptReadError
         error={transcript.error}
         onRetry={transcript.retry}
+        retrying={transcript.retrying}
         partial={false}
         compact
       />
@@ -113,7 +114,12 @@ function RunTranscript({ run, running }: { run: EnrichedRun; running: boolean })
   return (
     <DetailSection title={t("context.runs.log")}>
       {failed ? (
-        <TranscriptReadError error={transcript.error} onRetry={transcript.retry} partial />
+        <TranscriptReadError
+          error={transcript.error}
+          onRetry={transcript.retry}
+          retrying={transcript.retrying}
+          partial
+        />
       ) : null}
       <RunTranscriptScope run={run}>
         <TranscriptView

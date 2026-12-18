@@ -4,15 +4,16 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import { EXTERNAL_LINK_PROPS, isInAppHref } from "@appstrate/ui/transcript/transcript-links";
-import { RemoteImageLink } from "@appstrate/ui/transcript/remote-image-link";
+import { LinkContent, RemoteImageLink } from "@appstrate/ui/transcript/remote-image-link";
 
 const remarkPlugins = [remarkGfm, remarkBreaks];
 
 const components: Components = {
-  a: ({ href, children, ...props }) => {
+  // `node` is react-markdown's syntax tree node: not a DOM attribute.
+  a: ({ node: _node, href, children, ...props }) => {
     return (
       <a href={href} {...(isInAppHref(href) ? {} : EXTERNAL_LINK_PROPS)} {...props}>
-        {children}
+        <LinkContent>{children}</LinkContent>
       </a>
     );
   },

@@ -5,7 +5,7 @@
 import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
 import remarkGfm from "remark-gfm";
 import { TRANSCRIPT_PROSE_CLASS } from "@appstrate/ui/transcript/transcript-markdown";
-import { RemoteImageLink } from "@appstrate/ui/transcript/remote-image-link";
+import { LinkContent, RemoteImageLink } from "@appstrate/ui/transcript/remote-image-link";
 
 /**
  * Open links in a new tab so a click never navigates the chat SPA away — the
@@ -29,7 +29,7 @@ function MarkdownLink({
 }) {
   return (
     <a {...props} href={href} target="_blank" rel="noopener noreferrer">
-      {children}
+      <LinkContent>{children}</LinkContent>
     </a>
   );
 }

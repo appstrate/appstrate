@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigationType } from "react-router";
 import {
   ArrowDown,
   Check,
@@ -37,7 +38,13 @@ import { useUrlModal } from "../../hooks/use-url-modal";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
 import { useFillHeight } from "../../hooks/use-fill-height";
 import { triggerBlobDownload } from "../../lib/blob-download";
-import { ENTRY_PARAM, entryLink, transcriptExport } from "../../lib/run-journal";
+import {
+  ENTRY_PARAM,
+  entryLink,
+  journalAnchor,
+  transcriptExport,
+  transcriptIsWhole,
+} from "../../lib/run-journal";
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
 import { JournalRowsSkeleton } from "../loading-skeletons";
 import { PageActionsMenu } from "../page-actions-menu";
@@ -70,7 +77,7 @@ export function RunTranscriptScope({
 /**
  * The run's Journal: its transcript ({@link TranscriptView}) under a toolbar that filters it by
  * kind and searches it, with its tools (copy, JSON export, follow the tail); a line's entry opens
- * in a sheet as the API stores it, and its link (`?entry=`) scrolls to it on load.
+ * in a sheet as the API stores it, and its link (`?entry=`) scrolls to it when followed.
  */
 export function RunExecutionView({
   run,
@@ -87,6 +94,9 @@ export function RunExecutionView({
   const text = useTranscriptWords();
   const running = (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status);
   const entryParam = useUrlModal(ENTRY_PARAM);
+  const navigation = useNavigationType();
+  // The entry whose detail the list itself opened: no reason to move the list.
+  const [openedFromList, setOpenedFromList] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<string[]>(initialFilter ? [initialFilter] : []);
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -135,25 +145,34 @@ export function RunExecutionView({
     const { filename, json } = transcriptExport(run.id, transcript.entries);
     triggerBlobDownload(json, filename);
   };
-  const itemActions = (item: TranscriptItem) =>
-    item.entryId ? (
+  const itemActions = ({ entryId }: TranscriptItem) =>
+    entryId ? (
       <Button
         variant="ghost"
         size="icon-sm"
         aria-label={t("log.details")}
-        onClick={() => entryParam.open(item.entryId!)}
+        onClick={() => {
+          setOpenedFromList(entryId);
+          entryParam.open(entryId);
+        }}
       >
         <PanelRightOpen />
       </Button>
     ) : null;
 
   const failed = transcript.status === "error";
+  const whole = transcriptIsWhole(transcript.status);
   const loading = transcript.status === "loading" && transcript.entries.length === 0;
   let body: ReactNode;
   if (loading) body = <JournalRowsSkeleton />;
   else if (failed && transcript.entries.length === 0) {
     body = (
-      <TranscriptReadError error={transcript.error} onRetry={transcript.retry} partial={false} />
+      <TranscriptReadError
+        error={transcript.error}
+        onRetry={transcript.retry}
+        retrying={transcript.retrying}
+        partial={false}
+      />
     );
   } else if (items.length === 0) {
     body = (
@@ -184,6 +203,7 @@ export function RunExecutionView({
         onOpenChange={(id, next) => setOpen((prev) => ({ ...prev, [id]: next }))}
         running={running}
         focusEntryId={entryParam.value}
+        anchorEntryId={journalAnchor({ entry: entryParam.value, navigation, openedFromList })}
         followTail={followTail}
         onFollowTailChange={setFollowTail}
         itemActions={itemActions}
@@ -205,13 +225,13 @@ export function RunExecutionView({
               {headerActions}
               <PageActionsMenu>
                 <DropdownMenuItem
-                  disabled={failed}
+                  disabled={!whole}
                   onClick={() => void copy(transcriptAsText(shown, text.t))}
                 >
                   {copied ? <Check /> : <Copy />}
                   {copied ? t("common:btn.copied") : t("log.copyTranscript")}
                 </DropdownMenuItem>
-                <DropdownMenuItem disabled={failed} onClick={exportJson}>
+                <DropdownMenuItem disabled={!whole} onClick={exportJson}>
                   <Download />
                   {t("log.exportJson")}
                 </DropdownMenuItem>
@@ -234,7 +254,12 @@ export function RunExecutionView({
           style={{ height: fillHeight }}
         >
           {failed && transcript.entries.length > 0 ? (
-            <TranscriptReadError error={transcript.error} onRetry={transcript.retry} partial />
+            <TranscriptReadError
+              error={transcript.error}
+              onRetry={transcript.retry}
+              retrying={transcript.retrying}
+              partial
+            />
           ) : null}
           {body}
           {running && !followTail && shown.length > 0 && (

@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * `useTranscript` mounted for real over a fake `fetch`: what a refused stream leaves the reader
+ * with, and what a retry shows while it reads again. The DOM globals come from `dom-shim.ts`.
+ */
+
+import { afterEach, describe, expect, it } from "bun:test";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { useNestedRunReading } from "../src/transcript/nested-run-reading.ts";
+import type { NestedRunHost } from "../src/transcript/nested-run-host.ts";
+import { runTranscriptSource } from "../src/transcript/run-transcript.ts";
+import {
+  transcriptStreamRefusal,
+  useTranscript,
+  type TranscriptReading,
+  type TranscriptSource,
+} from "../src/transcript/use-transcript.ts";
+import { container, installDomShim } from "./dom-shim.ts";
+
+installDomShim();
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+const ENTRY: PublicTranscriptEntry = {
+  id: "1",
+  kind: "message",
+  role: "user",
+  parts: [{ type: "text", content: "Bonjour" }],
+};
+
+/** The stream answers `respond()` to every connection. */
+function streamAnswers(respond: () => Response) {
+  globalThis.fetch = (async () => respond()) as unknown as typeof fetch;
+}
+
+const endStream = () =>
+  new Response("event: end\ndata: {}\n\n", {
+    headers: { "Content-Type": "text/event-stream" },
+  });
+
+function source(over: Partial<TranscriptSource> = {}): TranscriptSource {
+  return {
+    key: "run_1",
+    loadPage: async () => ({ data: [ENTRY], hasMore: false }),
+    streamUrl: () => "http://test.invalid/stream",
+    ...over,
+  };
+}
+
+function mount(src: TranscriptSource) {
+  let last: TranscriptReading | null = null;
+  function Probe() {
+    last = useTranscript(src);
+    return null;
+  }
+  const root = createRoot(container());
+  act(() => root.render(<Probe />));
+  return {
+    read: () => last!,
+    unmount: () => act(() => root.unmount()),
+  };
+}
+
+/** Lets the hook's reads settle until `done` holds (bounded). */
+async function until(done: () => boolean) {
+  for (let i = 0; i < 100 && !done(); i++) {
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 5)));
+  }
+  expect(done()).toBe(true);
+}
+
+describe("useTranscript's stream", () => {
+  it("ends complete on the stream's end, every entry held", async () => {
+    streamAnswers(endStream);
+    const probe = mount(source());
+    await until(() => probe.read().complete);
+    expect(probe.read().status).toBe("ready");
+    expect(probe.read().entries.map((entry) => entry.id)).toEqual(["1"]);
+    probe.unmount();
+  });
+
+  it("says a refused stream as a failure, its entries kept, and hands the refusal to its host", async () => {
+    streamAnswers(() => new Response('{"code":"forbidden"}', { status: 403 }));
+    const rejected: number[] = [];
+    const probe = mount(source({ onStreamRejected: (res) => rejected.push(res.status) }));
+    await until(() => probe.read().status === "error");
+    expect(transcriptStreamRefusal(probe.read().error)).toBe(403);
+    expect(probe.read().entries).toHaveLength(1);
+    expect(rejected).toEqual([403]);
+    probe.unmount();
+  });
+
+  it("reads a stream answering 404 as a transcript gone, not a failure", async () => {
+    streamAnswers(() => new Response("{}", { status: 404 }));
+    const probe = mount(source());
+    await until(() => probe.read().status === "missing");
+    expect(probe.read().error).toBeNull();
+    probe.unmount();
+  });
+
+  it("keeps the failure said while a retry reads again, until it has read", async () => {
+    streamAnswers(() => new Response("{}", { status: 403 }));
+    let release: () => void = () => {};
+    let calls = 0;
+    const probe = mount(
+      source({
+        loadPage: async () => {
+          calls += 1;
+          // The retry's page waits until the test lets it through.
+          if (calls > 1) await new Promise<void>((resolve) => (release = resolve));
+          return { data: [ENTRY], hasMore: false };
+        },
+      }),
+    );
+    await until(() => probe.read().status === "error");
+    streamAnswers(endStream);
+    act(() => probe.read().retry());
+    await until(() => calls === 2);
+    expect(probe.read().status).toBe("error");
+    expect(probe.read().retrying).toBe(true);
+    release();
+    await until(() => probe.read().complete);
+    expect(probe.read().status).toBe("ready");
+    expect(probe.read().retrying).toBe(false);
+    probe.unmount();
+  });
+});
+
+describe("runTranscriptSource", () => {
+  it("hands the host every refused response of the run's stream", () => {
+    const onStreamRejected = () => {};
+    const run = runTranscriptSource(
+      "run_1",
+      { orgId: "org_1", spaceId: "spc_1" },
+      async () => null,
+      onStreamRejected,
+    );
+    expect(run.onStreamRejected).toBe(onStreamRejected);
+  });
+});
+
+describe("useNestedRunReading", () => {
+  it("stops a run its host still says goes once its own transcript ends", async () => {
+    let gate: () => void = () => {};
+    globalThis.fetch = (async () => {
+      await new Promise<void>((resolve) => (gate = resolve));
+      return endStream();
+    }) as unknown as typeof fetch;
+    const host: NestedRunHost = {
+      orgId: "org_1",
+      spaceId: "spc_1",
+      readPage: async () => ({ data: [ENTRY], hasMore: false }),
+    };
+    let last: ReturnType<typeof useNestedRunReading> | null = null;
+    function Probe() {
+      last = useNestedRunReading({ runId: "run_9", spaceId: "spc_1", host, goes: true });
+      return null;
+    }
+    const root = createRoot(container());
+    act(() => root.render(<Probe />));
+    await until(() => last!.reading.status === "ready");
+    expect(last!.inFlight).toBe(true);
+    gate();
+    await until(() => last!.ended);
+    expect(last!.inFlight).toBe(false);
+    act(() => root.unmount());
+  });
+});

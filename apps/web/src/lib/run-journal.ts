@@ -4,6 +4,7 @@
 
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { TRANSCRIPT_FILTERS, type TranscriptFilter } from "@appstrate/ui/transcript/rows";
+import type { TranscriptStatus } from "@appstrate/ui/transcript/use-transcript";
 
 /** The search parameter naming the Journal's entry: a link or a reload scrolls to it and opens it. */
 export const ENTRY_PARAM = "entry";
@@ -28,6 +29,14 @@ export function transcriptExport(
   };
 }
 
+/**
+ * Copy and export hand out the transcript: only once it is read whole, never a part of it (pages
+ * still on their way, a failed read, a retry under way).
+ */
+export function transcriptIsWhole(status: TranscriptStatus): boolean {
+  return status === "ready";
+}
+
 /** The address of entry `entryId` on the run page `href` (its Journal tab, the entry named). */
 export function entryLink(href: string, entryId: string): string {
   const url = new URL(href);
@@ -35,4 +44,23 @@ export function entryLink(href: string, entryId: string): string {
   url.searchParams.delete(JOURNAL_FILTER_PARAM);
   url.hash = "journal";
   return url.toString();
+}
+
+/**
+ * The entry the Journal's list scrolls to: the one `?entry=` names when a navigation brought it
+ * (a load, Back, Forward: `POP`), or anything but the list's own opening of a line's detail, which
+ * must leave the list where the reader has it.
+ */
+export function journalAnchor({
+  entry,
+  navigation,
+  openedFromList,
+}: {
+  entry: string | null;
+  /** How the address was reached (React Router's navigation type). */
+  navigation: string;
+  openedFromList: string | null;
+}): string | null {
+  if (entry === null) return null;
+  return navigation === "POP" || entry !== openedFromList ? entry : null;
 }

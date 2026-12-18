@@ -742,6 +742,7 @@
   "log.noMatches": "No matching logs",
   "log.noMatchesHint": "Change the search or clear filters to restore the other events.",
   "log.partial": "The journal could not be read in full: what you see is partial.",
+  "log.streamRefused": "Live updates of this journal were refused: reload the page or check your access.",
   "log.empty": "No journal for this run",
   "log.autoScroll": "Auto-scroll",
   "log.jumpToLatest": "Jump to latest",
