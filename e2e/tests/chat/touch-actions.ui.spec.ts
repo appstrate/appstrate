@@ -45,7 +45,8 @@ test.describe("chat actions on a touchscreen", () => {
       );
     });
     expect(hit).toBe(true);
-    const copy = page.getByRole("button", { name: "Copier", exact: true });
+    // The answer's copy: the question above it has its own.
+    const copy = page.getByRole("button", { name: "Copier", exact: true }).last();
     await expect(copy).toHaveCSS("width", "44px");
     await expect(copy.locator("..")).toHaveCSS("opacity", "1");
     await copy.tap();

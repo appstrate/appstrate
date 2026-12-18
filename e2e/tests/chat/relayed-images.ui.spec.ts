@@ -193,7 +193,15 @@ for (const [scenario, title] of [
           expect(history).not.toContain(data);
           expect(history).not.toContain(privateImage);
           expect(history).not.toContain(rawRefusal);
-          expect(history).not.toContain("invalid_request");
+          // The refused attempt stays as an errored message and its classified `error` step, never
+          // its raw text; the turn the replay answered ends as a stop.
+          const failures = entries.filter((e) => e.kind === "step" && e.type === "error");
+          expect(failures.map((step) => step.data?.error_category)).toEqual(
+            scenario === "corrupt" ? ["invalid_request"] : [],
+          );
+          expect(entries.findLast((entry) => entry.type === "turn_end")?.data).toMatchObject({
+            finish_reason: "stop",
+          });
           await page.reload();
           await expect(outcome).toBeVisible();
           await message.fill("Relis le reçu de cette image.");
