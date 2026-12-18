@@ -10,6 +10,7 @@
 import { describe, it, expect } from "bun:test";
 import {
   createCaptureSink,
+  createManualMeter,
   makeBundlePackage,
   makeContext,
   makeTestBundle,
@@ -272,6 +273,69 @@ describe("PiRunner.run — usage in RunResult", () => {
       cache_read_input_tokens: 0,
     });
     expect(sink.finalized?.cost).toBeCloseTo(0.0001, 5);
+  });
+});
+
+describe("PiRunner.run — a model request still in flight when the loop stops", () => {
+  const late = { input: 40, output: 20, cacheRead: 0, cacheWrite: 0, cost: { total: 0.002 } };
+  const lateUsage = {
+    input_tokens: 40,
+    output_tokens: 20,
+    cache_creation_input_tokens: 0,
+    cache_read_input_tokens: 0,
+  };
+
+  /** A runner whose loop starts one request, settled `settleAfterMs` after the loop stops. */
+  function lateRequestRun(outcome: "return" | "throw", settleAfterMs: number) {
+    const meter = createManualMeter();
+    const runner = new ScriptedPiRunner(
+      async (session) => {
+        const settle = meter.start(late);
+        setTimeout(settle, settleAfterMs);
+        session.emit({ type: "agent_end", messages: [] });
+        if (outcome === "throw") throw new Error("crash with a request in flight");
+      },
+      {},
+      meter,
+    );
+    return runner;
+  }
+
+  for (const outcome of ["return", "throw"] as const) {
+    it(`counts it in the finalize usage when the session ${outcome}s`, async () => {
+      const sink = createCaptureSink();
+      await lateRequestRun(outcome, 20).run({
+        bundle: STUB_BUNDLE,
+        context: makeContext(),
+        eventSink: sink,
+      });
+
+      expect(sink.finalized?.status).toBe(outcome === "return" ? "success" : "failed");
+      expect(sink.finalized?.usage).toEqual(lateUsage);
+      expect(sink.finalized?.cost).toBeCloseTo(0.002, 5);
+    });
+  }
+
+  it("finalizes after the grace when the request never settles", async () => {
+    class QuickGraceRunner extends ScriptedPiRunner {
+      protected override readonly requestSettleGraceMs = 30;
+    }
+    const meter = createManualMeter();
+    const runner = new QuickGraceRunner(
+      async (session) => {
+        meter.start(late);
+        session.emit({ type: "agent_end", messages: [] });
+      },
+      {},
+      meter,
+    );
+    const sink = createCaptureSink();
+    const started = Date.now();
+    await runner.run({ bundle: STUB_BUNDLE, context: makeContext(), eventSink: sink });
+
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(sink.finalized?.status).toBe("success");
+    expect(sink.finalized?.usage).toMatchObject({ input_tokens: 0, output_tokens: 0 });
   });
 });
 

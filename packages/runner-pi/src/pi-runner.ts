@@ -431,6 +431,9 @@ export class PiRunner {
 
   protected readonly opts: PiRunnerOptions;
 
+  /** How long a model request still in flight when the loop stops may take to be counted. */
+  protected readonly requestSettleGraceMs: number = SESSION_STOP_GRACE_MS;
+
   constructor(opts: PiRunnerOptions) {
     if (opts.workspace && (opts.noWorkspace || opts.cwd !== undefined)) {
       throw new Error("PiRunner: `workspace` excludes `noWorkspace` and `cwd`");
@@ -503,9 +506,9 @@ export class PiRunner {
     } catch (err) {
       clearRunTimeout();
       const driver = driverRef.current;
-      // A request still running (a compaction, a cache warm) is paid: it is counted, and its
-      // entries land, before the usage below is read or a cancel is rethrown.
-      if (driver) await settledWithin(driver.settle(), SESSION_STOP_GRACE_MS);
+      // A request still running (a compaction, a cache warm) is paid: it gets the grace to be
+      // counted before the usage below is read or a cancel is rethrown.
+      if (driver) await settledWithin(driver.settleRequests(), this.requestSettleGraceMs);
 
       // Runner-enforced timeout: a first-class `timeout` terminal (explicit
       // status + `Run timed out after Ns` message + an execution-window
@@ -594,9 +597,9 @@ export class PiRunner {
     // stream (never read from `session.state.messages`, where trailing
     // toolResults or compaction summaries would mask the final assistant turn).
     const driver = driverRef.current;
-    // Drain the driver BEFORE reading usage: a request still running when the loop returned is
-    // paid, and finalize closes the sink, so a write landing after it is refused.
-    if (driver) await settledWithin(driver.settle(), SESSION_STOP_GRACE_MS);
+    // A request still running when the loop returned is paid: it gets the grace to be counted
+    // before the usage below is read.
+    if (driver) await settledWithin(driver.settleRequests(), this.requestSettleGraceMs);
     const terminalError = driver?.terminalError();
     const result: TerminalRunResult = {
       ...output,
@@ -607,6 +610,9 @@ export class PiRunner {
       usage: driver?.usage() ?? zeroUsage,
       ...(driver ? { cost: driver.cost() } : {}),
     };
+    // Drain the driver's writes BEFORE finalize: finalize closes the sink, and a write landing
+    // after it is refused.
+    await driver?.settle();
     await eventSink.finalize(result);
   }
 

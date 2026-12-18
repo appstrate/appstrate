@@ -222,17 +222,33 @@ describe("model request meter — compaction", () => {
   });
 });
 
-describe("model request meter — driver.settle", () => {
-  it("waits for a request still running, so its usage is in what the host reads next", async () => {
+describe("model request meter — driver.settleRequests and driver.settle", () => {
+  it("settleRequests waits for a request still running, so its usage is read next", async () => {
     const { meter, runtime } = meteredRuntime([reply(PREFIX)]);
     const { driver } = driven(meter);
 
     // Started, never read by the session: the request settles on a later tick.
     runtime.streamSimple();
     expect(driver.usage()).toMatchObject({ input_tokens: 0 });
-    await driver.settle();
+    await driver.settleRequests();
 
     expect(driver.usage()).toMatchObject({ input_tokens: 60_000, output_tokens: 400 });
+  });
+
+  it("settle waits for the writes only: a request that never settles does not hold it", async () => {
+    const meter = createModelRequestMeter();
+    const runtime = { streamSimple: () => createAssistantMessageEventStream() };
+    meter.install(runtime as never);
+    const { driver } = driven(meter);
+    // Never ends: a host that waited on it from settle() would never close its turn.
+    runtime.streamSimple();
+    let written = false;
+    void driver.emitStep("log", "info", { message: "m" }).then(() => {
+      written = true;
+    });
+
+    await driver.settle();
+    expect(written).toBe(true);
   });
 });
 

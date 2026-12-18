@@ -8,6 +8,7 @@
 
 import type { InternalSink, PromptableSession, ToolWideningSession } from "../src/pi-runner.ts";
 import type { DrivableSession, TranscriptDriver } from "../src/transcript/driver.ts";
+import type { MeteredRequest, ModelRequestMeter, PiUsage } from "../src/transcript/usage.ts";
 import { readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -260,9 +261,11 @@ type SessionScript = (
 ) => Promise<void>;
 
 export class ScriptedPiRunner extends PiRunner {
+  /** @param requests the session's model request meter, as `executeSession` hands it the driver. */
   constructor(
     private readonly script: SessionScript,
     opts: Partial<ConstructorParameters<typeof PiRunner>[0]> = {},
+    private readonly requests?: ModelRequestMeter,
   ) {
     super({
       model: {
@@ -293,6 +296,7 @@ export class ScriptedPiRunner extends PiRunner {
     const { driveRunTranscript, maybeRepromptForOutput } = await import("../src/pi-runner.ts");
     const outputRequired = this.opts.outputSchema !== undefined;
     const driver = driveRunTranscript(session, internalSink, context.runId, {
+      ...(this.requests ? { requests: this.requests } : {}),
       outputRequired,
       onOutputSettled: () => {
         session.aborts += 1;
@@ -303,6 +307,39 @@ export class ScriptedPiRunner extends PiRunner {
     await this.script(session, context, signal);
     await maybeRepromptForOutput({ session, driver, outputRequired, signal });
   }
+}
+
+/**
+ * A {@link ModelRequestMeter} whose requests the test starts and settles: `start(usage)` returns
+ * the request's `settle`, which reports `usage` as the real meter does when its stream ends. A
+ * request never settled stays in flight.
+ */
+export function createManualMeter(): ModelRequestMeter & {
+  start(usage: PiUsage): () => void;
+} {
+  const listeners: Array<(request: MeteredRequest) => void> = [];
+  const inFlight = new Set<Promise<void>>();
+  return {
+    install() {},
+    subscribe(listener) {
+      listeners.push(listener);
+    },
+    async settled() {
+      await Promise.allSettled([...inFlight]);
+    },
+    start(usage) {
+      let settle!: () => void;
+      const done = new Promise<void>((resolve) => {
+        settle = () => {
+          for (const listener of listeners) listener({ usage });
+          resolve();
+        };
+      });
+      inFlight.add(done);
+      void done.finally(() => inFlight.delete(done));
+      return settle;
+    },
+  };
 }
 
 // ─── Real run against a stub provider ────────────────────────────────

@@ -151,8 +151,13 @@ export interface TranscriptDriver {
   /** The last failed message, even one the loop recovered from. */
   lastUpstreamError(): { stopReason: string; message: string } | undefined;
   /**
-   * Waits for every model request the meter has seen to settle (a late one is paid and counted),
-   * then for every entry and usage report handed to the host so far.
+   * Waits for every model request the meter has seen to settle: a late one is paid, and counted
+   * once settled. Unbounded: a host bounds it before reading the usage.
+   */
+  settleRequests(): Promise<void>;
+  /**
+   * Waits for every entry and usage report handed to the host so far; never for a request still
+   * in flight ({@link settleRequests}).
    */
   settle(): Promise<void>;
 }
@@ -556,8 +561,10 @@ export function createTranscriptDriver(
     terminalError: () => outputExhausted ?? verdict.terminalError(),
     modelCalls: () => modelCalls,
     lastUpstreamError: () => verdict.lastUpstreamError(),
-    async settle() {
+    async settleRequests() {
       await options.requests?.settled();
+    },
+    async settle() {
       await Promise.allSettled([...pending]);
     },
   };
