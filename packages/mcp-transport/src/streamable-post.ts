@@ -110,9 +110,7 @@ export async function serveStatelessPost(
  * allowlist off — it would reject reverse-proxied hosts, so each caller
  * authenticates the request or checks its host itself.
  */
-export function createStatelessTransport(
-  post: McpPost | null,
-): WebStandardStreamableHTTPServerTransport {
+function createStatelessTransport(post: McpPost | null): WebStandardStreamableHTTPServerTransport {
   return new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: !post?.requestsProgress,
@@ -132,7 +130,7 @@ export function createStatelessTransport(
 export function serveAuthenticatedStatelessPost(
   server: Server,
   request: Request,
-  body: ArrayBuffer,
+  body: ArrayBuffer | Uint8Array,
   post: McpPost | null,
 ): Promise<Response> {
   const forwarded = new Request(request.url, {

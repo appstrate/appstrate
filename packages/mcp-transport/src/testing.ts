@@ -4,7 +4,7 @@
 /**
  * Fake MCP servers of each protocol era, as `Request → Response` handlers, for the tests of every
  * consumer of {@link createMcpHttpClient}: a legacy server (the `initialize` handshake, served by
- * the v1 SDK in stateless mode — the sidecar's own shape), a modern-only one (MCP 2026-07-28:
+ * the v1 SDK in stateless mode — the shape of the platform's run-tools server), a modern-only one (MCP 2026-07-28:
  * stateless, no `initialize`, version and identity in each request's `_meta` and headers,
  * `server/discover`), and a dual-era one answering both.
  *

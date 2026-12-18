@@ -131,6 +131,21 @@ function relayProgress(extra: AppstrateRequestExtra): ProgressRelay | undefined 
   };
 }
 
+/**
+ * A result whose only payload is its `structuredContent`: MCP asks a server to mirror it in a text
+ * block (SHOULD, not MUST — SEP-2106 lets it be any JSON value, `null` included), and the agent
+ * shows the model `content` alone, so an unmirrored value would reach the model as an empty
+ * result. The JSON goes into one text block, ahead of the output budget, which bounds it like any
+ * other text.
+ */
+function mirrorStructuredContent(result: CallToolResult): CallToolResult {
+  if (result.content.length > 0 || result.structuredContent === undefined) return result;
+  return {
+    ...result,
+    content: [{ type: "text", text: JSON.stringify(result.structuredContent) }],
+  };
+}
+
 interface McpHostUpstream {
   /** Remaining provisioning budget for the initial catalogue request. */
   listSignal?: AbortSignal;
@@ -691,7 +706,7 @@ export class McpHost {
 
   /**
    * Build {@link AppstrateToolDefinition}s — a flat list ready for
-   * `createMcpServer(...)`. The handler dispatches `tools/call` to the
+   * `serveDualEraPost` (the sidecar's `/mcp`). The handler dispatches `tools/call` to the
    * upstream client identified by the prefix.
    */
   buildTools(): AppstrateToolDefinition[] {
@@ -740,7 +755,7 @@ export class McpHost {
         } finally {
           relay?.close();
         }
-        const visible: CallToolResult = { ...assistantVisibleMcpResult(result) };
+        const visible = mirrorStructuredContent({ ...assistantVisibleMcpResult(result) });
         if (budget) {
           const store = budget.blobStore;
           visible.content = visible.content.map((block) => {

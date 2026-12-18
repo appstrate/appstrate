@@ -104,10 +104,10 @@ export interface AppstrateMcpClientOptions {
 export interface McpHttpClientOptions extends AppstrateMcpClientOptions {
   /**
    * `auto` (default): negotiate the era. `modern`: `server/discover` at 2026-07-28 and nothing
-   * else, for a first-party server modern by construction (the platform's own `/api/mcp`): a failed
-   * probe fails the connect with its own error, never falls back to `initialize`. `legacy`: the
-   * `initialize` handshake, no probe, for a first-party server legacy by construction (the
-   * sidecar's `/mcp`, the platform's run-tools server). Only `auto` reads or writes the remembered
+   * else, for a first-party server modern by construction (the platform's own `/api/mcp`, the
+   * sidecar's `/mcp`): a failed probe fails the connect with its own error, never falls back to
+   * `initialize`. `legacy`: the `initialize` handshake, no probe, for a first-party server legacy
+   * by construction (the platform's run-tools server). Only `auto` reads or writes the remembered
    * legacy verdicts.
    */
   era?: "auto" | "modern" | "legacy";

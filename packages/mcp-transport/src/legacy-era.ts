@@ -10,8 +10,8 @@
  * `structuredContent` as `{result: <value>}`, as the v2 SDK's 2025 codec and the official C# SDK
  * do. The 2026-07-28 leg serves descriptors and results verbatim.
  *
- * {@link createMcpServer} is the one 2025 binding of a surface, on the v1 SDK: the sidecar, the
- * in-process pair and the 2025 leg of `serveDualEraPost` all serve through it.
+ * {@link createMcpServer} is the one 2025 binding of a surface, on the v1 SDK: the platform's
+ * run-tools server, the in-process pair and the 2025 leg of `serveDualEraPost` all serve through it.
  */
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";

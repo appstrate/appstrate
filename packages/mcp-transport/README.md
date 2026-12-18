@@ -81,11 +81,11 @@ app.post("/mcp", async (c) => {
 });
 ```
 
-The sidecar (`runtime-pi/sidecar/mcp.ts`) and the platform's run-tools server
-(`apps/api/src/services/run-tools-mcp.ts`) serve POSTs this way, on the 2025 era
-only. `serveDualEraPost` serves both eras from one surface: 2025
-requests this way (`serveAuthenticatedStatelessPost`), 2026-07-28 ones on the
-v2 SDK's `createMcpHandler`; the platform's MCP module router serves through it. A tool handler reports progress without risking its
+The platform's run-tools server (`apps/api/src/services/run-tools-mcp.ts`)
+serves POSTs this way, on the 2025 era only. `serveDualEraPost` serves both eras
+from one surface: 2025 requests this way (`serveAuthenticatedStatelessPost`),
+2026-07-28 ones on the v2 SDK's `createMcpHandler`; the platform's MCP module
+router and the sidecar's `/mcp` (`runtime-pi/sidecar/mcp.ts`) serve through it. A tool handler reports progress without risking its
 result with `notifyDetached(extra, notification, onError)`, and a client
 requests it per call with `callTool(args, { onProgress })` — which also turns
 the call's timeout into an idle timeout.

@@ -46,7 +46,6 @@ export type {
   AppstrateResourceProvider,
   AppstrateSkillProvider,
   AppstrateToolDefinition,
-  CreateMcpServerOptions,
 } from "./surface.ts";
 
 /** A connected `(server, client)` pair sharing an in-memory transport. */
@@ -147,7 +146,6 @@ export {
 } from "./client.ts";
 
 export {
-  createStatelessTransport,
   parseMcpPost,
   serveAuthenticatedStatelessPost,
   serveStatelessPost,

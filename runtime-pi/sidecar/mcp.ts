@@ -18,35 +18,26 @@
  *    core (`./credential-proxy.ts`) which is the SOLE place those
  *    invariants live.
  *
- * 2. Stateless transport, **per-request**. Each `/mcp` invocation builds
- *    a fresh `Server` + `WebStandardStreamableHTTPServerTransport` pair,
- *    serves the request, then tears them down. This is not a design
- *    choice — the SDK throws "Stateless transport cannot be reused
- *    across requests" the second time a single
- *    `WebStandardStreamableHTTPServerTransport` constructed with
- *    `sessionIdGenerator: undefined` handles a request. The cost is one
- *    `new Server()` + `transport.connect()` per request, both of which
- *    are pure-memory and synchronous in practice; the upside is that
- *    the agent can issue any number of MCP calls per run lifecycle.
+ * 2. Both protocol eras, stateless, **per-request**. Each POST is served by
+ *    `serveDualEraPost` over the tools listed at that moment: MCP 2026-07-28
+ *    (the agent's era) on the v2 SDK, 2025 on the v1 SDK, with the 2025
+ *    down-level of a third-party tool whose `outputSchema` or
+ *    `structuredContent` is not an object (SEP-2106, #2722). Neither leg
+ *    keeps a session or a standalone stream, so POST is the only verb.
  *
  * 3. Binary upstream responses spill to the run-scoped {@link BlobStore}
  *    and are surfaced as MCP `resource_link` blocks (see
  *    `responseToToolResult`). The agent reads bytes via
  *    `client.readResource({ uri })` only when needed.
  *
- * The endpoint is mounted at `/mcp` because the spec recommends a single
- * URL for both client → server (POST) and server → client (GET stream).
- * We currently only handle POST + DELETE — GET (SSE replay) is out of
- * scope until server-initiated notifications ship.
+ * The endpoint is mounted at `/mcp`, the single URL the spec recommends.
  */
 
 import type { Hono } from "hono";
 import {
-  createMcpServer,
-  createStatelessTransport,
+  isRequestRejection,
   parseMcpPost,
-  serveStatelessPost,
-  type McpPost,
+  serveDualEraPost,
   McpError,
   API_CALL_ERROR_META_KEY,
   API_CALL_TOOL_META_KEY,
@@ -84,6 +75,7 @@ import {
   MAX_REQUEST_BODY_SIZE,
   readRequestBodyBounded,
 } from "./helpers.ts";
+import { logger } from "./logger.ts";
 import { TokenBudget } from "./token-budget.ts";
 import { spillTextIfOverBudget } from "./tool-output-spill.ts";
 import type { LimitFunction } from "p-limit";
@@ -1393,10 +1385,25 @@ interface MountMcpOptions {
   toolsProvider?: () => AppstrateToolDefinition[];
 }
 
+/** How the sidecar names itself to the agent, on either era. */
+const SIDECAR_SERVER_INFO = { name: "appstrate-sidecar", version: "1" };
+
 /**
- * Mount the MCP endpoint on the supplied Hono app. A stateless transport
- * serves one request only, so each request gets a fresh `Server` and
- * transport over the tools {@link MountMcpOptions.toolsProvider} lists then.
+ * What the 2026-07-28 leg reports out of band: a client's malformed request stays at debug,
+ * anything else is a fault of the leg.
+ */
+function reportModernLeg(err: Error, answeredStatus: number | undefined): void {
+  if (isRequestRejection(answeredStatus)) {
+    logger.debug("mcp.modern_request_rejected", { error: err.message, status: answeredStatus });
+  } else {
+    logger.warn("mcp.modern_leg_fault", { error: err.message, status: answeredStatus });
+  }
+}
+
+/**
+ * Mount the MCP endpoint on the supplied Hono app. Each POST is served on
+ * both protocol eras ({@link serveDualEraPost}) over the tools
+ * {@link MountMcpOptions.toolsProvider} lists then.
  */
 export function mountMcp(app: Hono, options: MountMcpOptions): void {
   const resources = options.blobStore ? buildBlobResourceProvider(options.blobStore) : undefined;
@@ -1408,58 +1415,51 @@ export function mountMcp(app: Hono, options: MountMcpOptions): void {
     const hostError = validateMcpHostHeader(c.req.raw);
     if (hostError) return hostError;
 
-    // Body-size guard: we pre-read the body (bounded), then hand a fresh
-    // Request to the transport. `Content-Length`, when
-    // declared, is enforced up-front; otherwise we stream and abort if
-    // the cap is exceeded mid-read. Either way the SDK never sees a
-    // body larger than MAX_MCP_REQUEST_BODY_SIZE.
-    const method = c.req.method.toUpperCase();
-    let forwarded: Request = c.req.raw;
-    let post: McpPost | null = null;
-    if (method === "POST" || method === "PUT" || method === "PATCH") {
-      const envelopeOversizeError = (actual: number | null) => ({
-        jsonrpc: "2.0" as const,
-        error: {
-          code: -32600,
-          message:
-            actual !== null
-              ? `Request body exceeds ${MAX_MCP_REQUEST_BODY_SIZE} bytes (declared ${actual}).`
-              : `Request body exceeds ${MAX_MCP_REQUEST_BODY_SIZE} bytes.`,
-          data: {
-            reason: "PAYLOAD_TOO_LARGE",
-            scope: "mcp_envelope",
-            limit: MAX_MCP_REQUEST_BODY_SIZE,
-            ...(actual !== null ? { actual } : {}),
-            envVar: "SIDECAR_MAX_MCP_ENVELOPE_BYTES",
-            hint:
-              "Raise the JSON-RPC envelope cap via SIDECAR_MAX_MCP_ENVELOPE_BYTES " +
-              "(remember base64 inflation: ~1.37×). Per-call body size is also bounded " +
-              "by SIDECAR_MAX_REQUEST_BODY_BYTES; both caps must be raised together for " +
-              "larger uploads.",
-          },
+    // Stateless on both eras: no standalone server→client stream to open
+    // (GET) and no session to terminate (DELETE), so POST is the only verb.
+    if (c.req.method.toUpperCase() !== "POST") {
+      const res = jsonRpcErrorResponse(405, -32000, "Method not allowed.");
+      res.headers.set("Allow", "POST");
+      return res;
+    }
+
+    // Body-size guard: the body is pre-read (bounded) before any SDK sees
+    // it. `Content-Length`, when declared, is enforced up-front; otherwise
+    // we stream and abort if the cap is exceeded mid-read. Either way the
+    // SDK never sees a body larger than MAX_MCP_REQUEST_BODY_SIZE.
+    const envelopeOversizeError = (actual: number | null) => ({
+      jsonrpc: "2.0" as const,
+      error: {
+        code: -32600,
+        message:
+          actual !== null
+            ? `Request body exceeds ${MAX_MCP_REQUEST_BODY_SIZE} bytes (declared ${actual}).`
+            : `Request body exceeds ${MAX_MCP_REQUEST_BODY_SIZE} bytes.`,
+        data: {
+          reason: "PAYLOAD_TOO_LARGE",
+          scope: "mcp_envelope",
+          limit: MAX_MCP_REQUEST_BODY_SIZE,
+          ...(actual !== null ? { actual } : {}),
+          envVar: "SIDECAR_MAX_MCP_ENVELOPE_BYTES",
+          hint:
+            "Raise the JSON-RPC envelope cap via SIDECAR_MAX_MCP_ENVELOPE_BYTES " +
+            "(remember base64 inflation: ~1.37×). Per-call body size is also bounded " +
+            "by SIDECAR_MAX_REQUEST_BODY_BYTES; both caps must be raised together for " +
+            "larger uploads.",
         },
-        id: null,
-      });
-      const declared = c.req.header("content-length");
-      if (declared !== undefined) {
-        const declaredLength = Number(declared);
-        if (Number.isFinite(declaredLength) && declaredLength > MAX_MCP_REQUEST_BODY_SIZE) {
-          return c.json(envelopeOversizeError(declaredLength), 413);
-        }
+      },
+      id: null,
+    });
+    const declared = c.req.header("content-length");
+    if (declared !== undefined) {
+      const declaredLength = Number(declared);
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_MCP_REQUEST_BODY_SIZE) {
+        return c.json(envelopeOversizeError(declaredLength), 413);
       }
-      const bodyBytes = await readRequestBodyBounded(c.req.raw, MAX_MCP_REQUEST_BODY_SIZE);
-      if (bodyBytes === "exceeded") {
-        return c.json(envelopeOversizeError(null), 413);
-      }
-      // Reconstruct a Request the SDK can read once. The SDK clones the
-      // Request internally on its first read, so a single rebuild here
-      // is sufficient.
-      forwarded = new Request(c.req.raw.url, {
-        method: c.req.raw.method,
-        headers: c.req.raw.headers,
-        body: bodyBytes,
-      });
-      if (method === "POST") post = parseMcpPost(bodyBytes);
+    }
+    const body = await readRequestBodyBounded(c.req.raw, MAX_MCP_REQUEST_BODY_SIZE);
+    if (body === "exceeded") {
+      return c.json(envelopeOversizeError(null), 413);
     }
 
     // Resolve tools per-request so integrations that finish booting AFTER
@@ -1470,21 +1470,16 @@ export function mountMcp(app: Hono, options: MountMcpOptions): void {
     // (= host.buildTools) exactly like any spawned/remote integration tool.
     // One pipeline.
     // A malformed descriptor throws here: the 500 fails the agent boot.
-    const server = createMcpServer(
-      options.toolsProvider?.() ?? [],
-      { name: "appstrate-sidecar", version: "1" },
-      resources ? { resources } : {},
+    return serveDualEraPost(
+      {
+        tools: options.toolsProvider?.() ?? [],
+        serverInfo: SIDECAR_SERVER_INFO,
+        options: resources ? { resources } : {},
+        request: c.req.raw,
+        body,
+        post: parseMcpPost(body),
+      },
+      reportModernLeg,
     );
-    // DNS-rebinding defence is `validateMcpHostHeader` above.
-    const transport = createStatelessTransport(post);
-    // Only a POST may stream; a GET's standalone stream would otherwise stay open for the run.
-    if (method === "POST") return serveStatelessPost(server, transport, forwarded, post);
-    try {
-      await server.connect(transport);
-      return await transport.handleRequest(forwarded);
-    } finally {
-      await transport.close();
-      await server.close();
-    }
   });
 }
