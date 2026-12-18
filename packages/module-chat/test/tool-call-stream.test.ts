@@ -9,7 +9,13 @@
 import { describe, expect, it } from "bun:test";
 import { createTranscriptDriver, type ExtensionAPI } from "@appstrate/runner-pi";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import {
+  TRANSCRIPT_PART_BYTE_LIMIT,
+  type TranscriptEntry,
+  type TranscriptEntryBody,
+} from "@appstrate/core/transcript";
+import { turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
+import { buildConversationHistory } from "../src/pi-chat/transcript-session.ts";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
 import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { chatToolResponse } from "../src/pi-chat/tool-response.ts";
@@ -343,5 +349,72 @@ describe("a call_integration_tool call's outcome", () => {
       if (outcome.shown.error)
         expect(JSON.stringify(response.response)).toContain(outcome.shown.error);
     }
+  });
+});
+
+describe("a tool result over the transcript's part limit", () => {
+  it("keeps the head of its text, still a response, and the next turn replays it", () => {
+    // CJK: three bytes a character, so a read_resource chunk of 100 000 characters is ~300 KB.
+    const head = "漢字かな交じり文".repeat(1_000);
+    const big = head + "末尾".repeat(20_000);
+    expect(Buffer.byteLength(big)).toBeGreaterThan(TRANSCRIPT_PART_BYTE_LIMIT);
+    const note = turnBudgetNoteBlock("[turn budget] 9 min left");
+    let listener: (event: unknown) => void = () => {};
+    const entries: TranscriptEntryBody[] = [];
+    // As the engine records it.
+    createTranscriptDriver(
+      { subscribe: (fn) => (listener = fn) },
+      {
+        onEntry: (entry) => void entries.push(entry),
+        toolResponse: chatToolResponse,
+        toolResultByteLimit: TRANSCRIPT_PART_BYTE_LIMIT,
+      },
+    );
+    listener({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "toolUse",
+        content: [{ type: "toolCall", id: "r1", name: "read_resource", arguments: {} }],
+      },
+    });
+    listener({
+      type: "tool_execution_end",
+      toolCallId: "r1",
+      toolName: "read_resource",
+      result: { content: [{ type: "text", text: big }, note], details: {} },
+      isError: false,
+    });
+
+    const [, tool] = entries as [TranscriptEntryBody, TranscriptEntryBody];
+    const part = (tool as Extract<TranscriptEntryBody, { role: "tool" }>).parts[0]!;
+    const response = part.response as { content: Array<{ type: string; text: string }> };
+    expect(Buffer.byteLength(JSON.stringify(response))).toBeLessThanOrEqual(
+      TRANSCRIPT_PART_BYTE_LIMIT,
+    );
+    // The text keeps all it can: far more than the 512-byte preview of a cut object.
+    expect(response.content[0]!.text.startsWith(head)).toBe(true);
+    expect(Buffer.byteLength(response.content[0]!.text)).toBeGreaterThan(
+      TRANSCRIPT_PART_BYTE_LIMIT - 1_024,
+    );
+    expect(response.content[1]).toEqual(note);
+
+    const stored = entries.map(
+      (entry, at) => ({ ...entry, id: String(at + 2) }) as TranscriptEntry,
+    );
+    const { history } = buildConversationHistory(
+      [
+        { id: "1", kind: "message", role: "user", parts: [{ type: "text", content: "lis" }] },
+        ...stored,
+      ],
+      { api: "anthropic-messages", provider: "anthropic", model: "claude-test" },
+      {
+        estimateTokens: () => 10,
+        baseTokens: 0,
+        userText: { fileDelivery: { image: false, pdf: false }, sent: new Map() },
+      },
+    );
+    const replayed = (history[2] as { content: Array<{ text: string }> }).content[0]!.text;
+    expect(replayed.startsWith(head)).toBe(true);
   });
 });

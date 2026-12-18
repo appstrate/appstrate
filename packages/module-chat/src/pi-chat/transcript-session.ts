@@ -9,9 +9,12 @@
  * The projection stays thin: orphaned tool calls, cross-model tool-call ids, errored messages
  * and reasoning from another model are Pi's job (`pi-ai/dist/api/transform-messages.js`).
  * Reasoning is handed back with its `signature`; Pi keeps it only when the message's model is
- * the one answering, so a historical message is stamped with the model that produced it. A
- * message the turn did not finish (cancelled, cut short) keeps its text and tool calls but no
- * reasoning: a signed reasoning item with nothing after it is a provider 400 on every later turn.
+ * the one answering, so a historical message is stamped as the session's own model only when the
+ * running preset wrote it (its turn's `turn_end` names the preset). A message the turn did not
+ * finish (cancelled, cut short) keeps its text alone: its reasoning was never closed, and a tool
+ * call replayed without the reasoning it was paired with is refused by the provider (OpenAI's
+ * `function_call` without its `reasoning` item, Anthropic's `tool_use` without its `thinking`).
+ * Those calls never ran: Pi executes a message's calls only once it completes.
  */
 
 import type { TranscriptEntry } from "@appstrate/core/transcript";
@@ -37,6 +40,7 @@ export interface PiHistoryModel {
 
 type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
 type UserPart = UserEntry["parts"][number];
+type AssistantEntry = Extract<TranscriptEntry, { kind: "message"; role: "assistant" }>;
 type AssistantMessage = Extract<Message, { role: "assistant" }>;
 type ToolResultMessage = Extract<Message, { role: "toolResult" }>;
 type ToolResultContent = ToolResultMessage["content"];
@@ -215,18 +219,21 @@ export function userModelText(
   });
 }
 
-/** A message that ended before the model finished it: its reasoning is not handed back. */
+/** A message that ended before the model finished it: only its text is handed back. */
 function interrupted(finishReason: string | undefined): boolean {
   return finishReason === "cancelled" || finishReason === "length";
 }
 
-/** Pi's stop reason for a stored finish reason. A stopped message keeps what it said. */
+/**
+ * Pi's stop reason for a stored finish reason. A stopped message keeps what it said; one cut at the
+ * token limit is a stop too: Pi reads a last `length` message of its own model as an answer to
+ * recover, drops it and compacts before the prompt.
+ */
 function stopReasonOf(
   finishReason: string | undefined,
   hasToolCall: boolean,
 ): AssistantMessage["stopReason"] {
   if (finishReason === "error") return "error";
-  if (finishReason === "length") return "length";
   return hasToolCall ? "toolUse" : "stop";
 }
 
@@ -248,13 +255,48 @@ export interface BuildHistoryOptions {
   userText: Omit<UserTextContext, "pdfReceipts">;
   checkpoint?: ReplayCheckpoint;
   /**
-   * The `model` the entries of the turn now running record (`TranscriptDriverOptions.model`),
-   * which names the model apart from the id the session addresses it by (a proxied turn requests
-   * the platform's model entry). Entries recorded under it are handed back as the session's own
-   * model, so Pi keeps their reasoning. Absent when no entry can be attributed to the model now
-   * running: an alias, whose backing may have been repointed to another provider since.
+   * The model now running, as earlier turns recorded it. A message is handed back as the
+   * session's own model (Pi then keeps its reasoning) only when both match: the preset alone
+   * cannot tell a model repointed under it, the model name alone two presets of one model behind
+   * different keys, whose encrypted reasoning neither can read. Absent for an alias, whose backing
+   * may have been repointed to another provider since.
    */
-  recordedModel?: string;
+  running?: {
+    /** The preset id its turns' `turn_end` records (`model_id`). */
+    presetId: string;
+    /**
+     * The `model` its assistant entries record (`TranscriptDriverOptions.model`), which names the
+     * model apart from the id the session addresses it by (a proxied turn requests the preset).
+     */
+    model: string;
+  };
+}
+
+/**
+ * The preset each assistant entry's turn ran on: the `model_id` of the `turn_end` closing it. A
+ * turn closed by none (cut off, or a notice) names no preset.
+ */
+function turnPresets(entries: readonly TranscriptEntry[]): Map<string, string | undefined> {
+  const presets = new Map<string, string | undefined>();
+  let open: string[] = [];
+  const close = (preset: string | undefined) => {
+    for (const id of open) presets.set(id, preset);
+    open = [];
+  };
+  for (const entry of entries) {
+    if (entry.kind === "step") {
+      if (entry.type !== "turn_end") continue;
+      const preset = entry.data.model_id;
+      close(typeof preset === "string" ? preset : undefined);
+    } else if (entry.role === "user") {
+      // A turn's user entry opens it: whatever the previous one left open was never closed.
+      close(undefined);
+    } else if (entry.role === "assistant") {
+      open.push(entry.id);
+    }
+  }
+  close(undefined);
+  return presets;
 }
 
 /**
@@ -264,7 +306,7 @@ export interface BuildHistoryOptions {
 export function buildConversationHistory(
   entries: readonly TranscriptEntry[],
   model: PiHistoryModel,
-  { estimateTokens, baseTokens, userText, checkpoint, recordedModel }: BuildHistoryOptions,
+  { estimateTokens, baseTokens, userText, checkpoint, running }: BuildHistoryOptions,
 ): ConversationHistory {
   let clock = Date.now();
   const nextTimestamp = () => clock++;
@@ -293,10 +335,14 @@ export function buildConversationHistory(
     }
   }
 
-  // What Pi compares to the session's model: only an entry the running model wrote may match it.
-  const historyModelName = (recorded: string | undefined): string => {
+  // What Pi compares to the session's model: only an entry the running preset wrote may match it.
+  const presets = running ? turnPresets(entries) : undefined;
+  const historyModelName = (entry: AssistantEntry): string => {
+    const recorded = entry.model;
     if (recorded === undefined) return HISTORY_MODEL_SENTINEL;
-    if (recorded === recordedModel) return model.model;
+    if (running && recorded === running.model && presets?.get(entry.id) === running.presetId) {
+      return model.model;
+    }
     return recorded === model.model ? HISTORY_MODEL_SENTINEL : recorded;
   };
 
@@ -322,13 +368,14 @@ export function buildConversationHistory(
         };
       }
     } else if (entry.role === "assistant") {
+      const cut = interrupted(entry.finish_reason);
       const content = entry.parts.flatMap((part): AssistantMessage["content"] => {
         switch (part.type) {
           case "text":
             return part.content ? [{ type: "text", text: part.content }] : [];
           case "reasoning":
             // Never without its signature: Pi would hand it to the provider as visible text.
-            if (!part.signature || interrupted(entry.finish_reason)) return [];
+            if (!part.signature || cut) return [];
             return [
               {
                 type: "thinking",
@@ -338,6 +385,8 @@ export function buildConversationHistory(
               },
             ];
           case "tool_call":
+            // Unregistered, so the error result Pi stored for a cut-short call is skipped too.
+            if (cut) return [];
             toolNames.set(part.id, part.name);
             toolArguments.set(part.id, part.arguments);
             toolCallCount += 1;
@@ -352,7 +401,7 @@ export function buildConversationHistory(
           content,
           api: model.api,
           provider: model.provider,
-          model: historyModelName(entry.model),
+          model: historyModelName(entry),
           usage: historyUsage(0),
           stopReason: stopReasonOf(
             entry.finish_reason,

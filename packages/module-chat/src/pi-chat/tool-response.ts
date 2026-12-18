@@ -2,8 +2,10 @@
 
 /** What a chat turn records of a platform tool's result (`TranscriptDriverOptions.toolResponse`). */
 
+import { boundContent, boundText, isTruncationMarker } from "@appstrate/core/bounded-content";
 import { omitTurnBudgetNote } from "@appstrate/core/chat-turn-metadata";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
+import { TRANSCRIPT_PART_BYTE_LIMIT } from "@appstrate/core/transcript";
 import type { ToolResponseRecord } from "@appstrate/runner-pi";
 import { datedConnectOffers } from "../connect-offer.ts";
 
@@ -44,11 +46,64 @@ function errorText(result: unknown): string {
   return result == null ? "" : String(result);
 }
 
+/** Room for the note `boundText` ends a cut text with, as JSON. */
+const CUT_NOTE_BYTES = 64;
+
+type TextBlock = { type: "text"; text: string };
+
+function isTextBlock(block: unknown): block is TextBlock {
+  return (
+    !!block &&
+    typeof block === "object" &&
+    (block as { type?: unknown }).type === "text" &&
+    typeof (block as { text?: unknown }).text === "string"
+  );
+}
+
+/**
+ * `response` within the transcript's part limit, still a response: over it, the driver would
+ * store a 512-byte preview in its place (`boundContent`), and the next turns would replay that.
+ * The longest text blocks give up their tail first; a response with too little text to cut is
+ * left to the driver.
+ */
+function withinPartLimit(response: Record<string, unknown>): Record<string, unknown> {
+  const content = response.content;
+  if (!Array.isArray(content)) return response;
+  const texts = content
+    .flatMap((block, index) =>
+      isTextBlock(block) ? [{ index, bytes: Buffer.byteLength(block.text, "utf8") }] : [],
+    )
+    .sort((a, b) => b.bytes - a.bytes);
+  let candidate = response;
+  let excess = 0;
+  // A cut removes at least as many serialised bytes as text bytes: a second pass is rare.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const bounded = boundContent(candidate, TRANSCRIPT_PART_BYTE_LIMIT);
+    if (!isTruncationMarker(bounded) || bounded.reason !== "size") return candidate;
+    excess += bounded.bytes - TRANSCRIPT_PART_BYTE_LIMIT;
+    const cut = [...content];
+    let left = excess;
+    for (const { index, bytes } of texts) {
+      if (left <= 0) break;
+      const keep = Math.max(0, bytes - left - CUT_NOTE_BYTES);
+      cut[index] = {
+        ...(content[index] as TextBlock),
+        text: boundText((content[index] as TextBlock).text, keep),
+      };
+      left -= bytes - keep;
+    }
+    if (left > 0) return response;
+    candidate = { ...response, content: cut };
+  }
+  return candidate;
+}
+
 /**
  * The recorded response: the model channel without the in-memory `details`, `persistedContent` in
  * place of the content when the tool kept a lighter copy, the connect offers dated here, where they
- * are stored; a failed call's, its text. The presentation and the spaces a call acted in ride
- * beside it, a failure's included: the card names what the call reached either way.
+ * are stored, its text cut to the transcript's part limit; a failed call's, its text. The
+ * presentation and the spaces a call acted in ride beside it, a failure's included: the card names
+ * what the call reached either way.
  */
 export function chatToolResponse(
   _toolName: string,
@@ -70,7 +125,7 @@ export function chatToolResponse(
     recorded.connectOffers = datedConnectOffers(recorded.connectOffers, new Date());
   }
   return {
-    response: isError ? errorText(recorded) : recorded,
+    response: isError ? errorText(recorded) : withinPartLimit(recorded),
     ...(presentation ? { presentation } : {}),
     ...(isStringArray(actedSpaceIds) ? { actedSpaceIds } : {}),
   };

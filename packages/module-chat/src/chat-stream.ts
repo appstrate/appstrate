@@ -622,6 +622,7 @@ ${contextBlock}`;
         turnId,
         // An alias is named by its own id: the listing carries its backing, which stays private.
         modelName: chosen.aliased ? chosen.id : chosen.modelId,
+        ...(chosen.aliased ? { aliased: true } : {}),
         requestId,
         history,
         prompt,

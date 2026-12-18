@@ -492,6 +492,9 @@ async function runTurn(
     windDownGraceMs?: number;
     /** Wraps the sink the turn stores into: a store that fails, a live channel to watch. */
     sink?: (base: PiChatInput["sink"]) => PiChatInput["sink"];
+    /** The name its messages record (default `live-model`), and whether the preset is an alias. */
+    modelName?: string;
+    aliased?: boolean;
   } = {},
 ) {
   const binding =
@@ -533,7 +536,8 @@ async function runTurn(
       userId: "user_live",
       chatSessionId: "chs_live",
       turnId: "trn_live",
-      modelName: "live-model",
+      modelName: turn.modelName ?? "live-model",
+      ...(turn.aliased ? { aliased: true } : {}),
       ...(turn.requestId ? { requestId: turn.requestId } : {}),
       history,
       prompt,
@@ -1585,6 +1589,173 @@ describe("runPiChat against a stub provider", () => {
     });
     expect(capture.bodies[0]).toContain(big.slice(0, 5_000));
   }, 30_000);
+
+  // A message cut short keeps its text alone on replay: its reasoning was never closed, and a call
+  // replayed without the reasoning it came with is refused on every later turn (OpenAI: a
+  // `function_call` whose `fc_` id was paired with a `reasoning` item; Anthropic: a `tool_use`
+  // without its `thinking` block). A finished message of the running preset replays whole.
+  const REPLAY_WIRES = [
+    {
+      apiShape: "openai-responses",
+      piProvider: "openai",
+      signature: (n: string) =>
+        JSON.stringify({
+          type: "reasoning",
+          id: `rs_${n}`,
+          summary: [],
+          encrypted_content: `enc_${n}`,
+        }),
+      callId: (n: string) => `call_${n}|fc_${n}`,
+    },
+    {
+      apiShape: "anthropic-messages",
+      piProvider: "anthropic",
+      signature: (n: string) => `sig_${n}`,
+      callId: (n: string) => `toolu_${n}`,
+    },
+  ] as const;
+
+  it.each(REPLAY_WIRES)(
+    "replays a cut-short $apiShape message as its text alone, a finished one with its reasoning",
+    async ({ apiShape, piProvider, signature, callId }) => {
+      capture.bodies.length = 0;
+      const assistant = (
+        id: string,
+        finish: "tool_call" | "length",
+        n: string,
+      ): TranscriptEntry => ({
+        id,
+        kind: "message",
+        role: "assistant",
+        model: "live-model",
+        finish_reason: finish,
+        parts: [
+          { type: "reasoning", content: `pensée ${n}`, signature: signature(n) },
+          { type: "text", content: `Texte ${n}` },
+          { type: "tool_call", id: callId(n), name: "search", arguments: { q: n } },
+        ],
+      });
+      const result = (id: string, n: string, isError: boolean): TranscriptEntry => ({
+        id,
+        kind: "message",
+        role: "tool",
+        parts: [
+          {
+            type: "tool_call_response",
+            id: callId(n),
+            response: `réponse ${n}`,
+            is_error: isError,
+          },
+        ],
+      });
+      const history: TranscriptEntry[] = [
+        userEntry("1", "cherche"),
+        assistant("2", "tool_call", "done"),
+        result("3", "done", false),
+        // Cut at the token limit: Pi answered its call with an error and never ran it.
+        assistant("4", "length", "cut"),
+        result("5", "cut", true),
+        {
+          id: "6",
+          kind: "step",
+          type: "turn_end",
+          level: "info",
+          data: { finish_reason: "stop", model_id: "preset_live" },
+        },
+      ];
+      await runTurn(() => "replay-bearer", undefined, undefined, {
+        model: { ...orgModel(), apiShape, pi_provider: piProvider },
+        history,
+        text: "et alors ?",
+      });
+
+      // One request: a replayed message never reads as this turn's truncated answer to recover.
+      expect(capture.bodies).toHaveLength(1);
+      const body = capture.bodies[0]!;
+      expect(body).toContain("Texte cut");
+      for (const trace of ["pensée cut", "_cut|", "fc_cut", "toolu_cut", "réponse cut"]) {
+        expect(body).not.toContain(trace);
+      }
+      if (apiShape === "openai-responses") {
+        const input = (JSON.parse(body) as { input: Array<Record<string, unknown>> }).input;
+        const calls = input.flatMap((item, at) => (item.type === "function_call" ? [at] : []));
+        expect(calls.map((at) => input[at]!.id)).toEqual(["fc_done"]);
+        // Its reasoning item goes before it, as the provider paired them.
+        const reasoning = input.findIndex((item) => item.id === "rs_done");
+        expect(reasoning).toBeGreaterThanOrEqual(0);
+        expect(reasoning).toBeLessThan(calls[0]!);
+      } else {
+        const messages = (JSON.parse(body) as { messages: Array<{ content: unknown }> }).messages;
+        const blocks = messages.flatMap((message) =>
+          Array.isArray(message.content) ? (message.content as Array<Record<string, unknown>>) : [],
+        );
+        expect(
+          blocks.filter((block) => block.type === "tool_use").map((block) => block.id),
+        ).toEqual(["toolu_done"]);
+        const thinking = blocks.findIndex((block) => block.signature === "sig_done");
+        expect(thinking).toBeGreaterThanOrEqual(0);
+        expect(thinking).toBeLessThan(blocks.findIndex((block) => block.id === "toolu_done"));
+      }
+    },
+    30_000,
+  );
+
+  it.each([
+    { name: "a preset named by its model's id", aliased: false, kept: true },
+    { name: "an alias", aliased: true, kept: false },
+  ])(
+    "hands back the running preset's reasoning on $name: $kept",
+    async ({ aliased, kept }) => {
+      capture.bodies.length = 0;
+      const history: TranscriptEntry[] = [
+        userEntry("1", "cherche"),
+        {
+          id: "2",
+          kind: "message",
+          role: "assistant",
+          model: "preset_live",
+          finish_reason: "tool_call",
+          parts: [
+            {
+              type: "reasoning",
+              content: "pensée",
+              signature: JSON.stringify({ type: "reasoning", id: "rs_1", summary: [] }),
+            },
+            { type: "tool_call", id: "call_1|fc_1", name: "search", arguments: {} },
+          ],
+        },
+        {
+          id: "3",
+          kind: "message",
+          role: "tool",
+          parts: [
+            { type: "tool_call_response", id: "call_1|fc_1", response: "ok", is_error: false },
+          ],
+        },
+        {
+          id: "4",
+          kind: "step",
+          type: "turn_end",
+          level: "info",
+          data: { finish_reason: "stop", model_id: "preset_live" },
+        },
+      ];
+      await runTurn(() => "bearer", undefined, undefined, {
+        model: { ...orgModel(), apiShape: "openai-responses" },
+        history,
+        modelName: "preset_live",
+        aliased,
+      });
+      const input = (JSON.parse(capture.bodies[0]!) as { input: Array<Record<string, unknown>> })
+        .input;
+      expect(input.some((item) => item.id === "rs_1")).toBe(kept);
+      // Another model's call goes without the item id its reasoning was paired with.
+      expect(input.find((item) => item.type === "function_call")?.id).toBe(
+        kept ? "fc_1" : undefined,
+      );
+    },
+    30_000,
+  );
 
   it("settles the live message and closes the live channel when the store fails", async () => {
     const calls: string[] = [];

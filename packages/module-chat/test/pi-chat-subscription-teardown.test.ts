@@ -18,6 +18,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import { CHAT_TOOL_STEP_BUDGET } from "@appstrate/core/chat-turn-metadata";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { createPiProxyModelBinding } from "@appstrate/runner-pi/model-binding";
 import { runPiChat, type PiChatInput } from "../src/pi-chat/engine.ts";
@@ -264,6 +265,98 @@ describe("pi chat turn teardown", () => {
         data: { finish_reason: "cancelled" },
       });
       expect(entries.some((entry) => entry.kind === "step" && entry.type === "error")).toBe(false);
+    },
+    TURN_TIMEOUT_MS,
+  );
+
+  it(
+    "stores every entry handed before the turn ends, when its closing throws",
+    async () => {
+      // The step cap fires, the reprompt step is handed to a slow store, the final step fails and
+      // the session's teardown throws: the turn's end frees the conversation, so the entry must be
+      // stored by then or the next turn reads a history without it.
+      const transport = mcpTransport();
+      const order: string[] = [];
+      let listener: (event: unknown) => void = () => {};
+      let prompts = 0;
+      const session = {
+        agent: {} as PiChatSession["agent"],
+        setActiveToolsByName: () => {},
+        prompt: async () => {
+          prompts += 1;
+          if (prompts > 1) throw new Error("final step failed");
+          // The budget's model calls, then a tool batch past it: the cap fires.
+          for (let call = 0; call < CHAT_TOOL_STEP_BUDGET; call += 1) {
+            listener({ type: "message_start", message: { role: "assistant" } });
+          }
+          await session.agent.afterToolCall?.({});
+        },
+        subscribe: (fn: (event: unknown) => void) => {
+          listener = fn;
+          return () => {};
+        },
+        dispose: () => {
+          throw new Error("dispose failed");
+        },
+        abort: () => Promise.resolve(),
+      } satisfies PiChatSession;
+
+      const turn = runPiChat({
+        slot: { release() {} },
+        modelBinding: createPiProxyModelBinding({
+          model: orgModel(),
+          origin: ORIGIN,
+          mintBearer: () => "loopback-teardown",
+        })!,
+        presetId: "preset_teardown",
+        modelLabel: "Teardown preset",
+        orgId: "org_teardown",
+        userId: "user_teardown",
+        chatSessionId: "chs_teardown",
+        turnId: "trn_teardown",
+        modelName: "teardown-model",
+        history: [],
+        prompt: {
+          id: "1",
+          kind: "message",
+          role: "user",
+          parts: [{ type: "text", content: "dis bonjour" }],
+        },
+        sink: {
+          append: async (entry) => {
+            const name = entry.kind === "step" ? entry.type : entry.role;
+            await Bun.sleep(50);
+            order.push(`stored:${name}`);
+            return order.length + 1;
+          },
+          live: {
+            delta: () => {},
+            endMessage: () => undefined,
+            settled: () => {},
+            close: async () => {
+              order.push("close");
+            },
+          },
+        },
+        system: "You are a helpful assistant.",
+        generation: {},
+        platformMcp: {
+          url: transport.url,
+          headers: {},
+          organization: ORGANIZATION,
+          fetch: transport.fetch,
+        },
+        abortSignal: new AbortController().signal,
+        recordUsage: () => {},
+        createSession: async () => ({ session }),
+        windDownGraceMs: WIND_DOWN_GRACE_MS,
+      });
+
+      // The closing's own error reaches the caller, the drain notwithstanding.
+      expect(await turn.then(() => undefined).catch((err: Error) => err.message)).toBe(
+        "dispose failed",
+      );
+      expect(order).toEqual(["stored:reprompt", "close"]);
     },
     TURN_TIMEOUT_MS,
   );

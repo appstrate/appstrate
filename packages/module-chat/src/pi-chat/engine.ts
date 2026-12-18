@@ -100,6 +100,8 @@ export interface PiChatInput {
   turnId: string;
   /** The model's name its assistant messages record (`model`): the provider's id, an alias's own. */
   modelName: string;
+  /** The preset is an alias: its backing may have been repointed since an earlier turn. */
+  aliased?: boolean;
   /** The chat request's `Request-Id`. */
   requestId?: string;
   /** The conversation's stored entries before the turn's user entry. */
@@ -359,8 +361,8 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       baseTokens,
       userText: { fileDelivery: delivery, sent: images },
       ...(checkpoint ? { checkpoint } : {}),
-      // An alias records its own id and is read as the unknown model it is (see `BuildHistoryOptions`).
-      ...(input.modelName !== input.presetId ? { recordedModel: input.modelName } : {}),
+      // An alias's earlier messages are read as the unknown model they are (see `BuildHistoryOptions`).
+      ...(input.aliased ? {} : { running: { presetId: input.presetId, model: input.modelName } }),
     });
     const promptText = userModelText(prompt, {
       fileDelivery: delivery,
@@ -465,8 +467,8 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         tokens: sizing.contextWindow,
         ...(modelBinding.windowAssumed ? { assumed: true } : {}),
       },
-      // The chat stores what the model received: a tool result it can read inline (the large-result
-      // budget's cap) is replayed whole on the next turns. The transcript's part limit bounds it.
+      // The chat stores what the model received, up to the transcript's part limit: a tool result
+      // over it keeps the head of its text (`chatToolResponse`), which the next turns replay.
       toolResultByteLimit: TRANSCRIPT_PART_BYTE_LIMIT,
       onEntry: async (entry, source) => {
         if (closed) return;
@@ -653,8 +655,10 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
     }).catch((err: unknown) => {
       logger.warn("chat turn closing step failed", { err: String(err) });
     });
-    await append.settled();
   } finally {
+    // Every entry handed is stored before the turn ends, a closing that threw included: its end
+    // frees the conversation, and the next turn would read a history without them.
+    await append.settled();
     // The turn is over: its links go, and a tool still finishing past this point is refused one.
     largeResults.release();
     clearTimeout(deadline);
