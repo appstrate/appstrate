@@ -617,7 +617,7 @@ ${contextBlock}`;
     },
     ...(live ? { live } : {}),
   };
-  const prompt = { ...userEntry.entry, id: String(userPosition) };
+  const prompt = { ...userEntry.entry, id: String(userPosition), turn_id: turnId };
 
   // The turn ends when its entries are stored: the conversation is free from then on, the title
   // (a model call of its own) follows off the turn's path.

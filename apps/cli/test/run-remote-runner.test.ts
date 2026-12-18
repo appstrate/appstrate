@@ -249,12 +249,14 @@ describe("runRemote — URL encoding (regression #355)", () => {
 describe("runRemote — transcript tail", () => {
   const prompt = {
     id: "1",
+    turn_id: "run_test_1",
     kind: "message",
     role: "user",
     parts: [{ type: "text", content: "go" }],
   };
   const answer = {
     id: "2",
+    turn_id: "run_test_1",
     kind: "message",
     role: "assistant",
     parts: [
@@ -264,6 +266,7 @@ describe("runRemote — transcript tail", () => {
   };
   const output = {
     id: "5",
+    turn_id: "run_test_1",
     kind: "step",
     type: "output",
     level: "info",
@@ -312,7 +315,7 @@ describe("runRemote — transcript tail", () => {
     expect(pages.every((url) => url.searchParams.get("limit") === "200")).toBe(true);
   });
 
-  it("writes each entry as the same JSONL event a local run writes, without its id", async () => {
+  it("writes each entry as the same JSONL event a local run writes, without its id or its turn", async () => {
     const calls: FetchCall[] = [];
     const opts = withCapturedWriters(buildBaseOpts({ fetchImpl: tailScript(calls), json: true }));
     await runToTerminal(opts, new AbortController().signal);
@@ -324,7 +327,7 @@ describe("runRemote — transcript tail", () => {
       .map((line) => JSON.parse(line) as { type: string; entry?: unknown });
     const entries = events.filter((e) => e.type === "appstrate.transcript.entry");
     expect(entries.map((e) => e.entry)).toEqual(
-      [prompt, answer, output].map(({ id: _id, ...entry }) => entry),
+      [prompt, answer, output].map(({ id: _id, turn_id: _turn, ...entry }) => entry),
     );
     expect(events.at(-1)!.type).toBe("appstrate.finalize");
   });
@@ -357,6 +360,7 @@ describe("runRemote — transcript tail", () => {
 describe("runRemote — transcript tail resilience", () => {
   const answer = {
     id: "2",
+    turn_id: "run_test_1",
     kind: "message",
     role: "assistant",
     parts: [{ type: "text", content: "Working on it." }],
@@ -526,7 +530,14 @@ describe("runRemote — transcript tail resilience", () => {
 
   it("skips an entry it cannot read with one warning, and goes on after it", async () => {
     const calls: FetchCall[] = [];
-    const future = { id: "3", kind: "step", type: "from_the_future", level: "info", data: {} };
+    const future = {
+      id: "3",
+      turn_id: "run_test_1",
+      kind: "step",
+      type: "from_the_future",
+      level: "info",
+      data: {},
+    };
     const later = { ...answer, id: "4" };
     const fetchImpl = makeFetchImpl(
       {

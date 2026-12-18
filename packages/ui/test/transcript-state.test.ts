@@ -12,7 +12,13 @@ import {
 } from "../src/transcript/transcript-state.ts";
 
 function text(id: string, content: string): PublicTranscriptEntry {
-  return { id, kind: "message", role: "assistant", parts: [{ type: "text", content }] };
+  return {
+    id,
+    turn_id: "trn_1",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "text", content }],
+  };
 }
 
 function reduce(actions: TranscriptAction[], from: TranscriptState = EMPTY_TRANSCRIPT) {
@@ -179,5 +185,38 @@ describe("transcriptFrameAction", () => {
 describe("parseTranscriptEntries", () => {
   it("keeps what reads as an entry", () => {
     expect(parseTranscriptEntries([text("1", "a"), { id: "2" }])).toEqual([text("1", "a")]);
+  });
+});
+
+describe("transcriptReducer — the entry retires its message in progress", () => {
+  const streamed = (id: string, content: string, message?: string): PublicTranscriptEntry => ({
+    ...text(id, content),
+    ...(message === undefined ? {} : { message }),
+  });
+
+  it("drops the message of the entry's key with no settled frame, and ignores its late delta", () => {
+    let state = reduce([partial(1, "Hel"), delta(2, "lo")]);
+    state = reduce([{ type: "entries", entries: [streamed("4", "Hello", "m1")] }], state);
+    expect(state.live).toEqual([]);
+    expect(state.entries.map((e) => e.id)).toEqual(["4"]);
+    state = reduce([delta(3, "!"), partial(3, "Hello!")], state);
+    expect(state.live).toEqual([]);
+    expect(state.entries).toHaveLength(1);
+  });
+
+  it("leaves a message in progress alone when the entry carries no key, settled retiring it", () => {
+    let state = reduce([partial(1, "Hel")]);
+    state = reduce([{ type: "entries", entries: [text("4", "other")] }], state);
+    expect(state.live).toHaveLength(1);
+    state = reduce([{ type: "settled", message: "m1" }], state);
+    expect(state.live).toEqual([]);
+  });
+
+  it("leaves a message of another key alone", () => {
+    const state = reduce([
+      partial(1, "Hel"),
+      { type: "entries", entries: [streamed("4", "x", "m2")] },
+    ]);
+    expect(state.live.map((m) => m.message)).toEqual(["m1"]);
   });
 });

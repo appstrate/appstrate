@@ -8,6 +8,7 @@
 
 import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { db } from "@appstrate/db/client";
+import { chatSessions } from "@appstrate/db/schema";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import {
   TRANSCRIPT_ENTRY_BYTE_LIMIT,
@@ -22,7 +23,6 @@ import {
   appendTranscriptEntries,
   appendTranscriptEntry,
   listTranscriptEntries,
-  readTranscriptEntry,
   type TranscriptOwner,
   type TranscriptReadOwner,
 } from "../../../src/services/state/transcript.ts";
@@ -64,14 +64,14 @@ describe("transcript store", () => {
     const read: TranscriptReadOwner = { runId };
     const first = await listTranscriptEntries({ orgId: ctx.orgId }, read, { limit: 2 });
     expect(first).toEqual([
-      { ...log("one"), id: String(ids[0]) },
-      { ...log("two"), id: String(ids[1]) },
+      { ...log("one"), id: String(ids[0]), turn_id: runId },
+      { ...log("two"), id: String(ids[1]), turn_id: runId },
     ]);
     const rest = await listTranscriptEntries({ orgId: ctx.orgId }, read, {
       afterId: Number(first[1]!.id),
       limit: 2,
     });
-    expect(rest).toEqual([{ ...log("three"), id: String(ids[2]) }]);
+    expect(rest).toEqual([{ ...log("three"), id: String(ids[2]), turn_id: runId }]);
   });
 
   it("lists nothing of a run to another organization", async () => {
@@ -91,7 +91,7 @@ describe("transcript store", () => {
     };
     const [id] = await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [system]);
     expect(await listTranscriptEntries({ orgId: ctx.orgId }, { runId }, { limit: 10 })).toEqual([
-      { ...system, id: String(id) },
+      { ...system, id: String(id), turn_id: runId },
     ]);
     await expect(
       appendTranscriptEntries({ orgId: ctx.orgId }, { chatSessionId: "chat_x", turnId: "trn_x" }, [
@@ -200,7 +200,26 @@ describe("transcript store", () => {
         await listTranscriptEntries(scope, { runId }, { limit: 1 }, new Set(["system", "user"]))
       ).map((e) => e.id),
     ).toEqual([String(stepId)]);
-    expect(await readTranscriptEntry(scope, { runId }, userId!, noTask)).toBeNull();
-    expect(await readTranscriptEntry(scope, { runId }, userId!)).not.toBeNull();
+    const idsOf = async (withheld?: Set<"system" | "user">) =>
+      (await listTranscriptEntries(scope, { runId }, { limit: 10 }, withheld)).map((e) => e.id);
+    expect(await idsOf(noTask)).not.toContain(String(userId));
+    expect(await idsOf()).toContain(String(userId));
+  });
+
+  it("serves each entry with the turn it belongs to: a run's id, a conversation turn's id", async () => {
+    const scope = { orgId: ctx.orgId };
+    await appendTranscriptEntry(scope, { runId }, log("run"));
+    const [runEntry] = await listTranscriptEntries(scope, { runId }, { limit: 1 });
+    expect(runEntry!.turn_id).toBe(runId);
+
+    const chatSessionId = `chs_${crypto.randomUUID()}`;
+    await db
+      .insert(chatSessions)
+      .values({ id: chatSessionId, orgId: ctx.orgId, userId: ctx.user.id });
+    const owner = { chatSessionId, turnId: "trn_first" };
+    await appendTranscriptEntry(scope, owner, log("first"));
+    await appendTranscriptEntry(scope, { ...owner, turnId: "trn_second" }, log("second"));
+    const turns = await listTranscriptEntries(scope, { chatSessionId }, { limit: 10 });
+    expect(turns.map((e) => e.turn_id)).toEqual(["trn_first", "trn_second"]);
   });
 });

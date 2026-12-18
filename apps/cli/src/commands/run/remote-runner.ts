@@ -714,7 +714,8 @@ async function fetchTranscriptPage(
   const entries = page.data.map((raw: unknown) => {
     const parsed = publicTranscriptEntrySchema.safeParse(raw);
     if (parsed.success) {
-      const { id, ...entry } = parsed.data;
+      // The position and the turn belong to the served entry: a local run's entry body has neither.
+      const { id, turn_id: _turn, ...entry } = parsed.data;
       return { id, entry };
     }
     if (isPlainObject(raw) && typeof raw.id === "string") return { id: raw.id, entry: undefined };

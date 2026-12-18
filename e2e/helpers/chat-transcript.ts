@@ -12,6 +12,7 @@ import type { ApiClient } from "./api-client.ts";
 /** A public transcript entry, as far as the specs read or write one. */
 export interface TranscriptEntry {
   id: string;
+  turn_id: string;
   kind: "message" | "step";
   role?: "user" | "assistant" | "tool";
   parts?: Array<Record<string, unknown>>;
@@ -23,6 +24,7 @@ export interface TranscriptEntry {
 
 export const userEntry = (id: number, text: string): TranscriptEntry => ({
   id: String(id),
+  turn_id: "trn_1",
   kind: "message",
   role: "user",
   parts: [{ type: "text", content: text }],
@@ -30,6 +32,7 @@ export const userEntry = (id: number, text: string): TranscriptEntry => ({
 
 const assistantEntry = (id: number, parts: Array<Record<string, unknown>>): TranscriptEntry => ({
   id: String(id),
+  turn_id: "trn_1",
   kind: "message",
   role: "assistant",
   parts,
@@ -50,6 +53,7 @@ export const toolResultEntry = (
   isError = false,
 ): TranscriptEntry => ({
   id: String(id),
+  turn_id: "trn_1",
   kind: "message",
   role: "tool",
   parts: [{ type: "tool_call_response", id: callId, response, is_error: isError }],
@@ -58,6 +62,7 @@ export const toolResultEntry = (
 /** The step that ends a chat turn. */
 export const turnEnd = (id: number, data: Record<string, unknown> = {}): TranscriptEntry => ({
   id: String(id),
+  turn_id: "trn_1",
   kind: "step",
   type: "turn_end",
   level: "info",

@@ -24,6 +24,7 @@ const t = (key: string, params?: Record<string, string | number>) =>
 
 const user = (id: string, content: string): PublicTranscriptEntry => ({
   id,
+  turn_id: "trn_1",
   kind: "message",
   role: "user",
   parts: [{ type: "text", content }],
@@ -34,10 +35,11 @@ const step = (
   type: Extract<PublicTranscriptEntry, { kind: "step" }>["type"],
   level: "debug" | "info" | "warn" | "error",
   data: Record<string, unknown> = {},
-): PublicTranscriptEntry => ({ id, kind: "step", type, level, data });
+): PublicTranscriptEntry => ({ id, turn_id: "trn_1", kind: "step", type, level, data });
 
 const call = (id: string, callId: string, name: string, lookup = false): PublicTranscriptEntry => ({
   id,
+  turn_id: "trn_1",
   kind: "message",
   role: "assistant",
   parts: [
@@ -58,6 +60,7 @@ const response = (
   extra: Record<string, unknown> = {},
 ): PublicTranscriptEntry => ({
   id,
+  turn_id: "trn_1",
   kind: "message",
   role: "tool",
   parts: [
@@ -74,7 +77,7 @@ const response = (
 const assistant = (
   id: string,
   parts: Extract<PublicTranscriptEntry, { role: "assistant" }>["parts"],
-): PublicTranscriptEntry => ({ id, kind: "message", role: "assistant", parts });
+): PublicTranscriptEntry => ({ id, turn_id: "trn_1", kind: "message", role: "assistant", parts });
 
 describe("transcriptItems", () => {
   it("draws a call with its response, and a call left unanswered as running or interrupted", () => {
@@ -161,6 +164,7 @@ describe("transcriptItems", () => {
 describe("a run's system instructions", () => {
   const system: PublicTranscriptEntry = {
     id: "0",
+    turn_id: "trn_1",
     kind: "message",
     role: "system",
     parts: [{ type: "text", content: "## System\nYou run on the platform." }],
@@ -334,7 +338,14 @@ describe("filters, search, counts, text", () => {
     });
     expect(
       stepText(
-        { id: "9", kind: "step", type: "compaction", level: "info", data: { summary: "x" } },
+        {
+          id: "9",
+          turn_id: "trn_1",
+          kind: "step",
+          type: "compaction",
+          level: "info",
+          data: { summary: "x" },
+        },
         t,
       ),
     ).toEqual({ label: "transcript.step.compaction" });
@@ -342,7 +353,7 @@ describe("filters, search, counts, text", () => {
 
   it("keeps an error code it has no sentence for, and tells a deadline's nudge from its cut", () => {
     const step = (type: string, data: Record<string, unknown>, level = "warn") =>
-      ({ id: "9", kind: "step", type, level, data }) as never;
+      ({ id: "9", turn_id: "trn_1", kind: "step", type, level, data }) as never;
     expect(stepText(step("error", { code: "weird_code", message: "m" }, "error"), t).detail).toBe(
       "weird_code · m",
     );

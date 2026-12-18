@@ -290,10 +290,23 @@ describe("conversation sidebar usage", () => {
   const messages = (windowAssumed: boolean) =>
     createChatThread()({
       entries: [
-        { id: "1", kind: "message", role: "user", parts: [{ type: "text", content: "salut" }] },
-        { id: "2", kind: "message", role: "assistant", parts: [{ type: "text", content: "ok" }] },
+        {
+          id: "1",
+          turn_id: "trn_1",
+          kind: "message",
+          role: "user",
+          parts: [{ type: "text", content: "salut" }],
+        },
+        {
+          id: "2",
+          turn_id: "trn_1",
+          kind: "message",
+          role: "assistant",
+          parts: [{ type: "text", content: "ok" }],
+        },
         {
           id: "3",
+          turn_id: "trn_1",
           kind: "step",
           type: "turn_end",
           level: "info",

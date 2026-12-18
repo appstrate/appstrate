@@ -147,13 +147,17 @@ module for the platform and serves both owners. It stores no bytes:
 2. The server sends the stored entries after that id, then the partial entry in
    progress (a snapshot of the current message: text, reasoning and tool-call
    arguments so far), then live deltas and new entries as they come.
-3. Entries carry their id; a delta carries the id the entry will take once
-   settled, so a client deduplicates across a reconnect.
+3. Entries carry their id and their turn (`turn_id`). A message in progress is
+   keyed by `message` (on its `partial` and `delta` frames), and the assistant
+   entry stored for it carries the same `message`: the entry retires the
+   message in progress, so a client deduplicates across a reconnect without
+   depending on any frame. `settled` says the message is over, stored or
+   abandoned, and matters for a message that gets no entry.
 
 The partial snapshot is held per active turn by the process that runs the loop
 and published on the existing pub/sub (`apps/api/src/infra/pubsub`), so a
 subscriber on another replica receives it; tier 0 uses the in-process adapter.
-It is dropped when the entry settles. The resumable byte store of the chat (Redis
+It is dropped when the entry is handed to the store. The resumable byte store of the chat (Redis
 or memory) is deleted.
 
 The CLI sends settled entries only, so a run it executes is followed message by

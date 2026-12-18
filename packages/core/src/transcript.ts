@@ -208,6 +208,13 @@ function entrySchema<R extends z.ZodType, X extends z.ZodRawShape>(reasoningPart
         kind: z.literal("message"),
         role: z.literal("assistant"),
         parts: z.array(z.union([textPartSchema, reasoningPart, toolCallPartSchema])),
+        /**
+         * The key its pieces streamed live under (the `message` of the `partial`, `delta` and
+         * `settled` frames): the entry replaces that message in progress. Absent when nothing of
+         * the message streamed (a run executed elsewhere, an entry a migration script converted,
+         * a message stored with no delta).
+         */
+        message: z.string().min(1).optional(),
         finish_reason: z.enum(TRANSCRIPT_FINISH_REASONS).optional(),
         /**
          * The model that answered, by the provider's model id (OpenTelemetry `gen_ai.request.model`),
@@ -244,18 +251,23 @@ function entrySchema<R extends z.ZodType, X extends z.ZodRawShape>(reasoningPart
 export const transcriptEntryBodySchema = entrySchema(storedReasoningPartSchema, {});
 export type TranscriptEntryBody = z.infer<typeof transcriptEntryBodySchema>;
 
-/** A stored entry: its body and its position (`id`), which orders, pages and resumes. */
-export type TranscriptEntry = TranscriptEntryBody & { id: string };
+/**
+ * A stored entry as the store reads it: its body, its position (`id`), which orders, pages and
+ * resumes, and the turn it belongs to (`turn_id`, the `transcript_entries.turn_id` column).
+ */
+export type TranscriptEntry = TranscriptEntryBody & { id: string; turn_id: string };
 
-/** A served entry: its position and its body without any reasoning `signature`. */
+/** A served entry: its position, its turn and its body without any reasoning `signature`. */
 export const publicTranscriptEntrySchema = entrySchema(publicReasoningPartSchema, {
   id: z.string().min(1),
+  /** The turn the entry belongs to: the run id for a run's entries, the turn's id in a conversation. */
+  turn_id: z.string().min(1),
 });
 export type PublicTranscriptEntry = z.infer<typeof publicTranscriptEntrySchema>;
 
 /** `entry` as the API serves it: every reasoning `signature` removed. */
 export function toPublicTranscriptEntry(entry: TranscriptEntry): PublicTranscriptEntry {
-  // `withoutReasoningSignatures` copies every other key, `id` included.
+  // `withoutReasoningSignatures` copies every other key, `id` and `turn_id` included.
   return withoutReasoningSignatures(entry) as PublicTranscriptEntry;
 }
 
@@ -348,15 +360,18 @@ export function boundTranscriptEntry(
  * The live transcript stream (`GET /api/realtime/transcript`) of one owner, a run or a
  * conversation. A subscriber resuming after the entry it last holds receives, in order, the stored
  * entries after it, then the message in progress (`partial`), then `delta`s and new `entry`s as
- * they come, `settled` once a streamed message is stored. Only an `entry` frame carries an SSE
+ * they come, `settled` for a message that ends. Only an `entry` frame carries an SSE
  * `id` (its position), so a reconnection's `Last-Event-ID` is always the last entry received.
  *
  * A message in progress is named by `message`, a key its producer draws when the message starts,
  * and its pieces are numbered by `seq` from 1. A `partial` holds every piece up to its `seq`; a
  * reader applies a `delta` of the same `message` only past the `seq` it holds, so a snapshot and
- * deltas never double. `settled` follows the stored `entry` of the message: the reader drops that
- * message's pieces. Deltas are never stored, and a runner that sends settled entries only (a CLI
- * run) produces none.
+ * deltas never double. The stored assistant `entry` of a streamed message carries that `message`
+ * key: sending the entry retires the message in progress, and the reader drops its pieces.
+ * `settled` says the message is over either way: stored (its `entry` was sent before the frame) or
+ * abandoned (it will have no entry: its write failed, or the turn ended with it in progress); it
+ * matters for a message that gets no entry. Deltas are never stored, and a runner that sends
+ * settled entries only (a CLI run) produces none.
  *
  * A run's transcript ends: once the run is terminal, the stream sends its last entries, then `end`
  * (no data), then closes, and a reader does not reconnect. A conversation's stream never ends.
@@ -401,7 +416,10 @@ export const transcriptDeltaSchema = z.strictObject({
 });
 export type TranscriptDelta = z.infer<typeof transcriptDeltaSchema>;
 
-/** The streamed message is stored: its `entry` was sent before this frame. */
+/**
+ * The message `message` is over: stored (its `entry`, which carries the key, was sent before this
+ * frame) or abandoned (it will have no entry).
+ */
 export const transcriptSettledSchema = z.strictObject(liveMessageShape);
 export type TranscriptSettled = z.infer<typeof transcriptSettledSchema>;
 

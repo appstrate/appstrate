@@ -1785,6 +1785,23 @@ describe("runPiChat against a stub provider", () => {
     expect(calls.at(-1)).toBe("close");
   }, 30_000);
 
+  it("stores the assistant entry with the key its pieces streamed under", async () => {
+    const { entries } = await runTurn(() => "loopback-key", undefined, undefined, {
+      sink: (base) => ({
+        append: base.append,
+        live: {
+          delta: () => {},
+          endMessage: () => "live_key",
+          settled: () => {},
+          close: async () => {},
+        },
+      }),
+    });
+    const assistant = entries.filter((e) => e.kind === "message" && e.role === "assistant");
+    expect(assistant.length).toBeGreaterThan(0);
+    for (const entry of assistant) expect(entry).toMatchObject({ message: "live_key" });
+  }, 30_000);
+
   it("stamps the bound model on the closing step of BOTH engine exits", async () => {
     // What only the engine can show is that each of its two exits hands the closing
     // step the turn's model. The loop-returned exit is a normal turn; the escaped-

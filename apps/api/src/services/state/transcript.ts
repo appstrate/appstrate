@@ -219,21 +219,6 @@ function ownedBy(scope: OrgScope, owner: TranscriptReadOwner) {
   ];
 }
 
-/** The entry of `owner` at position `id`; `null` when `owner` holds none there, or it is withheld. */
-export async function readTranscriptEntry(
-  scope: OrgScope,
-  owner: TranscriptReadOwner,
-  id: number,
-  withheld: TranscriptWithheld = NOTHING_WITHHELD,
-): Promise<TranscriptEntry | null> {
-  const [row] = await db
-    .select({ id: transcriptEntries.id, entry: transcriptEntries.entry })
-    .from(transcriptEntries)
-    .where(and(eq(transcriptEntries.id, id), ...ownedBy(scope, owner), withheldFilter(withheld)))
-    .limit(1);
-  return row ? { ...row.entry, id: String(row.id) } : null;
-}
-
 /** The entries of `owner` after position `afterId`, in order, at most `limit`. */
 export async function listTranscriptEntries(
   scope: OrgScope,
@@ -244,12 +229,16 @@ export async function listTranscriptEntries(
   const filters: (SQL | undefined)[] = [...ownedBy(scope, owner), withheldFilter(withheld)];
   if (page.afterId !== undefined) filters.push(gt(transcriptEntries.id, page.afterId));
   const rows = await db
-    .select({ id: transcriptEntries.id, entry: transcriptEntries.entry })
+    .select({
+      id: transcriptEntries.id,
+      turnId: transcriptEntries.turnId,
+      entry: transcriptEntries.entry,
+    })
     .from(transcriptEntries)
     .where(and(...filters))
     .orderBy(transcriptEntries.id)
     .limit(page.limit);
-  return rows.map((row) => ({ ...row.entry, id: String(row.id) }));
+  return rows.map((row) => ({ ...row.entry, id: String(row.id), turn_id: row.turnId }));
 }
 
 /**

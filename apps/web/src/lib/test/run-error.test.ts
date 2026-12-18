@@ -85,6 +85,7 @@ describe("runErrorText", () => {
 describe("findRunErrorReason", () => {
   const errorStep = (data: Record<string, unknown>, id = "9"): PublicTranscriptEntry => ({
     id,
+    turn_id: "trn_1",
     kind: "step",
     type: "error",
     level: "error",
@@ -95,6 +96,7 @@ describe("findRunErrorReason", () => {
     const entries: PublicTranscriptEntry[] = [
       {
         id: "1",
+        turn_id: "trn_1",
         kind: "step",
         type: "log",
         level: "info",
@@ -120,6 +122,7 @@ describe("findRunErrorReason", () => {
       findRunErrorReason([
         {
           id: "1",
+          turn_id: "trn_1",
           kind: "step",
           type: "warning",
           level: "warn",

@@ -82,19 +82,27 @@ function entriesOf(turns: StoredCall[][], { open = false }: { open?: boolean } =
     return [
       {
         id: next(),
+        turn_id: "trn_1",
         kind: "message",
         role: "user",
         parts: [{ type: "text", content: `tour ${i}` }],
       },
-      { id: next(), kind: "message", role: "assistant", parts: calls.map(({ call }) => call) },
+      {
+        id: next(),
+        turn_id: "trn_1",
+        kind: "message",
+        role: "assistant",
+        parts: calls.map(({ call }) => call),
+      },
       ...(responses.length > 0
-        ? [{ id: next(), kind: "message", role: "tool", parts: responses }]
+        ? [{ id: next(), turn_id: "trn_1", kind: "message", role: "tool", parts: responses }]
         : []),
       ...(open && i === turns.length - 1
         ? []
         : [
             {
               id: next(),
+              turn_id: "trn_1",
               kind: "step",
               type: "turn_end",
               level: "info",

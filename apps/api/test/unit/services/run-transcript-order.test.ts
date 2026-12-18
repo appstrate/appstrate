@@ -135,4 +135,52 @@ describe("orderedRunSink", () => {
 
     expect(calls).toEqual(["settled:msg_2"]);
   });
+
+  it("stores a streamed assistant message with the key its pieces streamed under, without touching the event", async () => {
+    const events: RunEvent[] = [];
+    const sink: InProcessEventSink = {
+      handle: async (event) => {
+        events.push(event);
+      },
+      finalize: async () => {},
+      emit: () => {},
+      drain: async () => {},
+    };
+    const live: TranscriptLiveHost = {
+      delta: () => {},
+      endMessage: () => "msg_3",
+      settled: () => {},
+      close: async () => {},
+    };
+    const ordered = orderedRunSink(sink, RUN, { live });
+    const assistant = message("assistant", "done");
+
+    await ordered.handle(assistant);
+
+    expect(events[0]!.entry).toMatchObject({ role: "assistant", message: "msg_3" });
+    expect(assistant.entry).not.toHaveProperty("message");
+  });
+
+  it("stores an assistant message with no key when nothing of it streamed", async () => {
+    const events: RunEvent[] = [];
+    const sink: InProcessEventSink = {
+      handle: async (event) => {
+        events.push(event);
+      },
+      finalize: async () => {},
+      emit: () => {},
+      drain: async () => {},
+    };
+    const live: TranscriptLiveHost = {
+      delta: () => {},
+      endMessage: () => undefined,
+      settled: () => {},
+      close: async () => {},
+    };
+    const ordered = orderedRunSink(sink, RUN, { live });
+
+    await ordered.handle(message("assistant", "done"));
+
+    expect(events[0]!.entry).not.toHaveProperty("message");
+  });
 });

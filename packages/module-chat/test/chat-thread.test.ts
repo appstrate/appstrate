@@ -10,6 +10,7 @@ import {
   type AssistantThreadMessage,
   type ChatThreadMessage,
 } from "../src/ui/chat-thread.ts";
+import { EMPTY_TRANSCRIPT, transcriptReducer } from "@appstrate/ui/transcript/state";
 import {
   assistantEntry,
   stepEntry,
@@ -261,5 +262,38 @@ describe("convertChatMessage", () => {
       type: "incomplete",
       reason: "cancelled",
     });
+  });
+});
+
+describe("a reply whose settled frame was lost", () => {
+  it("is not running once its stored entry arrived and the server says idle", () => {
+    const state = [
+      {
+        type: "partial" as const,
+        partial: {
+          turn_id: "trn_1",
+          message: "m1",
+          seq: 1,
+          parts: [{ index: 0, type: "text" as const, content: "Sal" }],
+        },
+      },
+      {
+        type: "entries" as const,
+        entries: [
+          userEntry("1", "salut"),
+          assistantEntry("2", "Salut", { message: "m1" }),
+          turnEndEntry("3"),
+        ],
+      },
+    ].reduce(transcriptReducer, EMPTY_TRANSCRIPT);
+    expect(state.live).toEqual([]);
+    const messages = createChatThread()({
+      entries: state.entries,
+      live: state.live,
+      pending: [],
+      running: false,
+    });
+    expect(reply(messages, 1).running).toBe(false);
+    expect(messages).toHaveLength(2);
   });
 });

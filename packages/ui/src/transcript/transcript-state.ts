@@ -7,10 +7,12 @@
  * - Entries are kept once each, in position order, whatever order they arrive in (a page, then
  *   the stream resuming after it; two appends whose notifications cross).
  * - A message in progress is held by its `message` key: a `partial` replaces what is held when it
- *   is newer, a `delta` applies only as the next `seq`, and `settled` drops it (its entry came
- *   first). A reconnection drops every message in progress: the stream sends the partial of each
- *   one still running right after the stored entries, and a message that settled while the
- *   connection was down is then already among them.
+ *   is newer, a `delta` applies only as the next `seq`. The stored entry of an assistant message
+ *   carries the `message` key its pieces streamed under: its arrival retires the message in
+ *   progress of that key, whether or not `settled` follows. `settled` drops a message that gets
+ *   no entry (abandoned). A reconnection drops every message in progress: the stream sends the
+ *   partial of each one still running right after the stored entries, and a message that settled
+ *   while the connection was down is then already among them.
  * - `end` (a run's transcript, once the run is over) completes it: every entry was sent, and a
  *   message still in progress will never settle, so it is dropped.
  */
@@ -35,7 +37,7 @@ export interface TranscriptState {
   live: readonly LiveTranscriptMessage[];
   /** The highest position held: where a page or the stream resumes. `null` before any entry. */
   lastId: string | null;
-  /** Message keys already settled: a late piece of one starts nothing. */
+  /** Message keys over, stored or abandoned: a late piece of one starts nothing. */
   settled: ReadonlySet<string>;
   /** The stream ended (`end`): every entry is held, nothing more comes. */
   complete: boolean;
@@ -98,8 +100,25 @@ export function transcriptReducer(
   switch (action.type) {
     case "entries": {
       const entries = mergeEntries(state.entries, action.entries);
-      if (entries === state.entries) return state;
-      return { ...state, entries, lastId: entries[entries.length - 1]?.id ?? null };
+      const streamed = action.entries.flatMap((entry) =>
+        entry.kind === "message" && entry.role === "assistant" && entry.message !== undefined
+          ? [entry.message]
+          : [],
+      );
+      const retiring = streamed.filter(
+        (key) => !state.settled.has(key) || state.live.some((message) => message.message === key),
+      );
+      if (entries === state.entries && retiring.length === 0) return state;
+      const next =
+        retiring.length === 0
+          ? state
+          : {
+              ...state,
+              settled: new Set([...state.settled, ...retiring]),
+              live: state.live.filter((message) => !retiring.includes(message.message)),
+            };
+      if (entries === state.entries) return next;
+      return { ...next, entries, lastId: entries[entries.length - 1]?.id ?? null };
     }
     case "partial": {
       const { partial } = action;

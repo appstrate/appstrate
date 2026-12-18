@@ -20,13 +20,15 @@ import {
   appendTranscriptEntries,
   listTranscriptEntries,
 } from "../../../src/services/state/transcript.ts";
+import { getPubSub } from "../../../src/infra/index.ts";
 import { openTranscriptLive } from "../../../src/services/transcript-live.ts";
 import { startTranscriptStream } from "../../../src/services/transcript-stream.ts";
 
-const say = (content: string): TranscriptEntryBody => ({
+const say = (content: string, message?: string): TranscriptEntryBody => ({
   kind: "message",
   role: "assistant",
   parts: [{ type: "text", content }],
+  ...(message ? { message } : {}),
 });
 
 const filler = (count: number): TranscriptEntryBody[] =>
@@ -154,6 +156,39 @@ describe("startTranscriptStream", () => {
     expect(names).not.toContain("partial");
     expect(names).not.toContain("delta");
     expect(names.indexOf("entry:message")).toBeLessThan(names.indexOf("settled"));
+  });
+
+  it("stops forwarding a message once its entry, carrying the key, is sent: no settled frame needed", async () => {
+    const host = await openTranscriptLive({ runId }, runId);
+    host.delta({ type: "text", index: 0, delta: "Hel" });
+    const key = host.endMessage()!;
+    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [say("Hello", key)]);
+    const frames: TranscriptStreamFrame[] = [];
+
+    const stop = await startTranscriptStream({
+      id: "transcript-entry-retires",
+      scope: { orgId: ctx.orgId },
+      owner: { runId },
+      withheld: new Set(),
+      afterId: undefined,
+      send: (frame) => frames.push(frame),
+      drained: () => Promise.resolve(),
+    });
+    // A late piece of the message, published after its entry was sent; `settled` never is.
+    const late = {
+      event: "delta",
+      data: { turn_id: runId, message: key, seq: 2, type: "text", index: 0, delta: "lo" },
+    };
+    await (await getPubSub()).publish(`transcript:live:run:${runId}`, JSON.stringify(late));
+    await Bun.sleep(300);
+    await stop();
+    await host.close();
+
+    const names = frames.map((frame) => frame.event);
+    expect(names).toContain("entry");
+    expect(names).not.toContain("delta");
+    expect(names).not.toContain("partial");
+    expect(names).not.toContain("settled");
   });
 
   /** The stored-entries read, failing on the calls `failOn` names (1-based) and real otherwise. */

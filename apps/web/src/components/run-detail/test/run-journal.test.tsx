@@ -21,11 +21,37 @@ await i18n.changeLanguage("fr");
 await i18n.loadNamespaces(["chat", "agents"]);
 
 const entries: PublicTranscriptEntry[] = [
-  { id: "1", kind: "message", role: "user", parts: [{ type: "text", content: "Résume la boîte" }] },
-  { id: "2", kind: "step", type: "runtime_ready", level: "info", data: {} },
-  { id: "3", kind: "step", type: "log", level: "info", data: { message: "lecture" } },
-  { id: "4", kind: "step", type: "error", level: "error", data: { message: "quota dépassé" } },
-  { id: "5", kind: "message", role: "assistant", parts: [{ type: "text", content: "Fini." }] },
+  {
+    id: "1",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "user",
+    parts: [{ type: "text", content: "Résume la boîte" }],
+  },
+  { id: "2", turn_id: "trn_1", kind: "step", type: "runtime_ready", level: "info", data: {} },
+  {
+    id: "3",
+    turn_id: "trn_1",
+    kind: "step",
+    type: "log",
+    level: "info",
+    data: { message: "lecture" },
+  },
+  {
+    id: "4",
+    turn_id: "trn_1",
+    kind: "step",
+    type: "error",
+    level: "error",
+    data: { message: "quota dépassé" },
+  },
+  {
+    id: "5",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "text", content: "Fini." }],
+  },
 ];
 
 function reading(over: Partial<TranscriptReading> = {}): TranscriptReading {

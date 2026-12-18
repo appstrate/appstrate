@@ -682,6 +682,7 @@ describe("run_and_wait", () => {
     function runLog(level: TranscriptStepLevel, message: string | null): PublicTranscriptEntry {
       return {
         id: "1",
+        turn_id: "run_1",
         kind: "step",
         type: "log",
         level,
@@ -708,7 +709,13 @@ describe("run_and_wait", () => {
       expect(logFollow.runIds).toEqual(["run_1"]);
       const long = "x".repeat(RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS + 50);
       const lines: PublicTranscriptEntry[] = [
-        { id: "0", kind: "message", role: "user", parts: [{ type: "text", content: "task" }] },
+        {
+          id: "0",
+          turn_id: "run_1",
+          kind: "message",
+          role: "user",
+          parts: [{ type: "text", content: "task" }],
+        },
         runLog("info", "Fetching\n  inbox"),
         runLog("debug", "hidden"),
         runLog("info", "   "),
@@ -717,6 +724,7 @@ describe("run_and_wait", () => {
         runLog("error", "Upstream refused"),
         {
           id: "9",
+          turn_id: "run_1",
           kind: "message",
           role: "assistant",
           parts: [

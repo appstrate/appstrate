@@ -7,9 +7,16 @@ import { runTurnRows, transcriptOutput } from "../run-transcript-facts";
 describe("runTurnRows", () => {
   it("is one row per assistant message with usage, its context the prompt the provider saw", () => {
     const rows = runTurnRows([
-      { id: "1", kind: "message", role: "user", parts: [{ type: "text", content: "go" }] },
+      {
+        id: "1",
+        turn_id: "trn_1",
+        kind: "message",
+        role: "user",
+        parts: [{ type: "text", content: "go" }],
+      },
       {
         id: "2",
+        turn_id: "trn_1",
         kind: "message",
         role: "assistant",
         parts: [{ type: "text", content: "a" }],
@@ -20,9 +27,16 @@ describe("runTurnRows", () => {
           cache_creation_input_tokens: 5,
         },
       },
-      { id: "3", kind: "message", role: "assistant", parts: [{ type: "text", content: "b" }] },
+      {
+        id: "3",
+        turn_id: "trn_1",
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "text", content: "b" }],
+      },
       {
         id: "4",
+        turn_id: "trn_1",
         kind: "message",
         role: "assistant",
         parts: [{ type: "text", content: "c" }],
@@ -53,6 +67,7 @@ describe("runTurnRows", () => {
     const [row] = runTurnRows([
       {
         id: "1",
+        turn_id: "trn_1",
         kind: "message",
         role: "assistant",
         parts: [],
@@ -74,6 +89,7 @@ describe("transcriptOutput", () => {
   it("is the last output the run recorded", () => {
     const output = (id: string, value: unknown): PublicTranscriptEntry => ({
       id,
+      turn_id: "trn_1",
       kind: "step",
       type: "output",
       level: "info",

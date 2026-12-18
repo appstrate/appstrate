@@ -14,23 +14,51 @@ import { scrollPlan } from "../src/transcript/transcript-scroll.ts";
 import { TranscriptView } from "../src/transcript/transcript-view.tsx";
 
 const entries: PublicTranscriptEntry[] = [
-  { id: "1", kind: "message", role: "user", parts: [{ type: "text", content: "Summarize" }] },
+  {
+    id: "1",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "user",
+    parts: [{ type: "text", content: "Summarize" }],
+  },
   {
     id: "2",
+    turn_id: "trn_1",
     kind: "message",
     role: "assistant",
     parts: [{ type: "tool_call", id: "c1", name: "search", arguments: { q: "x" } }],
   },
   {
     id: "3",
+    turn_id: "trn_1",
     kind: "message",
     role: "tool",
     parts: [{ type: "tool_call_response", id: "c1", response: "boom", is_error: true }],
   },
-  { id: "4", kind: "step", type: "runtime_ready", level: "info", data: {} },
-  { id: "5", kind: "step", type: "log", level: "info", data: { message: "hello" } },
-  { id: "6", kind: "step", type: "error", level: "error", data: { message: "quota" } },
-  { id: "7", kind: "message", role: "assistant", parts: [{ type: "text", content: "Done." }] },
+  { id: "4", turn_id: "trn_1", kind: "step", type: "runtime_ready", level: "info", data: {} },
+  {
+    id: "5",
+    turn_id: "trn_1",
+    kind: "step",
+    type: "log",
+    level: "info",
+    data: { message: "hello" },
+  },
+  {
+    id: "6",
+    turn_id: "trn_1",
+    kind: "step",
+    type: "error",
+    level: "error",
+    data: { message: "quota" },
+  },
+  {
+    id: "7",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "text", content: "Done." }],
+  },
 ];
 
 const t = (key: string, params?: Record<string, string | number>) =>
@@ -84,6 +112,7 @@ describe("TranscriptView", () => {
   it("draws a run's system instructions as one folded line, opening to their text", () => {
     const system: PublicTranscriptEntry = {
       id: "0",
+      turn_id: "trn_1",
       kind: "message",
       role: "system",
       parts: [{ type: "text", content: "## System\nYou are an agent." }],

@@ -17,6 +17,11 @@
  * position is already past it). A `settled` frame does the same first, so the message's entry
  * always precedes it.
  *
+ * A stored assistant entry carries the `message` key its pieces streamed under: sending it retires
+ * that message, so no later `partial` or `delta` of it is forwarded, whether or not the `settled`
+ * frame ever arrives (pub/sub is best effort). `settled` is for a message that gets no entry (its
+ * write failed, or the turn ended with it in progress).
+ *
  * A failed read never moves the cursor past an entry it missed, and is never swallowed: the stream
  * stops and tells its caller (`onFailure`), which closes the connection WITHOUT `end`, so the
  * client reconnects and resumes from the last entry it holds.
@@ -55,7 +60,7 @@ const PAGE_SIZE = 200;
 /** Deltas held for a message whose snapshot has not arrived yet; past it the oldest are dropped. */
 const MAX_HELD_DELTAS = 2_000;
 
-/** Settled message keys remembered, so a frame of one arriving late is not drawn again. */
+/** Over message keys remembered (retired by an entry, or settled), so a late frame of one is not drawn. */
 const MAX_SETTLED_KEYS = 1_000;
 
 type LiveInput =
@@ -111,18 +116,29 @@ export async function startTranscriptStream(
   const forwarded = new Map<string, number>();
   /** Per message key, deltas past a gap, waiting for the snapshot that fills it. */
   const held = new Map<string, TranscriptDelta[]>();
-  /** Messages announced `settled`, oldest first. */
+  /** Messages that are over (their entry was sent, or `settled` announced), oldest first. */
   const settledKeys = new Set<string>();
   let stopped = false;
   let replaying = true;
   const backlog: LiveInput[] = [];
   let chain: Promise<void> = Promise.resolve();
 
+  /** `key` is over: its pieces are dropped, and none of it is forwarded from now on. */
+  const retire = (key: string): void => {
+    forwarded.delete(key);
+    held.delete(key);
+    settledKeys.add(key);
+    if (settledKeys.size > MAX_SETTLED_KEYS) settledKeys.delete(settledKeys.values().next().value!);
+  };
+
   const sendEntry = (entry: TranscriptEntry): void => {
     const position = Number(entry.id);
     if (position <= lastSent) return;
     lastSent = position;
     send({ event: "entry", data: toPublicTranscriptEntry(entry) });
+    if (entry.kind === "message" && entry.role === "assistant" && entry.message) {
+      retire(entry.message);
+    }
   };
 
   /** Send every entry stored after the last one sent. */
@@ -191,11 +207,7 @@ export async function startTranscriptStream(
       case "settled":
         await catchUp();
         if (stopped) return;
-        forwarded.delete(key);
-        held.delete(key);
-        settledKeys.add(key);
-        if (settledKeys.size > MAX_SETTLED_KEYS)
-          settledKeys.delete(settledKeys.values().next().value!);
+        retire(key);
         send(frame);
         return;
     }

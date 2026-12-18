@@ -25,6 +25,7 @@ export type ToolResponseFixture = MessageEntry<"tool">["parts"][number];
 export function userEntry(id: string, parts: UserPartFixture[] | string): Entry {
   return {
     id,
+    turn_id: "trn_1",
     kind: "message",
     role: "user",
     parts: typeof parts === "string" ? [{ type: "text", content: parts }] : parts,
@@ -38,6 +39,7 @@ export function assistantEntry(
 ): Entry {
   return {
     id,
+    turn_id: "trn_1",
     kind: "message",
     role: "assistant",
     parts: typeof parts === "string" ? [{ type: "text", content: parts }] : parts,
@@ -66,7 +68,7 @@ export function toolResponsePart(
 }
 
 export function toolEntry(id: string, parts: ToolResponseFixture[]): Entry {
-  return { id, kind: "message", role: "tool", parts };
+  return { id, turn_id: "trn_1", kind: "message", role: "tool", parts };
 }
 
 export function stepEntry(
@@ -75,7 +77,7 @@ export function stepEntry(
   data: Record<string, unknown> = {},
   level: Extract<Entry, { kind: "step" }>["level"] = "info",
 ): Entry {
-  return { id, kind: "step", type, level, data };
+  return { id, turn_id: "trn_1", kind: "step", type, level, data };
 }
 
 /** The `turn_end` step closing a reply; `data` is merged over a plain `stop`. */

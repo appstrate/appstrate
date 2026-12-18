@@ -174,6 +174,7 @@ describe("a run among a transcript's blocks", () => {
     const entries: PublicTranscriptEntry[] = [
       {
         id: "1",
+        turn_id: "trn_1",
         kind: "message",
         role: "assistant",
         parts: [
@@ -196,6 +197,7 @@ describe("a run among a transcript's blocks", () => {
 
   const launchStep = (id: string): PublicTranscriptEntry => ({
     id,
+    turn_id: "trn_1",
     kind: "step",
     type: "run_launched",
     level: "info",
@@ -203,6 +205,7 @@ describe("a run among a transcript's blocks", () => {
   });
   const waitCall: PublicTranscriptEntry = {
     id: "1",
+    turn_id: "trn_1",
     kind: "message",
     role: "assistant",
     parts: [{ type: "tool_call", id: "c1", name: "run_and_wait", arguments: AGENT }],
@@ -227,6 +230,7 @@ describe("a run among a transcript's blocks", () => {
         launchStep("2"),
         {
           id: "3",
+          turn_id: "trn_1",
           kind: "message",
           role: "tool",
           parts: [
@@ -240,6 +244,7 @@ describe("a run among a transcript's blocks", () => {
         },
         {
           id: "4",
+          turn_id: "trn_1",
           kind: "message",
           role: "assistant",
           parts: [
@@ -253,6 +258,7 @@ describe("a run among a transcript's blocks", () => {
         },
         {
           id: "5",
+          turn_id: "trn_1",
           kind: "message",
           role: "tool",
           parts: [
@@ -441,12 +447,14 @@ describe("NestedRunBlock", () => {
       [
         {
           id: "1",
+          turn_id: "trn_1",
           kind: "message",
           role: "assistant",
           parts: [{ type: "tool_call", id: "c1", name: "run_and_wait", arguments: AGENT }],
         },
         {
           id: "2",
+          turn_id: "trn_1",
           kind: "message",
           role: "tool",
           parts: [
@@ -481,6 +489,7 @@ describe("NestedRunBlock", () => {
       [
         {
           id: "1",
+          turn_id: "trn_1",
           kind: "message",
           role: "assistant",
           parts: [
@@ -494,6 +503,7 @@ describe("NestedRunBlock", () => {
         },
         {
           id: "2",
+          turn_id: "trn_1",
           kind: "message",
           role: "tool",
           parts: [
@@ -528,14 +538,22 @@ describe("what an open run draws", () => {
   const entries: PublicTranscriptEntry[] = [
     {
       id: "1",
+      turn_id: "trn_1",
       kind: "message",
       role: "system",
       parts: [{ type: "text", content: "SYSTEM PROMPT" }],
     },
-    { id: "2", kind: "step", type: "runtime_ready", level: "info", data: {} },
-    { id: "3", kind: "message", role: "user", parts: [{ type: "text", content: "Lis le CRM" }] },
+    { id: "2", turn_id: "trn_1", kind: "step", type: "runtime_ready", level: "info", data: {} },
+    {
+      id: "3",
+      turn_id: "trn_1",
+      kind: "message",
+      role: "user",
+      parts: [{ type: "text", content: "Lis le CRM" }],
+    },
     {
       id: "4",
+      turn_id: "trn_1",
       kind: "message",
       role: "assistant",
       parts: [
@@ -545,12 +563,14 @@ describe("what an open run draws", () => {
     },
     {
       id: "5",
+      turn_id: "trn_1",
       kind: "message",
       role: "tool",
       parts: [{ type: "tool_call_response", id: "s1", response: { results: [] }, is_error: false }],
     },
     {
       id: "6",
+      turn_id: "trn_1",
       kind: "message",
       role: "assistant",
       parts: [{ type: "text", content: "| a | b |\n|---|---|\n| **1** | 2 |" }],

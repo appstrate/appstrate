@@ -6,6 +6,7 @@ import { findModelFallback } from "../run-model-fallback";
 
 const warning = (data: Record<string, unknown>, id = "2"): PublicTranscriptEntry => ({
   id,
+  turn_id: "trn_1",
   kind: "step",
   type: "warning",
   level: "warn",
@@ -23,6 +24,7 @@ const fallback = warning({
 
 const log: PublicTranscriptEntry = {
   id: "1",
+  turn_id: "trn_1",
   kind: "step",
   type: "log",
   level: "info",
@@ -49,6 +51,7 @@ describe("findModelFallback", () => {
       findModelFallback([
         {
           id: "3",
+          turn_id: "trn_1",
           kind: "step",
           type: "log",
           level: "info",

@@ -109,6 +109,7 @@ describe("handleChatStream", () => {
       // The engine's prompt is the stored user entry, and the marker is gone with the turn.
       expect(calls[0]!.prompt).toEqual({
         id: accepted.user_entry_id,
+        turn_id: accepted.turn_id,
         kind: "message",
         role: "user",
         parts: [{ type: "text", content: "dis bonjour" }],

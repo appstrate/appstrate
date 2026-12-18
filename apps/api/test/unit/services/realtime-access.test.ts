@@ -21,6 +21,7 @@ function caller(overrides: Partial<RealtimeCaller> = {}): RealtimeCaller {
 
 const step = (id: number): PublicTranscriptEntry => ({
   id: String(id),
+  turn_id: "run_1",
   kind: "step",
   type: "log",
   level: "info",

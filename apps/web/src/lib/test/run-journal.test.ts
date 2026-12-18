@@ -22,7 +22,14 @@ describe("parseJournalFilter", () => {
 describe("transcriptExport", () => {
   it("is the entries as the API returns them, named after the run", () => {
     const entries: PublicTranscriptEntry[] = [
-      { id: "1", kind: "step", type: "log", level: "info", data: { message: "x" } },
+      {
+        id: "1",
+        turn_id: "trn_1",
+        kind: "step",
+        type: "log",
+        level: "info",
+        data: { message: "x" },
+      },
     ];
     const { filename, json } = transcriptExport("run_1", entries);
     expect(filename).toBe("run-run_1-transcript.json");

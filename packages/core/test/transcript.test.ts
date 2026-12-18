@@ -137,7 +137,9 @@ describe("transcriptEntryBodySchema", () => {
 
   it("accepts system instructions as text parts only, never empty", () => {
     expect(parse(system).success).toBe(true);
-    expect(publicTranscriptEntrySchema.safeParse({ ...system, id: "1" }).success).toBe(true);
+    expect(
+      publicTranscriptEntrySchema.safeParse({ ...system, id: "1", turn_id: "run_1" }).success,
+    ).toBe(true);
     expect(parse({ kind: "message", role: "system", parts: [] }).success).toBe(false);
     expect(
       parse({
@@ -149,11 +151,34 @@ describe("transcriptEntryBodySchema", () => {
   });
 });
 
+describe("entry `message` key and served `turn_id`", () => {
+  it("accepts the streamed message's key on an assistant entry only, never empty", () => {
+    expect(parse({ ...assistant, message: "9f1c" }).success).toBe(true);
+    expect(parse({ ...assistant, message: "" }).success).toBe(false);
+    expect(parse({ ...toolResponse, message: "9f1c" }).success).toBe(false);
+  });
+
+  it("requires a turn on a served entry and keeps the key", () => {
+    const served = {
+      kind: "message",
+      role: "assistant",
+      parts: [{ type: "text", content: "hi" }],
+      id: "7",
+      message: "9f1c",
+    };
+    expect(publicTranscriptEntrySchema.safeParse(served).success).toBe(false);
+    const parsed = publicTranscriptEntrySchema.safeParse({ ...served, turn_id: "run_1" });
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data).toMatchObject({ turn_id: "run_1", message: "9f1c" });
+  });
+});
+
 describe("toPublicTranscriptEntry", () => {
   it("strips every reasoning signature and keeps the rest", () => {
     const entry: TranscriptEntry = {
       ...assistant,
       id: "7",
+      turn_id: "run_1",
       parts: [
         ...(assistant.kind === "message" ? assistant.parts : []),
         { type: "reasoning", content: "", redacted: true, signature: "enc" },
@@ -163,15 +188,17 @@ describe("toPublicTranscriptEntry", () => {
     expect(JSON.stringify(served)).not.toContain("sig_opaque");
     expect(JSON.stringify(served)).not.toContain('"signature"');
     expect(publicTranscriptEntrySchema.safeParse(served).success).toBe(true);
-    expect(served).toMatchObject({ id: "7", finish_reason: "tool_call" });
+    expect(served).toMatchObject({ id: "7", turn_id: "run_1", finish_reason: "tool_call" });
   });
 
   it("refuses a signature in the public schema", () => {
-    expect(publicTranscriptEntrySchema.safeParse({ ...assistant, id: "7" }).success).toBe(false);
+    expect(
+      publicTranscriptEntrySchema.safeParse({ ...assistant, id: "7", turn_id: "run_1" }).success,
+    ).toBe(false);
   });
 
   it("serves other entries as they are", () => {
-    const entry = { ...toolResponse, id: "8" } as TranscriptEntry;
+    const entry = { ...toolResponse, id: "8", turn_id: "run_1" } as TranscriptEntry;
     expect(toPublicTranscriptEntry(entry)).toBe(entry);
   });
 });

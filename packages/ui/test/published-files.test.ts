@@ -6,6 +6,7 @@ import { publishedFileCount, publishedFilesWatcher } from "../src/transcript/pub
 
 const published = (id: string, name: string): PublicTranscriptEntry => ({
   id,
+  turn_id: "trn_1",
   kind: "step",
   type: "file_published",
   level: "info",
@@ -16,6 +17,7 @@ describe("published files", () => {
   it("counts the files the run published", () => {
     const text: PublicTranscriptEntry = {
       id: "3",
+      turn_id: "trn_1",
       kind: "message",
       role: "assistant",
       parts: [{ type: "text", content: "done" }],

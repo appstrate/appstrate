@@ -52,18 +52,18 @@ curl -N -b cookies.txt \
 
 It starts after the position you give: the `Last-Event-ID` header a reconnecting `EventSource` sends, else `?after=<entry id>` (the last entry of a page you already loaded with `GET /api/runs/{id}/transcript`), else the beginning. It sends the stored entries after that position, then the message the agent is writing at that moment, then what follows as it happens, with no gap and no duplicate between the two.
 
-| Event     | Data                                                                                                                            |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `entry`   | A stored entry, with its `id`. The SSE `id` of the frame is that `id`: the position a reconnection resumes after.               |
-| `partial` | The message in progress so far (`turn_id`, `message`, `seq`, `parts`), sent once when you subscribe while one is being written. |
-| `delta`   | One piece of the message in progress (`message`, `seq`, `type`, `index`, `delta`). Apply the ones above the `seq` you hold.     |
-| `settled` | The message `message` is stored: its `entry` was sent before this frame. Drop the message in progress.                          |
-| `end`     | A run's transcript only: the run is over and every entry was sent. The stream then closes. Empty data.                          |
-| `ping`    | Keep-alive.                                                                                                                     |
+| Event     | Data                                                                                                                                                                                                                                                  |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entry`   | A stored entry, with its `id` and its `turn_id`. The SSE `id` of the frame is that `id`: the position a reconnection resumes after. An assistant entry whose message streamed carries its `message` key: the entry replaces that message in progress. |
+| `partial` | The message in progress so far (`turn_id`, `message`, `seq`, `parts`), sent once when you subscribe while one is being written.                                                                                                                       |
+| `delta`   | One piece of the message in progress (`message`, `seq`, `type`, `index`, `delta`). Apply the ones above the `seq` you hold.                                                                                                                           |
+| `settled` | The message `message` is over: stored (its `entry` was sent before this frame) or abandoned (it will have no entry). Drop the message in progress if you still hold it.                                                                               |
+| `end`     | A run's transcript only: the run is over and every entry was sent. The stream then closes. Empty data.                                                                                                                                                |
+| `ping`    | Keep-alive.                                                                                                                                                                                                                                           |
 
 A run's stream ends: once the run reaches a terminal status, it sends the entries stored since the last one sent, then `end`, then closes, and it closes at once after them when the run was already over. Do not reconnect after `end`: an `EventSource` reconnects a closed stream on its own, so close it on that frame. A conversation's stream never ends.
 
-Only `entry` frames carry an id. A reasoning part never carries the provider's signature. A run executed by `appstrate run` on another machine reports its entries once stored, without `partial` or `delta` frames.
+An `entry` that carries a `message` key retires the message in progress of that key, so you drop its pieces without waiting for `settled`. Only `entry` frames carry an id. A reasoning part never carries the provider's signature. A run executed by `appstrate run` on another machine reports its entries once stored, without `partial` or `delta` frames.
 
 ### Organization stream
 

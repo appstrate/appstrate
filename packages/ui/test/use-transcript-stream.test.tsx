@@ -29,6 +29,7 @@ afterEach(() => {
 
 const ENTRY: PublicTranscriptEntry = {
   id: "1",
+  turn_id: "trn_1",
   kind: "message",
   role: "user",
   parts: [{ type: "text", content: "Bonjour" }],
@@ -128,6 +129,49 @@ describe("useTranscript's stream", () => {
     await until(() => probe.read().complete);
     expect(probe.read().status).toBe("ready");
     expect(probe.read().retrying).toBe(false);
+    probe.unmount();
+  });
+});
+
+describe("useTranscript's message in progress", () => {
+  const frame = (event: string, data: object) =>
+    `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
+  it("retires a message on its stored entry when the settled frame never comes", async () => {
+    const stored = {
+      id: "2",
+      turn_id: "trn_1",
+      kind: "message",
+      role: "assistant",
+      parts: [{ type: "text", content: "Salut" }],
+      message: "m1",
+    };
+    streamAnswers(
+      () =>
+        new Response(
+          frame("partial", {
+            turn_id: "trn_1",
+            message: "m1",
+            seq: 1,
+            parts: [{ index: 0, type: "text", content: "Sal" }],
+          }) +
+            frame("entry", stored) +
+            frame("delta", {
+              turn_id: "trn_1",
+              message: "m1",
+              seq: 2,
+              type: "text",
+              index: 0,
+              delta: "ut",
+            }) +
+            "event: end\ndata: {}\n\n",
+          { headers: { "Content-Type": "text/event-stream" } },
+        ),
+    );
+    const probe = mount(source());
+    await until(() => probe.read().complete);
+    expect(probe.read().live).toEqual([]);
+    expect(probe.read().entries.map((entry) => entry.id)).toEqual(["1", "2"]);
     probe.unmount();
   });
 });

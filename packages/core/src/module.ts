@@ -1490,9 +1490,12 @@ export interface InProcessDispatchOptions {
 export interface ConversationLiveHost {
   /** A piece of the message in progress; the first one starts a message. */
   delta(delta: Pick<TranscriptDelta, "type" | "index" | "delta" | "id" | "name">): void;
-  /** The message in progress is handed to the store: its key, none when nothing streamed. */
+  /**
+   * The message in progress is handed to the store: its key, none when nothing streamed. The
+   * caller stamps the key on the stored entry (`message`), which retires the message in progress.
+   */
   endMessage(): string | undefined;
-  /** The message `key` is stored. */
+  /** The message `key` is over, once the store answered: stored, or abandoned (the write failed). */
   settled(key: string): void;
   /** The turn is over. */
   close(): Promise<void>;

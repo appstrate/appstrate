@@ -503,7 +503,12 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
           entry.kind === "message" && entry.role === "assistant"
             ? sink.live?.endMessage()
             : undefined;
-        const stored = append(body);
+        // The stored message carries the key its pieces streamed under: it replaces them.
+        const stored = append(
+          key && entry.kind === "message" && entry.role === "assistant"
+            ? { ...entry, message: key }
+            : body,
+        );
         if (source) positions.set(source, stored);
         try {
           await stored;

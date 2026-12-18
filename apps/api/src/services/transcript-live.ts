@@ -125,12 +125,16 @@ export interface TranscriptLiveHost {
   delta(delta: LoopDelta): void;
   /**
    * The message in progress is being stored: its snapshot is dropped and its key returned (none
-   * when no message streamed). Called when its entry is handed to the store, before the store.
+   * when no message streamed). Called when its entry is handed to the store, which stamps the key
+   * on the entry (`message`): the stored entry retires the message in progress.
    */
   endMessage(): string | undefined;
-  /** The message `key` is stored: its `entry` is readable. */
+  /**
+   * The message `key` is over, once the store answered: stored (its `entry` is readable) or not
+   * (the write failed: no entry will retire it).
+   */
   settled(key: string): void;
-  /** The turn is over: a message left in progress is settled, the snapshot channel left. */
+  /** The turn is over: a message left in progress is settled (abandoned), the snapshot channel left. */
   close(): Promise<void>;
 }
 
