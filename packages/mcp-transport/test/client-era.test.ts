@@ -548,7 +548,7 @@ describe("createMcpHttpClient — tools/list", () => {
     }
   });
 
-  it("excludes a tool with an invalid x-mcp-header on a modern connection, and says so", async () => {
+  it("excludes a tool with an invalid x-mcp-header in either era: the run's client is on 2026-07-28", async () => {
     const bad: AppstrateToolDefinition = {
       descriptor: {
         name: "bad",
@@ -569,30 +569,23 @@ describe("createMcpHttpClient — tools/list", () => {
         },
       },
     };
-    const modern = recorded(modernMcpHandler({ tools: [echo, bad, numeric] }));
-    const client = await createMcpHttpClient(freshUrl(), { fetch: modern.fetch });
-    try {
-      const listed = await client.listTools();
-      expect(listed.tools.map((t) => t.name)).toEqual(["echo"]);
-      expect(listed.excluded).toEqual([
-        { name: "bad", reason: "region: x-mcp-header 'Bad Header' is not an RFC 9110 token" },
-        {
-          name: "number-param",
-          reason: "n: x-mcp-header is only permitted on primitive-typed properties",
-        },
-      ]);
-    } finally {
-      await client.close();
-    }
-    // A legacy connection carries no per-request headers: the rule does not bind there.
-    const legacy = recorded(legacyMcpHandler({ tools: [echo, bad, numeric] }));
-    const old = await createMcpHttpClient(freshUrl(), { fetch: legacy.fetch });
-    try {
-      const listed = await old.listTools();
-      expect(listed.tools.map((t) => t.name)).toEqual(["echo", "bad", "number-param"]);
-      expect(listed.excluded).toEqual([]);
-    } finally {
-      await old.close();
+    for (const handler of [modernMcpHandler, legacyMcpHandler]) {
+      const client = await createMcpHttpClient(freshUrl(), {
+        fetch: recorded(handler({ tools: [echo, bad, numeric] })).fetch,
+      });
+      try {
+        const listed = await client.listTools();
+        expect(listed.tools.map((t) => t.name)).toEqual(["echo"]);
+        expect(listed.excluded).toEqual([
+          { name: "bad", reason: "region: x-mcp-header 'Bad Header' is not an RFC 9110 token" },
+          {
+            name: "number-param",
+            reason: "n: x-mcp-header is only permitted on primitive-typed properties",
+          },
+        ]);
+      } finally {
+        await client.close();
+      }
     }
   });
 
@@ -1092,20 +1085,21 @@ describe("connectMcpClient: a 2025 server listing 2026-07-28 definitions", () =>
   ];
 
   async function connect(structured: () => unknown) {
-    let calls = 0;
-    const client = await rawServer((method) => {
-      if (method === "tools/list") return { tools: LISTED };
-      calls += 1;
-      return { content: [], structuredContent: structured() };
-    });
-    return { client, calls: () => calls };
+    const client = await rawServer((method) =>
+      method === "tools/list"
+        ? { tools: LISTED }
+        : { content: [], structuredContent: structured() },
+    );
+    return { client };
   }
 
-  it("lists every tool, whatever its outputSchema", async () => {
+  it("lists every tool whose outputSchema compiles, whatever its root", async () => {
     const { client } = await connect(() => null);
     try {
       expect(client.getProtocol()?.era).toBe("legacy");
-      expect((await client.listTools()).tools as unknown).toEqual(LISTED);
+      const listed = await client.listTools();
+      expect(listed.tools as unknown).toEqual(LISTED.slice(0, 2));
+      expect(listed.excluded.map(({ name }) => name)).toEqual(["boolean_out", "missing_ref"]);
     } finally {
       await client.close();
     }
@@ -1123,21 +1117,6 @@ describe("connectMcpClient: a 2025 server listing 2026-07-28 definitions", () =>
       expect((await client.callTool({ name: "plain" })).structuredContent).toEqual({
         any: "object",
       });
-    } finally {
-      await client.close();
-    }
-  });
-
-  it("refuses a call of a tool whose outputSchema cannot compile before sending it", async () => {
-    const { client, calls } = await connect(() => ({}));
-    try {
-      await client.listTools();
-      for (const name of ["boolean_out", "missing_ref"]) {
-        await expect(client.callTool({ name })).rejects.toThrow(
-          new RegExp(`Tool '${name}' has an invalid outputSchema`),
-        );
-      }
-      expect(calls()).toBe(0);
     } finally {
       await client.close();
     }

@@ -355,7 +355,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
           namespace: "acme_docs",
           originalName: "b",
           reason: "invalid_definition" as const,
-          detail: "inputSchema is not a JSON object",
+          detail: "inputSchema: Invalid input: expected object, received string",
         };
         expect(extensions.excludedTools).toEqual([{ ...entry, selected: true }]);
         const lines: string[] = [];
@@ -368,7 +368,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
           expect.objectContaining({
             level: "warn",
             message:
-              'Tool acme_docs: "b" not exposed (invalid_definition: inputSchema is not a JSON object)',
+              'Tool acme_docs: "b" not exposed (invalid_definition: inputSchema: Invalid input: expected object, received string)',
             data: { event: "tool_rejected", ...entry },
           }),
         ]);

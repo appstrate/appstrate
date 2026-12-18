@@ -9,24 +9,22 @@
  */
 
 import { allocateMcpToolName } from "@appstrate/core/naming";
-import { isPlainObject } from "@appstrate/core/safe-json";
 import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import {
   MAX_PARAMETER_DESCRIPTION_BYTES,
   MAX_TOOL_DESCRIPTION_BYTES,
-  sanitiseDetail,
   sanitiseTextField,
   sanitiseToolDescriptor,
   type ToolDescriptorReduction,
 } from "./sanitize.ts";
 import type { ToolIntegration } from "@appstrate/core/integration";
 import { TOOL_INTEGRATION_META_KEY } from "./tool-meta.ts";
-import { compileOutputSchema } from "./output-schema-compiler.ts";
-import { isObjectRootSchema, type AppstrateTool } from "./surface.ts";
+import type { AppstrateTool } from "./surface.ts";
 
-export type ToolExposureExclusion =
-  | { exclusion: Extract<UnavailableToolReason, "invalid_definition">; detail: string }
-  | { exclusion: Extract<UnavailableToolReason, "name_collision"> };
+/** No free exposed name is left for the tool. */
+export interface ToolExposureExclusion {
+  exclusion: Extract<UnavailableToolReason, "name_collision">;
+}
 
 export interface ToolExposureOptions {
   /** Package id of the integration serving the tool (`@scope/name`). */
@@ -39,22 +37,19 @@ export interface ToolExposureOptions {
 /**
  * The descriptor the model sees for the upstream `tool` the selection admits, with the steps
  * sanitisation took to bring it within the schema budget (`reduced`, empty when none), or why it
- * is not exposed ({@link ToolExposureExclusion}). One tool's definition never costs another its
- * place: the host serves the rest.
+ * is not exposed. Its definition was judged when its page was read (`readToolListPage`).
  */
 export function exposeTool(
   tool: AppstrateTool,
   opts: ToolExposureOptions,
 ): { descriptor: AppstrateTool; reduced: ToolDescriptorReduction[] } | ToolExposureExclusion {
-  const { tool: sanitised, reduced } = sanitiseToolDescriptor(tool);
-  const fault = definitionFault(tool);
-  if (fault !== undefined) return { exclusion: "invalid_definition", detail: fault };
   let name: string;
   try {
     name = allocateMcpToolName(opts.namespace, tool.name, opts.isTaken);
   } catch {
     return { exclusion: "name_collision" };
   }
+  const { tool: sanitised, reduced } = sanitiseToolDescriptor(tool);
   return {
     descriptor: withToolIntegration(
       exposedToolDescriptor(sanitised, opts.namespace, name),
@@ -63,24 +58,6 @@ export function exposeTool(
     ),
     reduced,
   };
-}
-
-/**
- * What makes a relayed definition unusable, or `undefined`: a server binding refuses its
- * `inputSchema`, a client its `outputSchema`'s shape, or no engine compiles that schema.
- */
-function definitionFault(raw: AppstrateTool): string | undefined {
-  if (!isObjectRootSchema(raw.inputSchema)) {
-    return 'inputSchema is not a JSON Schema whose root is { "type": "object" }';
-  }
-  const output: unknown = raw.outputSchema;
-  if (output === undefined) return undefined;
-  if (!isPlainObject(output)) return "outputSchema is not a JSON object";
-  const compiled = compileOutputSchema(output);
-  // The engine's message may quote the server's schema.
-  return compiled.ok
-    ? undefined
-    : sanitiseDetail(`outputSchema does not compile: ${compiled.error}`);
 }
 
 /**

@@ -469,7 +469,7 @@ export class McpHost {
     const rejected = (
       name: string,
       reason: "invalid_definition" | "name_collision",
-      detail: string | undefined,
+      detail?: string,
     ) => {
       this.options.onLog?.({
         source: `host:${normalisedNs}`,
@@ -632,11 +632,7 @@ export class McpHost {
         );
       } else {
         if ("exclusion" in exposure) {
-          rejected(
-            tool.name,
-            exposure.exclusion,
-            "detail" in exposure ? exposure.detail : undefined,
-          );
+          rejected(tool.name, exposure.exclusion);
           continue;
         }
         descriptor = exposure.descriptor;

@@ -160,19 +160,25 @@ documents link here rather than restate it.
 (which answers `[]` to a server advertising no `tools` capability).
 `listTools()` walks every page, up to 64, and throws past that; a server
 repeating its cursor throws too, never a partial list. It answers the usable
-`tools` and the `excluded` ones, each with a one-line reason: an entry whose
-`inputSchema` is not a JSON object, and on a modern connection one with an
-invalid `x-mcp-header` declaration (SEP-2243). An entry without a name is
-skipped.
+`tools` and the `excluded` ones, each with a one-line reason naming what is
+wrong. One rule, in either era, since every reader (the sidecar, the CLI, the
+server's tool sync) serves or proposes the tools to a run whose client is on
+2026-07-28: an entry is kept, verbatim, when it is a valid `Tool` (the SDK's
+own `ToolSchema`, plus the wire's `inputSchema.$schema` string, the one
+2026-07-28 constraint that schema lacks: the SDK keeps its per-revision wire
+schemas private), its `x-mcp-header` declarations are valid (SEP-2243) and its
+`outputSchema`, if any, compiles with the SDK's validator. An entry without a
+name is skipped.
 
 **Limit: one entry can cost the whole list on 2026-07-28.** On a modern
 connection the SDK checks the page against its wire schema before any entry
 is read, so a page holding one entry whose `inputSchema` root is not
 `type: "object"`, or whose `outputSchema` is not a JSON object (`true`, a
 string), fails `listTools()` as a whole: a host lists no tool of that server.
-On a 2025 connection (every stdio, HTTP+SSE and in-process one is), the page
-is read entry by entry, and such an entry reaches the host, which leaves that
-tool out (`exposeTool`).
+The error is the SDK's `InvalidResult`, whose message names the entry at fault
+(`invalidResultOf` reads it as one bounded line). On a 2025 connection (every
+stdio, HTTP+SSE and in-process one is), the page is read entry by entry, and
+such an entry is excluded alone.
 
 The definitions of the session's last complete `listTools()` are handed to
 each `callTool`, installed in one swap once the walk ends: a failed walk
@@ -180,8 +186,7 @@ leaves them untouched, a call made mid-walk sees the previous set, and
 `listToolsPage()` only reads. The SDK validates the output against the tool's
 `outputSchema` in both eras, and on a modern connection mirrors `x-mcp-header`
 parameters. A modern call made before any listing gets both only through the
-SDK's own recovery, so list first (current consumers do). A tool whose
-`outputSchema` cannot compile is refused before the call is sent. A
+SDK's own recovery, so list first (current consumers do). A
 `HeaderMismatch` (-32020) on a modern call refreshes the list and resends the
 call once. On a legacy connection -32020 is the server's own error and is
 never resent.
@@ -206,15 +211,15 @@ called as above, on the era the connection negotiated.
 
 ### `exposeTool(tool, { integrationId, namespace, isTaken })`
 
-Turns a third-party tool into the one its host serves: sanitised
-(`sanitiseToolDescriptor`, which leaves an `outputSchema` of any root shape
-as it is, descriptions aside), named `{namespace}__{name}`, stamped with its
-integration. It answers an exclusion instead when no free name is left
-(`name_collision`) or when no client could use the definition
-(`invalid_definition`, with a one-line `detail`): an `inputSchema` whose root
-is not `type: "object"`, an `outputSchema` that is not a JSON object or does
-not compile with the v2 SDK's validator. The sidecar's `McpHost` and the
-CLI's `run --local` go through it; a host's own tools do not.
+Turns a listed third-party tool into the one its host serves: named
+`{namespace}__{name}`, sanitised (`sanitiseToolDescriptor`, which leaves an
+`outputSchema` of any root shape as it is, descriptions aside), stamped with
+its integration. It answers `name_collision` instead when no free name is
+left. The definition was judged when its page was read: a host reports a
+`listTools()` exclusion as `invalid_definition`, its reason as the `detail`.
+Sanitising only drops, truncates or strips, so what it emits is still a
+definition the rule keeps. The sidecar's `McpHost` and the CLI's
+`run --local` go through it; a host's own tools do not.
 
 ### `@appstrate/mcp-transport/testing`
 

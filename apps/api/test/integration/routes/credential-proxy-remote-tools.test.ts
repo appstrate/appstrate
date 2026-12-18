@@ -2281,6 +2281,25 @@ describe("the typed tools of a remote MCP integration", () => {
       expect(await snapshots()).toEqual([]);
     });
 
+    it("neither proposes nor records a definition the run's MCP client would refuse", async () => {
+      const uncompilable = {
+        type: "object" as const,
+        properties: { a: { $ref: "#/$defs/Missing" } },
+      };
+      await withServer(
+        { tools: ["search", { name: "broken", outputSchema: uncompilable }] },
+        async (other) => {
+          await seedProxyIntegration(ctx, on(other, { allow_undeclared_tools: true }));
+          const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+
+          const { remote: tools } = await list({ connection_id: connectionId });
+          expect(tools.map((tool) => tool.remote_name)).toEqual(["search"]);
+          const [row] = await snapshots();
+          expect(row?.tools.map((tool) => tool.name)).toEqual(["search"]);
+        },
+      );
+    });
+
     it("refresh lists again whatever is cached and answers the snapshot", async () => {
       await seedProxyIntegration(ctx, remote());
       const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });

@@ -87,62 +87,6 @@ describe("exposeTool", () => {
   });
 });
 
-describe("exposeTool — a definition that cannot be served or called", () => {
-  const object: AppstrateTool["inputSchema"] = { type: "object" };
-
-  it.each([
-    ["no type", {}],
-    ["a string root", { type: "string" }],
-    ["a type list", { type: ["object", "null"] }],
-  ])("excludes an inputSchema with %s", (_label, inputSchema) => {
-    expect(exposeTool(tool("a", { inputSchema: inputSchema as never }), free)).toEqual({
-      exclusion: "invalid_definition",
-      detail: 'inputSchema is not a JSON Schema whose root is { "type": "object" }',
-    });
-  });
-
-  it.each([
-    ["a boolean", true],
-    ["an array", [{ type: "string" }]],
-    ["null", null],
-  ])("excludes an outputSchema that is %s", (_label, outputSchema) => {
-    expect(
-      exposeTool(tool("a", { inputSchema: object, outputSchema: outputSchema as never }), free),
-    ).toEqual({ exclusion: "invalid_definition", detail: "outputSchema is not a JSON object" });
-  });
-
-  it.each([
-    ["an unresolvable $ref", { type: "object", properties: { a: { $ref: "#/$defs/Missing" } } }],
-    ["an unsupported dialect", { $schema: "http://json-schema.org/draft-04/schema#" }],
-    ["an invalid pattern", { type: "string", pattern: "(" }],
-  ])("excludes an outputSchema with %s, saying why on one bounded line", (_label, schema) => {
-    const exposed = exposeTool(tool("a", { inputSchema: object, outputSchema: schema }), {
-      ...free,
-      isTaken: () => {
-        throw new Error("an excluded tool is given no name");
-      },
-    });
-    if (!("detail" in exposed)) throw new Error("exposed");
-    expect(exposed.exclusion).toBe("invalid_definition");
-    expect(exposed.detail).toStartWith("outputSchema does not compile: ");
-    expect(exposed.detail).not.toContain("\n");
-    expect(new TextEncoder().encode(exposed.detail).byteLength).toBeLessThanOrEqual(
-      MAX_PARAMETER_DESCRIPTION_BYTES,
-    );
-  });
-
-  it.each([
-    ["a nullable object", { type: ["null", "object"], properties: { id: { type: "string" } } }],
-    ["an array", { type: "array", items: { type: "string" } }],
-    ["a bare oneOf", { oneOf: [{ type: "string" }, { type: "number" }] }],
-  ])("exposes a 2020-12 outputSchema whose root is %s, verbatim", (_label, outputSchema) => {
-    const exposed = exposeTool(tool("a", { inputSchema: object, outputSchema }), free);
-    if (!("descriptor" in exposed)) throw new Error("not exposed");
-    expect(exposed.descriptor.outputSchema).toEqual(outputSchema);
-    expect(exposed.reduced).toEqual([]);
-  });
-});
-
 describe("withToolIntegration", () => {
   it("stamps nothing when no name is left once sanitised", () => {
     const descriptor = tool("docs__a");

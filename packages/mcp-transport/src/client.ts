@@ -25,6 +25,7 @@ import { createCache } from "@appstrate/core/cache";
 import type { SkillEntry, SkillResource } from "@appstrate/core/skill-uri";
 import { z } from "zod";
 import { readToolListPage, type ExcludedTool, type ToolListPage } from "./tool-list.ts";
+import { sanitiseDetail } from "./sanitize.ts";
 import type { AppstrateTool } from "./surface.ts";
 import {
   GetPromptResultSchema,
@@ -381,6 +382,16 @@ export function jsonRpcErrorOf(err: unknown): { code: number; message: string } 
   return { code: err.code, message: err.message };
 }
 
+/**
+ * The SDK's refusal of a malformed answer (`InvalidResult`) as one bounded line: no value, only
+ * the path to the member at fault (`tools.1.inputSchema`), whose keys the server wrote.
+ */
+export function invalidResultOf(err: unknown): string | undefined {
+  return err instanceof SdkError && err.code === SdkErrorCode.InvalidResult
+    ? sanitiseDetail(err.message)
+    : undefined;
+}
+
 /** The HTTP status a refused connect or call carries, from the SDK's data or its message. */
 export function httpStatusOf(err: unknown): number | undefined {
   if (err instanceof SdkHttpError) return err.status;
@@ -722,7 +733,6 @@ export function wrapClient(
         ToolListPageSchema,
         options,
       ),
-      client.getProtocolEra() === "modern",
     );
   /** A walk that fails leaves the definitions as they were; a call made mid-walk sees them. */
   const walkTools = async (options: SessionRequestOptions) => {

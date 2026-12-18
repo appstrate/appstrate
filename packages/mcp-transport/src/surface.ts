@@ -8,7 +8,6 @@
  */
 
 import type { SkillEntry } from "@appstrate/core/skill-uri";
-import { isPlainObject } from "@appstrate/core/safe-json";
 import {
   McpError,
   ErrorCode,
@@ -69,11 +68,6 @@ export function isMcpToolName(name: string): boolean {
   return TOOL_NAME_PATTERN.test(name);
 }
 
-/** Whether `schema` has the `{ type: "object" }` root every MCP revision requires of an `inputSchema`. */
-export function isObjectRootSchema(schema: unknown): boolean {
-  return isPlainObject(schema) && schema.type === "object";
-}
-
 function validateDescriptor(descriptor: AppstrateTool): void {
   if (typeof descriptor.name !== "string" || !isMcpToolName(descriptor.name)) {
     throw new Error(
@@ -85,7 +79,8 @@ function validateDescriptor(descriptor: AppstrateTool): void {
   // at registration time — a malformed schema would only surface during
   // a `tools/call` arg validation failure or, worse, succeed silently if
   // the LLM happens to send a matching shape. Catch it eagerly.
-  if (!isObjectRootSchema(descriptor.inputSchema)) {
+  const schema = descriptor.inputSchema as Record<string, unknown> | undefined;
+  if (!schema || typeof schema !== "object" || schema.type !== "object") {
     throw new Error(
       `MCP server: tool '${descriptor.name}' must declare inputSchema with { type: "object" }`,
     );

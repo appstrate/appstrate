@@ -213,11 +213,7 @@ export async function buildRemoteMcpExtensions(
           isTaken: (name) => toolNames.has(name),
         });
         if ("exclusion" in exposure) {
-          exclude(
-            tool.name,
-            exposure.exclusion,
-            "detail" in exposure ? exposure.detail : undefined,
-          );
+          exclude(tool.name, exposure.exclusion);
           continue;
         }
         toolNames.add(exposure.descriptor.name);

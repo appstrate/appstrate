@@ -100,6 +100,7 @@ export {
   createMcpHttpClient,
   createMcpSseClient,
   httpStatusOf,
+  invalidResultOf,
   isMcpProtocolError,
   isRequestTimeout,
   jsonRpcErrorOf,

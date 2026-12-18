@@ -75,13 +75,13 @@ describe("pushUnavailableToolBreadcrumb", () => {
         {
           name: "search",
           reason: "invalid_definition",
-          detail: "outputSchema is not a JSON object",
+          detail: "outputSchema: Invalid input: expected object, received boolean",
         },
       ],
       breadcrumbs,
     );
     expect(breadcrumbs[0]!.message).toBe(
-      "@scope/gh [work]: 1/1 selected tool(s) unavailable: search (invalid_definition: outputSchema is not a JSON object)",
+      "@scope/gh [work]: 1/1 selected tool(s) unavailable: search (invalid_definition: outputSchema: Invalid input: expected object, received boolean)",
     );
   });
 
@@ -126,7 +126,7 @@ describe("pushUnavailableToolBreadcrumb", () => {
       {
         name: "search",
         reason: "invalid_definition" as const,
-        detail: "outputSchema is not a JSON object",
+        detail: "outputSchema: Invalid input: expected object, received boolean",
       },
     ];
     const alone: IntegrationBootBreadcrumb[] = [];
@@ -135,7 +135,7 @@ describe("pushUnavailableToolBreadcrumb", () => {
       expect.objectContaining({
         level: "info",
         message:
-          "@scope/gh [work]: 1 listed tool(s) not exposed: search (invalid_definition: outputSchema is not a JSON object)",
+          "@scope/gh [work]: 1 listed tool(s) not exposed: search (invalid_definition: outputSchema: Invalid input: expected object, received boolean)",
       }),
     ]);
     const beside: IntegrationBootBreadcrumb[] = [];
@@ -149,7 +149,7 @@ describe("pushUnavailableToolBreadcrumb", () => {
       expect.objectContaining({
         level: "warn",
         message:
-          "@scope/gh [work]: 1/1 selected tool(s) unavailable, 1 listed tool(s) not exposed: close_issue (definition_not_approved), search (invalid_definition: outputSchema is not a JSON object)",
+          "@scope/gh [work]: 1/1 selected tool(s) unavailable, 1 listed tool(s) not exposed: close_issue (definition_not_approved), search (invalid_definition: outputSchema: Invalid input: expected object, received boolean)",
       }),
     ]);
   });

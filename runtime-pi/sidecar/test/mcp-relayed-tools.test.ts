@@ -211,7 +211,7 @@ describe("sidecar /mcp — the agent's 2026-07-28 connection", () => {
   });
 });
 
-describe("sidecar /mcp — a relayed definition no client could call", () => {
+describe("sidecar /mcp — a relayed definition the agent's client would refuse", () => {
   /** What the 2026-07-28 wire carries but no validator compiles. */
   const UNCOMPILABLE = [
     {
@@ -225,7 +225,7 @@ describe("sidecar /mcp — a relayed definition no client could call", () => {
       outputSchema: { $schema: "http://json-schema.org/draft-04/schema#", type: "object" },
     },
   ];
-  /** A header the 2026-07-28 client must refuse to mirror; the 2025 era mirrors none. */
+  /** A header declaration the agent's 2026-07-28 client must exclude, whatever the upstream's era. */
   const BAD_HEADER = {
     name: "bad_header",
     inputSchema: {
@@ -233,15 +233,17 @@ describe("sidecar /mcp — a relayed definition no client could call", () => {
       properties: { region: { type: "string", "x-mcp-header": "Bad Header" } },
     },
   };
-  /** What only a 2025 page can carry: the 2026-07-28 wire schema refuses the page for it. */
+  /** What only a 2025 page can carry: the 2026-07-28 wire schema refuses the whole page for it. */
   const MALFORMED = [
     { name: "untyped_input", inputSchema: {} },
     { name: "array_input", inputSchema: { type: "array" } },
     { name: "string_input", inputSchema: "nope" },
     { name: "boolean_output", inputSchema: { type: "object" }, outputSchema: true },
+    { name: "numeric_title", inputSchema: { type: "object" }, title: 5 },
+    { name: "string_hint", inputSchema: { type: "object" }, annotations: { readOnlyHint: "yes" } },
+    { name: "numeric_icon", inputSchema: { type: "object" }, icons: [{ src: 5 }] },
+    { name: "numeric_dialect", inputSchema: { type: "object", $schema: 5 } },
   ];
-  /** Rejected when listed, so never a definition the host reads. */
-  const UNREADABLE = new Set(["bad_header", "string_input"]);
 
   /** `upstream`, with `extra` appended to each `tools/list` page it answers. */
   const listingAlso =
@@ -263,7 +265,7 @@ describe("sidecar /mcp — a relayed definition no client could call", () => {
 
   for (const [era, upstream, invalid] of [
     ["modern", upstreamEndpoint, [...UNCOMPILABLE, BAD_HEADER]],
-    ["legacy", legacyUpstream, [...UNCOMPILABLE, ...MALFORMED]],
+    ["legacy", legacyUpstream, [...UNCOMPILABLE, BAD_HEADER, ...MALFORMED]],
   ] as const) {
     const endpoint = listingAlso(upstream, invalid);
 
@@ -274,20 +276,19 @@ describe("sidecar /mcp — a relayed definition no client could call", () => {
         allowedTools: [...UPSTREAM_NAMES, ...invalid.map((tool) => tool.name)],
       });
       try {
-        expect(sidecar.registration.listed.map((tool) => tool.name)).toEqual([
-          ...UPSTREAM_NAMES,
-          ...invalid.map((tool) => tool.name).filter((name) => !UNREADABLE.has(name)),
-        ]);
-        const objectRoot =
-          /^inputSchema is not a JSON Schema whose root is \{ "type": "object" \}$/;
+        expect(sidecar.registration.listed.map((tool) => tool.name)).toEqual(UPSTREAM_NAMES);
         const details: Record<string, RegExp> = {
           missing_ref: /^outputSchema does not compile: can't resolve reference/,
           draft_04: /^outputSchema does not compile: .*unsupported dialect/,
           bad_header: /^region: x-mcp-header 'Bad Header' is not an RFC 9110 token$/,
-          untyped_input: objectRoot,
-          array_input: objectRoot,
-          string_input: /^inputSchema is not a JSON object$/,
-          boolean_output: /^outputSchema is not a JSON object$/,
+          untyped_input: /^inputSchema\.type: /,
+          array_input: /^inputSchema\.type: /,
+          string_input: /^inputSchema: /,
+          boolean_output: /^outputSchema: /,
+          numeric_title: /^title: /,
+          string_hint: /^annotations\.readOnlyHint: /,
+          numeric_icon: /^icons\.0\.src: /,
+          numeric_dialect: /^inputSchema\.\$schema: /,
         };
         const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
         expect(sidecar.registration.unavailable.toSorted(byName)).toEqual(

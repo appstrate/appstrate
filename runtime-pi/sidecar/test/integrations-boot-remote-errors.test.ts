@@ -143,6 +143,33 @@ describe("bootIntegrations — a failing remote MCP server", () => {
     }
   });
 
+  it("names the integration and the entry at fault when the SDK refuses a 2026-07-28 page whole", async () => {
+    const tool = (name: string, inputSchema: object): AppstrateToolDefinition => ({
+      descriptor: { name, inputSchema: inputSchema as never },
+      handler: async () => ({ content: [] }),
+    });
+    serveWith(
+      handlerFetch(
+        modernMcpHandler({
+          tools: [tool("echo", { type: "object" }), tool("bad", { type: "string" })],
+        }),
+      ),
+    );
+    const result = await boot();
+    try {
+      expect(result.report.ok).toBe(false);
+      expect(result.failed[0]?.integrationId).toBe("@vendor/remote");
+      const error = result.failed[0]?.error ?? "";
+      expect(error).toStartWith(
+        `remote MCP server ${ORIGIN}: protocol — Invalid result for tools/list`,
+      );
+      expect(error).toMatch(/"path": \[ "tools", 1, "inputSchema", "type" \]/);
+      expect(error).not.toContain(SECRET);
+    } finally {
+      await result.shutdown();
+    }
+  });
+
   it("keeps it out of a tool call failing mid-session", async () => {
     const echo: AppstrateToolDefinition = {
       descriptor: { name: "echo", inputSchema: { type: "object" } },
