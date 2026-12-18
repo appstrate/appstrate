@@ -2,7 +2,7 @@
 
 /**
  * The run MCP server — the tools of the `@appstrate/platform` system
- * integration, served over stateless Streamable HTTP for ONE running run.
+ * integration, served over stateless Streamable HTTP on both MCP eras for ONE running run.
  *
  * One server, two mounts, one auth each (the routes own the auth, this module
  * owns nothing but the run it is handed):
@@ -21,9 +21,8 @@
 import type { Context } from "hono";
 import { z } from "zod";
 import {
-  createMcpServer,
   parseMcpPost,
-  serveAuthenticatedStatelessPost,
+  serveDualEraPost,
   type AppstrateToolDefinition,
   type CallToolResult,
 } from "@appstrate/mcp-transport";
@@ -454,6 +453,15 @@ export async function serveRunMcp(c: Context, run: RunToolsRun): Promise<Respons
       400,
     );
   }
-  const server = createMcpServer(buildRunTools(run), RUN_TOOLS_SERVER_INFO);
-  return serveAuthenticatedStatelessPost(server, c.req.raw, body, post);
+  return serveDualEraPost(
+    {
+      tools: buildRunTools(run),
+      serverInfo: RUN_TOOLS_SERVER_INFO,
+      options: {},
+      request: c.req.raw,
+      body,
+      post,
+    },
+    logger,
+  );
 }

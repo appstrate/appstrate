@@ -137,10 +137,9 @@ What happens under the hood:
 > a space by its id: `granted_in` in results, and the bracketed ids in the
 > operation index (`createAgent [spc_…]`). Names appear in prose only, such as
 > `Available in: …` on a tool. A `resources/read` of an `appfile://` link needs
-> no argument: the file's own space is used. A file you cannot reach is, on
-> the 2025 revision, the JSON-RPC error `-32002` (resource not found) and, on
-> 2026-07-28, `-32602` with `data.uri`, as each revision specifies; a malformed
-> URI is `-32602`.
+> no argument: the file's own space is used. A file you cannot reach is the
+> JSON-RPC error `-32602` with `data.uri` (resource not found), on both
+> revisions; a malformed URI is `-32602` too.
 >
 > A refused tool call is a tool result with `isError: true` whose text is JSON
 > `{ code, error, … }`, not a JSON-RPC error. `missing_argument`,
@@ -314,8 +313,8 @@ settings).
   Within that total, a file of any size is served.
 - **Errors.** `skills/get` answers `-32602` for a URI that names no skill you
   may read; `resources/read` answers, for a `skill://` URI that names no file you
-  may read, `-32002` on the 2025 revision and `-32602` (with `data.uri`) on
-  2026-07-28, as each revision specifies.
+  may read, `-32602` with `data.uri` (resource not found), on both
+  revisions.
 - **A skill the chat turn injected.** Outside `skills:read`, the chat turn's
   own bearer reads a skill its prompt injected, at the definition injected (a
   draft only at the `lock_version` injected, else `-32600` with

@@ -17,9 +17,8 @@
  *
  * What this module owns:
  *   - The {@link McpHost} class — registry of upstream MCP clients plus
- *     a snapshot of their advertised tools.
- *   - The {@link buildMultiplexedTools} function — produces a flat
- *     `AppstrateToolDefinition[]` ready for `createMcpServer`.
+ *     a snapshot of their advertised tools; `buildTools()` produces the flat
+ *     `AppstrateToolDefinition[]` the sidecar's `/mcp` serves.
  *   - The `notifications/message` → CloudEvents transducer hook.
  *
  * What it deliberately does NOT own:
@@ -31,7 +30,7 @@
 
 import { isMcpProtocolError } from "@appstrate/mcp-transport";
 import { scrubSecretMaterial } from "./redact.ts";
-import { assistantVisibleMcpResult } from "@appstrate/core/mcp-result";
+import { assistantVisibleMcpResult, mirrorStructuredContent } from "@appstrate/core/mcp-result";
 import {
   allocateMcpToolNamespace,
   isValidToolName,
@@ -48,11 +47,12 @@ import {
   withToolIntegration,
   type AppstrateMcpClient,
   type AppstrateRequestExtra,
+  type AppstrateTool,
   type AppstrateToolDefinition,
   type CallToolResult,
-  type Tool,
+  type ExcludedTool,
+  type Progress,
 } from "@appstrate/mcp-transport";
-import type { Progress } from "@modelcontextprotocol/sdk/types.js";
 import { logger } from "./logger.ts";
 import {
   boundUpstreamError,
@@ -199,7 +199,7 @@ interface McpHostUpstream {
 
 interface McpHostOptions {
   /** Sink for `notifications/message` from third-party servers. */
-  onLog?: (event: { source: string; level: string; data: unknown }) => void;
+  onLog?: (event: { source: string; level: "info" | "warn"; data: unknown }) => void;
   /**
    * Run-scoped budget applied to untrusted upstream results. Trusted
    * upstreams (the in-process `api_call` server) budget their own output.
@@ -207,13 +207,20 @@ interface McpHostOptions {
   outputBudget?: ToolOutputBudgetDeps;
 }
 
+/** A tool the host does not expose; an `invalid_definition`'s `detail` is for the run log only. */
+export interface HostUnavailableTool extends UnavailableTool {
+  detail?: string;
+}
+
 /** What {@link McpHost.register} did with one upstream. */
 export interface McpHostRegistration {
   /** The ALLOCATED namespace — the `{namespace}__` prefix of every tool the upstream exposes. */
   namespace: string;
-  unavailable: UnavailableTool[];
-  /** The tools the upstream listed, as the server returned them (before the host's own filtering). */
-  listed: readonly Tool[];
+  unavailable: HostUnavailableTool[];
+  /** Tools the host refused that the `"*"` wildcard admitted: named in the run log, not a loss. */
+  refused: HostUnavailableTool[];
+  /** The definitions the upstream listed that a client can read, before the host's filtering. */
+  listed: readonly AppstrateTool[];
 }
 
 /** Reserved: a tool that declares it cannot sit in a namespace served by several connections. */
@@ -237,13 +244,16 @@ function siblingKey(trusted: boolean, originalName: string): string {
   return `${trusted ? "t" : "u"}:${originalName}`;
 }
 
-function declaresConnectionParam(descriptor: Tool): boolean {
+function declaresConnectionParam(descriptor: AppstrateTool): boolean {
   const properties = (descriptor.inputSchema as { properties?: Record<string, unknown> })
     .properties;
   return properties !== undefined && Object.hasOwn(properties, CONNECTION_PARAM);
 }
 
-function withConnectionParam(descriptor: Tool, routes: Map<ConnectionKey, ToolRoute>): Tool {
+function withConnectionParam(
+  descriptor: AppstrateTool,
+  routes: Map<ConnectionKey, ToolRoute>,
+): AppstrateTool {
   const labels = routeLabels(routes);
   const schema = descriptor.inputSchema as unknown as Record<string, unknown>;
   const properties = { ...((schema.properties as Record<string, unknown> | undefined) ?? {}) };
@@ -263,7 +273,12 @@ function withConnectionParam(descriptor: Tool, routes: Map<ConnectionKey, ToolRo
   required.push(CONNECTION_PARAM);
   return {
     ...descriptor,
-    inputSchema: { ...schema, type: "object", properties, required } as Tool["inputSchema"],
+    inputSchema: {
+      ...schema,
+      type: "object",
+      properties,
+      required,
+    } as AppstrateTool["inputSchema"],
   };
 }
 
@@ -323,7 +338,7 @@ export class McpHost {
   private readonly toolTrusted = new Map<string, boolean>();
   // Every distinct client registered, merged or not — closed on dispose.
   private readonly clients = new Set<AppstrateMcpClient>();
-  private readonly toolDescriptors: Tool[] = [];
+  private readonly toolDescriptors: AppstrateTool[] = [];
   private readonly options: McpHostOptions;
   private disposed = false;
 
@@ -409,10 +424,11 @@ export class McpHost {
 
     // A server that does not advertise tools has none to list: no point asking.
     const noTools = !!capabilities && !capabilities.tools;
-    let tools: Tool[] = [];
+    let tools: AppstrateTool[] = [];
+    let excluded: ExcludedTool[] = [];
     if (!noTools) {
       upstream.listSignal?.throwIfAborted();
-      ({ tools } = await effectiveUpstream.client.listTools(
+      ({ tools, excluded } = await effectiveUpstream.client.listTools(
         upstream.listSignal ? { signal: upstream.listSignal } : undefined,
       ));
     }
@@ -428,10 +444,56 @@ export class McpHost {
     // advertises them.
     const hiddenSet = upstream.hiddenTools ? new Set<string>(upstream.hiddenTools) : null;
     const blockedSet = upstream.blockedTools ? new Set<string>(upstream.blockedTools) : null;
-    const listedNames = new Set(tools.map((tool) => tool.name));
-    const unavailable: UnavailableTool[] = [...new Set(upstream.allowedTools ?? [])]
+    const listedNames = new Set([...tools, ...excluded].map((tool) => tool.name));
+    const unavailable: HostUnavailableTool[] = [...new Set(upstream.allowedTools ?? [])]
       .filter((name) => !listedNames.has(name))
       .map((name) => ({ name, reason: "not_listed" as const }));
+    const refused: HostUnavailableTool[] = [];
+    const excludedBySelection = (
+      name: string,
+      exclusion: NonNullable<ReturnType<typeof toolExclusion>>,
+    ) => {
+      this.options.onLog?.({
+        source: `host:${normalisedNs}`,
+        level: "info",
+        data: { event: `tool_excluded_by_${exclusion}`, originalName: name },
+      });
+      // A hidden tool nobody selected is not a loss; only a selected one is reported.
+      if (
+        (exclusion === "hidden_tools" || exclusion === "blocked_in_space") &&
+        allowlist?.has(name)
+      ) {
+        unavailable.push({ name, reason: exclusion });
+      }
+    };
+    const rejected = (
+      name: string,
+      reason: "invalid_definition" | "name_collision",
+      detail?: string,
+    ) => {
+      this.options.onLog?.({
+        source: `host:${normalisedNs}`,
+        level: "warn",
+        data: {
+          event: "tool_rejected",
+          reason,
+          namespace: normalisedNs,
+          originalName: name,
+          ...(detail === undefined ? {} : { detail }),
+        },
+      });
+      // Only a tool the agent selected is a loss; an unrestricted selection names none.
+      (allowlist?.has(name) ? unavailable : refused).push({
+        name,
+        reason,
+        ...(detail === undefined ? {} : { detail }),
+      });
+    };
+    for (const { name, reason } of excluded) {
+      const exclusion = toolExclusion(name, allowlist, hiddenSet, blockedSet);
+      if (exclusion === null) rejected(name, "invalid_definition", reason);
+      else excludedBySelection(name, exclusion);
+    }
     // A name listed twice is judged once, on its first occurrence: a later duplicate must not
     // add a contradictory effect (admitted and unavailable, or a second route) for one name.
     const seenNames = new Set<string>();
@@ -464,18 +526,7 @@ export class McpHost {
         unavailable.push({ name: tool.name, reason: "definition_not_approved" });
         return false;
       }
-      this.options.onLog?.({
-        source: `host:${normalisedNs}`,
-        level: "info",
-        data: { event: `tool_excluded_by_${exclusion}`, originalName: tool.name },
-      });
-      // A hidden tool nobody selected is not a loss; only a selected one is reported.
-      if (
-        (exclusion === "hidden_tools" || exclusion === "blocked_in_space") &&
-        allowlist?.has(tool.name)
-      ) {
-        unavailable.push({ name: tool.name, reason: exclusion });
-      }
+      excludedBySelection(tool.name, exclusion);
       return false;
     });
     // A slot served by several connections puts the selector on every tool it
@@ -572,7 +623,7 @@ export class McpHost {
             namespace: normalisedNs,
             isTaken: (name) => this.toolToNamespace.has(name),
           });
-      let descriptor: Tool;
+      let descriptor: AppstrateTool;
       if (exposure === null) {
         descriptor = withToolIntegration(
           { ...tool, name: `${normalisedNs}__${tool.name}` },
@@ -581,20 +632,7 @@ export class McpHost {
         );
       } else {
         if ("exclusion" in exposure) {
-          this.options.onLog?.({
-            source: `host:${normalisedNs}`,
-            level: "warn",
-            data: {
-              event: "tool_rejected",
-              reason: exposure.exclusion,
-              namespace: normalisedNs,
-              originalName: tool.name,
-            },
-          });
-          // Only a tool the agent selected is a loss; an unrestricted selection names none.
-          if (allowlist?.has(tool.name)) {
-            unavailable.push({ name: tool.name, reason: "name_collision" });
-          }
+          rejected(tool.name, exposure.exclusion);
           continue;
         }
         descriptor = exposure.descriptor;
@@ -633,7 +671,7 @@ export class McpHost {
       if (!siblings.has(key)) siblings.set(key, finalName);
     }
 
-    return { namespace: normalisedNs, unavailable, listed: tools };
+    return { namespace: normalisedNs, unavailable, refused, listed: tools };
   }
 
   private routeFor(upstream: McpHostUpstream, originalName: string): ToolRoute {
@@ -689,11 +727,7 @@ export class McpHost {
     return total;
   }
 
-  /**
-   * Build {@link AppstrateToolDefinition}s — a flat list ready for
-   * `createMcpServer(...)`. The handler dispatches `tools/call` to the
-   * upstream client identified by the prefix.
-   */
+  /** The tools the sidecar's `/mcp` serves, each dispatching `tools/call` to its upstream. */
   buildTools(): AppstrateToolDefinition[] {
     const labelsBySlot = this.labelsBySlot();
     const tools: AppstrateToolDefinition[] = [];
@@ -740,7 +774,7 @@ export class McpHost {
         } finally {
           relay?.close();
         }
-        const visible: CallToolResult = { ...assistantVisibleMcpResult(result) };
+        const visible = { ...mirrorStructuredContent(assistantVisibleMcpResult(result)) };
         if (budget) {
           const store = budget.blobStore;
           visible.content = visible.content.map((block) => {

@@ -6,7 +6,7 @@
  * `withMcpSession`'s; persists nothing (it reads the draft).
  */
 
-import type { Implementation } from "@modelcontextprotocol/sdk/types.js";
+import type { Implementation } from "@appstrate/mcp-transport";
 import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import { isIconImage } from "@appstrate/core/appearance";
 import { PACKAGE_CONTENT_ENTRY } from "@appstrate/core/package-files";

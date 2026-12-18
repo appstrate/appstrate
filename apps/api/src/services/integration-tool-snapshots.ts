@@ -6,10 +6,13 @@
  * needs the tools a server offered, not only the ones it offers right now.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { and, eq, isNull } from "drizzle-orm";
 import { OBSERVED_TOOLS_MAX_COUNT } from "@appstrate/core/sidecar-types";
-import { sanitiseToolDescriptor, toolDefinitionFingerprint } from "@appstrate/mcp-transport";
+import {
+  sanitiseToolDescriptor,
+  toolDefinitionFingerprint,
+  type AppstrateTool,
+} from "@appstrate/mcp-transport";
 import { db } from "@appstrate/db/client";
 import {
   integrationToolSnapshots,
@@ -50,7 +53,7 @@ const targetMatches = ({ orgId, packageId, connectionId }: SnapshotTarget) =>
  * what is new or changed and still waits for a decision.
  */
 export async function recordToolSnapshot(
-  input: SnapshotTarget & { tools: readonly Tool[]; truncated: boolean },
+  input: SnapshotTarget & { tools: readonly AppstrateTool[]; truncated: boolean },
 ): Promise<{ added: string[]; changed: string[] }> {
   const now = new Date();
   const listed = new Map<string, { fingerprint: string; definition: ToolDefinition }>();

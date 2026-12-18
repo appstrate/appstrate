@@ -2,12 +2,11 @@
 // Copyright 2026 Appstrate
 
 /**
- * One reading of a `tools/list` page, for every HTTP client of this package, applying the one
- * rule MCP 2026-07-28 puts on Streamable HTTP clients (SEP-2243): a tool whose `inputSchema`
- * carries an invalid `x-mcp-header` declaration MUST be excluded from the list. The server sync
- * and the sidecar read pages through the same function, so the sync never proposes a tool the
- * sidecar would then drop. The page's shape is the SDK's to validate first; this reading stays
- * defensive (an entry without a name or schema is dropped) rather than trusting it.
+ * One reading of a `tools/list` page, shared by every host and by the server sync, so the sync
+ * never proposes a tool a run then drops. In either era, an entry is kept only when a run can serve
+ * it: a `Tool` as its 2026-07-28 client reads one, with an input schema the model can be given
+ * ({@link RunToolSchema}), valid `x-mcp-header` declarations (SEP-2243: MUST exclude), and an
+ * `outputSchema` that compiles. Any other is excluded with its reason.
  *
  * The header rule mirrors the v2 SDK's `scanXMcpHeaderDeclarations`, which its public entry
  * points do not export. It is applied here rather than left to the SDK's `listTools()` because
@@ -15,28 +14,48 @@
  * `tools` capability, and writes to the console.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { ToolSchema } from "@modelcontextprotocol/core";
+import { isPlainObject } from "@appstrate/core/safe-json";
+import { z } from "zod";
+import { compileOutputSchema } from "./output-schema-compiler.ts";
+import { sanitiseDetail } from "./sanitize.ts";
+import type { AppstrateTool } from "./surface.ts";
 
-/** A page as read: the well-formed tools, the cursor, and each tool excluded with its reason. */
+/** A listed tool a run cannot serve, and why (one sanitised line). */
+export interface ExcludedTool {
+  name: string;
+  reason: string;
+}
+
+/** A page as read: the usable tools, the cursor, and each tool excluded with its reason. */
 export interface ToolListPage {
-  tools: Tool[];
+  tools: AppstrateTool[];
   nextCursor?: string;
-  excluded: { name: string; reason: string }[];
+  excluded: ExcludedTool[];
 }
 
 /**
- * Read a raw `tools/list` result. `applyHeaderRule` is true on a 2026-07-28 connection, where
- * the rule binds; a legacy connection carries no per-request headers.
+ * The SDK's `Tool` as the 2026-07-28 wire reads it (the SDK keeps that schema private): an
+ * `inputSchema.$schema` string, no `execution`. `_meta` is left to sanitising, which repairs it.
+ * Beyond that wire, `inputSchema.properties` must be an object and `required` an array of strings,
+ * as JSON Schema has them: the input schema is handed to the model provider, which can refuse the
+ * whole request over an invalid one.
  */
-export function readToolListPage(raw: unknown, applyHeaderRule: boolean): ToolListPage {
-  const result = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
-  const entries = Array.isArray(result.tools) ? result.tools : [];
+const RunToolSchema = ToolSchema.omit({ execution: true, _meta: true }).extend({
+  inputSchema: ToolSchema.shape.inputSchema.extend({ $schema: z.string().optional() }),
+});
+
+/**
+ * Read a raw `tools/list` result, each entry kept verbatim or excluded. An entry without a name
+ * cannot be reported by one, and is skipped.
+ */
+export function readToolListPage(result: { tools: unknown[]; nextCursor?: unknown }): ToolListPage {
   const page: ToolListPage = { tools: [], excluded: [] };
-  for (const entry of entries) {
-    if (!isToolShaped(entry)) continue;
-    const fault = applyHeaderRule ? xMcpHeaderFault(entry.inputSchema) : undefined;
-    if (fault === undefined) page.tools.push(entry);
-    else page.excluded.push({ name: entry.name, reason: fault });
+  for (const entry of result.tools) {
+    if (!isPlainObject(entry) || typeof entry.name !== "string" || entry.name === "") continue;
+    const fault = definitionFault(entry);
+    if (fault === undefined) page.tools.push(entry as AppstrateTool);
+    else page.excluded.push({ name: entry.name, reason: sanitiseDetail(fault) });
   }
   if (typeof result.nextCursor === "string" && result.nextCursor !== "") {
     page.nextCursor = result.nextCursor;
@@ -44,15 +63,18 @@ export function readToolListPage(raw: unknown, applyHeaderRule: boolean): ToolLi
   return page;
 }
 
-function isToolShaped(entry: unknown): entry is Tool {
-  if (typeof entry !== "object" || entry === null) return false;
-  const { name, inputSchema } = entry as { name?: unknown; inputSchema?: unknown };
-  return (
-    typeof name === "string" &&
-    name !== "" &&
-    typeof inputSchema === "object" &&
-    inputSchema !== null
-  );
+/** Why a run cannot serve the definition `entry`, or `undefined`. */
+function definitionFault(entry: Record<string, unknown>): string | undefined {
+  const parsed = RunToolSchema.safeParse(entry);
+  if (!parsed.success) {
+    return parsed.error.issues
+      .map((issue) => `${issue.path.join(".") || "<root>"}: ${issue.message}`)
+      .join("; ");
+  }
+  const headerFault = xMcpHeaderFault(entry.inputSchema);
+  if (headerFault !== undefined || parsed.data.outputSchema === undefined) return headerFault;
+  const compiled = compileOutputSchema(parsed.data.outputSchema);
+  return compiled.ok ? undefined : `outputSchema does not compile: ${compiled.error}`;
 }
 
 const X_MCP_HEADER_KEY = "x-mcp-header";

@@ -108,6 +108,38 @@ describe("bootIntegrations — tools-observed report", () => {
   }
 });
 
+describe("bootIntegrations — a selected tool whose definition is invalid", () => {
+  it("boots without it, and reports it to the platform and the agent without the detail", async () => {
+    const spec = {
+      ...baseSpec,
+      toolAllowlist: ["echo", "broken"],
+    } as unknown as IntegrationSpawnSpec;
+    const broken: AppstrateToolDefinition = {
+      ...tool("broken"),
+      descriptor: {
+        name: "broken",
+        inputSchema: { type: "object" },
+        outputSchema: { type: "object", properties: { a: { $ref: "#/$defs/Missing" } } },
+      },
+    };
+    const { toolNames, report, reports } = await bootWith(
+      spec,
+      remoteServer([tool("echo"), broken]),
+    );
+    expect(toolNames.filter((name) => name.startsWith("remote__"))).toEqual(["remote__echo"]);
+    expect(report.ok).toBe(true);
+    const unavailable = [{ name: "broken", reason: "invalid_definition" as const }];
+    expect(reports[0]).toMatchObject({ unavailable });
+    expect((reports[0] as { unavailable: unknown }).unavailable).toEqual(unavailable);
+    expect(report.spawned[0]!.unavailableTools).toEqual(unavailable);
+    expect(report.breadcrumbs.map((crumb) => crumb.message)).toContainEqual(
+      expect.stringMatching(
+        /1\/2 selected tool\(s\) unavailable: broken \(invalid_definition: outputSchema does not compile: can't resolve reference/,
+      ),
+    );
+  });
+});
+
 describe("bootIntegrations — the space policy reaches the host", () => {
   it("leaves a blocked tool and an unapproved undeclared tool out of a remote integration", async () => {
     const spec = {

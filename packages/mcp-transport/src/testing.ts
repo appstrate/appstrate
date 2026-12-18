@@ -4,24 +4,32 @@
 /**
  * Fake MCP servers of each protocol era, as `Request → Response` handlers, for the tests of every
  * consumer of {@link createMcpHttpClient}: a legacy server (the `initialize` handshake, served by
- * the v1 SDK in stateless mode — the sidecar's own shape), a modern-only one (MCP 2026-07-28:
+ * the 2025 leg of `serveDualEraPost` alone), a modern-only one (MCP 2026-07-28:
  * stateless, no `initialize`, version and identity in each request's `_meta` and headers,
  * `server/discover`), and a dual-era one answering both.
  *
  * The modern handler is written from the specification, not from the client SDK, so a test
- * against it checks the client's wire behaviour rather than the SDK agreeing with itself.
+ * against it checks the client's wire behaviour rather than the SDK agreeing with itself; so is
+ * {@link modernMcpRequestInit}, the request a test sends a server of its own on that revision.
  */
 
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { ListToolsRequestSchema, type Implementation } from "@modelcontextprotocol/sdk/types.js";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
+import {
+  WebStandardStreamableHTTPServerTransport,
+  type Implementation,
+  type ListToolsResult,
+} from "@modelcontextprotocol/server";
 import { MODERN_PROTOCOL_VERSION } from "./client.ts";
 export { forgetProtocolEras, MODERN_PROTOCOL_VERSION } from "./client.ts";
-import { parseMcpPost, serveStatelessPost } from "./streamable-post.ts";
-import {
-  createMcpServer,
-  type AppstrateRequestExtra,
-  type AppstrateToolDefinition,
-} from "./index.ts";
+/** The engine a served tool's `structuredContent` is checked with, for a test of a tool's `outputSchema`. */
+export { compileOutputSchema } from "./output-schema-compiler.ts";
+import { createServer } from "./server.ts";
+import { parseMcpPost, serveStatelessPost, withBody } from "./streamable-post.ts";
+import type {
+  AppstrateRequestExtra,
+  AppstrateToolDefinition,
+  McpServerOptions,
+} from "./surface.ts";
 
 export type McpHandler = (request: Request) => Promise<Response>;
 
@@ -39,10 +47,11 @@ export interface FakeServerOptions {
   instructions?: string;
 }
 
-export interface LegacyServerOptions extends FakeServerOptions {
+export interface LegacyServerOptions
+  extends FakeServerOptions, Pick<McpServerOptions, "prompts" | "resources" | "skills"> {
   /**
    * A stateful server: `initialize` mints an `Mcp-Session-Id` the client must echo on every
-   * later request (the v1 transport refuses one without it). Stateless when omitted.
+   * later request (the transport refuses one without it). Stateless when omitted.
    */
   stateful?: boolean;
   /** Answers each request as an SSE stream rather than one JSON body. */
@@ -59,18 +68,20 @@ function toolPage(tools: AppstrateToolDefinition[], cursor: unknown, pageSize: n
   };
 }
 
-/** A 2025-era server on the v1 SDK: a modern request is a 400 to it. */
+/** A 2025-era server: a modern request is a 400 to it. */
 export function legacyMcpHandler(opts: LegacyServerOptions = {}): McpHandler {
-  const tools = opts.tools ?? [];
+  const { tools = [], pageSize, serverInfo, instructions, prompts, resources, skills } = opts;
   const build = () => {
-    const server = createMcpServer(
-      tools,
-      opts.serverInfo ?? { name: "fake-legacy", version: "1.0.0" },
-      opts.instructions ? { instructions: opts.instructions } : {},
-    );
-    if (opts.pageSize !== undefined) {
-      server.setRequestHandler(ListToolsRequestSchema, async (request) =>
-        toolPage(tools, request.params?.cursor, opts.pageSize),
+    const server = createServer(tools, serverInfo ?? { name: "fake-legacy", version: "1.0.0" }, {
+      instructions,
+      prompts,
+      resources,
+      skills,
+    });
+    if (pageSize !== undefined) {
+      server.setRequestHandler(
+        "tools/list",
+        async (request) => toolPage(tools, request.params?.cursor, pageSize) as ListToolsResult,
       );
     }
     return server;
@@ -95,12 +106,7 @@ export function legacyMcpHandler(opts: LegacyServerOptions = {}): McpHandler {
       sessionIdGenerator: undefined,
       enableJsonResponse: !opts.sse,
     });
-    return serveStatelessPost(
-      build(),
-      transport,
-      new Request(request.url, { method: "POST", headers: request.headers, body }),
-      parseMcpPost(body),
-    );
+    return serveStatelessPost(build(), transport, withBody(request, body), parseMcpPost(body));
   };
 }
 
@@ -245,6 +251,65 @@ export function modernMcpHandler(opts: ModernServerOptions = {}): McpHandler {
         return rpcError(404, message.id, -32601, "Method not found");
     }
   };
+}
+
+export interface ModernRequestOptions {
+  /** The JSON-RPC `id`; 1 when omitted. */
+  id?: number;
+  /** The revision in `_meta` and `MCP-Protocol-Version`; {@link MODERN_PROTOCOL_VERSION} when omitted. */
+  version?: string;
+  clientInfo?: Implementation;
+  clientCapabilities?: Record<string, unknown>;
+  /** The `Mcp-Method` header, when a test sends one that disagrees with the body. */
+  headerMethod?: string;
+}
+
+/**
+ * One JSON-RPC request of MCP 2026-07-28 as a client sends it: version, client identity and
+ * capabilities in `_meta` (merged over `params._meta`), mirrored by the `MCP-Protocol-Version`,
+ * `Mcp-Method` and, when the method names a target (`params.name`, a read's `params.uri`),
+ * `Mcp-Name` headers. The caller adds its own headers (auth, `Host`) and `signal`.
+ */
+export function modernMcpRequestInit(
+  method: string,
+  params: Record<string, unknown> = {},
+  o: ModernRequestOptions = {},
+): { method: "POST"; headers: Record<string, string>; body: string } {
+  const version = o.version ?? MODERN_PROTOCOL_VERSION;
+  const target = method === "resources/read" ? params.uri : params.name;
+  return {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "MCP-Protocol-Version": version,
+      "Mcp-Method": o.headerMethod ?? method,
+      ...(typeof target === "string" ? { "Mcp-Name": target } : {}),
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: o.id ?? 1,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          ...(params._meta as Record<string, unknown> | undefined),
+          [PROTOCOL_VERSION_KEY]: version,
+          "io.modelcontextprotocol/clientInfo": o.clientInfo ?? { name: "test", version: "1" },
+          "io.modelcontextprotocol/clientCapabilities": o.clientCapabilities ?? {},
+        },
+      },
+    }),
+  };
+}
+
+/** The client end of an in-memory transport to a server of `tools`: a spawned runner, in process. */
+export async function inProcessTransport(
+  tools: AppstrateToolDefinition[],
+): Promise<InMemoryTransport> {
+  const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
+  await createServer(tools, { name: "fake-runner", version: "1.0.0" }, {}).connect(serverEnd);
+  return clientEnd;
 }
 
 /** `fetch` answered in process by a handler: what a test injects as the client's `fetch`. */

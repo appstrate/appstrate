@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import {
-  createMcpServer,
-  parseMcpPost,
-  serveStatelessPost,
-  type AppstrateRequestExtra,
-} from "../src/index.ts";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
+import { createServer } from "../src/server.ts";
+import { parseMcpPost, serveStatelessPost } from "../src/streamable-post.ts";
+import type { AppstrateRequestExtra } from "../src/surface.ts";
 
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 const call = (meta?: Record<string, unknown>) => ({
@@ -44,19 +41,23 @@ describe("serveStatelessPost", () => {
   function setup(body: unknown) {
     let finish: () => void = () => {};
     const handled: { extra?: AppstrateRequestExtra } = {};
-    const server = createMcpServer([
-      {
-        descriptor: { name: "held", inputSchema: { type: "object" } },
-        handler: async (_args, extra) => {
-          handled.extra = extra;
-          await new Promise<void>((resolve) => {
-            finish = resolve;
-            extra.signal.addEventListener("abort", () => resolve(), { once: true });
-          });
-          return { content: [{ type: "text", text: "done" }] };
+    const server = createServer(
+      [
+        {
+          descriptor: { name: "held", inputSchema: { type: "object" } },
+          handler: async (_args, extra) => {
+            handled.extra = extra;
+            await new Promise<void>((resolve) => {
+              finish = resolve;
+              extra.signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+            return { content: [{ type: "text", text: "done" }] };
+          },
         },
-      },
-    ]);
+      ],
+      { name: "test", version: "0" },
+      {},
+    );
     let closes = 0;
     const close = server.close.bind(server);
     server.close = async () => {

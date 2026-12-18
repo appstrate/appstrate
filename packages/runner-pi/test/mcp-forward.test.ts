@@ -126,6 +126,16 @@ describe("mcpToolForwardFactory", () => {
     expect(raw.structuredContent).toBeDefined();
   });
 
+  it("hands the model a lone structuredContent as text, whatever its JSON value", async () => {
+    for (const value of [null, [{ n: 1 }], { ok: true }]) {
+      const { tool } = forward({ content: [], structuredContent: value } as never);
+      expect(await tool.execute("lone", {})).toEqual({
+        content: [{ type: "text", text: JSON.stringify(value) }],
+        details: value,
+      });
+    }
+  });
+
   it("ends a call its plan refuses without reaching the server", async () => {
     const { tool, calls, events } = forward(text("unused"), {
       plan: async () => ({ error: "no such file" }),

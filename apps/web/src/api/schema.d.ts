@@ -36420,7 +36420,7 @@ export interface operations {
                     unavailable: {
                         name: string;
                         /** @enum {string} */
-                        reason: "not_listed" | "hidden_tools" | "blocked_in_space" | "definition_not_approved" | "name_collision";
+                        reason: "not_listed" | "hidden_tools" | "blocked_in_space" | "definition_not_approved" | "name_collision" | "invalid_definition";
                     }[];
                 };
             };

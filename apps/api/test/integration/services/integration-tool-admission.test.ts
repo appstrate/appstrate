@@ -9,10 +9,9 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { and, eq } from "drizzle-orm";
 import { MAX_APPROVED_FINGERPRINTS_PER_TOOL } from "@appstrate/core/sidecar-types";
-import { toolDefinitionFingerprint } from "@appstrate/mcp-transport";
+import { toolDefinitionFingerprint, type Tool } from "@appstrate/mcp-transport";
 import {
   auditEvents,
   integrationToolApprovals,

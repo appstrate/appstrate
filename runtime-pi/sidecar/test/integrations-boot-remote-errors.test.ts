@@ -6,7 +6,7 @@
  * boot report, a thrown error, the logs or a tool call's result is built from the origin, the
  * HTTP status and a cause only. Driven through the real Streamable HTTP client, against fake
  * servers behind a stubbed global `fetch` (the egress guard stays on: the injected resolver
- * answers a public address).
+ * answers a public address). Last, the level the host's events are logged at.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -143,6 +143,59 @@ describe("bootIntegrations — a failing remote MCP server", () => {
     }
   });
 
+  it("names the integration and the entry at fault when the SDK refuses a 2026-07-28 page whole", async () => {
+    const tool = (name: string, inputSchema: object): AppstrateToolDefinition => ({
+      descriptor: { name, inputSchema: inputSchema as never },
+      handler: async () => ({ content: [] }),
+    });
+    serveWith(
+      handlerFetch(
+        modernMcpHandler({
+          tools: [tool("echo", { type: "object" }), tool("bad", { type: "string" })],
+        }),
+      ),
+    );
+    const result = await boot();
+    try {
+      expect(result.report.ok).toBe(false);
+      expect(result.failed[0]?.integrationId).toBe("@vendor/remote");
+      const error = result.failed[0]?.error ?? "";
+      expect(error).toStartWith(
+        `remote MCP server ${ORIGIN}: protocol — Invalid result for tools/list`,
+      );
+      expect(error).toMatch(/"path": \[ "tools", 1, "inputSchema", "type" \]/);
+      expect(error).not.toContain(SECRET);
+    } finally {
+      await result.shutdown();
+    }
+  });
+
+  it("reports an SDK refusal of an answer as a protocol failure, not a network one", async () => {
+    const echo: AppstrateToolDefinition = {
+      descriptor: { name: "echo", inputSchema: { type: "object" } },
+      handler: async () => ({ content: [{ type: "text", text: "ok" }] }),
+    };
+    const serve = handlerFetch(modernMcpHandler({ tools: [echo] }));
+    serveWith(async (request) => {
+      const body =
+        request.method === "POST"
+          ? ((await request.clone().json()) as { method?: string; id?: unknown })
+          : undefined;
+      if (body?.method !== "tools/call") return serve(request);
+      const result = { resultType: "bogus", content: [] };
+      return Response.json({ jsonrpc: "2.0", id: body.id, result });
+    });
+    const result = await boot();
+    try {
+      const tool = result.tools.find((t) => t.descriptor.name.endsWith("echo"))!;
+      const answer = await tool.handler({}, {} as never);
+      expect(answer.isError).toBe(true);
+      expect(JSON.stringify(answer)).toContain(`remote MCP server ${ORIGIN}: protocol`);
+    } finally {
+      await result.shutdown();
+    }
+  });
+
   it("keeps it out of a tool call failing mid-session", async () => {
     const echo: AppstrateToolDefinition = {
       descriptor: { name: "echo", inputSchema: { type: "object" } },
@@ -163,6 +216,52 @@ describe("bootIntegrations — a failing remote MCP server", () => {
       expect(outcome).toContain(ORIGIN);
       expect(outcome).not.toContain(SECRET);
       expect(lines.join("\n")).not.toContain(SECRET);
+    } finally {
+      await result.shutdown();
+    }
+  });
+});
+
+describe("bootIntegrations — the host's events", () => {
+  it("logs a warning event at warn", async () => {
+    const tool = (
+      name: string,
+      outputSchema?: Record<string, unknown>,
+    ): AppstrateToolDefinition => ({
+      descriptor: { name, inputSchema: { type: "object" }, ...(outputSchema && { outputSchema }) },
+      handler: async () => ({ content: [] }),
+    });
+    const broken = tool("broken", { type: "object", properties: { a: { $ref: "#/$defs/x" } } });
+    serveWith(handlerFetch(modernMcpHandler({ tools: [tool("echo"), broken] })));
+    const logged: string[] = [];
+    _setLogSinkForTesting((level, line) => {
+      if (line.includes('"event":"tool_rejected"')) logged.push(level);
+    });
+    const previous = {
+      adapter: process.env.INTEGRATION_RUNTIME_ADAPTER,
+      level: process.env.LOG_LEVEL,
+    };
+    process.env.INTEGRATION_RUNTIME_ADAPTER = HERMETIC_PROCESS_ADAPTER_ID;
+    // The test preload pins `error`.
+    process.env.LOG_LEVEL = "info";
+    const result = await bootIntegrations(
+      [{ ...spec(), toolAllowlist: ["echo", "broken"] } as IntegrationSpawnSpec],
+      {
+        platformApiUrl: "http://platform.local",
+        runToken: "run-token",
+        callReporter: noCallReporter,
+      },
+    ).finally(() => {
+      for (const [key, value] of [
+        ["INTEGRATION_RUNTIME_ADAPTER", previous.adapter],
+        ["LOG_LEVEL", previous.level],
+      ] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+    try {
+      expect(logged).toEqual(["warn"]);
     } finally {
       await result.shutdown();
     }

@@ -5,7 +5,7 @@
  * what the model reads or a caller acts on no longer matches the definition someone approved.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { AppstrateTool } from "./surface.ts";
 import { isToolMarkerMetaKey } from "./sanitize.ts";
 
 /**
@@ -15,7 +15,7 @@ import { isToolMarkerMetaKey } from "./sanitize.ts";
  * on the RAW listed tool, before sanitising: sanitising rules may change between releases, the
  * fingerprint must not.
  */
-export function toolDefinitionFingerprint(tool: Tool): string {
+export function toolDefinitionFingerprint(tool: AppstrateTool): string {
   const { name, title, description, inputSchema, outputSchema, annotations, execution } = tool;
   const kept = Object.entries(tool._meta ?? {}).filter(([key]) => !isToolMarkerMetaKey(key));
   const _meta = kept.length > 0 ? Object.fromEntries(kept) : undefined;

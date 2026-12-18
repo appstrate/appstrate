@@ -483,7 +483,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       }
       process.stderr.write(unavailableIntegrationLines(remoteMcp.unavailable));
     }
-    await emitReducedTools(sink, emittedRunId, remoteMcp.reducedTools);
+    await emitToolReports(sink, emittedRunId, remoteMcp);
     // The catalog lists only integrations the agent can call.
     const promptInputs = cliPromptInputs(
       bundle,
@@ -851,21 +851,27 @@ export function unavailableIntegrationLines(entries: RemoteMcpExtensions["unavai
     .join("");
 }
 
-/** Structured warnings serve local JSONL, human output and remote run logs. */
-export async function emitReducedTools(
+/** Structured reports serve local JSONL, human output and remote run logs. */
+export async function emitToolReports(
   sink: EventSink,
   runId: string,
-  entries: RemoteMcpExtensions["reducedTools"],
+  { reducedTools, excludedTools }: Pick<RemoteMcpExtensions, "reducedTools" | "excludedTools">,
 ) {
-  for (const entry of entries) {
-    await sink.handle({
-      type: "appstrate.progress",
-      runId,
-      timestamp: Date.now(),
-      level: "warn",
-      message: `Tool ${entry.name} (${entry.namespace}: ${JSON.stringify(entry.originalName)}) descriptor reduced: ${entry.reduced.join(", ")}`,
-      data: { event: "tool_descriptor_reduced", ...entry },
-    });
+  const report = (level: "info" | "warn", message: string, data: Record<string, unknown>) =>
+    sink.handle({ type: "appstrate.progress", runId, timestamp: Date.now(), level, message, data });
+  for (const entry of reducedTools) {
+    await report(
+      "warn",
+      `Tool ${entry.name} (${entry.namespace}: ${JSON.stringify(entry.originalName)}) descriptor reduced: ${entry.reduced.join(", ")}`,
+      { event: "tool_descriptor_reduced", ...entry },
+    );
+  }
+  for (const { selected, ...entry } of excludedTools) {
+    await report(
+      selected ? "warn" : "info",
+      `Tool ${entry.namespace}: ${JSON.stringify(entry.originalName)} not exposed (${entry.reason}${entry.detail ? `: ${entry.detail}` : ""})`,
+      { event: "tool_rejected", ...entry },
+    );
   }
 }
 

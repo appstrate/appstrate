@@ -899,6 +899,7 @@ export const UNAVAILABLE_TOOL_REASONS = [
   "blocked_in_space",
   "definition_not_approved",
   "name_collision",
+  "invalid_definition",
 ] as const;
 export type UnavailableToolReason = (typeof UNAVAILABLE_TOOL_REASONS)[number];
 /** A selected tool this run cannot call, with the reason. */

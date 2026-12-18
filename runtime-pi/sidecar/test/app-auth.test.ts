@@ -24,6 +24,7 @@
 import { describe, it, expect, mock } from "bun:test";
 import { SIDECAR_AUTH_HEADER } from "@appstrate/core/sidecar-types";
 import { createApp, type AppDeps } from "../app.ts";
+import { mcpRequestInit } from "./helpers/mcp-request.ts";
 
 const TOKEN = "s3cr3t-agent-token";
 /** Same LENGTH as {@link TOKEN} — the comparison must not pass on length alone. */
@@ -83,15 +84,7 @@ const PROTECTED_ROUTES = [
   {
     name: "ALL /mcp",
     path: "/mcp",
-    init: {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        Host: "sidecar",
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-    } as RequestInit,
+    init: mcpRequestInit({ method: "tools/list" }, "sidecar"),
     okStatus: 200,
   },
 ] as const;

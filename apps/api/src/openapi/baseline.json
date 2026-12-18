@@ -28133,7 +28133,8 @@
                             "hidden_tools",
                             "blocked_in_space",
                             "definition_not_approved",
-                            "name_collision"
+                            "name_collision",
+                            "invalid_definition"
                           ]
                         }
                       }

@@ -28,7 +28,7 @@ import {
   type NamedSpace,
 } from "@appstrate/core/mcp-spaces";
 import { canComposeInline, canRunAgents } from "@appstrate/core/permissions";
-import { assistantVisibleMcpResult } from "@appstrate/core/mcp-result";
+import { assistantVisibleMcpResult, mirrorStructuredContent } from "@appstrate/core/mcp-result";
 import {
   isLookupTool,
   readToolPresentation,
@@ -630,11 +630,12 @@ function makeForwardExtension(
           toolName === "invoke_operation" && received.isError
             ? received._meta?.[ACTIVE_SPACES_META_KEY]
             : spaceId === undefined && omitsOptionalSpace(tool.inputSchema, args)
-              ? received.structuredContent?.searched_spaces
+              ? (received.structuredContent as { searched_spaces?: unknown } | undefined)
+                  ?.searched_spaces
               : undefined;
         const unrecorded = await recordResultSpaces(organization, readSpaces);
         if (unrecorded) return refusalToolResult(unrecorded, received, scope, turnBudget);
-        const result = assistantVisibleMcpResult(received);
+        const result = mirrorStructuredContent(assistantVisibleMcpResult(received));
         if (toolName === "call_integration_tool" && isRelayedResult(result)) {
           return withTurnBudgetNote(
             {

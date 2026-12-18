@@ -499,7 +499,7 @@ describe("mcp resources/read (appfile://)", () => {
     });
     // A file the caller cannot resolve is MCP's "resource not found".
     expect(envelope.error).toMatchObject({
-      code: -32002,
+      code: -32602,
       data: { uri: `appfile://${foreignDoc}` },
     });
     expect(envelope.error!.message).toContain("not found");

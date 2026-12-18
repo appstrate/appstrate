@@ -53,8 +53,8 @@ RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked \
 #   - @appstrate/connect/proxy-primitives     shared header filter + credential injection
 #   - @appstrate/afps-runtime/resolvers       api_call engine + delivery helpers
 #   - @appstrate/afps-shared/authorized-uris  `authorized_uris` matcher + egress policy
-#   - @appstrate/mcp-transport                MCP adapter on the official SDK,
-#                                             used by mcp.ts to expose `tools/*`
+#   - @appstrate/mcp-transport                MCP adapter serving `/mcp` (mcp.ts) on the
+#                                             v2 SDK `@modelcontextprotocol/server`
 #   - @appstrate/core/{errors,ssrf}           getErrorMessage + isBlockedHost/Url,
 #                                             imported by credential-proxy.ts /
 #                                             mcp.ts / ssrf.ts

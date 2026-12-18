@@ -24,6 +24,7 @@
 import { describe, it, expect, mock } from "bun:test";
 import { buildSidecarRuntimeDeps, type AppDeps } from "../app.ts";
 import { createTestApp } from "./helpers/authed-app.ts";
+import { mcpRpc as rpc } from "./helpers/mcp-request.ts";
 import { buildApiCallHost } from "./helpers/api-call-host.ts";
 import type { CredentialsResponse } from "../helpers.ts";
 import { noJournal } from "./helpers/call-journal.ts";
@@ -75,22 +76,6 @@ async function makeApp(overrides?: Partial<AppDeps>, token = "tok-abc") {
     blobStore: runtimeDeps.blobStore,
     mcpToolsProvider: () => host.buildTools(),
   });
-}
-
-async function rpc(
-  app: ReturnType<typeof createTestApp>,
-  body: { method: string; params?: unknown },
-): Promise<{ status: number; json: Record<string, unknown> }> {
-  const res = await app.request("/mcp", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      Host: "localhost",
-    },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }),
-  });
-  return { status: res.status, json: JSON.parse(await res.text()) };
 }
 
 /**

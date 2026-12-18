@@ -58,7 +58,7 @@ export function httpStatusOf(unwrapped: unknown): number | undefined {
 
 /**
  * Whether an unwrapped payload represents a failure. `outcome` is telemetry,
- * never a result field: a rejected call arrives as a thrown `McpError`, caught
+ * never a result field: a rejected call arrives as a thrown `ProtocolError`, caught
  * by the `{ code, message }` branch below.
  */
 function isErrorPayload(unwrapped: unknown): boolean {
@@ -66,7 +66,7 @@ function isErrorPayload(unwrapped: unknown): boolean {
   if (!rec) return false;
   if (typeof rec.status === "number" && rec.status >= 400) return true;
   if (typeof rec.error === "string" && rec.error.length > 0) return true;
-  // McpError shape: { code:number, message:string }.
+  // ProtocolError shape: { code:number, message:string }.
   if (typeof rec.code === "number" && typeof rec.message === "string") return true;
   return false;
 }

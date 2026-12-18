@@ -15,8 +15,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { noCallReporter, recordingCallReporter } from "./helpers/call-journal.ts";
 import { connect } from "node:net";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createMcpServer, type SubprocessTransport } from "@appstrate/mcp-transport";
+import type { SubprocessTransport } from "@appstrate/mcp-transport";
+import { inProcessTransport } from "@appstrate/mcp-transport/testing";
 import type { CallReporter } from "../call-reporter.ts";
 import { zipArtifact } from "@appstrate/core/zip";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
@@ -58,15 +58,13 @@ registerIntegrationRuntimeAdapter({
     async spawn(options) {
       spawnedWith.push(options);
       if (!serveRunner) throw new Error("spawn stopped by test");
-      const server = createMcpServer([
+      const transport = await inProcessTransport([
         {
           descriptor: { name: "echo", description: "echo", inputSchema: { type: "object" } },
           handler: async () => ({ content: [{ type: "text", text: "echoed" }] }),
         },
       ]);
-      const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-      await server.connect(serverEnd);
-      return { transport: clientEnd as unknown as SubprocessTransport, diagnosticId: null };
+      return { transport: transport as unknown as SubprocessTransport, diagnosticId: null };
     },
     peerAttribution: (): PeerAttribution => async (peer) => {
       askedAbout.push(peer);
