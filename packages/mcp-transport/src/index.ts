@@ -111,6 +111,7 @@ export {
   invalidResultOf,
   isMcpProtocolError,
   isRequestTimeout,
+  isTransportFault,
   jsonRpcErrorOf,
   wrapClient,
   type AppstrateMcpClient,

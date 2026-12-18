@@ -194,9 +194,11 @@ const ACCEPTED_ADVISORIES: AcceptedAdvisory[] = [
     id: 1130722,
     packageName: "ip-address",
     reason:
-      "Dev tree only — sole consumer is express-rate-limit inside @modelcontextprotocol/sdk, a " +
-      "devDependency of packages/mcp-transport whose v1 client plays a real 2025 MCP client in " +
-      "test/server.test.ts. No shipped code imports it.",
+      "Installed, never loaded — sole consumer is express-rate-limit inside " +
+      "@modelcontextprotocol/sdk, a devDependency of packages/mcp-transport whose v1 client plays " +
+      "a real 2025 MCP client in test/server.test.ts. The platform image installs it too (the " +
+      "root Dockerfile's --filter './packages/*' keeps a member's devDependencies), but no " +
+      "shipped code imports @modelcontextprotocol/sdk.",
     expires: "2026-12-31",
   },
 

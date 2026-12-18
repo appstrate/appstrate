@@ -55,6 +55,7 @@ import {
   isMcpOperationExchange,
   isMcpProtocolError,
   isRequestTimeout,
+  isTransportFault,
   mcpFetch,
   wrapClient,
   isMcpToolName,
@@ -486,8 +487,10 @@ export class RemoteMcpError extends Error {
  * logs, a tool call's result). Anything except a known local refusal or a JSON-RPC error is rebuilt from
  * safe fields only, never its message: an HTTP error body or a transport message can quote the
  * endpoint's path, which may itself be a capability. The SDK's refusal of a malformed answer is
- * one such field: the SDK's text, quoting only the path to the member at fault. The `cause` chain is searched first so a
- * relayed refusal wrapped by a retry deadline keeps its own text.
+ * one such field: the SDK's text, which may quote keys or values the server wrote, sanitised to
+ * one bounded line. A `network` failure is a fault beneath MCP in the chain: an SDK error's own
+ * code never makes one. The `cause` chain is searched first so a relayed refusal wrapped by a retry deadline keeps its
+ * own text.
  */
 function remoteMcpFailure(err: unknown, origin: string): Error {
   const chain: unknown[] = [];
@@ -512,14 +515,8 @@ function remoteMcpFailure(err: unknown, origin: string): Error {
   else if (names.includes("TimeoutError") || chain.some(isRequestTimeout)) {
     failure = "timeout";
   } else if (status !== undefined) failure = "http_error";
-  else if (
-    malformed === undefined &&
-    chain.some(
-      (e) => e instanceof TypeError || typeof (e as { code?: unknown } | null)?.code === "string",
-    )
-  ) {
-    failure = "network";
-  } else failure = "protocol";
+  else if (chain.some(isTransportFault)) failure = "network";
+  else failure = "protocol";
   return new RemoteMcpError(
     origin,
     failure,

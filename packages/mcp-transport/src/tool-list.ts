@@ -3,9 +3,10 @@
 
 /**
  * One reading of a `tools/list` page, shared by every host and by the server sync, so the sync
- * never proposes a tool a run then drops. In either era, an entry is kept only when the run's
- * 2026-07-28 client would accept it: a valid `Tool` ({@link RunToolSchema}) and `x-mcp-header`
- * (SEP-2243: MUST exclude), an `outputSchema` that compiles. Any other is excluded with its reason.
+ * never proposes a tool a run then drops. In either era, an entry is kept only when a run can serve
+ * it: a `Tool` as its 2026-07-28 client reads one, with an input schema the model can be given
+ * ({@link RunToolSchema}), valid `x-mcp-header` declarations (SEP-2243: MUST exclude), and an
+ * `outputSchema` that compiles. Any other is excluded with its reason.
  *
  * The header rule mirrors the v2 SDK's `scanXMcpHeaderDeclarations`, which its public entry
  * points do not export. It is applied here rather than left to the SDK's `listTools()` because
@@ -20,7 +21,7 @@ import { compileOutputSchema } from "./output-schema-compiler.ts";
 import { sanitiseDetail } from "./sanitize.ts";
 import type { AppstrateTool } from "./surface.ts";
 
-/** A listed tool no client can use, and why (one sanitised line). */
+/** A listed tool a run cannot serve, and why (one sanitised line). */
 export interface ExcludedTool {
   name: string;
   reason: string;
@@ -34,10 +35,13 @@ export interface ToolListPage {
 }
 
 /**
- * The SDK's `Tool`, plus the one 2026-07-28 wire constraint it lacks: `inputSchema.$schema` is a
- * string. The SDK keeps its per-revision wire schemas private.
+ * The SDK's `Tool` as the 2026-07-28 wire reads it (the SDK keeps that schema private): an
+ * `inputSchema.$schema` string, no `execution`. `_meta` is left to sanitising, which repairs it.
+ * Beyond that wire, `inputSchema.properties` must be an object and `required` an array of strings,
+ * as JSON Schema has them: the input schema is handed to the model provider, which can refuse the
+ * whole request over an invalid one.
  */
-const RunToolSchema = ToolSchema.extend({
+const RunToolSchema = ToolSchema.omit({ execution: true, _meta: true }).extend({
   inputSchema: ToolSchema.shape.inputSchema.extend({ $schema: z.string().optional() }),
 });
 
@@ -59,7 +63,7 @@ export function readToolListPage(result: { tools: unknown[]; nextCursor?: unknow
   return page;
 }
 
-/** Why the run's MCP client would refuse the definition `entry`, or `undefined`. */
+/** Why a run cannot serve the definition `entry`, or `undefined`. */
 function definitionFault(entry: Record<string, unknown>): string | undefined {
   const parsed = RunToolSchema.safeParse(entry);
   if (!parsed.success) {

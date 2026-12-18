@@ -11,7 +11,7 @@ import {
 
 const object = { type: "object" };
 
-describe("readToolListPage — the definitions the run's 2026-07-28 client accepts", () => {
+describe("readToolListPage — the definitions a run can serve", () => {
   it("keeps each one verbatim, an outputSchema of any compilable root included", () => {
     const tools = [
       { name: "plain", inputSchema: object },
@@ -23,6 +23,11 @@ describe("readToolListPage — the definitions the run's 2026-07-28 client accep
         inputSchema: { ...object, $schema: "https://json-schema.org/draft/2020-12/schema" },
         "x-vendor": 1,
       },
+      // Outside the 2026-07-28 wire: never read.
+      { name: "execution_null", inputSchema: object, execution: null },
+      { name: "execution_never", inputSchema: object, execution: { taskSupport: "never" } },
+      // Sanitising repairs it.
+      { name: "meta_array", inputSchema: object, _meta: [] },
     ];
     expect(readToolListPage({ tools, nextCursor: "2" }) as unknown).toEqual({
       tools,
@@ -36,6 +41,18 @@ describe("readToolListPage — the definitions the run's 2026-07-28 client accep
     ["a numeric $schema", { inputSchema: { ...object, $schema: 5 } }, "inputSchema.$schema: "],
     ["a numeric title", { inputSchema: object, title: 5 }, "title: "],
     ["a boolean outputSchema", { inputSchema: object, outputSchema: true }, "outputSchema: "],
+    // The 2026-07-28 client accepts these, but they are no JSON Schema to give the model.
+    [
+      "an array of properties",
+      { inputSchema: { ...object, properties: [] } },
+      "inputSchema.properties: ",
+    ],
+    [
+      "null properties",
+      { inputSchema: { ...object, properties: null } },
+      "inputSchema.properties: ",
+    ],
+    ["a null required", { inputSchema: { ...object, required: null } }, "inputSchema.required: "],
     [
       "an outputSchema no engine compiles",
       { inputSchema: object, outputSchema: { type: "string", pattern: "(" } },

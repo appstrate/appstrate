@@ -40,6 +40,7 @@
  */
 
 import type { CallToolResult } from "@modelcontextprotocol/client";
+import { isPlainObject } from "@appstrate/core/safe-json";
 import type { AppstrateTool } from "./surface.ts";
 import {
   API_CALL_TOOL_META_KEY,
@@ -186,9 +187,10 @@ export function isToolMarkerMetaKey(key: string): boolean {
  *
  * `McpHost` deliberately bypasses {@link sanitiseToolDescriptor} for trusted
  * first-party tools, so genuine sidecar markers never pass through this filter.
+ * A `_meta` that is not an object is dropped: the listing rule leaves it to this.
  */
 function sanitiseToolMeta(meta: AppstrateTool["_meta"]): AppstrateTool["_meta"] | undefined {
-  if (!meta) return undefined;
+  if (!isPlainObject(meta)) return undefined;
   const out: NonNullable<AppstrateTool["_meta"]> = {};
   for (const [key, value] of Object.entries(meta)) {
     if (!isToolMarkerMetaKey(key)) out[key] = value;

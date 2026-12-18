@@ -211,7 +211,7 @@ describe("sidecar /mcp — the agent's 2026-07-28 connection", () => {
   });
 });
 
-describe("sidecar /mcp — a relayed definition the agent's client would refuse", () => {
+describe("sidecar /mcp — a relayed definition the run cannot serve", () => {
   /** What the 2026-07-28 wire carries but no validator compiles. */
   const UNCOMPILABLE = [
     {
@@ -233,6 +233,11 @@ describe("sidecar /mcp — a relayed definition the agent's client would refuse"
       properties: { region: { type: "string", "x-mcp-header": "Bad Header" } },
     },
   };
+  /** What the 2026-07-28 wire carries but JSON Schema refuses, in the schema the model is given. */
+  const NOT_FOR_THE_MODEL = [
+    { name: "array_properties", inputSchema: { type: "object", properties: [] } },
+    { name: "null_required", inputSchema: { type: "object", required: null } },
+  ];
   /** What only a 2025 page can carry: the 2026-07-28 wire schema refuses the whole page for it. */
   const MALFORMED = [
     { name: "untyped_input", inputSchema: {} },
@@ -264,8 +269,8 @@ describe("sidecar /mcp — a relayed definition the agent's client would refuse"
   const RELAYED = ["gh__get_issue", "gh__get_status", "gh__get_unmirrored", "gh__list_items"];
 
   for (const [era, upstream, invalid] of [
-    ["modern", upstreamEndpoint, [...UNCOMPILABLE, BAD_HEADER]],
-    ["legacy", legacyUpstream, [...UNCOMPILABLE, BAD_HEADER, ...MALFORMED]],
+    ["modern", upstreamEndpoint, [...UNCOMPILABLE, BAD_HEADER, ...NOT_FOR_THE_MODEL]],
+    ["legacy", legacyUpstream, [...UNCOMPILABLE, BAD_HEADER, ...NOT_FOR_THE_MODEL, ...MALFORMED]],
   ] as const) {
     const endpoint = listingAlso(upstream, invalid);
 
@@ -281,6 +286,8 @@ describe("sidecar /mcp — a relayed definition the agent's client would refuse"
           missing_ref: /^outputSchema does not compile: can't resolve reference/,
           draft_04: /^outputSchema does not compile: .*unsupported dialect/,
           bad_header: /^region: x-mcp-header 'Bad Header' is not an RFC 9110 token$/,
+          array_properties: /^inputSchema\.properties: /,
+          null_required: /^inputSchema\.required: /,
           untyped_input: /^inputSchema\.type: /,
           array_input: /^inputSchema\.type: /,
           string_input: /^inputSchema: /,

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `UNAVAILABLE_TOOL_REASONS` (`@appstrate/core/sidecar-types`) gains `invalid_definition`: a selected tool the server listed with a definition the run's MCP client would refuse. A `Record<UnavailableToolReason, …>` needs the new key (#2722).
+- `UNAVAILABLE_TOOL_REASONS` (`@appstrate/core/sidecar-types`) gains `invalid_definition`: a selected tool the server listed with a definition a run cannot serve. A `Record<UnavailableToolReason, …>` needs the new key (#2722).
 - `@appstrate/core/mcp-result` exports `mirrorStructuredContent`: a tool result carrying a `structuredContent` and no `content` gets one text block holding its JSON, the `structuredContent` kept (#2722).
 - `@appstrate/core/dashboard-addresses` exports `chatConversationRest` (`chat/<conversation>`, what follows the space segment) and `chatConversationPath` (`/o/<org>/s/<space>/chat/<conversation>`, the space being the conversation's origin space or `all`): a conversation's page, for a server that writes its address where no browser builds it.
 - `@appstrate/core/realtime-url` exports `realtimeOrgUrl({ orgId, channels?, viewAs? })`: the URL of an organization's realtime stream, `/api/orgs/{orgId}/realtime`, with the channels and a role preview in the query.

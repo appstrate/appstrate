@@ -170,6 +170,32 @@ describe("bootIntegrations — a failing remote MCP server", () => {
     }
   });
 
+  it("reports an SDK refusal of an answer as a protocol failure, not a network one", async () => {
+    const echo: AppstrateToolDefinition = {
+      descriptor: { name: "echo", inputSchema: { type: "object" } },
+      handler: async () => ({ content: [{ type: "text", text: "ok" }] }),
+    };
+    const serve = handlerFetch(modernMcpHandler({ tools: [echo] }));
+    serveWith(async (request) => {
+      const body =
+        request.method === "POST"
+          ? ((await request.clone().json()) as { method?: string; id?: unknown })
+          : undefined;
+      if (body?.method !== "tools/call") return serve(request);
+      const result = { resultType: "bogus", content: [] };
+      return Response.json({ jsonrpc: "2.0", id: body.id, result });
+    });
+    const result = await boot();
+    try {
+      const tool = result.tools.find((t) => t.descriptor.name.endsWith("echo"))!;
+      const answer = await tool.handler({}, {} as never);
+      expect(answer.isError).toBe(true);
+      expect(JSON.stringify(answer)).toContain(`remote MCP server ${ORIGIN}: protocol`);
+    } finally {
+      await result.shutdown();
+    }
+  });
+
   it("keeps it out of a tool call failing mid-session", async () => {
     const echo: AppstrateToolDefinition = {
       descriptor: { name: "echo", inputSchema: { type: "object" } },

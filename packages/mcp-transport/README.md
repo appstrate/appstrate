@@ -162,13 +162,17 @@ documents link here rather than restate it.
 repeating its cursor throws too, never a partial list. It answers the usable
 `tools` and the `excluded` ones, each with a one-line reason naming what is
 wrong. One rule, in either era, since every reader (the sidecar, the CLI, the
-server's tool sync) serves or proposes the tools to a run whose client is on
-2026-07-28: an entry is kept, verbatim, when it is a valid `Tool` (the SDK's
-own `ToolSchema`, plus the wire's `inputSchema.$schema` string, the one
-2026-07-28 constraint that schema lacks: the SDK keeps its per-revision wire
-schemas private), its `x-mcp-header` declarations are valid (SEP-2243) and its
-`outputSchema`, if any, compiles with the SDK's validator. An entry without a
-name is skipped.
+server's tool sync) serves or proposes the tools to a run, whose client is on
+2026-07-28 and whose model is handed each input schema: an entry is kept,
+verbatim, when it is a `Tool` as that client reads one (the SDK's `ToolSchema`
+with the wire's `inputSchema.$schema` string and without `execution`, which
+the 2026-07-28 wire deleted: the SDK keeps its per-revision wire schemas
+private), its `inputSchema.properties` and `required`, if any, are an object
+and an array of strings (JSON Schema's own constraint, which the model
+provider may enforce on the whole request), its `x-mcp-header` declarations
+are valid (SEP-2243) and its `outputSchema`, if any, compiles with the SDK's
+validator. `_meta` is not judged: sanitising drops one that is not an object.
+An entry without a name is skipped.
 
 **Limit: one entry can cost the whole list on 2026-07-28.** On a modern
 connection the SDK checks the page against its wire schema before any entry

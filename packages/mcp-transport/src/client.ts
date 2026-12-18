@@ -150,7 +150,7 @@ export interface AppstrateMcpClient {
   /**
    * The output is validated against the tool's definition from this session's last listing; a
    * modern call made before any listing is validated and mirrored only through the SDK's own
-   * recovery. A listed tool whose `outputSchema` cannot compile is refused before the call.
+   * recovery.
    */
   callTool(
     args: { name: string; arguments?: Record<string, unknown> },
@@ -366,6 +366,15 @@ export function isRequestTimeout(err: unknown): boolean {
   );
 }
 
+/**
+ * A fault beneath MCP: a `TypeError` or an errno-style `code` (`ECONNREFUSED`, Bun's
+ * `ConnectionRefused`). An SDK error is never one: its own code names an MCP-level failure.
+ */
+export function isTransportFault(err: unknown): boolean {
+  if (err instanceof SdkError) return false;
+  return err instanceof TypeError || typeof (err as { code?: unknown } | null)?.code === "string";
+}
+
 /** A 401/403: the credential's verdict, which no other era would change. */
 function isAuthRefusal(err: unknown): boolean {
   const status = httpStatusOf(err);
@@ -383,8 +392,8 @@ export function jsonRpcErrorOf(err: unknown): { code: number; message: string } 
 }
 
 /**
- * The SDK's refusal of a malformed answer (`InvalidResult`) as one bounded line: no value, only
- * the path to the member at fault (`tools.1.inputSchema`), whose keys the server wrote.
+ * The SDK's refusal of a malformed answer (`InvalidResult`): the SDK's text, which may quote keys
+ * or values the server wrote, sanitised to one bounded line.
  */
 export function invalidResultOf(err: unknown): string | undefined {
   return err instanceof SdkError && err.code === SdkErrorCode.InvalidResult
