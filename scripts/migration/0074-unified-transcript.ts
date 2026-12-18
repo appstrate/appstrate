@@ -19,15 +19,17 @@
  *
  * Unattended defaults (docs/NO_TRANSITIONAL_CODE.md §2). A conversation is refused only when one
  * of its entries is not a stored entry once converted (a row the chat itself could never have
- * written: it is listed, nothing of it is written, and it keeps the boot refused until fixed by
- * hand). Everything else converts with a loss the report counts, per conversation:
+ * written), or when every part of it is dropped (below): it is listed, nothing of it is written,
+ * and it keeps the boot refused until fixed by hand. Everything else converts with a loss the
+ * report counts, per conversation:
  *   - a part or a message the live chat would not write (an unknown or malformed part, a role
  *     other than user and assistant) is dropped;
  *   - a part over the transcript's 64 KiB part limit is bounded to its marker, as the chat bounds
  *     it, which is permanent once `chat_messages` is dropped;
- *   - a conversation that yields no entry at all converts to nothing, its read pointers are
- *     cleared and its `chat_messages` rows, which hold nothing replayable, are deleted so the boot
- *     guard stops counting it.
+ *   - a conversation that yields no entry because its messages are empty converts to nothing,
+ *     its read pointers are cleared and its `chat_messages` rows, which hold nothing, are deleted
+ *     so the boot guard stops counting it. One that yields no entry because its parts were dropped
+ *     is unconvertible instead: deleting its rows would lose them.
  */
 
 import { parseArgs } from "node:util";
@@ -465,6 +467,13 @@ export function convertConversation(
     lastEntryUpTo.push(entries.length - 1);
   });
 
+  // Converting it to nothing would lose what was dropped: listed, never deleted.
+  if (entries.length === 0 && losses.dropped > 0) {
+    problems.push({
+      seq: messages[0]?.seq ?? 0,
+      reason: `every part is one the transcript does not hold (${losses.dropped} dropped)`,
+    });
+  }
   entries.forEach((planned, index) => {
     const parsed = transcriptEntryBodySchema.safeParse(planned.entry);
     if (parsed.success) {
@@ -500,7 +509,7 @@ export interface UnifiedTranscriptResult {
   droppedParts: number;
   /** Parts bounded to a marker by the transcript's part limit (permanent). */
   truncatedParts: number;
-  /** Conversations that converted to nothing; their `chat_messages` rows are deleted. */
+  /** Conversations of empty messages only, converted to nothing; their `chat_messages` rows are deleted. */
   emptyConversations: number;
   /** The conversations a loss touched, capped at {@link AFFECTED_LISTED}. */
   affected: { sessionId: string; truncatedParts: number; droppedParts: number }[];

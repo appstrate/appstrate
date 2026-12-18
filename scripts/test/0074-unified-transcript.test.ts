@@ -432,7 +432,14 @@ describe("convertConversation (0074)", () => {
     ]);
   });
 
-  it("converts a conversation that yields no entry to nothing", () => {
+  it("refuses a conversation whose every part is dropped, instead of converting it to nothing", () => {
+    const converted = convertConversation("chs_x", [
+      m(4, "u1", { role: "user", parts: [{ type: "source-url", url: "https://example.test" }] }),
+    ]);
+    expect(converted).toMatchObject({ ok: false, problems: [{ seq: 4 }] });
+  });
+
+  it("converts a conversation of empty messages to nothing", () => {
     expect(convertConversation("chs_x", [m(7, "x", text("user", ""))])).toMatchObject({
       ok: true,
       entries: [],

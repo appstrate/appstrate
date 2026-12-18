@@ -715,7 +715,7 @@ function ConversationInner({
   const [acceptedEntryId, setAcceptedEntryId] = useState<string | null>(null);
   // Running while a send is out, while the reply to an accepted one has not ended, while the
   // model writes, and while the server says a turn it did not get from this page runs.
-  const serverSaysIdle = useServerSaysIdle(serverGenerating, sending);
+  const serverSaysIdle = useServerSaysIdle(serverGenerating, sending, transcript);
   const running = conversationRunning({
     sending,
     awaitingReply: awaitsReply(entries, acceptedEntryId),

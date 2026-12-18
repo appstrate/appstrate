@@ -42,7 +42,7 @@ const PAGE_RETRY_DELAY_MS = 1000;
 const PAGE_RETRIES = 1;
 
 /** The stream answered with a refusal the server would repeat (a 4xx other than 429). */
-export class TranscriptStreamRefused extends Error {
+class TranscriptStreamRefused extends Error {
   constructor(readonly status: number) {
     super(`transcript stream refused (${status})`);
   }

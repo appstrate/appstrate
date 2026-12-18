@@ -7,16 +7,19 @@ import { useEffect, useState } from "react";
  * it believes runs. The row it reads is refreshed after a send is accepted, and a read begun just
  * before can land just after: a short silence is not an answer.
  */
-export const SERVER_IDLE_GRACE_MS = 5_000;
+const SERVER_IDLE_GRACE_MS = 5_000;
 
 /**
  * The server says no turn of this conversation runs, and has said so for the grace period while
- * no send is out. A turn whose process died writes no `turn_end`, and a message in progress whose
- * `settled` never comes would keep the page running; this is what ends the wait.
+ * no send is out and the transcript did not move. A turn whose process died writes no `turn_end`,
+ * and a message in progress whose `settled` never comes would keep the page running; this is what
+ * ends the wait. `activity` changes whenever the transcript does: a turn still writing restarts
+ * the grace, so a stale « not generating » never cuts a reply that is arriving.
  */
 export function useServerSaysIdle(
   serverGenerating: boolean | undefined,
   sending: boolean,
+  activity: unknown,
   graceMs: number = SERVER_IDLE_GRACE_MS,
 ): boolean {
   const idleNow = serverGenerating === false && !sending;
@@ -28,7 +31,7 @@ export function useServerSaysIdle(
       clearTimeout(timer);
       setIdle(false);
     };
-  }, [idleNow, graceMs]);
+  }, [idleNow, graceMs, activity]);
   return idle;
 }
 

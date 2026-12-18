@@ -2054,13 +2054,15 @@ keeps the boot refused, so one row cannot hold an instance down:
 - a part over 64 KiB (a text, a tool's arguments or output) is **bounded to a marker of about 512
   bytes**, as the chat bounds it. This is permanent once `chat_messages` is dropped: the dry run
   tells you which conversations are concerned, restore the dump to recover them;
-- a conversation that yields no entry **converts to nothing**: its read watermarks are cleared and
-  its `chat_messages` rows, which hold nothing replayable, are deleted so the guard stops counting
-  it.
+- a conversation that yields no entry because its messages are empty **converts to nothing**: its
+  read watermarks are cleared and its `chat_messages` rows, which hold nothing, are deleted so the
+  guard stops counting it. One that yields no entry because every part was dropped is
+  unconvertible instead (below): deleting its rows would lose them.
 
-Unconvertible, the one remaining refusal: a conversation with an entry that is not a stored entry
+Unconvertible, the remaining refusal: a conversation with an entry that is not a stored entry
 once converted (a file part without an attachment URI or media type, a tool part without call id or
-name, a malformed field the schema checks) has no faithful conversion. It is listed by session and
+name, a malformed field the schema checks), or whose every part is dropped, has no faithful
+conversion. It is listed by session and
 `seq`, with the reason and never the content, and nothing of it is written. It keeps the boot
 refused: fix the row (or delete the conversation) by hand, then re-run.
 
