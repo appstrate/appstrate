@@ -278,6 +278,7 @@ export class ScriptedPiRunner extends PiRunner {
         maxTokens: 100,
       },
       systemPrompt: "you are a test",
+      task: "do the test",
       ...opts,
     });
   }
@@ -363,7 +364,7 @@ export async function runAgainstStub(opts: {
     const runner = new PiRunner({
       apiKey: "stub-key",
       systemPrompt: "Answer briefly.",
-      startMessage: "Say done.",
+      task: "Say done.",
       cwd: scratch,
       agentDir: join(scratch, "agent"),
       authStoragePath: join(scratch, "auth.json"),

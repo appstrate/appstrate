@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Appstrate platform system prompt — thin shim over the runtime's
+ * Appstrate platform prompt (system prompt + task) — thin shim over the runtime's
  * `buildPlatformPromptInputs` + `renderPlatformPrompt`. Every section is
  * derived in the runtime from the parsed Bundle (see `renderPlatformPrompt`);
  * this function only adds the overrides that are platform-specific:
@@ -30,6 +30,7 @@ import {
   buildPlatformPromptInputs,
   renderPlatformPrompt,
   UNAVAILABLE_INTEGRATION_REASONS,
+  type PlatformPrompt,
   type PromptViewUpload,
 } from "@appstrate/afps-runtime/bundle";
 import { providesWorkspace } from "@appstrate/core/integration";
@@ -53,11 +54,11 @@ interface SandboxPrompt {
   sandboxReadTool: string;
 }
 
-export function buildPlatformSystemPrompt(
+export function buildPlatformPrompt(
   context: ExecutionContext,
   plan: AppstrateRunPlan,
   reading: NoSandboxPrompt | SandboxPrompt,
-): string {
+): PlatformPrompt {
   const noSandbox = "readTool" in reading ? reading : null;
   // Where `placeRunFiles` (`@appstrate/runner-pi`) writes each input file in the workspace.
   const uploads = noSandbox
@@ -81,8 +82,7 @@ export function buildPlatformSystemPrompt(
     timeoutSeconds: plan.timeout,
     // Deliverables convention: files the agent writes under
     // `./outputs/` are swept and published as durable run files at
-    // finalize. Rendered as a platform-managed section BEFORE the raw prompt
-    // (see renderPlatformPrompt) so the raw user prompt stays strictly last.
+    // finalize. A platform-managed section of the system prompt.
     deliverables: true,
     ...(uploads && uploads.length > 0 ? { uploads } : {}),
     availableIntegrationIds: spawnedIds,

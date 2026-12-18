@@ -8,6 +8,7 @@ import {
   transcriptBlocks,
   transcriptItems,
 } from "../src/transcript/transcript-rows.ts";
+import { TranscriptMarkdownContext } from "../src/transcript/transcript-markdown.ts";
 import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
 import { TranscriptView } from "../src/transcript/transcript-view.tsx";
 
@@ -77,6 +78,47 @@ describe("TranscriptView", () => {
     expect(html).toContain("hello");
     expect(html).toContain("inspect 5");
     expect(html).toContain("inspect tool:c1");
+  });
+
+  it("draws a run's system instructions as one folded line, opening to their text", () => {
+    const system: PublicTranscriptEntry = {
+      id: "0",
+      kind: "message",
+      role: "system",
+      parts: [{ type: "text", content: "## System\nYou are an agent." }],
+    };
+    const blocks = transcriptBlocks(transcriptItems([system, ...entries], [], { running: false }), {
+      fold: true,
+    });
+    const view = (open: Record<string, boolean>, markdown?: (text: string) => React.ReactNode) => {
+      const log = (
+        <TranscriptView
+          blocks={blocks}
+          open={open}
+          onOpenChange={() => {}}
+          running={false}
+          aria-label="Journal"
+        />
+      );
+      return renderToStaticMarkup(
+        <TranscriptTextContext value={{ t, locale: "en" }}>
+          {markdown ? (
+            <TranscriptMarkdownContext value={markdown}>{log}</TranscriptMarkdownContext>
+          ) : (
+            log
+          )}
+        </TranscriptTextContext>,
+      );
+    };
+    expect(blocks[0]).toMatchObject({ kind: "message", role: "system" });
+    const folded = view({});
+    expect(folded).toContain("transcript.system.label");
+    expect(folded).toContain('aria-expanded="false"');
+    expect(folded).not.toContain("You are an agent.");
+    expect(view({ "0": true })).toContain("You are an agent.");
+    expect(view({ "0": true }, (text) => <div data-markdown="">{text}</div>)).toContain(
+      '<div data-markdown="">## System',
+    );
   });
 
   it("finds the block of an entry, a response by its call's block", () => {

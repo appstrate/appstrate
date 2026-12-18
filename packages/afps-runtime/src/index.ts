@@ -80,9 +80,10 @@ export {
   type RenderPromptOptions,
 } from "./bundle/index.ts";
 
-// Platform-style prompt composition (optional preamble).
+// Platform-style prompt composition (system prompt + task).
 export {
   renderPlatformPrompt,
+  type PlatformPrompt,
   type PlatformPromptOptions,
   type PlatformPromptIntegration,
   type PlatformPromptSchema,

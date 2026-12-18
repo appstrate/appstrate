@@ -14,6 +14,9 @@
  *     the user sets `NO_COLOR` (standard contract).
  *
  * Human mode, by entry and verbosity (`quiet` / `normal` / `verbose`):
+ *   - the system instructions (`system` message): hidden in `quiet`; one
+ *     line with their size in `normal` (`[system] 12345 chars`); in full in
+ *     `verbose`
  *   - the launch prompt (`user` message): `verbose` only — the person typed it
  *   - assistant text: always
  *   - reasoning: `verbose` only (collapsed otherwise, as in the dashboard)
@@ -297,6 +300,19 @@ function createHumanSink(opts: SinkOptions, writeStdout: Writer, writeStderr: Wr
       return;
     }
     switch (entry.role) {
+      case "system": {
+        // The platform's instructions, as long as they are: their size, in full on request.
+        if (verbosity === "quiet") return;
+        const text = entry.parts.map((part) => part.content).join("\n");
+        writeStdout(
+          dim(
+            verbosity === "verbose"
+              ? hang("[system] ", text, 2)
+              : `[system] ${text.length} chars\n`,
+          ),
+        );
+        return;
+      }
       case "user":
         // The person typed the launch prompt: echoed back only on request.
         if (verbosity !== "verbose") return;

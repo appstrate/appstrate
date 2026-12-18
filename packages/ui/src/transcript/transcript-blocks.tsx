@@ -16,6 +16,7 @@ import { ReasoningBlock } from "./reasoning-block.tsx";
 import { runCallOf } from "./run-call.ts";
 import { StepRow, StepsGroup } from "./step-row.tsx";
 import type { AgentGlyph } from "./subject-glyph.tsx";
+import { SystemInstructionsBlock } from "./system-instructions-block.tsx";
 import { ToolCallLine, type ToolCallLineProps } from "./tool-call-line.tsx";
 import {
   activityRunning,
@@ -73,7 +74,10 @@ export function blockRenderer(
   const tail = blocks[blocks.length - 1];
 
   const itemOpen = (item: TranscriptItem) =>
-    open[item.id] ?? (!!focusEntryId && item.kind === "tool" && itemHoldsEntry(item, focusEntryId));
+    open[item.id] ??
+    (!!focusEntryId &&
+      (item.kind === "tool" || (item.kind === "message" && item.role === "system")) &&
+      itemHoldsEntry(item, focusEntryId));
 
   const line = (item: TranscriptItem, body: React.ReactNode) => (
     <div
@@ -105,6 +109,16 @@ export function blockRenderer(
   const renderItem = (item: TranscriptItem, isTail = false): React.ReactNode => {
     switch (item.kind) {
       case "message":
+        if (item.role === "system") {
+          return line(
+            item,
+            <SystemInstructionsBlock
+              item={item}
+              open={itemOpen(item)}
+              onOpenChange={(next) => onOpenChange(item.id, next)}
+            />,
+          );
+        }
         return line(
           item,
           item.role === "assistant" && slots?.text ? (

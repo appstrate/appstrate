@@ -50,6 +50,12 @@ const toolResponse: TranscriptEntryBody = {
   ],
 };
 
+const system: TranscriptEntryBody = {
+  kind: "message",
+  role: "system",
+  parts: [{ type: "text", content: "## System\nYou are an AI agent." }],
+};
+
 const parse = (value: unknown) => transcriptEntryBodySchema.safeParse(value);
 
 describe("transcriptEntryBodySchema", () => {
@@ -119,6 +125,19 @@ describe("transcriptEntryBodySchema", () => {
 
   it("refuses malformed usage", () => {
     expect(parse({ ...assistant, usage: { input_tokens: -1 } }).success).toBe(false);
+  });
+
+  it("accepts system instructions as text parts only, never empty", () => {
+    expect(parse(system).success).toBe(true);
+    expect(publicTranscriptEntrySchema.safeParse({ ...system, id: "1" }).success).toBe(true);
+    expect(parse({ kind: "message", role: "system", parts: [] }).success).toBe(false);
+    expect(
+      parse({
+        kind: "message",
+        role: "system",
+        parts: [{ type: "file", uri: "appfile://file_abc", mime_type: "text/plain" }],
+      }).success,
+    ).toBe(false);
   });
 });
 
@@ -190,7 +209,7 @@ describe("boundTranscriptEntry", () => {
     expect(boundTranscriptEntry(entry, 10_000)).toEqual(entry);
   });
 
-  it("bounds tool responses, user text and step data values, key by key", () => {
+  it("bounds tool responses, system and user text and step data values, key by key", () => {
     const tool = boundTranscriptEntry(
       {
         ...toolResponse,
@@ -209,6 +228,16 @@ describe("boundTranscriptEntry", () => {
       16,
     );
     expect(user).toMatchObject({
+      parts: [{ type: "text", content: expect.stringContaining("truncated") }],
+    });
+
+    const instructions = boundTranscriptEntry(
+      { kind: "message", role: "system", parts: [{ type: "text", content: long }] },
+      16,
+    );
+    expect(parse(instructions).success).toBe(true);
+    expect(instructions).toMatchObject({
+      role: "system",
       parts: [{ type: "text", content: expect.stringContaining("truncated") }],
     });
 

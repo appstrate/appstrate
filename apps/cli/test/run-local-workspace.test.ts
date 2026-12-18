@@ -131,7 +131,7 @@ describe("local run — an integration that gives the run its workspace", () => 
         [...unavailable, ...built.remoteMcp.unavailable],
         new Set([...built.apiCall.integrationIds, ...built.remoteMcp.integrationIds, ...served]),
       ),
-    );
+    ).systemPrompt;
     expect(prompt).toContain(`<name>${SANDBOX}</name>`);
     expect(prompt).not.toContain(`- **${SANDBOX}**`);
     expect(prompt).toContain(`- **${GMAIL}**`);

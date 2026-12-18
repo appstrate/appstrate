@@ -52,6 +52,7 @@ class ScriptedEventRunner extends PiRunner {
         maxTokens: 100,
       },
       systemPrompt: "conformance",
+      task: "conformance",
     });
   }
 

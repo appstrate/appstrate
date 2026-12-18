@@ -40,13 +40,16 @@ type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
 export type UserPart = Extract<MessageEntry, { role: "user" }>["parts"][number];
 export type StepEntry = Extract<PublicTranscriptEntry, { kind: "step" }>;
 
-/** A text a user or the model wrote: a run of consecutive text parts, or a user's message. */
+/**
+ * A text a user or the model wrote: a run of consecutive text parts, or a user's message; or a
+ * run's system instructions, drawn folded (`system-instructions-block.tsx`).
+ */
 export interface MessageItem {
   kind: "message";
   id: string;
   /** The stored entry; `null` while the model writes it. */
   entryId: string | null;
-  role: "user" | "assistant";
+  role: "system" | "user" | "assistant";
   parts: readonly UserPart[];
   live: boolean;
 }
@@ -176,12 +179,13 @@ export function transcriptItems(
       continue;
     }
     switch (entry.role) {
+      case "system":
       case "user":
         items.push({
           kind: "message",
           id: entry.id,
           entryId: entry.id,
-          role: "user",
+          role: entry.role,
           parts: entry.parts,
           live: false,
         });
@@ -288,7 +292,8 @@ export function transcriptItems(
 
 /**
  * What a run nested in a transcript draws of its own (`nested-run.tsx`): what the chat draws of its
- * turn, so all but the run's user-role messages (its prompt, its instruction), which are its page's.
+ * turn, so all but the run's system instructions and user-role messages (its prompt, its
+ * instruction), which are its page's.
  */
 export function nestedRunItems(
   entries: readonly PublicTranscriptEntry[],

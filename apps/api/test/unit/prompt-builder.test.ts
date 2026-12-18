@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { buildPlatformSystemPrompt } from "../../src/services/run-launcher/prompt-builder.ts";
+import { buildPlatformPrompt } from "../../src/services/run-launcher/prompt-builder.ts";
 import type {
   AppstrateRunPlan,
   FileReference,
@@ -217,9 +217,15 @@ function splitLegacy(ctx: PromptContext): {
   return { context, plan };
 }
 
-function buildEnrichedPrompt(ctx: PromptContext): string {
+function buildEnrichedParts(ctx: PromptContext) {
   const { context, plan } = splitLegacy(ctx);
-  return buildPlatformSystemPrompt(context, plan, { sandboxReadTool: "sandbox__read" });
+  return buildPlatformPrompt(context, plan, { sandboxReadTool: "sandbox__read" });
+}
+
+/** The run's whole model input: its system prompt, then its task. */
+function buildEnrichedPrompt(ctx: PromptContext): string {
+  const { systemPrompt, task } = buildEnrichedParts(ctx);
+  return `${systemPrompt}\n${task}`;
 }
 
 function baseContext(overrides?: Partial<PromptContext>): PromptContext {
@@ -266,11 +272,12 @@ function promptWithEnv(
   _resetCacheForTesting();
   try {
     const { context, plan } = splitLegacy(baseContext(overrides));
-    return buildPlatformSystemPrompt(
+    const { systemPrompt, task } = buildPlatformPrompt(
       context,
       plan,
       noSandbox ? { readTool: "read_resource", uploads: [] } : { sandboxReadTool: "sandbox__read" },
     );
+    return `${systemPrompt}\n${task}`;
   } finally {
     if (prevAdapter === undefined) delete process.env.SANDBOX_ADAPTER;
     else process.env.SANDBOX_ADAPTER = prevAdapter;
@@ -307,12 +314,13 @@ describe("buildEnrichedPrompt — core structure", () => {
     expect(prompt).toContain("ephemeral workspace that you reach through your tools");
   });
 
-  it("appends raw prompt at the end after separator", () => {
-    const ctx = baseContext({ rawPrompt: "My custom task instruction." });
-    const prompt = buildEnrichedPrompt(ctx);
-    expect(prompt).toContain("---\n\nMy custom task instruction.");
-    // Raw prompt should be at the very end
-    expect(prompt.endsWith("My custom task instruction.")).toBe(true);
+  it("ends the task with the raw prompt, after the run's data and a separator", () => {
+    const ctx = baseContext({ rawPrompt: "My custom task instruction.", input: { topic: "x" } });
+    const { systemPrompt, task } = buildEnrichedParts(ctx);
+    expect(task).toContain("---\n\nMy custom task instruction.");
+    expect(task.endsWith("My custom task instruction.")).toBe(true);
+    expect(systemPrompt).not.toContain("My custom task instruction.");
+    expect(systemPrompt).not.toContain("## User Input");
   });
 
   it("includes timeout when specified", () => {

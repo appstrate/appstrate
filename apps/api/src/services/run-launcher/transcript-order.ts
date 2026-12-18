@@ -3,9 +3,9 @@
 /**
  * The in-process run's sink, as its transcript needs it:
  *
- *  - a run's transcript opens on the message that launched it: every step recorded before the
- *    runner's first `user` message (the launch's warnings, a tool source's) is held and stored
- *    right after it, in the order it came;
+ *  - a run's transcript opens on its system instructions and the message that launched it:
+ *    every step recorded before the runner's first `user` message (the launch's warnings, a tool
+ *    source's) is held and stored right after it, in the order it came;
  *  - each assistant message the loop streamed live is announced `settled` once its entry is
  *    stored, so a subscriber always reads the entry before dropping the message in progress.
  */

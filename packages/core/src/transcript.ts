@@ -18,6 +18,13 @@
  * platform injects into a loop (a run's output re-prompt or deadline nudge, the chat's final
  * step) opens no turn: it is a `reprompt` step of the turn it serves, never a `user` message.
  *
+ * System instructions. A run's transcript opens with one `system` message: the instructions its
+ * model is given apart from the conversation (OpenTelemetry's `gen_ai.system_instructions`), once,
+ * however many requests carry them; its `user` message is then the run's task alone. A
+ * conversation records none: the chat's system prompt is the assistant's server-side
+ * configuration, rebuilt every turn, not the conversation's history, and the store refuses a
+ * `system` message on a conversation.
+ *
  * Reasoning signatures. A reasoning part's `signature` (the provider's opaque proof, or the
  * encrypted payload of a fully redacted block) is stored so the loop can hand it back to the
  * model, and never leaves the server: the API serves {@link publicTranscriptEntrySchema}, which
@@ -156,6 +163,16 @@ const stepShape = {
 function entrySchema<R extends z.ZodType, X extends z.ZodRawShape>(reasoningPart: R, extra: X) {
   return z.discriminatedUnion("kind", [
     z.discriminatedUnion("role", [
+      z
+        .strictObject({
+          ...extra,
+          kind: z.literal("message"),
+          role: z.literal("system"),
+          parts: z.array(textPartSchema).min(1),
+        })
+        .describe(
+          "A run's system instructions: what its model is given apart from the conversation (OpenTelemetry `gen_ai.system_instructions`), recorded once, first in the run's transcript. A conversation's transcript never holds one: the chat's system prompt is the assistant's server-side configuration, not the conversation's history.",
+        ),
       z.strictObject({
         ...extra,
         kind: z.literal("message"),
@@ -257,6 +274,14 @@ export function boundTranscriptEntry(
     };
   }
   switch (entry.role) {
+    case "system":
+      return {
+        ...entry,
+        parts: entry.parts.map((part) => ({
+          ...part,
+          content: boundText(part.content, partBudgetBytes),
+        })),
+      };
     case "user":
       return {
         ...entry,

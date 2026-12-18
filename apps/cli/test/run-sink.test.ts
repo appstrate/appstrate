@@ -263,6 +263,20 @@ describe("createConsoleSink — human mode, messages", () => {
     expect(streams.stdout).toBe("› Sort my inbox.\n  Then report.\n");
   });
 
+  it("prints the system instructions as their size, in full when verbose, nothing when quiet", async () => {
+    const system = entryEvent({
+      kind: "message",
+      role: "system",
+      parts: [{ type: "text", content: "## System\nYou are an agent." }],
+    });
+    await streams.sink({ verbosity: "quiet" }).handle(system);
+    expect(streams.stdout).toBe("");
+    await streams.sink().handle(system);
+    expect(streams.stdout).toBe("[system] 27 chars\n");
+    await streams.sink({ verbosity: "verbose" }).handle(system);
+    expect(streams.stdout).toBe("[system] 27 chars\n[system] ## System\n  You are an agent.\n");
+  });
+
   it("shows reasoning only in verbose mode, a withheld block as such", async () => {
     const reasoning = entryEvent({
       kind: "message",

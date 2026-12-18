@@ -85,6 +85,7 @@ export {
   renderPlatformPrompt,
   CONTEXT_FREE_FILENAMES_PHRASE,
   UNAVAILABLE_INTEGRATION_REASONS,
+  type PlatformPrompt,
   type PlatformPromptOptions,
   type PlatformPromptIntegration,
   type PlatformPromptSchema,

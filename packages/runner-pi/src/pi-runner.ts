@@ -18,10 +18,9 @@
  *   3. Finalise the sink with the run's {@link RunResult}.
  *
  * What this module intentionally DOES NOT do:
- *   - Build the system prompt. Callers provide it via
- *     {@link PiRunnerOptions.systemPrompt} (Appstrate passes its
- *     enriched platform prompt; minimal consumers can pass
- *     `renderTemplate(bundle.prompt, view)`).
+ *   - Build the prompts. Callers provide them via
+ *     {@link PiRunnerOptions.systemPrompt} and {@link PiRunnerOptions.task}
+ *     (Appstrate passes the two halves of `renderPlatformPrompt`).
  *   - Manage Docker / sandboxing. Those are orchestration concerns.
  *   - Persist memories / state. The sink is responsible.
  */
@@ -203,20 +202,19 @@ export interface PiRunnerOptions {
    */
   unpriced?: boolean;
   /**
-   * Agent's system prompt. This is the static instruction Pi SDK stores
-   * on every session; in Appstrate it is the full enriched prompt built
-   * by `buildPlatformSystemPrompt`. Minimal consumers can pass
-   * `renderTemplate(bundle.prompt, buildPromptView(context))`.
+   * The instructions the model is given apart from the conversation (Pi's
+   * system prompt, OpenTelemetry's `gen_ai.system_instructions`). In
+   * Appstrate, the `systemPrompt` of `renderPlatformPrompt`. Recorded once,
+   * first in the transcript, as a `system` message.
    */
   systemPrompt: string;
   /**
-   * Message to drive the first agent turn. Defaults to `systemPrompt`,
-   * which matches Appstrate's historical behaviour (the Pi SDK seeds the
-   * conversation with the full enriched prompt). External consumers may
-   * prefer a distinct user-facing message (e.g. a specific instruction
-   * derived from `context.input`).
+   * The run's task: the first user message, which opens the run's one turn.
+   * In Appstrate, the `task` of `renderPlatformPrompt` (the run's data, then
+   * the agent's prompt). Minimal consumers can pass
+   * `renderPrompt({ template: bundle.prompt, context })`.
    */
-  startMessage?: string;
+  task: string;
   /** Working directory for the Pi session. Defaults to `process.cwd()`. */
   cwd?: string;
   /** Directory Pi SDK uses for per-session scratch. Defaults to `/tmp/pi-agent`. */
@@ -626,7 +624,7 @@ export class PiRunner {
     signal: AbortSignal | undefined,
     onDriverReady?: (driver: TranscriptDriver) => void,
   ): Promise<void> {
-    const { model, apiKey, systemPrompt, startMessage } = this.opts;
+    const { model, apiKey, systemPrompt, task } = this.opts;
     // Session construction sits between "runtime ready" and the first model
     // call, where nothing else is measured. The marks below split it by step.
     const setupStart = performance.now();
@@ -805,12 +803,19 @@ export class PiRunner {
         emitStep: (step) => driver!.emitEntry(step),
       });
       markSetup("createSessionMs");
-      const launchPrompt = startMessage ?? systemPrompt;
-      // The run's one turn opens with its launch prompt; Pi's echo of it is no entry.
+      // The system instructions first, once (a model request carries them apart from the
+      // conversation), then the task, which opens the run's one turn; Pi's echo of it is no entry.
+      if (systemPrompt) {
+        await driver.emitEntry({
+          kind: "message",
+          role: "system",
+          parts: [{ type: "text", content: systemPrompt }],
+        });
+      }
       await driver.emitEntry({
         kind: "message",
         role: "user",
-        parts: [{ type: "text", content: launchPrompt }],
+        parts: [{ type: "text", content: task }],
       });
       void driver.emitStep("runtime_ready", "info", {
         session_setup_ms: Math.round(performance.now() - setupStart),
@@ -819,7 +824,7 @@ export class PiRunner {
         create_session_ms: setupTimings.createSessionMs,
       });
       try {
-        await prompt(launchPrompt);
+        await prompt(task);
       } finally {
         // Stand the nudges down the moment the loop settles — before the
         // missing-`output` re-prompt below, so a checkpoint firing during that

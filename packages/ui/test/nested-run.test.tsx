@@ -377,7 +377,12 @@ describe("NestedRunBlock", () => {
 
 describe("what an open run draws", () => {
   const entries: PublicTranscriptEntry[] = [
-    { id: "1", kind: "message", role: "user", parts: [{ type: "text", content: "SYSTEM PROMPT" }] },
+    {
+      id: "1",
+      kind: "message",
+      role: "system",
+      parts: [{ type: "text", content: "SYSTEM PROMPT" }],
+    },
     { id: "2", kind: "step", type: "runtime_ready", level: "info", data: {} },
     { id: "3", kind: "message", role: "user", parts: [{ type: "text", content: "Lis le CRM" }] },
     {
@@ -423,8 +428,8 @@ describe("what an open run draws", () => {
     );
   };
 
-  it("is what the chat draws of its turn: never the run's user-role messages", () => {
-    expect(items.some((item) => item.kind === "message" && item.role === "user")).toBe(false);
+  it("is what the chat draws of its turn: never the run's system or user-role messages", () => {
+    expect(items.some((item) => item.kind === "message" && item.role !== "assistant")).toBe(false);
     expect(items.map((item) => item.kind)).toEqual(["step", "reasoning", "tool", "message"]);
     const html = lines();
     expect(html).not.toContain("SYSTEM PROMPT");

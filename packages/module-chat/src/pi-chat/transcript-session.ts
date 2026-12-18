@@ -337,7 +337,7 @@ export function buildConversationHistory(
           timestamp: nextTimestamp(),
         };
       }
-    } else {
+    } else if (entry.role === "tool") {
       const [part] = entry.parts;
       const toolName = part && toolNames.get(part.id);
       if (part && toolName) {

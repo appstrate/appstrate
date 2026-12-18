@@ -6,8 +6,8 @@
  * outcome); opened, what the run did, live, on the rail an activity lays its steps on: its
  * reasoning, its activities, its system steps, its answer, drawn by the same renderer as the
  * transcript holding it ({@link TranscriptBlocks}), in that transcript's flow (it scrolls with it,
- * nothing of its own), and any run inside it the same way. Its user-role messages (its prompt, its
- * instruction) are its page's, never drawn here. A long run stays light: its activities are
+ * nothing of its own), and any run inside it the same way. Its system instructions and its
+ * user-role messages (its prompt, its instruction) are its page's, never drawn here. A long run stays light: its activities are
  * folded, and a folded panel is unmounted. It reads open while it is known to run (the host
  * reports it running, or the transcript around it still runs) and folded once settled, until the
  * reader toggles it. Its transcript is read from its first opening on, never before. A run already

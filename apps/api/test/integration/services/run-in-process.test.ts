@@ -473,10 +473,20 @@ describe("in-process run", () => {
     expect(described).not.toContain("integration://");
     expect(described).not.toContain("appstrate://run-input/");
 
+    // The system prompt travels apart: the one user message is the task, never the instructions.
+    const messages = (model.requests[0]!.body as { messages: Array<{ role: string }> }).messages;
+    const users = messages.filter((m) => m.role === "user");
+    expect(users).toHaveLength(1);
+    expect(JSON.stringify(users[0])).not.toContain("## System");
+    expect(JSON.stringify(users[0])).toContain("Do the task.");
+
     const entries = await runTranscript(runId);
-    // The transcript opens on the message that launched the run.
-    expect(entries[0]).toMatchObject({ kind: "message", role: "user" });
-    expect(JSON.stringify(entries.slice(1))).toContain('"name":"read_resource"');
+    // The transcript opens on the run's system instructions, then the message that launched it.
+    expect(entries[0]).toMatchObject({ kind: "message", role: "system" });
+    expect(JSON.stringify(entries[0])).toContain("## System");
+    expect(entries[1]).toMatchObject({ kind: "message", role: "user" });
+    expect(JSON.stringify(entries[1])).not.toContain("## System");
+    expect(JSON.stringify(entries.slice(2))).toContain('"name":"read_resource"');
     expectReleased(runId);
   });
 
@@ -490,8 +500,9 @@ describe("in-process run", () => {
     expect((await statusOf(runId))?.status).toBe("success");
 
     const entries = await runTranscript(runId);
-    expect(entries[0]).toMatchObject({ kind: "message", role: "user" });
-    expect(entries.slice(1, 3)).toEqual(launchSteps);
+    expect(entries[0]).toMatchObject({ kind: "message", role: "system" });
+    expect(entries[1]).toMatchObject({ kind: "message", role: "user" });
+    expect(entries.slice(2, 4)).toEqual(launchSteps);
     // No platform breadcrumb: every step is one the run's reader is told something by.
     expect(entries.filter((entry) => entry.kind === "step" && entry.type === "log")).toEqual([]);
   });

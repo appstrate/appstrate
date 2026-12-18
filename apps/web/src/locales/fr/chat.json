@@ -349,6 +349,7 @@
   "context.summary.seeAllCount": "Tout voir ({{count}})",
   "transcript.role.user": "Message de l’utilisateur",
   "transcript.role.assistant": "Message de l’agent",
+  "transcript.system.label": "Instructions système",
   "transcript.reasoning.redacted": "Réflexion masquée",
   "transcript.tool.failed": "Échec de l’appel",
   "transcript.tool.interrupted": "Appel interrompu, sans réponse",

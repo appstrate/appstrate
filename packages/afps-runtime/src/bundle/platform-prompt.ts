@@ -2,16 +2,17 @@
 // Copyright 2026 Appstrate
 
 /**
- * Composes the platform-level system prompt preamble that wraps a
- * bundle's `prompt.md` template before it reaches the LLM.
+ * Composes what the platform gives the LLM around a bundle's `prompt.md`
+ * template: the system prompt (the platform's instructions) and the run's
+ * task (its own data, then the template).
  *
- * This is NOT an AFPS contract — callers choose whether to prepend it.
+ * This is NOT an AFPS contract — callers choose whether to use it.
  * External runners happy with the raw template alone (`renderPrompt`)
  * can skip this helper. The sections it builds (System / Environment /
- * Tools / Skills / Integrations / User Input / Files / Checkpoint / Memory /
- * Run History) represent one reasonable convention for an
- * AFPS-style agent; platforms and CLIs may compose it as-is or override
- * specific option fields.
+ * Skills / Integrations / Deliverables / Output Format for the system
+ * prompt; User Input / Files / Checkpoint / Pinned Slots / Memory for the
+ * task) represent one reasonable convention for an AFPS-style agent;
+ * platforms and CLIs may compose it as-is or override specific option fields.
  */
 
 import type { ExecutionContext } from "../types/execution-context.ts";
@@ -199,13 +200,43 @@ import { CONTEXT_FREE_FILENAMES_PHRASE } from "@appstrate/core/naming";
 
 export { CONTEXT_FREE_FILENAMES_PHRASE };
 
-export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
+/**
+ * A run's model input, split the way model APIs and OpenTelemetry GenAI split it
+ * (`system` / `instructions`, `gen_ai.system_instructions`): what the platform
+ * instructs, and what this run asks.
+ */
+export interface PlatformPrompt {
+  /**
+   * The platform's instructions: identity, environment, communication contract,
+   * skills and integrations catalogs, deliverables, output format. Stable across
+   * the runs of one agent in one setting, so a provider's prompt cache keeps it.
+   */
+  systemPrompt: string;
+  /**
+   * The run's first user message: the data of this run (input, files, the state
+   * left by previous runs), then the agent's template, strictly last.
+   */
+  task: string;
+}
+
+export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPrompt {
+  /** The system prompt's sections. */
   const sections: string[] = [];
+  /** The task's sections, before the template: this run's data. */
+  const taskSections: string[] = [];
   const { context } = opts;
   const input = (context.input as Record<string, unknown>) ?? {};
   const platformName = opts.platformName ?? "Appstrate";
 
   // ─── Section model ─────────────────────────────────────────
+  // Two messages. The system prompt holds what instructs the agent and
+  // describes its environment; the task holds what this run brings (input,
+  // files) and what previous runs left (checkpoint, pinned slots, memories).
+  // That state is data the agent works on, written by an agent run, and it
+  // changes from one run to the next: in the system prompt it would claim
+  // the authority of the platform's instructions and void the provider's
+  // cache of the system prompt on every run.
+  //
   // The platform prompt owns SECTIONS — headers, intro prose, and data
   // dumps the runtime sources from DB/state. Tool USAGE prose lives in
   // each tool's MCP `description` (surfaced via `tools/list`), never in
@@ -361,7 +392,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   });
 
   if (nonFileInputEntries.length > 0 || (inputProps && Object.keys(inputProps).length > 0)) {
-    sections.push("## User Input\n");
+    taskSections.push("## User Input\n");
     if (inputProps) {
       for (const [key, prop] of Object.entries(inputProps)) {
         if (isFileField(prop)) continue;
@@ -371,17 +402,17 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
         const propRec = (prop as Record<string, unknown>) ?? {};
         const type = propRec.type;
         const description = typeof propRec.description === "string" ? propRec.description : "";
-        sections.push(
+        taskSections.push(
           `- **${key}** (${String(type ?? "unknown")}, ${req}): ${description}${valueStr}`,
         );
       }
     } else {
       for (const [key, value] of nonFileInputEntries) {
         if (value === undefined) continue;
-        sections.push(`- **${key}**: ${jsonText(value)}`);
+        taskSections.push(`- **${key}**: ${jsonText(value)}`);
       }
     }
-    sections.push("");
+    taskSections.push("");
   }
 
   // --- Input files ---
@@ -389,8 +420,8 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   // upload from a human — it can be a sibling run's deliverable mounted by
   // reference (`context_files`). Saying "uploaded" would be wrong there.
   if (opts.uploads && opts.uploads.length > 0) {
-    sections.push("## Files\n");
-    sections.push(
+    taskSections.push("## Files\n");
+    taskSections.push(
       opts.noSandbox
         ? `The following files came with the run; read one with the ${inlineCode(opts.noSandbox.readTool)} tool, by its URI:\n`
         : opts.sandbox
@@ -399,11 +430,11 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
     );
     for (const file of opts.uploads) {
       const where = file.unreadable ? "not readable without a sandbox" : `→ \`${file.path}\``;
-      sections.push(
+      taskSections.push(
         `- **${file.name}** (${file.type || "unknown"}, ${formatFileSize(file.size)}) ${where}`,
       );
     }
-    sections.push(
+    taskSections.push(
       opts.noSandbox
         ? ""
         : opts.sandbox
@@ -420,15 +451,15 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   // carries the call instructions. With no such tool the snapshot is
   // implicit read-only carry-over.
   if (context.checkpoint !== undefined && context.checkpoint !== null) {
-    sections.push("## Checkpoint\n");
-    sections.push(
+    taskSections.push("## Checkpoint\n");
+    taskSections.push(
       "This agent supports stateful operation across runs. " +
         "Your most recent run left the following checkpoint:\n",
     );
-    sections.push("```json");
-    sections.push(JSON.stringify(context.checkpoint, null, 2));
-    sections.push("```\n");
-    sections.push(
+    taskSections.push("```json");
+    taskSections.push(JSON.stringify(context.checkpoint, null, 2));
+    taskSections.push("```\n");
+    taskSections.push(
       "Use this checkpoint to resume work, avoid reprocessing data, or build on previous results.\n",
     );
   }
@@ -439,17 +470,17 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   // belong to the tool that owns the slot semantics (the `pin` tool's
   // MCP descriptor `description`) and are surfaced via `tools/list`.
   if (context.pinnedSlots && Object.keys(context.pinnedSlots).length > 0) {
-    sections.push("## Pinned Slots\n");
-    sections.push("Named pinned slots (always visible across runs):\n");
+    taskSections.push("## Pinned Slots\n");
+    taskSections.push("Named pinned slots (always visible across runs):\n");
     // Sort keys for deterministic output (snapshot-friendly).
     for (const key of Object.keys(context.pinnedSlots).sort()) {
       const value = context.pinnedSlots[key];
       // Plain strings render as-is for readability; structured values get a
       // fenced JSON block so the agent can parse them unambiguously.
       if (typeof value === "string") {
-        sections.push(`### ${key}`, value, "");
+        taskSections.push(`### ${key}`, value, "");
       } else {
-        sections.push(`### ${key}`, "```json", JSON.stringify(value, null, 2), "```", "");
+        taskSections.push(`### ${key}`, "```json", JSON.stringify(value, null, 2), "```", "");
       }
     }
   }
@@ -462,21 +493,20 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   // searches, surfaced via `tools/list`). Section omitted when no
   // memories are pinned.
   if (context.memories && context.memories.length > 0) {
-    sections.push("## Memory\n");
-    sections.push("Pinned memories (always visible across runs):\n");
+    taskSections.push("## Memory\n");
+    taskSections.push("Pinned memories (always visible across runs):\n");
     for (const mem of context.memories) {
       const date = mem.createdAt ? ` (${new Date(mem.createdAt).toISOString()})` : "";
-      sections.push(`- ${mem.content}${date}`);
+      taskSections.push(`- ${mem.content}${date}`);
     }
-    sections.push("");
+    taskSections.push("");
   }
 
   // --- Deliverables (platform-managed, opt-in) ---
   // One concise line so the agent knows where to place anything it produces
   // for the user; the platform sweeps `./outputs/` at finalize and publishes
-  // each file as a durable run file. Rendered here — before the raw prompt
-  // (and before Output Format) — so the raw user prompt stays strictly last.
-  // A run without a sandbox has no `./outputs/` to sweep.
+  // each file as a durable run file. A run without a sandbox has no
+  // `./outputs/` to sweep.
   if (opts.deliverables && !opts.noSandbox) {
     sections.push("## Deliverables\n");
     sections.push(
@@ -494,9 +524,8 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   }
 
   // --- Output format ---
-  // Rendered LAST so the constraint is freshly in the LLM's context when
-  // it reads the agent task prompt below. See `outputSchema` docstring
-  // for why this duplicates the tool-level schema.
+  // Rendered last in the system prompt, the closest to the task. See the
+  // `outputSchema` docstring for why this duplicates the tool-level schema.
   if (opts.outputSchema) {
     sections.push("## Output Format\n");
     sections.push(
@@ -539,7 +568,13 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
     sections.push("```\n");
   }
 
-  return sections.join("\n") + "\n---\n\n" + opts.template;
+  return {
+    systemPrompt: sections.join("\n"),
+    task:
+      taskSections.length > 0
+        ? taskSections.join("\n") + "\n---\n\n" + opts.template
+        : opts.template,
+  };
 }
 
 /** The `## System` lines after the identity, for a run in a sandbox. */
@@ -552,20 +587,15 @@ function renderSandboxEnvironment(sections: string[], opts: PlatformPromptOption
       "Any files you create, modifications you make, or data you store on the filesystem will be permanently lost. " +
       "Do NOT rely on the filesystem for persistence.",
   );
-  // Workspace bullet — only mention `./files/` when uploads are actually
-  // wired. Surfacing it unconditionally caused agents with no file fields to
-  // burn tokens listing an empty directory and hypothesising about missing
-  // attachments. The matching `## Files` section below is also gated on
-  // `opts.uploads`, so the two stay consistent.
-  const hasUploads = (opts.uploads?.length ?? 0) > 0;
+  // Workspace bullet. It names no input file: the task's `## Files` section
+  // lists them when the run has some, so the system prompt reads the same
+  // whether it does or not (and a run without files is never told to look
+  // in an empty directory).
   renderMachineBullets(
     sections,
     opts,
     CONTAINER_MACHINE,
     "- **Workspace**: Your current working directory is the agent workspace. " +
-      (hasUploads
-        ? "Input files are available under `./files/` (relative to cwd) and listed in the `## Files` section below. "
-        : "") +
       "You may use the filesystem for temporary processing during this run only.",
   );
   sections.push("");
@@ -692,15 +722,11 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
     "You execute a specific task in an isolated, ephemeral workspace that you reach through your tools.\n",
   );
   sections.push("### Environment");
-  const hasUploads = (opts.uploads?.length ?? 0) > 0;
   renderMachineBullets(
     sections,
     opts,
     SANDBOX_MACHINE,
     "- **Workspace**: your file and terminal tools act on the run's workspace; every path is relative to its root. " +
-      (hasUploads
-        ? "Input files are available under `files/` and listed in the `## Files` section below. "
-        : "") +
       "The workspace is destroyed when your run ends: do NOT rely on it for persistence.",
   );
   sections.push("");

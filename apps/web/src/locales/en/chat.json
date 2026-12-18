@@ -349,6 +349,7 @@
   "context.summary.seeAllCount": "See all ({{count}})",
   "transcript.role.user": "User message",
   "transcript.role.assistant": "Agent message",
+  "transcript.system.label": "System instructions",
   "transcript.reasoning.redacted": "Reasoning withheld",
   "transcript.tool.failed": "Call failed",
   "transcript.tool.interrupted": "Call interrupted, no response",

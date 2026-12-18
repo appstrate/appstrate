@@ -77,6 +77,24 @@ describe("transcript store", () => {
     );
   });
 
+  it("stores a run's system instructions, and refuses them on a conversation", async () => {
+    const system: TranscriptEntryBody = {
+      kind: "message",
+      role: "system",
+      parts: [{ type: "text", content: "## System" }],
+    };
+    const [id] = await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [system]);
+    expect(await listTranscriptEntries({ orgId: ctx.orgId }, { runId }, { limit: 10 })).toEqual([
+      { ...system, id: String(id) },
+    ]);
+    await expect(
+      appendTranscriptEntries({ orgId: ctx.orgId }, { chatSessionId: "chat_x", turnId: "trn_x" }, [
+        log("kept out"),
+        system,
+      ]),
+    ).rejects.toThrow("records no system message");
+  });
+
   it("bounds an entry over the store's budget, keeping every part, and says so", async () => {
     const warn = spyOn(logger, "warn");
     try {

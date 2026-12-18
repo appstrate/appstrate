@@ -551,7 +551,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       ...(inheritedConfig.generation?.reasoning_level != null
         ? { thinkingLevel: inheritedConfig.generation.reasoning_level }
         : {}),
-      systemPrompt: renderPlatformPrompt(promptInputs),
+      ...renderPlatformPrompt(promptInputs),
       cwd: workspaceDir,
       agentDir: path.join(workspaceDir, ".pi-agent"),
       extensionFactories,

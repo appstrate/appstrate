@@ -81,7 +81,10 @@ function ownerColumns(owner: TranscriptOwner) {
     : { runId: null, chatSessionId: owner.chatSessionId, turnId: owner.turnId };
 }
 
-/** Append `entries` in order; returns their positions. */
+/**
+ * Append `entries` in order; returns their positions. A conversation records no system
+ * instructions (`@appstrate/core/transcript`): a `system` message there is refused, whole batch.
+ */
 export async function appendTranscriptEntries(
   scope: OrgScope,
   owner: TranscriptOwner,
@@ -89,6 +92,12 @@ export async function appendTranscriptEntries(
   executor: DbOrTx = db,
 ): Promise<number[]> {
   if (entries.length === 0) return [];
+  if (
+    "chatSessionId" in owner &&
+    entries.some((entry) => entry.kind === "message" && entry.role === "system")
+  ) {
+    throw new Error("A conversation's transcript records no system message");
+  }
   const columns = ownerColumns(owner);
   const rows = await executor
     .insert(transcriptEntries)

@@ -65,6 +65,11 @@ From `.`:
 - **Run execution** — drives a Pi session over an AFPS bundle and sends its
   transcript (`appstrate.transcript.entry`) and usage (`appstrate.metric`) to
   the configured sink.
+  The model input comes in two options: `systemPrompt`, the session's system
+  instructions, recorded once as the transcript's first entry (a `system`
+  message), and `task`, the run's first and only user message (for an AFPS
+  bundle, `renderPlatformPrompt` from `@appstrate/afps-runtime/bundle` returns
+  both). The system text is never sent as a user message.
 - **Provider mapping** — resolves an API shape to its Pi provider
   (`deriveProviderFromApi`).
 - **Compaction** — derives the Pi context-compaction settings for a run.

@@ -41,8 +41,8 @@ cover keeps our names as step entries. The schema is ours and carries its own
 version: the conventions are still at "Development" status, and a change there
 moves nothing here.
 
-The schema is `packages/core/src/transcript.ts`: a `message` entry of role `user`,
-`assistant` (`text`, `reasoning`, `tool_call` parts, `finish_reason`, `model`, `usage`) or `tool`
+The schema is `packages/core/src/transcript.ts`: a `message` entry of role `system`
+(`text` parts), `user`, `assistant` (`text`, `reasoning`, `tool_call` parts, `finish_reason`, `model`, `usage`) or `tool`
 (`tool_call_response` parts), or a `step` entry of a `type`, a `level` and `data`.
 
 - **Bounded at the producer, never dropped at the store.** Each text and
@@ -63,8 +63,17 @@ The schema is `packages/core/src/transcript.ts`: a `message` entry of role `user
   sources already know the integration (`data.integration`), so they stamp the
   same `ToolPresentation` the chat's MCP tools stamp. The Journal stops deriving
   labels and fetching icons.
-- A run's launch prompt is its first `user` message, so the Journal starts with
-  the task, as a conversation starts with the question.
+- A run's model input is split as OpenTelemetry splits it
+  (`gen_ai.system_instructions` vs the input messages): `renderPlatformPrompt`
+  returns `{ systemPrompt, task }`. The system prompt holds the platform's
+  instructions and the run's environment (workspace, skills, integrations,
+  deliverables, output format) and is identical across runs of the same agent;
+  the task holds the run's data (User Input, Files, Checkpoint, Pinned Slots,
+  Memory), then the agent's prompt, last. The system prompt is recorded once,
+  first, as a `system` message (shown folded, « Instructions système »); the
+  task is the first `user` message, so the Journal starts with the task, as a
+  conversation starts with the question. A conversation records no `system`
+  message: the store refuses one on a conversation's transcript.
 - A tool response that names a run carries its `runId`, which the renderer uses
   to nest that run (§2.7).
 

@@ -69,7 +69,7 @@ import {
   describeRunResources,
   listRunInputFiles,
 } from "../run-loop/bundle-resources.ts";
-import { buildPlatformSystemPrompt } from "./prompt-builder.ts";
+import { buildPlatformPrompt } from "./prompt-builder.ts";
 import { IN_PROCESS_PLATFORM_ORIGIN, inProcessRunTransport } from "./run-transport.ts";
 import { LLM_FIRST_RESPONSE_TIMEOUT_MS, LLM_STREAM_IDLE_TIMEOUT_MS } from "../llm-proxy/helpers.ts";
 import { assertSandboxBackend, getSandboxBackend } from "../orchestrator/sandbox-backends.ts";
@@ -558,7 +558,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         )?.definition.descriptor.name ?? null)
       : null;
     const resources = { runId, bundle: plan.bundle, files: plan.files ?? [] };
-    const systemPrompt = buildPlatformSystemPrompt(
+    const { systemPrompt, task } = buildPlatformPrompt(
       input.context,
       plan,
       readToolName
@@ -575,6 +575,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...(plan.llmConfig.cost ? {} : { unpriced: true }),
       ...(plan.llmConfig.contextWindow == null ? { contextWindowAssumed: true as const } : {}),
       systemPrompt,
+      task,
       ...(workspace && publisher
         ? { workspace: { port: workspace, readToolName }, fileUploader: publisher.uploader }
         : { noWorkspace: true }),

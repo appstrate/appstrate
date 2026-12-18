@@ -42,7 +42,7 @@ function label(event: RunEvent): string {
 
 const step = (message: string) =>
   transcriptEntryEvent(RUN, transcriptStep("log", "info", { message }));
-const message = (role: "user" | "assistant", content: string) =>
+const message = (role: "system" | "user" | "assistant", content: string) =>
   transcriptEntryEvent(RUN, { kind: "message", role, parts: [{ type: "text", content }] });
 
 describe("orderedRunSink", () => {
@@ -53,6 +53,9 @@ describe("orderedRunSink", () => {
     });
 
     await ordered.handle(step("early"));
+    const system = ordered.handle(message("system", "instructions"));
+    await drain();
+    await system;
     const user = ordered.handle(message("user", "go"));
     await drain();
     await user;
@@ -60,7 +63,13 @@ describe("orderedRunSink", () => {
     void ordered.handle(step("later"));
     await drain();
 
-    expect(stored).toEqual(["user:go", "step:launch", "step:early", "step:later"]);
+    expect(stored).toEqual([
+      "system:instructions",
+      "user:go",
+      "step:launch",
+      "step:early",
+      "step:later",
+    ]);
   });
 
   it("stores the held steps at finalize when no message ever launched the run", async () => {

@@ -75,7 +75,7 @@ async function runAborted(
     model: stubGatewayModel("openai-completions")(server.url.origin),
     apiKey: "stub-key",
     systemPrompt: "Answer briefly.",
-    startMessage: "Say done.",
+    task: "Say done.",
     noWorkspace: true,
     modelRetry: false,
     extensionFactories: opts.extensionFactories ?? [],

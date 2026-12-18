@@ -219,7 +219,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
           extensions.unavailable,
           extensions.integrationIds,
         ),
-      );
+      ).systemPrompt;
       expect(prompt).toContain(DOCS);
       expect(prompt).not.toContain("## Unavailable Integrations");
     } finally {
@@ -307,7 +307,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
         extensions.unavailable,
         extensions.integrationIds,
       ),
-    );
+    ).systemPrompt;
     expect(prompt).toContain(`- **${DOCS}**: ${UNAVAILABLE_INTEGRATION_REASONS.resolve_error}`);
     expect(prompt).not.toContain(extensions.unavailable[0]!.detail!);
   });
@@ -404,7 +404,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
           extensions.unavailable,
           extensions.integrationIds,
         ),
-      );
+      ).systemPrompt;
       expect(prompt).toContain(`- **${DOCS}**: ${UNAVAILABLE_INTEGRATION_REASONS.unbound}`);
     } finally {
       counting.stop(true);

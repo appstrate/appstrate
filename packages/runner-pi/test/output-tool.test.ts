@@ -59,12 +59,12 @@ describe("PiRunner — output tool", () => {
     });
     expect(sink.events.some((event) => event.type === "output.emitted")).toBe(false);
     const entries = entriesOf(sink.events);
-    expect(entries[0]).toEqual({
-      kind: "message",
-      role: "user",
-      parts: [{ type: "text", content: "Say done." }],
-    });
+    expect(entries.slice(0, 2)).toEqual([
+      { kind: "message", role: "system", parts: [{ type: "text", content: "Answer briefly." }] },
+      { kind: "message", role: "user", parts: [{ type: "text", content: "Say done." }] },
+    ]);
     expect(entries.map((e) => (e.kind === "step" ? e.type : e.role))).toEqual([
+      "system",
       "user",
       "runtime_ready",
       "assistant",
@@ -80,7 +80,7 @@ describe("PiRunner — output tool", () => {
       level: "info",
       data: { output: { ok: true } },
     });
-    expect(entries[2]).toMatchObject({
+    expect(entries[3]).toMatchObject({
       parts: [
         { type: "tool_call", id: "call_1", name: "output", arguments: { data: { ok: true } } },
       ],

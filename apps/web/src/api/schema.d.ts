@@ -5808,7 +5808,7 @@ export interface paths {
         };
         /**
          * Get a run's transcript
-         * @description One page of the run's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: the user message that launched it, the assistant messages, the tool messages and the steps the platform recorded. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous (one sequence across every transcript). The same entries stream live on `GET /api/realtime/transcript?runId=`. Rate-limited to 120/min per identity.
+         * @description One page of the run's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: the system instructions its model was given (one `system` message, first), the user message that launched it (its task), the assistant messages, the tool messages and the steps the platform recorded. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous (one sequence across every transcript). The same entries stream live on `GET /api/realtime/transcript?runId=`. Rate-limited to 120/min per identity.
          */
         get: operations["getRunTranscript"];
         put?: never;
@@ -9231,6 +9231,17 @@ export interface components {
             name?: string;
         };
         TranscriptEntry: ({
+            id: string;
+            /** @constant */
+            kind: "message";
+            /** @constant */
+            role: "system";
+            parts: {
+                /** @constant */
+                type: "text";
+                content: string;
+            }[];
+        } | {
             id: string;
             /** @constant */
             kind: "message";

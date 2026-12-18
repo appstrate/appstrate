@@ -7,6 +7,7 @@ import {
   activityFacts,
   filterTranscriptItems,
   itemAsText,
+  nestedRunItems,
   openBlocks,
   stepText,
   transcriptAsText,
@@ -154,6 +155,35 @@ describe("transcriptItems", () => {
     ]);
     expect((items[2] as ToolCallItem).arguments).toBe('{"a":1');
     expect(items.every((item, index) => index === 0 || item.live)).toBe(true);
+  });
+});
+
+describe("a run's system instructions", () => {
+  const system: PublicTranscriptEntry = {
+    id: "0",
+    kind: "message",
+    role: "system",
+    parts: [{ type: "text", content: "## System\nYou run on the platform." }],
+  };
+  const items = transcriptItems([system, user("1", "Do it.")], [], { running: false });
+
+  it("are a message item of their own, never folded with what follows", () => {
+    expect(items[0]).toMatchObject({ kind: "message", id: "0", role: "system" });
+    expect(transcriptBlocks(items, { fold: true }).map((block) => block.id)).toEqual(["0", "1"]);
+  });
+
+  it("are a message for the filters, found by their text, copied in full", () => {
+    const keep = (filters: Parameters<typeof filterTranscriptItems>[1]["filters"], query = "") =>
+      filterTranscriptItems(items, { filters, query, locale: "en", t }).map((item) => item.id);
+    expect(keep(["messages"])).toEqual(["0", "1"]);
+    expect(keep(["steps"])).toEqual([]);
+    expect(keep([], "platform")).toEqual(["0"]);
+    expect(transcriptCounts(items).messages).toBe(2);
+    expect(itemAsText(items[0]!, t)).toBe("[system] ## System\nYou run on the platform.");
+  });
+
+  it("are not drawn by a run nested in a transcript", () => {
+    expect(nestedRunItems([system, user("1", "Do it.")], [], { running: false })).toEqual([]);
   });
 });
 
