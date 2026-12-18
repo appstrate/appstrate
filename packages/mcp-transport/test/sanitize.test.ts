@@ -159,9 +159,9 @@ describe("sanitiseToolDescriptor", () => {
     const { tool: out, reduced } = sanitiseToolDescriptor({
       name: "typed",
       inputSchema: { type: "object" },
-      outputSchema: outputSchema as never,
+      outputSchema,
     });
-    expect(out.outputSchema as unknown).toEqual(outputSchema);
+    expect(out.outputSchema).toEqual(outputSchema);
     expect(reduced).toEqual([]);
   });
 });

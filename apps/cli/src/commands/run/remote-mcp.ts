@@ -67,7 +67,7 @@ import {
   mcpFetch,
   toolExclusion,
   type AppstrateMcpClient,
-  type Tool,
+  type AppstrateTool,
   type ToolDescriptorReduction,
 } from "@appstrate/mcp-transport";
 import {
@@ -248,7 +248,7 @@ type ConnectionOutcome =
       ref: IntegrationRef;
       target: Exclude<RemoteTarget, Unavailability>;
       client: AppstrateMcpClient;
-      tools: Tool[];
+      tools: AppstrateTool[];
     };
 
 /** The signature headers of one request, computed over the exact body it sends. */
@@ -333,7 +333,7 @@ function remoteTarget(
 async function connectAndList(
   { url, signRequest, era }: { url: string; signRequest?: RequestSigner; era?: "legacy" },
   opts: BuildRemoteMcpExtensionsOptions,
-): Promise<{ client: AppstrateMcpClient; tools: Tool[] } | Unavailability> {
+): Promise<{ client: AppstrateMcpClient; tools: AppstrateTool[] } | Unavailability> {
   const declaredHost = new URL(url).hostname;
   const guardedFetch = mcpFetch(async (input, init) => {
     const { response } = await guardedFetchChain(

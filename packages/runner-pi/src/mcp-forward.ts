@@ -11,8 +11,8 @@ import { assistantVisibleMcpResult, mirrorStructuredContent } from "@appstrate/c
 import {
   readToolIntegration,
   type AppstrateMcpClient,
+  type AppstrateTool,
   type CallToolResult,
-  type Tool,
 } from "@appstrate/mcp-transport";
 import { piToolResultOrThrow, type PiToolContent, type PiToolResult } from "./pi-tool-result.ts";
 import { unsafeSchema, type ExtensionFactory } from "./pi-sdk.ts";
@@ -85,7 +85,7 @@ export type McpToolCallPlan =
 export interface McpToolForwardOptions {
   mcp: Pick<AppstrateMcpClient, "callTool" | "readResource">;
   /** The descriptor the model sees; its host-stamped integration tool is recorded. */
-  tool: Tool;
+  tool: AppstrateTool;
   /** The name called on the server. Default: `tool.name`. */
   upstreamName?: string;
   runId: string;

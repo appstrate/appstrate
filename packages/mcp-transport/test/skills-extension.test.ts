@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
 import { ErrorCode, McpError, ResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
@@ -40,7 +41,7 @@ const skills = {
   },
 };
 
-describe("createMcpServer — skills extension (SEP-2640)", () => {
+describe("createInProcessPair — skills extension (SEP-2640)", () => {
   it("declares the extension next to the resources capability", async () => {
     const pair = await createInProcessPair([], { resources, skills });
     try {
@@ -84,8 +85,8 @@ describe("createMcpServer — skills extension (SEP-2640)", () => {
           () => undefined,
           (e: unknown) => e,
         );
-        expect(err).toBeInstanceOf(McpError);
-        expect((err as McpError).code).toBe(ErrorCode.InvalidParams);
+        expect(err).toBeInstanceOf(ProtocolError);
+        expect((err as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams);
       }
     } finally {
       await pair.close();
@@ -101,8 +102,8 @@ describe("createMcpServer — skills extension (SEP-2640)", () => {
           () => undefined,
           (e: unknown) => e,
         );
-      expect(err).toBeInstanceOf(McpError);
-      expect((err as McpError).code).toBe(ErrorCode.MethodNotFound);
+      expect(err).toBeInstanceOf(ProtocolError);
+      expect((err as ProtocolError).code).toBe(ProtocolErrorCode.MethodNotFound);
     } finally {
       await pair.close();
     }

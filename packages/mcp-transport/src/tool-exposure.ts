@@ -11,10 +11,10 @@
 import { allocateMcpToolName } from "@appstrate/core/naming";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   MAX_PARAMETER_DESCRIPTION_BYTES,
   MAX_TOOL_DESCRIPTION_BYTES,
+  sanitiseDetail,
   sanitiseTextField,
   sanitiseToolDescriptor,
   type ToolDescriptorReduction,
@@ -22,7 +22,7 @@ import {
 import type { ToolIntegration } from "@appstrate/core/integration";
 import { TOOL_INTEGRATION_META_KEY } from "./tool-meta.ts";
 import { compileOutputSchema } from "./output-schema-compiler.ts";
-import { isObjectRootSchema } from "./surface.ts";
+import { isObjectRootSchema, type AppstrateTool } from "./surface.ts";
 
 /**
  * Why an upstream tool is not exposed by {@link exposeTool}: its definition cannot be served or
@@ -47,9 +47,9 @@ export interface ToolExposureOptions {
  * place: the host serves the rest.
  */
 export function exposeTool(
-  tool: Tool,
+  tool: AppstrateTool,
   opts: ToolExposureOptions,
-): { descriptor: Tool; reduced: ToolDescriptorReduction[] } | ToolExposureExclusion {
+): { descriptor: AppstrateTool; reduced: ToolDescriptorReduction[] } | ToolExposureExclusion {
   const { tool: sanitised, reduced } = sanitiseToolDescriptor(tool);
   const fault = definitionFault(tool);
   if (fault !== undefined) return { exclusion: "invalid_definition", detail: fault };
@@ -73,7 +73,7 @@ export function exposeTool(
  * What makes a relayed definition unusable, or `undefined`: a server binding refuses its
  * `inputSchema`, a client its `outputSchema`'s shape, or no engine compiles that schema.
  */
-function definitionFault(raw: Tool): string | undefined {
+function definitionFault(raw: AppstrateTool): string | undefined {
   if (!isObjectRootSchema(raw.inputSchema)) {
     return 'inputSchema is not a JSON Schema whose root is { "type": "object" }';
   }
@@ -81,19 +81,21 @@ function definitionFault(raw: Tool): string | undefined {
   if (output === undefined) return undefined;
   if (!isPlainObject(output)) return "outputSchema is not a JSON object";
   const compiled = compileOutputSchema(output);
-  if (compiled.ok) return undefined;
-  // The engine's message may quote the server's schema: one line, no hidden characters.
-  return sanitiseTextField(
-    `outputSchema does not compile: ${compiled.error.replace(/\s+/g, " ")}`,
-    MAX_PARAMETER_DESCRIPTION_BYTES,
-  );
+  // The engine's message may quote the server's schema.
+  return compiled.ok
+    ? undefined
+    : sanitiseDetail(`outputSchema does not compile: ${compiled.error}`);
 }
 
 /**
  * `descriptor` stamped with the integration tool it exposes. Name and title are untrusted server
  * text bound for the run log, hence sanitised; a name left empty stamps nothing.
  */
-export function withToolIntegration(descriptor: Tool, integrationId: string, upstream: Tool): Tool {
+export function withToolIntegration(
+  descriptor: AppstrateTool,
+  integrationId: string,
+  upstream: AppstrateTool,
+): AppstrateTool {
   const tool = sanitiseTextField(upstream.name, MAX_PARAMETER_DESCRIPTION_BYTES);
   if (!tool) return descriptor;
   const title = [upstream.title, upstream.annotations?.title]
@@ -129,7 +131,11 @@ export function toolExclusion(
  * tool exposed under anything but `{namespace}__{upstream name}` leads its description with the
  * upstream name, so the model can match the tool against the server's own documentation.
  */
-function exposedToolDescriptor(sanitised: Tool, namespace: string, name: string): Tool {
+function exposedToolDescriptor(
+  sanitised: AppstrateTool,
+  namespace: string,
+  name: string,
+): AppstrateTool {
   if (name === `${namespace}__${sanitised.name}`) return { ...sanitised, name };
   const upstreamName = JSON.stringify(
     sanitiseTextField(sanitised.name, MAX_PARAMETER_DESCRIPTION_BYTES),

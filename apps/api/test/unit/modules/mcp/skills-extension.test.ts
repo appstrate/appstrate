@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
+import { ResourceNotFoundError } from "@modelcontextprotocol/client";
 import { ResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createInProcessPair } from "@appstrate/mcp-transport";
 import {
@@ -328,7 +329,7 @@ describe("skills/list, skills/get and resources/read", () => {
           () => undefined,
           (e: unknown) => e,
         );
-        expect(readErr).toMatchObject({ code: -32002 });
+        expect(readErr).toBeInstanceOf(ResourceNotFoundError);
       }
     } finally {
       await p.close();
@@ -367,7 +368,7 @@ describe("skills/list, skills/get and resources/read", () => {
           () => undefined,
           (e: unknown) => e,
         );
-      expect(err).toMatchObject({ code: -32002 });
+      expect(err).toBeInstanceOf(ResourceNotFoundError);
       expect(reads.at(-1)).toBe("spc_2 @acme/tone");
     } finally {
       await p.close();
@@ -455,7 +456,7 @@ describe("skills/list, skills/get and resources/read", () => {
           () => undefined,
           (e: unknown) => e,
         );
-      expect(err).toMatchObject({ code: -32002 });
+      expect(err).toBeInstanceOf(ResourceNotFoundError);
     } finally {
       await p.close();
     }

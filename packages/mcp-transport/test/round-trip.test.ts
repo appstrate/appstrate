@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import {
   createInProcessPair,
@@ -74,7 +75,7 @@ describe("createInProcessPair — round-trip via SDK Client/Server", () => {
     }
   });
 
-  it("surfaces unknown tool names as a JSON-RPC McpError on the client", async () => {
+  it("surfaces unknown tool names as a JSON-RPC error on the client", async () => {
     const pair = await createInProcessPair([echoTool()]);
     let caught: unknown;
     try {
@@ -86,9 +87,9 @@ describe("createInProcessPair — round-trip via SDK Client/Server", () => {
     }
     // Spec-canonical unknown-tool code: -32602 InvalidParams ("Unknown
     // tool: …") — `tools/call` exists, the `name` param is what's wrong.
-    expect(caught).toBeInstanceOf(McpError);
-    expect((caught as McpError).code).toBe(ErrorCode.InvalidParams);
-    expect((caught as McpError).message).toContain("does-not-exist");
+    expect(caught).toBeInstanceOf(ProtocolError);
+    expect((caught as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams);
+    expect((caught as ProtocolError).message).toContain("does-not-exist");
   });
 
   it("surfaces handler-thrown exceptions through MCP error semantics", async () => {
@@ -117,10 +118,10 @@ describe("createInProcessPair — round-trip via SDK Client/Server", () => {
   it("close() shuts both transports and is safe to call once", async () => {
     const pair = await createInProcessPair([echoTool()]);
     await pair.close();
-    // After close, listTools should fail — the transport is gone.
+    // After close, a call fails — the transport is gone.
     let caught: unknown;
     try {
-      await pair.client.listTools();
+      await pair.client.callTool({ name: "echo", arguments: { message: "hi" } });
     } catch (err) {
       caught = err;
     }
@@ -221,8 +222,8 @@ describe("createMcpServer — prompts", () => {
       const got = await pair.client.getPrompt({ name: "run-demo", arguments: { request: "hi" } });
       expect(got.messages[0]!.content).toEqual({ type: "text", text: "hi" });
       const error = await pair.client.getPrompt({ name: "run-other" }).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(McpError);
-      expect((error as McpError).code).toBe(ErrorCode.InvalidParams);
+      expect(error).toBeInstanceOf(ProtocolError);
+      expect((error as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams);
     } finally {
       await pair.close();
     }

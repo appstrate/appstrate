@@ -45,13 +45,11 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import { findCause } from "@appstrate/core/error-cause";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
-import { ErrorCode, ListRootsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 import {
+  connectMcpClient,
   createInProcessPair,
-  boundResourceResponse,
   createMcpHttpClient,
+  createMcpSseClient,
   httpStatusOf,
   isMcpOperationExchange,
   isMcpProtocolError,
@@ -414,21 +412,8 @@ export async function extractBundle(bytes: Uint8Array, namespace: string): Promi
  */
 export interface ConnectRemoteHttpDeps {
   createClient?: typeof createMcpHttpClient;
-  /**
-   * Optional override for the SSE transport path (AFPS §7.1
-   * `source.remote.transport: "sse"`). Production callers omit it — the
-   * default wires `SSEClientTransport` from `@modelcontextprotocol/sdk`.
-   * Tests inject a stub to exercise the SSE branch without binding a
-   * real EventSource.
-   */
-  createSseClient?: (
-    url: string,
-    opts: {
-      fetch: typeof fetch;
-      clientInfo: { name: string; version: string };
-      signal: AbortSignal;
-    },
-  ) => Promise<AppstrateMcpClient>;
+  /** Override for the SSE transport path (AFPS §7.1 `source.remote.transport: "sse"`). */
+  createSseClient?: typeof createMcpSseClient;
   /**
    * Optional DNS resolver forwarded to the SSRF guard (`guardedFetch`'s
    * `resolve` option) — same seam as `credential-proxy.ts`'s
@@ -440,45 +425,6 @@ export interface ConnectRemoteHttpDeps {
   resolveHost?: HostResolver;
   /** Budget of the Streamable HTTP connect, retries included (tests). Default 30s. */
   connectDeadlineMs?: number;
-}
-
-/**
- * Default SSE client builder — wires `SSEClientTransport` from the MCP SDK
- * with our `customFetch` (per-request credential + 401-retry). The SDK's SSE
- * transport accepts a `fetch` override under `eventSourceInit` for the
- * stream and `requestInit` for outbound POSTs; we route both through the
- * same custom fetch so credential headers are injected on every hop.
- *
- * AFPS §7.1 — `"sse"` is the SDK's deprecated-but-supported legacy
- * transport, kept here for manifests targeting older remote MCP servers
- * (some hosted MCP providers still default to SSE).
- */
-async function defaultCreateSseClient(
-  url: string,
-  opts: {
-    fetch: typeof fetch;
-    clientInfo: { name: string; version: string };
-    signal: AbortSignal;
-  },
-): Promise<AppstrateMcpClient> {
-  const targetUrl = new URL(url);
-  const transport = new SSEClientTransport(targetUrl, {
-    // All results share the GET. A failed POST can also carry a body which this SDK reads as text.
-    fetch: mcpFetch(async (input, init) =>
-      boundResourceResponse(
-        await opts.fetch(input, init),
-        (init?.method ?? "GET") === "GET" ? "shared-stream" : "request",
-      ),
-    ) as never,
-  });
-  const client = new Client(opts.clientInfo);
-  try {
-    await client.connect(transport, { signal: opts.signal });
-  } catch (err) {
-    await transport.close().catch(() => {});
-    throw err;
-  }
-  return wrapClient(client, transport, toolTimeoutMsFromEnv());
 }
 
 // Provisioning waits for a newly scheduled remote workload. The interactive CLI uses a
@@ -600,7 +546,6 @@ function withRemoteFailures(client: AppstrateMcpClient, origin: string): Appstra
  * and each later call — reported through {@link remoteMcpFailure}.
  */
 async function connectStreamableHttp(
-  spec: IntegrationSpawnSpec,
   endpoint: string,
   fetchFn: typeof fetch,
   clientInfo: { name: string; version: string },
@@ -614,8 +559,6 @@ async function connectStreamableHttp(
       fetch: fetchFn,
       clientInfo,
       era,
-      onWarning: (message, data) =>
-        logger.warn(message, { integrationId: spec.integrationId, ...data }),
       retry: { deadlineMs: deps.connectDeadlineMs ?? REMOTE_PROVISION_TIMEOUT_MS },
       ...(toolTimeoutMs !== undefined ? { defaultTimeoutMs: toolTimeoutMs } : {}),
     }),
@@ -640,7 +583,7 @@ export async function connectRemoteHttpIntegration(
   journal: CallJournal,
   deps: ConnectRemoteHttpDeps = {},
 ): Promise<{ client: AppstrateMcpClient; authKey: string | null }> {
-  const createSseClient = deps.createSseClient ?? defaultCreateSseClient;
+  const createSseClient = deps.createSseClient ?? createMcpSseClient;
 
   const serverUrl = spec.manifest.server?.url;
   if (!serverUrl) {
@@ -856,10 +799,11 @@ export async function connectRemoteHttpIntegration(
               fetch: customFetch,
               clientInfo,
               signal: AbortSignal.timeout(deps.connectDeadlineMs ?? REMOTE_PROVISION_TIMEOUT_MS),
+              defaultTimeoutMs: toolTimeoutMsFromEnv(),
             }),
             origin,
           )
-        : await connectStreamableHttp(spec, serverUrl, customFetch, clientInfo, deps);
+        : await connectStreamableHttp(serverUrl, customFetch, clientInfo, deps);
   } catch (err) {
     // A connection that never opened is one operation: its last exchange that reached the server.
     if (unconnectedExchange) journal(unconnectedExchange);
@@ -871,13 +815,12 @@ export async function connectRemoteHttpIntegration(
 
 /**
  * Open the platform's run MCP server for an integration bound to the runtime
- * (`spec.manifest.server.platformEndpoint`): `{platformApiUrl}/internal/mcp`,
+ * (`manifest.server.platformEndpoint`): `{platformApiUrl}/internal/mcp`,
  * authenticated by the run token. The platform API is the origin the sidecar
  * already trusts with the run token, so this client skips the SSRF guard. The
  * client sends every request to that endpoint and follows no redirect.
  */
 export async function connectPlatformIntegration(
-  spec: IntegrationSpawnSpec,
   opts: Pick<BundleFetchOptions, "platformApiUrl" | "runToken" | "fetchFn">,
   deps: Pick<ConnectRemoteHttpDeps, "connectDeadlineMs"> = {},
 ): Promise<AppstrateMcpClient> {
@@ -889,7 +832,6 @@ export async function connectPlatformIntegration(
     return baseFetch(input, { ...init, headers, redirect: "error" });
   });
   return connectStreamableHttp(
-    spec,
     endpoint,
     platformFetch,
     { name: "appstrate-sidecar-platform-integration", version: "0.1.0" },
@@ -1261,67 +1203,29 @@ async function startLocalIntegration(params: {
   const spawnMs = performance.now() - spawnStart;
 
   const connectStart = performance.now();
-  const client = new Client(
-    { name: "appstrate-sidecar-integration-host", version: "0.1.0" },
-    // Advertise MCP Roots capability when the spec declares a workspace
-    // mount and the launching orchestrator carried a handle. The server
-    // (local server runner) can then call roots/list to discover the
-    // shared workspace root and bound its filesystem operations to it.
-    // SOTA-consistent: cyanheads/git-mcp-server, modelcontextprotocol/
-    // servers/filesystem all rely on the Roots protocol for boundary
-    // discovery instead of trusting CWD or hardcoded paths.
-    //
-    // `listChanged: false` is deliberate: the workspace boundary is
-    // static for the lifetime of a run — the orchestrator mounts a
-    // single per-run volume at boot and never reconfigures it. Setting
-    // `true` would force every Roots-aware server to subscribe to a
-    // notification channel that will never fire. If multi-root or
-    // dynamic remounting ever lands, flip this to `true` and emit
-    // `notifications/roots/list_changed` from the mount-change path.
+  // MCP Roots (static: the run's one workspace volume is never remounted): a Roots-aware server
+  // bounds its filesystem operations to the shared root instead of trusting its CWD.
+  const roots =
     spec.workspaceMount && params.workspaceHandle
-      ? { capabilities: { roots: { listChanged: false } } }
-      : undefined,
-  );
-  if (spec.workspaceMount && params.workspaceHandle) {
-    const rootUri = `file://${spec.workspaceMount.mount}`;
-    client.setRequestHandler(ListRootsRequestSchema, async () => ({
-      roots: [
-        {
-          uri: rootUri,
-          name: "workspace",
-          _meta: {
-            "dev.appstrate/workspace": {
-              access: spec.workspaceMount!.access,
-            },
+      ? [
+          {
+            uri: `file://${spec.workspaceMount.mount}`,
+            name: "workspace",
+            _meta: { "dev.appstrate/workspace": { access: spec.workspaceMount.access } },
           },
-        },
-      ],
-    }));
-  }
-  const connectPromise = client.connect(spawnedIntegration.transport);
-  // If the timeout wins the race, `connectPromise` is orphaned and may reject
-  // later (once the hung transport finally errors) — attach a no-op catch so
-  // that late rejection never surfaces as an unhandledRejection.
-  connectPromise.catch(() => {});
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(() => reject(new Error("MCP connect timeout (30s)")), 30_000);
-    timeoutId.unref?.();
+        ]
+      : undefined;
+  // The connect closes the transport on failure, reclaiming the just-spawned runtime.
+  const connecting = connectMcpClient(spawnedIntegration.transport, {
+    clientInfo: { name: "appstrate-sidecar-integration-host", version: "0.1.0" },
+    signal: AbortSignal.timeout(30_000),
+    defaultTimeoutMs: toolTimeoutMsFromEnv(),
+    ...(roots ? { roots } : {}),
   });
-  try {
-    await Promise.race([connectPromise, timeoutPromise]);
-  } catch (err) {
-    // Connect failed or timed out: reclaim the just-spawned runtime by closing
-    // its transport (the adapter's subprocess/container exits with it) so a
-    // hung MCP server doesn't leak a runtime for the whole run. Best-effort —
-    // the original error is what the caller must see.
-    await spawnedIntegration.transport.close().catch(() => {});
-    throw err;
-  } finally {
-    if (timeoutId !== undefined) clearTimeout(timeoutId);
-  }
+  const base = await connecting.catch((err: unknown) => {
+    throw isRequestTimeout(err) ? new Error("MCP connect timeout (30s)", { cause: err }) : err;
+  });
   const connectMs = performance.now() - connectStart;
-  const base = wrapClient(client, spawnedIntegration.transport, toolTimeoutMsFromEnv());
   // A MITM-delivered runner's upstream requests are journaled by the listener, one row each; any
   // other runner's are invisible to the sidecar, so each `tools/call` it answers is one row.
   const journaled = params.journal && !mitmMounted ? journalToolCalls(base, params.journal) : base;
@@ -1462,14 +1366,10 @@ export function journalToolCalls(
 }
 
 function localToolCallFailureOutcome(err: unknown): string {
-  if (err instanceof McpError) {
-    if (err.code === ErrorCode.RequestTimeout) return "upstream_timeout";
-    if (err.code === ErrorCode.ConnectionClosed) return "upstream_unreachable";
-    return "200";
+  if (isRequestTimeout(err) || findCause(err, (e) => e.name === "TimeoutError") !== undefined) {
+    return "upstream_timeout";
   }
-  return findCause(err, (e) => e.name === "TimeoutError") !== undefined
-    ? "upstream_timeout"
-    : "upstream_unreachable";
+  return isMcpProtocolError(err) ? "200" : "upstream_unreachable";
 }
 
 /**
@@ -1979,7 +1879,7 @@ export async function bootIntegrations(
       if (spec.sourceKind === "remote") {
         const connectStart = performance.now();
         const { client, authKey } = spec.manifest.server?.platformEndpoint
-          ? { client: await connectPlatformIntegration(spec, bundleFetchOpts), authKey: null }
+          ? { client: await connectPlatformIntegration(bundleFetchOpts), authKey: null }
           : await connectRemoteHttpIntegration(spec, source, journalOf(spec, source));
         // On the caller-owned teardown collector as soon as it is open, so a
         // failed registration still closes the Streamable HTTP client.

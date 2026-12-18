@@ -17,16 +17,15 @@
  *
  * The server half: `createMcpSurface` builds the era-neutral handler table
  * (`surface.ts`), `serveDualEraPost` serves it on both eras with the v2 SDK
- * (`dual-era.ts`), `createMcpServer` binds it to the v1 SDK (the 2025
- * `initialize` handshake), and `createInProcessPair` connects such a server to
- * a client over `InMemoryTransport`. The rest of the file re-exports the HTTP
- * client, the stateless POST helpers and the wire constants shared by the
- * sidecar, runtime-pi and the platform.
+ * (`dual-era.ts`), which `createInProcessPair` also connects to a client in
+ * memory, and `createMcpServer` binds it to the v1 SDK (the 2025 `initialize`
+ * handshake). The rest of the file re-exports the clients, the stateless POST
+ * helpers and the wire constants shared by the sidecar, runtime-pi and the
+ * platform.
  */
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import {
   CallToolRequestSchema,
@@ -42,13 +41,12 @@ import {
   createMcpSurface,
   methodEntries,
   type McpMethod,
-  type AppstratePromptProvider,
   type AppstrateRequestExtra,
-  type AppstrateResourceProvider,
-  type AppstrateSkillProvider,
   type AppstrateToolDefinition,
   type CreateMcpServerOptions,
 } from "./surface.ts";
+
+import { createServer } from "./dual-era.ts";
 
 export { serveDualEraPost } from "./dual-era.ts";
 export { isMcpToolName } from "./surface.ts";
@@ -118,60 +116,32 @@ export function createMcpServer(
   return server;
 }
 
-/** A connected `(server, client)` pair sharing an in-memory transport. */
+/** A client connected to an in-process server over a linked in-memory transport. */
 export interface InProcessMcpPair {
-  server: Server;
   client: Client;
-  /** Closes both transports. Idempotent. */
+  /** Closes both ends. Idempotent. */
   close(): Promise<void>;
 }
 
 /**
- * Build a server-and-client pair already bridged by
- * `InMemoryTransport.createLinkedPair()`.
- *
- * Use this for first-party tools where the subprocess hop a stdio
- * transport implies has no payoff: same Bun process on both sides, no
- * isolation boundary worth crossing, but full MCP wire-format compliance
- * so swapping to `StdioClientTransport` for third-party MCP servers is a
- * one-line change.
+ * {@link serveDualEraPost}'s server for `tools` and the providers, in-process, with a v2 SDK client
+ * connected on its default `initialize` handshake: first-party tools, with no stdio hop.
  */
 export async function createInProcessPair(
   tools: ReadonlyArray<AppstrateToolDefinition>,
   options: {
     serverInfo?: Implementation;
     clientInfo?: Implementation;
-    /**
-     * Optional resource provider — when supplied, the server advertises
-     * the `resources` capability and answers `resources/list` /
-     * `resources/read` through the provider's hooks. Forwarded verbatim
-     * to {@link createMcpServer}.
-     */
-    resources?: AppstrateResourceProvider;
-    /** Optional prompt provider, forwarded verbatim to {@link createMcpServer}. */
-    prompts?: AppstratePromptProvider;
-    /** Optional skill provider, forwarded verbatim to {@link createMcpServer}. */
-    skills?: AppstrateSkillProvider;
-  } = {},
+  } & CreateMcpServerOptions = {},
 ): Promise<InProcessMcpPair> {
-  const server = createMcpServer(tools, options.serverInfo, {
-    ...(options.resources ? { resources: options.resources } : {}),
-    ...(options.prompts ? { prompts: options.prompts } : {}),
-    ...(options.skills ? { skills: options.skills } : {}),
-  });
-  const client = new Client(
-    options.clientInfo ?? { name: "appstrate-mcp-client", version: "0.0.0" },
-  );
-
+  const { serverInfo, clientInfo, ...providers } = options;
+  const server = createServer(tools, serverInfo ?? DEFAULT_SERVER_INFO, providers);
+  const client = new Client(clientInfo ?? { name: "appstrate-mcp-client", version: "0.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-
   return {
-    server,
     client,
     async close() {
-      // `client.close()` shuts the protocol down on its side; the server's
-      // transport closes via the linked pair's `onclose` propagation.
       await client.close();
       await server.close();
     },
@@ -198,14 +168,13 @@ export type {
   Prompt,
   ReadResourceResult,
   Resource,
-  Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 
-// MCP client factories. Every HTTP client speaks both protocol eras
-// (2026-07-28 stateless, and the 2025 `initialize` handshake); the
-// in-process pair above stays on the v1 SDK.
+// MCP client factories, all on the v2 client SDK.
 export {
+  connectMcpClient,
   createMcpHttpClient,
+  createMcpSseClient,
   httpStatusOf,
   isMcpProtocolError,
   isRequestTimeout,
@@ -214,6 +183,7 @@ export {
   type AppstrateMcpClient,
   type ListedSkillEntry,
 } from "./client.ts";
+export type { ExcludedTool } from "./tool-list.ts";
 
 export {
   parseMcpPost,
@@ -231,9 +201,7 @@ export {
 } from "./resource-limits.ts";
 
 // Subprocess transport — spawn a third-party MCP server as a child
-// process and speak newline-delimited JSON-RPC over stdio. Compatible
-// with the SDK's Transport interface so the same `Client` works against
-// http or subprocess servers without refactor.
+// process and speak newline-delimited JSON-RPC over stdio, for `connectMcpClient`.
 export { SubprocessTransport } from "./transports/subprocess.ts";
 
 // Tool descriptor sanitisation — strip hidden Unicode, cap field
@@ -260,7 +228,6 @@ export { exposeTool, toolExclusion, withToolIntegration } from "./tool-exposure.
 export { toolDefinitionFingerprint } from "./tool-fingerprint.ts";
 
 // The `fetch` an MCP client transport is given, built from a `(url, init)` sender.
-export { boundResourceResponse } from "./resource-response.ts";
 export { isMcpOperationExchange, mcpFetch } from "./mcp-fetch.ts";
 
 // Upstream-response metadata wire format — `_meta` key, header

@@ -7,15 +7,20 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import type { AppstrateMcpClient, CallToolResult } from "@appstrate/mcp-transport";
+import {
+  createInProcessPair,
+  isMcpProtocolError,
+  wrapClient,
+  type AppstrateMcpClient,
+  type CallToolResult,
+} from "@appstrate/mcp-transport";
 import { journalToolCalls } from "../integrations-boot.ts";
 import { recordingJournal } from "./helpers/call-journal.ts";
 
 function clientAnswering(answer: () => Promise<CallToolResult>): AppstrateMcpClient {
   return {
     callTool: answer,
-    listTools: async () => ({ tools: [] }),
+    listTools: async () => ({ tools: [], excluded: [] }),
   } as unknown as AppstrateMcpClient;
 }
 
@@ -46,33 +51,39 @@ describe("journalToolCalls", () => {
 
   it("journals a JSON-RPC error answer as 200 and rethrows it", async () => {
     const { journal, calls } = recordingJournal();
-    const refused = new McpError(ErrorCode.InvalidParams, "bad arguments");
-    const client = journalToolCalls(
-      clientAnswering(async () => {
-        throw refused;
-      }),
-      journal,
-    );
-    await expect(client.callTool({ name: "a", arguments: {} })).rejects.toBe(refused);
-    expect(calls.map((c) => c.outcome)).toEqual(["200"]);
+    const pair = await createInProcessPair([]);
+    const client = journalToolCalls(wrapClient(pair.client, pair), journal);
+    try {
+      const error = await client.callTool({ name: "a", arguments: {} }).catch((e: unknown) => e);
+      expect(isMcpProtocolError(error)).toBe(true);
+      expect(calls.map((c) => c.outcome)).toEqual(["200"]);
+    } finally {
+      await client.close();
+    }
   });
 
   it("journals no answer as upstream_timeout or upstream_unreachable", async () => {
     const { journal, calls } = recordingJournal();
-    const failures = [
-      new McpError(ErrorCode.RequestTimeout, "Request timed out"),
-      new McpError(ErrorCode.ConnectionClosed, "Connection closed"),
-      timeoutError(),
-      new Error("runner gone"),
-    ];
-    const client = journalToolCalls(
+    const pair = await createInProcessPair([
+      {
+        descriptor: { name: "hang", inputSchema: { type: "object" } },
+        handler: () => new Promise(() => {}),
+      },
+    ]);
+    const sdk = journalToolCalls(wrapClient(pair.client, pair, 20), journal);
+    const failures = [timeoutError(), new Error("runner gone")];
+    const fake = journalToolCalls(
       clientAnswering(async () => {
         throw failures.shift()!;
       }),
       journal,
     );
-    for (let i = 0; i < 4; i++) {
-      await expect(client.callTool({ name: "a", arguments: {} })).rejects.toBeDefined();
+    await expect(sdk.callTool({ name: "hang", arguments: {} })).rejects.toBeDefined();
+    const closed = sdk.callTool({ name: "hang", arguments: {} }, { timeoutMs: 60_000 });
+    await sdk.close();
+    await expect(closed).rejects.toBeDefined();
+    for (let i = 0; i < 2; i++) {
+      await expect(fake.callTool({ name: "a", arguments: {} })).rejects.toBeDefined();
     }
     expect(calls.map((c) => c.outcome)).toEqual([
       "upstream_timeout",

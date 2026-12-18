@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
@@ -91,8 +92,8 @@ describe("AppstrateMcpClient prompts", () => {
       const got = await client.getPrompt({ name: "run-demo", arguments: { request: "hi" } });
       expect(got.messages[0]!.content).toEqual({ type: "text", text: "hi" });
       const error = await client.getPrompt({ name: "run-other" }).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(McpError);
-      expect((error as McpError).code).toBe(ErrorCode.InvalidParams);
+      expect(error).toBeInstanceOf(ProtocolError);
+      expect((error as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams);
     } finally {
       await client.close();
     }

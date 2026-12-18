@@ -38,10 +38,7 @@ import {
   _remoteCatalogKeyForTesting,
   _setRemoteToolTimeoutsForTesting,
 } from "../../../src/services/credential-proxy/remote-tools.ts";
-import {
-  proxiedMcpOperation,
-  untrustedFields,
-} from "../../../src/services/credential-proxy/mcp-over-proxy.ts";
+import { proxiedMcpOperation } from "../../../src/services/credential-proxy/mcp-over-proxy.ts";
 import { discoverRemoteIntegration } from "../../../src/services/integration-discovery.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
@@ -1544,14 +1541,6 @@ describe("the typed tools of a remote MCP integration", () => {
     } finally {
       refusing.stop(true);
     }
-  });
-
-  it("bounds every server-authored value it logs whole, a nested one included", () => {
-    const long = "x".repeat(2_000);
-    const fields = untrustedFields({ tool: long, reason: { nested: [long, { deeper: long }] } });
-    expect(fields.tool).toHaveLength(512);
-    expect(fields.reason).toHaveLength(512);
-    expect(fields.reason).toStartWith('{"nested":["x');
   });
 
   it("lists a server whose redirect the egress guard refuses after dispatch in `unlisted`", async () => {

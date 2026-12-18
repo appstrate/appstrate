@@ -12,9 +12,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
   createInProcessPair,
@@ -317,9 +315,8 @@ describe("wrapClient — cancellation", () => {
     const pair = await createInProcessPair([slowTool()]);
     try {
       const ac = new AbortController();
-      const promise = pair.client.callTool({ name: "slow" }, undefined, {
-        signal: ac.signal,
-      });
+      const wrapped = wrapClient(pair.client, { close: () => Promise.resolve() });
+      const promise = wrapped.callTool({ name: "slow" }, { signal: ac.signal });
       // Give the SDK a tick to dispatch.
       await new Promise((r) => setTimeout(r, 10));
       ac.abort();
@@ -440,9 +437,9 @@ describe("wrapClient — progress", () => {
         () => undefined,
         (e: unknown) => e,
       );
-      expect(error).toBeInstanceOf(McpError);
-      expect((error as McpError).code).toBe(ErrorCode.RequestTimeout);
-      expect((error as McpError).message).toContain("Maximum total timeout exceeded");
+      expect(error).toBeInstanceOf(SdkError);
+      expect((error as SdkError).code).toBe(SdkErrorCode.RequestTimeout);
+      expect((error as SdkError).message).toBe("Maximum total timeout exceeded");
       const deadline = Date.now() + 200;
       while (!aborted && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 5));
@@ -475,11 +472,8 @@ describe("wrapClient — progress", () => {
 
 describe("wrapClient — surface narrowing", () => {
   it("exposes listTools/callTool via the wrapped client", async () => {
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    const server = createMcpServer([echoTool()]);
-    const sdkClient = new Client({ name: "wrap-test", version: "0.0.0" });
-    await Promise.all([server.connect(b), sdkClient.connect(a)]);
-    const wrapped = wrapClient(sdkClient, { close: () => Promise.resolve() });
+    const pair = await createInProcessPair([echoTool()]);
+    const wrapped = wrapClient(pair.client, pair);
     try {
       const { tools } = await wrapped.listTools();
       expect(tools).toHaveLength(1);
@@ -487,7 +481,6 @@ describe("wrapClient — surface narrowing", () => {
       expect(res.content).toEqual([{ type: "text", text: "ok" }]);
     } finally {
       await wrapped.close();
-      await server.close();
     }
   });
 });
@@ -517,17 +510,15 @@ describe("wrapClient — capability discovery", () => {
   });
 
   it("AppstrateMcpClient exposes both via the wrapper", async () => {
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    const server = createMcpServer([echoTool()], { name: "srv", version: "1.2.3" });
-    const sdkClient = new Client({ name: "cli", version: "0.0.0" });
-    await Promise.all([server.connect(b), sdkClient.connect(a)]);
-    const wrapped = wrapClient(sdkClient, { close: () => Promise.resolve() });
+    const pair = await createInProcessPair([echoTool()], {
+      serverInfo: { name: "srv", version: "1.2.3" },
+    });
+    const wrapped = wrapClient(pair.client, pair);
     try {
       expect(wrapped.getServerVersion()).toEqual({ name: "srv", version: "1.2.3" });
       expect(wrapped.getServerCapabilities()?.tools).toBeDefined();
     } finally {
       await wrapped.close();
-      await server.close();
     }
   });
 });

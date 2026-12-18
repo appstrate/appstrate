@@ -1,41 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * MCP client factories for first-party callers: one client surface over two SDK lines.
- *
- * - `createMcpHttpClient(...)`: Streamable HTTP on the v2 client SDK, which speaks both protocol
- *   eras (the mechanism: this package's README). Every consumer reaching an MCP server over HTTP
- *   goes through it.
- * - `wrapClient(...)`: the same surface over a connected v1 SDK `Client` (in-process pairs, stdio
- *   subprocesses, the deprecated HTTP+SSE transport), whose servers are 2025-era by construction.
+ * MCP client factories, all on the v2 client SDK: `createMcpHttpClient` (Streamable HTTP, era
+ * negotiated: this package's README), `createMcpSseClient`, `connectMcpClient` (any other
+ * transport) and `wrapClient` (an SDK `Client` already connected).
  *
  * No reconnection logic (the caller decides whether to retry) and no auth: credentials ride in
  * the injected `fetch` (the credential proxy) or in static headers.
  */
 
 import { boundResourceResponse } from "./resource-response.ts";
-import type { Client as LegacyClient } from "@modelcontextprotocol/sdk/client/index.js";
+import { mcpFetch } from "./mcp-fetch.ts";
 import {
   Client as DualEraClient,
   ProtocolError,
   SdkError,
   SdkErrorCode,
   SdkHttpError,
+  SSEClientTransport,
   StreamableHTTPClientTransport,
   UnauthorizedError,
+  type Root,
+  type Transport,
 } from "@modelcontextprotocol/client";
 import { createCache } from "@appstrate/core/cache";
 import type { SkillEntry, SkillResource } from "@appstrate/core/skill-uri";
 import { z } from "zod";
-import { readToolListPage } from "./tool-list.ts";
-import { compileOutputSchema, type CompiledOutputSchema } from "./output-schema-compiler.ts";
-import { isPlainObject } from "@appstrate/core/safe-json";
+import { readToolListPage, type ExcludedTool, type ToolListPage } from "./tool-list.ts";
+import type { AppstrateTool } from "./surface.ts";
 import {
-  CallToolResultSchema,
-  ErrorCode,
   GetPromptResultSchema,
   ListPromptsResultSchema,
-  McpError,
   ResultSchema,
   type CallToolResult,
   type GetPromptResult,
@@ -44,7 +39,6 @@ import {
   type Prompt,
   type ReadResourceResult,
   type ServerCapabilities,
-  type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 
 /** Total cap on a progress call (its `timeout` is an idle one), far above `ssh_exec`'s 600 s. */
@@ -114,8 +108,6 @@ export interface McpHttpClientOptions extends AppstrateMcpClientOptions {
    * legacy verdicts.
    */
   era?: "auto" | "modern" | "legacy";
-  /** Told of a tool excluded from `tools/list` for an invalid `x-mcp-header` (SEP-2243). */
-  onWarning?: (message: string, data: Record<string, unknown>) => void;
   bearerToken?: string;
   fetch?: typeof fetch;
   extraHeaders?: Record<string, string>;
@@ -151,19 +143,15 @@ export interface AppstrateMcpClient {
   getServerVersion(): Implementation | undefined;
   getInstructions(): string | undefined;
   getProtocol(): McpProtocol | undefined;
-  /**
-   * Every `tools/list` page; throws, with no partial list, on a server repeating its cursor or
-   * still paginating past {@link MAX_TOOL_PAGES}.
-   */
-  listTools(options?: { signal?: AbortSignal }): Promise<{ tools: Tool[] }>;
+  /** Every `tools/list` page; throws on a repeated cursor or past {@link MAX_TOOL_PAGES}. */
+  listTools(options?: {
+    signal?: AbortSignal;
+  }): Promise<{ tools: AppstrateTool[]; excluded: ExcludedTool[] }>;
   /**
    * One `tools/list` page: the first without `cursor`, else the page `cursor` names. Read only:
    * calls keep validating against the definitions of the last complete {@link listTools}.
    */
-  listToolsPage(options?: {
-    cursor?: string;
-    signal?: AbortSignal;
-  }): Promise<{ tools: Tool[]; nextCursor?: string }>;
+  listToolsPage(options?: { cursor?: string; signal?: AbortSignal }): Promise<ToolListPage>;
   /**
    * The output is validated against the tool's definition from this session's last listing; a
    * modern call made before any listing is validated and mirrored only through the SDK's own
@@ -363,11 +351,7 @@ async function connectAttempt(
     if (client.getProtocolEra() === "legacy") rememberLegacy(targetUrl);
     else forgetLegacy(targetUrl);
   }
-  return buildClient(
-    dualEraSession(client, options.onWarning),
-    transport,
-    options.defaultTimeoutMs,
-  );
+  return wrapClient(client, transport, options.defaultTimeoutMs);
 }
 
 /** A probe answered 5xx, or not at all in time. */
@@ -377,16 +361,15 @@ function isInconclusiveProbe(err: unknown): boolean {
   return isRequestTimeout(err);
 }
 
-/** A server-authored JSON-RPC failure in either supported protocol era. */
-export function isMcpProtocolError(err: unknown): err is McpError | ProtocolError {
-  return err instanceof McpError || err instanceof ProtocolError;
+/** A server-authored JSON-RPC failure. */
+export function isMcpProtocolError(err: unknown): err is ProtocolError {
+  return err instanceof ProtocolError;
 }
 
 /** The SDK gave up waiting for an answer: its own timeout, or the request's signal aborting. */
 export function isRequestTimeout(err: unknown): boolean {
   return (
     (err instanceof SdkError && err.code === SdkErrorCode.RequestTimeout) ||
-    (err instanceof McpError && err.code === ErrorCode.RequestTimeout) ||
     err instanceof McpConnectDeadlineError
   );
 }
@@ -623,58 +606,7 @@ interface SessionRequestOptions {
   resetTimeoutOnProgress?: boolean;
 }
 
-type ToolPage = { tools: Tool[]; nextCursor?: string };
-
-/** The one seam between the v1 and v2 SDK lines; results in the v1 types the package exports. */
-interface SdkSession {
-  capabilities(): ServerCapabilities | undefined;
-  serverVersion(): Implementation | undefined;
-  instructions(): string | undefined;
-  protocol(): McpProtocol | undefined;
-  /** One page, read only: no definition the session validates calls against changes. */
-  listToolsPage(cursor: string | undefined, options: SessionRequestOptions): Promise<ToolPage>;
-  /** A complete listing: the definitions it carries replace the session's, in one swap. */
-  replaceTools(tools: Tool[]): void;
-  callTool(
-    args: { name: string; arguments?: Record<string, unknown> },
-    options: SessionRequestOptions,
-  ): Promise<CallToolResult>;
-  readResource(args: { uri: string }, options: SessionRequestOptions): Promise<ReadResourceResult>;
-  /** A request of a method the SDK has no schema for: its raw result, validated by the caller. */
-  request(
-    method: string,
-    params: Record<string, unknown>,
-    options: SessionRequestOptions,
-  ): Promise<unknown>;
-  close(): Promise<void>;
-}
-
 const MAX_TOOL_PAGES = 64;
-
-/**
- * Every `tools/list` page, then the complete listing replaces the session's definitions: a walk
- * that fails leaves them as they were, and a call made mid-walk sees the previous set.
- */
-async function walkTools(
-  session: SdkSession,
-  options: SessionRequestOptions,
-): Promise<{ tools: Tool[] }> {
-  const tools: Tool[] = [];
-  let cursor: string | undefined;
-  for (let n = 0; n < MAX_TOOL_PAGES; n++) {
-    const page = await session.listToolsPage(cursor, options);
-    tools.push(...page.tools);
-    if (page.nextCursor === undefined) {
-      session.replaceTools(tools);
-      return { tools };
-    }
-    if (page.nextCursor === cursor) {
-      throw new Error(`tools/list repeated its cursor '${cursor}': the listing would never end`);
-    }
-    cursor = page.nextCursor;
-  }
-  throw new Error(`tools/list did not end within ${MAX_TOOL_PAGES} pages`);
-}
 
 /**
  * A `skills/list` entry as any SEP-2640 server may send it: `resources` lists every file, or is
@@ -732,195 +664,138 @@ const ToolListPageSchema = z.looseObject({ tools: z.array(z.unknown()) });
 /** MCP 2026-07-28 `HeaderMismatch`. */
 const HEADER_MISMATCH = -32020;
 
-function dualEraSession(
-  client: DualEraClient,
-  onWarning: McpHttpClientOptions["onWarning"],
-): SdkSession {
-  // The definitions listed, handed to `callTool` for output validation (both eras) and
-  // `x-mcp-header` mirroring (modern): the SDK's own `listTools()` cache stays empty, pages being
-  // raw requests (that method answers `[]` to a server advertising no `tools` capability).
-  let listed = new Map<string, Tool>();
-  const session: SdkSession = {
-    capabilities: () => client.getServerCapabilities() as ServerCapabilities | undefined,
-    serverVersion: () => client.getServerVersion() as Implementation | undefined,
-    instructions: () => client.getInstructions(),
-    protocol() {
-      const era = client.getProtocolEra();
-      return era ? { era, version: client.getNegotiatedProtocolVersion() } : undefined;
-    },
-    async listToolsPage(cursor, options) {
-      // Each entry is read by `readToolListPage`, not by the era's schema: on the 2025 era that
-      // schema refuses the whole page for one entry it rejects. A page without `tools` is still the
-      // SDK's typed `INVALID_RESULT`. (On 2026-07-28 the SDK checks the wire shape before any
-      // schema: an entry whose `inputSchema` is not `type: "object"` or whose `outputSchema` is not
-      // an object costs the whole page there.)
-      const raw = await client.request(
-        { method: "tools/list", params: cursor ? { cursor } : {} },
-        ToolListPageSchema,
-        options,
-      );
-      const read = readToolListPage(raw, client.getProtocolEra() === "modern");
-      for (const { name, reason } of read.excluded) {
-        onWarning?.(`MCP tool '${name}' excluded from tools/list: ${reason}`, {
-          tool: name,
-          reason,
-        });
-      }
-      return { tools: read.tools, ...(read.nextCursor ? { nextCursor: read.nextCursor } : {}) };
-    },
-    replaceTools(tools) {
-      listed = new Map(tools.map((tool) => [tool.name, tool]));
-    },
-    async callTool(args, options) {
-      const send = (toolDefinition: Tool | undefined) =>
-        client.callTool(args, {
-          ...options,
-          ...(toolDefinition ? { toolDefinition: toolDefinition as never } : {}),
-        }) as Promise<CallToolResult>;
-      const definition = listed.get(args.name);
-      try {
-        return await send(definition);
-      } catch (err) {
-        // On a modern connection mirroring headers (SEP-2243), `HeaderMismatch` is the transport's
-        // rejection before the tool runs: the definition is stale, so it is refreshed and the call
-        // sent once more with it (never without, which would set the SDK's own resend going).
-        // On a legacy one -32020 is the server's own code for a call that may have run.
-        const modern = client.getProtocolEra() === "modern";
-        if (
-          !modern ||
-          !definition ||
-          (err as { code?: unknown } | null)?.code !== HEADER_MISMATCH
-        ) {
-          throw err;
-        }
-        try {
-          await walkTools(session, {
-            ...(options.signal ? { signal: options.signal } : {}),
-            ...(options.timeout ? { timeout: options.timeout } : {}),
-          });
-        } catch {
-          throw err;
-        }
-        const refreshed = listed.get(args.name);
-        if (!refreshed) throw err;
-        return await send(refreshed);
-      }
-    },
-    async readResource(args, options) {
-      // The SDK cache bounds entry count, not bytes. Retaining resource bodies across calls
-      // would bypass the read budget even when only one upstream request is active.
-      return (await client.readResource(args, {
-        ...options,
-        cacheMode: "bypass",
-      })) as ReadResourceResult;
-    },
-    // The SDK sends a method outside the spec only with a result schema.
-    request: (method, params, options) => client.request({ method, params }, ResultSchema, options),
-    close: () => client.close(),
-  };
-  return session;
+export interface McpTransportClientOptions extends AppstrateMcpClientOptions {
+  /** Cancels the connect. A failed connect closes the transport. */
+  signal?: AbortSignal;
+  /** The `roots/list` answer, advertised with `listChanged: false`. */
+  roots?: Root[];
 }
 
-/** `tools/call` results as MCP 2026-07-28 allows them: `structuredContent` any JSON value (SEP-2106). */
-const LenientCallToolResultSchema = CallToolResultSchema.omit({ structuredContent: true });
+/** Connect over a non-HTTP transport (stdio) on the SDK's default `initialize` handshake. */
+export async function connectMcpClient(
+  transport: Transport,
+  options: McpTransportClientOptions = {},
+): Promise<AppstrateMcpClient> {
+  const { roots } = options;
+  const client = new DualEraClient(
+    options.clientInfo ?? DEFAULT_CLIENT_INFO,
+    roots ? { capabilities: { roots: { listChanged: false } } } : undefined,
+  );
+  if (roots) client.setRequestHandler("roots/list", () => ({ roots }));
+  try {
+    await client.connect(transport, options.signal ? { signal: options.signal } : undefined);
+  } catch (err) {
+    await transport.close().catch(() => {});
+    throw err;
+  }
+  return wrapClient(client, transport, options.defaultTimeoutMs);
+}
+
+/** Connect on the deprecated HTTP+SSE transport, whose results all share the GET stream. */
+export function createMcpSseClient(
+  url: string | URL,
+  options: McpTransportClientOptions & { fetch: typeof fetch },
+): Promise<AppstrateMcpClient> {
+  const transport = new SSEClientTransport(url instanceof URL ? url : new URL(url), {
+    fetch: mcpFetch(async (input, init) =>
+      boundResourceResponse(
+        await options.fetch(input, init),
+        (init?.method ?? "GET") === "GET" ? "shared-stream" : "request",
+      ),
+    ),
+  });
+  return connectMcpClient(transport, options);
+}
 
 /**
- * A v1 client's session, read as leniently as a modern one: `tools/list` pages through
- * {@link readToolListPage} (an entry the v1 schema would refuse costs that entry only, never the
- * list), and `tools/call` keeps any `structuredContent`, validated against the definition last
- * listed with the compiler the modern session uses. A tool whose `outputSchema` does not compile
- * is refused before the call, as the v2 client SDK does.
+ * The client surface over a connected v2 SDK `Client`. `tools/list` pages are raw requests read by
+ * {@link readToolListPage}; each `callTool` gets the last complete walk's definition, so the SDK
+ * validates its output and mirrors `x-mcp-header` parameters.
  */
-function legacySession(client: LegacyClient): SdkSession {
-  let listed = new Map<string, { tool: Tool; compiled?: CompiledOutputSchema }>();
-  const compiledFor = (name: string): CompiledOutputSchema | undefined => {
-    const entry = listed.get(name);
-    const schema: unknown = entry?.tool.outputSchema;
-    if (!entry || schema === undefined) return undefined;
-    entry.compiled ??= isPlainObject(schema)
-      ? compileOutputSchema(schema)
-      : { ok: false, error: "it is not a JSON object" };
-    return entry.compiled;
-  };
-  return {
-    capabilities: () => client.getServerCapabilities(),
-    serverVersion: () => client.getServerVersion(),
-    instructions: () => client.getInstructions(),
-    protocol: () =>
-      client.getServerCapabilities() ? { era: "legacy", version: undefined } : undefined,
-    async listToolsPage(cursor, options) {
-      // A raw request: a refresh installs its definitions only once complete (`replaceTools`).
-      const raw = await client.request(
-        { method: "tools/list", params: cursor ? { cursor } : {} },
-        ResultSchema,
-        options,
-      );
-      if (!Array.isArray(raw.tools)) {
-        throw new McpError(ErrorCode.InvalidRequest, "tools/list answered without a `tools` array");
-      }
-      const page = readToolListPage(raw, false);
-      return { tools: page.tools, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
-    },
-    replaceTools(tools) {
-      listed = new Map(tools.map((tool) => [tool.name, { tool }]));
-    },
-    async callTool(args, options) {
-      const compiled = compiledFor(args.name);
-      if (compiled && !compiled.ok) {
-        throw new McpError(
-          ErrorCode.InvalidParams,
-          `Tool '${args.name}' has an invalid outputSchema: ${compiled.error}`,
-        );
-      }
-      const result = (await client.request(
-        { method: "tools/call", params: args },
-        LenientCallToolResultSchema,
-        options,
-      )) as CallToolResult;
-      if (!compiled || result.isError) return result;
-      if (result.structuredContent === undefined) {
-        throw new McpError(
-          ErrorCode.InvalidRequest,
-          `Tool ${args.name} has an output schema but did not return structured content`,
-        );
-      }
-      const verdict = compiled.validate(result.structuredContent);
-      if (!verdict.valid) {
-        throw new McpError(
-          ErrorCode.InvalidParams,
-          `Structured content does not match the tool's output schema: ${verdict.errorMessage}`,
-        );
-      }
-      return result;
-    },
-    readResource: (args, options) => client.readResource(args, options),
-    request: (method, params, options) => client.request({ method, params }, ResultSchema, options),
-    close: () => client.close(),
-  };
-}
-
-/** The client surface over a connected v1 SDK `Client` (in-process pair, stdio, HTTP+SSE). */
 export function wrapClient(
-  client: LegacyClient,
-  transport: { close(): Promise<void> },
-  defaultTimeoutMs?: number,
-  maxTotalMs: number = MCP_PROGRESS_CALL_MAX_TOTAL_MS,
-): AppstrateMcpClient {
-  return buildClient(legacySession(client), transport, defaultTimeoutMs, maxTotalMs);
-}
-
-function buildClient(
-  session: SdkSession,
+  client: DualEraClient,
   transport: { close(): Promise<void> },
   defaultTimeoutMs?: number,
   maxTotalMs: number = MCP_PROGRESS_CALL_MAX_TOTAL_MS,
 ): AppstrateMcpClient {
   let closed = false;
+  let listed = new Map<string, AppstrateTool>();
   const signalOption = (signal: AbortSignal | undefined) => (signal ? { signal } : {});
   const requestOptions = (signal: AbortSignal | undefined) => ({
     ...signalOption(signal),
     ...(defaultTimeoutMs ? { timeout: defaultTimeoutMs } : {}),
   });
+  // On 2026-07-28 the SDK checks the wire shape first: a malformed entry costs the whole page.
+  const listToolsPage = async (
+    cursor: string | undefined,
+    options: SessionRequestOptions,
+  ): Promise<ToolListPage> =>
+    readToolListPage(
+      await client.request(
+        { method: "tools/list", params: cursor ? { cursor } : {} },
+        ToolListPageSchema,
+        options,
+      ),
+      client.getProtocolEra() === "modern",
+    );
+  /** A walk that fails leaves the definitions as they were; a call made mid-walk sees them. */
+  const walkTools = async (options: SessionRequestOptions) => {
+    const tools: AppstrateTool[] = [];
+    const excluded: ExcludedTool[] = [];
+    let cursor: string | undefined;
+    for (let n = 0; n < MAX_TOOL_PAGES; n++) {
+      const page = await listToolsPage(cursor, options);
+      tools.push(...page.tools);
+      excluded.push(...page.excluded);
+      if (page.nextCursor === undefined) {
+        listed = new Map(tools.map((tool) => [tool.name, tool]));
+        return { tools, excluded };
+      }
+      if (page.nextCursor === cursor) {
+        throw new Error(`tools/list repeated its cursor '${cursor}': the listing would never end`);
+      }
+      cursor = page.nextCursor;
+    }
+    throw new Error(`tools/list did not end within ${MAX_TOOL_PAGES} pages`);
+  };
+  const callTool = async (
+    args: { name: string; arguments?: Record<string, unknown> },
+    options: SessionRequestOptions,
+  ): Promise<CallToolResult> => {
+    const send = (definition: AppstrateTool | undefined) =>
+      client.callTool(args, {
+        ...options,
+        // The v2 `Tool` types schemas as JSON values; the definition is the listed wire object.
+        ...(definition ? { toolDefinition: definition as never } : {}),
+      }) as Promise<CallToolResult>;
+    const definition = listed.get(args.name);
+    try {
+      return await send(definition);
+    } catch (err) {
+      // On a modern connection mirroring headers (SEP-2243), `HeaderMismatch` is the transport's
+      // rejection before the tool runs: the definition is stale, so it is refreshed and the call
+      // sent once more with it (never without, which would set the SDK's own resend going).
+      // On a legacy one -32020 is the server's own code for a call that may have run.
+      if (
+        client.getProtocolEra() !== "modern" ||
+        !definition ||
+        (err as { code?: unknown } | null)?.code !== HEADER_MISMATCH
+      ) {
+        throw err;
+      }
+      try {
+        await walkTools({
+          ...signalOption(options.signal),
+          ...(options.timeout ? { timeout: options.timeout } : {}),
+        });
+      } catch {
+        throw err;
+      }
+      const refreshed = listed.get(args.name);
+      if (!refreshed) throw err;
+      return await send(refreshed);
+    }
+  };
   /** Every page of a cursor-paginated list; `method` names the list in its errors. */
   const listAll = async <T>(
     method: string,
@@ -932,7 +807,7 @@ function buildClient(
     let cursor: string | undefined;
     for (let n = 0; n < MAX_LIST_PAGES; n++) {
       const page = readPage(
-        await session.request(
+        await request(
           method,
           { ...(cursor === undefined ? {} : { cursor }), ...params },
           requestOptions(signal),
@@ -947,40 +822,47 @@ function buildClient(
     }
     throw new Error(`${method} did not end within ${MAX_LIST_PAGES} pages`);
   };
-  // The v2 SDK answers a request on a closed client with an empty list: a closed client must
-  // fail its calls, never read as a server without tools.
+  // The SDK sends a method outside the spec only with a result schema.
+  const request = (
+    method: string,
+    params: Record<string, unknown>,
+    options: SessionRequestOptions,
+  ) => client.request({ method, params }, ResultSchema, options);
+  // The SDK answers a closed client's `tools/list` with `[]`, not a failure.
   const live = () => {
     if (closed) throw new Error("MCP client is closed");
   };
   return {
-    getServerCapabilities: () => session.capabilities(),
-    getServerVersion: () => session.serverVersion(),
-    getInstructions: () => session.instructions(),
-    getProtocol: () => session.protocol(),
+    getServerCapabilities: () => client.getServerCapabilities() as ServerCapabilities | undefined,
+    getServerVersion: () => client.getServerVersion() as Implementation | undefined,
+    getInstructions: () => client.getInstructions(),
+    getProtocol() {
+      const era = client.getProtocolEra();
+      return era ? { era, version: client.getNegotiatedProtocolVersion() } : undefined;
+    },
     async listTools(options) {
       live();
-      return walkTools(session, signalOption(options?.signal));
+      return walkTools(signalOption(options?.signal));
     },
     async listToolsPage(options) {
       live();
-      return session.listToolsPage(options?.cursor, signalOption(options?.signal));
+      return listToolsPage(options?.cursor, signalOption(options?.signal));
     },
     async callTool(args, options) {
       live();
       const timeout = options?.timeoutMs ?? defaultTimeoutMs;
       const timeoutOption = timeout ? { timeout } : {};
       if (!options?.onProgress) {
-        return session.callTool(args, { ...signalOption(options?.signal), ...timeoutOption });
+        return callTool(args, { ...signalOption(options?.signal), ...timeoutOption });
       }
       // With progress, `timeout` is an idle timeout: the total is capped by `maxTotalMs`
       // through the signal, so the SDK's cancel path tells the server (a
       // `notifications/cancelled`, or on a modern connection the closed response stream).
-      // The v1 SDK's own `maxTotalTimeout` (1.32.1) rejects without telling the server.
       const total = new AbortController();
       const timer = setTimeout(
         () =>
           total.abort(
-            new McpError(ErrorCode.RequestTimeout, "Maximum total timeout exceeded", {
+            new SdkError(SdkErrorCode.RequestTimeout, "Maximum total timeout exceeded", {
               maxTotalTimeout: maxTotalMs,
             }),
           ),
@@ -991,7 +873,7 @@ function buildClient(
         ? AbortSignal.any([options.signal, total.signal])
         : total.signal;
       try {
-        return await session.callTool(args, {
+        return await callTool(args, {
           onprogress: options.onProgress,
           resetTimeoutOnProgress: true,
           signal,
@@ -1004,10 +886,13 @@ function buildClient(
     async readResource(args, options) {
       live();
       const timeout = options?.timeoutMs ?? defaultTimeoutMs;
-      return session.readResource(args, {
+      // The SDK cache bounds entry count, not bytes. Retaining resource bodies across calls
+      // would bypass the read budget even when only one upstream request is active.
+      return (await client.readResource(args, {
         ...signalOption(options?.signal),
         ...(timeout ? { timeout } : {}),
-      });
+        cacheMode: "bypass",
+      })) as ReadResourceResult;
     },
     async listSkills(options) {
       live();
@@ -1027,7 +912,7 @@ function buildClient(
     },
     async getPrompt(args, options) {
       live();
-      const raw = await session.request("prompts/get", args, requestOptions(options?.signal));
+      const raw = await request("prompts/get", args, requestOptions(options?.signal));
       const result = GetPromptResultSchema.safeParse(raw);
       if (!result.success) throw new Error("prompts/get answered a result that is not a prompt");
       return result.data;
@@ -1035,7 +920,7 @@ function buildClient(
     async close() {
       if (closed) return;
       closed = true;
-      await session.close().catch(() => {});
+      await client.close().catch(() => {});
       await transport.close().catch(() => {});
     },
   };

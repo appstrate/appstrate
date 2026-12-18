@@ -2,12 +2,9 @@
 // Copyright 2026 Appstrate
 
 /**
- * One reading of a `tools/list` page, for every HTTP client of this package, applying the one
- * rule MCP 2026-07-28 puts on Streamable HTTP clients (SEP-2243): a tool whose `inputSchema`
- * carries an invalid `x-mcp-header` declaration MUST be excluded from the list. The server sync
- * and the sidecar read pages through the same function, so the sync never proposes a tool the
- * sidecar would then drop. The page's shape is the SDK's to validate first; this reading stays
- * defensive (an entry without a name or schema is dropped) rather than trusting it.
+ * One reading of a `tools/list` page, shared by the server sync and the sidecar. A definition no
+ * client can use is excluded with its reason, so a host reports it: an `inputSchema` that is not a
+ * JSON object, or on 2026-07-28 an invalid `x-mcp-header` declaration (SEP-2243: MUST exclude).
  *
  * The header rule mirrors the v2 SDK's `scanXMcpHeaderDeclarations`, which its public entry
  * points do not export. It is applied here rather than left to the SDK's `listTools()` because
@@ -15,44 +12,47 @@
  * `tools` capability, and writes to the console.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { isPlainObject } from "@appstrate/core/safe-json";
+import { sanitiseDetail } from "./sanitize.ts";
+import type { AppstrateTool } from "./surface.ts";
 
-/** A page as read: the well-formed tools, the cursor, and each tool excluded with its reason. */
+/** A listed tool no client can use, and why (one sanitised line). */
+export interface ExcludedTool {
+  name: string;
+  reason: string;
+}
+
+/** A page as read: the usable tools, the cursor, and each tool excluded with its reason. */
 export interface ToolListPage {
-  tools: Tool[];
+  tools: AppstrateTool[];
   nextCursor?: string;
-  excluded: { name: string; reason: string }[];
+  excluded: ExcludedTool[];
 }
 
 /**
  * Read a raw `tools/list` result. `applyHeaderRule` is true on a 2026-07-28 connection, where
- * the rule binds; a legacy connection carries no per-request headers.
+ * the rule binds; a legacy connection carries no per-request headers. An entry without a name
+ * cannot be reported by one, and is skipped.
  */
-export function readToolListPage(raw: unknown, applyHeaderRule: boolean): ToolListPage {
-  const result = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
-  const entries = Array.isArray(result.tools) ? result.tools : [];
+export function readToolListPage(
+  result: { tools: unknown[]; nextCursor?: unknown },
+  applyHeaderRule: boolean,
+): ToolListPage {
   const page: ToolListPage = { tools: [], excluded: [] };
-  for (const entry of entries) {
-    if (!isToolShaped(entry)) continue;
-    const fault = applyHeaderRule ? xMcpHeaderFault(entry.inputSchema) : undefined;
-    if (fault === undefined) page.tools.push(entry);
-    else page.excluded.push({ name: entry.name, reason: fault });
+  for (const entry of result.tools) {
+    if (!isPlainObject(entry) || typeof entry.name !== "string" || entry.name === "") continue;
+    const fault = !isPlainObject(entry.inputSchema)
+      ? "inputSchema is not a JSON object"
+      : applyHeaderRule
+        ? xMcpHeaderFault(entry.inputSchema)
+        : undefined;
+    if (fault === undefined) page.tools.push(entry as AppstrateTool);
+    else page.excluded.push({ name: entry.name, reason: sanitiseDetail(fault) });
   }
   if (typeof result.nextCursor === "string" && result.nextCursor !== "") {
     page.nextCursor = result.nextCursor;
   }
   return page;
-}
-
-function isToolShaped(entry: unknown): entry is Tool {
-  if (typeof entry !== "object" || entry === null) return false;
-  const { name, inputSchema } = entry as { name?: unknown; inputSchema?: unknown };
-  return (
-    typeof name === "string" &&
-    name !== "" &&
-    typeof inputSchema === "object" &&
-    inputSchema !== null
-  );
 }
 
 const X_MCP_HEADER_KEY = "x-mcp-header";

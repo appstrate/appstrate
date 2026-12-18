@@ -59,7 +59,7 @@ const SKILLS_PARAMS = {
   "skills/get": z.object({ uri: z.string() }),
 } as const;
 
-function createServer(
+export function createServer(
   tools: ReadonlyArray<AppstrateToolDefinition>,
   serverInfo: Implementation,
   options: CreateMcpServerOptions,
@@ -87,13 +87,13 @@ function createServer(
       // Not the SDK's `SkillsExtension` (`/ext/skills`): it attaches to the high-level `McpServer`
       // and serves skill files through a resource template of its own, where this server reads
       // the surface's providers. The SDK adds cache fields to spec results only; `skills/*`
-      // require them too.
+      // require them too on 2026-07-28, whose requests alone carry the `_meta` envelope.
       register(
         method,
         { params: SKILLS_PARAMS[method] },
         async (params: unknown, ctx: ServerContext) => ({
           ...(await serve(params, ctx)),
-          ...SKILLS_CACHE,
+          ...(ctx.mcpReq.envelope ? SKILLS_CACHE : {}),
         }),
       );
     } else if (method === "tools/call") {

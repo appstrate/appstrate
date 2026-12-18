@@ -290,11 +290,23 @@ describe("sidecar /mcp — a relayed definition no client could call", () => {
       outputSchema: { $schema: "http://json-schema.org/draft-04/schema#", type: "object" },
     },
   ];
+  /** A header the 2026-07-28 client must refuse to mirror; the 2025 era mirrors none. */
+  const BAD_HEADER = {
+    name: "bad_header",
+    inputSchema: {
+      type: "object",
+      properties: { region: { type: "string", "x-mcp-header": "Bad Header" } },
+    },
+  };
   /** What only a 2025 page can carry: the 2026-07-28 wire schema refuses the page for it. */
   const MALFORMED = [
     { name: "untyped_input", inputSchema: {} },
+    { name: "array_input", inputSchema: { type: "array" } },
+    { name: "string_input", inputSchema: "nope" },
     { name: "boolean_output", inputSchema: { type: "object" }, outputSchema: true },
   ];
+  /** Rejected when listed, so never a definition the host reads. */
+  const UNREADABLE = new Set(["bad_header", "string_input"]);
 
   /** The upstream, with `extra` appended to each `tools/list` page it answers. */
   const listingAlso =
@@ -315,7 +327,7 @@ describe("sidecar /mcp — a relayed definition no client could call", () => {
   const RELAYED = ["gh__get_issue", "gh__get_status", "gh__get_unmirrored", "gh__list_items"];
 
   for (const [era, invalid] of [
-    ["modern", UNCOMPILABLE],
+    ["modern", [...UNCOMPILABLE, BAD_HEADER]],
     ["legacy", [...UNCOMPILABLE, ...MALFORMED]],
   ] as const) {
     const endpoint = listingAlso(invalid);
@@ -329,16 +341,22 @@ describe("sidecar /mcp — a relayed definition no client could call", () => {
       try {
         expect(sidecar.registration.listed.map((tool) => tool.name)).toEqual([
           ...UPSTREAM_NAMES,
-          ...invalid.map((tool) => tool.name),
+          ...invalid.map((tool) => tool.name).filter((name) => !UNREADABLE.has(name)),
         ]);
+        const objectRoot =
+          /^inputSchema is not a JSON Schema whose root is \{ "type": "object" \}$/;
         const details: Record<string, RegExp> = {
           missing_ref: /^outputSchema does not compile: can't resolve reference/,
           draft_04: /^outputSchema does not compile: .*unsupported dialect/,
-          untyped_input: /^inputSchema is not a JSON Schema whose root is \{ "type": "object" \}$/,
+          bad_header: /^region: x-mcp-header 'Bad Header' is not an RFC 9110 token$/,
+          untyped_input: objectRoot,
+          array_input: objectRoot,
+          string_input: /^inputSchema is not a JSON object$/,
           boolean_output: /^outputSchema is not a JSON object$/,
         };
-        expect(sidecar.registration.unavailable).toEqual(
-          invalid.map(({ name }) => ({
+        const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+        expect(sidecar.registration.unavailable.toSorted(byName)).toEqual(
+          invalid.toSorted(byName).map(({ name }) => ({
             name,
             reason: "invalid_definition",
             detail: expect.stringMatching(details[name]!),

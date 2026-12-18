@@ -8,13 +8,13 @@
  * (`remote-tools.ts`) and the editor's server sync (`integration-server-sync.ts`).
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   httpStatusOf,
   isMcpOperationExchange,
   isRequestTimeout,
   jsonRpcErrorOf,
   type AppstrateMcpClient,
+  type AppstrateTool,
 } from "@appstrate/mcp-transport";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { partitionScopesByAuthCatalog } from "@appstrate/core/integration";
@@ -106,11 +106,19 @@ const MAX_LISTED_PAGES = 20;
 export async function listToolPages(
   client: AppstrateMcpClient,
   signal: AbortSignal,
-): Promise<{ tools: Tool[]; truncated: boolean }> {
-  const tools: Tool[] = [];
+  integrationId: string,
+): Promise<{ tools: AppstrateTool[]; truncated: boolean }> {
+  const tools: AppstrateTool[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MAX_LISTED_PAGES; page++) {
     const res = await client.listToolsPage({ ...(cursor ? { cursor } : {}), signal });
+    for (const { name, reason } of res.excluded) {
+      logger.warn("credential-proxy: MCP tool definition rejected", {
+        integrationId,
+        name: untrustedText(name),
+        reason,
+      });
+    }
     for (const tool of res.tools) {
       // A name the platform cannot record (`observedToolNameSchema`) is dropped.
       if (observedToolNameSchema.safeParse(tool.name).success) tools.push(tool);
@@ -552,28 +560,6 @@ const MAX_UNTRUSTED_CHARS = 512;
 
 export function untrustedText(text: string): string {
   return text.slice(0, MAX_UNTRUSTED_CHARS);
-}
-
-/**
- * A log record's fields that may carry server-authored values, each bounded whole: a string cut,
- * any other value serialised then cut.
- */
-export function untrustedFields(data: Record<string, unknown> | undefined): Record<string, string> {
-  if (!data) return {};
-  return Object.fromEntries(
-    Object.entries(data).map(([key, value]) => [
-      key,
-      untrustedText(typeof value === "string" ? value : serialised(value)),
-    ]),
-  );
-}
-
-function serialised(value: unknown): string {
-  try {
-    return JSON.stringify(value) ?? String(value);
-  } catch {
-    return String(value);
-  }
 }
 
 export function isCredentialRejection(err: unknown): boolean {

@@ -60,7 +60,7 @@ describe("connectPlatformIntegration", () => {
       return serve(request);
     }) as typeof fetch;
 
-    const client = await connectPlatformIntegration(spec, {
+    const client = await connectPlatformIntegration({
       platformApiUrl: `${PLATFORM_API_URL}/`,
       runToken: "run-token",
       fetchFn,
@@ -96,7 +96,7 @@ describe("connectPlatformIntegration", () => {
     process.env.APPSTRATE_MCP_TOOL_TIMEOUT_MS = "200";
     let client: Awaited<ReturnType<typeof connectPlatformIntegration>> | undefined;
     try {
-      client = await connectPlatformIntegration(spec, {
+      client = await connectPlatformIntegration({
         platformApiUrl: PLATFORM_API_URL,
         runToken: "run-token",
         fetchFn: handlerFetch(legacyMcpHandler({ tools: [hung] })),
@@ -134,7 +134,6 @@ describe("connectPlatformIntegration", () => {
     try {
       await expect(
         connectPlatformIntegration(
-          spec,
           { platformApiUrl: `http://127.0.0.1:${server.port}`, runToken: "run-token" },
           { connectDeadlineMs: 2_000 },
         ),
