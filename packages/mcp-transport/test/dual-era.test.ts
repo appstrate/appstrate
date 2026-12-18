@@ -208,13 +208,20 @@ afterEach(() => {
 });
 
 describe("serveDualEraPost — Appstrate's own client, both eras", () => {
-  for (const era of ["auto", "legacy"] as const) {
-    const expected = era === "auto" ? "modern" : "legacy";
+  /** The endpoint behind a probe it cannot answer: the client falls back to `initialize`. */
+  const probeDown = async (request: Request) =>
+    (await request.clone().text()).includes('"server/discover"')
+      ? new Response("down", { status: 503 })
+      : endpoint(request);
 
-    it(`era ${era} negotiates ${expected} and reads the same surface`, async () => {
-      const client = await createMcpHttpClient(URL_, { era, fetch: handlerFetch(endpoint) });
+  for (const [era, served] of [
+    ["modern", endpoint],
+    ["legacy", probeDown],
+  ] as const) {
+    it(`negotiates ${era} and reads the same surface`, async () => {
+      const client = await createMcpHttpClient(URL_, { fetch: handlerFetch(served) });
       try {
-        expect(client.getProtocol()?.era).toBe(expected);
+        expect(client.getProtocol()?.era).toBe(era);
         expect(client.getInstructions()).toBe("Use the tools.");
         expect(client.getServerCapabilities()?.extensions?.[SKILLS_EXTENSION]).toEqual({});
         expect((await client.listTools()).tools.map((t) => t.name)).toEqual([

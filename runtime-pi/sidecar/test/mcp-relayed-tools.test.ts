@@ -16,7 +16,12 @@ import {
   type AppstrateMcpClient,
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
-import { forgetProtocolEras, handlerFetch } from "@appstrate/mcp-transport/testing";
+import {
+  forgetProtocolEras,
+  handlerFetch,
+  legacyMcpHandler,
+  type McpHandler,
+} from "@appstrate/mcp-transport/testing";
 import { buildMcpDirectFactories } from "../../mcp/direct.ts";
 import { McpHost } from "../mcp-host.ts";
 import { createTestApp } from "./helpers/authed-app.ts";
@@ -80,10 +85,19 @@ async function upstreamEndpoint(request: Request): Promise<Response> {
   );
 }
 
-/** A sidecar app relaying the upstream under the `gh` namespace, as the integration boot does. */
+/** The same upstream on a 2025-only server, which a 2026-07-28 request is a 400 to. */
+const legacyUpstream = legacyMcpHandler({
+  tools: UPSTREAM_TOOLS,
+  serverInfo: { name: "upstream", version: "1.0.0" },
+});
+
+/**
+ * A sidecar app relaying the upstream under the `gh` namespace, as the integration boot does:
+ * connected on negotiation, which must land on `era`, the one the endpoint speaks.
+ */
 async function relayingSidecar(
   relay: {
-    endpoint?: (request: Request) => Promise<Response>;
+    endpoint?: McpHandler;
     era?: "modern" | "legacy";
     allowedTools?: string[];
   } = {},
@@ -91,7 +105,6 @@ async function relayingSidecar(
   const { endpoint = upstreamEndpoint, era = "modern", allowedTools } = relay;
   const upstream = await createMcpHttpClient("http://upstream.test/mcp", {
     fetch: handlerFetch(endpoint),
-    ...(era === "legacy" ? { era } : {}),
   });
   expect(upstream.getProtocol()?.era).toBe(era);
   const host = new McpHost();
@@ -230,13 +243,13 @@ describe("sidecar /mcp — a relayed definition no client could call", () => {
   /** Rejected when listed, so never a definition the host reads. */
   const UNREADABLE = new Set(["bad_header", "string_input"]);
 
-  /** The upstream, with `extra` appended to each `tools/list` page it answers. */
+  /** `upstream`, with `extra` appended to each `tools/list` page it answers. */
   const listingAlso =
-    (extra: readonly object[]) =>
+    (upstream: McpHandler, extra: readonly object[]) =>
     async (request: Request): Promise<Response> => {
       const listing =
         request.method === "POST" && (await request.clone().text()).includes('"tools/list"');
-      const response = await upstreamEndpoint(request);
+      const response = await upstream(request);
       if (!listing) return response;
       const body = (await response.json()) as { result: { tools: unknown[] } };
       body.result.tools.push(...extra);
@@ -248,11 +261,11 @@ describe("sidecar /mcp — a relayed definition no client could call", () => {
   const UPSTREAM_NAMES = UPSTREAM_TOOLS.map((tool) => tool.descriptor.name);
   const RELAYED = ["gh__get_issue", "gh__get_status", "gh__get_unmirrored", "gh__list_items"];
 
-  for (const [era, invalid] of [
-    ["modern", [...UNCOMPILABLE, BAD_HEADER]],
-    ["legacy", [...UNCOMPILABLE, ...MALFORMED]],
+  for (const [era, upstream, invalid] of [
+    ["modern", upstreamEndpoint, [...UNCOMPILABLE, BAD_HEADER]],
+    ["legacy", legacyUpstream, [...UNCOMPILABLE, ...MALFORMED]],
   ] as const) {
-    const endpoint = listingAlso(invalid);
+    const endpoint = listingAlso(upstream, invalid);
 
     it(`${era} upstream: serves the other tools, and reports each selected invalid one with what is wrong`, async () => {
       const sidecar = await relayingSidecar({

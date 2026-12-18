@@ -153,8 +153,6 @@ documents link here rather than restate it.
   refusal or a fault of the injected `fetch` fails the connect as itself, and
   a server answering with no modern evidence fails it too. `initialize` is
   never sent, and the verdict cache is neither read nor written.
-- **`era: "legacy"`** skips the probe and sends `initialize`, without reading
-  or writing the verdict cache.
 
 `getProtocol()` says which era was negotiated.
 

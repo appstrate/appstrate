@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect } from "bun:test";
+import { afterEach, describe, it, expect } from "bun:test";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import {
@@ -9,7 +9,7 @@ import {
   wrapClient,
   type AppstratePromptProvider,
 } from "../src/index.ts";
-import { handlerFetch, legacyMcpHandler } from "../src/testing.ts";
+import { forgetProtocolEras, handlerFetch, legacyMcpHandler } from "../src/testing.ts";
 
 const PROMPT = {
   name: "run-demo",
@@ -29,6 +29,9 @@ const prompts: AppstratePromptProvider = {
     };
   },
 };
+
+// Each HTTP connect negotiates and remembers the endpoint legacy: forgotten for the next file.
+afterEach(() => forgetProtocolEras());
 
 /** A stateless 2025-era HTTP server serving `provider`. */
 function promptsFetch(provider: AppstratePromptProvider): typeof fetch {
@@ -59,7 +62,7 @@ async function withHttpClient(
   fetch: typeof globalThis.fetch,
   fn: (client: HttpClient) => Promise<void>,
 ): Promise<void> {
-  const client = await createMcpHttpClient("http://mcp.test/mcp", { era: "legacy", fetch });
+  const client = await createMcpHttpClient("http://mcp.test/mcp", { fetch });
   try {
     await fn(client);
   } finally {

@@ -363,17 +363,6 @@ describe("createMcpHttpClient — inconclusive probes and the era cache", () => 
     });
   }
 
-  it("era: legacy connects with initialize, no probe", async () => {
-    const { fetch, seen } = recorded(legacyMcpHandler({ tools: [echo] }));
-    const client = await createMcpHttpClient(freshUrl(), { fetch, era: "legacy" });
-    try {
-      expect(methods(seen)[0]).toBe("initialize");
-      expect(methods(seen)).not.toContain("server/discover");
-    } finally {
-      await client.close();
-    }
-  });
-
   it("era: modern connects with server/discover alone", async () => {
     const { fetch, seen } = recorded(modernMcpHandler({ tools: [echo] }));
     const client = await createMcpHttpClient(freshUrl(), { fetch, era: "modern" });

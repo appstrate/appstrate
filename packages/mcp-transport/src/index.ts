@@ -21,7 +21,7 @@ import type { Implementation, ServerNotification } from "@modelcontextprotocol/s
 import type {
   AppstrateRequestExtra,
   AppstrateToolDefinition,
-  CreateMcpServerOptions,
+  McpServerOptions,
 } from "./surface.ts";
 import { createServer } from "./dual-era.ts";
 
@@ -34,7 +34,7 @@ export type {
   AppstrateSkillProvider,
   AppstrateTool,
   AppstrateToolDefinition,
-  CreateMcpServerOptions,
+  McpServerOptions,
 } from "./surface.ts";
 
 const DEFAULT_SERVER_INFO: Implementation = {
@@ -55,7 +55,7 @@ export async function createInProcessPair(
   options: {
     serverInfo?: Implementation;
     clientInfo?: Implementation;
-  } & CreateMcpServerOptions = {},
+  } & McpServerOptions = {},
 ): Promise<InProcessMcpPair> {
   const { serverInfo, clientInfo, ...providers } = options;
   const server = createServer(tools, serverInfo ?? DEFAULT_SERVER_INFO, providers);

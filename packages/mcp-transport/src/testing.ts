@@ -25,7 +25,7 @@ import { parseMcpPost, serveStatelessPost, withBody } from "./streamable-post.ts
 import type {
   AppstrateRequestExtra,
   AppstrateToolDefinition,
-  CreateMcpServerOptions,
+  McpServerOptions,
 } from "./surface.ts";
 
 export type McpHandler = (request: Request) => Promise<Response>;
@@ -45,7 +45,7 @@ export interface FakeServerOptions {
 }
 
 export interface LegacyServerOptions
-  extends FakeServerOptions, Pick<CreateMcpServerOptions, "prompts" | "resources" | "skills"> {
+  extends FakeServerOptions, Pick<McpServerOptions, "prompts" | "resources" | "skills"> {
   /**
    * A stateful server: `initialize` mints an `Mcp-Session-Id` the client must echo on every
    * later request (the transport refuses one without it). Stateless when omitted.

@@ -149,7 +149,7 @@ export interface AppstrateSkillProvider {
   get: (uri: string, extra: AppstrateRequestExtra) => Promise<SkillEntry> | SkillEntry;
 }
 
-export interface CreateMcpServerOptions {
+export interface McpServerOptions {
   /** Resource provider — when omitted, no `resources/*` capability is advertised. */
   resources?: AppstrateResourceProvider;
   /** Skill provider — requires `resources`; when omitted, the skills extension is not declared. */
@@ -270,7 +270,7 @@ export function methodEntries(
  */
 export function createMcpSurface(
   tools: ReadonlyArray<AppstrateToolDefinition>,
-  options: CreateMcpServerOptions,
+  options: McpServerOptions,
 ): McpSurface {
   const registry = new Map<string, AppstrateToolDefinition>();
   for (const tool of tools) {

@@ -250,7 +250,6 @@ describe("createMcpHttpClient — client-connect-residual", () => {
     const caught = await createMcpHttpClient(url, {
       fetch: fetcher,
       signal: ac.signal,
-      era: "legacy",
     }).catch((err: unknown) => err);
     expect((caught as Error).message).toBe("caller gave up");
     // Not at once: only after the unbounded POST came back.
@@ -279,7 +278,6 @@ describe("createMcpHttpClient — client-connect-residual", () => {
     const caught = await createMcpHttpClient(url, {
       fetch: deaf,
       signal: ac.signal,
-      era: "legacy",
     }).catch((err: unknown) => err);
     expect((caught as Error).message).toBe("caller gave up");
   }, 5_000);

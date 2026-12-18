@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect } from "bun:test";
+import { afterEach, describe, it, expect } from "bun:test";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
 import { ErrorCode, McpError, ResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import {
@@ -10,7 +10,7 @@ import {
   type AppstrateResourceProvider,
   type AppstrateSkillProvider,
 } from "../src/index.ts";
-import { handlerFetch, legacyMcpHandler } from "../src/testing.ts";
+import { forgetProtocolEras, handlerFetch, legacyMcpHandler } from "../src/testing.ts";
 import { createServer } from "../src/dual-era.ts";
 import type { SkillEntry } from "@appstrate/core/skill-uri";
 
@@ -113,6 +113,9 @@ describe("createInProcessPair — skills extension (SEP-2640)", () => {
   });
 });
 
+// Each HTTP connect negotiates and remembers the endpoint legacy: forgotten for the next file.
+afterEach(() => forgetProtocolEras());
+
 /** A stateless 2025-era HTTP server answering with `skills`. */
 function skillsFetch(provider: AppstrateSkillProvider): typeof fetch {
   return handlerFetch(legacyMcpHandler({ resources, skills: provider }));
@@ -135,7 +138,6 @@ describe("AppstrateMcpClient.listSkills", () => {
   it("lists the entries over HTTP, sending `meta` as the request `_meta`", async () => {
     const { provider, metas } = recording();
     const client = await createMcpHttpClient("http://mcp.test/mcp", {
-      era: "legacy",
       fetch: skillsFetch(provider),
     });
     try {
@@ -179,7 +181,6 @@ describe("AppstrateMcpClient.listSkills", () => {
     const seen: unknown[] = [];
     const second = { ...ENTRY, uri: ENTRY.uri.replace("tone", "other") };
     const client = await createMcpHttpClient("http://mcp.test/mcp", {
-      era: "legacy",
       fetch: pagedFetch((params) => {
         seen.push(params);
         return params.cursor === "p2"
@@ -197,7 +198,6 @@ describe("AppstrateMcpClient.listSkills", () => {
 
   it("refuses a server repeating its cursor, with no partial list", async () => {
     const client = await createMcpHttpClient("http://mcp.test/mcp", {
-      era: "legacy",
       fetch: pagedFetch(() => ({ skills: [ENTRY], nextCursor: "again" })),
     });
     try {
@@ -210,7 +210,6 @@ describe("AppstrateMcpClient.listSkills", () => {
   it("accepts an entry whose `resources` is `dynamic`", async () => {
     const dynamic = { ...ENTRY, resources: "dynamic" as const };
     const client = await createMcpHttpClient("http://mcp.test/mcp", {
-      era: "legacy",
       fetch: pagedFetch(() => ({ skills: [ENTRY, dynamic] })),
     });
     try {
@@ -222,7 +221,6 @@ describe("AppstrateMcpClient.listSkills", () => {
 
   it("fails the whole list on a malformed entry", async () => {
     const client = await createMcpHttpClient("http://mcp.test/mcp", {
-      era: "legacy",
       fetch: skillsFetch({
         list: () =>
           [ENTRY, { ...ENTRY, resources: [{ ...ENTRY.resources[0]!, size: "42" }] }] as never,

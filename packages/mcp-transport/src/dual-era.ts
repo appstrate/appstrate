@@ -28,7 +28,7 @@ import {
   methodEntries,
   type AppstrateRequestExtra,
   type AppstrateToolDefinition,
-  type CreateMcpServerOptions,
+  type McpServerOptions,
 } from "./surface.ts";
 
 /** Skills results are per caller and no `list_changed` tells a client to refetch. */
@@ -59,7 +59,7 @@ const SKILLS_PARAMS = {
 export function createServer(
   tools: ReadonlyArray<AppstrateToolDefinition>,
   serverInfo: Implementation,
-  options: CreateMcpServerOptions,
+  options: McpServerOptions,
 ): Server {
   const surface = createMcpSurface(tools, options);
   const server = new Server(serverInfo, {
@@ -109,7 +109,7 @@ export function createServer(
 interface AuthenticatedPost {
   tools: ReadonlyArray<AppstrateToolDefinition>;
   serverInfo: Implementation;
-  options: CreateMcpServerOptions;
+  options: McpServerOptions;
   request: Request;
   body: ArrayBuffer | Uint8Array<ArrayBuffer>;
   /** `parseMcpPost` of `body`. */

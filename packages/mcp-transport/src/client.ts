@@ -98,10 +98,10 @@ export interface AppstrateMcpClientOptions {
 
 export interface McpHttpClientOptions extends AppstrateMcpClientOptions {
   /**
-   * `auto` (default) negotiates; `modern` pins 2026-07-28, never falling back to `initialize`;
-   * `legacy` sends `initialize`, no probe. Only `auto` uses the legacy verdicts (README).
+   * `auto` (default) negotiates, using the legacy verdicts; `modern` pins 2026-07-28, never
+   * falling back to `initialize` nor reading a verdict (README).
    */
-  era?: "auto" | "modern" | "legacy";
+  era?: "auto" | "modern";
   bearerToken?: string;
   fetch?: typeof fetch;
   extraHeaders?: Record<string, string>;
@@ -209,7 +209,7 @@ export async function createMcpHttpClient(
 }
 
 /**
- * One connect, era included. A pinned era connects in it alone. An endpoint remembered legacy
+ * One connect, era included. A `modern` pin connects in it alone. An endpoint remembered legacy
  * connects with `initialize`; only a 4xx that refuses the request itself (the server stopped
  * speaking it) drops the verdict and probes again. An auth refusal, an outage or a retryable
  * 408/429 keeps the verdict and surfaces its own error: none says anything of the era, and a
@@ -220,9 +220,7 @@ async function connectOnce(
   headers: Record<string, string>,
   options: McpHttpClientOptions,
 ): Promise<AppstrateMcpClient> {
-  if (options.era === "legacy" || options.era === "modern") {
-    return connectAttempt(targetUrl, headers, options, options.era);
-  }
+  if (options.era === "modern") return connectAttempt(targetUrl, headers, options, "modern");
   if (isRememberedLegacy(targetUrl)) {
     try {
       return await connectAttempt(targetUrl, headers, options, "legacy");
