@@ -10,6 +10,7 @@
 import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { getEnv } from "@appstrate/env";
+import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION } from "@appstrate/afps-runtime/events";
 import {
   auditEvents,
   integrationConnections,
@@ -263,6 +264,8 @@ describe("mcp org-wide connection", () => {
 
   it("uses the remote run's body destination and fills it for a personal inline run", async () => {
     const operation_id = "createRemoteRun";
+    // The launch states the runner's event protocol, as the CLI does (`runner_protocol_mismatch`).
+    const protocol = { [RUNNER_PROTOCOL_HEADER]: RUNNER_PROTOCOL_VERSION };
     const source = {
       kind: "inline",
       manifest: {
@@ -275,7 +278,11 @@ describe("mcp org-wide connection", () => {
       },
       prompt: "Summarize the request.",
     };
-    const missing = await call("invoke_operation", { operation_id, body: { source } });
+    const missing = await call("invoke_operation", {
+      operation_id,
+      headers: protocol,
+      body: { source },
+    });
     expect(payload(missing).data.accepted).toEqual([gestion.id]);
 
     const personal = await seedSpace({
@@ -288,7 +295,9 @@ describe("mcp org-wide connection", () => {
       [{ source }, personal.id],
       [{ source, spaceId: gestion.id }, gestion.id],
     ] as const) {
-      const result = payload(await call("invoke_operation", { operation_id, body }));
+      const result = payload(
+        await call("invoke_operation", { operation_id, headers: protocol, body }),
+      );
       expect(result.data.status).toBe(201);
       expect(result.data.space).toMatchObject({ id: expectedId });
       const [created] = await db
@@ -300,6 +309,7 @@ describe("mcp org-wide connection", () => {
 
     const registry = await call("invoke_operation", {
       operation_id,
+      headers: protocol,
       body: { source: { kind: "registry", packageId: `@${orgSlug}/existing` } },
     });
     expect(payload(registry).data.code).toBe("missing_argument");
