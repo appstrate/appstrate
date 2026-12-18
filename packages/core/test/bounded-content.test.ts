@@ -129,6 +129,15 @@ describe("boundText", () => {
   });
 });
 
+describe("boundContent — a value already bounded", () => {
+  it("returns a marker unchanged when bounded again with a smaller budget", () => {
+    const marker = boundContent({ rows: "x".repeat(5_000) }, 1_000);
+    expect(isTruncationMarker(marker)).toBe(true);
+    const again = boundContent(marker, 64);
+    expect(again).toBe(marker);
+  });
+});
+
 describe("isTruncationMarker", () => {
   it("recognises only the marker", () => {
     expect(isTruncationMarker({ __truncated: true, reason: "non_serialisable" })).toBe(true);

@@ -12,15 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RUNNER_PROTOCOL_VERSION` and `RUNNER_PROTOCOL_HEADER` (`Appstrate-Runner-Protocol`) are exported from the events subpath. `HttpSink` sends the header on every event and on finalize; the platform refuses a remote run whose runner sends another version (#2711).
 - `buildCloudEventEnvelope` keeps a run event's top-level `toolCallId` in `data`: only `type`, `runId` and `timestamp`, which the envelope carries as attributes, are taken out. Its inverse, `runEventFromEnvelope`, is exported from the events subpath, and the platform ingestion uses it (#2713).
 - The sinks subpath exports `sameOriginRunUrl`, `appendUrlPath` and `runServiceUrl` for resolving delegated run endpoints and their file paths.
-- Removed the private workspace reducer-sink wrapper. `foldEvent` and `reduceEvents` retain the incremental and replay contracts.
+- Removed the private workspace reducer-sink wrapper. `foldEvent` and `reduceEvents` retain the incremental and replay contracts; `PiRunner` no longer folds the events it emits (its output is recorded by its `output` tool).
 - **BREAKING** — `truncateToolResult` and `DEFAULT_TOOL_RESULT_BYTE_LIMIT` are removed from the runner subpath. The rule moved to `@appstrate/core/bounded-content` (`boundContent`, `DEFAULT_TOOL_RESULT_BYTE_LIMIT`), unchanged, so a run's tool events and a chat or run transcript are bounded by one implementation.
 
-### Added — the integration tool on tool events (#2233)
+### Added — resolvers of an integration's api_call surfaces (#2233)
 
-- `buildToolStartProgress` and `buildToolResultProgress` take an optional `integration`
-  (`{ id, tool, title? }`) and put it in `data`: the integration's package id, the tool's name on
-  its server and, when the server gives one, its title. The Pi runner passes it for every tool an
-  integration serves; a harness tool (`output`, `publish_file`) carries none.
 - `readApiCallSurfaces(bundle, refs)` and `apiCallToolName(meta)` are exported from
   `@appstrate/afps-runtime/resolvers`: the api_call surfaces of a run under their run-unique
   namespaces, and the name each resolved tool carries. Both resolvers build their tools from
@@ -29,9 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed — the stdout bridge (#2199)
 
 - **BREAKING:** `attachStdoutBridge`, `mergeTerminalResult` and the `sinks/stdout-bridge`
-  module are removed. Nothing writes a canonical event to stdout: the runner emits every
-  event, `output.emitted` and `file.published` included, into the run's sink, and reduces
-  them itself.
+  module are removed. Nothing writes a canonical event to stdout: the runner emits its events
+  into the run's sink itself.
 
 ### Removed — memories, pinned slots and logs leave `RunResult` (#2199)
 

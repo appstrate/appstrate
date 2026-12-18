@@ -32,10 +32,7 @@ import { TERMINAL_RUN_STATUSES, type RunWireDto } from "@appstrate/shared-types"
 import type { TerminalRunStatus } from "@appstrate/core/run-status";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
-import {
-  publicTranscriptEntrySchema,
-  type PublicTranscriptEntry,
-} from "@appstrate/core/transcript";
+import { publicTranscriptEntrySchema, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import { createConsoleSink } from "./sink.ts";
 import {
@@ -51,15 +48,19 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 /** Retry attempts for transient 5xx on the trigger POST + record poll. */
 const TRANSIENT_RETRY_DELAYS_MS = [500, 1_500];
 /**
- * Bail out of the tail after this many CONSECUTIVE record-poll failures.
- * `fetchRunRecord` throws on any non-2xx (incl. 5xx) or network error; the
- * poll loop swallows those and retries so a blip doesn't abort a live run —
+ * Bail out of the tail once the record poll has failed for this long without a
+ * success. `fetchRunRecord` throws on any non-2xx (incl. 5xx) or network error;
+ * the poll loop swallows those and retries so a blip doesn't abort a live run —
  * but a PERSISTENT failure (server down, run row deleted, auth revoked) would
  * otherwise spin the loop forever because it can never observe a terminal
- * status. The counter resets on every successful fetch. At the default
- * cadence (1.5s between record polls) 20 failures ≈ 30s before giving up.
+ * status. A duration rather than a count, so the tolerance does not depend on
+ * the poll cadence; it restarts on every successful fetch.
  */
-const MAX_CONSECUTIVE_RECORD_POLL_FAILURES = 20;
+const DEFAULT_RECORD_POLL_FAILURE_BUDGET_MS = 120_000;
+/** Attempts of the final transcript drain, after the terminal status. */
+const FINAL_DRAIN_ATTEMPTS = 5;
+/** Wait before the tail tries again after a 429 that names no `Retry-After`. */
+const DEFAULT_RATE_LIMIT_WAIT_MS = 10_000;
 /** Entries asked per transcript page; a full page is followed at once by the next. */
 const TRANSCRIPT_PAGE_LIMIT = 200;
 
@@ -124,8 +125,14 @@ export class RemoteRunError extends Error {
   readonly hint?: string;
   readonly status?: number;
   readonly body?: unknown;
-  constructor(message: string, opts: { hint?: string; status?: number; body?: unknown } = {}) {
+  /** How long the platform asked the caller to wait (`Retry-After`), on a 429. */
+  readonly retryAfterMs?: number;
+  constructor(
+    message: string,
+    opts: { hint?: string; status?: number; body?: unknown; retryAfterMs?: number } = {},
+  ) {
     super(message);
+    if (opts.retryAfterMs !== undefined) this.retryAfterMs = opts.retryAfterMs;
     if (opts.hint !== undefined) this.hint = opts.hint;
     if (opts.status !== undefined) this.status = opts.status;
     if (opts.body !== undefined) this.body = opts.body;
@@ -194,6 +201,13 @@ export interface RunRemoteOptions {
   fetchImpl?: typeof fetch;
   /** Polling cadence between run-record fetches (ms). Default 1500. */
   pollIntervalMs?: number;
+  /**
+   * Cadence between transcript page fetches (ms). Default twice `pollIntervalMs`: the route
+   * is rate-limited per caller, and several runs may share one token.
+   */
+  transcriptIntervalMs?: number;
+  /** How long the record poll may fail without a success before the CLI gives up (ms). Default 120000. */
+  recordFailureBudgetMs?: number;
   /** Per-request timeout (ms). Default 30000. */
   requestTimeoutMs?: number;
   /**
@@ -228,6 +242,8 @@ export async function runRemote(
 ): Promise<RemoteRunOutcome> {
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const pollIntervalMs = opts.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+  const transcriptIntervalMs = opts.transcriptIntervalMs ?? pollIntervalMs * 2;
+  const recordFailureBudgetMs = opts.recordFailureBudgetMs ?? DEFAULT_RECORD_POLL_FAILURE_BUDGET_MS;
   const requestTimeoutMs = opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const writeStderr = opts.writeStderr ?? ((chunk) => process.stderr.write(chunk));
   const writeStdout = opts.writeStdout ?? ((chunk) => process.stdout.write(chunk));
@@ -299,27 +315,71 @@ export async function runRemote(
   //
   // One record fetch per tick, the first one immediately, so a very short
   // run finalizes without waiting a tick.
-  let consecutiveRecordFailures = 0;
+  let recordFailingSince: number | undefined;
+  let lastRecordError: unknown;
 
   // The position of the last entry rendered: the next page starts after it.
   let transcriptAfter: string | undefined;
-  /** Render every entry stored after `transcriptAfter`; a failed page is retried on the next tick. */
+  let lastTailAt = 0;
+  let tailNotBefore = 0;
+  let warnedUnreadableEntry = false;
+  /** Render every entry stored after `transcriptAfter`. Throws when a page cannot be fetched. */
   const tailTranscript = async (): Promise<void> => {
-    try {
-      for (;;) {
-        const page = await fetchTranscriptPage(opts, runId, transcriptAfter, {
-          fetchImpl,
-          requestTimeoutMs,
-        });
-        for (const { id, ...entry } of page.entries) {
-          await consoleSink.handle(transcriptEntryEvent(runId, entry));
-          transcriptAfter = id;
+    lastTailAt = Date.now();
+    for (;;) {
+      const page = await fetchTranscriptPage(opts, runId, transcriptAfter, {
+        fetchImpl,
+        requestTimeoutMs,
+      });
+      for (const { id, entry } of page.entries) {
+        if (entry) await consoleSink.handle(transcriptEntryEvent(runId, entry));
+        else if (!warnedUnreadableEntry) {
+          warnedUnreadableEntry = true;
+          writeStderr(
+            "warn: this run holds a transcript entry this CLI cannot read, so it is skipped — " +
+              "update the CLI (`appstrate self-update`) to see everything.\n",
+          );
         }
-        if (!page.hasMore) return;
+        transcriptAfter = id;
       }
+      if (!page.hasMore) return;
+    }
+  };
+  /** One tick's tail: paced, and a failed page is retried on a later tick. */
+  const tailOnTick = async (): Promise<void> => {
+    if (Date.now() < Math.max(tailNotBefore, lastTailAt + transcriptIntervalMs)) return;
+    try {
+      await tailTranscript();
     } catch (err) {
+      if (err instanceof RemoteRunError && err.status === 429) {
+        tailNotBefore = Date.now() + (err.retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS);
+      }
       if (!opts.json)
         writeStderr(`warn: transcript refresh failed (will retry): ${getErrorMessage(err)}\n`);
+    }
+  };
+  /** The tail once the run is terminal: retried, and `false` when entries are still missing. */
+  const drainTranscript = async (): Promise<boolean> => {
+    // A 429 already named when the tail may come back.
+    const rateLimited = tailNotBefore - Date.now();
+    if (rateLimited > 0) await sleep(rateLimited);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await tailTranscript();
+        return true;
+      } catch (err) {
+        if (attempt >= FINAL_DRAIN_ATTEMPTS) {
+          writeStderr(
+            `error: the run's transcript is incomplete — it could not be read to the end: ${getErrorMessage(err)}\n`,
+          );
+          return false;
+        }
+        const wait =
+          err instanceof RemoteRunError && err.status === 429
+            ? (err.retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS)
+            : pollIntervalMs;
+        await sleep(wait);
+      }
     }
   };
 
@@ -355,29 +415,31 @@ export async function runRemote(
   if (detachRequested) return finishDetached();
 
   let finalRecord: RemoteRunRecord;
+  let transcriptComplete: boolean;
   while (true) {
     // Transient failures (network blip, 5xx) are non-fatal: we warn and
     // reattempt on the next tick. Crashing the whole runner because a
     // single record refresh hiccupped would lose any in-flight cancellation.
-    await tailTranscript();
+    await tailOnTick();
     try {
       const record = await fetchRunRecord(opts, runId, { fetchImpl, requestTimeoutMs });
-      consecutiveRecordFailures = 0;
+      recordFailingSince = undefined;
       if (TERMINAL_RUN_STATUSES.has(record.status)) {
         finalRecord = record;
         // Entries stored before the terminal status was read: the rest of the transcript.
-        await tailTranscript();
+        transcriptComplete = await drainTranscript();
         break;
       }
     } catch (err) {
-      consecutiveRecordFailures++;
+      lastRecordError = err;
+      recordFailingSince ??= Date.now();
       // Bound the retries so a persistent failure can't hang the CLI
       // forever — a terminal status would never be observed otherwise.
-      if (consecutiveRecordFailures >= MAX_CONSECUTIVE_RECORD_POLL_FAILURES) {
+      if (Date.now() - recordFailingSince >= recordFailureBudgetMs) {
         const status = err instanceof RemoteRunError ? err.status : undefined;
         throw new RemoteRunError(
-          `Gave up tailing run ${runId}: the run record could not be fetched after ` +
-            `${consecutiveRecordFailures} consecutive attempts (last error: ${getErrorMessage(err)}).`,
+          `Gave up tailing run ${runId}: the run record could not be fetched for ` +
+            `${Math.round((Date.now() - recordFailingSince) / 1000)}s (last error: ${getErrorMessage(lastRecordError)}).`,
           {
             ...(status !== undefined ? { status } : {}),
             hint: `The run may still be executing on ${opts.instance}; check it in the dashboard or retry \`appstrate run\`.`,
@@ -400,7 +462,8 @@ export async function runRemote(
   }
 
   const status = finalRecord.status as TerminalRunStatus;
-  const exitCode = status === "success" ? 0 : 1;
+  // A transcript that stops short is no success: the caller would act on a partial record.
+  const exitCode = status === "success" && transcriptComplete ? 0 : 1;
 
   // ─── 4. Synthesize the trailing metric + finalize ──────────────────
   //
@@ -579,34 +642,57 @@ async function fetchRunRecord(
   return (await res.json()) as RemoteRunRecord;
 }
 
-/** One page of the run's transcript after `after`, as the API serves it (no signature). */
+/** `Retry-After` in seconds (the form the platform sends), as milliseconds. */
+function retryAfterMs(res: Response): number | undefined {
+  const seconds = Number(res.headers.get("Retry-After"));
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds * 1000) : undefined;
+}
+
+/**
+ * One page of the run's transcript after `after`, as the API serves it (no signature). An entry
+ * this CLI cannot read (a step type or a field from a newer platform) comes back as `entry:
+ * undefined`, with its `id`, so the position still moves past it.
+ */
 async function fetchTranscriptPage(
   opts: RunRemoteOptions,
   runId: string,
   after: string | undefined,
   deps: HttpDeps,
-): Promise<{ entries: PublicTranscriptEntry[]; hasMore: boolean }> {
+): Promise<{
+  entries: Array<{ id: string; entry: TranscriptEntryBody | undefined }>;
+  hasMore: boolean;
+}> {
   const url = apiUrl(opts, `/api/runs/${encodeURIComponent(runId)}/transcript`);
   url.searchParams.set("limit", String(TRANSCRIPT_PAGE_LIMIT));
   if (after !== undefined) url.searchParams.set("after", after);
   const res = await timeoutFetch(deps, url.toString(), { headers: platformHeaders(opts) });
   if (!res.ok) {
     const detail = await safeReadBody(res);
+    const wait = res.status === 429 ? retryAfterMs(res) : undefined;
     throw new RemoteRunError(`GET /api/runs/${runId}/transcript failed: ${res.status}`, {
       status: res.status,
       body: detail,
+      ...(wait !== undefined ? { retryAfterMs: wait } : {}),
     });
   }
   const page: unknown = await res.json();
-  const parsed = isPlainObject(page)
-    ? publicTranscriptEntrySchema.array().safeParse(page.data)
-    : null;
-  if (!parsed?.success || !isPlainObject(page) || typeof page.hasMore !== "boolean") {
+  if (!isPlainObject(page) || !Array.isArray(page.data) || typeof page.hasMore !== "boolean") {
     throw new RemoteRunError(`GET /api/runs/${runId}/transcript answered an unreadable page`, {
       body: page,
     });
   }
-  return { entries: parsed.data, hasMore: page.hasMore };
+  const entries = page.data.map((raw: unknown) => {
+    const parsed = publicTranscriptEntrySchema.safeParse(raw);
+    if (parsed.success) {
+      const { id, ...entry } = parsed.data;
+      return { id, entry };
+    }
+    if (isPlainObject(raw) && typeof raw.id === "string") return { id: raw.id, entry: undefined };
+    throw new RemoteRunError(`GET /api/runs/${runId}/transcript answered an unreadable page`, {
+      body: page,
+    });
+  });
+  return { entries, hasMore: page.hasMore };
 }
 
 async function cancelRun(opts: RunRemoteOptions, runId: string, deps: HttpDeps): Promise<void> {

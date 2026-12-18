@@ -49,6 +49,7 @@ import {
   type ModelSource,
 } from "./run/model.ts";
 import { createConsoleSink } from "./run/sink.ts";
+import { launchOrderedSink } from "./run/transcript-order.ts";
 import { resolveVerbosity } from "./run/format.ts";
 import {
   buildIntegrationResolver,
@@ -375,9 +376,9 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   // PiRunner entirely. Without this safety net the run sits open
   // until the watchdog times out.
   const runnerFinalize = reportSession ? attachFinalizeTracker(reportSession.httpSink) : null;
-  const sink: EventSink = reportSession
-    ? new CompositeSink([consoleSink, reportSession.httpSink])
-    : consoleSink;
+  const sink: EventSink = launchOrderedSink(
+    reportSession ? new CompositeSink([consoleSink, reportSession.httpSink]) : consoleSink,
+  );
   announceLaunch({
     type: "appstrate.report.started",
     json: opts.json,
@@ -551,7 +552,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       ...(inheritedConfig.generation?.reasoning_level != null
         ? { thinkingLevel: inheritedConfig.generation.reasoning_level }
         : {}),
-      ...renderPlatformPrompt(promptInputs),
+      ...renderLocalPrompt(promptInputs),
       cwd: workspaceDir,
       agentDir: path.join(workspaceDir, ".pi-agent"),
       extensionFactories,
@@ -853,6 +854,21 @@ export function unavailableIntegrationLines(entries: RemoteMcpExtensions["unavai
         (entry.detail ? `  ${entry.detail}\n` : ""),
     )
     .join("");
+}
+
+/**
+ * The prompt a local run sends. The platform refuses an agent with no prompt at readiness; a
+ * bundle run here is not checked, and its task would be a blank user message.
+ */
+export function renderLocalPrompt(inputs: Parameters<typeof renderPlatformPrompt>[0]) {
+  const prompt = renderPlatformPrompt(inputs);
+  if (prompt.task.trim() === "") {
+    throw new Error(
+      "The agent's prompt (prompt.md) is empty and the run has no input to give it a task: " +
+        "write the prompt, or pass an input.",
+    );
+  }
+  return prompt;
 }
 
 /** One `warning` step per reduced tool: local JSONL, human output and the platform's transcript. */

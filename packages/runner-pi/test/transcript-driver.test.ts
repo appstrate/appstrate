@@ -261,6 +261,17 @@ describe("transcript driver — assistant messages", () => {
   });
 });
 
+describe("transcript driver — latency", () => {
+  it("never records a negative latency when the wall clock steps back", () => {
+    let now = 5_000;
+    const { session, messages } = drive({ now: () => now });
+    session.emit({ type: "message_start", message: { role: "assistant" } });
+    now = 4_000;
+    session.endMessage({ stopReason: "stop", content: [{ type: "text", text: "hi" }] });
+    expect(messages("assistant")[0]!.latency_ms).toBe(0);
+  });
+});
+
 describe("transcript driver — tool responses", () => {
   it("settles each response with its duration and error flag, naming no run", () => {
     let now = 1_000;
@@ -429,6 +440,14 @@ describe("transcript driver — verdict", () => {
     expect(steps("error").map((step) => step.data.message)).toEqual(["Codex error: server_error"]);
     expect(driver.terminalError()?.message).toBe("Codex error: server_error");
     expect(driver.lastUpstreamError()?.message).toBe("Codex error: server_error");
+  });
+
+  it("keeps an unrequested abort a failure when a stop is requested after it settled", () => {
+    let stopped = false;
+    const { session, driver } = drive({ stopRequested: () => stopped });
+    session.endMessage({ stopReason: "aborted", errorMessage: "The operation was aborted" });
+    stopped = true;
+    expect(driver.terminalError()?.message).toBe("The operation was aborted");
   });
 
   it("fails an abort nobody asked for", () => {
@@ -902,6 +921,26 @@ describe("driveRunTranscript", () => {
     );
     expect(entriesOf(sink.events)).toHaveLength(1);
     expect(sink.events[1]).toMatchObject({ usage: { input_tokens: 10, output_tokens: 20 } });
+  });
+
+  it("keeps Pi's in-memory entry id off a run's compaction step", async () => {
+    const sink = createInternalCapture();
+    const session = createFakeSession();
+    const driver = driveRunTranscript(session, sink, RUN_ID, { cost: null });
+    session.emit({
+      type: "compaction_end",
+      reason: "threshold",
+      aborted: false,
+      willRetry: false,
+      result: { summary: "s", firstKeptEntryId: "entry_9", tokensBefore: 10 },
+    });
+    await driver.settle();
+
+    const [step] = entriesOf(sink.events);
+    expect(step).toMatchObject({ kind: "step", type: "compaction", data: { summary: "s" } });
+    expect((step as { data: Record<string, unknown> }).data).not.toHaveProperty(
+      "first_kept_entry_id",
+    );
   });
 
   it("reads the stop signal as the requested stop", () => {

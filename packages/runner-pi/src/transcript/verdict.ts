@@ -94,24 +94,28 @@ export function failedTurnStepData(turn: SettledTurn): Record<string, unknown> {
 export interface TurnVerdict {
   /** Records a settled assistant message; the last one recorded is the verdict's. */
   latch(turn: SettledTurn, stopRequested: boolean): void;
-  /** The loop's failure, read off its last message, or `undefined`. */
-  terminalError(stopRequested: boolean): RunError | undefined;
+  /** The loop's failure, read off its last message as judged when latched, or `undefined`. */
+  terminalError(): RunError | undefined;
   /** The last failed message of the loop, even one it recovered from. */
   lastUpstreamError(): { stopReason: string; message: string } | undefined;
 }
 
 export function createTurnVerdict(): TurnVerdict {
-  let last: SettledTurn | undefined;
+  let last: { turn: SettledTurn; failed: boolean } | undefined;
   let upstream: SettledTurn | undefined;
   return {
     latch(turn, stopRequested) {
-      last = { stopReason: turn.stopReason, errorMessage: turn.errorMessage };
-      // Judged when latched: a requested stop is never recorded, and never erases a failure.
-      if (isFailedTurn(turn, stopRequested)) upstream = last;
+      const settled = { stopReason: turn.stopReason, errorMessage: turn.errorMessage };
+      // Judged once, here: a stop requested after the message settled does not turn an
+      // unrequested abort into a requested one. A requested stop is never recorded as a
+      // failure, and never erases one.
+      const failed = isFailedTurn(settled, stopRequested);
+      last = { turn: settled, failed };
+      if (failed) upstream = settled;
     },
-    terminalError(stopRequested) {
-      if (!last || !isFailedTurn(last, stopRequested)) return undefined;
-      const message = terminalErrorMessage(last.errorMessage);
+    terminalError() {
+      if (!last?.failed) return undefined;
+      const message = terminalErrorMessage(last.turn.errorMessage);
       return {
         code: "adapter_error",
         message,

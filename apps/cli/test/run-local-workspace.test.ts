@@ -16,6 +16,7 @@ import { localRunIntegrations } from "../src/commands/run/report.ts";
 import {
   buildIntegrationTools,
   cliPromptInputs,
+  renderLocalPrompt,
   unavailableIntegrationLines,
 } from "../src/commands/run.ts";
 
@@ -135,5 +136,20 @@ describe("local run — an integration that gives the run its workspace", () => 
     expect(prompt).toContain(`<name>${SANDBOX}</name>`);
     expect(prompt).not.toContain(`- **${SANDBOX}**`);
     expect(prompt).toContain(`- **${GMAIL}**`);
+  });
+});
+
+describe("renderLocalPrompt", () => {
+  const context = { runId: "run_x", input: {} };
+
+  it("refuses an agent whose prompt is blank and whose run has no input", () => {
+    expect(() => renderLocalPrompt({ template: " \n", context })).toThrow(/prompt\.md\) is empty/);
+  });
+
+  it("sends the prompt as the task, or the input's section before it", () => {
+    expect(renderLocalPrompt({ template: "Do it.", context }).task).toBe("Do it.");
+    expect(
+      renderLocalPrompt({ template: "", context: { ...context, input: { a: 1 } } }).task,
+    ).not.toBe("");
   });
 });

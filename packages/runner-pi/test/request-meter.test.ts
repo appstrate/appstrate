@@ -222,6 +222,20 @@ describe("model request meter — compaction", () => {
   });
 });
 
+describe("model request meter — driver.settle", () => {
+  it("waits for a request still running, so its usage is in what the host reads next", async () => {
+    const { meter, runtime } = meteredRuntime([reply(PREFIX)]);
+    const { driver } = driven(meter);
+
+    // Started, never read by the session: the request settles on a later tick.
+    runtime.streamSimple();
+    expect(driver.usage()).toMatchObject({ input_tokens: 0 });
+    await driver.settle();
+
+    expect(driver.usage()).toMatchObject({ input_tokens: 60_000, output_tokens: 400 });
+  });
+});
+
 describe("model request meter — the loop's messages", () => {
   it("counts a request once though the meter and message_end both see it", async () => {
     const message = reply(PREFIX);

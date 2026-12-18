@@ -66,11 +66,11 @@ import { deriveResponseReserveTokens } from "@appstrate/core/token-budget";
 import { classifyModelError } from "@appstrate/core/model-error";
 import type { RunEvent, ExecutionContext } from "@appstrate/afps-runtime/types";
 import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import {
   buildMetric,
   emptyRunResult,
   finalizeThrownFailure,
-  foldEvent,
   type RunOptions,
   type TerminalRunResult,
 } from "@appstrate/afps-runtime/runner";
@@ -448,11 +448,7 @@ export class PiRunner {
     const runId = context.runId;
     const output = emptyRunResult();
 
-    // `foldEvent` keeps the AFPS reducer's contract for a subclass emitting spec events.
-    const emit = async (event: RunEvent): Promise<void> => {
-      foldEvent(output, event);
-      await eventSink.handle(event);
-    };
+    const emit = (event: RunEvent): Promise<void> => eventSink.handle(event);
     const internalSink: InternalSink = {
       emit,
       recordOutput: (data) => {
@@ -507,6 +503,9 @@ export class PiRunner {
     } catch (err) {
       clearRunTimeout();
       const driver = driverRef.current;
+      // A request still running (a compaction, a cache warm) is paid: it is counted, and its
+      // entries land, before the usage below is read or a cancel is rethrown.
+      if (driver) await settledWithin(driver.settle(), SESSION_STOP_GRACE_MS);
 
       // Runner-enforced timeout: a first-class `timeout` terminal (explicit
       // status + `Run timed out after Ns` message + an execution-window
@@ -595,6 +594,9 @@ export class PiRunner {
     // stream (never read from `session.state.messages`, where trailing
     // toolResults or compaction summaries would mask the final assistant turn).
     const driver = driverRef.current;
+    // Drain the driver BEFORE reading usage: a request still running when the loop returned is
+    // paid, and finalize closes the sink, so a write landing after it is refused.
+    if (driver) await settledWithin(driver.settle(), SESSION_STOP_GRACE_MS);
     const terminalError = driver?.terminalError();
     const result: TerminalRunResult = {
       ...output,
@@ -605,9 +607,6 @@ export class PiRunner {
       usage: driver?.usage() ?? zeroUsage,
       ...(driver ? { cost: driver.cost() } : {}),
     };
-    // Drain the driver's writes BEFORE finalize: finalize closes the sink, and a
-    // write landing after it is refused.
-    await driver?.settle();
     await eventSink.finalize(result);
   }
 
@@ -1178,6 +1177,16 @@ export interface InternalSink {
 }
 
 /**
+ * A compaction step's `first_kept_entry_id` is an id of Pi's in-memory session: only the chat
+ * resolves it (into `kept_from_entry_id`), and no reader of a run can.
+ */
+function withoutPiEntryId(entry: TranscriptEntryBody): TranscriptEntryBody {
+  if (entry.kind !== "step" || entry.type !== "compaction") return entry;
+  const { first_kept_entry_id: _piId, ...data } = entry.data;
+  return { ...entry, data };
+}
+
+/**
  * The transcript driver of a run: each entry goes to the sink as an `appstrate.transcript.entry`,
  * the usage as an `appstrate.metric`, and the run's `stopSignal` is its requested stop.
  *
@@ -1195,7 +1204,7 @@ export function driveRunTranscript(
   return createTranscriptDriver(session, {
     ...driverOptions,
     stopRequested: () => stopSignal?.aborted === true,
-    onEntry: (entry) => sink.emit(transcriptEntryEvent(runId, entry)),
+    onEntry: (entry) => sink.emit(transcriptEntryEvent(runId, withoutPiEntryId(entry))),
     onUsage: ({ usage, cost }) =>
       sink.emit(buildMetric({ timestamp: Date.now(), runId }, usage, cost)),
   });

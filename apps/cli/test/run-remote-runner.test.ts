@@ -32,6 +32,7 @@ interface FetchCall {
 
 interface FetchResponseSpec {
   status?: number;
+  headers?: Record<string, string>;
   contentType?: string;
   body: unknown;
 }
@@ -86,7 +87,7 @@ function makeFetchImpl(
 
     return new Response(responseBody, {
       status: spec.status ?? 200,
-      headers: { "Content-Type": spec.contentType ?? "application/json" },
+      headers: { "Content-Type": spec.contentType ?? "application/json", ...spec.headers },
     });
   };
   // Bun's `typeof fetch` carries a `preconnect` static method we don't
@@ -137,6 +138,7 @@ function buildBaseOpts(over: Partial<RunRemoteOptions> = {}): RunRemoteOptions {
     json: false,
     bundleLabel: "@system/hello-world",
     pollIntervalMs: 1,
+    transcriptIntervalMs: 0,
     // Keep the production schedule's LENGTH (2 retries) so the retry-budget
     // assertions stay meaningful, but drop the real 500/1500 ms backoffs.
     transientRetryDelaysMs: [1, 1],
@@ -349,6 +351,137 @@ describe("runRemote — transcript tail", () => {
 
     expect(writers.stderr.join("")).toContain("warn: transcript refresh failed (will retry)");
     expect(writers.stdout.join("").split("Working on it.")).toHaveLength(2);
+  });
+});
+
+describe("runRemote — transcript tail resilience", () => {
+  const answer = {
+    id: "2",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "text", content: "Working on it." }],
+  };
+  const running = { status: 200, body: recordSummary({ status: "running" }) };
+  const done = { status: 200, body: recordSummary({ status: "success" }) };
+  const trigger = {
+    "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_test_1" } },
+  };
+
+  it("waits out a 429's Retry-After before reading the transcript again", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1/transcript": [
+          { status: 429, headers: { "Retry-After": "0.2" }, body: { detail: "slow down" } },
+          { body: { object: "list", data: [answer], hasMore: false } },
+        ],
+        "GET /api/runs/run_test_1": done,
+      },
+      calls,
+    );
+    const startedAt = Date.now();
+    const outcome = await runToTerminal(
+      withCapturedWriters(buildBaseOpts({ fetchImpl })),
+      new AbortController().signal,
+    );
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(190);
+    expect(outcome.exitCode).toBe(0);
+    expect(writers.stdout.join("")).toContain("Working on it.");
+  });
+
+  it("does not read the transcript on every tick", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1": [running, running, running, running, running, done],
+      },
+      calls,
+    );
+    await runToTerminal(
+      withCapturedWriters(
+        buildBaseOpts({ fetchImpl, pollIntervalMs: 20, transcriptIntervalMs: 1_000 }),
+      ),
+      new AbortController().signal,
+    );
+    // One read on the first tick, one for the final drain.
+    expect(calls.filter((c) => c.url.includes("/transcript"))).toHaveLength(2);
+  });
+
+  it("retries the final drain, and exits non-zero when the transcript stays unreadable", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1/transcript": { status: 503, body: { detail: "down" } },
+        "GET /api/runs/run_test_1": done,
+      },
+      calls,
+    );
+    const outcome = await runToTerminal(
+      withCapturedWriters(buildBaseOpts({ fetchImpl })),
+      new AbortController().signal,
+    );
+    expect(outcome.status).toBe("success");
+    expect(outcome.exitCode).toBe(1);
+    expect(writers.stderr.join("")).toContain("transcript is incomplete");
+    // The tick's attempt, then every attempt of the drain.
+    expect(calls.filter((c) => c.url.includes("/transcript")).length).toBeGreaterThan(2);
+  });
+
+  it("skips an entry it cannot read with one warning, and goes on after it", async () => {
+    const calls: FetchCall[] = [];
+    const future = { id: "3", kind: "step", type: "from_the_future", level: "info", data: {} };
+    const later = { ...answer, id: "4" };
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1/transcript": [
+          { body: { object: "list", data: [answer, future], hasMore: true } },
+          { body: { object: "list", data: [future, later], hasMore: false } },
+          { body: { object: "list", data: [], hasMore: false } },
+        ],
+        "GET /api/runs/run_test_1": [running, done],
+      },
+      calls,
+    );
+    const outcome = await runToTerminal(
+      withCapturedWriters(buildBaseOpts({ fetchImpl })),
+      new AbortController().signal,
+    );
+    expect(outcome.exitCode).toBe(0);
+    expect(writers.stdout.join("").split("Working on it.")).toHaveLength(3);
+    expect(writers.stderr.join("").split("cannot read")).toHaveLength(2);
+    const afters = calls
+      .filter((c) => c.url.includes("/transcript"))
+      .map((c) => new URL(c.url).searchParams.get("after"));
+    expect(afters[1]).toBe("3");
+  });
+});
+
+describe("runRemote — record-poll failure budget", () => {
+  it("gives up once the record poll has failed for the whole budget, not before", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = makeFetchImpl(
+      {
+        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_test_1" } },
+        "GET /api/runs/run_test_1": { status: 503, body: { detail: "down" } },
+      },
+      calls,
+    );
+    const startedAt = Date.now();
+    await expect(
+      runRemote(
+        withCapturedWriters(
+          buildBaseOpts({ fetchImpl, pollIntervalMs: 5, recordFailureBudgetMs: 150 }),
+        ),
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/Gave up tailing run/);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(140);
+    // Far more than the 20 attempts the old count allowed in the same time at this cadence.
+    expect(calls.filter((c) => c.url.endsWith("/api/runs/run_test_1")).length).toBeGreaterThan(5);
   });
 });
 

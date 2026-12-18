@@ -43,7 +43,7 @@ export function isTruncationMarker(value: unknown): value is TruncationMarker {
 
 /**
  * `value` within `limitBytes` by the rule above. Returns `value` itself when it fits and holds no
- * image block; null, undefined and non-object primitives are returned unchanged.
+ * image block, or when it already is a {@link TruncationMarker}; null, undefined and non-object primitives are returned unchanged.
  */
 export function boundContent(
   value: unknown,
@@ -52,6 +52,8 @@ export function boundContent(
   if (value === undefined || value === null) return value;
   if (typeof value === "string") return boundText(value, limitBytes);
   if (typeof value !== "object") return value;
+  // Already a marker: bounding it again would wrap one in another.
+  if (isTruncationMarker(value)) return value;
   let serialised: string;
   let imageSummarised = false;
   try {

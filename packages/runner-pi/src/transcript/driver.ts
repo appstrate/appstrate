@@ -150,7 +150,10 @@ export interface TranscriptDriver {
   modelCalls(): number;
   /** The last failed message, even one the loop recovered from. */
   lastUpstreamError(): { stopReason: string; message: string } | undefined;
-  /** Waits for every entry and usage report handed to the host so far. */
+  /**
+   * Waits for every model request the meter has seen to settle (a late one is paid and counted),
+   * then for every entry and usage report handed to the host so far.
+   */
   settle(): Promise<void>;
 }
 
@@ -377,7 +380,8 @@ export function createTranscriptDriver(
   const settleAssistantMessage = (message: PiMessage): void => {
     if (settledMessages.has(message)) return;
     settledMessages.add(message);
-    const latencyMs = requestStartedAt === undefined ? undefined : now() - requestStartedAt;
+    const latencyMs =
+      requestStartedAt === undefined ? undefined : Math.max(0, now() - requestStartedAt);
     requestStartedAt = undefined;
     const ownUsage = message.usage ? requestUsage(message.usage, options.cost) : undefined;
     const finishReason = finishReasonOf(
@@ -446,7 +450,7 @@ export function createTranscriptDriver(
       code: "terminal_tool_rejected",
       message:
         `The \`${OUTPUT_TOOL_NAME}\` tool refused ${outputRejections} calls from the agent, so ` +
-        "the run was stopped instead of retrying until its timeout. Each refusal is in the run log.",
+        "the run was stopped instead of retrying until its timeout. Each refusal is in the transcript.",
     };
     void emitStep("error", "error", {
       message: outputExhausted.message,
@@ -549,10 +553,11 @@ export function createTranscriptDriver(
     },
     usage: () => usage.total(),
     cost: () => usage.cost(),
-    terminalError: () => outputExhausted ?? verdict.terminalError(stopRequested()),
+    terminalError: () => outputExhausted ?? verdict.terminalError(),
     modelCalls: () => modelCalls,
     lastUpstreamError: () => verdict.lastUpstreamError(),
     async settle() {
+      await options.requests?.settled();
       await Promise.allSettled([...pending]);
     },
   };

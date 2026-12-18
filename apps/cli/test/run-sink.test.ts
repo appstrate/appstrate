@@ -181,6 +181,24 @@ describe("createConsoleSink — JSONL mode", () => {
     ]);
   });
 
+  it("never prints an entry that fails validation: its signatures cannot be stripped", async () => {
+    const sink = streams.sink({ json: true });
+    await sink.handle(
+      entryEvent({
+        kind: "message",
+        role: "assistant",
+        parts: [
+          { type: "reasoning", content: "thinking", signature: "sig-123" },
+          { type: "not_a_part_type", content: "x" },
+        ],
+      } as unknown as TranscriptEntryBody),
+    );
+    expect(streams.stdout).not.toContain("sig-123");
+    const line = JSON.parse(streams.stdout);
+    expect(line.entry).toBeUndefined();
+    expect(typeof line.entry_error).toBe("string");
+  });
+
   it("emits a terminal appstrate.finalize envelope on finalize", async () => {
     const sink = streams.sink({ json: true });
     const result = emptyResult();
@@ -210,7 +228,7 @@ describe("createConsoleSink — human mode, messages", () => {
     streams = memoryStreams();
   });
 
-  it("reports an unreadable entry on stderr without hiding the original JSONL event", async () => {
+  it("reports an unreadable entry on stderr, and in JSONL as an event without its entry", async () => {
     const raw = {
       type: "appstrate.transcript.entry",
       timestamp: 0,
@@ -221,7 +239,10 @@ describe("createConsoleSink — human mode, messages", () => {
     expect(streams.stdout).toBe("");
     expect(streams.stderr).toContain("⚠ unreadable transcript entry");
     await streams.sink({ json: true }).handle(raw);
-    expect(JSON.parse(streams.stdout)).toEqual(raw);
+    const line = JSON.parse(streams.stdout);
+    expect(line).toMatchObject({ type: raw.type, runId: RUN_ID });
+    expect(line.entry).toBeUndefined();
+    expect(typeof line.entry_error).toBe("string");
   });
 
   it("writes assistant text to stdout with the → glyph, in quiet mode too", async () => {
