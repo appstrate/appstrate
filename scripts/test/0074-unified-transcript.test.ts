@@ -6,7 +6,7 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   chatMessages,
@@ -356,6 +356,37 @@ describe("convertConversation (0074)", () => {
     ).toBe(false);
   });
 
+  it("ranks a summary's offset among the replayed steps, past a reasoning-only one", () => {
+    const thought: ChatMessageContent = {
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        { type: "reasoning", text: "Je réfléchis" },
+        { type: "step-start" },
+        { type: "text", text: "B" },
+      ],
+    };
+    const converted = convertConversation("chs_x", [
+      m(1, "u1", text("user", "a")),
+      m(2, "a1", thought),
+      m(3, "a2", summarized({ messageId: "a1", offset: 0 })),
+      m(4, "a3", summarized({ messageId: "a1", offset: 1 })),
+    ]);
+    if (!converted.ok) throw new Error(JSON.stringify(converted.problems));
+    // Entry 1 is the reasoning-only step: the old projection replayed no reasoning.
+    expect(converted.entries[1]!.entry).toMatchObject({
+      parts: [{ type: "reasoning", content: "Je réfléchis" }],
+    });
+    expect(converted.entries[2]!.entry).toMatchObject({ parts: [{ type: "text", content: "B" }] });
+    const compactions = converted.entries.filter(
+      ({ entry }) => "type" in entry && entry.type === "compaction",
+    );
+    expect(compactions.map((planned) => planned.keptFrom)).toEqual([2]);
+    expect(converted.droppedSummaries).toEqual([
+      { seq: 4, reason: "its anchor offset is past the message's projection" },
+    ]);
+  });
+
   it.each([
     [
       "an unknown part type",
@@ -540,6 +571,33 @@ describe("0074 — conversations converted, run logs deleted", () => {
 
     expect(await run(true)).toMatchObject({ conversations: 0, entries: 0, runLogs: 0 });
     expect(await db.$count(transcriptEntries)).toBe(10);
+  });
+
+  it("points a watermark naming no stored message at the last entry before it", async () => {
+    const sessionId = await seedConversation([...simple("a"), ...simple("b")]);
+    const seqs = (
+      await db
+        .select({ seq: chatMessages.seq })
+        .from(chatMessages)
+        .where(eq(chatMessages.sessionId, sessionId))
+        .orderBy(chatMessages.seq)
+    ).map((row) => row.seq);
+    // The answer's message was deleted after the watermark named it; the read one precedes them all.
+    await db
+      .delete(chatMessages)
+      .where(and(eq(chatMessages.sessionId, sessionId), eq(chatMessages.messageId, "a_a")));
+    await db
+      .update(chatSessions)
+      .set({ lastAnswerEntryId: seqs[1]!, lastReadEntryId: seqs[0]! - 1 })
+      .where(eq(chatSessions.id, sessionId));
+
+    await run(true);
+    const entries = await entriesOf(sessionId);
+    expect(entries).toHaveLength(3);
+    expect(await sessionRow(sessionId)).toMatchObject({
+      lastAnswerEntryId: Number(entries[0]!.id),
+      lastReadEntryId: null,
+    });
   });
 
   it("leaves an unconvertible conversation pending and lists it, converting the others", async () => {
