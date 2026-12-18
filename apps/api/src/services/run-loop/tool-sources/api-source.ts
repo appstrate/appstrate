@@ -16,7 +16,7 @@
  * pass through the model. A run without a workspace has no file to upload, and no `api_upload`.
  */
 
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, Tool } from "@appstrate/mcp-transport";
 import type { z } from "zod";
 import type { ApiCallSpec, IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { apiUploadToolNameFor, type ResolvedConnectionMap } from "@appstrate/core/integration";

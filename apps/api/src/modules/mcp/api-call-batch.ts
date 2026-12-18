@@ -7,8 +7,11 @@
  */
 
 import { z } from "zod";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { RESOURCE_BLOB_MAX_BYTES, type AppstrateRequestExtra } from "@appstrate/mcp-transport";
+import {
+  RESOURCE_BLOB_MAX_BYTES,
+  type AppstrateRequestExtra,
+  type CallToolResult,
+} from "@appstrate/mcp-transport";
 import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
 import { isPlatformRequestHeader } from "@appstrate/connect/platform-request-headers";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";

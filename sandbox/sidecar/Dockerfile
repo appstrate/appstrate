@@ -55,8 +55,8 @@ RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked \
 #       afps-delivery,proxy-ca-planner,connect}   credential payload, MITM plan + CA, delivery
 #   - @appstrate/afps-runtime/resolvers       credential delivery + body/timeout constants
 #   - @appstrate/afps-shared/authorized-uris  `authorized_uris` matcher + egress policy
-#   - @appstrate/mcp-transport                MCP adapter on the official SDK,
-#                                             used by mcp.ts to expose `tools/*`
+#   - @appstrate/mcp-transport                MCP adapter serving `/mcp` (mcp.ts) on the
+#                                             v2 SDK `@modelcontextprotocol/server`
 #   - @appstrate/core/{errors,ssrf}           getErrorMessage + isBlockedHost/Url
 #   - @appstrate/core/{url,log-line}          env.ts's URL check and logger.ts's
 #                                             pino-compatible line (import-free)

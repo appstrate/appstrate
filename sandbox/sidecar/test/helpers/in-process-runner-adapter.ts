@@ -8,12 +8,8 @@
  * `INTEGRATION_RUNTIME_ADAPTER`, set to the id this returns.
  */
 
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import {
-  createMcpServer,
-  type AppstrateToolDefinition,
-  type SubprocessTransport,
-} from "@appstrate/mcp-transport";
+import { type AppstrateToolDefinition, type SubprocessTransport } from "@appstrate/mcp-transport";
+import { inProcessTransport } from "@appstrate/mcp-transport/testing";
 import { zipArtifact } from "@appstrate/core/zip";
 import { registerIntegrationRuntimeAdapter } from "../../integration-runtime-adapter.ts";
 
@@ -44,10 +40,8 @@ export function registerInProcessRunnerAdapter(
         };
       },
       async spawn() {
-        const server = createMcpServer(tools);
-        const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-        await server.connect(serverEnd);
-        return { transport: clientEnd as unknown as SubprocessTransport, diagnosticId: null };
+        const transport = await inProcessTransport(tools);
+        return { transport: transport as unknown as SubprocessTransport, diagnosticId: null };
       },
       peerAttribution: () => async () => null,
       async shutdown() {},

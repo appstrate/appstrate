@@ -10,7 +10,7 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@appstrate/mcp-transport";
 import { eq } from "drizzle-orm";
 import { notifications, orgPackageSettings, packages } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";

@@ -35,4 +35,14 @@ describe("sanitiseToolDescriptor — the integration marker", () => {
 
     expect("_meta" in out).toBe(false);
   });
+
+  it.each([[[]], ["meta"], [null]])("omits a _meta that is not an object: %j", (meta) => {
+    const { tool: out } = sanitiseToolDescriptor({
+      name: "malformed-meta",
+      inputSchema: { type: "object" },
+      _meta: meta as never,
+    });
+
+    expect("_meta" in out).toBe(false);
+  });
 });

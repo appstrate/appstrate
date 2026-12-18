@@ -26,10 +26,10 @@ import { buildSidecarRuntimeDeps, type AppDeps } from "../app.ts";
 import { createTestApp } from "./helpers/authed-app.ts";
 import { mountMcp } from "../mcp.ts";
 import { McpHost } from "../mcp-host.ts";
-import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import { BlobStore, TokenBudget, estimateTokens } from "@appstrate/runner-pi/large-result";
 import {
   createInProcessPair,
+  ProtocolError,
   wrapClient,
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
@@ -364,7 +364,7 @@ describe("token-aware spill — once the run budget is spent", () => {
             inputSchema: { type: "object" },
           },
           handler: async () => {
-            throw new McpError(-32001, "E".repeat(100_000));
+            throw new ProtocolError(-32001, "E".repeat(100_000));
           },
         },
       ],
@@ -393,5 +393,21 @@ describe("token-aware spill — once the run budget is spent", () => {
     expect(contents[0]!.text).toBe(tree);
     expect(contents[0]!.mimeType).toBe("text/plain");
     expect(tokenBudget.consumedTokens()).toBe(0);
+  });
+
+  // The budget measures text: a lone `structuredContent` is mirrored into text before it.
+  it("spills an oversized lone structuredContent", async () => {
+    const tokenBudget = new TokenBudget({ inlineCapTokens: 4_000, runBudgetTokens: 100_000 });
+    const app = await buildTestApp({
+      tokenBudget,
+      tools: [
+        {
+          ...textTool(() => ""),
+          handler: async () => ({ content: [], structuredContent: { rows: "x".repeat(30_000) } }),
+        },
+      ],
+    });
+    const result = (await callTree(app)).json.result as CallToolResult;
+    expect(result.content).toEqual([expect.objectContaining({ type: "resource_link" })]);
   });
 });

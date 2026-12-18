@@ -2,7 +2,7 @@
 
 /** Calling the platform's per-org MCP endpoint (`/api/mcp/o/:org`) from a test. */
 
-import { MODERN_PROTOCOL_VERSION } from "@appstrate/mcp-transport/testing";
+import { modernMcpRequestInit } from "@appstrate/mcp-transport/testing";
 import { orgOnlyHeaders, type TestContext } from "./auth.ts";
 import { getMcpOrgResourceUri } from "../../src/lib/audiences.ts";
 import { internalDispatchHeader } from "../../src/lib/internal-dispatch.ts";
@@ -100,10 +100,8 @@ export async function invokeOperation(
 }
 
 /**
- * A request of MCP 2026-07-28 to the caller's endpoint on `app`, shaped as Claude Code sends it:
- * version, client identity and capabilities (the Skills extension included) in `_meta`, mirrored
- * by the `MCP-Protocol-Version`, `Mcp-Method` and, when the method names a target, `Mcp-Name`
- * headers.
+ * A request of MCP 2026-07-28 (`modernMcpRequestInit`) to the caller's endpoint on `app`, under
+ * Claude Code's client identity and declaring the Skills extension.
  */
 export function mcpModernRpc(app: RequestTarget) {
   return async (
@@ -111,34 +109,13 @@ export function mcpModernRpc(app: RequestTarget) {
     method: string,
     params: Record<string, unknown> = {},
   ): Promise<{ status: number; response: Response; envelope: JsonRpcEnvelope }> => {
-    const target = method === "resources/read" ? params.uri : params.name;
-    const response = await app.request(mcpPath(headers), {
-      method: "POST",
-      headers: {
-        ...mcpHeaders(headers),
-        "content-type": "application/json",
-        Accept: MCP_ACCEPT,
-        "MCP-Protocol-Version": MODERN_PROTOCOL_VERSION,
-        "Mcp-Method": method,
-        ...(typeof target === "string" ? { "Mcp-Name": target } : {}),
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method,
-        params: {
-          ...params,
-          _meta: {
-            ...(params._meta as Record<string, unknown> | undefined),
-            "io.modelcontextprotocol/protocolVersion": MODERN_PROTOCOL_VERSION,
-            "io.modelcontextprotocol/clientInfo": { name: "claude-code", version: "2.1.335" },
-            "io.modelcontextprotocol/clientCapabilities": {
-              extensions: { "io.modelcontextprotocol/skills": {} },
-            },
-          },
-        },
-      }),
+    const init = modernMcpRequestInit(method, params, {
+      clientInfo: { name: "claude-code", version: "2.1.335" },
+      clientCapabilities: { extensions: { "io.modelcontextprotocol/skills": {} } },
     });
+    const sent = new Headers(mcpHeaders(headers));
+    for (const [name, value] of Object.entries(init.headers)) sent.set(name, value);
+    const response = await app.request(mcpPath(headers), { ...init, headers: sent });
     const text = await response.clone().text();
     return {
       status: response.status,

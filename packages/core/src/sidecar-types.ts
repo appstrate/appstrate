@@ -1045,7 +1045,8 @@ export interface IntegrationBootBreadcrumb {
 /**
  * Why a tool the agent selected is not callable in this run. `listing_too_large`: its server
  * listed more tools, or larger descriptors, than one integration's readiness report carries
- * ({@link OBSERVED_TOOLS_MAX_COUNT}, {@link OBSERVED_TOOLS_MAX_BYTES}).
+ * ({@link OBSERVED_TOOLS_MAX_COUNT}, {@link OBSERVED_TOOLS_MAX_BYTES}). `invalid_definition`: its
+ * server listed a definition no run can serve (`readToolListPage`, `@appstrate/mcp-transport`).
  */
 export const UNAVAILABLE_TOOL_REASONS = [
   "not_listed",
@@ -1054,6 +1055,7 @@ export const UNAVAILABLE_TOOL_REASONS = [
   "definition_not_approved",
   "name_collision",
   "listing_too_large",
+  "invalid_definition",
 ] as const;
 export type UnavailableToolReason = (typeof UNAVAILABLE_TOOL_REASONS)[number];
 /** A selected tool this run cannot call, with the reason. */

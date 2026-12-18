@@ -2,8 +2,7 @@
 
 /** File-backed package validation/import and MCP runtime discovery tools. */
 
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import type { AppstrateToolDefinition, CallToolResult, Tool } from "@appstrate/mcp-transport";
 import { parseFileUri, fileUri } from "@appstrate/core/file-uri";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { MCP_SERVER_RUNTIME_CAPABILITIES, MCP_SERVER_RUNTIMES } from "@appstrate/core/mcp-server";

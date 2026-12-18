@@ -190,7 +190,7 @@ describe("skills/list and resources/read", () => {
     const pinned = await call(inSpace(ownerHeaders(), owner.defaultSpaceId), "resources/read", {
       uri: teamUri(),
     });
-    expect(pinned.error?.code).toBe(-32002);
+    expect(pinned.error?.code).toBe(-32602);
   });
 
   it("reads each space of an org-wide connection with the permissions held there", async () => {
@@ -199,7 +199,7 @@ describe("skills/list and resources/read", () => {
       [teamB.id]: ["mcp:read"],
     });
     expect(await listUris(headers)).toEqual([toneUri()]);
-    expect((await call(headers, "resources/read", { uri: teamUri() })).error?.code).toBe(-32002);
+    expect((await call(headers, "resources/read", { uri: teamUri() })).error?.code).toBe(-32602);
     expect((await call(headers, "skills/get", { uri: teamUri() })).error?.code).toBe(-32602);
   });
 
@@ -227,7 +227,7 @@ describe("skills/list and resources/read", () => {
   it("reads a skill only at the URI of a space where it is placed", async () => {
     const teamAtDefault = teamUri().replace(teamB.id, owner.defaultSpaceId);
     expect((await call(ownerHeaders(), "resources/read", { uri: teamAtDefault })).error?.code).toBe(
-      -32002,
+      -32602,
     );
     expect((await call(ownerHeaders(), "skills/get", { uri: teamAtDefault })).error?.code).toBe(
       -32602,
@@ -263,7 +263,7 @@ describe("skills/list and resources/read", () => {
   it("lists and reads nothing without skills:read", async () => {
     const headers = await guest({ [owner.defaultSpaceId]: ["mcp:read"] });
     expect(await listUris(headers)).toEqual([]);
-    expect((await call(headers, "resources/read", { uri: toneUri() })).error?.code).toBe(-32002);
+    expect((await call(headers, "resources/read", { uri: toneUri() })).error?.code).toBe(-32602);
   });
 });
 
@@ -446,7 +446,7 @@ describe("skills/get on a draft", () => {
   it("refuses the draft to a reader who cannot write the package", async () => {
     const headers = await guest({ [owner.defaultSpaceId]: ["mcp:read", "skills:read"] });
     expect((await call(headers, "skills/get", { uri: draftUri() })).error?.code).toBe(-32602);
-    expect((await call(headers, "resources/read", { uri: draftUri() })).error?.code).toBe(-32002);
+    expect((await call(headers, "resources/read", { uri: draftUri() })).error?.code).toBe(-32602);
   });
 });
 
@@ -629,7 +629,7 @@ describe("served skills of the package API (`appstrate code sync`)", () => {
     const secretUri = `skill://${other.defaultSpaceId}/skillsother/secret/secret/SKILL.md`;
     expect((await call(ownerHeaders(), "skills/get", { uri: secretUri })).error?.code).toBe(-32602);
     expect((await call(ownerHeaders(), "resources/read", { uri: secretUri })).error?.code).toBe(
-      -32002,
+      -32602,
     );
     const listed = (await call(ownerHeaders(), "skills/list", {})).result?.skills as Entry[];
     expect(listed.map((e) => e.uri)).not.toContain(secretUri);
@@ -701,7 +701,7 @@ describe("skills/get and resources/read in a chat turn", () => {
 
   async function expectRefused(headers: Record<string, string>, uri: string): Promise<void> {
     expect((await call(headers, "skills/get", { uri })).error?.code).toBe(-32602);
-    expect((await call(headers, "resources/read", { uri })).error?.code).toBe(-32002);
+    expect((await call(headers, "resources/read", { uri })).error?.code).toBe(-32602);
   }
 
   it("serves the injected published version without skills:read, and refuses its draft", async () => {
@@ -951,7 +951,7 @@ describe("search across spaces", () => {
       `skill://${third.id}/skillsext/third/third/SKILL.md`,
       teamUri().replace(teamB.id, third.id),
     ]) {
-      expect((await call(bound, "resources/read", { uri })).error?.code).toBe(-32002);
+      expect((await call(bound, "resources/read", { uri })).error?.code).toBe(-32602);
       expect((await call(ownerHeaders(), "resources/read", { uri })).error).toBeUndefined();
     }
   });

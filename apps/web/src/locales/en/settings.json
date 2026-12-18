@@ -1120,6 +1120,7 @@
   "models.generation.levels.xhigh": "Extra high",
   "models.generation.levels.max": "Maximum",
   "workspaceSettings.sectionGeneral": "Workspace",
+  "workspaceSettings.title": "Space settings",
   "unifiedSettings.backTo": "Back to {{title}}",
   "unifiedSettings.orgSettings": "Organization settings",
   "unifiedSettings.hereGroup": "Me here",

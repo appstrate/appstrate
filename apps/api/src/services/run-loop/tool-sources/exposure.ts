@@ -6,7 +6,7 @@
  * definitions.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@appstrate/mcp-transport";
 import type { IntegrationSpawnSpec, UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import { apiUploadToolNameFor } from "@appstrate/core/integration";
 import {
@@ -89,12 +89,14 @@ export function specToolExclusion(
 
 /**
  * The exposed tools of `spec` among `listed`. A `trusted` tool is the platform's own (an
- * `api_call`): exposed under `{namespace}__{name}` without sanitising.
+ * `api_call`): exposed under `{namespace}__{name}` without sanitising. `invalid` names the
+ * entries the listing rejected for their definition (`readToolListPage`): one the agent selected
+ * is unavailable as `invalid_definition`, not as unlisted.
  */
 export function exposeSpecTools(
   spec: IntegrationSpawnSpec,
   listed: readonly UpstreamTool[],
-  opts: { trusted: boolean },
+  opts: { trusted: boolean; invalid?: readonly string[] },
 ): SpecExposure {
   const allowlist = spec.toolAllowlist ? new Set(spec.toolAllowlist) : null;
   const exposure: SpecExposure = { definitions: [], upstreamNames: new Map(), unavailable: [] };
@@ -133,6 +135,17 @@ export function exposeSpecTools(
     }
     exposure.definitions.push({ descriptor: exposed.descriptor, fingerprint });
     exposure.upstreamNames.set(exposed.descriptor.name, tool.name);
+  }
+  const hidden = new Set(spec.hiddenTools ?? []);
+  const blocked = new Set(spec.blockedTools ?? []);
+  for (const name of opts.invalid ?? []) {
+    // A name also listed with a usable definition was judged above; an unrestricted selection
+    // names no loss.
+    if (seen.has(name) || !allowlist?.has(name)) continue;
+    seen.add(name);
+    const exclusion = toolExclusion(name, allowlist, hidden, blocked);
+    if (exclusion === "allowlist") continue;
+    exposure.unavailable.push({ name, reason: exclusion ?? "invalid_definition" });
   }
   for (const name of allowlist ?? []) {
     if (!seen.has(name)) exposure.unavailable.push({ name, reason: "not_listed" });

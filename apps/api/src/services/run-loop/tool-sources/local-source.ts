@@ -12,7 +12,7 @@
  * closes its stream, and the sidecar cancels the runner's call.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@appstrate/mcp-transport";
 import type { IntegrationSpawnSpec, SidecarIntegrationReport } from "@appstrate/core/sidecar-types";
 import { SIDECAR_LONG_POLL_MAX_MS } from "@appstrate/core/sidecar-types";
 import {

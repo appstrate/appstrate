@@ -349,6 +349,7 @@
   "run.unavailableTools.reason.definition_not_approved": "Définition non approuvée par l’organisation",
   "run.unavailableTools.reason.name_collision": "Nom déjà pris par un autre outil",
   "run.unavailableTools.reason.listing_too_large": "Liste d’outils du serveur trop volumineuse",
+  "run.unavailableTools.reason.invalid_definition": "Définition invalide envoyée par le serveur",
   "run.unavailableTools.reason.unknown": "Indisponible",
   "run.unavailableTools.manage": "Gérer les outils",
   "packageTools.reason.missing": "Absent du serveur à la dernière lecture",

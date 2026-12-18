@@ -8,7 +8,7 @@
  * journaled as a connection call of the run.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@appstrate/mcp-transport";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { isMcpProtocolError, type AppstrateMcpClient } from "@appstrate/mcp-transport";
@@ -151,7 +151,7 @@ export function remoteMcpToolSource(input: {
   const connect = async (session: Session): Promise<AppstrateMcpClient> => {
     const { operation } = session;
     session.client = await operation.guard(
-      untilAborted(openMcpClient(url, operation, integrationId), operation.signal),
+      untilAborted(openMcpClient(url, operation), operation.signal),
     );
     return session.client;
   };
@@ -207,7 +207,9 @@ export function remoteMcpToolSource(input: {
     let listing;
     try {
       const client = await connect(opening);
-      listing = await opening.operation.guard(listToolPages(client, opening.operation.signal));
+      listing = await opening.operation.guard(
+        listToolPages(client, opening.operation.signal, integrationId),
+      );
     } catch (err) {
       const refused = failure(opening.operation, err, false);
       await end(opening);
@@ -216,7 +218,10 @@ export function remoteMcpToolSource(input: {
       disarm();
     }
     session = opening;
-    listed = exposeSpecTools(spec, listing.tools.map(upstreamTool), { trusted: false });
+    listed = exposeSpecTools(spec, listing.tools.map(upstreamTool), {
+      trusted: false,
+      invalid: listing.invalid,
+    });
     await recordRunObservedTools({
       run: { id: run.id, orgId: run.orgId, runOrigin: run.runOrigin },
       integrationId,

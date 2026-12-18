@@ -15,7 +15,7 @@ import type {
   Implementation,
   Tool,
   ToolAnnotations,
-} from "@modelcontextprotocol/sdk/types.js";
+} from "@appstrate/mcp-transport";
 import { legacyMcpHandler, modernMcpHandler } from "@appstrate/mcp-transport/testing";
 
 /**

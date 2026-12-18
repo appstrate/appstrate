@@ -43,7 +43,7 @@ import { useBreadcrumb } from "../stores/breadcrumb-store";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { useRouteHandle } from "../hooks/use-route-handle";
 import { CONFIGURATION_TAB } from "../lib/settings-section-href";
-import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../lib/settings-surface";
+import { SETTINGS_RAIL_ROWS, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
@@ -54,8 +54,12 @@ import { CardGridSkeleton } from "./card-grid";
 import { FILE_ROW_MEDIA, FileTileSkeleton } from "./file-tile";
 import { CellPlaceholder } from "./table-cells";
 import { buttonVariants } from "@appstrate/ui/components/button";
-import { ShellHeaderActions, ShellHeaderTabs } from "./shell-header-slots";
+import { ShellHeaderActions } from "./shell-header-slots";
 import { ShellPageHeading } from "./shell-page-heading";
+import { PageHeading } from "./page-header";
+import { CONTENT_TAB_RULE } from "./detail-tabs";
+import { SpaceSettingsHeading } from "./space-name";
+import { SPACE_SETTINGS_ENTRY_COUNT } from "../pages/settings/navigation";
 import { ACROSS_SPACES, agentsKeys, packageKeys } from "../lib/query-keys";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { DetailBarSkeleton } from "./detail-bar";
@@ -106,9 +110,8 @@ export function TextSkeleton({ lines = 3, className }: { lines?: number; classNa
 }
 
 /**
- * `PageHeader`'s box on a collection page: the same height, so the real title
- * replaces it in place. Publishes the part of the trail the page already knows
- * from its address.
+ * `PageHeader`'s box on a collection page, drawn by `PageHeading` itself, so the real title
+ * replaces it in place. Publishes the part of the trail the page already knows from its address.
  */
 function HeaderBlocks({
   breadcrumbs,
@@ -123,20 +126,18 @@ function HeaderBlocks({
 }) {
   useBreadcrumb(breadcrumbs);
   return (
-    <div data-page-header className="mb-4">
-      <div className="flex min-h-9 items-center justify-between gap-4">
-        <Skeleton className="h-7 w-44" />
-        {deeds > 0 && (
-          <div className="flex shrink-0 gap-2">
-            {/* On a phone each deed is a 32px icon square (`TOOLBAR_PHONE_ICON`). */}
-            {Array.from({ length: deeds }, (_, i) => (
-              <DeedSkeleton key={i} className="w-28 max-sm:w-8" />
-            ))}
-          </div>
-        )}
-      </div>
-      {description && <SkeletonLine className="mt-1 w-56 text-sm" />}
-    </div>
+    <PageHeading
+      variant="collection"
+      title={undefined}
+      actions={
+        // On a phone each deed is a 32px icon square (`TOOLBAR_PHONE_ICON`).
+        deeds > 0 &&
+        Array.from({ length: deeds }, (_, i) => (
+          <DeedSkeleton key={i} className="w-28 max-sm:w-8" />
+        ))
+      }
+      description={description && <SkeletonLine className="w-56" />}
+    />
   );
 }
 
@@ -1146,28 +1147,55 @@ export function DashboardSkeleton() {
   );
 }
 
-/** An underlined tab bar (`UnderlineTabList`): in the header's tab row (`header`), else on its own rule. */
-export function UnderlineTabsSkeleton({
-  count,
-  header = false,
-}: {
-  count: number;
-  header?: boolean;
-}) {
-  const bar = (
-    <div
-      className={cn(
-        "flex h-11 items-center gap-4",
-        !header && "mb-6 shadow-[inset_0_-1px_0_0_var(--color-border)]",
-      )}
-      aria-hidden
-    >
+/** An underlined tab bar (`UnderlineTabList`) in a page's body, on its own rule. */
+export function UnderlineTabsSkeleton({ count }: { count: number }) {
+  return (
+    <div className={cn("flex h-11 items-center gap-4", CONTENT_TAB_RULE)} aria-hidden>
       {Array.from({ length: count }, (_, i) => (
         <Skeleton key={i} className="h-4 w-20" />
       ))}
     </div>
   );
-  return header ? <ShellHeaderTabs>{bar}</ShellHeaderTabs> : bar;
+}
+
+/** A row of pill tabs (`CollectionTabs`): the muted track, a label's place in each tab. */
+function PillTabsSkeleton({ count, className }: { count: number; className?: string }) {
+  return (
+    <div className={className} aria-hidden>
+      <div className="bg-muted inline-flex h-8 items-center gap-1 rounded-md p-0.5">
+        {Array.from({ length: count }, (_, i) => (
+          <div key={i} className="flex h-7 items-center px-2.5">
+            <Skeleton className="bg-background h-3 w-20" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The head of a settings page (`SettingsPane`) while it loads or the caller's permissions are not
+ * yet known. A rail entry's title waits; a space's title is constant, drawn as is, over the row of
+ * its entries and, for an entry split in tabs (`entryTabs`), the lighter row of those.
+ */
+export function SettingsHeadSkeleton({
+  workspace,
+  entryTabs,
+}: {
+  workspace: boolean;
+  entryTabs: number | undefined;
+}) {
+  return workspace ? (
+    <>
+      <SpaceSettingsHeading />
+      <UnderlineTabsSkeleton count={SPACE_SETTINGS_ENTRY_COUNT} />
+      {entryTabs && <PillTabsSkeleton count={entryTabs} className="mb-6" />}
+    </>
+  ) : (
+    <div aria-hidden>
+      <PageHeading variant="collection" title={undefined} />
+    </div>
+  );
 }
 
 /** A rail group's rows before its entries are known: a place held, not rows inserted later. */
@@ -1203,17 +1231,15 @@ function RailGroupsSkeleton({ rails, asList }: { rails: readonly number[]; asLis
   );
 }
 
-/** A settings page's first paint: its heading and its entry's tabs in the header, then form rows. */
+/** A settings page's first paint: its head (title and tab rows), then form rows. */
 export function SettingsPageSkeleton() {
   const tabs = settingsTabsAt(useLocation().pathname);
+  const workspace = useRouteHandle().settingsScope === "workspace";
   return (
-    <>
-      <ShellPageHeading title={undefined} />
-      {tabs && <UnderlineTabsSkeleton count={tabs.length} header />}
-      <div className={SETTINGS_PAGE_WIDTH}>
-        <SettingsSkeleton />
-      </div>
-    </>
+    <div className={SETTINGS_PAGE_WIDTH}>
+      <SettingsHeadSkeleton workspace={workspace} entryTabs={tabs?.length} />
+      <SettingsSkeleton />
+    </div>
   );
 }
 
@@ -1296,7 +1322,7 @@ export function OrganizationShellSkeleton() {
   }
   return (
     <RailShellSkeleton
-      rails={[SETTINGS_RAIL_PLACEHOLDER.organization.rows, SETTINGS_RAIL_PLACEHOLDER.me.rows]}
+      rails={[SETTINGS_RAIL_ROWS.organization, SETTINGS_RAIL_ROWS.me]}
       sectionList={handle.sectionList}
       page={<SettingsPageSkeleton />}
     />
@@ -1307,7 +1333,7 @@ export function OrganizationShellSkeleton() {
 export function AccountShellSkeleton() {
   return (
     <RailShellSkeleton
-      rails={[SETTINGS_RAIL_PLACEHOLDER.account.rows]}
+      rails={[SETTINGS_RAIL_ROWS.account]}
       sectionList={useRouteHandle().sectionList}
       page={<SettingsPageSkeleton />}
     />

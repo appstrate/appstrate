@@ -3,16 +3,14 @@
 
 /**
  * The era-neutral half of an Appstrate MCP server: tool and provider types,
- * registration checks and one async handler per MCP method. A binding to a protocol era only maps its request shapes onto these
- * handlers.
+ * registration checks and one async handler per MCP method, which `createServer` (`server.ts`)
+ * registers on the v2 SDK server.
  */
 
-import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
-import type { JsonSchemaType, JsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
 import type { SkillEntry } from "@appstrate/core/skill-uri";
 import {
-  McpError,
-  ErrorCode,
+  ProtocolError,
+  ProtocolErrorCode,
   type CallToolResult,
   type GetPromptResult,
   type Prompt,
@@ -20,13 +18,10 @@ import {
   type Resource,
   type ServerNotification,
   type Tool,
-} from "@modelcontextprotocol/sdk/types.js";
+} from "@modelcontextprotocol/server";
+import { compileOutputSchema, type CompiledOutputSchema } from "./output-schema-compiler.ts";
 
-/**
- * What a handler may read from the request it serves. Structural: the v1 SDK's
- * per-request context carries these members and passes straight through; another
- * SDK's context is mapped onto it.
- */
+/** What a handler may read from the request it serves, mapped from the SDK's request context. */
 export interface AppstrateRequestExtra {
   /** Aborted when the client cancels the request or disconnects. */
   signal: AbortSignal;
@@ -51,16 +46,14 @@ type AppstrateToolHandler = (
 ) => Promise<CallToolResult>;
 
 /**
- * Tool registration shape — pairs the wire-format `Tool` descriptor with
- * the in-process handler that fulfils it.
+ * A tool descriptor in the era-neutral model of MCP 2026-07-28 (SEP-2106): its `outputSchema`
+ * may be any JSON Schema object, not only an `object`-typed root.
  */
+export type AppstrateTool = Omit<Tool, "outputSchema"> & { outputSchema?: Record<string, unknown> };
+
 export interface AppstrateToolDefinition {
-  /**
-   * MCP `Tool` descriptor as it appears in `tools/list`. The SDK requires
-   * `name` and `inputSchema`; everything else (`description`, `title`,
-   * `annotations`) is optional.
-   */
-  descriptor: Tool;
+  /** The descriptor as `tools/list` carries it on the 2026-07-28 wire. */
+  descriptor: AppstrateTool;
   handler: AppstrateToolHandler;
 }
 
@@ -75,7 +68,7 @@ export function isMcpToolName(name: string): boolean {
   return TOOL_NAME_PATTERN.test(name);
 }
 
-function validateDescriptor(descriptor: Tool): void {
+function validateDescriptor(descriptor: AppstrateTool): void {
   if (typeof descriptor.name !== "string" || !isMcpToolName(descriptor.name)) {
     throw new Error(
       `MCP server: tool name must match ${TOOL_NAME_PATTERN} (got '${String(descriptor.name)}')`,
@@ -95,18 +88,17 @@ function validateDescriptor(descriptor: Tool): void {
 }
 
 /**
- * Resource provider hooks. Pass `resources` to
- * `createMcpServer` to expose `resources/list` and `resources/read`.
+ * Resource provider hooks. Pass `resources` to expose `resources/list` and
+ * `resources/read`.
  *
  * - `list()` is called whenever the client invokes `resources/list`. It
  *   returns the *currently* enumerable resources — the agent never
  *   sees ephemeral `resource_link` blocks here per spec, so blob caches
  *   typically return `[]` and rely on `resource_link` from tool results.
  * - `read(uri, extra)` is called for `resources/read`. Return one or
- *   more `contents` blocks — never silently empty. Throw an `McpError`
- *   with `-32002` for an unknown resource (MCP 2025-11-25; the 2026-07-28
- *   codec sends it as -32602) and `ErrorCode.InvalidParams` (-32602) for a
- *   malformed URI.
+ *   more `contents` blocks — never silently empty. Throw a
+ *   `ResourceNotFoundError` for an unknown resource and a `ProtocolError` with
+ *   `ProtocolErrorCode.InvalidParams` (-32602) for a malformed URI.
  */
 export interface AppstrateResourceProvider {
   list?: (extra: AppstrateRequestExtra) => Promise<Resource[]> | Resource[];
@@ -117,12 +109,12 @@ export interface AppstrateResourceProvider {
 }
 
 /**
- * Prompt provider hooks. Pass `prompts` to `createMcpServer` to expose
- * `prompts/list` and `prompts/get`.
+ * Prompt provider hooks. Pass `prompts` to expose `prompts/list` and
+ * `prompts/get`.
  *
  * - `list(extra)` returns the prompts the caller may use right now.
- * - `get(name, args, extra)` renders one. Throw an `McpError` with
- *   `ErrorCode.InvalidParams` (-32602) for a name `list` would not return
+ * - `get(name, args, extra)` renders one. Throw a `ProtocolError` with
+ *   `ProtocolErrorCode.InvalidParams` (-32602) for a name `list` would not return
  *   (MCP 2025-11-25, "Invalid prompt name").
  */
 export interface AppstratePromptProvider {
@@ -139,13 +131,12 @@ const SKILLS_EXTENSION_ID = "io.modelcontextprotocol/skills";
 
 /**
  * Skill provider hooks (SEP-2640). Pass `skills` with `resources` to
- * `createMcpServer` to declare the `io.modelcontextprotocol/skills`
- * extension and answer `skills/list` / `skills/get`; the skill files
+ * declare the `io.modelcontextprotocol/skills` extension and answer `skills/list` / `skills/get`; the skill files
  * themselves are read through the resource provider.
  *
  * - `list(extra)` returns the skills the caller may read.
  * - `get(uri, extra)` returns the entry whose `SKILL.md` is `uri`, listed or
- *   not. Throw an `McpError` with `ErrorCode.InvalidParams` (-32602) for a URI
+ *   not. Throw a `ProtocolError` with `ProtocolErrorCode.InvalidParams` (-32602) for a URI
  *   that names no skill the caller may read.
  */
 export interface AppstrateSkillProvider {
@@ -153,7 +144,7 @@ export interface AppstrateSkillProvider {
   get: (uri: string, extra: AppstrateRequestExtra) => Promise<SkillEntry> | SkillEntry;
 }
 
-export interface CreateMcpServerOptions {
+export interface McpServerOptions {
   /** Resource provider — when omitted, no `resources/*` capability is advertised. */
   resources?: AppstrateResourceProvider;
   /** Skill provider — requires `resources`; when omitted, the skills extension is not declared. */
@@ -170,40 +161,52 @@ export interface CreateMcpServerOptions {
   instructions?: string;
 }
 
-const outputValidator = new AjvJsonSchemaValidator();
-/** Compiled once per schema object: a server is built per request, its tools' schemas are not. */
-const compiledOutputSchemas = new WeakMap<object, JsonSchemaValidator<unknown>>();
+/** Compiled once per schema object: a surface is built per request, its tools' schemas are not. */
+const compiledOutputs = new WeakMap<object, CompiledOutputSchema>();
+
+function compiledOutput(schema: Record<string, unknown>): CompiledOutputSchema {
+  let compiled = compiledOutputs.get(schema);
+  if (!compiled) {
+    compiled = compileOutputSchema(schema);
+    compiledOutputs.set(schema, compiled);
+  }
+  return compiled;
+}
 
 /**
  * A tool's successful result must match its `outputSchema` (MCP 2025-06-18). A mismatch is a
  * server bug: a JSON-RPC internal error, never a tool result the model could take for an outcome.
+ * Era-neutral: the tool's own schema and value, before a 2025 wire wraps either (`null` is a value).
  */
-function assertToolOutput(descriptor: Tool, result: CallToolResult): void {
-  const schema = descriptor.outputSchema;
-  if (!schema || result.isError) return;
-  if (!result.structuredContent) {
-    throw new McpError(
-      ErrorCode.InternalError,
-      `Tool ${descriptor.name} declares an outputSchema but returned no structuredContent`,
+function assertToolOutput(
+  name: string,
+  compiled: CompiledOutputSchema,
+  result: CallToolResult,
+): void {
+  if (!compiled.ok) {
+    throw new ProtocolError(
+      ProtocolErrorCode.InternalError,
+      `Tool ${name} declares an outputSchema that does not compile: ${compiled.error}`,
     );
   }
-  let validate = compiledOutputSchemas.get(schema);
-  if (!validate) {
-    validate = outputValidator.getValidator(schema as JsonSchemaType);
-    compiledOutputSchemas.set(schema, validate);
+  if (result.structuredContent === undefined) {
+    throw new ProtocolError(
+      ProtocolErrorCode.InternalError,
+      `Tool ${name} declares an outputSchema but returned no structuredContent`,
+    );
   }
-  const verdict = validate(result.structuredContent);
+  const verdict = compiled.validate(result.structuredContent);
   if (!verdict.valid) {
-    throw new McpError(
-      ErrorCode.InternalError,
-      `Tool ${descriptor.name} returned structuredContent outside its outputSchema: ${verdict.errorMessage}`,
+    throw new ProtocolError(
+      ProtocolErrorCode.InternalError,
+      `Tool ${name} returned structuredContent outside its outputSchema: ${verdict.errorMessage}`,
     );
   }
 }
 
 /** Params and result of each MCP method the surface serves. */
 interface McpMethods {
-  "tools/list": { params: unknown; result: { tools: Tool[] } };
+  "tools/list": { params: unknown; result: { tools: AppstrateTool[] } };
   "tools/call": {
     params: { name: string; arguments?: Record<string, unknown> };
     result: CallToolResult;
@@ -222,21 +225,25 @@ interface McpMethods {
 
 export type McpMethod = keyof McpMethods;
 
-/** One handler per method, present only when its provider was given. */
-type McpMethodHandlers = {
-  [M in McpMethod]?: (
-    params: McpMethods[M]["params"],
-    extra: AppstrateRequestExtra,
-  ) => Promise<McpMethods[M]["result"]>;
+type McpMethodHandler<M extends McpMethod> = (
+  params: McpMethods[M]["params"],
+  extra: AppstrateRequestExtra,
+) => Promise<McpMethods[M]["result"]>;
+
+/** One handler per method: the tool methods always, the others only when their provider was given. */
+type McpMethodHandlers = { [M in "tools/list" | "tools/call"]: McpMethodHandler<M> } & {
+  [M in Exclude<McpMethod, "tools/list" | "tools/call">]?: McpMethodHandler<M>;
 };
 
 /**
  * One Appstrate MCP server, independent of the era that serves it. A binding
  * registers exactly the methods in `methods`, which match the capabilities.
  */
-interface McpSurface {
+export interface McpSurface {
   capabilities: Record<string, unknown>;
   instructions: string | undefined;
+  /** The registered descriptors by name, as the 2026-07-28 wire lists them. */
+  tools: ReadonlyMap<string, AppstrateTool>;
   methods: McpMethodHandlers;
 }
 
@@ -258,7 +265,7 @@ export function methodEntries(
  */
 export function createMcpSurface(
   tools: ReadonlyArray<AppstrateToolDefinition>,
-  options: CreateMcpServerOptions,
+  options: McpServerOptions,
 ): McpSurface {
   const registry = new Map<string, AppstrateToolDefinition>();
   for (const tool of tools) {
@@ -294,10 +301,13 @@ export function createMcpSurface(
         // `Unknown tool: invalid_tool_name`. The method (`tools/call`)
         // itself exists; it is the `name` parameter that is invalid, so
         // MethodNotFound (-32601) would mislabel it.
-        throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${name}`);
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown tool: ${name}`);
       }
       const result = await reg.handler(args ?? {}, extra);
-      assertToolOutput(reg.descriptor, result);
+      const schema = reg.descriptor.outputSchema;
+      if (schema && !result.isError) {
+        assertToolOutput(name, compiledOutput(schema), result);
+      }
       return result;
     },
   };
@@ -318,11 +328,16 @@ export function createMcpSurface(
     methods["skills/list"] = async (_params, extra) => ({ skills: await skills.list(extra) });
     methods["skills/get"] = async ({ uri }, extra) => {
       if (typeof uri !== "string" || uri === "") {
-        throw new McpError(ErrorCode.InvalidParams, "skills/get requires a `uri`");
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, "skills/get requires a `uri`");
       }
       return { skill: await skills.get(uri, extra) };
     };
   }
 
-  return { capabilities, instructions: options.instructions, methods };
+  return {
+    capabilities,
+    instructions: options.instructions,
+    tools: new Map([...registry].map(([name, tool]) => [name, tool.descriptor])),
+    methods,
+  };
 }

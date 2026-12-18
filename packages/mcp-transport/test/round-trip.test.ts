@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import {
-  createInProcessPair,
-  createMcpServer,
-  type AppstrateToolDefinition,
-} from "../src/index.ts";
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
+import { createInProcessPair, type AppstrateToolDefinition } from "../src/index.ts";
+import { createMcpSurface } from "../src/surface.ts";
 
 function echoTool(): AppstrateToolDefinition {
   return {
@@ -74,7 +71,7 @@ describe("createInProcessPair — round-trip via SDK Client/Server", () => {
     }
   });
 
-  it("surfaces unknown tool names as a JSON-RPC McpError on the client", async () => {
+  it("surfaces unknown tool names as a JSON-RPC error on the client", async () => {
     const pair = await createInProcessPair([echoTool()]);
     let caught: unknown;
     try {
@@ -86,9 +83,9 @@ describe("createInProcessPair — round-trip via SDK Client/Server", () => {
     }
     // Spec-canonical unknown-tool code: -32602 InvalidParams ("Unknown
     // tool: …") — `tools/call` exists, the `name` param is what's wrong.
-    expect(caught).toBeInstanceOf(McpError);
-    expect((caught as McpError).code).toBe(ErrorCode.InvalidParams);
-    expect((caught as McpError).message).toContain("does-not-exist");
+    expect(caught).toBeInstanceOf(ProtocolError);
+    expect((caught as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams);
+    expect((caught as ProtocolError).message).toContain("does-not-exist");
   });
 
   it("surfaces handler-thrown exceptions through MCP error semantics", async () => {
@@ -117,10 +114,10 @@ describe("createInProcessPair — round-trip via SDK Client/Server", () => {
   it("close() shuts both transports and is safe to call once", async () => {
     const pair = await createInProcessPair([echoTool()]);
     await pair.close();
-    // After close, listTools should fail — the transport is gone.
+    // After close, a call fails — the transport is gone.
     let caught: unknown;
     try {
-      await pair.client.listTools();
+      await pair.client.callTool({ name: "echo", arguments: { message: "hi" } });
     } catch (err) {
       caught = err;
     }
@@ -128,19 +125,22 @@ describe("createInProcessPair — round-trip via SDK Client/Server", () => {
   });
 });
 
-describe("createMcpServer — registration validation", () => {
+describe("createMcpSurface — registration validation", () => {
   it("rejects duplicate tool names eagerly", () => {
     expect(() =>
-      createMcpServer([
-        {
-          descriptor: { name: "a", inputSchema: { type: "object" } },
-          handler: async () => ({ content: [] }),
-        },
-        {
-          descriptor: { name: "a", inputSchema: { type: "object" } },
-          handler: async () => ({ content: [] }),
-        },
-      ]),
+      createMcpSurface(
+        [
+          {
+            descriptor: { name: "a", inputSchema: { type: "object" } },
+            handler: async () => ({ content: [] }),
+          },
+          {
+            descriptor: { name: "a", inputSchema: { type: "object" } },
+            handler: async () => ({ content: [] }),
+          },
+        ],
+        {},
+      ),
     ).toThrow(/duplicate/);
   });
 
@@ -159,23 +159,29 @@ describe("createMcpServer — registration validation", () => {
     // we've audited rejects whitespace; permitting it produces names that
     // round-trip badly through generated SDK symbols.
     expect(() =>
-      createMcpServer([
-        {
-          descriptor: { name: "has space", inputSchema: { type: "object" } },
-          handler: async () => ({ content: [] }),
-        },
-      ]),
+      createMcpSurface(
+        [
+          {
+            descriptor: { name: "has space", inputSchema: { type: "object" } },
+            handler: async () => ({ content: [] }),
+          },
+        ],
+        {},
+      ),
     ).toThrow(/tool name must match/);
   });
 
   it("rejects empty tool names", () => {
     expect(() =>
-      createMcpServer([
-        {
-          descriptor: { name: "", inputSchema: { type: "object" } },
-          handler: async () => ({ content: [] }),
-        },
-      ]),
+      createMcpSurface(
+        [
+          {
+            descriptor: { name: "", inputSchema: { type: "object" } },
+            handler: async () => ({ content: [] }),
+          },
+        ],
+        {},
+      ),
     ).toThrow(/tool name must match/);
   });
 
@@ -184,26 +190,30 @@ describe("createMcpServer — registration validation", () => {
     // Schema object whose root type is `"object"`. Catch this at
     // registration so misuse cannot drift into a `tools/call` failure.
     expect(() =>
-      createMcpServer([
-        {
-          descriptor: {
-            name: "bad",
-            // Cast: TS would otherwise refuse the malformed shape. We
-            // exercise the runtime guard, not the compile-time one.
-            inputSchema: { type: "string" } as never,
+      createMcpSurface(
+        [
+          {
+            descriptor: {
+              name: "bad",
+              // Cast: TS would otherwise refuse the malformed shape. We
+              // exercise the runtime guard, not the compile-time one.
+              inputSchema: { type: "string" } as never,
+            },
+            handler: async () => ({ content: [] }),
           },
-          handler: async () => ({ content: [] }),
-        },
-      ]),
+        ],
+        {},
+      ),
     ).toThrow(/inputSchema with \{ type: "object" \}/);
   });
 });
 
-describe("createMcpServer — prompts", () => {
+describe("createInProcessPair — prompts", () => {
   const prompts = {
     list: () => [{ name: "run-demo", description: "Demo", arguments: [{ name: "request" }] }],
     get: (name: string, args: Record<string, string>) => {
-      if (name !== "run-demo") throw new McpError(ErrorCode.InvalidParams, "Unknown prompt");
+      if (name !== "run-demo")
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Unknown prompt");
       return {
         messages: [
           { role: "user" as const, content: { type: "text" as const, text: args.request ?? "" } },
@@ -221,8 +231,8 @@ describe("createMcpServer — prompts", () => {
       const got = await pair.client.getPrompt({ name: "run-demo", arguments: { request: "hi" } });
       expect(got.messages[0]!.content).toEqual({ type: "text", text: "hi" });
       const error = await pair.client.getPrompt({ name: "run-other" }).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(McpError);
-      expect((error as McpError).code).toBe(ErrorCode.InvalidParams);
+      expect(error).toBeInstanceOf(ProtocolError);
+      expect((error as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams);
     } finally {
       await pair.close();
     }

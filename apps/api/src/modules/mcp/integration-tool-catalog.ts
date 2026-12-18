@@ -9,12 +9,12 @@
  */
 
 import { z } from "zod";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { PROXY_CONNECTION_STATUSES } from "../../openapi/paths/integrations.ts";
 import {
-  TOOL_DESCRIPTOR_REDUCTIONS,
   markRelayedResult,
+  TOOL_DESCRIPTOR_REDUCTIONS,
   type AppstrateRequestExtra,
+  type CallToolResult,
 } from "@appstrate/mcp-transport";
 import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/run-and-wait-client";
 import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";

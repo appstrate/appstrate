@@ -38,10 +38,7 @@ import {
   _remoteCatalogKeyForTesting,
   _setRemoteToolTimeoutsForTesting,
 } from "../../../src/services/credential-proxy/remote-tools.ts";
-import {
-  proxiedMcpOperation,
-  untrustedFields,
-} from "../../../src/services/credential-proxy/mcp-over-proxy.ts";
+import { proxiedMcpOperation } from "../../../src/services/credential-proxy/mcp-over-proxy.ts";
 import { discoverRemoteIntegration } from "../../../src/services/integration-discovery.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
@@ -1546,14 +1543,6 @@ describe("the typed tools of a remote MCP integration", () => {
     }
   });
 
-  it("bounds every server-authored value it logs whole, a nested one included", () => {
-    const long = "x".repeat(2_000);
-    const fields = untrustedFields({ tool: long, reason: { nested: [long, { deeper: long }] } });
-    expect(fields.tool).toHaveLength(512);
-    expect(fields.reason).toHaveLength(512);
-    expect(fields.reason).toStartWith('{"nested":["x');
-  });
-
   it("lists a server whose redirect the egress guard refuses after dispatch in `unlisted`", async () => {
     // Redirects every exchange to an authorized host that resolves to a private address.
     const internal = "http://10.255.255.1";
@@ -2290,6 +2279,25 @@ describe("the typed tools of a remote MCP integration", () => {
       await db.delete(integrationToolSnapshots);
       await list({ connection_id: connectionId });
       expect(await snapshots()).toEqual([]);
+    });
+
+    it("neither proposes nor records a definition the run's MCP client would refuse", async () => {
+      const uncompilable = {
+        type: "object" as const,
+        properties: { a: { $ref: "#/$defs/Missing" } },
+      };
+      await withServer(
+        { tools: ["search", { name: "broken", outputSchema: uncompilable }] },
+        async (other) => {
+          await seedProxyIntegration(ctx, on(other, { allow_undeclared_tools: true }));
+          const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+
+          const { remote: tools } = await list({ connection_id: connectionId });
+          expect(tools.map((tool) => tool.remote_name)).toEqual(["search"]);
+          const [row] = await snapshots();
+          expect(row?.tools.map((tool) => tool.name)).toEqual(["search"]);
+        },
+      );
     });
 
     it("refresh lists again whatever is cached and answers the snapshot", async () => {

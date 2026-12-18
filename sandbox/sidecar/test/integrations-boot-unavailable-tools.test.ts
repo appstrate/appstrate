@@ -7,7 +7,7 @@
  * registration (server didn't advertise one under the declared name, or no
  * free exposed name was left for it), the shortfall must
  * surface as a `warn` breadcrumb rather than the LLM silently behaving as if
- * the tool was never authorised.
+ * the tool was never authorised; a tool refused under `"*"` is named at `info`.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -67,6 +67,24 @@ describe("pushUnavailableToolBreadcrumb", () => {
     );
   });
 
+  it("says what is wrong with an invalid definition", () => {
+    const breadcrumbs: IntegrationBootBreadcrumb[] = [];
+    pushUnavailableToolBreadcrumb(
+      specWith(["search"]),
+      [
+        {
+          name: "search",
+          reason: "invalid_definition",
+          detail: "outputSchema: Invalid input: expected object, received boolean",
+        },
+      ],
+      breadcrumbs,
+    );
+    expect(breadcrumbs[0]!.message).toBe(
+      "@scope/gh [work]: 1/1 selected tool(s) unavailable: search (invalid_definition: outputSchema: Invalid input: expected object, received boolean)",
+    );
+  });
+
   it("does not quote a server-controlled name that is not a plain token, and counts it in the rest", () => {
     const breadcrumbs: IntegrationBootBreadcrumb[] = [];
     pushUnavailableToolBreadcrumb(
@@ -101,6 +119,39 @@ describe("pushUnavailableToolBreadcrumb", () => {
     );
     expect(breadcrumbs[0]!.message).toBe("@scope/gh [work]: 1/1 selected tool(s) unavailable");
     expect(breadcrumbs[0]!.data).toMatchObject({ requested: 1, missing: 1 });
+  });
+
+  it('names the tools refused under "*" at info, and at warn beside a selected loss', () => {
+    const refused = [
+      {
+        name: "search",
+        reason: "invalid_definition" as const,
+        detail: "outputSchema: Invalid input: expected object, received boolean",
+      },
+    ];
+    const alone: IntegrationBootBreadcrumb[] = [];
+    pushUnavailableToolBreadcrumb(specWith(undefined), [], alone, refused);
+    expect(alone).toEqual([
+      expect.objectContaining({
+        level: "info",
+        message:
+          "@scope/gh [work]: 1 listed tool(s) not exposed: search (invalid_definition: outputSchema: Invalid input: expected object, received boolean)",
+      }),
+    ]);
+    const beside: IntegrationBootBreadcrumb[] = [];
+    pushUnavailableToolBreadcrumb(
+      specWith(undefined),
+      [{ name: "close_issue", reason: "definition_not_approved" }],
+      beside,
+      refused,
+    );
+    expect(beside).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        message:
+          "@scope/gh [work]: 1/1 selected tool(s) unavailable, 1 listed tool(s) not exposed: close_issue (definition_not_approved), search (invalid_definition: outputSchema: Invalid input: expected object, received boolean)",
+      }),
+    ]);
   });
 
   it("is silent when nothing is unavailable", () => {

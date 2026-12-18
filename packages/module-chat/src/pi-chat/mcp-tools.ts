@@ -773,7 +773,7 @@ async function finishPlatformResult(
     toolName === "invoke_operation" && received.isError
       ? received._meta?.[ACTIVE_SPACES_META_KEY]
       : spaceId === undefined && omitsOptionalSpace(inputSchema, args)
-        ? received.structuredContent?.searched_spaces
+        ? (received.structuredContent as { searched_spaces?: unknown } | undefined)?.searched_spaces
         : undefined;
   const unrecorded = await recordResultSpaces(organization, readSpaces);
   if (unrecorded) return refusalToolResult(unrecorded, received, scope, turnBudget);

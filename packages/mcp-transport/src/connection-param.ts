@@ -7,7 +7,7 @@
  * routes a run's tools (the sidecar's McpHost, the platform's in-process tool sources).
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@modelcontextprotocol/server";
 import { sanitiseTextField } from "./sanitize.ts";
 
 /** Reserved: a tool that declares it cannot sit in a namespace served by several connections. */

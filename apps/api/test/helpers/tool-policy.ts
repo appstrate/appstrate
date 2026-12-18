@@ -2,8 +2,7 @@
 
 /** Fixtures shared by the tests of the tool policy: a tool descriptor and approval and block rows. */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import { toolDefinitionFingerprint } from "@appstrate/mcp-transport";
+import { toolDefinitionFingerprint, type Tool } from "@appstrate/mcp-transport";
 import { integrationToolApprovals, integrationToolBlocks } from "@appstrate/db/schema";
 import { recordToolSnapshot } from "../../src/services/integration-tool-snapshots.ts";
 import { db } from "./db.ts";
