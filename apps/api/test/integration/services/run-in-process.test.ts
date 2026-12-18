@@ -516,6 +516,22 @@ describe("in-process run", () => {
     expect(entries).toEqual(launchSteps);
   });
 
+  it("stores one runtime_ready step before the first assistant message, with its launch timings", async () => {
+    const runId = await seedPendingRun();
+    model.turns.push({ text: "done" });
+    await launch(runId, buildPlan());
+
+    const entries = await runTranscript(runId);
+    const ready = entries.filter((e) => e.kind === "step" && e.type === "runtime_ready");
+    expect(ready).toHaveLength(1);
+    const data = (ready[0] as { data: Record<string, unknown> }).data;
+    expect(data.total_to_ready_ms).toBeGreaterThanOrEqual(0);
+    expect(data.tool_sources_ms).toBeGreaterThanOrEqual(0);
+    expect(Number(data.total_to_ready_ms)).toBeGreaterThanOrEqual(Number(data.tool_sources_ms));
+    const firstAssistant = entries.findIndex((e) => e.kind === "message" && e.role === "assistant");
+    expect(entries.indexOf(ready[0]!)).toBeLessThan(firstAssistant);
+  });
+
   it("writes no usage row of its own on the proxy route: the llm-proxy is the producer", async () => {
     const runId = await seedPendingRun({ inferenceRoute: "proxy" });
     await launch(runId, buildPlan());
@@ -847,22 +863,6 @@ describe("a subscription model", () => {
     };
     return plan;
   }
-
-  it("stores one runtime_ready step before the first assistant message, with its launch timings", async () => {
-    const runId = await seedPendingRun();
-    model.turns.push({ text: "done" });
-    await launch(runId, buildPlan());
-
-    const entries = await runTranscript(runId);
-    const ready = entries.filter((e) => e.kind === "step" && e.type === "runtime_ready");
-    expect(ready).toHaveLength(1);
-    const data = (ready[0] as { data: Record<string, unknown> }).data;
-    expect(data.total_to_ready_ms).toBeGreaterThanOrEqual(0);
-    expect(data.tool_sources_ms).toBeGreaterThanOrEqual(0);
-    expect(Number(data.total_to_ready_ms)).toBeGreaterThanOrEqual(Number(data.tool_sources_ms));
-    const firstAssistant = entries.findIndex((e) => e.kind === "message" && e.role === "assistant");
-    expect(entries.indexOf(ready[0]!)).toBeLessThan(firstAssistant);
-  });
 
   it("asks for the container's model transport", async () => {
     const runId = await seedPendingRun({ inferenceRoute: "sidecar" });
@@ -1639,6 +1639,8 @@ describe("a run whose plan holds a local source", () => {
     workspace?: Record<string, string>;
     /** The tool definitions the integration's manifest declares: the model is given them at once. */
     declaredTools?: IntegrationSpawnSpec["declaredTools"];
+    /** The model is a subscription's: the runner reports its usage on its terminal result. */
+    subscription?: true;
     deps?: InProcessRunDeps;
   }): Promise<{ runId: string; done: Promise<void> }> {
     sandbox = useFakeSandboxBackend(options.tools);
@@ -1669,31 +1671,38 @@ describe("a run whose plan holds a local source", () => {
       .update(packages)
       .set({ draftManifest: manifest })
       .where(and(eq(packages.id, AGENT), eq(packages.orgId, ctx.orgId)));
-    const runId = await seedPendingRun();
-    const done = launch(
-      runId,
-      buildPlan({
-        bundle: buildBundle(manifest, [integration]),
-        ...(options.timeout ? { timeout: options.timeout } : {}),
-        integrations: [
-          {
-            integrationId: LOCAL,
-            namespace: "shell",
-            sourceKind: "local",
-            manifest: { name: LOCAL, version: "1.0.0" },
-            spawnEnv: {},
-            toolAllowlist: ["exec"],
-            ...(options.declaredTools ? { declaredTools: options.declaredTools } : {}),
-          },
-        ],
-      }),
-      {
-        ...(options.timeoutBootGraceMs !== undefined
-          ? { timeoutBootGraceMs: options.timeoutBootGraceMs }
-          : {}),
-        deps: { sandboxHealth: { intervalMs: 20 }, ...options.deps },
-      },
-    );
+    const runId = await seedPendingRun(options.subscription ? { inferenceRoute: "sidecar" } : {});
+    const plan = buildPlan({
+      bundle: buildBundle(manifest, [integration]),
+      ...(options.timeout ? { timeout: options.timeout } : {}),
+      integrations: [
+        {
+          integrationId: LOCAL,
+          namespace: "shell",
+          sourceKind: "local",
+          manifest: { name: LOCAL, version: "1.0.0" },
+          spawnEnv: {},
+          toolAllowlist: ["exec"],
+          ...(options.declaredTools ? { declaredTools: options.declaredTools } : {}),
+        },
+      ],
+    });
+    if (options.subscription) {
+      plan.llmConfig = {
+        ...plan.llmConfig,
+        providerId: TEST_OAUTH_PROVIDER_ID,
+        baseUrl: `${model.origin}/v1`,
+        credentialId: "cred_test",
+        credentialSource: "user",
+        payerUserId: ctx.user.id,
+      };
+    }
+    const done = launch(runId, plan, {
+      ...(options.timeoutBootGraceMs !== undefined
+        ? { timeoutBootGraceMs: options.timeoutBootGraceMs }
+        : {}),
+      deps: { sandboxHealth: { intervalMs: 20 }, ...options.deps },
+    });
     return { runId, done };
   }
 
@@ -1888,6 +1897,7 @@ describe("a run whose plan holds a local source", () => {
       const { runId, done } = await launchLocal({
         required: true,
         declaredTools,
+        subscription: true,
         tools: {
           tools: { [LOCAL]: [{ name: "exec" }] },
           definitions: listed,
@@ -1898,37 +1908,115 @@ describe("a run whose plan holds a local source", () => {
         },
         deps: { createRunner: (options) => new Gated(options) },
       });
+      // Every status the run row shows from the launch on.
+      const statuses = new Set<string>();
+      let finished = false;
+      const watch = (async () => {
+        while (!finished) {
+          const status = (await statusOf(runId))?.status;
+          if (status) statuses.add(status);
+          await Bun.sleep(2);
+        }
+      })();
       await done;
+      finished = true;
+      await watch;
 
       const [row] = await db
-        .select({ status: runs.status, error: runs.error })
+        .select({ status: runs.status, error: runs.error, usage: runs.tokenUsage })
         .from(runs)
         .where(eq(runs.id, runId));
       expect(finalizing).toBe(true);
       expect(row?.status).toBe("failed");
+      expect(statuses.has("success")).toBe(false);
       expect(JSON.stringify(row?.error)).toContain(
         `Required integration '${LOCAL}' failed to start`,
       );
       expect(JSON.stringify(row?.error)).toContain("exec: binary not found");
-      // The runner finalized (success) before the source failed, and nothing aborted its loop:
-      // the failed terminal is the sink's own, not the thrown-failure path's.
+      // The usage the model calls were metered with stays on the failed run.
+      expect(row?.usage).toMatchObject({ input_tokens: 100, output_tokens: 10 });
+      expectReleased(runId);
+    });
+
+    it("leaves the terminal to the stop when it lands while the host waits for a required source", async () => {
+      model.turns.push({ text: "done" });
+      let finalizing = false;
+      class Gated extends PiRunner {
+        override run(...[ctx]: Parameters<PiRunner["run"]>) {
+          return super.run({
+            ...ctx,
+            eventSink: {
+              ...ctx.eventSink,
+              finalize: (result) => {
+                finalizing = true;
+                return ctx.eventSink.finalize(result);
+              },
+            },
+          });
+        }
+      }
+      const { runId, done } = await launchLocal({
+        required: true,
+        declaredTools,
+        // The source never leaves `starting` within the readiness window.
+        timeoutBootGraceMs: 20_000,
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          definitions: listed,
+          state: () => ({ state: "starting" }),
+        },
+        deps: { createRunner: (options) => new Gated(options) },
+      });
+      await seen(() => finalizing, "the runner's finalize");
+      abortRun(runId);
+      await done;
+
+      // Not the required-integration failure: the stop owns the terminal, as for any loop it ends.
+      const row = await statusOf(runId);
+      expect(row?.status).not.toBe("failed");
+      expect(JSON.stringify(row?.error ?? null)).not.toContain("Required integration");
       expectReleased(runId);
     });
 
     it("does not wait for an optional source", async () => {
       model.turns.push({ text: "done" });
-      const start = startingThen({ state: "failed", error: "exec: binary not found" });
-      const began = Date.now();
+      // The source stays `starting` for the whole run: only an optional source lets it end.
       const { runId, done } = await launchLocal({
         required: false,
         declaredTools,
-        tools: { tools: { [LOCAL]: [{ name: "exec" }] }, definitions: listed, state: start.state },
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          definitions: listed,
+          state: () => ({ state: "starting" }),
+        },
       });
       await done;
 
       expect((await statusOf(runId))?.status).toBe("success");
-      expect(await completedAt(runId)).toBeLessThan(began + STARTS_FOR_MS);
       expectReleased(runId);
+    });
+
+    it("records the time its tool sources took to open before the first model request", async () => {
+      model.turns.push({ text: "done" });
+      const since = Date.now();
+      const { runId, done } = await launchLocal({
+        required: true,
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          state: () => (Date.now() - since < 300 ? { state: "starting" } : { state: "ready" }),
+        },
+      });
+      await done;
+
+      const ready = (await runTranscript(runId)).filter(
+        (e) => e.kind === "step" && e.type === "runtime_ready",
+      ) as Array<{ data: Record<string, number> }>;
+      expect(ready).toHaveLength(1);
+      // The model's first request waits for the sandbox: the source took its start to open.
+      expect(ready[0]!.data.tool_sources_ms).toBeGreaterThanOrEqual(250);
+      expect(ready[0]!.data.total_to_ready_ms).toBeGreaterThanOrEqual(
+        ready[0]!.data.tool_sources_ms!,
+      );
     });
   });
 

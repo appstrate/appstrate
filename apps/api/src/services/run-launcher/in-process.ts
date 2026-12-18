@@ -170,6 +170,14 @@ async function drainWithin(pending: Promise<void>, budgetMs: number): Promise<vo
   }
 }
 
+/** Resolves `null` once `signal` is aborted (at once when it already is). */
+function abortedSignal(signal: AbortSignal): Promise<null> {
+  return new Promise((resolve) => {
+    if (signal.aborted) resolve(null);
+    else signal.addEventListener("abort", () => resolve(null), { once: true });
+  });
+}
+
 /** What a required integration that did not start fails its run with. */
 function requiredFailure(integrationId: string, error: unknown): Error {
   return error instanceof SandboxStoppedError
@@ -467,17 +475,17 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           // A success is declared only once every required source has become ready: a loop that
           // ended before its sandbox reported is judged by the sandbox's outcome.
           if (result.status === "success" && sources) {
-            const unready = await sources.settleRequired();
+            const unready = await Promise.race([
+              sources.settleRequired(),
+              abortedSignal(loop.signal),
+            ]);
+            // A stop or the run's timeout ended the wait: the abort's own path names the
+            // terminal, as it does for a loop aborted anywhere else.
+            if (loop.signal.aborted) return;
             if (unready) {
-              const failure = requiredFailure(unready.integrationId, unready.error);
-              loopFailure ??= failure;
-              // No `outputs/` sweep, as for a run a required source's failure aborts mid-loop:
-              // the runner finalizes neither, and the failure is the run's whole outcome.
-              await opened.finalize({
-                ...result,
-                status: "failed",
-                error: { message: failure.message },
-              });
+              // The run then ends as one a required source's failure aborts mid-loop: nothing is
+              // finalized here, and the failure thrown below is the run's whole outcome.
+              loopFailure ??= requiredFailure(unready.integrationId, unready.error);
               return;
             }
           }
@@ -547,8 +555,10 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             ),
             // A sandbox lost mid-run fails the run with its own error; anything else, as an
             // integration that did not start.
-            onRequiredFailure: (integrationId, error) =>
-              fail(requiredFailure(integrationId, error)),
+            // A source ended by the loop's own abort (a stop, the timeout) did not fail.
+            onRequiredFailure: (integrationId, error) => {
+              if (!loop.signal.aborted) fail(requiredFailure(integrationId, error));
+            },
             workspace,
             ...(backend
               ? {
