@@ -196,7 +196,7 @@ const ACCEPTED_ADVISORIES: AcceptedAdvisory[] = [
     reason:
       "Dev tree only — sole consumer is express-rate-limit inside @modelcontextprotocol/sdk, a " +
       "devDependency of packages/mcp-transport whose v1 client plays a real 2025 MCP client in " +
-      "test/dual-era.test.ts. No shipped code imports it.",
+      "test/server.test.ts. No shipped code imports it.",
     expires: "2026-12-31",
   },
 

@@ -2,7 +2,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
-import { createServer } from "../src/dual-era.ts";
+import { createServer } from "../src/server.ts";
 import { parseMcpPost, serveStatelessPost } from "../src/streamable-post.ts";
 import type { AppstrateRequestExtra } from "../src/surface.ts";
 

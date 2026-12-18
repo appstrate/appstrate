@@ -23,9 +23,9 @@ import type {
   AppstrateToolDefinition,
   McpServerOptions,
 } from "./surface.ts";
-import { createServer } from "./dual-era.ts";
+import { createServer } from "./server.ts";
 
-export { serveDualEraPost, serveModernPost } from "./dual-era.ts";
+export { serveDualEraPost, serveModernPost } from "./server.ts";
 export { isMcpToolName } from "./surface.ts";
 export type {
   AppstratePromptProvider,

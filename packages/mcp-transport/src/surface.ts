@@ -3,7 +3,7 @@
 
 /**
  * The era-neutral half of an Appstrate MCP server: tool and provider types,
- * registration checks and one async handler per MCP method, which `createServer` (`dual-era.ts`)
+ * registration checks and one async handler per MCP method, which `createServer` (`server.ts`)
  * registers on the v2 SDK server.
  */
 

@@ -23,7 +23,7 @@ import { MODERN_PROTOCOL_VERSION } from "./client.ts";
 export { forgetProtocolEras, MODERN_PROTOCOL_VERSION } from "./client.ts";
 /** The engine a served tool's `structuredContent` is checked with, for a test of a tool's `outputSchema`. */
 export { compileOutputSchema } from "./output-schema-compiler.ts";
-import { createServer } from "./dual-era.ts";
+import { createServer } from "./server.ts";
 import { parseMcpPost, serveStatelessPost, withBody } from "./streamable-post.ts";
 import type {
   AppstrateRequestExtra,
