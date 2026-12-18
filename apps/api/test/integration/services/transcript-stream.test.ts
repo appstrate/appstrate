@@ -8,13 +8,18 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
 import { createNotifyTriggers } from "@appstrate/db/notify";
+import { runs } from "@appstrate/db/schema";
+import { eq } from "drizzle-orm";
 import type { TranscriptEntryBody, TranscriptStreamFrame } from "@appstrate/core/transcript";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedAgent, seedRun } from "../../helpers/seed.ts";
 import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
 import { activeSubscriberCount, initRealtime } from "../../../src/services/realtime.ts";
-import { appendTranscriptEntries } from "../../../src/services/state/transcript.ts";
+import {
+  appendTranscriptEntries,
+  listTranscriptEntries,
+} from "../../../src/services/state/transcript.ts";
 import { openTranscriptLive } from "../../../src/services/transcript-live.ts";
 import { startTranscriptStream } from "../../../src/services/transcript-stream.ts";
 
@@ -149,5 +154,88 @@ describe("startTranscriptStream", () => {
     expect(names).not.toContain("partial");
     expect(names).not.toContain("delta");
     expect(names.indexOf("entry:message")).toBeLessThan(names.indexOf("settled"));
+  });
+
+  /** The stored-entries read, failing on the calls `failOn` names (1-based) and real otherwise. */
+  const failingRead =
+    (failOn: Set<number>, emptyOn: Set<number> = new Set()): typeof listTranscriptEntries =>
+    async (...args) => {
+      calls += 1;
+      if (failOn.has(calls)) throw new Error("injected read failure");
+      if (emptyOn.has(calls)) return [];
+      return listTranscriptEntries(...args);
+    };
+  let calls = 0;
+  beforeEach(() => {
+    calls = 0;
+  });
+
+  const positions = (frames: TranscriptStreamFrame[]): number[] =>
+    frames.flatMap((frame) => (frame.event === "entry" ? [Number(frame.data.id)] : []));
+
+  it("stops without `end` on a failed read, and a resume from the last position misses nothing", async () => {
+    const frames: TranscriptStreamFrame[] = [];
+    let failures = 0;
+    // Call 1 is the start's read (empty store); call 2, the first notification's, fails.
+    const stop = await startTranscriptStream({
+      id: "transcript-read-fails",
+      scope: { orgId: ctx.orgId },
+      owner: { runId },
+      withheld: new Set(),
+      afterId: undefined,
+      send: (frame) => frames.push(frame),
+      drained: () => Promise.resolve(),
+      listEntries: failingRead(new Set([2])),
+      onFailure: () => failures++,
+    });
+    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [say("one")]);
+    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [say("two")]);
+    for (let i = 0; i < 100 && failures === 0; i++) await Bun.sleep(20);
+    await Bun.sleep(200);
+
+    expect(failures).toBe(1);
+    expect(frames.map((frame) => frame.event)).not.toContain("end");
+    expect(positions(frames)).toEqual([]);
+    expect(activeSubscriberCount()).toBe(0);
+    await stop();
+
+    const resumed: TranscriptStreamFrame[] = [];
+    const stopResumed = await startTranscriptStream({
+      id: "transcript-resumed",
+      scope: { orgId: ctx.orgId },
+      owner: { runId },
+      withheld: new Set(),
+      afterId: positions(frames).at(-1),
+      send: (frame) => resumed.push(frame),
+      drained: () => Promise.resolve(),
+    });
+    expect(positions(resumed)).toHaveLength(2);
+    expect(positions(resumed)[0]!).toBeLessThan(positions(resumed)[1]!);
+    await stopResumed();
+  });
+
+  it("does not send `end` before every stored entry was sent when a read fails as the run ends", async () => {
+    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [say("one"), say("two")]);
+    const frames: TranscriptStreamFrame[] = [];
+    let failures = 0;
+    // Call 1 (the start) reads nothing; call 2, the one the run's end triggers, fails.
+    const stop = await startTranscriptStream({
+      id: "transcript-run-ended-fails",
+      scope: { orgId: ctx.orgId },
+      owner: { runId },
+      withheld: new Set(),
+      afterId: undefined,
+      send: (frame) => frames.push(frame),
+      drained: () => Promise.resolve(),
+      listEntries: failingRead(new Set([2]), new Set([1])),
+      onFailure: () => failures++,
+    });
+    await db.update(runs).set({ status: "success" }).where(eq(runs.id, runId));
+    for (let i = 0; i < 100 && failures === 0; i++) await Bun.sleep(20);
+
+    expect(failures).toBe(1);
+    expect(frames.map((frame) => frame.event)).not.toContain("end");
+    expect(positions(frames)).toEqual([]);
+    await stop();
   });
 });

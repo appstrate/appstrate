@@ -8,13 +8,18 @@
  * run its reader may not be given (`TranscriptWithheld`).
  *
  * No gap, no duplicate. Positions commit in order per owner (`appendTranscriptEntries` serializes
- * an owner's appends), so a position past the last one sent never leaves an earlier one to come.
- * The two live sources are subscribed BEFORE the stored entries are read:
- * the appends (`transcript_entry_insert`, positions only) and the host's frames (pub/sub, see
- * `transcript-live.ts`). What they deliver while the store is paged is held, then handled in
- * arrival order once the page is sent; an append is read by its position and skipped when that
- * position was sent already. A `settled` frame first reads what was stored since the last entry
- * sent, so the message's entry always precedes it.
+ * an owner's appends), so reading what is stored after the last position sent can never skip one,
+ * and the last position sent is the only cursor. The two live sources are subscribed BEFORE the
+ * stored entries are read: the appends (`transcript_entry_insert`, positions only) and the host's
+ * frames (pub/sub, see `transcript-live.ts`). What they deliver while the store is paged is held,
+ * then handled in arrival order once the page is sent. An append is only a signal that the
+ * transcript moved: it reads what is stored after the last position sent (nothing when that
+ * position is already past it). A `settled` frame does the same first, so the message's entry
+ * always precedes it.
+ *
+ * A failed read never moves the cursor past an entry it missed, and is never swallowed: the stream
+ * stops and tells its caller (`onFailure`), which closes the connection WITHOUT `end`, so the
+ * client reconnects and resumes from the last entry it holds.
  *
  * A run's transcript is finite: once the run is terminal, the stream sends what was stored since
  * the last entry sent, then `end`, and stops. A run's entries are all stored before its terminal
@@ -39,7 +44,6 @@ import { addTranscriptSubscriber, removeSubscriber } from "./realtime.ts";
 import { readRunStatus } from "./state/runs.ts";
 import {
   listTranscriptEntries,
-  readTranscriptEntry,
   type TranscriptReadOwner,
   type TranscriptWithheld,
 } from "./state/transcript.ts";
@@ -73,6 +77,13 @@ export interface TranscriptStreamParams {
   drained: () => Promise<void>;
   /** Aborted when the subscriber goes away: the start ends, and nothing it opened stays open. */
   signal?: AbortSignal;
+  /**
+   * Called once, after the stream stopped itself, when a read failed: the caller closes the
+   * subscriber without `end`, so that it resumes from the last entry it was sent.
+   */
+  onFailure?: () => void;
+  /** The stored-entries read; the database one unless a test injects another. */
+  listEntries?: typeof listTranscriptEntries;
 }
 
 /** Is `owner` a run that reached a terminal status? */
@@ -89,12 +100,12 @@ async function runEnded(scope: OrgScope, owner: TranscriptReadOwner): Promise<bo
 export async function startTranscriptStream(
   params: TranscriptStreamParams,
 ): Promise<() => Promise<void>> {
-  const { id, scope, owner, withheld, afterId, send, drained, signal } = params;
+  const { id, scope, owner, withheld, afterId, send, drained, signal, onFailure } = params;
+  const listEntries = params.listEntries ?? listTranscriptEntries;
   // Gone before it started (the route closes a stream whose authorization failed before it
   // starts it): the abort listener below would never fire, and the whole transcript would page.
   if (signal?.aborted) return () => Promise.resolve();
   const floor = afterId ?? 0;
-  const sent = new Set<number>();
   let lastSent = floor;
   /** Per message key, the last `seq` forwarded. */
   const forwarded = new Map<string, number>();
@@ -109,9 +120,8 @@ export async function startTranscriptStream(
 
   const sendEntry = (entry: TranscriptEntry): void => {
     const position = Number(entry.id);
-    if (position <= floor || sent.has(position)) return;
-    sent.add(position);
-    if (position > lastSent) lastSent = position;
+    if (position <= lastSent) return;
+    lastSent = position;
     send({ event: "entry", data: toPublicTranscriptEntry(entry) });
   };
 
@@ -119,7 +129,7 @@ export async function startTranscriptStream(
   const catchUp = async (): Promise<void> => {
     for (;;) {
       if (stopped || signal?.aborted) return;
-      const page = await listTranscriptEntries(
+      const page = await listEntries(
         scope,
         owner,
         { afterId: lastSent, limit: PAGE_SIZE },
@@ -200,9 +210,8 @@ export async function startTranscriptStream(
       send({ event: "end", data: "" });
       return stop();
     }
-    if (input.id <= floor || sent.has(input.id)) return;
-    const entry = await readTranscriptEntry(scope, owner, input.id, withheld);
-    if (entry && !stopped) sendEntry(entry);
+    if (input.id <= lastSent) return;
+    await catchUp();
   };
 
   const enqueue = (input: LiveInput): void => {
@@ -212,11 +221,14 @@ export async function startTranscriptStream(
       return;
     }
     chain = chain.then(() =>
-      handle(input).catch((err: unknown) => {
-        logger.warn("transcript stream: a live frame failed", {
+      handle(input).catch(async (err: unknown) => {
+        if (stopped) return;
+        logger.warn("transcript stream: a read failed, the stream stops", {
           subscriberId: id,
           error: getErrorMessage(err),
         });
+        await stop();
+        onFailure?.();
       }),
     );
   };

@@ -140,6 +140,9 @@ export function followRunTranscript(
           if (frame.event === "entry" && !stopped) onEntry(frame.data);
         },
         drained: async () => {},
+        onFailure: () => {
+          logger.warn("realtime: run transcript follow stopped on a failed read", { runId });
+        },
       });
       if (stopped) await stop();
       else stopStream = stop;

@@ -568,6 +568,8 @@ type StreamSubscription =
         send: (frame: TranscriptStreamFrame) => void,
         drained: () => Promise<void>,
         signal: AbortSignal,
+        /** The stream failed and stopped itself: close without `end`, the client reconnects. */
+        fail: () => void,
       ) => Promise<() => Promise<void>>;
     };
 
@@ -737,7 +739,7 @@ function openRealtimeStream(
     let stopTranscript: (() => Promise<void>) | undefined;
     const transcriptStarted =
       subscription.kind === "transcript"
-        ? subscription.start(subId, sendTranscript, drained, startAbort.signal).then(
+        ? subscription.start(subId, sendTranscript, drained, startAbort.signal, end).then(
             (stop) => {
               stopTranscript = stop;
               if (ended || stream.aborted) void stop();
@@ -1015,7 +1017,7 @@ function transcriptSubscription(
 ): StreamSubscription {
   return {
     kind: "transcript",
-    start: (subId, send, drained, signal) =>
+    start: (subId, send, drained, signal, fail) =>
       startTranscriptStream({
         id: subId,
         scope: { orgId },
@@ -1025,6 +1027,7 @@ function transcriptSubscription(
         send,
         drained,
         signal,
+        onFailure: fail,
       }),
   };
 }
