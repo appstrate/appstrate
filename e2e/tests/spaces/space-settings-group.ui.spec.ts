@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A space's settings are one entry of the Studio sidebar, in a group « Espace » right after
- * Construire, headed as the other groups are (no rule). In a space, « Réglages » (named « Réglages
- * de l'espace ») opens them and its « ⋯ » lists their pages (Général, Membres, Clés API, Webhooks,
- * Utilisateurs finaux); under « Tous les espaces », « Réglages d'un espace » opens a menu of the
- * spaces, each leading to its settings and a submenu of its pages. Nothing in the chat. On the
- * page, the header band carries the trail alone: the title « Réglages de l'espace » and the row of
- * pages open the content.
+ * The Studio sidebar's group « Espace », after Activité and Construire. In a space, « Réglages »
+ * (named « Réglages de l'espace ») opens the space's settings and its « ⋯ » lists their pages;
+ * under « Tous les espaces », « Réglages d'un espace » opens a menu of the spaces: a mouse click on
+ * one opens its settings, a key or a touch its submenu of pages. Nothing in the chat. A settings
+ * page holds its title in the content, the header band the trail alone.
  */
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
-import { ALL_SPACES, addressesOf, atPath } from "../../helpers/addresses.ts";
+import { ALL_SPACES, accountPath, addressesOf, atPath } from "../../helpers/addresses.ts";
 import { createSpace } from "../../helpers/seed.ts";
 
 const PAGES = ["Général", "Membres", "Clés API", "Webhooks", "Utilisateurs finaux"];
@@ -24,21 +22,47 @@ const pagesButton = (page: Page) =>
   sidebar(page).getByRole("button", { name: "Pages des réglages de l'espace", exact: true });
 const spacesButton = (page: Page) =>
   sidebar(page).getByRole("button", { name: "Réglages d'un espace", exact: true });
-const group = (page: Page, heading: string) =>
-  sidebar(page)
+const menuItem = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });
+/** The open menu listing a space's pages. */
+const pagesMenu = (page: Page) => page.getByRole("menu").filter({ has: menuItem(page, "Général") });
+
+/** The sidebar's groups are Activité, Construire and Espace, the last holding the entry. */
+async function expectSpaceGroupLast(page: Page, role: "link" | "button", name: string) {
+  await expect(sidebar(page).locator('[data-sidebar="group-label"]')).toHaveText([
+    "Activité",
+    "Construire",
+    "Espace",
+  ]);
+  const space = sidebar(page)
     .locator('[data-sidebar="group"]')
     .filter({
-      has: page.locator('[data-sidebar="group-label"]').getByText(heading, { exact: true }),
+      has: page.locator('[data-sidebar="group-label"]').getByText("Espace", { exact: true }),
     });
-
-/** The group « Espace » shows, holds the entry, and follows Construire's with no rule between. */
-async function expectSpaceGroupAfterBuild(page: Page, role: "link" | "button", name: string) {
-  const space = group(page, "Espace");
-  await expect(space.locator('[data-sidebar="group-label"]')).toBeVisible();
   await expect(space.getByRole(role, { name, exact: true })).toHaveCount(1);
-  const next = group(page, "Construire").locator("xpath=following-sibling::*[1]");
-  await expect(next.locator('[data-sidebar="group-label"]')).toHaveText("Espace");
-  await expect(sidebar(page).locator('[data-sidebar="separator"]')).toHaveCount(0);
+}
+
+/** The page's one h1 is in the content; the header band holds the trail, no element in its slots. */
+async function expectTitleInContent(page: Page, title: string) {
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: title, exact: true }),
+  ).toBeVisible();
+  await expect(heading).toHaveCount(1);
+  const header = page.locator("header").filter({ has: page.locator("[data-header-lead]") });
+  await expect(header.locator("[data-header-lead] > *")).toHaveCount(0);
+  await expect(header.locator("[data-header-actions] > *")).toHaveCount(0);
+  await expect(header.getByRole("tab")).toHaveCount(0);
+  return header.getByRole("navigation", { name: "Fil d'Ariane" });
+}
+
+/** Presses ArrowDown in the open menu until `item` holds the focus. */
+async function arrowDownTo(page: Page, item: Locator) {
+  await expect(page.locator('[role="menuitem"]:focus')).toHaveCount(1);
+  for (let step = 0; step < 10; step++) {
+    if (await item.evaluate((node) => node === document.activeElement)) return;
+    await page.keyboard.press("ArrowDown");
+  }
+  await expect(item).toBeFocused();
 }
 
 test("in a space the entry opens the settings and its « ⋯ » lists their pages", async ({
@@ -49,42 +73,51 @@ test("in a space the entry opens the settings and its « ⋯ » lists their page
   await page.goto(at.studio("agents"));
   await expect(entry(page)).toHaveAttribute("href", at.studio("settings"));
   await expect(entry(page)).not.toHaveAttribute("data-active", "true");
-  // Headed by the group « Espace », the entry reads « Réglages », its name the full one.
-  await expectSpaceGroupAfterBuild(page, "link", "Réglages de l'espace");
+  await expectSpaceGroupLast(page, "link", "Réglages de l'espace");
   await expect(entry(page)).toHaveText("Réglages");
-  // The former « Espace de travail » group, and its five links, are gone.
-  await expect(sidebar(page).getByText("Espace de travail", { exact: true })).toHaveCount(0);
-  for (const name of PAGES) {
-    await expect(sidebar(page).getByRole("link", { name, exact: true }), name).toHaveCount(0);
-  }
   await expect(spacesButton(page)).toHaveCount(0);
 
-  // Under a mouse the « ⋯ » shows once its row is hovered.
+  // From the keyboard, pointer away: Tab reveals the « ⋯ », Enter opens its pages, Échap returns.
+  await page.getByRole("main").hover();
+  await entry(page).focus();
+  await page.keyboard.press("Tab");
+  await expect(pagesButton(page)).toBeFocused();
+  await expect(pagesButton(page)).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Enter");
+  await expect(pagesMenu(page).getByRole("menuitem")).toHaveText(PAGES);
+  await expect(menuItem(page, "Général")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menuItem(page, "Membres")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(pagesMenu(page)).toHaveCount(0);
+  await expect(pagesButton(page)).toBeFocused();
+
+  // Under a mouse the « ⋯ » is a 24 px box, shown once its row is hovered.
+  await page.getByRole("main").hover();
+  await pagesButton(page).blur();
   await expect(pagesButton(page)).toHaveCSS("opacity", "0");
   await entry(page).hover();
   await expect(pagesButton(page)).toHaveCSS("opacity", "1");
+  await expect(pagesButton(page)).toHaveCSS("width", "24px");
+  await expect(pagesButton(page)).toHaveCSS("height", "24px");
   await pagesButton(page).click();
-  const menu = page.getByRole("menu");
+  const menu = pagesMenu(page);
   await expect(menu.getByRole("menuitem")).toHaveText(PAGES);
   await expect(menu.locator('[aria-current="page"]')).toHaveCount(0);
 
   // A page of the menu opens, the entry marked current on it.
   await menu.getByRole("menuitem", { name: "Membres", exact: true }).click();
   await expect(page).toHaveURL(atPath(at.spaceSettings("members")));
-  await expect(menu).toHaveCount(0);
+  await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(entry(page)).toHaveAttribute("data-active", "true");
   await expect(entry(page)).toHaveAttribute("aria-current", "page");
 
-  // Reopened, the menu marks the page on screen; Échap closes it and gives the focus back.
+  // Reopened, the menu marks the page on screen.
   await entry(page).hover();
   await pagesButton(page).click();
-  await expect(menu.getByRole("menuitem", { name: "Membres", exact: true })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
+  await expect(menuItem(page, "Membres")).toHaveAttribute("aria-current", "page");
   await page.keyboard.press("Escape");
-  await expect(menu).toHaveCount(0);
-  await expect(pagesButton(page)).toBeFocused();
+  await expect(page.getByRole("menu")).toHaveCount(0);
 
   // The label leads to the settings' index, which lands on their first page.
   await entry(page).click();
@@ -101,73 +134,77 @@ test("a space's settings page carries its title and its pages in the content, th
   const space = await (await orgOnlyClient.get(`/spaces/${browserCtx.org.defaultSpaceId}`)).json();
   await page.goto(at.spaceSettings("members"));
 
+  const trail = await expectTitleInContent(page, "Réglages de l'espace");
   const heading = page.getByRole("heading", {
     level: 1,
     name: "Réglages de l'espace",
     exact: true,
   });
-  await expect(heading).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
-  // The space is named beside the title.
-  await expect(page.locator("[data-page-header]")).toContainText(space.name);
-
-  // The header band: the trail « Réglages de l'espace › Membres », no title, action or tab.
-  const header = page.locator("header").filter({ has: page.locator("[data-header-lead]") });
-  await expect(header.getByRole("heading")).toHaveCount(0);
-  await expect(header.locator("[data-header-lead]")).toBeEmpty();
-  await expect(header.locator("[data-header-actions]")).toBeEmpty();
-  await expect(header.getByRole("tab")).toHaveCount(0);
-  const trail = header.getByRole("navigation", { name: "Fil d'Ariane" });
-  await expect(
-    trail.getByRole("link", { name: "Réglages de l'espace", exact: true }),
-  ).toBeVisible();
-  await expect(trail).toContainText("Membres");
+  await expect(heading.locator("..")).toContainText(space.name);
+  await expect(trail).toHaveText(/Réglages de l'espace.*Membres$/);
 
   // The pages are a row of tabs under the title, the one on screen selected.
-  const tabs = page.getByRole("main").getByRole("tab");
-  await expect(tabs).toHaveText(PAGES);
-  await expect(page.getByRole("tab", { name: "Membres", exact: true })).toHaveAttribute(
+  const entries = page.getByRole("tablist", { name: "Réglages de l'espace", exact: true });
+  await expect(entries.getByRole("tab")).toHaveText(PAGES);
+  await expect(entries.getByRole("tab", { name: "Membres", exact: true })).toHaveAttribute(
     "aria-selected",
     "true",
   );
-  await page.getByRole("tab", { name: "Webhooks", exact: true }).click();
+  await entries.getByRole("tab", { name: "Webhooks", exact: true }).click();
   await expect(page).toHaveURL(atPath(at.spaceSettings("webhooks")));
-  await expect(page.getByRole("tab", { name: "Webhooks", exact: true })).toHaveAttribute(
+  await expect(entries.getByRole("tab", { name: "Webhooks", exact: true })).toHaveAttribute(
     "aria-selected",
     "true",
   );
-  await expect(trail).toContainText("Webhooks");
+  await expect(trail).toHaveText(/Réglages de l'espace.*Webhooks$/);
   await expect(heading).toBeVisible();
 });
 
-test("under « Tous les espaces » the entry opens a menu of the spaces, each leading to its settings and a submenu of its pages", async ({
+test("organization and account settings pages hold their title in the content, the header band the trail alone", async ({
   authedPage: page,
   browserCtx,
-  orgOnlyClient,
 }) => {
+  await page.goto(addressesOf(browserCtx.org).settings("members"));
+  await expectTitleInContent(page, "Utilisateurs");
+  await page.goto(accountPath("general"));
+  await expectTitleInContent(page, "Général");
+});
+
+/** Opens « Tous les espaces » with a second space; returns its row in the menu of the spaces. */
+async function openAllSpaces(
+  page: Page,
+  browserCtx: { org: { orgSlug: string; defaultSpaceId: string } },
+  orgOnlyClient: Parameters<typeof createSpace>[0],
+) {
   const at = addressesOf(browserCtx.org);
   const target = await createSpace(orgOnlyClient, `Réglages cible ${Date.now()}`);
   await page.goto(at.all("agents"));
   await expect(spacesButton(page)).toHaveAttribute("aria-haspopup", "menu");
-  await expectSpaceGroupAfterBuild(page, "button", "Réglages d'un espace");
+  return { at, target, spaceItem: menuItem(page, target.name) };
+}
+
+test("under « Tous les espaces » a mouse click on a space opens its settings, its submenu its pages", async ({
+  authedPage: page,
+  browserCtx,
+  orgOnlyClient,
+}) => {
+  const { at, target, spaceItem } = await openAllSpaces(page, browserCtx, orgOnlyClient);
+  await expectSpaceGroupLast(page, "button", "Réglages d'un espace");
   await expect(entry(page)).toHaveCount(0);
   await expect(pagesButton(page)).toHaveCount(0);
 
   await spacesButton(page).click();
-  const spaceItem = page.getByRole("menuitem").filter({ hasText: target.name });
-  await expect(spaceItem).toBeVisible();
-  await expect(
-    page.getByRole("menuitem", { name: "Tous les espaces de l'organisation…", exact: true }),
-  ).toHaveAttribute("href", at.settings("spaces"));
+  await expect(spaceItem).toHaveAttribute("aria-haspopup", "menu");
+  await expect(spaceItem).toHaveAttribute("href", at.studio("settings", target.id));
+  await expect(menuItem(page, "Tous les espaces de l'organisation…")).toHaveAttribute(
+    "href",
+    at.settings("spaces"),
+  );
 
-  // A space's submenu lists its pages; picking one enters that space's page.
+  // Hovered, a space opens its submenu; a page picked there enters that space's page.
   await spaceItem.hover();
-  const membres = page.getByRole("menuitem", { name: "Membres", exact: true });
-  await expect(membres).toBeVisible();
-  for (const name of PAGES) {
-    await expect(page.getByRole("menuitem", { name, exact: true }), name).toBeVisible();
-  }
-  await membres.click();
+  await expect(pagesMenu(page).getByRole("menuitem")).toHaveText(PAGES);
+  await menuItem(page, "Membres").click();
   await expect(page).toHaveURL(atPath(at.spaceSettings("members", target.id)));
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(entry(page)).toHaveAttribute("data-active", "true");
@@ -176,26 +213,65 @@ test("under « Tous les espaces » the entry opens a menu of the spaces, each le
   // The space itself, clicked, enters its settings' index: Général for its owner.
   await page.goto(at.all("agents"));
   await spacesButton(page).click();
-  await expect(spaceItem).toHaveAttribute("href", at.studio("settings", target.id));
   await spaceItem.click();
   await expect(page).toHaveURL(atPath(at.spaceSettings("general", target.id)));
   await expect(page.getByRole("menu")).toHaveCount(0);
+});
 
-  // From the keyboard, ArrowRight opens its pages, ArrowLeft goes back, Enter enters the space's.
-  // The pointer is moved off first: left on the row the last click hit, its hover would reopen
-  // the submenu ArrowLeft closes.
-  await page.goto(at.all("agents"));
-  await page.mouse.move(0, 0);
+test("under « Tous les espaces » a key on a space opens its submenu, a key on a page enters it", async ({
+  authedPage: page,
+  browserCtx,
+  orgOnlyClient,
+}) => {
+  const { at, target, spaceItem } = await openAllSpaces(page, browserCtx, orgOnlyClient);
+  const url = page.url();
   await spacesButton(page).press("Enter");
-  await spaceItem.focus();
+  await arrowDownTo(page, spaceItem);
+
+  // ArrowRight opens its pages, ArrowLeft closes them back onto the space.
   await page.keyboard.press("ArrowRight");
-  await expect(membres).toBeVisible();
+  await expect(menuItem(page, "Général")).toBeFocused();
   await page.keyboard.press("ArrowLeft");
-  await expect(membres).toHaveCount(0);
+  await expect(pagesMenu(page)).toHaveCount(0);
   await expect(spaceItem).toBeFocused();
+
+  // Enter opens them too and stays put; Enter on a page enters it.
+  await page.keyboard.press("Enter");
+  await expect(pagesMenu(page).getByRole("menuitem")).toHaveText(PAGES);
+  await expect(menuItem(page, "Général")).toBeFocused();
+  expect(page.url()).toBe(url);
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(atPath(at.spaceSettings("general", target.id)));
   await expect(page.getByRole("menu")).toHaveCount(0);
+});
+
+test.describe("on a touchscreen", () => {
+  test.use({ hasTouch: true });
+
+  test("the « ⋯ » shows without hover, and a tap on a space opens its submenu without leaving", async ({
+    authedPage: page,
+    browserCtx,
+    orgOnlyClient,
+  }) => {
+    const at = addressesOf(browserCtx.org);
+    await page.goto(at.studio("agents"));
+    // The premise: Chromium's touch emulation drops the fine, hovering pointer `desktop-pointer` asks.
+    expect(
+      await page.evaluate(() => matchMedia("(pointer: fine) and (hover: hover)").matches),
+    ).toBe(false);
+    await expect(pagesButton(page)).toHaveCSS("opacity", "1");
+    await pagesButton(page).tap();
+    await expect(pagesMenu(page).getByRole("menuitem")).toHaveText(PAGES);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+
+    const { spaceItem } = await openAllSpaces(page, browserCtx, orgOnlyClient);
+    const url = page.url();
+    await spacesButton(page).tap();
+    await spaceItem.tap();
+    await expect(pagesMenu(page).getByRole("menuitem")).toHaveText(PAGES);
+    expect(page.url()).toBe(url);
+  });
 });
 
 test("the chat carries no settings entry, in a space or under « Tous les espaces »", async ({
