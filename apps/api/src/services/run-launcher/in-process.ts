@@ -63,7 +63,11 @@ import { orderedRunSink, type OrderedRunSink } from "./transcript-order.ts";
 import { openTranscriptLive, type TranscriptLiveHost } from "../transcript-live.ts";
 import { recordRunStep, type TranscriptStep } from "../state/transcript.ts";
 import { readRunStatus } from "../state/runs.ts";
-import { openRunToolSources, type RunToolHost } from "../run-loop/tool-sources/index.ts";
+import {
+  openRunToolSources,
+  type RunToolHost,
+  type RunToolSources,
+} from "../run-loop/tool-sources/index.ts";
 import {
   createRunResourceResolver,
   describeRunResources,
@@ -164,6 +168,13 @@ async function drainWithin(pending: Promise<void>, budgetMs: number): Promise<vo
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** What a required integration that did not start fails its run with. */
+function requiredFailure(integrationId: string, error: unknown): Error {
+  return error instanceof SandboxStoppedError
+    ? error
+    : new RequiredIntegrationUnavailableError(integrationId, error);
 }
 
 /** A required integration that did not start: the run stops, naming it. */
@@ -398,7 +409,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   const owner: LargeResultOwner = { orgId, spaceId, kind: "run", id: runId };
   let slot: { release(): void } | undefined;
   let heartbeat: { stop(): void } | undefined;
-  let sources: { close(): Promise<void> } | undefined;
+  let sources: Pick<RunToolSources, "settleRequired" | "close"> | undefined;
   // The run's sandbox while it starts or runs: stopped before the run's release.
   let sandbox: { opening: Promise<SandboxSession>; backend: SandboxBackend } | undefined;
   // The run's published files, when its sandbox gives it a workspace.
@@ -451,6 +462,23 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...opened,
       async finalize(result: TerminalRunResult) {
         try {
+          // A success is declared only once every required source has become ready: a loop that
+          // ended before its sandbox reported is judged by the sandbox's outcome.
+          if (result.status === "success" && sources) {
+            const unready = await sources.settleRequired();
+            if (unready) {
+              const failure = requiredFailure(unready.integrationId, unready.error);
+              loopFailure ??= failure;
+              // No `outputs/` sweep, as for a run a required source's failure aborts mid-loop:
+              // the runner finalizes neither, and the failure is the run's whole outcome.
+              await opened.finalize({
+                ...result,
+                status: "failed",
+                error: { message: failure.message },
+              });
+              return;
+            }
+          }
           const artifacts = publisher
             ? await publisher.sweep((step) => opened.handle(transcriptEntryEvent(runId, step)))
             : null;
@@ -517,11 +545,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             // A sandbox lost mid-run fails the run with its own error; anything else, as an
             // integration that did not start.
             onRequiredFailure: (integrationId, error) =>
-              fail(
-                error instanceof SandboxStoppedError
-                  ? error
-                  : new RequiredIntegrationUnavailableError(integrationId, error),
-              ),
+              fail(requiredFailure(integrationId, error)),
             workspace,
             ...(backend
               ? {

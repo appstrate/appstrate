@@ -15,7 +15,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { files, llmUsage, packages, runs, type RunArtifactsSummary } from "@appstrate/db/schema";
 import { encrypt } from "@appstrate/connect";
-import { OAUTH_REFRESH_LEAD_MS } from "@appstrate/core/sidecar-types";
+import { OAUTH_REFRESH_LEAD_MS, type IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import { PLATFORM_MODEL_TRANSPORT, PiRunner, type PiRunnerOptions } from "@appstrate/runner-pi";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
@@ -1621,6 +1621,8 @@ describe("a run whose plan holds a local source", () => {
     timeoutBootGraceMs?: number;
     /** The runner gives the run its workspace, holding these files when the sandbox starts. */
     workspace?: Record<string, string>;
+    /** The tool definitions the integration's manifest declares: the model is given them at once. */
+    declaredTools?: IntegrationSpawnSpec["declaredTools"];
     deps?: InProcessRunDeps;
   }): Promise<{ runId: string; done: Promise<void> }> {
     sandbox = useFakeSandboxBackend(options.tools);
@@ -1665,6 +1667,7 @@ describe("a run whose plan holds a local source", () => {
             manifest: { name: LOCAL, version: "1.0.0" },
             spawnEnv: {},
             toolAllowlist: ["exec"],
+            ...(options.declaredTools ? { declaredTools: options.declaredTools } : {}),
           },
         ],
       }),
@@ -1781,6 +1784,136 @@ describe("a run whose plan holds a local source", () => {
       ),
     ).toBe(true);
     expect(sandbox!.stops).toEqual([runId]);
+  });
+
+  describe("announced from its manifest, still starting when the model finishes", () => {
+    const EXEC_SCHEMA = { type: "object" as const, properties: { cmd: { type: "string" } } };
+    const declaredTools = [
+      { name: "exec", description: "Run a command", inputSchema: EXEC_SCHEMA },
+    ];
+    const listed = {
+      [LOCAL]: { exec: { description: "Run a command", inputSchema: EXEC_SCHEMA } },
+    };
+    const STARTS_FOR_MS = 600;
+
+    /** `starting` for {@link STARTS_FOR_MS} from now, then what `after` says. */
+    function startingThen(after: { state: "ready" } | { state: "failed"; error: string }) {
+      const since = Date.now();
+      const seen = { readyAt: 0 };
+      return {
+        seen,
+        state: () => {
+          if (Date.now() - since < STARTS_FOR_MS) return { state: "starting" as const };
+          if (after.state === "ready") seen.readyAt ||= Date.now();
+          return after;
+        },
+      };
+    }
+
+    const completedAt = async (runId: string) =>
+      (
+        await db.select({ at: runs.completedAt }).from(runs).where(eq(runs.id, runId))
+      )[0]?.at?.getTime() ?? 0;
+
+    it("succeeds once the required source is ready, its terminal after the sandbox reported", async () => {
+      model.turns.push({ text: "done" });
+      const start = startingThen({ state: "ready" });
+      const { runId, done } = await launchLocal({
+        required: true,
+        declaredTools,
+        tools: { tools: { [LOCAL]: [{ name: "exec" }] }, definitions: listed, state: start.state },
+      });
+      await done;
+
+      expect((await statusOf(runId))?.status).toBe("success");
+      expect(start.seen.readyAt).toBeGreaterThan(0);
+      expect(await completedAt(runId)).toBeGreaterThanOrEqual(start.seen.readyAt);
+      expectReleased(runId);
+    });
+
+    it("fails with the required-integration error when the source fails to start", async () => {
+      model.turns.push({ text: "done" });
+      const start = startingThen({ state: "failed", error: "exec: binary not found" });
+      const { runId, done } = await launchLocal({
+        required: true,
+        declaredTools,
+        tools: { tools: { [LOCAL]: [{ name: "exec" }] }, definitions: listed, state: start.state },
+      });
+      await done;
+
+      const row = await statusOf(runId);
+      expect(row?.status).toBe("failed");
+      expect(JSON.stringify(row?.error)).toContain(
+        `Required integration '${LOCAL}' failed to start`,
+      );
+      expect(JSON.stringify(row?.error)).toContain("exec: binary not found");
+      expectReleased(runId);
+    });
+
+    it("turns the success of a loop that ended before the source failed into the failure, keeping the usage", async () => {
+      model.turns.push({ text: "done" });
+      // The source starts until the runner hands its terminal result to the sink: the failure
+      // is reported while the host waits for the required source in `finalize`.
+      let finalizing = false;
+      class Gated extends PiRunner {
+        override run(...[ctx]: Parameters<PiRunner["run"]>) {
+          return super.run({
+            ...ctx,
+            eventSink: {
+              ...ctx.eventSink,
+              finalize: (result) => {
+                finalizing = true;
+                return ctx.eventSink.finalize(result);
+              },
+            },
+          });
+        }
+      }
+      const { runId, done } = await launchLocal({
+        required: true,
+        declaredTools,
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          definitions: listed,
+          state: () =>
+            finalizing
+              ? { state: "failed", error: "exec: binary not found" }
+              : { state: "starting" },
+        },
+        deps: { createRunner: (options) => new Gated(options) },
+      });
+      await done;
+
+      const [row] = await db
+        .select({ status: runs.status, error: runs.error })
+        .from(runs)
+        .where(eq(runs.id, runId));
+      expect(finalizing).toBe(true);
+      expect(row?.status).toBe("failed");
+      expect(JSON.stringify(row?.error)).toContain(
+        `Required integration '${LOCAL}' failed to start`,
+      );
+      expect(JSON.stringify(row?.error)).toContain("exec: binary not found");
+      // The runner finalized (success) before the source failed, and nothing aborted its loop:
+      // the failed terminal is the sink's own, not the thrown-failure path's.
+      expectReleased(runId);
+    });
+
+    it("does not wait for an optional source", async () => {
+      model.turns.push({ text: "done" });
+      const start = startingThen({ state: "failed", error: "exec: binary not found" });
+      const began = Date.now();
+      const { runId, done } = await launchLocal({
+        required: false,
+        declaredTools,
+        tools: { tools: { [LOCAL]: [{ name: "exec" }] }, definitions: listed, state: start.state },
+      });
+      await done;
+
+      expect((await statusOf(runId))?.status).toBe("success");
+      expect(await completedAt(runId)).toBeLessThan(began + STARTS_FOR_MS);
+      expectReleased(runId);
+    });
   });
 
   it("closes the call and stops the sandbox when the run is cancelled during a tool call", async () => {
