@@ -62,7 +62,8 @@ import {
 import { logger } from "../lib/logger.ts";
 import type { TranscriptStreamFrame } from "@appstrate/core/transcript";
 import { startTranscriptStream } from "../services/transcript-stream.ts";
-import { parseTranscriptPosition, type TranscriptReadOwner } from "../services/state/transcript.ts";
+import { parseTranscriptPosition } from "@appstrate/core/transcript-page";
+import type { TranscriptReadOwner } from "../services/state/transcript.ts";
 import { callHook } from "../lib/modules/module-loader.ts";
 import { reachedSpaces } from "../lib/reachable-spaces.ts";
 import { MAX_STREAMS_PER_PRINCIPAL, RECONNECT_RETRY_MS } from "../lib/realtime-limits.ts";

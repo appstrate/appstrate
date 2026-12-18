@@ -14,15 +14,8 @@ import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import { omitTurnBudgetNote } from "@appstrate/core/chat-turn-metadata";
 
-/** Lifecycle phase of a tool call, derived from status + result. */
+/** Lifecycle phase of a tool call. */
 export type ToolPhase = "pending" | "running" | "success" | "error";
-
-/** Subset of an assistant-ui tool-call part we need to derive a phase. */
-interface ToolPhaseInput {
-  status?: { type?: string; reason?: string } | undefined;
-  isError?: boolean | undefined;
-  result?: unknown;
-}
 
 /** HTTP status carried by an unwrapped result, when present. */
 export function httpStatusOf(unwrapped: unknown): number | undefined {
@@ -97,19 +90,11 @@ export function outcomePayloadOf(result: unknown): unknown {
 }
 
 /**
- * Single source of truth for a tool call's phase. Combines assistant-ui status,
- * the part's `isError` flag, and the unwrapped payload (HTTP ≥ 400, embedded
- * `error`) so a failed call can never read as a success.
+ * Whether a tool call's result says it failed, read through its unwrapped payload (HTTP ≥ 400, an
+ * embedded `error`), so a failed call whose response is not flagged never reads as a success.
  */
-export function deriveToolPhase(part: ToolPhaseInput): ToolPhase {
-  const type = part.status?.type;
-  if (type === "running") return "running";
-  if (type === "requires-action") return "pending";
-  if (part.isError === true) return "error";
-  if (type === "incomplete") return "error";
-  if (isErrorPayload(outcomePayloadOf(part.result))) return "error";
-  if (part.result === undefined) return type === "complete" ? "success" : "pending";
-  return "success";
+export function toolResultFailed(result: unknown): boolean {
+  return isErrorPayload(outcomePayloadOf(result));
 }
 
 // Message-bearing keys in priority order. RFC 9457 problem+json leads with

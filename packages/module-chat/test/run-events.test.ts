@@ -17,7 +17,6 @@ import {
   shouldOpenLiveTail,
   shouldRaiseSweepDone,
   resolveAttachmentContent,
-  safeJsonParse,
   runFailureMessage,
   runOutcomeText,
   runStatusLineKey,
@@ -81,9 +80,8 @@ describe("run-events helpers", () => {
     expect(runOutcomeText("success", undefined, t)).toBe("<run.status.success>");
   });
 
-  it("parses JSON and run updates", () => {
-    expect(safeJsonParse('{"a":1}')).toEqual({ a: 1 });
-    expect(safeJsonParse("{bad")).toBeUndefined();
+  it("parses run updates", () => {
+    expect(parseRunUpdateFrame("{bad")).toBeUndefined();
 
     const update = parseRunUpdateFrame(
       JSON.stringify({

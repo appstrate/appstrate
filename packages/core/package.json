@@ -117,7 +117,8 @@
     "./realtime-url": "./src/realtime-url.ts",
     "./model-selectable": "./src/model-selectable.ts",
     "./bounded-content": "./src/bounded-content.ts",
-    "./transcript": "./src/transcript.ts"
+    "./transcript": "./src/transcript.ts",
+    "./transcript-page": "./src/transcript-page.ts"
   },
   "dependencies": {
     "@afps-spec/schema": "^0.14.0",

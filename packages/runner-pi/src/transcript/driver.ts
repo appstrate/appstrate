@@ -60,7 +60,7 @@ type AssistantPart = AssistantEntry["parts"][number];
  */
 export type TranscriptDelta = Pick<
   TranscriptStreamDelta,
-  "kind" | "index" | "delta" | "id" | "name"
+  "type" | "index" | "delta" | "id" | "name"
 >;
 
 /** What the driver reads of the loop's usage, at each moment a host reports it. */
@@ -465,10 +465,10 @@ export function createTranscriptDriver(
     const index = event.contentIndex;
     switch (event.type) {
       case "text_delta":
-        onDelta({ kind: "text", index, delta: event.delta });
+        onDelta({ type: "text", index, delta: event.delta });
         return;
       case "thinking_delta":
-        onDelta({ kind: "reasoning", index, delta: event.delta });
+        onDelta({ type: "reasoning", index, delta: event.delta });
         return;
       case "toolcall_delta": {
         const content = event.partial?.content;
@@ -476,7 +476,7 @@ export function createTranscriptDriver(
           ? (content[index] as PiContentBlock | undefined)
           : undefined;
         onDelta({
-          kind: "tool_call",
+          type: "tool_call",
           index,
           delta: event.delta,
           ...(block?.id ? { id: block.id } : {}),

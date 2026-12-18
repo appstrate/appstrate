@@ -27,7 +27,6 @@ import {
   CHAT_FINAL_STEP_SYSTEM_PROMPT,
   CHAT_TOOL_STEP_BUDGET,
   CHAT_TURN_DEADLINE_MS,
-  type ChatTurnFinishReason,
 } from "@appstrate/core/chat-turn-metadata";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import type { InlineRunModel } from "@appstrate/core/run-and-wait-client";
@@ -52,6 +51,7 @@ import {
   ChatTurnDeadlineError,
   resolveTurnClosure,
   turnDeadlineNoticeText,
+  type ChatTurnFinishReason,
 } from "./pi-turn-closure.ts";
 import { loadAttachmentImages, readPromptPdfs, type ReadAttachment } from "./attachment-inputs.ts";
 import { createFileRefusal } from "./file-refusal.ts";

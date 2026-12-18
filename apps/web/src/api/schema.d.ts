@@ -9221,7 +9221,7 @@ export interface components {
             message: string;
             seq: number;
             /** @enum {string} */
-            kind: "text" | "reasoning" | "tool_call";
+            type: "text" | "reasoning" | "tool_call";
             index: number;
             delta: string;
             id?: string;
@@ -9977,7 +9977,7 @@ export interface components {
         WWWAuthenticate: string;
         /** @description Strong entity-tag of the resource version this response carries (RFC 9110 §8.8.3). Send it back verbatim in `If-Match` on the next write to that resource: a write based on a stale read is refused with `412 precondition_failed`. */
         ETag: string;
-        /** @description RFC 5988 pagination link(s), e.g. `<https://…?since=42&limit=100>; rel="next"`. Present only when another page follows — absence means the listing is complete. */
+        /** @description RFC 5988 pagination link(s), e.g. `<https://…?after=42&limit=100>; rel="next"`. Present only when another page follows — absence means the listing is complete. */
         Link: string;
     };
     pathItems: never;

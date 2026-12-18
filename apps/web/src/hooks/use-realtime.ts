@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
+import { parseSseJsonData } from "@appstrate/core/sse";
 import { followSseStream } from "@appstrate/ui/sse-reconnect";
 import {
   runMetricEventSchema,
@@ -17,15 +18,6 @@ export type { RunMetricEvent } from "@appstrate/shared-types";
 
 interface RunRealtimeHandlers {
   onMetric?: (metric: RunMetricEvent) => void;
-}
-
-/** Parse JSON, returning `undefined` on malformed input (then safeParse rejects). */
-function safeJsonParse(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -61,10 +53,10 @@ export function useRunRealtime(runId: string | null | undefined, handlers: RunRe
     void followSseStream(url, controller.signal, {
       onFrame: ({ event, data }) => {
         if (event === "run_update") {
-          const parsed = runUpdateEventSchema.safeParse(safeJsonParse(data));
+          const parsed = runUpdateEventSchema.safeParse(parseSseJsonData(data));
           if (parsed.success) patchRunDetail(qc, orgId, spaceId, parsed.data);
         } else if (event === "run_metric") {
-          const parsed = runMetricEventSchema.safeParse(safeJsonParse(data));
+          const parsed = runMetricEventSchema.safeParse(parseSseJsonData(data));
           if (parsed.success) handlersRef.current.onMetric?.(parsed.data);
         }
       },

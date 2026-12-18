@@ -157,8 +157,8 @@ describe("GET /api/realtime/transcript", () => {
       await wait();
 
       const host = await openTranscriptLive({ runId }, runId);
-      host.delta({ kind: "text", index: 0, delta: "Hel" });
-      host.delta({ kind: "text", index: 0, delta: "lo" });
+      host.delta({ type: "text", index: 0, delta: "Hel" });
+      host.delta({ type: "text", index: 0, delta: "lo" });
       const key = host.endMessage()!;
       await append(say("Hello"));
       host.settled(key);
@@ -179,13 +179,13 @@ describe("GET /api/realtime/transcript", () => {
 
     it("sends a late subscriber the message so far, then the next deltas", async () => {
       const host = await openTranscriptLive({ runId }, runId);
-      host.delta({ kind: "reasoning", index: 0, delta: "thinking" });
-      host.delta({ kind: "text", index: 1, delta: "Hi" });
+      host.delta({ type: "reasoning", index: 0, delta: "thinking" });
+      host.delta({ type: "text", index: 1, delta: "Hi" });
 
       const res = await stream(`/api/realtime/transcript?runId=${runId}`, ctx);
       const frames = collectSSEEvents(res.body!, 2, { ignoreEvents: ["ping"] });
       await wait();
-      host.delta({ kind: "text", index: 1, delta: " there" });
+      host.delta({ type: "text", index: 1, delta: " there" });
 
       const [partial, delta] = await frames;
       await host.close();

@@ -705,10 +705,10 @@ describe("transcript driver — live deltas", () => {
     update({ type: "text_start", contentIndex: 3 });
 
     expect(deltas).toEqual([
-      { kind: "reasoning", index: 0, delta: "hm" },
-      { kind: "text", index: 1, delta: "Hel" },
-      { kind: "text", index: 1, delta: "lo" },
-      { kind: "tool_call", index: 2, delta: '{"q":', id: "call_1", name: "search" },
+      { type: "reasoning", index: 0, delta: "hm" },
+      { type: "text", index: 1, delta: "Hel" },
+      { type: "text", index: 1, delta: "lo" },
+      { type: "tool_call", index: 2, delta: '{"q":', id: "call_1", name: "search" },
     ]);
     // Deltas are live only: nothing settles until message_end.
     expect(entries).toEqual([]);

@@ -268,7 +268,7 @@ export interface McpToolContext {
   /** The inbound request's id, for the problem bodies a tool builds itself. */
   requestId: string;
   /**
-   * Deliver each entry appended to the transcript of a run the caller may read until the
+   * Deliver the transcript entries of a run the caller may read, from its first, until the
    * returned function is called (`followRunTranscript` in `services/realtime-access.ts`). Feeds
    * `run_and_wait`'s progress messages.
    */

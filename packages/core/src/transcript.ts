@@ -345,7 +345,7 @@ export type TranscriptPartial = z.infer<typeof transcriptPartialSchema>;
 export const transcriptDeltaSchema = z.strictObject({
   ...liveMessageShape,
   seq: z.number().int().positive(),
-  kind: z.enum(["text", "reasoning", "tool_call"]),
+  type: z.enum(["text", "reasoning", "tool_call"]),
   index: z.number().int().nonnegative(),
   delta: z.string(),
   id: z.string().min(1).optional(),
@@ -393,7 +393,7 @@ export function applyTranscriptDelta(
   const current = at === -1 ? undefined : parts[at]!;
   const next: TranscriptPartialPart = {
     index: delta.index,
-    type: delta.kind,
+    type: delta.type,
     content: (current?.content ?? "") + delta.delta,
     ...((delta.id ?? current?.id) ? { id: delta.id ?? current?.id } : {}),
     ...((delta.name ?? current?.name) ? { name: delta.name ?? current?.name } : {}),

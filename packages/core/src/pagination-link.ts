@@ -53,21 +53,16 @@ export function setCursorLinkHeader({
   if (links.length > 0) c.header("Link", links.join(", "));
 }
 
-/**
- * Append-only sequence: `next` → `?since=<lastId>` (the polling-tail cursor), or the list's own
- * cursor parameter (`cursorParam`, e.g. `after`).
- */
-export function setSinceLinkHeader({
+/** Append-only sequence: `next` → `?after=<lastId>` (a transcript's entry position). */
+export function setAfterLinkHeader({
   c,
   publicOrigin,
   hasMore,
   lastId,
-  cursorParam = "since",
 }: LinkBase & {
   /** Monotonic cursor of the last row on this page; required when `hasMore`. */
   lastId?: number | undefined;
-  cursorParam?: string;
 }): void {
   if (!hasMore || lastId === undefined) return;
-  c.header("Link", `<${linkUrl(c, publicOrigin, cursorParam, lastId)}>; rel="next"`);
+  c.header("Link", `<${linkUrl(c, publicOrigin, "after", lastId)}>; rel="next"`);
 }

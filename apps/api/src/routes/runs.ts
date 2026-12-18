@@ -29,8 +29,9 @@ import {
 } from "../lib/run-visibility.ts";
 import { callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { parseStrictQuery } from "../lib/list-query.ts";
-import { listResponse, parseListLimit } from "@appstrate/core/list-query";
-import { setCursorLinkHeader, setSinceLinkHeader } from "../lib/pagination-link.ts";
+import { parseListLimit } from "@appstrate/core/list-query";
+import { setCursorLinkHeader } from "../lib/pagination-link.ts";
+import { getPublicAppOrigin } from "../lib/public-url.ts";
 import {
   assertConnectionOverridesAllowed,
   connectionOverridesSchema,
@@ -78,8 +79,8 @@ import { parseWaitQuery, waitForRunTerminal } from "../services/run-wait.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
-import { toPublicTranscriptEntry } from "@appstrate/core/transcript";
-import { listTranscriptEntries, parseTranscriptPosition } from "../services/state/transcript.ts";
+import { respondTranscriptPage } from "@appstrate/core/transcript-page";
+import { listTranscriptEntries } from "../services/state/transcript.ts";
 
 /**
  * Wire-shape guard for the agent-run body (`POST /agents/{scope}/{name}/run`).
@@ -583,25 +584,9 @@ export function createRunsRouter() {
     if (!exec) throw notFound("Run not found");
     assertRunVisible(c, exec);
 
-    const afterId = parseTranscriptPosition(c.req.query("after"), "after");
-    const limit = parseListLimit(c, { defaultLimit: 200, maxLimit: 1000 });
-
-    // One row over the page tells `hasMore` without a COUNT.
-    const rows = await listTranscriptEntries(
-      { orgId: scope.orgId },
-      { runId },
-      { afterId, limit: limit + 1 },
+    return respondTranscriptPage(c, getPublicAppOrigin(), (page) =>
+      listTranscriptEntries({ orgId: scope.orgId }, { runId }, page),
     );
-    const hasMore = rows.length > limit;
-    const entries = (hasMore ? rows.slice(0, limit) : rows).map(toPublicTranscriptEntry);
-    const lastId = entries.at(-1)?.id;
-    setSinceLinkHeader({
-      c,
-      hasMore,
-      lastId: lastId === undefined ? undefined : Number(lastId),
-      cursorParam: "after",
-    });
-    return c.json(listResponse(entries, { hasMore }));
   });
 
   // POST /api/runs/:id/cancel — cancel a running/pending run

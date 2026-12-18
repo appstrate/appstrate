@@ -44208,7 +44208,7 @@
         }
       },
       "Link": {
-        "description": "RFC 5988 pagination link(s), e.g. `<https://…?since=42&limit=100>; rel=\"next\"`. Present only when another page follows — absence means the listing is complete.",
+        "description": "RFC 5988 pagination link(s), e.g. `<https://…?after=42&limit=100>; rel=\"next\"`. Present only when another page follows — absence means the listing is complete.",
         "schema": {
           "type": "string",
           "example": "<https://example.com/api/runs/run_x/transcript?after=42&limit=100>; rel=\"next\""
@@ -50720,7 +50720,7 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
           },
-          "kind": {
+          "type": {
             "type": "string",
             "enum": ["text", "reasoning", "tool_call"]
           },
@@ -50741,7 +50741,7 @@
             "minLength": 1
           }
         },
-        "required": ["turn_id", "message", "seq", "kind", "index", "delta"],
+        "required": ["turn_id", "message", "seq", "type", "index", "delta"],
         "additionalProperties": false
       },
       "TranscriptSettled": {

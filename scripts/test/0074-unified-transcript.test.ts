@@ -126,7 +126,7 @@ const assistantWithTools = (spaceId: string): ChatMessageContent => ({
   metadata: {
     appstrate: {
       turn: {
-        finishReason: "stop",
+        finishReason: "tool-calls",
         stepCount: 3,
         maxSteps: 20,
         maxStepsReached: false,
@@ -279,7 +279,7 @@ describe("convertConversation (0074)", () => {
       type: "turn_end",
       level: "info",
       data: {
-        finish_reason: "stop",
+        finish_reason: "tool_call",
         model_id: "preset_1",
         model_label: "Claude",
         connection_label: "Perso",

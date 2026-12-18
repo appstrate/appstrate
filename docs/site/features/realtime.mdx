@@ -56,7 +56,7 @@ It starts after the position you give: the `Last-Event-ID` header a reconnecting
 | --------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `entry`   | A stored entry, with its `id`. The SSE `id` of the frame is that `id`: the position a reconnection resumes after.               |
 | `partial` | The message in progress so far (`turn_id`, `message`, `seq`, `parts`), sent once when you subscribe while one is being written. |
-| `delta`   | One piece of the message in progress (`message`, `seq`, `kind`, `index`, `delta`). Apply the ones above the `seq` you hold.     |
+| `delta`   | One piece of the message in progress (`message`, `seq`, `type`, `index`, `delta`). Apply the ones above the `seq` you hold.     |
 | `settled` | The message `message` is stored: its `entry` was sent before this frame. Drop the message in progress.                          |
 | `ping`    | Keep-alive.                                                                                                                     |
 

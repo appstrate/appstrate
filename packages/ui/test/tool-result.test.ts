@@ -3,62 +3,37 @@
 import { describe, it, expect } from "bun:test";
 import { turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import {
-  deriveToolPhase,
   extractErrorMessage,
   httpStatusOf,
+  toolResultFailed,
 } from "../src/transcript/tool-result.ts";
 
-describe("unwrapMcpResult through deriveToolPhase", () => {
-  const budgetNote = "[turn budget] 7m44s left in this turn, step 1/16.";
-  it("a failing payload followed by the note still reads as an error", () => {
+describe("toolResultFailed", () => {
+  it("a failing payload followed by the budget note still reads as a failure", () => {
     const enveloped = {
       content: [
         { type: "text", text: JSON.stringify({ status: 502, error: "upstream unavailable" }) },
-        turnBudgetNoteBlock(budgetNote),
+        turnBudgetNoteBlock("[turn budget] 7m44s left in this turn, step 1/16."),
       ],
     };
-    expect(deriveToolPhase({ status: { type: "complete" }, result: enveloped })).toBe("error");
-  });
-});
-
-describe("deriveToolPhase", () => {
-  it("running status → running", () => {
-    expect(deriveToolPhase({ status: { type: "running" }, result: undefined })).toBe("running");
+    expect(toolResultFailed(enveloped)).toBe(true);
   });
 
-  it("complete + 2xx result → success", () => {
-    expect(
-      deriveToolPhase({ status: { type: "complete" }, result: { status: 200, body: {} } }),
-    ).toBe("success");
+  it("a 2xx result is no failure", () => {
+    expect(toolResultFailed({ status: 200, body: {} })).toBe(false);
   });
 
-  it("HTTP >= 400 in result → error", () => {
-    expect(
-      deriveToolPhase({ status: { type: "complete" }, result: { status: 404, error: "nope" } }),
-    ).toBe("error");
+  it("HTTP >= 400 in the result is a failure", () => {
+    expect(toolResultFailed({ status: 404, error: "nope" })).toBe(true);
   });
 
-  it("part.isError flag → error", () => {
-    expect(deriveToolPhase({ status: { type: "complete" }, isError: true, result: {} })).toBe(
-      "error",
-    );
-  });
-
-  it("incomplete status → error", () => {
-    expect(
-      deriveToolPhase({ status: { type: "incomplete", reason: "error" }, result: undefined }),
-    ).toBe("error");
-  });
-
-  it("requires-action → pending", () => {
-    expect(deriveToolPhase({ status: { type: "requires-action", reason: "interrupt" } })).toBe(
-      "pending",
-    );
+  it("an absent result is no failure", () => {
+    expect(toolResultFailed(undefined)).toBe(false);
   });
 
   it("reads through an MCP envelope before judging", () => {
     const enveloped = { content: [{ type: "text", text: JSON.stringify({ status: 500 }) }] };
-    expect(deriveToolPhase({ status: { type: "complete" }, result: enveloped })).toBe("error");
+    expect(toolResultFailed(enveloped)).toBe(true);
   });
 });
 

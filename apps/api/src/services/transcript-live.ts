@@ -18,6 +18,7 @@
 import {
   applyTranscriptDelta,
   transcriptLiveFrameSchema,
+  type TranscriptDelta,
   type TranscriptLiveFrame,
   type TranscriptPartial,
 } from "@appstrate/core/transcript";
@@ -28,13 +29,7 @@ import { logger } from "../lib/logger.ts";
 import type { TranscriptReadOwner } from "./state/transcript.ts";
 
 /** A live piece as the transcript driver hands it (`@appstrate/runner-pi`'s `TranscriptDelta`). */
-export interface LoopDelta {
-  kind: "text" | "reasoning" | "tool_call";
-  index: number;
-  delta: string;
-  id?: string;
-  name?: string;
-}
+type LoopDelta = Pick<TranscriptDelta, "type" | "index" | "delta" | "id" | "name">;
 
 function ownerKey(owner: TranscriptReadOwner): string {
   return "runId" in owner ? `run:${owner.runId}` : `chat:${owner.chatSessionId}`;
@@ -162,7 +157,7 @@ export async function openTranscriptLive(
         turn_id: turnId,
         message: current.message,
         seq: current.seq + 1,
-        kind: piece.kind,
+        type: piece.type,
         index: piece.index,
         delta: piece.delta,
         ...(piece.id ? { id: piece.id } : {}),

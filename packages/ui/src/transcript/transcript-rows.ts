@@ -21,9 +21,9 @@ import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { LiveTranscriptMessage } from "./transcript-state.ts";
 import {
-  deriveToolPhase,
   extractErrorMessage,
   outcomePayloadOf,
+  toolResultFailed,
   unwrapToolResult,
 } from "./tool-result.ts";
 import {
@@ -111,9 +111,7 @@ export type TranscriptBlock = TranscriptItem | ActivityBlock | StepsBlock;
 function callState(response: ToolResponsePart | undefined, running: boolean): ToolCallState {
   if (!response) return running ? "running" : "interrupted";
   if (response.is_error) return "error";
-  return deriveToolPhase({ status: { type: "complete" }, result: response.response }) === "error"
-    ? "error"
-    : "success";
+  return toolResultFailed(response.response) ? "error" : "success";
 }
 
 /** Raw JSON streamed so far, read once it parses; the raw text until then. */

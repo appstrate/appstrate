@@ -30,7 +30,7 @@ describe("resolveTurnClosure", () => {
       aborted: true,
       abortReason: new ChatTurnDeadlineError(TEN_MINUTES),
       // What the incident produced: the last completed step was a tool call.
-      finishReason: "tool-calls",
+      finishReason: "tool_call",
     });
     expect(closure).toEqual({ finishReason: "deadline", deadlineReached: true });
   });
@@ -39,9 +39,9 @@ describe("resolveTurnClosure", () => {
     const closure = resolveTurnClosure({
       aborted: true,
       abortReason: new Error("stopped by user"),
-      finishReason: "tool-calls",
+      finishReason: "tool_call",
     });
-    expect(closure).toEqual({ finishReason: "tool-calls", deadlineReached: false });
+    expect(closure).toEqual({ finishReason: "tool_call", deadlineReached: false });
   });
 
   it("leaves a turn that ended on its own untouched", () => {

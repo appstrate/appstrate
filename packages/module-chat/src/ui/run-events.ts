@@ -25,6 +25,7 @@ import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { fileUri, isFileProducedByRun, parseFileUri } from "@appstrate/core/file-uri";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
+import { parseSseJsonData } from "@appstrate/core/sse";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 
@@ -121,18 +122,9 @@ const runResourceLiteSchema = runUpdateLiteSchema
   .extend({ started_at: z.string().nullable().optional() })
   .transform(({ started_at, ...rest }): RunUpdateLite => ({ ...rest, startedAt: started_at }));
 
-/** Best-effort `JSON.parse`, `undefined` on malformed input. */
-export function safeJsonParse(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
 /** Parse one SSE `run_update` frame's `data` string, or undefined. */
 export function parseRunUpdateFrame(raw: string): RunUpdateLite | undefined {
-  const parsed = runUpdateLiteSchema.safeParse(safeJsonParse(raw));
+  const parsed = runUpdateLiteSchema.safeParse(parseSseJsonData(raw));
   return parsed.success ? parsed.data : undefined;
 }
 

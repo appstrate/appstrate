@@ -4,7 +4,7 @@
  * Producer ↔ consumer contract for Pi tool results.
  *
  * The Pi engine's tool layer (`toPiToolResult` / `mcpResultToPi`, then
- * `withTurnBudgetNote`) writes the shape the chat UI (`runCallOf`, `deriveToolPhase`)
+ * `withTurnBudgetNote`) writes the shape the chat UI (`runCallOf`, `toolResultFailed`)
  * reads. Both sides had tests and both
  * passed while the run card was broken in production: the producer tests
  * asserted the note's text, the UI tests unwrapped hand-written envelopes, and
@@ -25,7 +25,7 @@ import {
   type PiTurnBudget,
 } from "../src/pi-chat/mcp-tools.ts";
 import { splitConnectPayload } from "../src/connect-offer.ts";
-import { deriveToolPhase } from "@appstrate/ui/transcript/tool-result";
+import { toolResultFailed } from "@appstrate/ui/transcript/tool-result";
 import { runCallOf } from "@appstrate/ui/transcript/run-call";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { assistantEntry, toolCallPart, toolEntry, toolResponsePart } from "./thread-fixture.tsx";
@@ -38,9 +38,6 @@ const BUDGET: PiTurnBudget = {
   stepCount: () => 1,
   now: () => NOW,
 };
-
-/** What the UI sees for a completed tool call. */
-const complete = (result: unknown) => ({ status: { type: "complete" }, result });
 
 const RUN_AND_WAIT = { scope: "@inline", name: "r" };
 const RUN_AGENT = { operation_id: "runAgent" };
@@ -83,7 +80,7 @@ describe("Pi tool result → chat UI (producer/consumer boundary)", () => {
       runId: payload.id,
       status: "success",
     });
-    expect(deriveToolPhase(complete(result))).toBe("success");
+    expect(toolResultFailed(result)).toBe(false);
   });
 
   it("reads a cancelled run_and_wait result", () => {
@@ -106,7 +103,7 @@ describe("Pi tool result → chat UI (producer/consumer boundary)", () => {
     // destructive styling + error line are gated on `!runId && phase ===
     // "error"`. The card reads the run's own `cancelled` status and shows the
     // muted "Annulé" line.
-    expect(deriveToolPhase(complete(result))).toBe("error");
+    expect(toolResultFailed(result)).toBe(true);
   });
 
   it("reads a run launched through the forwarded invoke_operation path", () => {
@@ -132,7 +129,7 @@ describe("Pi tool result → chat UI (producer/consumer boundary)", () => {
       runId: envelope.body.id,
       status: "pending",
     });
-    expect(deriveToolPhase(complete(result))).toBe("success");
+    expect(toolResultFailed(result)).toBe(false);
   });
 
   it("still surfaces a failed forwarded call as an error", () => {
@@ -149,6 +146,6 @@ describe("Pi tool result → chat UI (producer/consumer boundary)", () => {
     );
 
     expect(runOf("invoke_operation", RUN_AGENT, result)?.runId ?? null).toBeNull();
-    expect(deriveToolPhase(complete(result))).toBe("error");
+    expect(toolResultFailed(result)).toBe(true);
   });
 });

@@ -52,8 +52,8 @@ import {
 } from "@appstrate/core/api-errors";
 import { listResponse, parseListLimit } from "@appstrate/core/list-query";
 import { readJsonBody } from "@appstrate/core/request-body";
-import { setCursorLinkHeader, setSinceLinkHeader } from "@appstrate/core/pagination-link";
-import { toPublicTranscriptEntry } from "@appstrate/core/transcript";
+import { setCursorLinkHeader } from "@appstrate/core/pagination-link";
+import { respondTranscriptPage } from "@appstrate/core/transcript-page";
 import { handleChatStream, pinnedSkillIdsSchema } from "./chat-stream.ts";
 import { readChatCommands } from "./chat-commands.ts";
 import { callerMcpOpener, dispatchFetch } from "./platform-mcp.ts";
@@ -497,31 +497,9 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
     // entry id the caller holds.
     transcript: async (c: Context<ChatEnv>) => {
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
-      const afterParam = c.req.query("after");
-      let afterId: number | undefined;
-      if (afterParam !== undefined && afterParam !== "") {
-        afterId = /^(0|[1-9][0-9]{0,15})$/.test(afterParam) ? Number(afterParam) : Number.NaN;
-        if (!Number.isSafeInteger(afterId)) {
-          throw invalidRequest("after must be an entry id (a non-negative integer)", "after");
-        }
-      }
-      const limit = parseListLimit(c, { defaultLimit: 200, maxLimit: 1000 });
-      // One row over the page tells `hasMore` without a COUNT.
-      const rows = await deps.transcript.list(session.orgId, session.id, {
-        ...(afterId !== undefined ? { afterId } : {}),
-        limit: limit + 1,
-      });
-      const hasMore = rows.length > limit;
-      const entries = (hasMore ? rows.slice(0, limit) : rows).map(toPublicTranscriptEntry);
-      const lastId = entries.at(-1)?.id;
-      setSinceLinkHeader({
-        c,
-        publicOrigin: deps.publicOrigin,
-        hasMore,
-        lastId: lastId === undefined ? undefined : Number(lastId),
-        cursorParam: "after",
-      });
-      return c.json(listResponse(entries, { hasMore }));
+      return respondTranscriptPage(c, deps.publicOrigin, (page) =>
+        deps.transcript.list(session.orgId, session.id, page),
+      );
     },
 
     // GET …/sessions/:id/integrations — the integrations its calls and its runs' calls reached

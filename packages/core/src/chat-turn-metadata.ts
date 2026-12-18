@@ -15,16 +15,6 @@ import type { ModelErrorCategory } from "./model-error.ts";
 export type ChatTurnErrorCategory = ModelErrorCategory;
 
 /**
- * `deadline` is Appstrate's own reason (no provider emits it): the turn was cut
- * by the engine's wall-clock ceiling. It exists so a timed-out turn stops being
- * disguised as the provider reason of its last completed step (typically
- * `tool-calls`), which made a silent truncation indistinguishable from a normal
- * tool step.
- */
-export type ChatTurnFinishReason =
-  "stop" | "length" | "content-filter" | "tool-calls" | "error" | "other" | "deadline" | "unknown";
-
-/**
  * Model calls one chat turn may make, the last one tool-less. A step is a model call, so a read
  * (search, describe) costs one as an action does: room for a chain of integration tools with
  * their reads and a few retries. It bounds loops and cost; the wall-clock bound is

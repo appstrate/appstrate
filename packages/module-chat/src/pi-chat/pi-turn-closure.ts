@@ -15,7 +15,14 @@
  * The step-cap controller stays next door in `pi-chat/turn-control.ts`.
  */
 
-import type { ChatTurnFinishReason } from "@appstrate/core/chat-turn-metadata";
+import type { TranscriptFinishReason } from "@appstrate/core/transcript";
+
+/**
+ * How a chat turn ended, as its `turn_end` step stores it: a transcript finish reason, or
+ * `deadline`, the turn cut by the engine's wall-clock ceiling (stored, and read by `turnFailed`),
+ * so a timed-out turn is not disguised as the reason of its last completed step.
+ */
+export type ChatTurnFinishReason = TranscriptFinishReason | "deadline";
 
 /**
  * Abort reason marking the engine's wall-clock ceiling (as opposed to the user

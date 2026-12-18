@@ -31,8 +31,7 @@ const { INITIAL_CONVERSATION_SIDEBAR_STATE, conversationSidebarReducer, openTool
 const { publishLiveConversation, withdrawLiveConversation } =
   await import("@appstrate/module-chat/live-conversation");
 const { ChatTransportProvider } = await import("@appstrate/module-chat/ui");
-const { createChatThread } =
-  await import("../../../../../packages/module-chat/src/ui/chat-thread.ts");
+const { createChatThread } = await import("@appstrate/module-chat/chat-thread");
 
 /** The chat's transport, so the conversation's own read is built as the page builds it. */
 const TRANSPORT = {

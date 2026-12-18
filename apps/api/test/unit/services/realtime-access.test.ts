@@ -1,29 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { beforeAll, describe, expect, it } from "bun:test";
-import type { PublicTranscriptEntry, TranscriptEntry } from "@appstrate/core/transcript";
-import { activeSubscriberCount, initRealtime } from "../../../src/services/realtime.ts";
+import { describe, expect, it } from "bun:test";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import type { TranscriptStreamParams } from "../../../src/services/transcript-stream.ts";
 import {
   followRunTranscript,
   subscribedChannels,
   type RealtimeCaller,
 } from "../../../src/services/realtime-access.ts";
-
-/** The `transcript_entry_insert` LISTEN handler, captured from an injected `listen`. */
-let deliverInsert: (row: Record<string, unknown>) => void = () => {
-  throw new Error("realtime not initialised");
-};
-
-beforeAll(async () => {
-  await initRealtime(
-    async (channel, handler) => {
-      if (channel === "transcript_entry_insert") {
-        deliverInsert = (row) => handler(JSON.stringify(row));
-      }
-    },
-    { promise: null, installed: new Set() },
-  );
-});
 
 function caller(overrides: Partial<RealtimeCaller> = {}): RealtimeCaller {
   return {
@@ -35,23 +19,31 @@ function caller(overrides: Partial<RealtimeCaller> = {}): RealtimeCaller {
   };
 }
 
-function insert(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    id: 1,
-    org_id: "org_1",
-    run_id: "run_1",
-    chat_session_id: null,
-    ...overrides,
-  };
-}
+const step = (id: number): PublicTranscriptEntry => ({
+  id: String(id),
+  kind: "step",
+  type: "log",
+  level: "info",
+  data: { message: `#${id}` },
+});
 
-/** A stored `log` step at `id`, with a reasoning-free body. */
-async function readStep(
-  _scope: { orgId: string },
-  _owner: unknown,
-  id: number,
-): Promise<TranscriptEntry> {
-  return { id: String(id), kind: "step", type: "log", level: "info", data: { message: `#${id}` } };
+/** A stand-in for `startTranscriptStream`: records its params and its stop. */
+function fakeStream() {
+  const state: {
+    params: TranscriptStreamParams[];
+    stops: number;
+    resolveStart: () => void;
+  } = { params: [], stops: 0, resolveStart: () => {} };
+  const start = (params: TranscriptStreamParams) => {
+    state.params.push(params);
+    return new Promise<() => Promise<void>>((resolve) => {
+      state.resolveStart = () =>
+        resolve(async () => {
+          state.stops += 1;
+        });
+    });
+  };
+  return { state, start };
 }
 
 /** Let the promise chains settle. */
@@ -60,51 +52,69 @@ async function settle(): Promise<void> {
 }
 
 describe("followRunTranscript", () => {
-  it("delivers each entry appended to the run, in order, then unsubscribes on stop", async () => {
-    const before = activeSubscriberCount();
+  it("streams the run's transcript from its first entry, forwarding entries only, until stopped", async () => {
+    const { state, start } = fakeStream();
     const entries: PublicTranscriptEntry[] = [];
     const stop = followRunTranscript(caller(), "run_1", (entry) => entries.push(entry), {
       mayRead: async () => true,
-      read: readStep,
+      start,
     });
     await settle();
-    expect(activeSubscriberCount()).toBe(before + 1);
-
-    deliverInsert(insert({ id: 1 }));
-    deliverInsert(insert({ id: 2, run_id: "run_other" }));
-    deliverInsert(insert({ id: 3, org_id: "org_other" }));
-    deliverInsert(insert({ id: 4 }));
+    expect(state.params).toHaveLength(1);
+    const params = state.params[0]!;
+    expect(params.owner).toEqual({ runId: "run_1" });
+    expect(params.scope).toEqual({ orgId: "org_1" });
+    expect(params.afterId).toBeUndefined();
+    state.resolveStart();
     await settle();
+
+    params.send({ event: "entry", data: step(1) });
+    params.send({ event: "settled", data: { turn_id: "run_1", message: "m" } });
+    params.send({ event: "ping", data: "" });
+    params.send({ event: "entry", data: step(4) });
     expect(entries.map((e) => e.id)).toEqual(["1", "4"]);
 
     stop();
-    expect(activeSubscriberCount()).toBe(before);
-    deliverInsert(insert({ id: 5 }));
     await settle();
+    expect(state.stops).toBe(1);
+    params.send({ event: "entry", data: step(5) });
     expect(entries).toHaveLength(2);
   });
 
-  it("registers nothing when stopped before the read rule answers", async () => {
-    const before = activeSubscriberCount();
+  it("stops a stream that was still starting when stopped", async () => {
+    const { state, start } = fakeStream();
+    const stop = followRunTranscript(caller(), "run_1", () => {}, {
+      mayRead: async () => true,
+      start,
+    });
+    await settle();
+    stop();
+    state.resolveStart();
+    await settle();
+    expect(state.stops).toBe(1);
+  });
+
+  it("starts nothing when stopped before the read rule answers", async () => {
+    const { state, start } = fakeStream();
     let allow: (allowed: boolean) => void = () => {};
     const stop = followRunTranscript(caller(), "run_1", () => {}, {
       mayRead: () => new Promise<boolean>((resolve) => (allow = resolve)),
-      read: readStep,
+      start,
     });
     stop();
     allow(true);
     await settle();
-    expect(activeSubscriberCount()).toBe(before);
+    expect(state.params).toHaveLength(0);
   });
 
-  it("registers nothing for a run the caller may not read", async () => {
-    const before = activeSubscriberCount();
+  it("starts nothing for a run the caller may not read", async () => {
+    const { state, start } = fakeStream();
     const stop = followRunTranscript(caller(), "run_1", () => {}, {
       mayRead: async () => false,
-      read: readStep,
+      start,
     });
     await settle();
-    expect(activeSubscriberCount()).toBe(before);
+    expect(state.params).toHaveLength(0);
     stop();
   });
 });

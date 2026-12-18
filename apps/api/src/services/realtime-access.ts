@@ -14,9 +14,9 @@ import { canReadRuns } from "@appstrate/core/permissions";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
-import { toPublicTranscriptEntry, type PublicTranscriptEntry } from "@appstrate/core/transcript";
-import { addTranscriptSubscriber, removeSubscriber, REALTIME_CHANNELS } from "./realtime.ts";
-import { readTranscriptEntry } from "./state/transcript.ts";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { REALTIME_CHANNELS } from "./realtime.ts";
+import { startTranscriptStream } from "./transcript-stream.ts";
 import type { RealtimeChannel } from "./realtime.ts";
 import { readsRun } from "../lib/run-visibility.ts";
 import type { Permission } from "../lib/permissions.ts";
@@ -100,11 +100,12 @@ export async function mayReadRun(caller: RealtimeCaller, runId: string): Promise
 }
 
 /**
- * Deliver each entry appended to `runId`'s transcript to `onEntry` until the returned function is
- * called, read as the API serves it (no reasoning signature). The run's read rule
- * ({@link mayReadRun}) is asked once, before anything is delivered; stopping before it answered
- * registers nothing. Every API instance LISTENs to the shared PostgreSQL, so the entries arrive
- * whichever instance stores them.
+ * Deliver `runId`'s transcript entries to `onEntry`, from its first, until the returned function is
+ * called, as the API serves them (no reasoning signature): the transcript stream's own order
+ * ({@link startTranscriptStream}), so no entry written before the follow started is missed. The
+ * run's read rule ({@link mayReadRun}) is asked once, before anything is delivered; stopping
+ * before it answered starts nothing. Every API instance LISTENs to the shared PostgreSQL, so the
+ * entries arrive whichever instance stores them.
  */
 export function followRunTranscript(
   caller: RealtimeCaller,
@@ -112,42 +113,34 @@ export function followRunTranscript(
   onEntry: (entry: PublicTranscriptEntry) => void,
   deps: {
     mayRead?: (caller: RealtimeCaller, runId: string) => Promise<boolean>;
-    read?: typeof readTranscriptEntry;
+    start?: typeof startTranscriptStream;
   } = {},
 ): () => void {
   const mayRead = deps.mayRead ?? mayReadRun;
-  const read = deps.read ?? readTranscriptEntry;
-  const subId = `run-transcript-${runId}-${crypto.randomUUID().slice(0, 8)}`;
-  const scope = { orgId: caller.scope.orgId };
+  const start = deps.start ?? startTranscriptStream;
   let stopped = false;
-  let chain: Promise<void> = Promise.resolve();
+  let stopStream: (() => Promise<void>) | undefined;
   void mayRead(caller, runId)
-    .then((allowed) => {
+    .then(async (allowed) => {
       if (!allowed || stopped) return;
-      addTranscriptSubscriber({
-        id: subId,
-        orgId: scope.orgId,
+      const stop = await start({
+        id: `run-transcript-${runId}-${crypto.randomUUID().slice(0, 8)}`,
+        scope: { orgId: caller.scope.orgId },
         owner: { runId },
-        onInsert: (entryId) => {
-          chain = chain
-            .then(async () => {
-              const entry = await read(scope, { runId }, entryId);
-              if (entry && !stopped) onEntry(toPublicTranscriptEntry(entry));
-            })
-            .catch((err: unknown) => {
-              logger.warn("realtime: transcript entry read failed", {
-                runId,
-                error: getErrorMessage(err),
-              });
-            });
+        afterId: undefined,
+        send: (frame) => {
+          if (frame.event === "entry" && !stopped) onEntry(frame.data);
         },
+        drained: async () => {},
       });
+      if (stopped) await stop();
+      else stopStream = stop;
     })
     .catch((err: unknown) => {
       logger.warn("realtime: run transcript follow failed", { runId, error: getErrorMessage(err) });
     });
   return () => {
     stopped = true;
-    removeSubscriber(subId);
+    void stopStream?.();
   };
 }

@@ -69,5 +69,6 @@ Instead of `mock.module()` (banned, see root `AGENTS.md`), use dependency inject
 | `sse.ts`              | SSE stream parsing                                                                                                                                    |
 | `oauth-server.ts`     | Mock OAuth2 provider                                                                                                                                  |
 | `transcript-fault.ts` | `failTranscriptInsert()` / `clearTranscriptFault()` — trigger that fails `transcript_entries` INSERTs with a chosen SQLSTATE                          |
+| `transcript.ts`       | `runTranscript()` / `runTranscriptRows()` — a run's stored transcript in append order; `warningSteps()` — its `warning` steps of one code             |
 
 To write a new test, copy the nearest existing one in the matching directory (unit = pure, integration = `getTestApp()` + `truncateAll()` + `createTestContext()`).

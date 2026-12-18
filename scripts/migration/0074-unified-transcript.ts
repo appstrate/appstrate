@@ -150,6 +150,26 @@ function fail(reason: string): never {
   throw new Unconvertible(reason);
 }
 
+/**
+ * A stored turn names its finish in the AI SDK's words (`tool-calls`, `content-filter`); the
+ * transcript speaks OpenTelemetry's, plus the chat's own `deadline`. `other` and `unknown` said
+ * nothing past "not an error", which `stop` says too.
+ */
+const AI_SDK_FINISH_REASONS: Readonly<Record<string, string>> = {
+  stop: "stop",
+  length: "length",
+  "content-filter": "content_filter",
+  "tool-calls": "tool_call",
+  error: "error",
+  deadline: "deadline",
+  other: "stop",
+  unknown: "stop",
+};
+
+function finishReasonOf(stored: string | undefined): string {
+  return (stored && AI_SDK_FINISH_REASONS[stored]) ?? "stop";
+}
+
 /** A `data-*` part the converter has no entry for: neither the old replay nor the UI read one. */
 function isInertDataPart(part: Json): boolean {
   return typeof part.type === "string" && part.type.startsWith("data-");
@@ -363,8 +383,7 @@ function turnEndData(turn: Json): Json {
         }
       : undefined;
   return pick([
-    // One vocabulary on both sides (`ChatTurnFinishReason`).
-    ["finish_reason", str(turn.finishReason) ?? "stop"],
+    ["finish_reason", finishReasonOf(str(turn.finishReason))],
     ["model_id", str(turn.modelId)],
     ["model_label", str(turn.modelLabel)],
     ["connection_label", str(turn.connectionLabel)],

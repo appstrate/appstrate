@@ -1487,7 +1487,7 @@ export interface InProcessDispatchOptions {
 /** The live side of one conversation turn (`PlatformServices.transcript.openLive`). */
 export interface ConversationLiveHost {
   /** A piece of the message in progress; the first one starts a message. */
-  delta(delta: Pick<TranscriptDelta, "kind" | "index" | "delta" | "id" | "name">): void;
+  delta(delta: Pick<TranscriptDelta, "type" | "index" | "delta" | "id" | "name">): void;
   /** The message in progress is handed to the store: its key, none when nothing streamed. */
   endMessage(): string | undefined;
   /** The message `key` is stored. */

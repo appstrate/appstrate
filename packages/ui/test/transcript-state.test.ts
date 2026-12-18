@@ -26,7 +26,7 @@ const partial = (seq: number, content: string): TranscriptAction => ({
 
 const delta = (seq: number, piece: string): TranscriptAction => ({
   type: "delta",
-  delta: { turn_id: "trn_1", message: "m1", seq, kind: "text", index: 0, delta: piece },
+  delta: { turn_id: "trn_1", message: "m1", seq, type: "text", index: 0, delta: piece },
 });
 
 describe("transcriptReducer — entries", () => {
@@ -147,7 +147,7 @@ describe("transcriptFrameAction", () => {
           turn_id: "t",
           message: "m",
           seq: 1,
-          kind: "text",
+          type: "text",
           index: 0,
           delta: "a",
         }),

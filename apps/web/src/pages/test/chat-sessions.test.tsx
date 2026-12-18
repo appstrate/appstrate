@@ -22,7 +22,7 @@ import { render } from "../../test/render.tsx";
 import { ALL_SPACES, parseStudioSpace, runRest, studioPath } from "../../lib/addresses.ts";
 import { ConversationUsage } from "../../modules/chat/conversation-info.tsx";
 import { conversationStats } from "@appstrate/module-chat/conversation-stats";
-import { createChatThread } from "../../../../../packages/module-chat/src/ui/chat-thread.ts";
+import { createChatThread } from "@appstrate/module-chat/chat-thread";
 import chatFr from "../../locales/fr/chat.json";
 import i18n, { i18nReady } from "../../i18n.ts";
 
