@@ -3,8 +3,7 @@
 /**
  * A tool call that launched a run, read off the call, the platform's record of the launch and the
  * call's response: pure. A call launching a run by its name and arguments (`run_and_wait`,
- * `invoke_operation` of `runAgent` / `runInline`, the same reached through an integration's `<ns>__`
- * prefix) is a run from its first chunk; any call the platform recorded launching one
+ * `invoke_operation` of `runAgent` / `runInline`) is a run from its first chunk; any call the platform recorded launching one
  * (`ToolCallItem.launched`, a `run_launched` step) is one too. A call that only reads a run is an
  * ordinary call. The renderer draws such a call as that run (`nested-run.tsx`).
  */
@@ -18,17 +17,15 @@ import type { TranscriptTranslate } from "./transcript-text.ts";
 const RUN_LAUNCH_OPERATIONS: ReadonlySet<string> = new Set(["runAgent", "runInline"]);
 const TERMINAL: ReadonlySet<string> = new Set(terminalRunStatusValues);
 
-/** `name` without the namespace an integration's tools carry (`appstrate__run_and_wait`). */
-function bareToolName(name: string): string {
-  const at = name.lastIndexOf("__");
-  return at === -1 ? name : name.slice(at + 2);
-}
-
-/** The call launches a run, known from its name and arguments before any response. */
+/**
+ * The call launches a run, known from its name and arguments before any response. Only the
+ * platform's own tools, which carry no namespace: an integration's tool is `<ns>__<tool>`, and a
+ * third party's `x__run_and_wait` is none of ours (the platform's record of a launch,
+ * `ToolCallItem.launched`, covers a launch reached any other way).
+ */
 export function isRunLaunchCall(name: string, args: unknown): boolean {
-  const bare = bareToolName(name);
-  if (bare === "run_and_wait") return true;
-  if (bare !== "invoke_operation") return false;
+  if (name === "run_and_wait") return true;
+  if (name !== "invoke_operation") return false;
   const operation = asRecordOrNull(args)?.operation_id;
   return typeof operation === "string" && RUN_LAUNCH_OPERATIONS.has(operation);
 }
@@ -112,19 +109,32 @@ export function isRunCall(item: ToolCallItem): boolean {
 }
 
 /**
- * What a run's header says of it: « en cours · 12 étapes » while it goes, its outcome once over.
+ * What a run's header says of it: « en cours · 12 étapes » while it is known to go, its outcome
+ * once over (`ended`: its own transcript ended, whatever the outcome the call states).
  * `steps` is counted only once its transcript was read (the run was opened).
  */
 export function runSummary(
   t: TranscriptTranslate,
-  { status, launching, steps }: { status?: string; launching: boolean; steps?: number },
+  {
+    status,
+    launching,
+    running,
+    ended,
+    steps,
+  }: { status?: string; launching: boolean; running: boolean; ended: boolean; steps?: number },
 ): string {
+  // Neither a terminal status nor a run known to go: what is known is left unsaid.
   const head = launching
     ? t("run.starting")
     : isTerminalRunStatus(status)
       ? t(`run.status.${status}`)
-      : t("transcript.run.running");
-  return steps === undefined ? head : `${head} · ${t("transcript.run.steps", { count: steps })}`;
+      : running
+        ? t("transcript.run.running")
+        : ended
+          ? t("transcript.run.ended")
+          : null;
+  const count = steps === undefined ? null : t("transcript.run.steps", { count: steps });
+  return [head, count].filter((part) => part !== null).join(" · ");
 }
 
 function nonEmpty(value: unknown): string | undefined {

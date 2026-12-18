@@ -18,6 +18,7 @@ const turnEndDataSchema = z.object({
   error_retryable: z.boolean().optional().catch(undefined),
   error_reason: z.string().optional().catch(undefined),
   request_id: z.string().optional().catch(undefined),
+  tool_step_budget_reached: z.boolean().optional().catch(undefined),
   context: z
     .object({
       tokens: z.number(),
@@ -49,6 +50,8 @@ export interface ChatTurnEnd {
   errorRetryable?: boolean;
   errorReason?: string;
   requestId?: string;
+  /** The turn was cut at its tool-step budget: its answer is partial. */
+  toolStepBudgetReached?: true;
   context?: TurnContext;
 }
 
@@ -65,6 +68,7 @@ export function parseTurnEnd(data: unknown): ChatTurnEnd {
     ...(d.error_retryable !== undefined ? { errorRetryable: d.error_retryable } : {}),
     ...(d.error_reason ? { errorReason: d.error_reason } : {}),
     ...(d.request_id ? { requestId: d.request_id } : {}),
+    ...(d.tool_step_budget_reached ? { toolStepBudgetReached: true as const } : {}),
     ...(d.context
       ? {
           context: {

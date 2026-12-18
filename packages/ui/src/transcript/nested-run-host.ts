@@ -15,6 +15,8 @@ export interface NestedRunHost {
   spaceId: string | null;
   viewAs?: string | null | undefined;
   readPage: RunTranscriptPageReader;
+  /** Every response a run's stream got that was not a stream (a refused persona ends its preview here). */
+  onStreamRejected?: (res: Response) => unknown;
   /** The run's page; `undefined` when the reader has none to open. */
   runHref?: (run: { runId: string; spaceId: string; packageId?: string }) => string | undefined;
 }

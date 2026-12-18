@@ -192,6 +192,7 @@ export function ChatReply() {
   const text = React.useMemo(() => ({ t, locale: lang }), [t, lang]);
   const host = useNestedRunHost();
   const cancelled = useAuiState((s) => turnEndOf(s.message)?.finishReason === "cancelled");
+  const stepLimit = useAuiState((s) => turnEndOf(s.message)?.toolStepBudgetReached === true);
 
   if (!reply) return null;
   return (
@@ -210,6 +211,12 @@ export function ChatReply() {
           <div className="text-muted-foreground my-2 flex items-center gap-2 text-xs" role="status">
             <InfoIcon className="size-3.5 shrink-0" />
             <span>{t("turn.notice.cancelled")}</span>
+          </div>
+        ) : null}
+        {stepLimit ? (
+          <div className="text-muted-foreground my-2 flex items-center gap-2 text-xs" role="status">
+            <InfoIcon className="size-3.5 shrink-0" />
+            <span>{t("turn.notice.stepLimit")}</span>
           </div>
         ) : null}
       </NestedRunHostContext>

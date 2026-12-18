@@ -31,6 +31,16 @@ describe("parseTurnEnd", () => {
     });
   });
 
+  it("reads that the tool-step budget cut the turn", () => {
+    expect(parseTurnEnd({ finish_reason: "stop", tool_step_budget_reached: true })).toEqual({
+      finishReason: "stop",
+      toolStepBudgetReached: true,
+    });
+    expect(parseTurnEnd({ finish_reason: "stop", tool_step_budget_reached: false })).toEqual({
+      finishReason: "stop",
+    });
+  });
+
   it("drops a field it cannot read rather than the turn", () => {
     expect(
       parseTurnEnd({

@@ -61,7 +61,17 @@ export function StepRow({ item }: { item: StepItem }) {
       )}
     >
       <ActivityLabel className="shrink-0">{label}</ActivityLabel>
-      {detail ? <span className="min-w-0 truncate text-xs">{detail}</span> : null}
+      {detail ? (
+        // A deadline's guidance is several sentences: it is read whole, not cut.
+        <span
+          className={cn(
+            "min-w-0 text-xs",
+            item.step.type === "deadline" ? "break-words whitespace-pre-line" : "truncate",
+          )}
+        >
+          {detail}
+        </span>
+      ) : null}
     </ActivityLine>
   );
 }

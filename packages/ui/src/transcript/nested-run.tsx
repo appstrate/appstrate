@@ -94,6 +94,15 @@ export function RunPageLink({ href }: { href: string }) {
   );
 }
 
+function RetryReadButton({ onRetry }: { onRetry: () => void }) {
+  const { t } = useTranscriptText();
+  return (
+    <button type="button" className="shrink-0 text-xs underline" onClick={onRetry}>
+      {t("transcript.retry")}
+    </button>
+  );
+}
+
 export function NestedRunBlock({
   item,
   call,
@@ -118,10 +127,18 @@ export function NestedRunBlock({
   const terminal = isTerminalRunStatus(status);
   const launching = runId === null && !launchFailed;
   const unreadable = slot?.unreadable === true;
-  const inFlight = !terminal && !launchFailed && !unreadable;
+  // What says a run goes: the host follows it, the call is still running, or the transcript around
+  // it runs and the call was not cut short. A launch's stored `pending` says nothing by itself.
+  const goes =
+    !terminal &&
+    !launchFailed &&
+    !unreadable &&
+    (slot?.status !== undefined ||
+      item.state === "running" ||
+      (aroundRunning && item.state !== "interrupted"));
   // A launch's stored `pending` says nothing of a run launched by a settled transcript: only a
   // reported status opens that one, so a reloaded history does not flash open.
-  const shown = open ?? (inFlight && (slot?.status !== undefined || aroundRunning));
+  const shown = open ?? (goes && (slot?.status !== undefined || aroundRunning));
   // Read from its first opening on, so a folded run keeps counting its steps.
   const [opened, setOpened] = React.useState(shown);
   if (shown && !opened) setOpened(true);
@@ -130,7 +147,11 @@ export function NestedRunBlock({
     spaceId: spaceId ?? "",
     viewAs: host?.viewAs ?? null,
     readPage: host?.readPage ?? noPage,
+    ...(host?.onStreamRejected ? { onStreamRejected: host.onStreamRejected } : {}),
   });
+  // Its own transcript ended: whatever the response said, the run is over.
+  const ended = reading.complete;
+  const inFlight = goes && !ended;
   usePublishedFiles(reading, slot?.onFilesPublished, { firstReadIsNews: true });
   const items = React.useMemo(
     () => nestedRunItems(reading.entries, reading.live, { running: inFlight }),
@@ -144,7 +165,13 @@ export function NestedRunBlock({
     ? t("run.launchFailed")
     : unreadable
       ? t("run.noAccess")
-      : runSummary(t, { status, launching, ...(read ? { steps: items.length } : {}) });
+      : runSummary(t, {
+          status,
+          launching,
+          running: inFlight,
+          ended,
+          ...(read ? { steps: items.length } : {}),
+        });
   const failure =
     launchFailed || status === "failed" || status === "timeout"
       ? { label: launchFailed ? t("run.launchFailed") : t(`run.status.${status}`) }
@@ -164,13 +191,14 @@ export function NestedRunBlock({
   const trailing = slot?.trailing === undefined ? link : slot.trailing;
   const canOpen = runId !== null && host !== null && spaceId !== null && !unreadable;
 
-  const readFailed = reading.status === "error" && items.length === 0;
+  // A part of the run's lines held is no reading of it: the failure is said under them, with a retry.
+  const readFailed = reading.status === "error";
   // What the rail says in place of the run's lines.
   const note = looping
     ? t("transcript.run.alreadyOpen")
     : reading.status === "missing"
       ? t("run.noAccess")
-      : readFailed
+      : readFailed && items.length === 0
         ? t("transcript.run.unreadable")
         : !read
           ? t("transcript.run.loading")
@@ -202,6 +230,7 @@ export function NestedRunBlock({
               {note !== null ? (
                 <ActivityLine lead={null} className={readFailed ? "text-destructive" : undefined}>
                   <ActivityLabel>{note}</ActivityLabel>
+                  {readFailed ? <RetryReadButton onRetry={reading.retry} /> : null}
                 </ActivityLine>
               ) : (
                 <OpenRunScope runId={runId}>
@@ -213,6 +242,12 @@ export function NestedRunBlock({
                       running={inFlight}
                       agentGlyph={agentGlyph}
                     />
+                    {readFailed ? (
+                      <ActivityLine lead={null} className="text-destructive">
+                        <ActivityLabel>{t("transcript.run.partial")}</ActivityLabel>
+                        <RetryReadButton onRetry={reading.retry} />
+                      </ActivityLine>
+                    ) : null}
                   </NestedRunHostContext>
                 </OpenRunScope>
               )}

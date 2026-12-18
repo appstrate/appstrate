@@ -128,6 +128,17 @@ describe("a settled reply", () => {
     ]);
     expect(html).toContain("turn.notice.cancelled");
   });
+
+  it("says an answer is partial when the step budget cut the turn", () => {
+    const html = render([
+      assistantEntry("e_a", "début"),
+      turnEndEntry("e_end", { tool_step_budget_reached: true }),
+    ]);
+    expect(html).toContain("turn.notice.stepLimit");
+    expect(render([assistantEntry("e_a", "x"), turnEndEntry("e_end")])).not.toContain(
+      "turn.notice.stepLimit",
+    );
+  });
 });
 
 describe("a running reply", () => {

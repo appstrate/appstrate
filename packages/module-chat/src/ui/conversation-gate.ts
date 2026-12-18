@@ -16,9 +16,10 @@ export function conversationGate({
   persisted: boolean;
   row: "pending" | "missing" | "read";
   transcript: TranscriptStatus;
-}): "loading" | "missing" | "thread" {
+}): "loading" | "missing" | "error" | "thread" {
   if (!persisted) return "thread";
   if (row === "missing" || transcript === "missing") return "missing";
+  if (transcript === "error") return "error";
   if (row === "pending" || transcript === "loading") return "loading";
   return "thread";
 }

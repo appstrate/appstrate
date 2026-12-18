@@ -41,7 +41,8 @@ import { ENTRY_PARAM, entryLink, transcriptExport } from "../../lib/run-journal"
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
 import { JournalRowsSkeleton } from "../loading-skeletons";
 import { PageActionsMenu } from "../page-actions-menu";
-import { EmptyState, ErrorState } from "../page-states";
+import { EmptyState } from "../page-states";
+import { TranscriptReadError } from "../transcript-read-error";
 
 /**
  * Around a run's transcript (its Journal, its detail in the chat's panel): the words it is drawn
@@ -89,7 +90,8 @@ export function RunExecutionView({
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<string[]>(initialFilter ? [initialFilter] : []);
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [followTail, setFollowTail] = useState(running);
+  // A link to an entry reads from that entry, not from the end.
+  const [followTail, setFollowTail] = useState(running && !entryParam.value);
   const cardRef = useRef<HTMLDivElement>(null);
   const fillHeight = useFillHeight(cardRef);
   const { copied, copy } = useCopyToClipboard();
@@ -145,11 +147,14 @@ export function RunExecutionView({
       </Button>
     ) : null;
 
+  const failed = transcript.status === "error";
   const loading = transcript.status === "loading" && transcript.entries.length === 0;
   let body: ReactNode;
   if (loading) body = <JournalRowsSkeleton />;
-  else if (transcript.status === "error" && transcript.entries.length === 0) {
-    body = <ErrorState error={transcript.error} />;
+  else if (failed && transcript.entries.length === 0) {
+    body = (
+      <TranscriptReadError error={transcript.error} onRetry={transcript.retry} partial={false} />
+    );
   } else if (items.length === 0) {
     body = (
       <div className="flex h-full items-center justify-center py-10">
@@ -199,11 +204,14 @@ export function RunExecutionView({
             <div className="flex items-center gap-2">
               {headerActions}
               <PageActionsMenu>
-                <DropdownMenuItem onClick={() => void copy(transcriptAsText(shown, text.t))}>
+                <DropdownMenuItem
+                  disabled={failed}
+                  onClick={() => void copy(transcriptAsText(shown, text.t))}
+                >
                   {copied ? <Check /> : <Copy />}
                   {copied ? t("common:btn.copied") : t("log.copyTranscript")}
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={exportJson}>
+                <DropdownMenuItem disabled={failed} onClick={exportJson}>
                   <Download />
                   {t("log.exportJson")}
                 </DropdownMenuItem>
@@ -225,6 +233,9 @@ export function RunExecutionView({
           className="bg-card relative flex min-w-0 flex-col overflow-hidden rounded-lg border"
           style={{ height: fillHeight }}
         >
+          {failed && transcript.entries.length > 0 ? (
+            <TranscriptReadError error={transcript.error} onRetry={transcript.retry} partial />
+          ) : null}
           {body}
           {running && !followTail && shown.length > 0 && (
             <Button

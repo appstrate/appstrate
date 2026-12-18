@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { useContext } from "react";
 import { BrainIcon } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
 import {
@@ -11,6 +12,7 @@ import {
   ActivityTrigger,
 } from "./activity-line.tsx";
 import { reasoningSaysMore, reasoningTitle } from "./reasoning-title.ts";
+import { TranscriptMarkdownContext } from "./transcript-markdown.ts";
 import type { ReasoningItem } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
@@ -28,6 +30,7 @@ export function ReasoningBlock({
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranscriptText();
+  const markdown = useContext(TranscriptMarkdownContext);
   const lead = <BrainIcon aria-hidden />;
   if (item.redacted) {
     return (
@@ -54,11 +57,13 @@ export function ReasoningBlock({
         </CollapsibleTrigger>
       </ActivityLine>
       <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
-        <p
-          className={`${ACTIVITY_DETAIL_CLASS} text-muted-foreground text-sm break-words whitespace-pre-wrap`}
-        >
-          {item.content}
-        </p>
+        <div className={`${ACTIVITY_DETAIL_CLASS} text-muted-foreground text-sm break-words`}>
+          {markdown ? (
+            markdown(item.content)
+          ) : (
+            <p className="whitespace-pre-wrap">{item.content}</p>
+          )}
+        </div>
       </CollapsibleContent>
     </Collapsible>
   );

@@ -55,7 +55,9 @@ if (window.__APP_CONFIG__?.features?.chat) {
 // What the model wrote, wherever the app draws a transcript (a run's Journal, the chat and the runs
 // nested in either), in the chat answer's prose.
 const transcriptMarkdown = (text: string) => (
-  <Markdown prose={TRANSCRIPT_PROSE_CLASS}>{text}</Markdown>
+  <Markdown noRemoteImages prose={TRANSCRIPT_PROSE_CLASS}>
+    {text}
+  </Markdown>
 );
 
 // Wait for the language's namespaces so the UI never flashes raw keys; render anyway on failure.

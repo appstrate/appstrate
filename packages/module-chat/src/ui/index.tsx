@@ -103,6 +103,7 @@ import {
 } from "./chat-route.ts";
 import { convertChatMessage, createChatThread, type PendingTurn } from "./chat-thread.ts";
 import { conversationGate } from "./conversation-gate.ts";
+import { conversationRunning, useServerSaysIdle } from "./conversation-running.ts";
 import { turnRefusalOf } from "../turn-error.ts";
 import { useConversationLimit } from "./conversation-limit.ts";
 import {
@@ -559,6 +560,7 @@ const Conversation = memo(function Conversation({
   if (gate === "missing") {
     return <ConversationNotFound canWrite={canWrite} onNew={rest.onConversationChange} />;
   }
+  if (gate === "error") return <ConversationLoadFailed onRetry={transcript.retry} />;
   if (gate === "loading") {
     return (
       <ConversationSkeleton
@@ -588,6 +590,26 @@ const Conversation = memo(function Conversation({
     </ConversationScopeProvider>
   );
 });
+
+function ConversationLoadFailed({ onRetry }: { onRetry: () => void }) {
+  const { t } = useChatHost();
+  return (
+    <div
+      role="alert"
+      data-testid="chat-conversation-load-failed"
+      className={cn(
+        "flex h-full flex-col items-center justify-center gap-3 text-center",
+        THREAD_SIDE_PADDING_CLASS,
+      )}
+    >
+      <p className="text-sm font-medium">{t("conversation.loadFailed.title")}</p>
+      <p className="text-muted-foreground max-w-sm text-sm">{t("conversation.loadFailed.hint")}</p>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        {t("conversation.loadFailed.retry")}
+      </Button>
+    </div>
+  );
+}
 
 function ConversationNotFound({
   canWrite,
@@ -693,11 +715,15 @@ function ConversationInner({
   const [acceptedEntryId, setAcceptedEntryId] = useState<string | null>(null);
   // Running while a send is out, while the reply to an accepted one has not ended, while the
   // model writes, and while the server says a turn it did not get from this page runs.
-  const running =
-    sending ||
-    awaitsReply(entries, acceptedEntryId) ||
-    live.length > 0 ||
-    (serverGenerating === true && endsOpen(entries));
+  const serverSaysIdle = useServerSaysIdle(serverGenerating, sending);
+  const running = conversationRunning({
+    sending,
+    awaitingReply: awaitsReply(entries, acceptedEntryId),
+    writing: live.length > 0,
+    serverGenerating,
+    endsOpen: endsOpen(entries),
+    serverSaysIdle,
+  });
 
   const [buildThread] = useState(createChatThread);
   const messages = useMemo(

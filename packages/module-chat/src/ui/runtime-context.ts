@@ -64,6 +64,8 @@ export interface ChatTransport {
   request: ChatRequest;
   orgId: string;
   spaceId: string | null;
+  /** Every response a stream request got that was not a stream (the host's: a refused persona). */
+  onStreamRejected?: (res: Response) => unknown;
 }
 
 /**

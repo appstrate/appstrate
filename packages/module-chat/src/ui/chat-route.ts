@@ -200,6 +200,7 @@ export function conversationTranscriptSource(
   id: string,
 ): TranscriptSource {
   return {
+    ...(transport.onStreamRejected ? { onStreamRejected: transport.onStreamRejected } : {}),
     key: `${transport.orgId}:${id}:${transport.getHeaders()[VIEW_AS_HEADER] ?? ""}`,
     loadPage(after) {
       const query = new URLSearchParams({ limit: String(TRANSCRIPT_PAGE) });

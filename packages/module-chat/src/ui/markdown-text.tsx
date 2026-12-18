@@ -5,6 +5,7 @@
 import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
 import remarkGfm from "remark-gfm";
 import { TRANSCRIPT_PROSE_CLASS } from "@appstrate/ui/transcript/transcript-markdown";
+import { RemoteImageLink } from "@appstrate/ui/transcript/remote-image-link";
 
 /**
  * Open links in a new tab so a click never navigates the chat SPA away — the
@@ -33,8 +34,13 @@ function MarkdownLink({
   );
 }
 
+/** An answer is text a model wrote: an image is a link, never fetched (exfiltration channel). */
+function MarkdownImage({ src, alt }: { node?: unknown; src?: string; alt?: string }) {
+  return <RemoteImageLink src={src} alt={alt} />;
+}
+
 /** Stable identity for the same reason as {@link MarkdownLink}. */
-const MARKDOWN_COMPONENTS = { a: MarkdownLink };
+const MARKDOWN_COMPONENTS = { a: MarkdownLink, img: MarkdownImage };
 
 const REMARK_PLUGINS = [remarkGfm];
 

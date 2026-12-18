@@ -1207,11 +1207,16 @@ step of an activity, by the same component in the chat and the Journal at any de
 activity-like header (the agent's name, shimmering while the run goes, its glyph, a chevron, the
 run page's link), then what it is at (« en cours », its outcome, « · N étapes » once read). Folded
 by default; unfolded, it reads the run's transcript from then on and draws it with
-`TranscriptView`, height capped. A run already open higher up is not opened again inside itself
+`TranscriptBlocks`, in the flow of the transcript holding it (it scrolls with it: no height cap,
+no scroll of its own). It reads « en cours » only while something says it goes (the host follows
+it, its call is still running, the transcript around it runs) and its own transcript has not
+ended; a stored launch `pending` alone says nothing. A transcript that could not be read in
+full says so under its lines, with « Réessayer ». A run already open higher up is not opened again inside itself
 (`OpenRunScope`): its body says so, its page still linked. A run that failed or timed out ends
 its header with the cross; a launch that failed before any run existed says « Échec du lancement »
 with the cross and nothing to open; a run the reader cannot read says so and opens nothing. Under
-the header, muted, on the column's edge: the run's files, once it ended.
+the header, muted, on the column's edge: the run's files, as they are published (the Journal's
+`file_published` steps announce each one).
 The model picker is `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5). The thread sits on the
 canvas, surfaces on it are white cards, and heights hold across states (no jump).
 The context panel (`modules/chat/conversation-sidebar.tsx`) is transparent on that

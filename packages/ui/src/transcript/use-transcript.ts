@@ -8,8 +8,8 @@
  * conversation; the caller says where its pages and its stream are ({@link TranscriptSource}).
  */
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { followSseStream } from "../sse-reconnect.ts";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { followSseStream, sleepUnlessAborted } from "../sse-reconnect.ts";
 import {
   EMPTY_TRANSCRIPT,
   parseTranscriptEntries,
@@ -33,20 +33,47 @@ export interface TranscriptSource {
   loadPage(after: string | null): Promise<{ data: readonly unknown[]; hasMore: boolean } | null>;
   /** The live stream's URL, resuming after `after`. Absent: the stored entries only. */
   streamUrl?: (after: string | null) => string;
+  /** Every response the stream's request got that was not a stream, before it is retried or given up on (the host's: a refused persona). */
+  onStreamRejected?: (res: Response) => unknown;
 }
 
-/** `missing`: the owner does not exist for the caller. `error`: a page could not be read. */
+/** Page reads failing for a reason that asking again may lift are retried, as the app's queries are. */
+const PAGE_RETRY_DELAY_MS = 1000;
+const PAGE_RETRIES = 1;
+
+/** The stream answered with a refusal the server would repeat (a 4xx other than 429). */
+export class TranscriptStreamRefused extends Error {
+  constructor(readonly status: number) {
+    super(`transcript stream refused (${status})`);
+  }
+}
+
+/** A failure carrying no HTTP answer, or a 5xx, 408 or 429; a refusal comes back unchanged. */
+export function isTransientFailure(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status;
+  if (typeof status !== "number") return true;
+  return status >= 500 || status === 408 || status === 429;
+}
+
+/**
+ * `missing`: the owner does not exist for the caller. `error`: the transcript could not be read in
+ * full (a page, or the stream refused): the entries held are a part of it.
+ */
 export type TranscriptStatus = "loading" | "ready" | "missing" | "error";
 
 export interface TranscriptReading extends TranscriptState {
   status: TranscriptStatus;
   /** The failure behind `error`. */
   error: unknown;
+  /** After an `error`: reads again from the last entry held. */
+  retry: () => void;
 }
 
-interface Snapshot extends TranscriptReading {
+interface Snapshot extends StoredReading {
   key: string | null;
 }
+
+type StoredReading = Omit<TranscriptReading, "retry">;
 
 const IDLE: Snapshot = { ...EMPTY_TRANSCRIPT, key: null, status: "loading", error: null };
 
@@ -74,9 +101,27 @@ function createTranscriptStore() {
   };
 }
 
+/** One page read, asked again after a transient failure, as the app's queries are. */
+export async function readPageWithRetry<T>(
+  read: () => Promise<T>,
+  signal: AbortSignal,
+  sleep: (ms: number, signal: AbortSignal) => Promise<void> = sleepUnlessAborted,
+): Promise<T> {
+  for (let failures = 0; ; failures++) {
+    try {
+      return await read();
+    } catch (error) {
+      if (signal.aborted || failures >= PAGE_RETRIES || !isTransientFailure(error)) throw error;
+      await sleep(PAGE_RETRY_DELAY_MS, signal);
+    }
+  }
+}
+
 /** Follows `source` while mounted; `null` follows nothing. */
 export function useTranscript(source: TranscriptSource | null): TranscriptReading {
   const [store] = useState(createTranscriptStore);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const sourceRef = useRef(source);
   useEffect(() => {
     sourceRef.current = source;
@@ -85,13 +130,17 @@ export function useTranscript(source: TranscriptSource | null): TranscriptReadin
 
   useEffect(() => {
     if (key === null) return;
-    store.reset(key);
+    // Another transcript starts afresh; the same one (a retry) resumes after the last entry held.
+    if (store.getSnapshot().key !== key) store.reset(key);
+    else store.setStatus("loading");
     const controller = new AbortController();
     const { signal } = controller;
+    const loadPage = (after: string | null) =>
+      readPageWithRetry(() => sourceRef.current!.loadPage(after), signal);
     const follow = async () => {
-      let after: string | null = null;
+      let after: string | null = store.getSnapshot().lastId;
       for (;;) {
-        const page = await sourceRef.current!.loadPage(after);
+        const page = await loadPage(after);
         if (signal.aborted) return;
         if (page === null) return store.setStatus("missing");
         const entries = parseTranscriptEntries(page.data);
@@ -108,15 +157,22 @@ export function useTranscript(source: TranscriptSource | null): TranscriptReadin
           const action = transcriptFrameAction(frame);
           if (action) store.dispatch(action);
         },
+        onRejected: (res) => sourceRef.current?.onStreamRejected?.(res),
+        // Nothing reopens it: what is held was read, what follows will not arrive.
+        onRefused: (res) => {
+          store.dispatch({ type: "reopened" });
+          store.setStatus("error", new TranscriptStreamRefused(res.status));
+        },
       });
     };
     follow().catch((error: unknown) => {
       if (!signal.aborted) store.setStatus("error", error);
     });
     return () => controller.abort();
-  }, [key, store]);
+  }, [key, store, attempt]);
 
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   // Until the effect resets the store, it still holds the transcript followed before.
-  return snapshot.key === key ? snapshot : IDLE;
+  const held = snapshot.key === key ? snapshot : IDLE;
+  return useMemo(() => ({ ...held, retry }), [held, retry]);
 }

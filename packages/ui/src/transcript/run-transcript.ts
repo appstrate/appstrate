@@ -36,8 +36,10 @@ export function runTranscriptSource(
   runId: string,
   scope: RunTranscriptScope,
   readPage: RunTranscriptPageReader,
+  onStreamRejected?: TranscriptSource["onStreamRejected"],
 ): TranscriptSource {
   return {
+    ...(onStreamRejected ? { onStreamRejected } : {}),
     key: `${scope.orgId}:${scope.spaceId}:${runId}:${scope.viewAs ?? ""}`,
     loadPage: (after) => readPage(runId, { after, limit: TRANSCRIPT_PAGE }, scope),
     streamUrl: (after) =>
@@ -54,12 +56,18 @@ export function runTranscriptSource(
 /** Follows run `runId`'s transcript while mounted; `null` follows nothing. */
 export function useRunTranscript(
   runId: string | null,
-  scope: RunTranscriptScope & { readPage: RunTranscriptPageReader },
+  scope: RunTranscriptScope & {
+    readPage: RunTranscriptPageReader;
+    onStreamRejected?: TranscriptSource["onStreamRejected"];
+  },
 ): TranscriptReading {
-  const { orgId, spaceId, viewAs, readPage } = scope;
+  const { orgId, spaceId, viewAs, readPage, onStreamRejected } = scope;
   const source = useMemo(
-    () => (runId ? runTranscriptSource(runId, { orgId, spaceId, viewAs }, readPage) : null),
-    [runId, orgId, spaceId, viewAs, readPage],
+    () =>
+      runId
+        ? runTranscriptSource(runId, { orgId, spaceId, viewAs }, readPage, onStreamRejected)
+        : null,
+    [runId, orgId, spaceId, viewAs, readPage, onStreamRejected],
   );
   return useTranscript(source);
 }

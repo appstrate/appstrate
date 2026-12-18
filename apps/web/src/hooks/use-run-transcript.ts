@@ -17,6 +17,7 @@ import { invalidateOrgDetail, invalidatePaths, runKeys } from "../lib/query-keys
 import { scopeHeader } from "../lib/scoping-headers";
 import { useViewAsHeader } from "../stores/view-as-store";
 import { runRest } from "../lib/addresses";
+import { endPreviewIfRefused } from "../lib/view-as-refusal";
 import { useReachableSpaceLink } from "./use-can-reach";
 import { useCurrentOrgId, useStudioPath } from "./use-scope";
 
@@ -61,6 +62,7 @@ export function useRunTranscriptIn(
     spaceId: spaceId ?? "",
     viewAs,
     readPage: readRunTranscriptPage,
+    onStreamRejected: endPreviewIfRefused,
   });
 }
 
@@ -81,6 +83,7 @@ export function useNestedRunHost(spaceId: string | null | undefined): NestedRunH
             spaceId,
             viewAs,
             readPage: readRunTranscriptPage,
+            onStreamRejected: endPreviewIfRefused,
             runHref: ({ runId, spaceId: runSpace, packageId }) =>
               (packageId && linkInSpace(studio(runRest(packageId, runId)), runSpace)) || undefined,
           }

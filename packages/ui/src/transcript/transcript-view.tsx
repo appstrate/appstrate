@@ -10,8 +10,9 @@ import * as React from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "../cn.ts";
 import type { AgentGlyph } from "./subject-glyph.tsx";
+import { scrollPlan } from "./transcript-scroll.ts";
 import { blockRenderer, type BlockRendering, type TranscriptSlots } from "./transcript-blocks.tsx";
-import { blockIndexOfEntry, type TranscriptBlock, type TranscriptItem } from "./transcript-rows.ts";
+import type { TranscriptBlock, TranscriptItem } from "./transcript-rows.ts";
 
 export interface TranscriptViewProps {
   blocks: readonly TranscriptBlock[];
@@ -57,7 +58,8 @@ export function TranscriptView({
   initialHeight = 600,
 }: TranscriptViewProps) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
-  const positioned = React.useRef(false);
+  // The entry the list was last positioned on: a link names another, or one past the pages read.
+  const positionedOn = React.useRef<string | null>(null);
 
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
@@ -70,22 +72,24 @@ export function TranscriptView({
     initialRect: { width: 0, height: initialHeight },
   });
 
-  const focusIndex = React.useEffectEvent(() =>
-    focusEntryId ? blockIndexOfEntry(blocks, focusEntryId) : -1,
-  );
+  const leaveTail = React.useEffectEvent(() => onFollowTailChange?.(false));
 
   React.useEffect(() => {
-    if (blocks.length === 0) return;
-    if (!positioned.current) {
-      positioned.current = true;
-      const anchor = focusIndex();
-      if (anchor >= 0) {
-        virtualizer.scrollToIndex(anchor, { align: "center" });
-        return;
-      }
+    const plan = scrollPlan({
+      blocks,
+      focusEntryId,
+      positionedOn: positionedOn.current,
+      followTail,
+    });
+    if (plan?.to === "anchor") {
+      positionedOn.current = focusEntryId ?? null;
+      // The tail would take the list back to the end on the next line.
+      leaveTail();
+      virtualizer.scrollToIndex(plan.index, { align: "center" });
+    } else if (plan?.to === "tail") {
+      virtualizer.scrollToIndex(blocks.length - 1, { align: "end" });
     }
-    if (followTail) virtualizer.scrollToIndex(blocks.length - 1, { align: "end" });
-  }, [blocks, followTail, virtualizer]);
+  }, [blocks, focusEntryId, followTail, virtualizer]);
 
   React.useEffect(() => {
     const element = scrollRef.current;

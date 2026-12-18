@@ -741,6 +741,7 @@
   "log.filterType": "Type",
   "log.noMatches": "Aucun log correspondant",
   "log.noMatchesHint": "Modifiez la recherche ou effacez les filtres pour retrouver les autres événements.",
+  "log.partial": "Le journal n’a pas pu être lu en entier : ce que vous voyez est partiel.",
   "log.empty": "Aucun journal pour ce run",
   "log.autoScroll": "Défilement automatique",
   "log.jumpToLatest": "Aller au plus récent",

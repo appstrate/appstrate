@@ -31,6 +31,7 @@ function runBlock(
   response: unknown,
   extra: Record<string, unknown> = {},
   agent: { scope: string; name: string } = { scope: "@acme", name: "bot" },
+  aroundRunning = false,
 ) {
   const item: ToolCallItem = {
     kind: "tool",
@@ -58,7 +59,7 @@ function runBlock(
   const call = runCallOf(item)!;
   return (
     <ChatRunBlock
-      props={{ item, call, open: false, aroundRunning: false, onOpenChange: () => {} }}
+      props={{ item, call, open: false, aroundRunning, onOpenChange: () => {} }}
       waitedOn={false}
     />
   );
@@ -220,6 +221,8 @@ describe("chat surfaces held to the caller's grants", () => {
           {runBlock(
             { id: "run_1", status: "running", packageId: "@acme/bot" },
             { acted_space_ids: ["spc_b"] },
+            undefined,
+            true,
           )}
         </ChatHostProvider>,
       );

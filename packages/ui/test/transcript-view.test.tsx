@@ -10,6 +10,7 @@ import {
 } from "../src/transcript/transcript-rows.ts";
 import { TranscriptMarkdownContext } from "../src/transcript/transcript-markdown.ts";
 import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
+import { scrollPlan } from "../src/transcript/transcript-scroll.ts";
 import { TranscriptView } from "../src/transcript/transcript-view.tsx";
 
 const entries: PublicTranscriptEntry[] = [
@@ -127,5 +128,42 @@ describe("TranscriptView", () => {
     });
     expect(blockIndexOfEntry(blocks, "3")).toBe(blockIndexOfEntry(blocks, "2"));
     expect(blockIndexOfEntry(blocks, "nope")).toBe(-1);
+  });
+});
+
+describe("scrollPlan", () => {
+  const blocks = transcriptBlocks(transcriptItems(entries, [], { running: false }), { fold: true });
+  const none = { positionedOn: null, followTail: false };
+
+  it("goes to the entry a link names, wherever the page it came with put it", () => {
+    const plan = scrollPlan({ blocks, focusEntryId: "7", ...none });
+    expect(plan).toEqual({ to: "anchor", index: blockIndexOfEntry(blocks, "7") });
+    // Blocks of the first page only: the entry is not held, nothing moves yet.
+    expect(scrollPlan({ blocks: blocks.slice(0, 1), focusEntryId: "7", ...none })).toBeNull();
+  });
+
+  it("positions once per link, and again when the link changes", () => {
+    expect(
+      scrollPlan({ blocks, focusEntryId: "7", positionedOn: "7", followTail: false }),
+    ).toBeNull();
+    expect(scrollPlan({ blocks, focusEntryId: "1", positionedOn: "7", followTail: false })).toEqual(
+      {
+        to: "anchor",
+        index: blockIndexOfEntry(blocks, "1"),
+      },
+    );
+  });
+
+  it("follows the tail only when no link is waiting to be positioned", () => {
+    expect(
+      scrollPlan({ blocks, focusEntryId: null, positionedOn: null, followTail: true }),
+    ).toEqual({ to: "tail" });
+    expect(scrollPlan({ blocks, focusEntryId: "7", positionedOn: null, followTail: true })).toEqual(
+      {
+        to: "anchor",
+        index: blockIndexOfEntry(blocks, "7"),
+      },
+    );
+    expect(scrollPlan({ blocks: [], focusEntryId: null, ...none, followTail: true })).toBeNull();
   });
 });

@@ -21,6 +21,7 @@ import type { components } from "../../api/client";
 import { useFiles } from "../../hooks/use-files";
 import { useCancelRun } from "../../hooks/use-mutations";
 import { useRunPageHref } from "../../hooks/use-run-page-href";
+import { TranscriptReadError } from "../../components/transcript-read-error";
 import { useRunTranscriptIn } from "../../hooks/use-run-transcript";
 import { producedRunFiles } from "../../lib/files";
 import { readShown } from "./use-conversation-lists";
@@ -91,8 +92,16 @@ function RunTranscript({ run, running }: { run: EnrichedRun; running: boolean })
   const blocks = useMemo(() => transcriptBlocks(items, { fold: true }), [items]);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [followTail, setFollowTail] = useState(running);
-  if (transcript.status === "error" && items.length === 0) {
-    return <ErrorState error={transcript.error} compact />;
+  const failed = transcript.status === "error";
+  if (failed && items.length === 0) {
+    return (
+      <TranscriptReadError
+        error={transcript.error}
+        onRetry={transcript.retry}
+        partial={false}
+        compact
+      />
+    );
   }
   if (items.length === 0) {
     return transcript.status === "loading" ? (
@@ -103,6 +112,9 @@ function RunTranscript({ run, running }: { run: EnrichedRun; running: boolean })
   }
   return (
     <DetailSection title={t("context.runs.log")}>
+      {failed ? (
+        <TranscriptReadError error={transcript.error} onRetry={transcript.retry} partial />
+      ) : null}
       <RunTranscriptScope run={run}>
         <TranscriptView
           blocks={blocks}

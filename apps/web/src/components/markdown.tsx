@@ -15,6 +15,8 @@ interface MarkdownProps {
   className?: string;
   /** Package previews must not fetch images or offer author-controlled navigation. */
   inert?: boolean;
+  /** Text a model wrote: no image is fetched, it is drawn as a link to it. */
+  noRemoteImages?: boolean;
   /** The prose classes, in place of the app's small prose. */
   prose?: string;
 }
@@ -23,6 +25,7 @@ export function Markdown({
   children,
   className,
   inert,
+  noRemoteImages,
   prose = "prose prose-sm max-w-none",
 }: MarkdownProps) {
   return (
@@ -33,7 +36,12 @@ export function Markdown({
         </div>
       }
     >
-      <MarkdownImpl className={className} inert={inert} prose={prose}>
+      <MarkdownImpl
+        className={className}
+        inert={inert}
+        noRemoteImages={noRemoteImages}
+        prose={prose}
+      >
         {children}
       </MarkdownImpl>
     </Suspense>

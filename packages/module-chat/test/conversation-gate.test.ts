@@ -28,8 +28,17 @@ describe("conversationGate", () => {
     );
   });
 
-  it("shows the thread once both answered, a failed transcript read included", () => {
+  it("shows the thread once both answered", () => {
     expect(conversationGate({ persisted: true, row: "read", transcript: "ready" })).toBe("thread");
-    expect(conversationGate({ persisted: true, row: "read", transcript: "error" })).toBe("thread");
+  });
+
+  it("says a transcript that could not be read, instead of a thread that would look empty", () => {
+    expect(conversationGate({ persisted: true, row: "read", transcript: "error" })).toBe("error");
+    expect(conversationGate({ persisted: true, row: "pending", transcript: "error" })).toBe(
+      "error",
+    );
+    expect(conversationGate({ persisted: false, row: "pending", transcript: "error" })).toBe(
+      "thread",
+    );
   });
 });

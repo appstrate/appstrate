@@ -3,28 +3,35 @@
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
+import { EXTERNAL_LINK_PROPS, isInAppHref } from "@appstrate/ui/transcript/transcript-links";
+import { RemoteImageLink } from "@appstrate/ui/transcript/remote-image-link";
 
 const remarkPlugins = [remarkGfm, remarkBreaks];
 
 const components: Components = {
   a: ({ href, children, ...props }) => {
-    const isExternal = href?.startsWith("http");
     return (
-      <a
-        href={href}
-        {...(isExternal ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-        {...props}
-      >
+      <a href={href} {...(isInAppHref(href) ? {} : EXTERNAL_LINK_PROPS)} {...props}>
         {children}
       </a>
     );
   },
 };
 
+/** Text a model wrote: its images are links, never loaded. */
+const transcriptComponents: Components = {
+  ...components,
+  img: ({ src, alt }) => (
+    <RemoteImageLink src={typeof src === "string" ? src : undefined} alt={alt} />
+  ),
+};
+
 interface MarkdownProps {
   children: string;
   className?: string;
   inert?: boolean;
+  /** Text a model wrote: no image is fetched, it is drawn as a link to it. */
+  noRemoteImages?: boolean;
   /** The prose classes (`markdown.tsx` resolves the default). */
   prose: string;
 }
@@ -56,12 +63,18 @@ const previewElements = [
   "td",
 ];
 
-export function Markdown({ children, className, inert = false, prose }: MarkdownProps) {
+export function Markdown({
+  children,
+  className,
+  inert = false,
+  noRemoteImages = false,
+  prose,
+}: MarkdownProps) {
   return (
     <div className={`${prose} ${className ?? ""}`}>
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
-        components={components}
+        components={noRemoteImages ? transcriptComponents : components}
         allowedElements={inert ? previewElements : undefined}
         unwrapDisallowed={inert}
         skipHtml={inert}

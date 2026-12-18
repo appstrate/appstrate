@@ -23,6 +23,7 @@ import {
   type PublicTranscriptEntry,
   type RunLaunchedStepData,
 } from "@appstrate/core/transcript";
+import { MODEL_ERROR_CATEGORIES } from "@appstrate/core/model-error";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { LiveTranscriptMessage } from "./transcript-state.ts";
 import {
@@ -118,10 +119,21 @@ export interface StepsBlock {
 
 export type TranscriptBlock = TranscriptItem | ActivityBlock | StepsBlock;
 
+/**
+ * Whether a stored response says its call failed, read once per stored part: the items are rebuilt
+ * on every live piece, and reading a response unwraps (parses) its JSON.
+ */
+const responseFailed = new WeakMap<ToolResponsePart, boolean>();
+
 function callState(response: ToolResponsePart | undefined, running: boolean): ToolCallState {
   if (!response) return running ? "running" : "interrupted";
   if (response.is_error) return "error";
-  return toolResultFailed(response.response) ? "error" : "success";
+  let failed = responseFailed.get(response);
+  if (failed === undefined) {
+    failed = toolResultFailed(response.response);
+    responseFailed.set(response, failed);
+  }
+  return failed ? "error" : "success";
 }
 
 /** Raw JSON streamed so far, read once it parses; the raw text until then. */
@@ -517,15 +529,27 @@ export function stepText(
   step: StepEntry,
   t: TranscriptTranslate,
 ): { label: string; detail?: string } {
-  const label = t(STEP_LABEL_KEYS[step.type] ?? "transcript.step.other");
   const data = asRecordOrNull(step.data) ?? {};
+  // A nudge before the deadline carries its `fraction`; the chat's closing notice of a turn the
+  // deadline cut carries `deadline_ms` alone.
+  const deadlineCut =
+    step.type === "deadline" && data.deadline_ms !== undefined && data.fraction === undefined;
+  const label = t(
+    deadlineCut
+      ? "transcript.step.deadline_cut"
+      : (STEP_LABEL_KEYS[step.type] ?? "transcript.step.other"),
+  );
   let detail: string | undefined;
   switch (step.type) {
     case "file_published":
       detail = stringOf(data.name) ?? stringOf(data.uri);
       break;
     case "error": {
-      const category = stringOf(data.error_category) ?? stringOf(data.code);
+      const code = stringOf(data.error_category) ?? stringOf(data.code);
+      const category =
+        code && (MODEL_ERROR_CATEGORIES as readonly string[]).includes(code)
+          ? t(`transcript.error_category.${code}`)
+          : code;
       const message = stringOf(data.message);
       detail = category && message ? `${category} · ${message}` : (message ?? category);
       break;

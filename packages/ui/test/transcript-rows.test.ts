@@ -326,7 +326,7 @@ describe("filters, search, counts, text", () => {
     });
     expect(stepText(error!.step, t)).toEqual({
       label: "transcript.step.error",
-      detail: "rate_limited · quota",
+      detail: "transcript.error_category.rate_limited · quota",
     });
     expect(stepText(file!.step, t)).toEqual({
       label: "transcript.step.file_published",
@@ -338,6 +338,20 @@ describe("filters, search, counts, text", () => {
         t,
       ),
     ).toEqual({ label: "transcript.step.compaction" });
+  });
+
+  it("keeps an error code it has no sentence for, and tells a deadline's nudge from its cut", () => {
+    const step = (type: string, data: Record<string, unknown>, level = "warn") =>
+      ({ id: "9", kind: "step", type, level, data }) as never;
+    expect(stepText(step("error", { code: "weird_code", message: "m" }, "error"), t).detail).toBe(
+      "weird_code · m",
+    );
+    expect(stepText(step("deadline", { message: "m", fraction: 0.5 }), t).label).toBe(
+      "transcript.step.deadline",
+    );
+    expect(stepText(step("deadline", { message: "m", deadline_ms: 600000 }), t).label).toBe(
+      "transcript.step.deadline_cut",
+    );
   });
 
   it("copies the transcript as text, one paragraph per item", () => {
