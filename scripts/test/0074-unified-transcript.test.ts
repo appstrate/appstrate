@@ -3,13 +3,11 @@
 /**
  * Migration `0074`: every conversation stored as `chat_messages` becomes the transcript entries
  * the chat writes now, its read watermarks become entry ids, and the run log rows are deleted.
- * Every entry is a stored entry; the converted history replays; a dry run writes nothing; an
- * interrupted run resumes; a second run writes nothing; the boot guard counts what is left.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { eq, sql } from "drizzle-orm";
-import { db, toRows } from "@appstrate/db/client";
+import { eq } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
 import {
   chatMessages,
   chatSessions,
@@ -68,8 +66,9 @@ const pending = async () => {
 };
 
 const FILE_URI = "appfile://file_abcdefgh12";
+const retired = { type: "data-space-choice", data: { spaceIds: ["spc_a"] } };
 
-/** A user message: a resumed integration, typed text and an attachment. */
+/** A resumed integration, typed text, an attachment, and a retired data part the old replay skipped. */
 const userWithFile = (spaceId: string): ChatMessageContent => ({
   role: "user",
   parts: [
@@ -81,13 +80,14 @@ const userWithFile = (spaceId: string): ChatMessageContent => ({
       filename: "a.pdf",
       providerMetadata: { appstrate: { size: 12, spaceId } },
     },
+    retired,
   ],
   metadata: {
     appstrate: { resume: { packageId: "@acme/gmail", name: "Gmail", icon: "lucide:mail" } },
   },
 });
 
-/** An assistant message over three steps: every tool part state the chat stored. */
+/** Three steps: every tool part state the chat stored. */
 const assistantWithTools = (spaceId: string): ChatMessageContent => ({
   role: "assistant",
   parts: [
@@ -99,7 +99,7 @@ const assistantWithTools = (spaceId: string): ChatMessageContent => ({
       toolCallId: "c1",
       state: "output-available",
       input: { agent: "@acme/triage" },
-      output: { content: [{ type: "text", text: JSON.stringify({ id: "run_launched1" }) }] },
+      output: { content: [{ type: "text", text: "run_launched1" }] },
       callProviderMetadata: { appstrate: { lookup: true } },
       resultProviderMetadata: { appstrate: { durationMs: 12.6, actedSpaceIds: [spaceId] } },
     },
@@ -120,6 +120,7 @@ const assistantWithTools = (spaceId: string): ChatMessageContent => ({
       approval: { id: "a1", approved: false, reason: "non" },
     },
     { type: "tool-list_files", toolCallId: "c4", state: "input-available", input: {} },
+    retired,
     { type: "step-start" },
     { type: "text", text: "Fini" },
   ],
@@ -177,141 +178,152 @@ const notice = (runId: string): ChatMessageContent => ({
   ],
 });
 
-const message = (
-  seq: number,
-  messageId: string,
-  content: ChatMessageContent,
-): StoredChatMessage => ({
+const text = (role: string, value: string): ChatMessageContent => ({
+  role,
+  parts: [{ type: "text", text: value }],
+});
+
+const m = (seq: number, messageId: string, content: ChatMessageContent): StoredChatMessage => ({
   seq,
   messageId,
   content,
 });
 
+/** The conversation both suites convert, by message id. */
+const conversation = (spaceId: string, noticeId: string) => [
+  { messageId: "u1", content: userWithFile(spaceId) },
+  { messageId: "a1", content: assistantWithTools(spaceId) },
+  { messageId: noticeId, content: notice(noticeId.slice("run_notice_".length)) },
+  { messageId: "u2", content: launch },
+  { messageId: "a2", content: summarized({ messageId: "u2", offset: 0 }) },
+];
+
 describe("convertConversation (0074)", () => {
-  it("maps every part kind, groups turns and anchors the summary", () => {
-    const converted = convertConversation("chs_x", [
-      message(1, "u1", userWithFile("spc_1")),
-      message(2, "a1", assistantWithTools("spc_1")),
-      message(3, "run_notice_run_1", notice("run_1")),
-      message(4, "u2", launch),
-      message(5, "a2", summarized({ messageId: "u2", offset: 0 })),
-    ]);
+  it("maps every part kind, skips retired data parts, groups turns and anchors the summary", () => {
+    const converted = convertConversation(
+      "chs_x",
+      conversation("spc_1", "run_notice_run_1").map(({ messageId, content }, i) =>
+        m(i + 1, messageId, content),
+      ),
+    );
     if (!converted.ok) throw new Error(JSON.stringify(converted.problems));
     const bodies = converted.entries.map((planned) => planned.entry);
     for (const body of bodies) expect(transcriptEntryBodySchema.safeParse(body).success).toBe(true);
-    expect(bodies[0]).toEqual({
-      kind: "message",
-      role: "user",
-      parts: [
-        {
-          type: "integration_resumed",
-          packageId: "@acme/gmail",
-          name: "Gmail",
-          icon: "lucide:mail",
-        },
-        { type: "text", content: "Bonjour" },
-        {
-          type: "file",
-          uri: FILE_URI,
-          mime_type: "application/pdf",
-          name: "a.pdf",
-          size: 12,
-          spaceId: "spc_1",
-        },
-      ],
+    const call = (id: string, name: string, args: unknown) => ({
+      type: "tool_call",
+      id,
+      name,
+      arguments: args,
     });
-    expect(bodies[1]).toEqual({
-      kind: "message",
-      role: "assistant",
-      parts: [
-        { type: "reasoning", content: "Je réfléchis" },
-        { type: "text", content: "Je lance" },
-        {
-          type: "tool_call",
-          id: "c1",
-          name: "run_and_wait",
-          arguments: { agent: "@acme/triage" },
-          lookup: true,
-        },
-      ],
-      finish_reason: "tool_call",
-    });
-    expect(bodies[2]).toEqual({
+    const response = (id: string, value: unknown, extra = {}) => ({
       kind: "message",
       role: "tool",
-      parts: [
-        {
-          type: "tool_call_response",
-          id: "c1",
-          response: { content: [{ type: "text", text: JSON.stringify({ id: "run_launched1" }) }] },
-          is_error: false,
-          duration_ms: 13,
-          acted_space_ids: ["spc_1"],
-        },
-      ],
+      parts: [{ type: "tool_call_response", id, response: value, ...extra }],
     });
-    expect(bodies[3]).toMatchObject({
-      role: "assistant",
-      parts: [
-        { type: "tool_call", id: "c2", name: "search" },
-        { type: "tool_call", id: "c3", name: "delete_agent" },
-        { type: "tool_call", id: "c4", name: "list_files" },
-      ],
-    });
-    // The pending call (c4) has no response.
-    expect(bodies[4]).toMatchObject({
-      role: "tool",
-      parts: [{ id: "c2", response: "boom", is_error: true }],
-    });
-    expect(bodies[5]).toMatchObject({
-      role: "tool",
-      parts: [{ id: "c3", response: "non", is_error: true }],
-    });
-    expect(bodies[6]).toEqual({
-      kind: "message",
-      role: "assistant",
-      parts: [{ type: "text", content: "Fini" }],
-      finish_reason: "stop",
-    });
-    expect(bodies[7]).toEqual({
-      kind: "step",
-      type: "turn_end",
-      level: "info",
-      data: {
+    expect(bodies).toEqual([
+      {
+        kind: "message",
+        role: "user",
+        parts: [
+          {
+            type: "integration_resumed",
+            packageId: "@acme/gmail",
+            name: "Gmail",
+            icon: "lucide:mail",
+          },
+          { type: "text", content: "Bonjour" },
+          {
+            type: "file",
+            uri: FILE_URI,
+            mime_type: "application/pdf",
+            name: "a.pdf",
+            size: 12,
+            spaceId: "spc_1",
+          },
+        ],
+      },
+      {
+        kind: "message",
+        role: "assistant",
+        parts: [
+          { type: "reasoning", content: "Je réfléchis" },
+          { type: "text", content: "Je lance" },
+          { ...call("c1", "run_and_wait", { agent: "@acme/triage" }), lookup: true },
+        ],
         finish_reason: "tool_call",
-        model_id: "preset_1",
-        model_label: "Claude",
-        connection_label: "Perso",
-        step_count: 3,
-        tool_step_budget: 20,
-        tool_step_budget_reached: false,
-        context: { tokens: 100, window: 1000, compact_at: 800 },
       },
-    });
-    expect(bodies[8]).toMatchObject({ role: "assistant", parts: [{ type: "text" }] });
-    expect(bodies[9]).toEqual({
-      kind: "message",
-      role: "user",
-      parts: [
-        { type: "agent_launch", name: "triage", title: "Trier", instructions: "Trie mes mails" },
-        { type: "text", content: "Trie mes mails" },
-      ],
-    });
-    expect(bodies[11]).toMatchObject({
-      kind: "step",
-      type: "compaction",
-      data: { summary: "Résumé", tokens_before: 5000 },
-    });
+      response(
+        "c1",
+        { content: [{ type: "text", text: "run_launched1" }] },
+        { is_error: false, duration_ms: 13, acted_space_ids: ["spc_1"] },
+      ),
+      {
+        kind: "message",
+        role: "assistant",
+        parts: [
+          call("c2", "search", { q: "x" }),
+          call("c3", "delete_agent", {}),
+          call("c4", "list_files", {}),
+        ],
+        finish_reason: "tool_call",
+      },
+      // The pending call (c4) has no response.
+      response("c2", "boom", { is_error: true }),
+      response("c3", "non", { is_error: true }),
+      {
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "text", content: "Fini" }],
+        finish_reason: "stop",
+      },
+      {
+        kind: "step",
+        type: "turn_end",
+        level: "info",
+        data: {
+          finish_reason: "tool_call",
+          model_id: "preset_1",
+          model_label: "Claude",
+          connection_label: "Perso",
+          step_count: 3,
+          tool_step_budget: 20,
+          tool_step_budget_reached: false,
+          context: { tokens: 100, window: 1000, compact_at: 800 },
+        },
+      },
+      expect.objectContaining({ role: "assistant", finish_reason: "stop" }),
+      {
+        kind: "message",
+        role: "user",
+        parts: [
+          { type: "agent_launch", name: "triage", title: "Trier", instructions: "Trie mes mails" },
+          { type: "text", content: "Trie mes mails" },
+        ],
+      },
+      expect.objectContaining({ role: "assistant", parts: [{ type: "text", content: "Partiel" }] }),
+      {
+        kind: "step",
+        type: "compaction",
+        level: "info",
+        data: { summary: "Résumé", tokens_before: 5000, kept_from_entry_id: "" },
+      },
+      {
+        kind: "step",
+        type: "turn_end",
+        level: "info",
+        data: {
+          finish_reason: "error",
+          step_count: 1,
+          tool_step_budget: 20,
+          tool_step_budget_reached: false,
+          error_category: "rate_limited",
+          error_retryable: true,
+          request_id: "req_1",
+        },
+      },
+    ]);
     expect(converted.entries[11]!.keptFrom).toBe(9);
-    expect(bodies[12]).toMatchObject({
-      type: "turn_end",
-      data: {
-        finish_reason: "error",
-        error_category: "rate_limited",
-        error_retryable: true,
-        request_id: "req_1",
-      },
-    });
+    expect(converted.lastEntryUpTo).toEqual([0, 7, 8, 9, 12]);
 
     const turns = converted.entries.map((planned) => planned.turnId);
     expect(new Set(turns.slice(0, 8)).size).toBe(1);
@@ -320,79 +332,47 @@ describe("convertConversation (0074)", () => {
     expect(new Set(turns.slice(9)).size).toBe(1);
     expect(turns[9]).not.toBe(turns[0]);
     // The same conversation mints the same turn ids, so a dry run shows what the apply writes.
-    const again = convertConversation("chs_x", [message(1, "u1", userWithFile("spc_1"))]);
+    const again = convertConversation("chs_x", [m(1, "u1", userWithFile("spc_1"))]);
     expect(again.ok && again.entries[0]!.turnId).toBe(turns[0]!);
-    expect(converted.lastEntryUpTo).toEqual([0, 7, 8, 9, 12]);
   });
 
   it("drops a summary the old reader ignored, and keeps the rest", () => {
-    const onTool = convertConversation("chs_x", [
-      message(1, "u1", { role: "user", parts: [{ type: "text", text: "a" }] }),
-      message(2, "a1", assistantWithTools("spc_1")),
-      // Offset 2 of a1's old projection is the first call's result.
-      message(3, "a2", summarized({ messageId: "a1", offset: 1 })),
-      message(4, "a3", summarized({ messageId: "a1", offset: 99 })),
-      message(5, "a4", summarized({ messageId: "gone", offset: 0 })),
+    const converted = convertConversation("chs_x", [
+      m(1, "u1", text("user", "a")),
+      m(2, "a1", assistantWithTools("spc_1")),
+      // Offset 1 of a1's old projection is the first call's result.
+      m(3, "a2", summarized({ messageId: "a1", offset: 1 })),
+      m(4, "a3", summarized({ messageId: "a1", offset: 99 })),
+      m(5, "a4", summarized({ messageId: "gone", offset: 0 })),
     ]);
-    if (!onTool.ok) throw new Error("unconvertible");
-    expect(onTool.droppedSummaries.map((dropped) => dropped.reason)).toEqual([
-      "its anchor lands on a tool result",
-      "its anchor offset is past the message's projection",
-      "its kept history is not before it",
+    if (!converted.ok) throw new Error("unconvertible");
+    expect(converted.droppedSummaries).toEqual([
+      { seq: 3, reason: "its anchor lands on a tool result" },
+      { seq: 4, reason: "its anchor offset is past the message's projection" },
+      { seq: 5, reason: "its kept history is not before it" },
     ]);
     expect(
-      onTool.entries.some(
-        (planned) => planned.entry.kind === "step" && planned.entry.type === "compaction",
-      ),
+      converted.entries.some(({ entry }) => "type" in entry && entry.type === "compaction"),
     ).toBe(false);
   });
 
-  it("skips a retired data part, as the old replay did", () => {
-    const converted = convertConversation("chs_x", [
-      message(1, "u1", {
-        role: "user",
-        parts: [
-          { type: "text", text: "Dans quel espace ?" },
-          { type: "data-space-choice", data: { spaceIds: ["spc_a"] } },
-        ],
-      }),
-      message(2, "a1", {
-        role: "assistant",
-        parts: [
-          { type: "data-space-choice", data: {} },
-          { type: "text", text: "Fait." },
-        ],
-      }),
-    ]);
-    if (!converted.ok) throw new Error(JSON.stringify(converted.problems));
-    expect(converted.entries.map((planned) => planned.entry)).toEqual([
-      expect.objectContaining({
-        role: "user",
-        parts: [{ type: "text", content: "Dans quel espace ?" }],
-      }),
-      expect.objectContaining({ role: "assistant", parts: [{ type: "text", content: "Fait." }] }),
-    ]);
-  });
-
-  it("refuses a conversation with a part no writer has, or with no entry, naming the row", () => {
-    const unknown = convertConversation("chs_x", [
-      message(7, "a1", { role: "assistant", parts: [{ type: "source-url", url: "https://x" }] }),
-    ]);
-    expect(unknown).toEqual({
+  it.each([
+    [
+      "an unknown part type",
+      { role: "assistant", parts: [{ type: "source-url", url: "https://x" }] },
+      'assistant part 0 has the unknown type "source-url"',
+    ],
+    [
+      "a file part without an attachment URI",
+      { role: "user", parts: [{ type: "file", url: "https://x", mediaType: "a/b" }] },
+      "entry 0 is not a stored entry (parts.0.uri)",
+    ],
+    ["no entry", text("user", ""), "it yields no entry"],
+  ])("refuses a conversation with %s, naming the row", (_, content, reason) => {
+    expect(convertConversation("chs_x", [m(7, "x", content as ChatMessageContent)])).toEqual({
       ok: false,
-      problems: [{ seq: 7, reason: 'assistant part 0 has the unknown type "source-url"' }],
+      problems: [{ seq: 7, reason }],
     });
-    const badFile = convertConversation("chs_x", [
-      message(8, "u1", {
-        role: "user",
-        parts: [{ type: "file", url: "https://x", mediaType: "a/b" }],
-      }),
-    ]);
-    expect(badFile.ok).toBe(false);
-    const empty = convertConversation("chs_x", [
-      message(9, "u1", { role: "user", parts: [{ type: "text", text: "" }] }),
-    ]);
-    expect(empty).toEqual({ ok: false, problems: [{ seq: 9, reason: "it yields no entry" }] });
   });
 });
 
@@ -402,7 +382,7 @@ describe("0074 — conversations converted, run logs deleted", () => {
   const run = (apply: boolean, extra: { batchSize?: number; runLogsBatchSize?: number } = {}) =>
     runUnifiedTranscript({ apply, out: (line) => lines.push(line), ...extra });
 
-  const entriesOf = async (sessionId: string): Promise<(TranscriptEntry & { turnId: string })[]> =>
+  const entriesOf = async (sessionId: string) =>
     (
       await db
         .select({
@@ -413,7 +393,7 @@ describe("0074 — conversations converted, run logs deleted", () => {
         .from(transcriptEntries)
         .where(eq(transcriptEntries.chatSessionId, sessionId))
         .orderBy(transcriptEntries.id)
-    ).map((row) => ({ ...row.entry, id: String(row.id), turnId: row.turnId! }));
+    ).map((row) => ({ ...row.entry, id: String(row.id), turnId: row.turnId }));
 
   const sessionRow = async (sessionId: string) =>
     (await db.select().from(chatSessions).where(eq(chatSessions.id, sessionId)))[0]!;
@@ -443,18 +423,9 @@ describe("0074 — conversations converted, run logs deleted", () => {
     return sessionId;
   }
 
-  const simple = (text: string) => [
-    {
-      messageId: `u_${text}`,
-      content: { role: "user", parts: [{ type: "text", text }] } as ChatMessageContent,
-    },
-    {
-      messageId: `a_${text}`,
-      content: {
-        role: "assistant",
-        parts: [{ type: "step-start" }, { type: "text", text: `re ${text}` }],
-      } as ChatMessageContent,
-    },
+  const simple = (value: string) => [
+    { messageId: `u_${value}`, content: text("user", value) },
+    { messageId: `a_${value}`, content: text("assistant", `re ${value}`) },
   ];
 
   beforeEach(async () => {
@@ -463,7 +434,7 @@ describe("0074 — conversations converted, run logs deleted", () => {
     ctx = await createTestContext({ orgSlug: "mig0074" });
   });
 
-  it("converts a full conversation: entries, turns, watermarks, notice link, replay", async () => {
+  it("dry runs, then converts: entries, turns, watermarks, notice link, replay", async () => {
     await seedPackage({ id: "@mig0074/triage", orgId: ctx.orgId });
     const done = await seedRun({
       orgId: ctx.orgId,
@@ -471,28 +442,25 @@ describe("0074 — conversations converted, run logs deleted", () => {
       packageId: "@mig0074/triage",
     });
     const sessionId = await seedConversation(
-      [
-        { messageId: "u1", content: userWithFile(ctx.defaultSpaceId) },
-        { messageId: "a1", content: assistantWithTools(ctx.defaultSpaceId) },
-        { messageId: `run_notice_${done.id}`, content: notice(done.id) },
-        { messageId: "u2", content: launch },
-        { messageId: "a2", content: summarized({ messageId: "u2", offset: 0 }) },
-      ],
+      conversation(ctx.defaultSpaceId, `run_notice_${done.id}`),
       { answer: 5, read: 2 },
     );
     // Read past the answer: it stays past it.
     const readAhead = await seedConversation(simple("x"), { answer: 1, read: 2 });
     for (let i = 0; i < 3; i += 1) await seedRunLog({ runId: done.id, orgId: ctx.orgId });
+    const before = await sessionRow(sessionId);
     expect(await pending()).toBe(2 + 3);
 
-    const result = await run(true, { runLogsBatchSize: 2 });
+    // The dry run counts what the apply writes, and writes nothing.
+    const counts = { conversations: 2, entries: 13 + 2, unconvertible: [], runLogs: 3 };
+    expect(await run(false)).toMatchObject(counts);
+    expect(lines.at(-1)).toContain("DRY RUN");
+    expect(await db.$count(transcriptEntries)).toBe(0);
+    expect(await db.$count(runLogs)).toBe(3);
+    expect(await sessionRow(sessionId)).toEqual(before);
+
+    expect(await run(true, { runLogsBatchSize: 2 })).toMatchObject(counts);
     expect(lines).toContain("0074: APPLIED — committed.");
-    expect(result).toMatchObject({
-      conversations: 2,
-      entries: 13 + 2,
-      unconvertible: [],
-      runLogs: 3,
-    });
     expect(await pending()).toBe(0);
     expect(await db.$count(runLogs)).toBe(0);
     // Not dropped: the next release does.
@@ -500,27 +468,23 @@ describe("0074 — conversations converted, run logs deleted", () => {
 
     const entries = await entriesOf(sessionId);
     expect(entries).toHaveLength(13);
-    for (const { id: _id, turnId: _turn, ...body } of entries) {
-      expect(transcriptEntryBodySchema.safeParse(body).success).toBe(true);
-    }
     expect(entries[8]!.turnId).toBe(`run_notice_${done.id}`);
     expect(JSON.stringify(entries[8])).toContain(
       `](/o/${ctx.orgId}/s/${ctx.defaultSpaceId}/agents/@mig0074/triage/runs/${done.id})`,
     );
-    const compaction = entries[11]!;
-    expect(compaction).toMatchObject({
+    expect(entries[11]).toMatchObject({
       type: "compaction",
       data: { kept_from_entry_id: entries[9]!.id },
     });
-
     const session = await sessionRow(sessionId);
     expect(session.lastAnswerEntryId).toBe(Number(entries[12]!.id));
     expect(session.lastReadEntryId).toBe(Number(entries[7]!.id));
-    const ahead = await sessionRow(readAhead);
-    const aheadEntries = await entriesOf(readAhead);
     // A user message alone has no answer entry of its own: the watermark names the user entry.
-    expect(ahead.lastAnswerEntryId).toBe(Number(aheadEntries[0]!.id));
-    expect(ahead.lastReadEntryId).toBe(Number(aheadEntries[1]!.id));
+    const aheadEntries = await entriesOf(readAhead);
+    expect(await sessionRow(readAhead)).toMatchObject({
+      lastAnswerEntryId: Number(aheadEntries[0]!.id),
+      lastReadEntryId: Number(aheadEntries[1]!.id),
+    });
 
     // The chat's replay reads the converted history: the summary, then the launch on.
     const bodies = entries.map(({ turnId: _turn, ...entry }) => entry as TranscriptEntry);
@@ -531,11 +495,7 @@ describe("0074 — conversations converted, run logs deleted", () => {
       baseTokens: 0,
       userText: { fileDelivery: { image: false, pdf: false }, sent: new Map() },
     };
-    const model = {
-      api: "anthropic-messages",
-      provider: "anthropic",
-      model: "claude-test",
-    } as const;
+    const model = { api: "anthropic-messages", provider: "anthropic", model: "claude-test" };
     const replayed = buildConversationHistory(bodies, model, {
       ...options,
       checkpoint: { ...checkpoint!, summaryTokens: 10 },
@@ -547,27 +507,9 @@ describe("0074 — conversations converted, run logs deleted", () => {
     expect(whole.toolResultCount).toBeGreaterThanOrEqual(3);
   });
 
-  it("writes nothing on a dry run", async () => {
-    const sessionId = await seedConversation(simple("a"), { answer: 2, read: 2 });
-    const before = await sessionRow(sessionId);
-    const r = await seedRun({
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      packageId: (await seedPackage({ id: "@mig0074/x", orgId: ctx.orgId })).id,
-    });
-    await seedRunLog({ runId: r.id, orgId: ctx.orgId });
-    const result = await run(false);
-    expect(lines.at(-1)).toContain("DRY RUN");
-    expect(result).toMatchObject({ conversations: 1, entries: 2, runLogs: 1 });
-    expect(await db.$count(transcriptEntries)).toBe(0);
-    expect(await db.$count(runLogs)).toBe(1);
-    expect(await sessionRow(sessionId)).toEqual(before);
-    expect(await pending()).toBe(2);
-  });
-
   it("crosses batch boundaries, resumes an interrupted run, and writes nothing the second time", async () => {
     const ids = [];
-    for (const text of ["a", "b", "c", "d", "e"]) ids.push(await seedConversation(simple(text)));
+    for (const value of ["a", "b", "c", "d", "e"]) ids.push(await seedConversation(simple(value)));
     // Interrupted after its first batch of 2 (committed).
     let batches = 0;
     await expect(
@@ -580,42 +522,32 @@ describe("0074 — conversations converted, run logs deleted", () => {
       }),
     ).rejects.toThrow("killed");
     expect(await pending()).toBe(3);
-    const firstIds = toRows<{ id: number }>(
-      await db.execute(sql`SELECT id FROM transcript_entries ORDER BY id`),
-    ).map((row) => row.id);
+    const entryIds = async () =>
+      (
+        await db
+          .select({ id: transcriptEntries.id })
+          .from(transcriptEntries)
+          .orderBy(transcriptEntries.id)
+      ).map((row) => row.id);
+    const firstIds = await entryIds();
     expect(firstIds).toHaveLength(4);
 
-    const resumed = await run(true, { batchSize: 2 });
-    expect(resumed.conversations).toBe(3);
+    expect((await run(true, { batchSize: 2 })).conversations).toBe(3);
     expect(await pending()).toBe(0);
     for (const id of ids) expect(await entriesOf(id)).toHaveLength(2);
     // Increasing ids in conversation order, the first batch's left as they were.
-    const all = toRows<{ id: number; chat_session_id: string }>(
-      await db.execute(
-        sql`SELECT id::float8 AS id, chat_session_id FROM transcript_entries ORDER BY id`,
-      ),
-    );
-    expect(all.slice(0, 4).map((row) => Number(row.id))).toEqual(firstIds.map(Number));
+    expect((await entryIds()).slice(0, 4)).toEqual(firstIds);
 
-    lines.length = 0;
-    const again = await run(true);
-    expect(again).toMatchObject({ conversations: 0, entries: 0, runLogs: 0 });
+    expect(await run(true)).toMatchObject({ conversations: 0, entries: 0, runLogs: 0 });
     expect(await db.$count(transcriptEntries)).toBe(10);
   });
 
   it("leaves an unconvertible conversation pending and lists it, converting the others", async () => {
     const bad = await seedConversation([
-      {
-        messageId: "a1",
-        content: {
-          role: "assistant",
-          parts: [{ type: "source-url", url: "https://x" }],
-        } as ChatMessageContent,
-      },
+      { messageId: "a1", content: { role: "assistant", parts: [{ type: "source-url" }] } },
     ]);
     const good = await seedConversation(simple("ok"));
-    const result = await run(true).catch((error: Error) => error);
-    expect(result).toBeInstanceOf(Error);
+    expect(await run(true).catch((error: Error) => error)).toBeInstanceOf(Error);
     expect(lines.join("\n")).toContain(`${bad} seq`);
     expect(await entriesOf(bad)).toHaveLength(0);
     expect(await entriesOf(good)).toHaveLength(2);

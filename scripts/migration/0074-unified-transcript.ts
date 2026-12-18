@@ -3,59 +3,23 @@
 
 /**
  * 0074 — one transcript (#2715): every conversation stored as `chat_messages` is converted to the
- * transcript entries the chat writes now, and the `run_logs` rows are deleted. Run after the
- * release's migrations (drizzle `0136`) and before it first serves (`pg_dump` first): it
- * refuses to boot while a conversation or a run log row is left (the `0074` entry of
- * `PENDING_DATA_SCRIPTS`, `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). Why, and
- * rollback: scripts/migration/README.md, "0074".
+ * transcript entries the chat writes now, its read watermarks rewritten to entry ids, and every
+ * `run_logs` row is deleted. Run after drizzle `0136`, before the release first serves (`pg_dump`
+ * first): the `0074` entry of `PENDING_DATA_SCRIPTS` refuses the boot until then. The mapping,
+ * what is unconvertible, and rollback: scripts/migration/README.md, "Detail — one transcript".
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0074-unified-transcript.ts \
  *     [--apply] [--batch-size <conversations, 100>] [--run-logs-batch-size <rows, 10000>]
  *
- * Conversations. Each `chat_messages` row, in `seq` order, becomes entries of the conversation
- * (owner `chat_session_id`), in order:
- *
- *   - first, the pending display rewrites of `0055`, `0061`, `0067` and `0072` are applied to the
- *     row, as those scripts would have written it (each is a no-op on a row already rewritten);
- *   - a user message opens a turn (`trn_` + 32 hex, derived from the conversation and the message
- *     id, so a dry run and the apply mint the same) and becomes a `user` entry: the resume metadata
- *     first (`integration_resumed`), then its `text`, `file` and agent launch (`agent_launch`, its
- *     stored launch text, else the typed text) parts in order;
- *   - an assistant message joins the open turn (a turn of its own when none is open) and becomes,
- *     per step (`step-start`), one `assistant` entry (text, reasoning without signature, tool
- *     calls with their `lookup` stamp) then one `tool` entry per call that settled (its output, or
- *     its error text, with the presentation, duration and acted spaces of the call's stored
- *     metadata; a launch call stays drawn as its run by its name and arguments); the summary it made becomes a `compaction` step, anchored on the entry its kept
- *     history started at; its closing metadata becomes the `turn_end` step;
- *   - a run notice (`run_notice_<run>`) is the assistant message of its own turn of that id, with
- *     no `turn_end`, as the chat posts one now.
- *
- * Every entry is bounded as the driver bounds it and validated against the stored schema. A
- * conversation with a part no writer of the new shape has (an unknown part type, a malformed file
- * or tool part), or that yields no entry at all, is not converted: it is listed with the `seq` and
- * the reason (never content), keeps no entry, and keeps the boot refused until fixed by hand. A
- * message with nothing to show (empty text only) yields no entry and is counted. A summary whose
- * kept history the old reader could not find is dropped and counted: the next turn replays the
- * whole history, as it did. The read watermarks are rewritten from `chat_messages.seq` to the last
- * entry produced up to that message, the read one never below the answer one it was at or above.
- *
- * A conversation is converted atomically (its entries and its watermarks), and a re-run selects
- * only the conversations holding no entry: the boot guard's predicate. Conversations go by
- * `--batch-size` per transaction (`lock_timeout` 5s, `statement_timeout` 300s); `run_logs` rows by
- * `--run-logs-batch-size` per statement. Both are resumable. `chat_messages` and `run_logs` are
- * kept: the next release drops them.
- *
- * Dry run by default: converts and validates every pending conversation, counts the run log
- * rows, writes nothing. `--apply` commits, then exits 1 unless the boot guard's count is 0; a
- * second `--apply` writes nothing. Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with
- * neither (`lib/database-target.ts`).
+ * Dry run by default (converts and validates, writes nothing). `--apply` commits per batch, each
+ * conversation whole, and exits 1 unless the boot guard's count is then 0. Targets `DATABASE_URL`
+ * or `PGLITE_DATA_DIR`, exits 2 with neither (`lib/database-target.ts`).
  */
 
 import { parseArgs } from "node:util";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { chatMessages, chatSessions, runs, type ChatMessageContent } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { isAttachmentUri } from "@appstrate/core/file-uri";
 import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
 import {
   appstrateResumeSchema,
@@ -67,6 +31,7 @@ import {
   transcriptEntryBodySchema,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 import { table } from "./lib/report-table.ts";
 import { rewriteFileReads } from "./0055-chat-file-read-receipts.ts";
@@ -87,15 +52,14 @@ type ToolResponsePart = Extract<MessageEntry, { role: "tool" }>["parts"][number]
 
 const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+const field = (value: unknown, key: string): unknown => (isObject(value) ? value[key] : undefined);
 
-/** One stored row of a conversation. */
 export interface StoredChatMessage {
   seq: number;
   messageId: string;
   content: ChatMessageContent;
 }
 
-/** An entry to store, in order, with the turn it belongs to. */
 export interface PlannedEntry {
   turnId: string;
   entry: TranscriptEntryBody;
@@ -114,9 +78,7 @@ export type ConvertedConversation =
       entries: PlannedEntry[];
       /** Per message, index for index: the last planned entry up to and including it, or -1. */
       lastEntryUpTo: number[];
-      /** Messages that yield no entry (nothing to show). */
       emptyMessages: number;
-      /** Summaries dropped, the old reader having ignored them too. */
       droppedSummaries: ConversationProblem[];
     }
   | { ok: false; problems: ConversationProblem[] };
@@ -149,12 +111,8 @@ function fail(reason: string): never {
   throw new Unconvertible(reason);
 }
 
-/**
- * A stored turn names its finish in the AI SDK's words (`tool-calls`, `content-filter`); the
- * transcript speaks OpenTelemetry's, plus the chat's own `deadline`. `other` and `unknown` said
- * nothing past "not an error", which `stop` says too.
- */
-const AI_SDK_FINISH_REASONS: Readonly<Record<string, string>> = {
+/** The AI SDK's finish reasons in the transcript's words; `other` and `unknown` said `stop`. */
+const FINISH_REASONS: Readonly<Record<string, string>> = {
   stop: "stop",
   length: "length",
   "content-filter": "content_filter",
@@ -165,108 +123,78 @@ const AI_SDK_FINISH_REASONS: Readonly<Record<string, string>> = {
   unknown: "stop",
 };
 
-function finishReasonOf(stored: string | undefined): string {
-  return (stored && AI_SDK_FINISH_REASONS[stored]) ?? "stop";
-}
+/** A `data-*` part neither the old replay nor the UI read (`data-space-choice`, #2397). */
+const isInertDataPart = (part: Json): boolean =>
+  typeof part.type === "string" && part.type.startsWith("data-");
 
-/** A `data-*` part the converter has no entry for: neither the old replay nor the UI read one. */
-function isInertDataPart(part: Json): boolean {
-  return typeof part.type === "string" && part.type.startsWith("data-");
-}
+const unknownPart = (role: string, part: Json, index: number): never =>
+  fail(`${role} part ${index} has the unknown type ${JSON.stringify(part.type)}`);
 
+// A part's types (text, URI, media type, call id and name) are the stored schema's to check.
 function userParts(content: ChatMessageContent): UserPart[] {
   const parts: UserPart[] = [];
-  const metadata = isObject(content.metadata) ? content.metadata : {};
-  const resume = isObject(metadata.appstrate) ? metadata.appstrate.resume : undefined;
+  const resume = field(field(content.metadata, "appstrate"), "resume");
   if (isObject(resume)) {
-    const kept: Json = {};
-    for (const key of ["packageId", "name", "icon"] as const) {
+    const kept = (["packageId", "name", "icon"] as const).flatMap((key) => {
       const parsed = appstrateResumeSchema.shape[key].safeParse(resume[key]);
-      if (parsed.success && parsed.data !== undefined) kept[key] = parsed.data;
-    }
-    parts.push({ type: "integration_resumed", ...kept });
+      return parsed.success && parsed.data !== undefined ? [[key, parsed.data]] : [];
+    });
+    parts.push({ type: "integration_resumed", ...Object.fromEntries(kept) });
   }
   const typed = content.parts
-    .flatMap((part) => (isObject(part) && part.type === "text" ? [part.text] : []))
+    .map((part) => (field(part, "type") === "text" ? field(part, "text") : undefined))
     .filter((text): text is string => typeof text === "string" && text.length > 0)
     .join("\n\n");
   content.parts.forEach((part, index) => {
     if (!isObject(part)) fail(`part ${index} is not an object`);
-    switch (part.type) {
-      case "text":
-        if (typeof part.text !== "string") fail(`text part ${index} has no text`);
-        if (part.text.length > 0) parts.push({ type: "text", content: part.text });
-        return;
-      case "file": {
-        if (!isAttachmentUri(part.url)) fail(`file part ${index} has no attachment URI`);
-        if (typeof part.mediaType !== "string" || !part.mediaType) {
-          fail(`file part ${index} has no media type`);
-        }
-        const meta = isObject(part.providerMetadata) ? part.providerMetadata.appstrate : undefined;
-        const size = isObject(meta) ? meta.size : undefined;
-        const spaceId = isObject(meta) ? meta.spaceId : undefined;
-        parts.push({
-          type: "file",
-          uri: part.url,
-          mime_type: part.mediaType,
-          ...(typeof part.filename === "string" && part.filename ? { name: part.filename } : {}),
-          ...(Number.isInteger(size) && (size as number) >= 0 ? { size: size as number } : {}),
-          ...(typeof spaceId === "string" && spaceId ? { spaceId } : {}),
-        });
-        return;
-      }
-      case AGENT_PROMPT_PART_TYPE: {
-        const data = agentPromptDataSchema.safeParse(part.data);
-        if (!data.success) fail(`agent launch part ${index} is malformed`);
-        const { name, title, text } = data.data;
-        parts.push({ type: "agent_launch", name, title, instructions: text ?? typed });
-        return;
-      }
-      default:
-        // A retired data part (`data-space-choice`, #2397) is inert: the old reader skipped it.
-        if (isInertDataPart(part)) return;
-        fail(`user part ${index} has the unknown type ${JSON.stringify(part.type)}`);
+    if (part.type === "text") {
+      if (part.text !== "") parts.push({ type: "text", content: part.text as string });
+    } else if (part.type === "file") {
+      const meta = field(part.providerMetadata, "appstrate");
+      const size = field(meta, "size");
+      const spaceId = field(meta, "spaceId");
+      parts.push({
+        type: "file",
+        uri: part.url as string,
+        mime_type: part.mediaType as string,
+        ...(typeof part.filename === "string" && part.filename ? { name: part.filename } : {}),
+        ...(Number.isInteger(size) && (size as number) >= 0 ? { size: size as number } : {}),
+        ...(typeof spaceId === "string" && spaceId ? { spaceId } : {}),
+      });
+    } else if (part.type === AGENT_PROMPT_PART_TYPE) {
+      const data = agentPromptDataSchema.safeParse(part.data);
+      if (!data.success) fail(`agent launch part ${index} is malformed`);
+      const { name, title, text } = data.data;
+      parts.push({ type: "agent_launch", name, title, instructions: text ?? typed });
+    } else if (!isInertDataPart(part)) {
+      unknownPart("user", part, index);
     }
   });
   return parts;
 }
 
-function toolNameOf(part: Json): string | undefined {
-  if (part.type === "dynamic-tool") return typeof part.toolName === "string" ? part.toolName : "";
-  if (typeof part.type === "string" && part.type.startsWith("tool-")) return part.type.slice(5);
-  return undefined;
-}
-
 /** A settled call's response part; `undefined` while the call had none (the turn died). */
 function toolResponseOf(part: Json, id: string): ToolResponsePart | undefined {
-  let response: unknown;
-  let isError: boolean;
-  switch (part.state) {
-    case "output-available":
-      response = part.output ?? null;
-      isError = false;
-      break;
-    case "output-error":
-      response = typeof part.errorText === "string" ? part.errorText : "";
-      isError = true;
-      break;
-    case "output-denied": {
-      const reason = isObject(part.approval) ? part.approval.reason : undefined;
-      response = typeof reason === "string" ? reason : "Tool execution was denied.";
-      isError = true;
-      break;
-    }
-    default:
-      return undefined;
-  }
+  const reason = field(part.approval, "reason");
+  const outcome =
+    part.state === "output-available"
+      ? { response: part.output ?? null, is_error: false }
+      : part.state === "output-error"
+        ? { response: typeof part.errorText === "string" ? part.errorText : "", is_error: true }
+        : part.state === "output-denied"
+          ? {
+              response: typeof reason === "string" ? reason : "Tool execution was denied.",
+              is_error: true,
+            }
+          : undefined;
+  if (!outcome) return undefined;
   const meta = readAppstrateToolPartMetadata(part.resultProviderMetadata);
   const duration = meta?.durationMs;
   const acted = meta?.actedSpaceIds?.filter((spaceId) => spaceId.length > 0);
   return {
     type: "tool_call_response",
     id,
-    response,
-    is_error: isError,
+    ...outcome,
     ...(duration !== undefined && Number.isFinite(duration) && duration >= 0
       ? { duration_ms: Math.round(duration) }
       : {}),
@@ -275,63 +203,51 @@ function toolResponseOf(part: Json, id: string): ToolResponsePart | undefined {
   };
 }
 
-interface AssistantProjection {
-  entries: MessageEntry[];
-  /**
-   * The old projection's Pi messages of this message (`structured-session.ts` before #2715),
-   * offset for offset: the index in `entries` each one became. What a summary's
-   * `keptFrom.offset` ranks in.
-   */
-  projected: number[];
-}
-
-function assistantEntries(content: ChatMessageContent): AssistantProjection {
+/**
+ * One assistant entry per step (`step-start`), then a tool entry per settled call. `projected`:
+ * the old projection's Pi messages (`structured-session.ts` before #2715), offset for offset, as
+ * indices in `entries`: what a summary's `keptFrom.offset` ranks in. It replayed no reasoning.
+ */
+function assistantEntries(content: ChatMessageContent) {
   const entries: MessageEntry[] = [];
   const projected: number[] = [];
   let segment: { part: Json; index: number }[] = [];
   const flush = () => {
     const parts: AssistantPart[] = [];
     const responses: ToolResponsePart[] = [];
-    let oldContent = false;
+    let replayed = false;
     for (const { part, index } of segment) {
       if (part.type === "text" || part.type === "reasoning") {
-        if (typeof part.text !== "string") fail(`${part.type} part ${index} has no text`);
-        if (!part.text) continue;
-        parts.push({ type: part.type, content: part.text });
-        // The old projection replayed no reasoning.
-        if (part.type === "text") oldContent = true;
+        if (part.text === "") continue;
+        parts.push({ type: part.type, content: part.text as string });
+        replayed ||= part.type === "text";
         continue;
       }
       if (isInertDataPart(part)) continue;
-      const name = toolNameOf(part);
-      if (name === undefined) {
-        fail(`assistant part ${index} has the unknown type ${JSON.stringify(part.type)}`);
-      }
-      if (!name) fail(`tool part ${index} has no tool name`);
-      const id = part.toolCallId;
-      if (typeof id !== "string" || !id) fail(`tool part ${index} has no call id`);
+      const name =
+        part.type === "dynamic-tool"
+          ? part.toolName
+          : typeof part.type === "string" && part.type.startsWith("tool-")
+            ? part.type.slice(5)
+            : unknownPart("assistant", part, index);
+      const id = part.toolCallId as string;
       const lookup = readAppstrateToolPartMetadata(part.callProviderMetadata)?.lookup;
       parts.push({
         type: "tool_call",
         id,
-        name,
+        name: name as string,
         arguments: part.input ?? {},
         ...(lookup ? { lookup } : {}),
       });
-      oldContent = true;
+      replayed = true;
       const response = toolResponseOf(part, id);
       if (response) responses.push(response);
     }
     segment = [];
     if (parts.length === 0) return;
-    const hasCall = parts.some((part) => part.type === "tool_call");
-    if (oldContent) projected.push(entries.length);
-    entries.push({
-      kind: "message",
-      role: "assistant",
-      parts,
-      finish_reason: hasCall ? "tool_call" : "stop",
-    });
+    if (replayed) projected.push(entries.length);
+    const finish = parts.some((part) => part.type === "tool_call") ? "tool_call" : "stop";
+    entries.push({ kind: "message", role: "assistant", parts, finish_reason: finish });
     for (const response of responses) {
       projected.push(entries.length);
       entries.push({ kind: "message", role: "tool", parts: [response] });
@@ -346,51 +262,43 @@ function assistantEntries(content: ChatMessageContent): AssistantProjection {
   return { entries, projected };
 }
 
-/**
- * The `turn_end` step's data (`pi-chat/engine.ts`) from the old `metadata.appstrate.turn`;
- * `maxStepsReached` was its one budget flag.
- */
+/** The `turn_end` step's data (`pi-chat/engine.ts`) from the old `metadata.appstrate.turn`. */
 function turnEndData(turn: Json): Json {
   const str = (value: unknown) => (typeof value === "string" && value ? value : undefined);
   const num = (value: unknown) =>
     typeof value === "number" && Number.isFinite(value) ? value : undefined;
-  const pick = (entries: [string, unknown][]) =>
-    Object.fromEntries(entries.filter(([, value]) => value !== undefined));
-  const context = isObject(turn.context) ? turn.context : undefined;
-  const contextData =
-    context &&
-    num(context.tokens) !== undefined &&
-    num(context.window) !== undefined &&
-    num(context.compactAt) !== undefined
+  const bool = (value: unknown) => (typeof value === "boolean" ? value : undefined);
+  const context = isObject(turn.context) ? turn.context : {};
+  const measured = [context.tokens, context.window, context.compactAt].every(
+    (value) => num(value) !== undefined,
+  );
+  const data: Json = {
+    finish_reason: FINISH_REASONS[str(turn.finishReason) ?? ""] ?? "stop",
+    model_id: str(turn.modelId),
+    model_label: str(turn.modelLabel),
+    connection_label: str(turn.connectionLabel),
+    step_count: num(turn.stepCount),
+    tool_step_budget: num(turn.toolStepBudget) ?? num(turn.maxSteps),
+    tool_step_budget_reached: bool(turn.maxStepsReached),
+    error_category: str(turn.errorCategory),
+    error_retryable: bool(turn.errorRetryable),
+    error_reason: str(turn.errorReason),
+    request_id: str(turn.requestId),
+    context: measured
       ? {
           tokens: context.tokens,
           window: context.window,
           compact_at: context.compactAt,
           ...(context.windowAssumed === true ? { window_assumed: true } : {}),
         }
-      : undefined;
-  return pick([
-    ["finish_reason", finishReasonOf(str(turn.finishReason))],
-    ["model_id", str(turn.modelId)],
-    ["model_label", str(turn.modelLabel)],
-    ["connection_label", str(turn.connectionLabel)],
-    ["step_count", num(turn.stepCount)],
-    ["tool_step_budget", num(turn.toolStepBudget) ?? num(turn.maxSteps)],
-    [
-      "tool_step_budget_reached",
-      typeof turn.maxStepsReached === "boolean" ? turn.maxStepsReached : undefined,
-    ],
-    ["error_category", str(turn.errorCategory)],
-    ["error_retryable", typeof turn.errorRetryable === "boolean" ? turn.errorRetryable : undefined],
-    ["error_reason", str(turn.errorReason)],
-    ["request_id", str(turn.requestId)],
-    ["context", contextData],
-  ]);
+      : undefined,
+  };
+  return Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined));
 }
 
 /**
- * Convert one conversation's rows (`seq` order, display rewrites applied) to the entries the chat
- * writes now. Pure: a conversation is converted whole, or not at all.
+ * One conversation's rows (`seq` order, display rewrites applied) as the entries the chat writes
+ * now. Pure: a conversation is converted whole, or not at all.
  */
 export function convertConversation(
   sessionId: string,
@@ -405,129 +313,101 @@ export function convertConversation(
   let emptyMessages = 0;
   let openTurn: string | undefined;
 
-  const plan = (turnId: string, entry: TranscriptEntryBody, keptFrom?: number) => {
+  const plan = (turnId: string, entry: TranscriptEntryBody, keptFrom?: number) =>
     entries.push({ turnId, entry, ...(keptFrom !== undefined ? { keptFrom } : {}) });
-  };
 
-  messages.forEach((message, index) => {
-    const first = entries.length;
-    let projected: number[] = [];
-    try {
-      const { content } = message;
-      if (!Array.isArray(content.parts)) fail("its parts are not a list");
-      if (content.role === "user") {
-        openTurn = turnIdOf(sessionId, message.messageId);
-        const parts = userParts(content);
-        if (parts.length > 0) {
-          projected = [entries.length];
-          plan(openTurn, { kind: "message", role: "user", parts });
-        }
-      } else if (content.role === "assistant") {
-        const notice = message.messageId.startsWith(NOTICE_PREFIX);
-        const turnId = notice
-          ? message.messageId
-          : (openTurn ??= turnIdOf(sessionId, message.messageId));
-        const projection = assistantEntries(content);
-        projected = projection.projected.map((offset) => first + offset);
-        for (const entry of projection.entries) plan(turnId, entry);
-        const metadata = isObject(content.metadata) ? content.metadata : {};
-        const appstrate = isObject(metadata.appstrate) ? metadata.appstrate : {};
-        const turn = !notice && isObject(appstrate.turn) ? appstrate.turn : undefined;
-        if (turn && turn.summary !== undefined) {
-          const anchored = summaryAnchor(turn.summary, index, { first, projected });
-          if (typeof anchored === "string") {
-            droppedSummaries.push({ seq: message.seq, reason: anchored });
-          } else {
-            plan(
-              turnId,
-              {
-                kind: "step",
-                type: "compaction",
-                level: "info",
-                data: {
-                  summary: anchored.text,
-                  tokens_before: anchored.tokensBefore,
-                  kept_from_entry_id: "",
-                },
-              },
-              anchored.entry,
-            );
-          }
-        }
-        if (turn) {
-          plan(turnId, { kind: "step", type: "turn_end", level: "info", data: turnEndData(turn) });
-        }
-      } else {
-        fail(`its role is ${JSON.stringify(content.role)}`);
-      }
-      if (entries.length === first) emptyMessages += 1;
-    } catch (error) {
-      if (!(error instanceof Unconvertible)) throw error;
-      problems.push({ seq: message.seq, reason: error.message });
-    }
-    anchors.push({ first, projected });
-    lastEntryUpTo.push(entries.length - 1);
-  });
-
-  /**
-   * The entry a summary's kept history starts at, or why the old reader ignored it
-   * (`resolveSummaryCheckpoint` before #2715). `current` is the carrier's own record.
-   */
-  function summaryAnchor(
-    summary: unknown,
-    carrier: number,
-    current: { first: number; projected: number[] },
-  ): { text: string; tokensBefore: number; entry: number } | string {
-    if (!isObject(summary) || typeof summary.text !== "string" || !summary.text) {
-      return "malformed summary";
-    }
-    const keptFrom = isObject(summary.keptFrom) ? summary.keptFrom : undefined;
-    const tokensBefore = summary.tokensBefore;
+  /** The entry a summary's kept history starts at, or why the old `resolveSummaryCheckpoint` ignored it. */
+  const summaryAnchor = (summary: unknown, carrier: number) => {
+    const { text, tokensBefore, keptFrom }: Json = isObject(summary) ? summary : {};
+    const offset = field(keptFrom, "offset") as number;
     if (
-      !keptFrom ||
-      typeof keptFrom.messageId !== "string" ||
-      !Number.isInteger(keptFrom.offset) ||
-      (keptFrom.offset as number) < 0 ||
+      typeof text !== "string" ||
+      !text ||
+      typeof field(keptFrom, "messageId") !== "string" ||
+      !Number.isInteger(offset) ||
+      offset < 0 ||
       typeof tokensBefore !== "number" ||
       tokensBefore < 0
     ) {
       return "malformed summary";
     }
-    const offset = keptFrom.offset as number;
     let at = carrier;
-    while (at >= 0 && messages[at]!.messageId !== keptFrom.messageId) at -= 1;
+    while (at >= 0 && messages[at]!.messageId !== field(keptFrom, "messageId")) at -= 1;
     if (at < 0) return "its kept history is not before it";
-    const record = at === carrier ? current : anchors[at]!;
-    if (offset < record.projected.length) {
-      const entry = record.projected[offset]!;
-      const anchoredOn = entries[entry]!.entry;
-      if (anchoredOn.kind === "message" && anchoredOn.role === "tool") {
-        return "its anchor lands on a tool result";
-      }
-      return { text: summary.text, tokensBefore, entry };
+    const { first, projected } = anchors[at]!;
+    if (offset < projected.length) {
+      const entry = projected[offset]!;
+      const on = entries[entry]!.entry;
+      if (on.kind === "message" && on.role === "tool") return "its anchor lands on a tool result";
+      return { text, tokensBefore, entry };
     }
-    // The old reader accepted offset 0 of a message it projected to nothing: the history kept is
-    // what follows that message's start.
+    // The old reader accepted offset 0 of a message it projected to nothing: what follows its start.
     if (offset > 0) return "its anchor offset is past the message's projection";
-    if (record.first >= entries.length) return "its kept history is empty";
-    return { text: summary.text, tokensBefore, entry: record.first };
-  }
+    if (first >= entries.length) return "its kept history is empty";
+    return { text, tokensBefore, entry: first };
+  };
 
-  if (problems.length > 0) return { ok: false, problems };
-  if (entries.length === 0) {
-    return { ok: false, problems: [{ seq: messages[0]?.seq ?? 0, reason: "it yields no entry" }] };
-  }
-  for (const [index, planned] of entries.entries()) {
-    const bounded = boundTranscriptEntry(planned.entry, TRANSCRIPT_PART_BYTE_LIMIT);
-    const parsed = transcriptEntryBodySchema.safeParse(bounded);
-    if (!parsed.success) {
-      const seq = messages[lastEntryUpTo.findIndex((last) => last >= index)]?.seq ?? 0;
-      const path = parsed.error.issues[0]?.path.join(".") ?? "";
-      problems.push({ seq, reason: `entry ${index} is not a stored entry (${path})` });
-      continue;
+  messages.forEach((message, index) => {
+    const anchor = { first: entries.length, projected: [] as number[] };
+    anchors.push(anchor);
+    try {
+      const { content, messageId } = message;
+      if (!Array.isArray(content.parts)) fail("its parts are not a list");
+      if (content.role === "user") {
+        openTurn = turnIdOf(sessionId, messageId);
+        const parts = userParts(content);
+        if (parts.length > 0) {
+          anchor.projected = [entries.length];
+          plan(openTurn, { kind: "message", role: "user", parts });
+        }
+      } else if (content.role === "assistant") {
+        const notice = messageId.startsWith(NOTICE_PREFIX);
+        const turnId = notice ? messageId : (openTurn ??= turnIdOf(sessionId, messageId));
+        const projection = assistantEntries(content);
+        anchor.projected = projection.projected.map((offset) => anchor.first + offset);
+        for (const entry of projection.entries) plan(turnId, entry);
+        const turn = notice ? undefined : field(field(content.metadata, "appstrate"), "turn");
+        if (isObject(turn)) {
+          if (turn.summary !== undefined) {
+            const anchored = summaryAnchor(turn.summary, index);
+            if (typeof anchored === "string") {
+              droppedSummaries.push({ seq: message.seq, reason: anchored });
+            } else {
+              const data = {
+                summary: anchored.text,
+                tokens_before: anchored.tokensBefore,
+                kept_from_entry_id: "",
+              };
+              plan(turnId, transcriptStep("compaction", "info", data), anchored.entry);
+            }
+          }
+          plan(turnId, transcriptStep("turn_end", "info", turnEndData(turn)));
+        }
+      } else {
+        fail(`its role is ${JSON.stringify(content.role)}`);
+      }
+      if (entries.length === anchor.first) emptyMessages += 1;
+    } catch (error) {
+      if (!(error instanceof Unconvertible)) throw error;
+      problems.push({ seq: message.seq, reason: error.message });
     }
-    planned.entry = parsed.data;
+    lastEntryUpTo.push(entries.length - 1);
+  });
+
+  if (problems.length === 0 && entries.length === 0) {
+    problems.push({ seq: messages[0]?.seq ?? 0, reason: "it yields no entry" });
   }
+  if (problems.length > 0) return { ok: false, problems };
+  entries.forEach((planned, index) => {
+    const parsed = transcriptEntryBodySchema.safeParse(planned.entry);
+    if (parsed.success) {
+      planned.entry = boundTranscriptEntry(parsed.data, TRANSCRIPT_PART_BYTE_LIMIT);
+      return;
+    }
+    const seq = messages[lastEntryUpTo.findIndex((last) => last >= index)]?.seq ?? 0;
+    const path = parsed.error.issues[0]?.path.join(".") ?? "";
+    problems.push({ seq, reason: `entry ${index} is not a stored entry (${path})` });
+  });
   if (problems.length > 0) return { ok: false, problems };
   return { ok: true, entries, lastEntryUpTo, emptyMessages, droppedSummaries };
 }
@@ -560,9 +440,7 @@ export async function runUnifiedTranscript(options: {
   batchSize?: number;
   runLogsBatchSize?: number;
 }): Promise<UnifiedTranscriptResult> {
-  const { apply, out } = options;
-  const batchSize = options.batchSize ?? 100;
-  const runLogsBatchSize = options.runLogsBatchSize ?? 10_000;
+  const { apply, out, batchSize = 100, runLogsBatchSize = 10_000 } = options;
   // Imported here: `@appstrate/db/client` opens its database on import, after the entry guard.
   const { db, toRows } = await import("@appstrate/db/client");
   const { appendTranscriptEntries } =
@@ -581,8 +459,11 @@ export async function runUnifiedTranscript(options: {
     unconvertible: [],
     runLogs: 0,
   };
+  const timeouts = async (tx: Tx) => {
+    await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
+    await tx.execute(sql`SET LOCAL statement_timeout = '300s'`);
+  };
 
-  /** Write one converted conversation: its entries in order, then its read watermarks. */
   async function writeConversation(
     tx: Tx,
     session: SessionRow,
@@ -593,14 +474,9 @@ export async function runUnifiedTranscript(options: {
     let group: PlannedEntry[] = [];
     const flush = async () => {
       if (group.length === 0) return;
-      const turnId = group[0]!.turnId;
-      const written = await appendTranscriptEntries(
-        { orgId: session.orgId },
-        { chatSessionId: session.id, turnId },
-        group.map((planned) => planned.entry),
-        tx,
-      );
-      ids.push(...written);
+      const owner = { chatSessionId: session.id, turnId: group[0]!.turnId };
+      const entries = group.map((planned) => planned.entry);
+      ids.push(...(await appendTranscriptEntries({ orgId: session.orgId }, owner, entries, tx)));
       group = [];
     };
     for (const planned of converted.entries) {
@@ -620,10 +496,7 @@ export async function runUnifiedTranscript(options: {
     /** The id of the last entry up to the message a watermark `seq` named (`null`: none). */
     const pointer = (seq: number | null): number | null => {
       if (seq === null) return null;
-      let at = -1;
-      messages.forEach((message, index) => {
-        if (message.seq <= seq) at = index;
-      });
+      const at = messages.findLastIndex((message) => message.seq <= seq);
       const last = at < 0 ? -1 : converted.lastEntryUpTo[at]!;
       return last < 0 ? null : ids[last]!;
     };
@@ -646,8 +519,7 @@ export async function runUnifiedTranscript(options: {
     let last: string | undefined;
     try {
       await db.transaction(async (tx) => {
-        await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
-        await tx.execute(sql`SET LOCAL statement_timeout = '300s'`);
+        await timeouts(tx);
         const rows = toRows<SessionRow>(
           await tx.execute(sql`SELECT s.id, s.org_id AS "orgId",
               s.last_answer_entry_id::float8 AS answer, s.last_read_entry_id::float8 AS read
@@ -656,7 +528,7 @@ export async function runUnifiedTranscript(options: {
             ORDER BY s.id LIMIT ${batchSize}
             FOR UPDATE OF s`),
         );
-        last = rows[rows.length - 1]?.id;
+        last = rows.at(-1)?.id;
         if (rows.length === 0) return;
         const stored = await tx
           .select({
@@ -694,11 +566,8 @@ export async function runUnifiedTranscript(options: {
               ),
             }));
           const converted = convertConversation(session.id, messages);
-          if (!converted.ok) {
-            result.unconvertible.push({ sessionId: session.id, problems: converted.problems });
-            continue;
-          }
-          await writeConversation(tx, session, messages, converted);
+          if (converted.ok) await writeConversation(tx, session, messages, converted);
+          else result.unconvertible.push({ sessionId: session.id, problems: converted.problems });
         }
         if (!apply) throw new DryRunRollback();
       });
@@ -708,19 +577,15 @@ export async function runUnifiedTranscript(options: {
     return last;
   }
 
-  let after = "";
-  for (;;) {
-    const last = await convertBatch(after);
-    if (last === undefined) break;
-    after = last;
-    out(`  conversations through ${last}: ${result.conversations} converted`);
+  let after: string | undefined = "";
+  while ((after = await convertBatch(after)) !== undefined) {
+    out(`  conversations through ${after}: ${result.conversations} converted`);
   }
 
   if (apply) {
     for (;;) {
       const deleted = await db.transaction(async (tx) => {
-        await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
-        await tx.execute(sql`SET LOCAL statement_timeout = '300s'`);
+        await timeouts(tx);
         const rows = await tx.execute(sql`DELETE FROM run_logs
           WHERE id IN (SELECT id FROM run_logs ORDER BY id LIMIT ${runLogsBatchSize})
           RETURNING id`);
@@ -801,12 +666,7 @@ if (import.meta.main) {
     ({ closeDb } = await import("@appstrate/db/client"));
     const out = (line: string) => process.stdout.write(`${line}\n`);
     out(`0074 — ${apply ? "APPLY" : "DRY RUN"}`);
-    const result = await runUnifiedTranscript({
-      apply,
-      out,
-      ...(batchSize ? { batchSize } : {}),
-      ...(runLogsBatchSize ? { runLogsBatchSize } : {}),
-    });
+    const result = await runUnifiedTranscript({ apply, out, batchSize, runLogsBatchSize });
     code = result.unconvertible.length > 0 ? 1 : 0;
   } catch (error) {
     process.stdout.write(`0074: FAILED — ${getErrorMessage(error)}\n`);

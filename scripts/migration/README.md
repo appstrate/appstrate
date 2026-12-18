@@ -1665,7 +1665,7 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0071 | not yet             | every stored agent manifest (published `package_versions.manifest` and `packages.draft_manifest`, inline-run shadows excluded) declares `@appstrate/sandbox`, required (#2646): a run has the terminal and file tools only when its agent declares it — **boot guard**: the release refuses to serve until it has run; run in the window, after the migrations; `.ts`, dry run by default, `--apply` to write; "Detail — declare the sandbox on every stored agent" below                                                                                                                                                                                                                                  | dry run prints per organization and store what it rewrites and the malformed manifests it leaves; `--apply` commits in one transaction and exits 1 unless the boot guard's count is then 0; a second run writes nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | 0072 | not yet             | the run link of a stored chat run notice moved to the Work frame's address (#2652): `/agents/<package>/runs/<run>[?enterSpace=<space>]` becomes `/o/<org id>/s/<space>/agents/<package>/runs/<run>` — **display only, not a boot guard**: run AFTER the release; until it has run, such a link opens the not-found page; `.ts`, dry run by default, `--apply` to write — **folded into `0074`**, which applies it to every row it converts: an install that runs `0074` need not run it                                                                                                                                                                                                                    | dry run prints the counts, notices whose run is gone included (left as is); `--apply` commits per page and exits 1 unless none is left; a second run finds nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 0073 | not yet             | the organization alone approves an integration's tools (#2695): every space tool approval (`integration_tool_approvals.space_id IS NOT NULL`) deleted, its tool waiting for the organization's review (fail closed), and the unread `integration_tools_review` notices repeating another of the same recipient and integration deleted, the newest kept (an unread notice of a user who no longer decides is kept: it opens a read-only tab) — **run in the window, app stopped, BEFORE the migrations**: drizzle `0135` drops the column it reads and refuses to apply while either row remains, naming this script; `.ts`, not a boot guard (it runs before the migrations)                              | dry run prints both counts; `--apply` deletes both in one transaction, exits 1 unless none is left; a second run finds nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| 0074 | not yet             | every conversation stored as `chat_messages` converted to the transcript entries the chat writes now (#2715), its read watermarks rewritten from `seq` to entry ids, and every `run_logs` row deleted (runs are not converted); the display rewrites of `0055`, `0061`, `0067` and `0072` applied on the way — **boot guard**: the release refuses to serve until it has run; run in the window, after the migration (`0136`); `.ts`, dry run by default, `--apply` to write; "Detail — one transcript" below                                                                                                                                                                                              | dry run converts and validates every pending conversation, prints the counts and the unconvertible conversations, writes nothing; `--apply` commits per batch of conversations (`--batch-size`, 100) and of run log rows (`--run-logs-batch-size`, 10000), exits 1 unless the boot guard's count is then 0; re-run to resume; a second run writes nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                  |
+| 0074 | not yet             | every conversation stored as `chat_messages` converted to transcript entries (#2715), its read watermarks rewritten to entry ids, every `run_logs` row deleted; the rewrites of `0055`, `0061`, `0067` and `0072` applied on the way — **boot guard**, opened by drizzle `0136`; `.ts`; "Detail — one transcript" below                                                                                                                                                                                                                                                                                                                                                                                    | dry run converts and validates, prints the counts and the unconvertible conversations, writes nothing; `--apply` commits per batch (`--batch-size`, 100 conversations; `--run-logs-batch-size`, 10000 rows), exits 1 unless the boot guard's count is then 0; re-run to resume, a second run writes nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                |
 
 ## Detail — `default_scopes` becomes `required_scopes` (script `0063`)
 
@@ -2007,60 +2007,53 @@ integration that release does not ship, and its run is refused.
 
 ## Detail — one transcript (script `0074`)
 
-**Run before the platform first serves on this release, after its migrations: the release refuses
-to boot while a conversation is left unconverted or a `run_logs` row is left (the `0074` entry of
-`PENDING_DATA_SCRIPTS`, opened by drizzle `0136`). Sequence: start the release (it refuses), run the
-script, restart.** Staging applies it unattended.
+**Run after the release's migrations, before it first serves: the release refuses to boot while a
+conversation is left unconverted or a `run_logs` row is left. Sequence: start the release (it
+refuses), run the script, restart.** Staging applies it unattended.
 
 A run and a chat turn now write one store, `transcript_entries` (#2715): the chat no longer reads
 `chat_messages`, nor the run page `run_logs`. Without `0074`, a conversation stored before the
 release opens empty, its next turn starts with no memory of it, and its read watermarks
 (`chat_sessions.last_answer_entry_id` / `last_read_entry_id`, renamed by `0136` but still holding
-`chat_messages.seq` values) point at entries they do not name.
+`chat_messages.seq` values) point at entries they do not name. Runs are not converted.
 
-Conversations. Each `chat_messages` row, in `seq` order, becomes entries of its conversation:
+Each `chat_messages` row, in `seq` order, with the rewrites of `0055`, `0061`, `0067` and `0072`
+applied, becomes entries of its conversation:
 
-| stored (AI SDK message part)                                      | entry                                                                                                                                           |
-| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| user `metadata.appstrate.resume`                                  | user part `integration_resumed`, first (its fields kept when valid)                                                                             |
-| user `text` (non-empty)                                           | user part `text`                                                                                                                                |
-| user `file` (`appfile://` or `upload://`)                         | user part `file` (`uri`, `mime_type`, `name`, `size` and `spaceId` from its `providerMetadata.appstrate`)                                       |
-| user `data-agent-prompt`                                          | user part `agent_launch`; `instructions` = its stored launch text, else the message's text                                                      |
-| assistant parts between two `step-start`                          | one assistant entry; `finish_reason` `tool_call` when it calls a tool, else `stop`                                                              |
-| assistant `text` / `reasoning` (non-empty)                        | part `text` / `reasoning` without signature (Pi replays no reasoning of an unknown model, as before)                                            |
-| assistant `tool-<name>` / `dynamic-tool`                          | part `tool_call` (`lookup` from the call's metadata)                                                                                            |
-| its outcome (`output-available`, `output-error`, `output-denied`) | a `tool` entry `tool_call_response` (`is_error` on the last two; presentation, duration, acted spaces, run id); a call with no outcome has none |
-| assistant `metadata.appstrate.turn.summary`                       | `compaction` step, its `kept_from_entry_id` the entry its kept history starts at                                                                |
-| assistant `metadata.appstrate.turn`                               | `turn_end` step, same finish reason and error fields                                                                                            |
-| `run_notice_<run>` message                                        | assistant entry of its own turn `run_notice_<run>`, no `turn_end`                                                                               |
+| stored (AI SDK message part)                                      | entry                                                                                                                                   |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| user `metadata.appstrate.resume`                                  | user part `integration_resumed`, first (its fields kept when valid)                                                                     |
+| user `text` (non-empty)                                           | user part `text`                                                                                                                        |
+| user `file` (`appfile://` or `upload://`)                         | user part `file` (`uri`, `mime_type`, `name`, `size` and `spaceId` from its `providerMetadata.appstrate`)                               |
+| user `data-agent-prompt`                                          | user part `agent_launch`; `instructions` = its stored launch text, else the message's text                                              |
+| any other `data-*` part (`data-space-choice`, inert since #2397)  | nothing, as the old replay                                                                                                              |
+| assistant parts between two `step-start`                          | one assistant entry; `finish_reason` `tool_call` when it calls a tool, else `stop`                                                      |
+| assistant `text` / `reasoning` (non-empty)                        | part `text` / `reasoning` without signature (Pi replays no reasoning of an unknown model, as before)                                    |
+| assistant `tool-<name>` / `dynamic-tool`                          | part `tool_call` (`lookup` from the call's metadata)                                                                                    |
+| its outcome (`output-available`, `output-error`, `output-denied`) | a `tool` entry `tool_call_response` (`is_error` on the last two; presentation, duration, acted spaces); a call with no outcome has none |
+| assistant `metadata.appstrate.turn.summary`                       | `compaction` step, its `kept_from_entry_id` the entry its kept history starts at                                                        |
+| assistant `metadata.appstrate.turn`                               | `turn_end` step, same finish reason and error fields                                                                                    |
+| `run_notice_<run>` message                                        | assistant entry of its own turn `run_notice_<run>`, no `turn_end`                                                                       |
 
 A user message opens a turn (`trn_` + 32 hex, hashed from the conversation and the message id, so
 a dry run and the apply mint the same); every assistant message up to the next user message joins
-it. The deadline notice the chat used to write as a text part stays a text part. A summary the old
-reader ignored (its anchor not before it, past its message, or on a tool result) is dropped and
-counted: the next turn replays the whole history, as it did. A message with nothing to show is
-counted and yields nothing. Each entry is bounded as the chat bounds it and validated against the
-stored schema.
-
-Watermarks: each becomes the id of the last entry produced up to the message its `seq` named
-(`turn_end` included), `NULL` before any. A read watermark at or past the answer one stays so.
+it. A summary the old reader ignored (its anchor not before it, past its message, or on a tool
+result) is dropped and counted: the next turn replays the whole history, as it did. A message with
+nothing to show is counted and yields nothing. Each entry is validated against the stored schema,
+then bounded as the chat bounds it. Each watermark becomes the id of the last entry produced up to
+the message its `seq` named (`turn_end` included), `NULL` before any: a read watermark at or past
+the answer one stays so.
 
 Unconvertible: a conversation holding a part no writer of the new shape has (an unknown part type,
 a file part without an attachment URI or media type, a malformed agent launch, a tool part without
-call id or name) or yielding no entry at all is listed by session and `seq`, with the reason and
-never the content, and nothing of it is written. It keeps the boot refused: fix the row (or
-delete the conversation) by hand, then re-run.
-A retired `data-*` part (`data-space-choice`, inert since #2397) is skipped, as the old replay
-skipped it; only `data-agent-prompt` becomes an entry.
+call id or name) or yielding no entry is listed by session and `seq`, with the reason and never the
+content, and nothing of it is written. It keeps the boot refused: fix the row (or delete the
+conversation) by hand, then re-run.
 
-Runs are not converted: their `run_logs` rows are deleted, by batches.
-
-Each batch of conversations is one transaction (`lock_timeout` 5s, `statement_timeout` 300s),
-each conversation in it converted whole (its entries and its watermarks): a conversation holding an
-entry is done, which the next run skips, so an interrupted run is re-run to resume. `chat_messages`
-and `run_logs` are kept for this release; the next one drops them, with this script, its guard
-entry and `0055`, `0061`, `0067` and `0072`, whose rewrites this script applies to each row it
-reads.
+Each batch is one transaction (`lock_timeout` 5s, `statement_timeout` 300s), each conversation in
+it converted whole, entries and watermarks: one holding an entry is done, and the next run skips
+it. `chat_messages` and `run_logs` are kept for this release; the next one drops them, with this
+script, its guard entry and `0055`, `0061`, `0067` and `0072`.
 
 `set -a && . ./.env && set +a && bun scripts/migration/0074-unified-transcript.ts [--apply]
 [--batch-size <n>] [--run-logs-batch-size <n>]`; under PGlite, the database named and the app
