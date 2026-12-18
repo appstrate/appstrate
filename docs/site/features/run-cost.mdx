@@ -11,14 +11,14 @@ Every run reports what it consumed. The figures come from one place, a usage led
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cost`                        | Total cost in US dollars. It is stored only when greater than zero, so a run with no priced usage has `null`.                                                        |
 | `cost_pricing_status`         | How much of `cost` is backed by real rates: `priced`, `partial`, `unpriced`, or `null`.                                                                              |
-| `token_usage`                 | `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`.                                                                           |
+| `token_usage`                 | `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`. For a run served by the platform's LLM proxy, the sum of its ledger rows. |
 | `model_label`, `model_source` | The model the run used, and who paid for it: the platform (`system`), an organization credential (`org`) or the launching member's own personal credential (`user`). |
 
 `GET /api/runs/{id}` and the run list return them. While the run is in flight, the same figures stream over [realtime](/features/realtime) as `run_metric` events (`costSoFar`, `tokenUsage`, `costPricingStatus`), throttled per run.
 
 ## How the cost is computed
 
-Each model call adds a row to a usage ledger. A run's `cost` is the sum of its rows, cached on the run when it finishes. There is one writer and one read path, so a UI total and an invoice cannot disagree.
+Each model call adds a row to a usage ledger. A run's `cost` is the sum of its rows, cached on the run when it finishes, and cached again when a call's row lands after that (a cancelled run's last call, which the provider still completes and bills). There is one writer and one read path, so a UI total and an invoice cannot disagree.
 
 A row is priced from four disjoint token buckets, at the rates of the model:
 

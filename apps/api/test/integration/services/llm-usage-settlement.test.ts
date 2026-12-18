@@ -70,6 +70,14 @@ import {
   getSettledFrontierId,
 } from "../../../src/services/state/runs.ts";
 import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
+import {
+  awaitRunProxyMetering,
+  forwardMeteredResponse,
+  recordProxyUsage,
+  RUN_PROXY_METERING_WAIT_MS,
+} from "../../../src/services/llm-proxy/metering.ts";
+import { openaiCompletionsAdapter } from "../../../src/services/llm-proxy/openai.ts";
+import type { BoundModel } from "../../../src/services/org-models.ts";
 
 const AGENT = "@settleorg/settle-agent";
 const RUN_SECRET = "c".repeat(43);
@@ -765,6 +773,128 @@ describe("llm_usage settlement — terminal barrier and post-settlement immutabi
       await db.execute(sql`ALTER TABLE llm_usage DROP CONSTRAINT IF EXISTS _test_reject_barrier`);
     }
   });
+});
+
+/**
+ * A run the proxy serves is priced by its proxy rows alone, and a streamed
+ * call's row lands only once its usage tap ends — after the client (the run's
+ * loop) read the stream to its end. The loop then settles and finalizes at
+ * once, so the barrier must wait for the rows still metered, or the cached
+ * `runs.cost` misses the run's last call.
+ */
+describe("llm_usage settlement — proxy rows still metered at finalize", () => {
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "proxysettle" });
+    await seedPackage({ id: AGENT, orgId: ctx.orgId, type: "agent" });
+  });
+
+  /** A proxy-served run's streamed call, read to its end, whose ledger write waits for `release`. */
+  async function streamedCallMeteredLater(runId: string) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const upstream = new Response(
+      'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n' +
+        'data: {"usage":{"prompt_tokens":1000,"completion_tokens":500}}\n\n',
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+    const res = await forwardMeteredResponse(
+      upstream,
+      openaiCompletionsAdapter,
+      {
+        principal: { kind: "jwt_user", userId: ctx.user.id, orgId: ctx.orgId },
+        runId,
+        chatSessionId: null,
+        presetId: "org-preset",
+        resolved: {
+          modelId: "real-model",
+          apiShape: "openai-completions",
+          credentialSource: "system",
+          cost: { input: 3, output: 4 },
+        } as BoundModel,
+        started: Date.now(),
+        requestId: "req_proxysettle",
+      },
+      {
+        recordUsage: async (inputs) => {
+          await gate;
+          await recordProxyUsage(inputs);
+        },
+      },
+    );
+    await res.text();
+    return release;
+  }
+
+  async function seedProxyRun(): Promise<string> {
+    return seedSinkRun(ctx, {
+      modelSource: "system",
+      modelId: "org-preset",
+      inferenceRoute: "proxy",
+      modelCost: { input: 3, output: 4 },
+    });
+  }
+
+  async function finalizeSuccess(runId: string): Promise<void> {
+    const run = await getRunSinkContext(runId);
+    const result: TerminalRunResult = { ...emptyRunResult(), status: "success" };
+    result.usage = { input_tokens: 1000, output_tokens: 500 };
+    await finalizeRun({ run: run!, result });
+  }
+
+  async function cachedSpend(runId: string) {
+    const [row] = await db
+      .select({ status: runs.status, cost: runs.cost, pricing: runs.costPricingStatus })
+      .from(runs)
+      .where(eq(runs.id, runId));
+    return row!;
+  }
+
+  it("caches a cost that includes the last call's row metered after the loop settled", async () => {
+    const runId = await seedProxyRun();
+    const release = await streamedCallMeteredLater(runId);
+
+    const finalize = finalizeSuccess(runId);
+    await Bun.sleep(50);
+    release();
+    await finalize;
+
+    // 1000×3/1e6 + 500×4/1e6, the one proxy row.
+    const spend = await cachedSpend(runId);
+    expect(spend.status).toBe("success");
+    expect(spend.cost).toBeCloseTo(0.005, 12);
+    expect(spend.pricing).toBe("priced");
+  });
+
+  it("does not hold finalize past its bound on a call whose metering is stuck", async () => {
+    const runId = await seedProxyRun();
+    const release = await streamedCallMeteredLater(runId);
+    const warnSpy = spyOn(logger, "warn").mockImplementation(() => {});
+    try {
+      const started = Date.now();
+      await finalizeSuccess(runId);
+      const elapsed = Date.now() - started;
+
+      expect(elapsed).toBeGreaterThanOrEqual(RUN_PROXY_METERING_WAIT_MS - 50);
+      expect(elapsed).toBeLessThan(RUN_PROXY_METERING_WAIT_MS + 2_000);
+      expect((await cachedSpend(runId)).status).toBe("success");
+      expect(warnSpy).toHaveBeenCalledWith(
+        "llm-proxy: run finalized with proxy metering still in flight — re-cached when it lands",
+        { runId, pending: 1, timeoutMs: RUN_PROXY_METERING_WAIT_MS },
+      );
+    } finally {
+      warnSpy.mockRestore();
+      // The late row still lands, and leaves no call tracked behind this test.
+      release();
+      expect((await awaitRunProxyMetering(runId, 1_000)).drained).toBe(true);
+    }
+    const [late] = await db.select().from(llmUsage).where(eq(llmUsage.runId, runId));
+    expect(late?.costUsd).toBeCloseTo(0.005, 12);
+    // Landing on the settled run, it re-cached the run's spend.
+    expect((await cachedSpend(runId)).cost).toBeCloseTo(0.005, 12);
+  }, 10_000);
 });
 
 describe("llm_usage durable retry — runner rows are never deferred", () => {
