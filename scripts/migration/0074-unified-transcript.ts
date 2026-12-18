@@ -62,7 +62,6 @@ import {
 } from "@appstrate/core/transcript";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { fitTranscriptEntry } from "../../apps/api/src/services/state/transcript-fit.ts";
-import { SESSION_ID_PATTERN } from "../../packages/module-chat/src/session-id.ts";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 import { table } from "./lib/report-table.ts";
 import { rewriteFileReads } from "./0055-chat-file-read-receipts.ts";
@@ -71,6 +70,9 @@ import { rewriteChatContent } from "./0067-chat-resume-metadata.ts";
 import { rewriteRunNotice } from "./0072-chat-run-notice-links.ts";
 
 const SCRIPT = "scripts/migration/0074-unified-transcript.ts";
+
+/** The conversation id the chat API accepts (`SESSION_ID_PATTERN`, `packages/module-chat/src/session-id.ts`). */
+const SESSION_ID_PATTERN = /^chs_[0-9a-f]{32}$/;
 
 /** `runNoticeTurnId`'s prefix (`packages/module-chat/src/persistence.ts`), the old message id's too. */
 const NOTICE_PREFIX = "run_notice_";
