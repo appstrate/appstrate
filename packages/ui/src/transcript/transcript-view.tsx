@@ -146,7 +146,8 @@ export function TranscriptView({
 
 /**
  * A transcript's blocks one after the other, in the flow of the page: what a chat reply draws
- * inside its message, the thread's viewport scrolling it.
+ * inside its message and a nested run on its rail (`nested-run.tsx`), whatever holds them
+ * scrolling them.
  */
 export function TranscriptBlocks({
   blocks,

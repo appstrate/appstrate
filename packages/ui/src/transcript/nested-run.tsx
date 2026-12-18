@@ -3,11 +3,15 @@
 /**
  * A run a tool call names, drawn as that run wherever the call is (a chat reply, a run's Journal,
  * a run nested in either): folded, a header and what the run is at (« en cours · 12 étapes », its
- * outcome); opened, the run's whole transcript, live, through the same {@link TranscriptView},
- * which draws any run inside it the same way. It reads open while it is known to run (the host
+ * outcome); opened, what the run did, live, on the rail an activity lays its steps on: its
+ * reasoning, its activities, its system steps, its answer, drawn by the same renderer as the
+ * transcript holding it ({@link TranscriptBlocks}), in that transcript's flow (it scrolls with it,
+ * nothing of its own), and any run inside it the same way. Its user-role messages (its prompt, its
+ * instruction) are its page's, never drawn here. A long run stays light: its activities are
+ * folded, and a folded panel is unmounted. It reads open while it is known to run (the host
  * reports it running, or the transcript around it still runs) and folded once settled, until the
- * reader toggles it. Its transcript is read from its first opening on, never before. A run already open
- * higher up is not opened again: its line says so and links to its page.
+ * reader toggles it. Its transcript is read from its first opening on, never before. A run already
+ * open higher up is not opened again: its line says so and links to its page.
  */
 
 import * as React from "react";
@@ -17,8 +21,10 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../componen
 import {
   ACTIVITY_BLOCK_CLASS,
   ACTIVITY_CONTENT_CLASS,
-  ACTIVITY_DETAIL_CLASS,
   ActivityChevron,
+  ActivityLabel,
+  ActivityLine,
+  ActivityRail,
   ActivityTrigger,
 } from "./activity-line.tsx";
 import { CallLine, CallName } from "./call-step.tsx";
@@ -26,9 +32,10 @@ import { isTerminalRunStatus, runCallLabel, runSummary, type RunCall } from "./r
 import { NestedRunHostContext, OpenRunsContext } from "./nested-run-host.ts";
 import { usePublishedFiles } from "./published-files.ts";
 import { useRunTranscript } from "./run-transcript.ts";
-import { transcriptBlocks, transcriptItems, type ToolCallItem } from "./transcript-rows.ts";
+import type { AgentGlyph } from "./subject-glyph.tsx";
+import { nestedRunItems, transcriptBlocks, type ToolCallItem } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
-import { TranscriptView } from "./transcript-view.tsx";
+import { TranscriptBlocks } from "./transcript-view.tsx";
 
 /** Marks `runId` open around `children`: a page showing a run's transcript wraps it in this. */
 export function OpenRunScope({ runId, children }: { runId: string; children: React.ReactNode }) {
@@ -57,8 +64,6 @@ export interface NestedRunSlot {
   onFilesPublished?: () => void;
 }
 
-const NESTED_HEIGHT = 384;
-
 export interface NestedRunBlockProps {
   item: ToolCallItem;
   call: RunCall;
@@ -70,6 +75,8 @@ export interface NestedRunBlockProps {
   slot?: NestedRunSlot | undefined;
   /** What the call keeps in view under the run (its connect cards). */
   breakout?: React.ReactNode;
+  /** The host's, for the run's own lines. */
+  agentGlyph?: AgentGlyph | undefined;
 }
 
 /** The link to a run's own page, as a run's header draws it. */
@@ -95,6 +102,7 @@ export function NestedRunBlock({
   aroundRunning,
   slot,
   breakout,
+  agentGlyph,
 }: NestedRunBlockProps) {
   const { t } = useTranscriptText();
   const host = React.useContext(NestedRunHostContext);
@@ -125,7 +133,7 @@ export function NestedRunBlock({
   });
   usePublishedFiles(reading, slot?.onFilesPublished, { firstReadIsNews: true });
   const items = React.useMemo(
-    () => transcriptItems(reading.entries, reading.live, { running: inFlight }),
+    () => nestedRunItems(reading.entries, reading.live, { running: inFlight }),
     [reading.entries, reading.live, inFlight],
   );
   const blocks = React.useMemo(() => transcriptBlocks(items, { fold: true }), [items]);
@@ -156,38 +164,19 @@ export function NestedRunBlock({
   const trailing = slot?.trailing === undefined ? link : slot.trailing;
   const canOpen = runId !== null && host !== null && spaceId !== null && !unreadable;
 
-  let body: React.ReactNode = null;
-  if (shown && canOpen) {
-    if (looping) {
-      body = <p className="text-muted-foreground text-xs">{t("transcript.run.alreadyOpen")}</p>;
-    } else if (reading.status === "missing") {
-      body = <p className="text-muted-foreground text-xs">{t("run.noAccess")}</p>;
-    } else if (reading.status === "error" && items.length === 0) {
-      body = <p className="text-destructive text-xs">{t("transcript.run.unreadable")}</p>;
-    } else if (!read) {
-      body = <p className="text-muted-foreground text-xs">{t("transcript.run.loading")}</p>;
-    } else if (items.length === 0) {
-      body = <p className="text-muted-foreground text-xs">{t("transcript.run.empty")}</p>;
-    } else {
-      body = (
-        <OpenRunScope runId={runId}>
-          <NestedRunHostContext value={innerHost}>
-            <TranscriptView
-              blocks={blocks}
-              open={innerOpen}
-              onOpenChange={(id, next) => setInnerOpen((prev) => ({ ...prev, [id]: next }))}
-              running={inFlight}
-              followTail={inFlight}
-              className="bg-card rounded-lg border py-1"
-              style={{ maxHeight: NESTED_HEIGHT }}
-              initialHeight={NESTED_HEIGHT}
-              aria-label={typeof title === "string" ? title : undefined}
-            />
-          </NestedRunHostContext>
-        </OpenRunScope>
-      );
-    }
-  }
+  const readFailed = reading.status === "error" && items.length === 0;
+  // What the rail says in place of the run's lines.
+  const note = looping
+    ? t("transcript.run.alreadyOpen")
+    : reading.status === "missing"
+      ? t("run.noAccess")
+      : readFailed
+        ? t("transcript.run.unreadable")
+        : !read
+          ? t("transcript.run.loading")
+          : items.length === 0
+            ? t("transcript.run.empty")
+            : null;
 
   return (
     <div
@@ -209,7 +198,25 @@ export function NestedRunBlock({
             failure={failure}
           />
           <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
-            <div className={ACTIVITY_DETAIL_CLASS}>{body}</div>
+            <ActivityRail>
+              {note !== null ? (
+                <ActivityLine lead={null} className={readFailed ? "text-destructive" : undefined}>
+                  <ActivityLabel>{note}</ActivityLabel>
+                </ActivityLine>
+              ) : (
+                <OpenRunScope runId={runId}>
+                  <NestedRunHostContext value={innerHost}>
+                    <TranscriptBlocks
+                      blocks={blocks}
+                      open={innerOpen}
+                      onOpenChange={(id, next) => setInnerOpen((prev) => ({ ...prev, [id]: next }))}
+                      running={inFlight}
+                      agentGlyph={agentGlyph}
+                    />
+                  </NestedRunHostContext>
+                </OpenRunScope>
+              )}
+            </ActivityRail>
           </CollapsibleContent>
         </Collapsible>
       ) : (

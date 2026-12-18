@@ -25,6 +25,8 @@ interface MarkdownProps {
   children: string;
   className?: string;
   inert?: boolean;
+  /** The prose classes (`markdown.tsx` resolves the default). */
+  prose: string;
 }
 
 const previewElements = [
@@ -54,9 +56,9 @@ const previewElements = [
   "td",
 ];
 
-export function Markdown({ children, className, inert = false }: MarkdownProps) {
+export function Markdown({ children, className, inert = false, prose }: MarkdownProps) {
   return (
-    <div className={`prose prose-sm max-w-none ${className ?? ""}`}>
+    <div className={`${prose} ${className ?? ""}`}>
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         components={components}

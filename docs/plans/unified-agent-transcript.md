@@ -191,13 +191,20 @@ Plain-props components over entries plus the live partial:
   `log-viewer.tsx` and the parsing half of `log-utils.ts` are deleted.
 - **The chat thread** renders the same components inside assistant-ui's message
   slots.
+- **The model's text is markdown** wherever it is drawn, in one prose
+  (`transcript-markdown.ts`): the app provides its renderer once, at its root, so
+  the Journal and the runs nested anywhere render it; the chat's own streamed
+  answer keeps assistant-ui's primitive in the same prose.
 - **Nested runs, at any depth.** A tool call whose response names a run (the
   chat's `run_and_wait`, `runAgent`, `runInline`; a run reaching the Appstrate
   MCP server through an integration) renders as that run: collapsed, a header
-  and a summary (« en cours · 12 étapes »); expanded, the run's whole transcript,
-  live, through the same `TranscriptView`, and again for any run inside it. It
-  loads on expansion only, keeps virtualisation, and a guard refuses to open a
-  run already open higher up. One hook, `useRunTranscript` (page + stream), serves
+  and a summary (« en cours · 12 étapes »); expanded, what the run did, live, on
+  the rail an activity lays its steps on, drawn flat by the renderer of the
+  transcript holding it (no list, no scroll of its own), and again for any run
+  inside it: what the chat draws of its own turn (reasoning, activities, system
+  steps, the answer), never the run's user-role messages, which are its page's.
+  It loads on expansion only, a folded activity is unmounted, and a guard refuses
+  to open a run already open higher up. One hook, `useRunTranscript` (page + stream), serves
   the run page and every nested run; `use-run-log-stream.ts` and the log half of
   `run-events.ts` are deleted.
 

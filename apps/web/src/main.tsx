@@ -7,8 +7,13 @@ import { createBrowserRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
+import {
+  TRANSCRIPT_PROSE_CLASS,
+  TranscriptMarkdownContext,
+} from "@appstrate/ui/transcript/transcript-markdown";
 import { appRoutes } from "./routes/session";
 import { TranslatedUiLabels } from "./components/translated-ui-labels";
+import { Markdown } from "./components/markdown";
 import { queryClient } from "./lib/query-client";
 import { startAuthBootstrap } from "./hooks/use-auth";
 import { sessionExpected } from "./lib/session-read";
@@ -47,6 +52,12 @@ if (window.__APP_CONFIG__?.features?.chat) {
   warmChunk(() => import("./modules/chat/chat-page"));
 }
 
+// What the model wrote, wherever the app draws a transcript (a run's Journal, the chat and the runs
+// nested in either), in the chat answer's prose.
+const transcriptMarkdown = (text: string) => (
+  <Markdown prose={TRANSCRIPT_PROSE_CLASS}>{text}</Markdown>
+);
+
 // Wait for the language's namespaces so the UI never flashes raw keys; render anyway on failure.
 void i18nReady
   .catch(() => undefined)
@@ -60,7 +71,9 @@ void i18nReady
         <QueryClientProvider client={queryClient}>
           <TranslatedUiLabels>
             <TooltipProvider>
-              <RouterProvider router={router} />
+              <TranscriptMarkdownContext value={transcriptMarkdown}>
+                <RouterProvider router={router} />
+              </TranscriptMarkdownContext>
             </TooltipProvider>
           </TranslatedUiLabels>
         </QueryClientProvider>

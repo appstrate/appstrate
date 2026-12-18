@@ -2,8 +2,9 @@
 
 /**
  * A call naming a run, drawn as that run wherever it is (`run-call.ts`, `nested-run.tsx`): folded,
- * its header and what the run is at; opened, its transcript, read from then on; never opened
- * again inside itself. SSR only: the read's effect does not run here, its request does show.
+ * its header and what the run is at; opened, what it did on the activity rail, read from then on;
+ * never opened again inside itself. SSR only: the read's effect does not run here, its request
+ * does show; what a read run draws is its items by the shared renderer, drawn here from entries.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -20,12 +21,15 @@ import {
 import { NestedRunBlock, OpenRunScope } from "../src/transcript/nested-run.tsx";
 import { NestedRunHostContext, type NestedRunHost } from "../src/transcript/nested-run-host.ts";
 import {
+  nestedRunItems,
   transcriptBlocks,
   transcriptItems,
   type ToolCallItem,
 } from "../src/transcript/transcript-rows.ts";
+import { ActivityRail } from "../src/transcript/activity-line.tsx";
+import { TranscriptMarkdownContext } from "../src/transcript/transcript-markdown.ts";
 import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
-import { TranscriptView } from "../src/transcript/transcript-view.tsx";
+import { TranscriptBlocks, TranscriptView } from "../src/transcript/transcript-view.tsx";
 
 const t = (key: string, params?: Record<string, string | number>) =>
   params?.count === undefined ? key : `${key}:${params.count}`;
@@ -210,6 +214,16 @@ describe("NestedRunBlock", () => {
     expect(html).toContain("transcript.run.loading");
   });
 
+  it("opened, lays what it says on the activity rail, in the flow: no list or scroll of its own", () => {
+    const html = render(block(launched("running"), true));
+    expect(html).toMatch(
+      /ml-2 border-l pl-\[15px\]"><div[^>]*>[^<]*<span[^>]*>transcript\.run\.loading/,
+    );
+    expect(html).not.toContain('role="log"');
+    expect(html).not.toContain("overflow-y-auto");
+    expect(html).not.toContain("max-height");
+  });
+
   it("reads open while the host reports the run running, folded once it settled", () => {
     const running = render(block(launched("pending"), undefined, { status: "running" }));
     expect(running).toContain('aria-expanded="true"');
@@ -358,5 +372,72 @@ describe("NestedRunBlock", () => {
     expect(view({}, true)).toContain('aria-expanded="true"');
     expect(view({ "tool:c1": false }, true)).toContain('aria-expanded="false"');
     expect(view({}, false)).toContain('aria-expanded="false"');
+  });
+});
+
+describe("what an open run draws", () => {
+  const entries: PublicTranscriptEntry[] = [
+    { id: "1", kind: "message", role: "user", parts: [{ type: "text", content: "SYSTEM PROMPT" }] },
+    { id: "2", kind: "step", type: "runtime_ready", level: "info", data: {} },
+    { id: "3", kind: "message", role: "user", parts: [{ type: "text", content: "Lis le CRM" }] },
+    {
+      id: "4",
+      kind: "message",
+      role: "assistant",
+      parts: [
+        { type: "reasoning", content: "Je cherche." },
+        { type: "tool_call", id: "s1", name: "search", arguments: {} },
+      ],
+    },
+    {
+      id: "5",
+      kind: "message",
+      role: "tool",
+      parts: [{ type: "tool_call_response", id: "s1", response: { results: [] }, is_error: false }],
+    },
+    {
+      id: "6",
+      kind: "message",
+      role: "assistant",
+      parts: [{ type: "text", content: "| a | b |\n|---|---|\n| **1** | 2 |" }],
+    },
+  ];
+  const items = nestedRunItems(entries, [], { running: false });
+  const lines = (markdown?: (text: string) => React.ReactNode) => {
+    const rail = (
+      <ActivityRail>
+        <TranscriptBlocks
+          blocks={transcriptBlocks(items, { fold: true })}
+          open={{}}
+          onOpenChange={() => {}}
+          running={false}
+        />
+      </ActivityRail>
+    );
+    return render(
+      markdown ? (
+        <TranscriptMarkdownContext value={markdown}>{rail}</TranscriptMarkdownContext>
+      ) : (
+        rail
+      ),
+    );
+  };
+
+  it("is what the chat draws of its turn: never the run's user-role messages", () => {
+    expect(items.some((item) => item.kind === "message" && item.role === "user")).toBe(false);
+    expect(items.map((item) => item.kind)).toEqual(["step", "reasoning", "tool", "message"]);
+    const html = lines();
+    expect(html).not.toContain("SYSTEM PROMPT");
+    expect(html).not.toContain("Lis le CRM");
+    // Its activity on the rail, as an activity's steps sit on theirs.
+    expect(html).toContain("ml-2 border-l pl-[15px]");
+    expect(html).toContain("transcript.step.runtime_ready");
+  });
+
+  it("draws the model's text through the host's markdown, as written without one", () => {
+    const html = lines((text) => <div data-markdown="">{text}</div>);
+    expect(html).toContain('<div data-markdown="">| a | b |');
+    expect(html).not.toContain("whitespace-pre-wrap");
+    expect(lines()).toContain("whitespace-pre-wrap");
   });
 });

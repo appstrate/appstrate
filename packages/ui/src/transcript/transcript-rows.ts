@@ -286,6 +286,20 @@ export function transcriptItems(
   return items;
 }
 
+/**
+ * What a run nested in a transcript draws of its own (`nested-run.tsx`): what the chat draws of its
+ * turn, so all but the run's user-role messages (its prompt, its instruction), which are its page's.
+ */
+export function nestedRunItems(
+  entries: readonly PublicTranscriptEntry[],
+  live: readonly LiveTranscriptMessage[],
+  options: { running: boolean },
+): TranscriptItem[] {
+  return transcriptItems(entries, live, options).filter(
+    (item) => item.kind !== "message" || item.role === "assistant",
+  );
+}
+
 /** A step folds among its neighbours unless it warns or fails. */
 function foldable(item: TranscriptItem): item is StepItem {
   return item.kind === "step" && (item.step.level === "info" || item.step.level === "debug");

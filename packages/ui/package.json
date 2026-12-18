@@ -29,6 +29,7 @@
     "./transcript/tool-presentation": "./src/transcript/tool-presentation.ts",
     "./transcript/tool-result": "./src/transcript/tool-result.ts",
     "./transcript/transcript-text": "./src/transcript/transcript-text.ts",
+    "./transcript/transcript-markdown": "./src/transcript/transcript-markdown.ts",
     "./transcript/run-call": "./src/transcript/run-call.ts",
     "./transcript/nested-run-host": "./src/transcript/nested-run-host.ts",
     "./transcript/published-files": "./src/transcript/published-files.ts",

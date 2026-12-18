@@ -4,7 +4,7 @@
 
 import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
 import remarkGfm from "remark-gfm";
-import { MARKDOWN_PROSE_CLASS } from "./phone-text.ts";
+import { TRANSCRIPT_PROSE_CLASS } from "@appstrate/ui/transcript/transcript-markdown";
 
 /**
  * Open links in a new tab so a click never navigates the chat SPA away — the
@@ -73,7 +73,7 @@ function Markdown() {
       // commit, so a commit floor below the frame rate turns the reveal into
       // steps.
       smooth={{ drainMs: 150, maxCharIntervalMs: 10 }}
-      className={MARKDOWN_PROSE_CLASS}
+      className={TRANSCRIPT_PROSE_CLASS}
       components={MARKDOWN_COMPONENTS}
     />
   );

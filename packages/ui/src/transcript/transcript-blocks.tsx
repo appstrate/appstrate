@@ -2,9 +2,9 @@
 
 /**
  * How each block of a transcript is drawn, whoever lays the blocks out: the virtualised
- * `TranscriptView` (the run Journal, a nested run) and the flat `TranscriptBlocks`
- * (a chat reply, inside assistant-ui's message). One rule for both; what a host adds goes through
- * its {@link TranscriptSlots}, never a second renderer.
+ * `TranscriptView` (the run Journal, the chat's run panel) and the flat `TranscriptBlocks` (a chat
+ * reply inside assistant-ui's message, a nested run on its rail). One rule for all; what a host
+ * adds goes through its {@link TranscriptSlots}, never a second renderer.
  */
 
 import * as React from "react";
@@ -30,7 +30,10 @@ import {
 
 /** What a host draws in place of, or around, the shared lines. Each is optional. */
 export interface TranscriptSlots {
-  /** A text the model wrote (the chat: markdown). Default: {@link MessageBlock}. */
+  /**
+   * A text the model wrote (the chat's own answer: assistant-ui's streamed part). Default:
+   * {@link MessageBlock}, markdown through the app's renderer.
+   */
   text?: (item: MessageItem) => React.ReactNode;
   /** A call's line, given the props of the default one to pass on, extend or wrap. */
   toolLine?: (props: ToolCallLineProps) => React.ReactNode;
@@ -129,6 +132,7 @@ export function blockRenderer(
           onOpenChange: (next) => onOpenChange(item.id, next),
           aroundRunning: running,
           breakout: slots?.breakout?.(item),
+          agentGlyph,
         };
         return line(item, slots?.run ? slots.run(props, isTail) : <NestedRunBlock {...props} />);
       }
