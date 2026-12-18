@@ -24,7 +24,7 @@ import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
 import { flushRedis } from "../../../apps/api/test/helpers/redis.ts";
 import { seedOrgModelProviderKey, seedOrgModel } from "../../../apps/api/test/helpers/seed.ts";
-import { mintLoopbackToken } from "../src/loopback-auth.ts";
+import { mintLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 
 const app = getTestApp();
 

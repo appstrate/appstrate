@@ -8,18 +8,16 @@
  * MCP / chat doors that re-enter them and the scheduler share it.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedAgent } from "../../helpers/seed.ts";
 import {
-  createFakeOrchestrator,
   inlineAgentManifest,
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
   _resetRunCapacityReadyForTesting,
@@ -36,12 +34,7 @@ const AGENT = "@caporg/cap-agent";
 describe("run capacity gate", () => {
   let ctx: TestContext;
 
-  beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
-  });
-  afterAll(() => {
-    _setOrchestratorForTesting(null);
-  });
+  afterAll(() => {});
 
   beforeEach(async () => {
     await flushRedis();

@@ -2,11 +2,12 @@
 
 /**
  * A Pi session built by the platform sees only what the platform gives it. On
- * the host (`RUN_ADAPTER=process`, the CLI) Pi would otherwise read whoever
- * runs the process: `~/.agents/skills`, the `agentDir` resource directories and
- * context files, and `.agents/skills` / `AGENTS.md` in every ancestor of the
- * working directory. Each fixture below seeds one of those, under a temporary
- * `HOME`, next to a skill the platform materialised in the workspace.
+ * a host (a loop in the platform's own process, `appstrate run`) Pi would
+ * otherwise read whoever runs the process: `~/.agents/skills`, the `agentDir`
+ * resource directories and context files, and `.agents/skills` / `AGENTS.md`
+ * in every ancestor of the working directory. Each fixture below seeds one of
+ * those, under a temporary `HOME`, next to a skill the platform materialised in
+ * the workspace.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";

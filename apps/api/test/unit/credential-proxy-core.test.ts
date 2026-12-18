@@ -152,7 +152,7 @@ describe("the proxy's api_call failure codes (#1761)", () => {
       throw err;
     }) as unknown as typeof fetch;
 
-  // The codes the sidecar and the CLI resolver report for the same engine kinds.
+  // The codes the CLI resolver reports for the same engine kinds.
   it.each([
     ["not_authorized", "unauthorized_target", () => engineFailure("https://evil.example.com/x")],
     [

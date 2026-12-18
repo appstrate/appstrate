@@ -3,7 +3,7 @@
 /** The chat's MCP loopback bearer, as a test sends it. */
 
 import type { OrgRole } from "@appstrate/core/permissions";
-import { mintMcpLoopbackToken } from "../../../../packages/module-chat/src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import type { ViewAsPersona } from "../../src/lib/view-as.ts";
 import type { TestContext } from "./auth.ts";
 

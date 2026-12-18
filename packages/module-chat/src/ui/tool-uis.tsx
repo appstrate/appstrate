@@ -58,7 +58,12 @@ import { showCall } from "./tool-presentation.ts";
 import { isCallInProgress } from "./turn-status.ts";
 import { callPartSpaceOf, type StoredResult } from "./use-call-presentation.ts";
 import { SubjectGlyph, SubjectStack } from "./subject-glyph.tsx";
-import { deriveToolPhase, httpStatusOf, unwrapToolResult } from "./tool-result.ts";
+import {
+  deriveToolPhase,
+  httpStatusOf,
+  outcomePayloadOf,
+  unwrapToolResult,
+} from "./tool-result.ts";
 
 /** A tool part's props: the part, and what its stored part says (`useStoredResults`). */
 export type ToolPartProps = ToolCallMessagePartProps<Record<string, unknown>, unknown> & {
@@ -138,11 +143,11 @@ export function ThreadCallLine({
   const { t, lang, openThreadItem } = useChatHost();
   const anchor = useRevealAnchor(call.toolCallId);
   const presentation = call.stored?.presentation;
-  // `unwrapToolResult` JSON-parses the tool payload. Unmemoized it re-parsed on every render of
+  // `outcomePayloadOf` JSON-parses the tool payload. Unmemoized it re-parsed on every render of
   // this line, and during a stream the thread re-renders per chunk.
-  const unwrapped = React.useMemo(() => unwrapToolResult(call.result), [call.result]);
+  const outcome = React.useMemo(() => outcomePayloadOf(call.result), [call.result]);
   const failed = deriveToolPhase(call) === "error";
-  const status = httpStatusOf(unwrapped);
+  const status = httpStatusOf(outcome);
   const durationMs = call.stored?.durationMs;
   const spaceId = callPartSpaceOf(call);
 

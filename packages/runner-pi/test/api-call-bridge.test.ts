@@ -120,7 +120,7 @@ const multiAuth = {
 };
 
 describe("buildApiCallExtensionFactory", () => {
-  it("records the integration and the api_call tool's name within it, as the sidecar names it", async () => {
+  it("records the integration and the api_call tool's name within it", async () => {
     const { definition } = await registerApiCall(async () => ({ content: [] }));
     expect(integrationOf(definition)).toEqual({ id: INTEGRATION, tool: "api_call" });
   });

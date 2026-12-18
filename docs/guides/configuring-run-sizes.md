@@ -1,7 +1,9 @@
 # Configuring run sizes
 
-Every run gets its memory and CPU from a **run size**. The size is runtime
-configuration: a space chooses it per agent, and the operator bounds the choice
+A run's sandbox runner that executes the model's commands (the sized runner,
+which is the one of `@appstrate/sandbox`) gets its memory and CPU from a **run
+size**. A run with no such runner, or on an instance with no sandbox backend,
+has nothing to size. The size is runtime configuration: a space chooses it per agent, and the operator bounds the choice
 for the whole instance. An agent package carries no memory or CPU request.
 
 ## Sizes
@@ -50,6 +52,7 @@ Both answer with the same body:
   "in_force": { "value": "l", "source": "space" },
   "default_size": "m",
   "applied": true,
+  "sandboxed": true,
   "sizes": [
     { "size": "s", "memory_mb": 1024, "cpu": 1, "allowed": true, "held_size": "s" },
     { "size": "m", "memory_mb": 2048, "cpu": 2, "allowed": true, "held_size": "m" },
@@ -67,9 +70,9 @@ the size a run launched now gets and where it comes from (`source`: `space`,
 ceiling. A size's `held_size` is what a run configured at it gets (itself, or
 the largest size the ceiling allows). `default_size` is the size a run gets on this instance when
 nothing is stored: `m`, or the ceiling when the ceiling is below `m`.
-`applied` is `false` when the instance's execution backend applies no memory or
-CPU allocation (the `process` backend, see [Backend behavior](#backend-behavior)):
-the size is stored but changes nothing, and the web app says so in the **Run
+`sandboxed` tells whether a run of the agent has a sized runner at all, and
+`applied` is `false` when it has none or the instance has no sandbox backend
+(see [Backend behavior](#backend-behavior)): the size is stored but changes nothing, and the web app says so in the **Run
 size** section. `sizes` lists every size, smallest first, with the memory and CPU a run of that
 size gets on this instance (CPU held under the backend's own maximum), and
 `allowed` tells whether the size is within the ceiling. `PUT` with `{"run_size":null}` clears
@@ -119,19 +122,17 @@ The runtime prompt announces the effective allocation only.
 
 ## Backend behavior
 
-- **Docker:** memory and CPU are hard container limits; CPU is a quota, not a
+- **Docker:** memory and CPU are hard limits of the sized runner's container; CPU is a quota, not a
   promise that fewer cores will be visible. When the workspace is a RAM-backed
   tmpfs, its usage counts toward the container RAM limit.
-- **Firecracker:** the values are an agent sizing budget, not a hard
-  agent-only cgroup. The microVM adds or shares capacity for system and sidecar
+- **Firecracker:** the values are a sizing budget for the microVM, not a hard
+  runner-only cgroup. The microVM adds or shares capacity for system and sidecar
   overhead, so total visible capacity may be higher. The writable root,
   including `/workspace`, is a tmpfs capped at 50% of guest RAM; all writes
-  consume the same guest RAM shared with the agent, system, and sidecar.
-- **Process:** the backend ignores `WorkloadSpec.resources`; the size does not
-  change host-process limits, and the prompt stays silent.
-- **Unknown or undeclared backend:** resource semantics fail closed, so the
-  prompt stays silent. Selecting an unregistered `RUN_ADAPTER` still fails when
-  the platform resolves the backend.
+  consume the same guest RAM shared with the runners, system, and sidecar.
+- **No sandbox backend** (`SANDBOX_ADAPTER` unset): the run executes no
+  commands, so the size changes nothing and the prompt stays silent. Selecting
+  an unregistered `SANDBOX_ADAPTER` fails boot.
 
 ## Out of scope
 

@@ -88,15 +88,13 @@ export interface IntegrationCredentialsWire {
  * (which must match `/^[a-z][a-z0-9_]*$/`). The payload self-describes the
  * field name via `credentialFieldName`, so this value is opaque to consumers.
  */
-export const PROXY_INJECTED_FIELD = "__appstrate_credential_proxy_token__";
+const PROXY_INJECTED_FIELD = "__appstrate_credential_proxy_token__";
 
 /**
  * Synthesise the {@link ProxyCredentialsPayload} that `proxyCall` /
  * `executeApiCall` consume, from an auth's decrypted `fields` and its
- * resolved {@link HttpDeliveryPlan}. Single source of truth shared by the
- * external-runner path (`apps/api` credential-proxy resolver) and the
- * in-container path (sidecar `api-call-credentials`), so the payload shape
- * and injection contract cannot drift between them.
+ * resolved {@link HttpDeliveryPlan}: the payload the platform's credential
+ * proxy resolves for an `api_call` (`apps/api` credential-proxy resolver).
  *
  * `plan === null` (e.g. `custom` auth with no `delivery.http`, or a plan
  * whose `headerName` is empty) means no server-side header injection — the

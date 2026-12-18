@@ -176,9 +176,9 @@ The signing keypair for `1EF2FF084226C4FA` is already provisioned. Rotate only i
 
 ## Prerequisites
 
-- Docker Engine 20+ with Compose V2
+- Docker Engine 29.7.1 or newer with Compose V2 when `SANDBOX_ADAPTER=docker` (the installer's default), the backend that starts the sandbox of a run that executes code or uses a local-source integration. An engine older than 29.7 writes an archive entry through a link out of its destination and 29.7.0 refuses that write, so the platform refuses to initialise that backend on either, and the container reports itself unhealthy (a deployment gated on health, Compose `service_healthy` or Coolify, fails): check `docker version` before you install or upgrade. Without a Docker sandbox backend, the services alone (PostgreSQL, Redis, MinIO) need Docker Engine 20 or newer.
 - At least 4 GB of available RAM
-- Docker socket accessible at `/var/run/docker.sock` (required for agent runs)
+- Docker socket accessible at `/var/run/docker.sock` (required for run sandboxes)
 
 ## Docker Network Pool Tuning
 
@@ -257,6 +257,11 @@ If you prefer to set up manually (or can't use the one-liner):
    openssl rand -base64 32   # CONNECTION_ENCRYPTION_KEY
    ```
 
+   Uncomment `SANDBOX_ADAPTER=docker` to give runs a Docker sandbox (the
+   terminal and file tools, and integrations that run locally). Left unset,
+   the instance runs only agents that need no sandbox and refuses the others
+   at launch.
+
 2. **Start the stack**
 
    ```bash
@@ -267,7 +272,7 @@ If you prefer to set up manually (or can't use the one-liner):
    - Start PostgreSQL, Redis, and MinIO
    - Initialize the MinIO bucket
    - Run database migrations
-   - Pre-pull the Pi agent and sidecar runtime images
+   - Pre-pull the sidecar and MCP runner images
    - Start the Appstrate platform on port 3000
 
 3. **Access the dashboard**
@@ -284,9 +289,9 @@ If you prefer to set up manually (or can't use the one-liner):
             [Postgres] [Redis] [MinIO]
               :5432     :6379   :9000
 
-            + Docker socket (agent runs)
-              -> Pi agent containers
-              -> Sidecar proxy containers
+            + Docker socket (run sandboxes)
+              -> Sidecar containers
+              -> MCP runner containers
 ```
 
 - **Appstrate** -- the main platform (API + web UI)
@@ -377,14 +382,14 @@ See `.env.example` for all available environment variables. Key settings:
 | `TRUSTED_ORIGINS`                         | Origins trusted beyond `APP_URL`'s own (comma-separated): CORS with credentials, Better Auth, the post-login redirect allowlist. Unset adds none |
 | `SYSTEM_PROVIDER_KEYS`                    | Pre-configured LLM provider credentials (JSON array)                                                                                             |
 | `LOG_LEVEL`                               | Logging verbosity: `debug`, `info`, `warn`, `error`                                                                                              |
-| `RUN_ADAPTER`                             | Agent execution backend: `docker` (default) or `firecracker` (microVMs)                                                                          |
+| `SANDBOX_ADAPTER`                         | Sandbox backend: `docker` or `firecracker` (microVMs). No default: unset, runs that need a sandbox are refused                                   |
 | `FIRECRACKER_RUNNER_URL` / `_TOKEN`       | Firecracker only: appstrate-runner daemon URL (`unix:///run/appstrate-runner/runner.sock` co-located, `https://` remote) + shared bearer token   |
 
-### Firecracker execution backend (optional)
+### Firecracker sandbox backend (optional)
 
-To run agents in microVMs instead of Docker containers, pass
-`--run-adapter firecracker` to `appstrate install`. It writes the
-`RUN_ADAPTER` / `MODULES` / `FIRECRACKER_RUNNER_*` keys above and either drives
+To start run sandboxes in microVMs instead of Docker containers, pass
+`--sandbox-adapter firecracker` to `appstrate install`. It writes the
+`SANDBOX_ADAPTER` / `MODULES` / `FIRECRACKER_RUNNER_*` keys above and either drives
 the runner-daemon install on this host (`--host-ip <ipv4>`) or prints the
 one-liner to run on a remote KVM host (`--runner-url` + `--runner-token`). On
 the same-host topology the daemon binds a Unix domain socket and the installer

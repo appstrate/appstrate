@@ -43,14 +43,13 @@ import {
 } from "../../helpers/auth.ts";
 import { runs } from "@appstrate/db/schema";
 import {
-  createFakeOrchestrator,
   inlineAgentManifest as inlineManifest,
   seedConnectionTestIntegration,
   seedIntegrationConnection,
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
+import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 import { seedPackage, seedPublishedVersion } from "../../helpers/seed.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
@@ -58,6 +57,9 @@ import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/run-and-wait-client";
 import { readConnectToken } from "../../../src/services/connect/connect-session.ts";
 
 const app = getTestApp();
+
+/** The instance's sandbox backend for these launches: their agents declare a local integration. */
+let fakeSandbox: FakeSandbox | undefined;
 
 const INTEGRATION = "@inlineconn/svc";
 
@@ -95,11 +97,11 @@ describe("POST /api/runs/inline — connection_overrides disambiguation", () => 
   let ctx: TestContext;
 
   beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
+    fakeSandbox = useFakeSandboxBackend();
   });
 
   afterAll(() => {
-    _setOrchestratorForTesting(null);
+    fakeSandbox?.close();
   });
 
   beforeEach(async () => {

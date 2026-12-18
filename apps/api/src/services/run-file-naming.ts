@@ -9,18 +9,17 @@
  *     the name shown to the agent in the prompt). May legitimately collide
  *     across two different input files (two uploads both called
  *     `report.pdf`).
- *   - **workspace name** — the single filename actually written into the run
- *     container at `workspace/files/<name>`. Must be UNIQUE within the run,
- *     otherwise one file silently overwrites another when provisioned.
+ *   - **workspace name** — the single filename the file is stored under and
+ *     placed at in the run's `files/<name>`. Must be UNIQUE within the run,
+ *     otherwise one file silently overwrites another when placed.
  *
  * {@link assignWorkspaceNames} derives a unique workspace name per entry,
- * deterministically, so the same ordered input always yields the same names
- * (repeated manifest fetches are stable). {@link assertUniqueWorkspaceNames} is
- * the invariant guard that rejects a files manifest whose workspace names
- * are not unique — the platform never produces one, so it fires only on a
- * malformed / externally-corrupted manifest (400 `duplicate_file_name`).
+ * deterministically, so the same ordered input always yields the same names.
+ * {@link assertUniqueWorkspaceNames} is the invariant guard that rejects a files
+ * manifest whose workspace names are not unique — the platform never produces
+ * one, so it fires only on a malformed manifest (400 `duplicate_file_name`).
  *
- * Pure + storage-agnostic: the exact same logic drives FS and S3 provisioning.
+ * Pure + storage-agnostic: the exact same logic drives FS and S3 storage.
  */
 
 import { ApiError } from "../lib/errors.ts";
@@ -44,7 +43,7 @@ function duplicateFileName(name: string): ApiError {
 /**
  * Reduce a display name to a single, safe path segment: fold to an ASCII
  * storage key ({@link toStorageName}), and never emit an empty string or a
- * `.`/`..` segment (which the container provisioning guard rejects). This is
+ * `.`/`..` segment (which the manifest parser rejects). This is
  * the segment the collision resolver disambiguates.
  *
  * Not exported: {@link assignWorkspaceNames} is the only caller and the only

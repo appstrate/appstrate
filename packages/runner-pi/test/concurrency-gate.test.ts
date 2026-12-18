@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "bun:test";
+import { createConcurrencyGate } from "../src/concurrency-gate.ts";
+
+describe("createConcurrencyGate — refuse mode", () => {
+  it("refuses at the cap, counts each refusal, and frees on release", () => {
+    const gate = createConcurrencyGate({ mode: "refuse", max: () => 1 });
+    const held = gate.tryAcquire();
+    expect(held).not.toBeNull();
+    expect(gate.tryAcquire()).toBeNull();
+    expect(gate.stats()).toEqual({ active: 1, highWaterMark: 1, rejected: 1, max: 1 });
+    held!.release();
+    held!.release();
+    expect(gate.tryAcquire()).not.toBeNull();
+    expect(gate.tryAcquire()).toBeNull();
+  });
+
+  it("budgets are separate between instances", () => {
+    const a = createConcurrencyGate({ mode: "refuse", max: () => 1 });
+    const b = createConcurrencyGate({ mode: "refuse", max: () => 1 });
+    expect(a.tryAcquire()).not.toBeNull();
+    expect(b.tryAcquire()).not.toBeNull();
+    expect(a.tryAcquire()).toBeNull();
+  });
+
+  it("reports each new peak, once", () => {
+    const peaks: number[] = [];
+    const gate = createConcurrencyGate({
+      mode: "refuse",
+      max: () => 3,
+      onPeak: ({ highWaterMark }) => peaks.push(highWaterMark),
+    });
+    const first = gate.tryAcquire()!;
+    first.release();
+    gate.tryAcquire();
+    gate.tryAcquire();
+    expect(peaks).toEqual([1, 2]);
+  });
+});
+
+describe("createConcurrencyGate — queue mode", () => {
+  it("grants at once below the cap", async () => {
+    const gate = createConcurrencyGate({ mode: "queue", max: () => 2 });
+    await gate.acquire();
+    await gate.acquire();
+    expect(gate.stats()).toEqual({ active: 2, highWaterMark: 2, waiting: 0, max: 2 });
+  });
+
+  it("makes a caller wait for a release, and serves waiters in arrival order", async () => {
+    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    const held = await gate.acquire();
+    const order: string[] = [];
+    const first = gate.acquire().then((slot) => (order.push("first"), slot));
+    const second = gate.acquire().then((slot) => (order.push("second"), slot));
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 2 });
+
+    held.release();
+    const firstSlot = await first;
+    expect(order).toEqual(["first"]);
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 1 });
+
+    firstSlot.release();
+    await second;
+    expect(order).toEqual(["first", "second"]);
+  });
+
+  it("a release hands the slot to the queue before a newcomer can take it", async () => {
+    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    const held = await gate.acquire();
+    const queued = gate.acquire();
+    held.release();
+    let newcomerGranted = false;
+    const newcomer = gate.acquire().then((slot) => {
+      newcomerGranted = true;
+      return slot;
+    });
+    const queuedSlot = await queued;
+    expect(newcomerGranted).toBe(false);
+    queuedSlot.release();
+    await newcomer;
+    expect(newcomerGranted).toBe(true);
+  });
+
+  it("an aborted waiter leaves the queue with the signal's reason and takes no slot", async () => {
+    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    const held = await gate.acquire();
+    const controller = new AbortController();
+    const waiting = gate.acquire(controller.signal);
+    controller.abort(new Error("run cancelled"));
+    await expect(waiting).rejects.toThrow("run cancelled");
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 0 });
+
+    held.release();
+    expect(gate.stats()).toMatchObject({ active: 0, waiting: 0 });
+  });
+
+  it("an already aborted signal is refused without queueing", async () => {
+    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    await expect(gate.acquire(AbortSignal.abort(new Error("gone")))).rejects.toThrow("gone");
+    expect(gate.stats()).toMatchObject({ active: 0, waiting: 0 });
+  });
+
+  it("a double release frees one slot only", async () => {
+    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    const held = await gate.acquire();
+    const queued = gate.acquire();
+    held.release();
+    held.release();
+    await queued;
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 0 });
+  });
+});

@@ -376,6 +376,8 @@ export function createRunsRemoteRouter() {
             version: src.stage,
             dependencyOverrides,
           }),
+          // The run executes on the caller's machine, with its own tools.
+          remoteRunner: true,
           noServeWithoutConnection: true,
         });
       } else {
@@ -403,6 +405,8 @@ export function createRunsRemoteRouter() {
           // memo holds the versions the run will spawn.
           dependencyOverrides,
           noServeWithoutConnection: true,
+          // The run executes on the caller's machine, with its own tools.
+          remoteRunner: true,
           body: {
             manifest: src.manifest,
             prompt: src.prompt,

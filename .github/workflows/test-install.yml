@@ -1405,9 +1405,17 @@ jobs:
           (cd "$ROOT/release" && shasum -a 256 appstrate-darwin-arm64 appstrate-darwin-x64 > checksums.txt)
 
           umask 077
-          minisign -G -W -f -p /tmp/dry-macos.pub -s /tmp/dry-macos.key
+          # brew ships the latest minisign, not the release's pinned 0.12. From
+          # 2.0 on, `-G` makes a post-quantum pair whose signature goes to
+          # `.minisig2`; the release key is Ed25519 and the bootstrap fetches
+          # `.minisig`, so 2.x is asked for Ed25519 (`-E`, unknown to 0.12).
+          ED25519=""
+          if minisign -v | grep -qE '^minisign [2-9]'; then ED25519="-E"; fi
+          # shellcheck disable=SC2086  # empty on 0.12: no argument at all
+          minisign -G $ED25519 -W -f -p /tmp/dry-macos.pub -s /tmp/dry-macos.key
           minisign -S -s /tmp/dry-macos.key -t "macos dry-run" \
             -m "$ROOT/release/checksums.txt"
+          test -s "$ROOT/release/checksums.txt.minisig"
 
           PUBKEY=$(grep -v '^untrusted' /tmp/dry-macos.pub | head -1 | tr -d '\n')
 

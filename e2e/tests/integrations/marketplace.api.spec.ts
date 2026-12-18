@@ -18,7 +18,7 @@
  *   - `packages/connect/test/integration-oauth.test.ts` (15 tests)
  *
  * Subprocess-side strip/inject coverage lives in:
- *   - `runtime-pi/sidecar/test/integration-mitm-e2e.test.ts` (subprocess fetch)
+ *   - `sandbox/sidecar/test/integration-mitm-e2e.test.ts` (subprocess fetch)
  */
 
 import { test, expect } from "../../fixtures/api.fixture.ts";

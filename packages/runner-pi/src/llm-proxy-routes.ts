@@ -70,7 +70,11 @@ export const LLM_PROXY_ROUTES = {
 /** Where the proxy is mounted for API callers (API key, OIDC, chat loopback). */
 export const LLM_PROXY_MOUNT = "/api/llm-proxy";
 
-/** Where the proxy is mounted for a platform run's sidecar, authenticated by the run token. */
+/**
+ * Where the proxy is mounted for a platform run's own inference, authenticated
+ * by the run token: reached in process by the loop the platform hosts, and
+ * answered 404 to any request over a socket.
+ */
 export const RUN_LLM_PROXY_MOUNT = "/internal/llm-proxy";
 
 type LlmProxyMount = typeof LLM_PROXY_MOUNT | typeof RUN_LLM_PROXY_MOUNT;
@@ -113,7 +117,7 @@ export function llmProxyBaseUrl(
  * that regex is the polynomial-ReDoS shape (`js/polynomial-redos`), and callers
  * pass operator- or caller-supplied URLs.
  */
-export function trimTrailingSlashes(url: string): string {
+function trimTrailingSlashes(url: string): string {
   let end = url.length;
   while (end > 0 && url.charCodeAt(end - 1) === 47 /* "/" */) end--;
   return url.slice(0, end);

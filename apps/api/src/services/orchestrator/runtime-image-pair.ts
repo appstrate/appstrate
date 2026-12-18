@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Runtime-image build-stamp drift — the half of the `PI_IMAGE` /
- * `SIDECAR_IMAGE` version contract that only a live Docker host can answer.
+ * Runtime-image build-stamp drift — the half of the `SIDECAR_IMAGE` /
+ * `RUNNER_IMAGE_PI` version contract that only a live Docker host can answer.
  *
  * Why the pair is a contract at all, and its worked example, live with
  * the rule itself in `@appstrate/core/image-ref`. The *configuration* half —
@@ -31,8 +31,8 @@ import type { Logger } from "@appstrate/core/logger";
 const UNKNOWN_REVISION = "unknown";
 
 interface RuntimeImageRevisionDeps {
-  readonly piImage: string;
   readonly sidecarImage: string;
+  readonly runnerImage: string;
   /** Injection seam for tests. Defaults to the real Docker inspect. */
   readonly readImageLabels?: (image: string) => Promise<Record<string, string>>;
   /**
@@ -56,44 +56,44 @@ interface RuntimeImageRevisionDeps {
  */
 export async function warnOnRuntimeImageRevisionDrift(
   deps: RuntimeImageRevisionDeps,
-): Promise<{ piRevision: string; sidecarRevision: string }> {
+): Promise<{ sidecarRevision: string; runnerRevision: string }> {
   const readLabels = deps.readImageLabels ?? docker.readImageLabels;
   const log = deps.logger ?? defaultLogger;
 
-  let piRevision = UNKNOWN_REVISION;
   let sidecarRevision = UNKNOWN_REVISION;
+  let runnerRevision = UNKNOWN_REVISION;
 
   try {
-    const [piLabels, sidecarLabels] = await Promise.all([
-      readLabels(deps.piImage),
+    const [sidecarLabels, runnerLabels] = await Promise.all([
       readLabels(deps.sidecarImage),
+      readLabels(deps.runnerImage),
     ]);
-    piRevision = piLabels[OCI_REVISION_LABEL] ?? UNKNOWN_REVISION;
     sidecarRevision = sidecarLabels[OCI_REVISION_LABEL] ?? UNKNOWN_REVISION;
+    runnerRevision = runnerLabels[OCI_REVISION_LABEL] ?? UNKNOWN_REVISION;
   } catch (err) {
     log.warn("Could not read runtime image build stamps", {
       error: getErrorMessage(err),
     });
-    return { piRevision, sidecarRevision };
+    return { sidecarRevision, runnerRevision };
   }
 
   // An unstamped image says nothing about the other half. Silence beats a
-  // warning nobody can act on — the fix for a missing stamp is to rebuild with
-  // `bun run docker:build:runtime`, which is also the fix for real drift, so a
-  // real mismatch is never hidden for more than one rebuild.
-  if (piRevision === UNKNOWN_REVISION || sidecarRevision === UNKNOWN_REVISION) {
-    return { piRevision, sidecarRevision };
+  // warning nobody can act on — the fix for a missing stamp is a stamped
+  // rebuild, which is also the fix for real drift, so a real mismatch is never
+  // hidden for more than one rebuild.
+  if (sidecarRevision === UNKNOWN_REVISION || runnerRevision === UNKNOWN_REVISION) {
+    return { sidecarRevision, runnerRevision };
   }
 
-  if (piRevision !== sidecarRevision) {
+  if (sidecarRevision !== runnerRevision) {
     log.warn("runtime image pair built from different revisions", {
-      piImage: deps.piImage,
-      piRevision,
       sidecarImage: deps.sidecarImage,
       sidecarRevision,
-      hint: "rebuild both with `bun run docker:build:runtime` — a mismatched pair fails runs with an opaque upstream error (#1195)",
+      runnerImage: deps.runnerImage,
+      runnerRevision,
+      hint: "rebuild both from one commit (`bun run docker:build:runtime`) — a mismatched pair fails runs with an opaque upstream error (#1195)",
     });
   }
 
-  return { piRevision, sidecarRevision };
+  return { sidecarRevision, runnerRevision };
 }

@@ -18,6 +18,7 @@ import {
   max,
   exists,
   type SQL,
+  type SQLWrapper,
   sql,
 } from "drizzle-orm";
 import { runListConditions, type GlobalRunListFilters } from "../../lib/run-list-filters.ts";
@@ -50,6 +51,7 @@ import {
   type RunStatus,
 } from "@appstrate/core/run-status";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
+import { notifyRunMetric } from "@appstrate/db/notify";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { extractFileIds } from "@appstrate/core/file-uri";
 import { getEnv } from "@appstrate/env";
@@ -652,10 +654,10 @@ interface CreateRunParams {
   /** Who serves the run's inference — see `runs.inference_route`. Null on a remote-origin run. */
   inferenceRoute: InferenceRoute | null;
   /**
-   * Per-1M-token rates the run is launched with (the `MODEL_COST` the container
-   * receives). Persisted so the runner's ledger row — whose `cost` the container
-   * computes — is classified against a platform-side fact rather than the
-   * container's word. Absent/null = the model resolved no pricing.
+   * Per-1M-token rates the run is launched with. Persisted so the runner's ledger
+   * row — whose `cost` the runner computes — is classified against a
+   * platform-side fact rather than the runner's word. Absent/null = the model
+   * resolved no pricing.
    */
   modelCost?: ModelCost | null;
   /** Effective generation controls and the raw invocation layer. */
@@ -933,6 +935,7 @@ export async function createFailedRun(
   });
 }
 
+/** Whether a row was written: a flip to an active status writes nothing on a finished run. */
 export async function updateRun(
   scope: SpaceScope,
   id: string,
@@ -941,7 +944,7 @@ export async function updateRun(
     tokenUsage?: Record<string, unknown>;
   },
   executor: Db = db,
-): Promise<void> {
+): Promise<boolean> {
   const set: Record<string, unknown> = {};
 
   if (updates.status !== undefined) set.status = updates.status;
@@ -961,7 +964,7 @@ export async function updateRun(
     extra.push(inArray(runs.status, [...activeRunStatusValues]));
   }
 
-  await executor
+  const written = await executor
     .update(runs)
     .set(set)
     .where(
@@ -970,7 +973,9 @@ export async function updateRun(
         spaceId: scope.spaceId,
         extra,
       }),
-    );
+    )
+    .returning({ id: runs.id });
+  return written.length > 0;
 }
 
 /**
@@ -1189,6 +1194,12 @@ interface RunSpend {
    * `priced`.
    */
   pricingStatus: PricingStatus | null;
+  /**
+   * The four token counters summed over the SAME rows. The cached
+   * `runs.token_usage` of a run the proxy serves ({@link isServedByLlmProxy});
+   * every other run keeps the usage its runner reported.
+   */
+  tokenUsage: TokenUsage;
 }
 
 /**
@@ -1226,18 +1237,34 @@ interface RunSpend {
  * `(run_id, org_id) → runs(id, org_id)` enforces the same invariant at the
  * DB level for new rows; this filter covers any pre-constraint legacy rows.
  */
-export async function computeRunSpend(runId: string, orgId: string): Promise<RunSpend> {
-  const [row] = await db
+export async function computeRunSpend(
+  runId: string,
+  orgId: string,
+  executor: Db = db,
+): Promise<RunSpend> {
+  // `SUM` of an integer column is a bigint, which the driver returns as a string.
+  const sumTokens = (column: SQLWrapper) => sql<string>`COALESCE(SUM(${column}), 0)`;
+  const [row] = await executor
     .select({
       total: sql<string>`COALESCE(SUM(${llmUsage.costUsd}), 0)`,
       anyUnpriced: sql<boolean | null>`bool_or(${llmUsage.pricingStatus} = 'unpriced')`,
       anyPartial: sql<boolean | null>`bool_or(${llmUsage.pricingStatus} = 'partial')`,
       anyStatus: sql<boolean | null>`bool_or(${llmUsage.pricingStatus} IS NOT NULL)`,
+      inputTokens: sumTokens(llmUsage.inputTokens),
+      outputTokens: sumTokens(llmUsage.outputTokens),
+      cacheReadTokens: sumTokens(llmUsage.cacheReadTokens),
+      cacheWriteTokens: sumTokens(llmUsage.cacheWriteTokens),
     })
     .from(llmUsage)
     .where(and(eq(llmUsage.runId, runId), eq(llmUsage.orgId, orgId), notRunnerMirrorSql));
 
   return {
+    tokenUsage: {
+      input_tokens: Number(row?.inputTokens ?? 0),
+      output_tokens: Number(row?.outputTokens ?? 0),
+      cache_read_input_tokens: Number(row?.cacheReadTokens ?? 0),
+      cache_creation_input_tokens: Number(row?.cacheWriteTokens ?? 0),
+    },
     costUsd: Number(row?.total ?? 0),
     pricingStatus: !row?.anyStatus
       ? null
@@ -1247,6 +1274,68 @@ export async function computeRunSpend(runId: string, orgId: string): Promise<Run
           ? "partial"
           : "priced",
   };
+}
+
+/**
+ * Re-cache the spend of a run already TERMINAL after a proxy row landed on it
+ * late: a streamed call that outlived the run's finalize, or a durable retry
+ * replaying one. Moves `cost`, `cost_pricing_status` and, for a run the proxy
+ * serves, `token_usage` to what the ledger holds now; never `status`,
+ * `completed_at` or another column a `run_update` frame carries, so no status
+ * event fires again. The change is announced on `run_metric`, the frame that
+ * carries cost. A run not yet terminal is left to finalize.
+ *
+ * Race-free with finalize: both lock the run row (`FOR UPDATE`) before reading
+ * the ledger in a statement of their own, so whichever locks second reads every
+ * row committed before. A refresh locking first finds the run open and does
+ * nothing, and finalize's read then includes the row; a refresh waiting on
+ * finalize's lock finds the run terminal and reads it all. Two refreshes
+ * converge the same way: the last to lock reads the most.
+ */
+export async function refreshSettledRunSpend(runId: string, orgId: string): Promise<void> {
+  const refreshed = await db.transaction(async (tx) => {
+    const [run] = await tx
+      .select({
+        status: runs.status,
+        inferenceRoute: runs.inferenceRoute,
+        tokenUsage: runs.tokenUsage,
+        spaceId: runs.spaceId,
+        userId: runs.userId,
+        endUserId: runs.endUserId,
+        packageId: runs.packageId,
+      })
+      .from(runs)
+      .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)))
+      .for("update");
+    if (!run || !(terminalRunStatusValues as readonly string[]).includes(run.status)) return null;
+    const spend = await computeRunSpend(runId, orgId, tx);
+    const fromLedger = isServedByLlmProxy(run);
+    await tx
+      .update(runs)
+      .set({
+        cost: spend.costUsd > 0 ? spend.costUsd : null,
+        ...(spend.pricingStatus !== null ? { costPricingStatus: spend.pricingStatus } : {}),
+        ...(fromLedger ? { tokenUsage: spend.tokenUsage } : {}),
+      })
+      .where(eq(runs.id, runId));
+    return {
+      run,
+      spend,
+      tokenUsage: fromLedger ? spend.tokenUsage : readTokenUsage(run.tokenUsage, runId),
+    };
+  });
+  if (!refreshed?.run.packageId) return;
+  await notifyRunMetric(db, {
+    run_id: runId,
+    org_id: orgId,
+    space_id: refreshed.run.spaceId,
+    user_id: refreshed.run.userId,
+    end_user_id: refreshed.run.endUserId,
+    package_id: refreshed.run.packageId,
+    token_usage: refreshed.tokenUsage,
+    cost_so_far: refreshed.spend.costUsd,
+    cost_pricing_status: refreshed.spend.pricingStatus,
+  });
 }
 
 /**
@@ -1496,88 +1585,6 @@ export async function appendRunLog(
     })
     .returning({ id: runLogs.id });
   return row?.id ?? 0;
-}
-
-/**
- * Outcome of a boot-phase synthetic heartbeat.
- * - `bumped`         — the run is still booting (no guest events yet, sink
- *                      open, boot deadline not reached); `last_heartbeat_at`
- *                      was advanced.
- * - `guest-active`   — the guest has emitted at least one event; real
- *                      liveness has taken over, stop synthesising.
- * - `closed`         — the sink is closed (run finalised) or the run is gone.
- * - `deadline-passed`— the run blew its `boot_deadline_at` ceiling; the
- *                      attestation is over and the watchdog now owns this
- *                      row. Stop synthesising (continuing would keep a
- *                      wedged provisioning attempt alive forever).
- */
-export type BootHeartbeatOutcome = "bumped" | "guest-active" | "closed" | "deadline-passed";
-
-/**
- * Synthetic keep-alive for a run whose runner has not yet posted its first
- * sink event — the boot-window liveness signal every isolating backend uses
- * so the stall watchdog does not kill a slow-provisioning run before its
- * runner can report.
- *
- * Reuses the EXACT mechanism the watchdog reads: it bumps
- * `runs.last_heartbeat_at` on an OPEN-sink row (`sink_closed_at IS NULL`),
- * the same column `POST /events/heartbeat`, `PATCH /sink/extend` and event
- * ingestion touch. It is gated to `last_event_sequence = 0` so it only
- * fires during the pre-first-event boot window — once the runner reports,
- * real events keep the run alive and this returns `guest-active` to stop
- * the pump.
- *
- * The `boot_deadline_at` gate is what keeps the attestation honest: the
- * platform vouching for a run it is still provisioning must not be able to
- * vouch forever (a wedged Docker daemon, a daemon call that never returns).
- * Past the deadline the bump is refused and the startup-deadline predicate
- * in the watchdog finalises the row with an accurate error. The comparison
- * is unconditional: `> now` is NULL-rejecting, so a row with NO deadline is
- * not bumped either — and, because the disambiguation query below then finds
- * an open sink at sequence 0, it is reported as `"deadline-passed"`, which
- * `services/run-boot-heartbeat.ts` logs as "run blew its provisioning
- * deadline" about a run that never had one. That is accepted, not overlooked:
- * the state is unreachable. Every row this function can reach carries a
- * deadline — {@link createRun} stamps it in the same spread as
- * `sinkExpiresAt`, which both callers (`run-pipeline.ts`, `run-creation.ts`)
- * pass unconditionally — and the pump that calls this only ever names a run
- * THIS process is provisioning right now.
- *
- * That reach is also why this function and the watchdog read the column
- * differently, which is NOT an inconsistency: `run-watchdog.ts` keeps
- * `isNotNull(bootDeadlineAt)` in its predicate and a `?? 0` on the budget
- * because it sweeps EVERY open-sink row in the database, including rows a
- * previous release created; this function is only ever handed a run id by the
- * in-process pump for a run it is provisioning right now, so a row from an
- * older release can never be its argument.
- */
-export async function recordBootHeartbeat(runId: string): Promise<BootHeartbeatOutcome> {
-  const now = new Date();
-  const bumped = await db
-    .update(runs)
-    .set({ lastHeartbeatAt: now })
-    .where(
-      and(
-        eq(runs.id, runId),
-        isNull(runs.sinkClosedAt),
-        eq(runs.lastEventSequence, 0),
-        gt(runs.bootDeadlineAt, now),
-      ),
-    )
-    .returning({ id: runs.id });
-  if (bumped.length > 0) return "bumped";
-
-  // Nothing bumped — distinguish "runner is now reporting" from "deadline
-  // blown" from "run closed / gone" so the caller knows whether to keep the
-  // pump alive.
-  const [row] = await db
-    .select({ closed: runs.sinkClosedAt, seq: runs.lastEventSequence })
-    .from(runs)
-    .where(eq(runs.id, runId))
-    .limit(1);
-  if (!row || row.closed !== null) return "closed";
-  if (row.seq === 0) return "deadline-passed";
-  return "guest-active";
 }
 
 /**
@@ -2230,34 +2237,6 @@ export async function listOrphanRunIds(): Promise<string[]> {
     .select({ id: runs.id })
     .from(runs)
     .where(and(inArray(runs.status, [...activeRunStatusValues]), lt(runs.lastHeartbeatAt, cutoff)));
-  return rows.map((r) => r.id);
-}
-
-/**
- * Of `runIds`, those this database records as terminal since before
- * `finishedBefore`. An id it does not know is NOT returned: absence is not
- * proof of anything (the run may belong to another instance's database).
- *
- * This is the ownership proof behind reclaiming a run's leftover workload
- * resources (`DockerOrchestrator.reapFinishedRuns`): a run this instance
- * recorded as finished needs none of them any more, whichever process
- * launched it.
- */
-export async function listFinishedRunIds(
-  runIds: readonly string[],
-  finishedBefore: Date,
-): Promise<string[]> {
-  if (runIds.length === 0) return [];
-  const rows = await db
-    .select({ id: runs.id })
-    .from(runs)
-    .where(
-      and(
-        inArray(runs.id, [...runIds]),
-        inArray(runs.status, [...terminalRunStatusValues]),
-        lt(runs.completedAt, finishedBefore),
-      ),
-    );
   return rows.map((r) => r.id);
 }
 

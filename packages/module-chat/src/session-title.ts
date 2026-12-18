@@ -21,7 +21,10 @@ import { logger } from "./logger.ts";
 import { uiMessageText } from "./message-text.ts";
 import { applyGeneratedTitle, readSessionTitle, titleFromText } from "./persistence.ts";
 import { notifySessionUpdate } from "./realtime.ts";
-import { inlineUsageRecord, type ResolvedPiChatModelBinding } from "./pi-chat/model-binding.ts";
+import {
+  inlineUsageRecord,
+  type ResolvedPiChatModelBinding,
+} from "@appstrate/runner-pi/model-binding";
 
 export const TITLE_SYSTEM_PROMPT =
   "You write the title of a conversation between a user and an assistant. Reply with the title " +

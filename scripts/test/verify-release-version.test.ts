@@ -28,7 +28,7 @@ const compose = (version: string): string =>
     "  appstrate:",
     `    image: ghcr.io/appstrate/appstrate:\${APPSTRATE_VERSION:-${version}}`,
     "    environment:",
-    `      - PI_IMAGE=ghcr.io/appstrate/appstrate-pi:\${APPSTRATE_VERSION:-${version}}`,
+    `      - SIDECAR_IMAGE=ghcr.io/appstrate/appstrate-sidecar:\${APPSTRATE_VERSION:-${version}}`,
   ].join("\n");
 
 /** The version sites only — most cases below care about nothing else. */
@@ -52,7 +52,7 @@ describe("findVersionSites", () => {
     // `.env.example` carried `beta.51` example pins while every compose file
     // said `beta.41`. A gate that read only the interpolated fallbacks would
     // have called that repo clean.
-    const sites = sitesOf("# PI_IMAGE=ghcr.io/appstrate/appstrate-pi:1.0.0-beta.51\n");
+    const sites = sitesOf("# SIDECAR_IMAGE=ghcr.io/appstrate/appstrate-sidecar:1.0.0-beta.51\n");
     expect(sites).toHaveLength(1);
     expect(sites[0]!.version).toBe("1.0.0-beta.51");
   });
@@ -127,11 +127,11 @@ describe("findVersionSites", () => {
 
   it("does not double-count an interpolated image ref as an unparseable pin", () => {
     // `LITERAL_IMAGE_PIN` used to also match the tag half of
-    // `…/appstrate-pi:${APPSTRATE_VERSION:-1.0.0-beta.53}`, capturing the whole
+    // `…/appstrate-sidecar:${APPSTRATE_VERSION:-1.0.0-beta.53}`, capturing the whole
     // `${…}` expression. Harmless while non-parsing matches were dropped;
     // 84 false findings the moment they are reported.
     const scan = findVersionSites(
-      "    image: ghcr.io/appstrate/appstrate-pi:${APPSTRATE_VERSION:-1.0.0-beta.53}\n",
+      "    image: ghcr.io/appstrate/appstrate-sidecar:${APPSTRATE_VERSION:-1.0.0-beta.53}\n",
     );
     expect(scan.sites).toHaveLength(1);
     expect(scan.malformed).toHaveLength(0);

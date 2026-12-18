@@ -42,16 +42,17 @@ Appstrate. The platform issues **zero** subscription API calls of its own for
 credential-testing or model discovery (see §1.4); every request a subscription
 token authenticates is emitted by Pi at run time.
 
-| Provider      | Chat                        | Agents (sandboxed run)          |
-| ------------- | --------------------------- | ------------------------------- |
-| `claude-code` | Pi chat engine (in-process) | Pi engine (sidecar bearer-swap) |
-| `codex`       | Pi chat engine (in-process) | Pi engine (sidecar bearer-swap) |
+| Provider      | Chat                        | Agents (run)             |
+| ------------- | --------------------------- | ------------------------ |
+| `claude-code` | Pi chat engine (in-process) | Pi run loop (in-process) |
+| `codex`       | Pi chat engine (in-process) | Pi run loop (in-process) |
 
-Both subscription providers share the SAME two paths: the generic in-process Pi
-chat engine (`@appstrate/module-chat`, `src/pi-chat/` — the real token stays in
-the platform process, registered in an in-memory AuthStorage) and the sandboxed
-Pi run loop (placeholder token in the container, verbatim bearer-swap on the
-sidecar `/llm` path). There is no per-provider engine or handler anywhere.
+Both subscription providers share the SAME two paths, both in the platform
+process: the generic Pi chat engine (`@appstrate/module-chat`, `src/pi-chat/`)
+and the Pi run loop (`apps/api/src/services/run-launcher/in-process.ts`). In
+both, the real token is held in memory by the loop and never handed to a tool
+or to a run's sandbox (§1.3). There is no per-provider engine or handler
+anywhere.
 
 ### 1.2 No fingerprint forging
 
@@ -60,44 +61,41 @@ sidecar `/llm` path). There is no per-provider engine or handler anywhere.
   removed. A repo-wide grep for forging primitives in product code returns
   nothing.
 - Pi emits the subscription fingerprint itself; the platform neither forges one
-  nor patches Pi's request. The sidecar's only header policy on the OAuth path
-  is a **bearer-swap** (§1.3) — provider-neutral, touching no provider-specific
-  header.
+  nor patches Pi's request. What the platform supplies on the OAuth path is the
+  credential of the moment (§1.3) — provider-neutral, touching no
+  provider-specific header.
 
-### 1.3 Bearer-swap delivery — the real token never enters the container
+### 1.3 Token delivery — the real token stays in the platform process
 
-Both subscription providers share **one** delivery mechanism. The agent
-container is handed a **placeholder** bearer; the real subscription token never
-crosses the isolation boundary. Pi in the container calls the sidecar's `/llm`
-endpoint, and the sidecar's OAuth branch resolves the real token of the
-subscription pinned to the run **server-side** and swaps it onto the outbound request
-(`applyOauthBearerSwap` from `@appstrate/core/oauth-bearer-swap`): it forces the
-real bearer onto `authorization`, drops any stray `x-api-key`, and forwards
-**every other header Pi signed verbatim** (`runtime-pi/sidecar/app.ts`, oauth
-`/llm` branch). The swap is provider-neutral — the same code serves Claude and
+Both subscription providers share **one** delivery mechanism. A subscription
+run's loop runs in the platform process and calls the provider directly
+(`runs.inference_route = 'sidecar'`, `inferenceRouteOf` in
+`apps/api/src/services/run-launcher/subscription-run-policy.ts`). It reads the
+token of the subscription pinned to the run through the run's own door
+(`resolveRunOAuthToken`, `services/model-providers/token-resolver.ts`, which
+checks the run's pin, organization and payer), holds it in memory, and Pi
+sends it on each request (`tokenRequestAuth`, `@appstrate/runner-pi`). After a
+provider `401` the token is refreshed once and the request replayed. The token
+is never handed to a tool or given to a run's sandbox (whose launch spec
+carries no model credential). The mechanism is provider-neutral — the same code serves Claude and
 Codex; Pi's fingerprint (user-agent, `anthropic-beta`, `chatgpt-account-id`, …)
-rides through unchanged.
+is Pi's own.
 
-The body is forwarded **byte-identical** — the oauth sidecar mode carries no
-body-rewrite capability at all (`LlmProxyOauthConfig` has no `modelSwap`). The
-platform's model-alias feature is **rejected for oauth-subscription providers**
-at alias creation and update (`POST`/`PUT /api/models` → 400), again fail-closed
-at run launch, and refused by the subscription chat resolver — so no alias ever
-reaches this path. Aliases remain available on API-key providers, whose sidecar
-mode does the alias↔real body swap.
+Nothing rewrites the body. The platform's model-alias feature is **rejected for
+oauth-subscription providers** at alias creation and update
+(`POST`/`PUT /api/models` → 400), again fail-closed at run launch
+(`assertOauthRunNotAliased`), and refused by the subscription chat resolver —
+so no alias ever reaches this path. Aliases remain available on API-key
+providers, whose runs are served by the platform LLM proxy, which does the
+alias↔real body swap.
 
-The one honest narrowing: the upstream TLS request is made by the **sidecar's
-`fetch`** carrying Pi's forwarded headers, not by a vendor binary — so we do not
-claim transport-level client identity. The token is genuine: it is the vendor
+The one honest narrowing: the upstream TLS request is made by the **platform
+process's `fetch`** carrying the headers Pi built, not by a vendor binary — so
+we do not claim transport-level client identity. The token is genuine: it is the vendor
 account of the one person who connected it. It is never shared across
 organizations (tenants). Inside its organization, who spends it follows §1.5:
 its owner alone for a personal subscription, every caller of a bound model for
 an organization one. No impersonation of another client, no forging.
-
-Subscription runs require an isolating orchestrator (docker / firecracker): the
-plain `process` adapter runs the agent and its sidecar as host processes of one
-user, so nothing keeps the agent from the sidecar's environment, and
-subscription credentials are not delivered there.
 
 ### 1.4 Zero platform-side subscription API calls — offline validation only
 
@@ -159,15 +157,14 @@ rule of an API key (`model_provider_credentials.owner_user_id`):
 `docs/architecture/RBAC_PERMISSIONS_SPEC.md` §3.7 states ownership, creation,
 reconnection and what an organization exit removes;
 `docs/architecture/MODEL_ALIASES.md`, "Who pays", states whom a credential
-serves and what the sidecar token door checks.
+serves and what the run's token door checks.
 
 The auth mode decides the transport, not the owner. What stays specific to a
 subscription, organization or personal:
 
-- inference goes through the sidecar bearer-swap (§1.3), never through the
+- the run's loop calls the provider with the token (§1.3), never through the
   platform LLM proxy;
 - no model alias (§1.3);
-- an isolating orchestrator is required (§1.3);
 - validation is offline (§1.4);
 - its token is refreshed by the platform, and a refresh the vendor refuses flags
   it for reconnection;
@@ -215,7 +212,7 @@ page, read 2026-10-09:
 
 Appstrate does what that text excludes. `connect-helper` POSTs the subscription
 token, the platform stores it, and Pi — not Claude Code — presents it on the run
-path through the sidecar bearer-swap (§1.3). The module is therefore outside the
+path (§1.3). The module is therefore outside the
 admitted path, whoever owns the credential:
 
 - A personal subscription (§1.5) is spent by its owner alone. That removes the

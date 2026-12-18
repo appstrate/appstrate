@@ -26,7 +26,7 @@
  * fixture look identical.
  */
 
-import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach } from "bun:test";
 import type { RunWireDto } from "@appstrate/shared-types";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
@@ -52,11 +52,7 @@ import { presetPermissions } from "../../../src/lib/permissions.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
 import { createOrgModel, setDefaultModel } from "../../../src/services/org-models.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
-import {
-  createFakeOrchestrator,
-  waitForRunPipelineSettled,
-} from "../../helpers/run-connection-fixtures.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 
 const app = getTestApp();
 
@@ -79,14 +75,6 @@ describe("runner preset", () => {
   let owner: TestContext;
   let runner: TestContext;
   let operator: TestContext;
-
-  beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
-  });
-
-  afterAll(() => {
-    _setOrchestratorForTesting(null);
-  });
 
   beforeEach(async () => {
     await truncateAll();

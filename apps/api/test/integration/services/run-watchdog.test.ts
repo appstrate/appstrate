@@ -40,15 +40,8 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage } from "../../helpers/seed.ts";
 import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
 import { trackRun, untrackRun } from "../../../src/services/run-tracker.ts";
-import {
-  _setOrchestratorForTesting,
-  type RunOrchestrator,
-  type WorkloadHandle,
-  type WorkloadSpec,
-  type IsolationBoundary,
-  type CleanupReport,
-  type StopResult,
-} from "../../../src/services/orchestrator/index.ts";
+import type { SandboxBackend } from "@appstrate/core/platform-types";
+import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
 
 // Boot the test app so its lazy module loads happen once — irrelevant
 // to the watchdog itself but keeps DB migrations applied.
@@ -67,6 +60,7 @@ async function seedRun(
     bootDeadlineAt?: Date | null;
     lastEventSequence?: number;
     startedAt?: Date;
+    runOrigin?: "platform" | "remote";
   } = {},
 ): Promise<string> {
   const runId = `run_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -81,7 +75,7 @@ async function seedRun(
     orgId: ctx.orgId,
     spaceId: ctx.defaultSpaceId,
     status: overrides.status ?? "running",
-    runOrigin: "remote",
+    runOrigin: overrides.runOrigin ?? "remote",
     sinkSecretEncrypted: encrypt(RUN_SECRET),
     sinkExpiresAt,
     sinkClosedAt: overrides.sinkClosedAt ?? null,
@@ -311,11 +305,11 @@ describe("run watchdog — unified stall detection", () => {
   // B1 regression — a stalled runner is not necessarily a dead one. A
   // remote workload (e.g. a firecracker microVM that lost its event
   // path) keeps executing and billing after the row is finalized, so
-  // the sweep must also route a stop through the orchestrator — the
+  // the sweep must also route a stop through the sandbox backend — the
   // same path the user-cancel route takes.
-  it("stops the stalled run's workload through the orchestrator", async () => {
+  it("stops the stalled run's sandbox through the sandbox backend", async () => {
     const stoppedRunIds: string[] = [];
-    _setOrchestratorForTesting(createRecordingOrchestrator(stoppedRunIds));
+    _setSandboxBackendForTesting(recordingSandboxBackend(stoppedRunIds));
     try {
       const runId = await seedRun(ctx, "@test/watchdog-agent", {
         status: "running",
@@ -337,7 +331,7 @@ describe("run watchdog — unified stall detection", () => {
       const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
       expect(row?.status).toBe("failed");
     } finally {
-      _setOrchestratorForTesting(null);
+      _setSandboxBackendForTesting(undefined);
     }
   });
 
@@ -352,11 +346,10 @@ describe("run watchdog — unified stall detection", () => {
     });
     const { signal } = trackRun(runId);
     const abortedAtStop: boolean[] = [];
-    _setOrchestratorForTesting({
-      ...createRecordingOrchestrator([]),
-      stopByRunId: async (): Promise<StopResult> => {
+    _setSandboxBackendForTesting({
+      ...recordingSandboxBackend([]),
+      stopSandbox: async () => {
         abortedAtStop.push(signal.aborted);
-        return "stopped";
       },
     });
     try {
@@ -372,13 +365,13 @@ describe("run watchdog — unified stall detection", () => {
       expect(row?.error).toContain("Runner stopped reporting");
     } finally {
       untrackRun(runId);
-      _setOrchestratorForTesting(null);
+      _setSandboxBackendForTesting(undefined);
     }
   });
 
   it("does not stop workloads when nothing stalled", async () => {
     const stoppedRunIds: string[] = [];
-    _setOrchestratorForTesting(createRecordingOrchestrator(stoppedRunIds));
+    _setSandboxBackendForTesting(recordingSandboxBackend(stoppedRunIds));
     try {
       await seedRun(ctx, "@test/watchdog-agent", {
         status: "running",
@@ -394,7 +387,7 @@ describe("run watchdog — unified stall detection", () => {
       expect(finalizedCount).toBe(0);
       expect(stoppedRunIds).toEqual([]);
     } finally {
-      _setOrchestratorForTesting(null);
+      _setSandboxBackendForTesting(undefined);
     }
   });
 
@@ -408,7 +401,7 @@ describe("run watchdog — unified stall detection", () => {
 
   it("leaves a still-provisioning run alone while its heartbeat is fresh", async () => {
     // What a slow-but-healthy cold boot looks like: no runner event yet,
-    // deadline still ahead, boot pump keeping the heartbeat fresh. This is
+    // deadline still ahead, the hosting process keeping the heartbeat fresh. This is
     // the regression: before the split, a cold image pull outrunning the
     // 60s stall threshold killed this run and blamed the runner.
     const runId = await seedRun(ctx, "@test/watchdog-agent", {
@@ -510,7 +503,7 @@ describe("run watchdog — unified stall detection", () => {
     // Same credential-exposure reasoning as the stall path: a run stuck in
     // provisioning may have a live sandbox holding credentials.
     const stoppedRunIds: string[] = [];
-    _setOrchestratorForTesting(createRecordingOrchestrator(stoppedRunIds));
+    _setSandboxBackendForTesting(recordingSandboxBackend(stoppedRunIds));
     try {
       const runId = await seedRun(ctx, "@test/watchdog-agent", {
         status: "pending",
@@ -528,7 +521,7 @@ describe("run watchdog — unified stall detection", () => {
       expect(finalizedCount).toBe(1);
       expect(stoppedRunIds).toEqual([runId]);
     } finally {
-      _setOrchestratorForTesting(null);
+      _setSandboxBackendForTesting(undefined);
     }
   });
 
@@ -539,9 +532,9 @@ describe("run watchdog — unified stall detection", () => {
     // stub in this file acks, so `stopWorkloadAndWait` returning false is a
     // branch nothing else reaches — turn the caller's `if (!stopped)` warn
     // into an early return and this is the only test that notices.
-    _setOrchestratorForTesting({
-      ...createRecordingOrchestrator([]),
-      stopByRunId: async (): Promise<StopResult> => {
+    _setSandboxBackendForTesting({
+      ...recordingSandboxBackend([]),
+      stopSandbox: async () => {
         throw new Error("runtime host unreachable");
       },
     });
@@ -562,8 +555,60 @@ describe("run watchdog — unified stall detection", () => {
       expect(row?.status).toBe("failed");
       expect(row?.sinkClosedAt).not.toBeNull();
     } finally {
-      _setOrchestratorForTesting(null);
+      _setSandboxBackendForTesting(undefined);
     }
+  });
+
+  // A run whose loop this platform hosts: no runner to blame, the loop or its sandbox stalled.
+  it("names the stalled loop of a hosted run, and stops its sandbox", async () => {
+    const stoppedRunIds: string[] = [];
+    _setSandboxBackendForTesting(recordingSandboxBackend(stoppedRunIds));
+    try {
+      const runId = await seedRun(ctx, "@test/watchdog-agent", {
+        status: "running",
+        runOrigin: "platform",
+        lastHeartbeatAt: new Date(Date.now() - 3600_000),
+      });
+
+      expect(
+        await runWatchdogTick({
+          intervalSeconds: 30,
+          stallThresholdSeconds: 60,
+          maxFinalizesPerTick: 100,
+        }),
+      ).toBe(1);
+
+      const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+      expect(row?.status).toBe("failed");
+      expect(row?.error).toContain("The run's loop stopped reporting — no heartbeat for 60s");
+      expect(row?.error).not.toContain("Runner");
+      expect(stoppedRunIds).toEqual([runId]);
+    } finally {
+      _setSandboxBackendForTesting(undefined);
+    }
+  });
+
+  it("names the slot or the sandbox when a hosted run never started", async () => {
+    const runId = await seedRun(ctx, "@test/watchdog-agent", {
+      status: "pending",
+      runOrigin: "platform",
+      lastEventSequence: 0,
+      lastHeartbeatAt: new Date(),
+      startedAt: new Date(Date.now() - 130_000),
+      bootDeadlineAt: new Date(Date.now() - 10_000),
+    });
+
+    await runWatchdogTick({
+      intervalSeconds: 30,
+      stallThresholdSeconds: 60,
+      maxFinalizesPerTick: 100,
+    });
+
+    const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+    expect(row?.error).toContain(
+      "the run's loop posted no event within its 120s provisioning budget",
+    );
+    expect(row?.error).toContain("the run's sandbox did not start in time");
   });
 
   it("ignores a blown deadline on a run whose sink is already closed", async () => {
@@ -587,57 +632,23 @@ describe("run watchdog — unified stall detection", () => {
   });
 });
 
-/**
- * Minimal RunOrchestrator stub — every method present and inert, with
- * `stopByRunId` recording the run ids it was called with. Same shape as
- * the fake in `test/integration/routes/runs.test.ts`.
- */
-function createRecordingOrchestrator(stoppedRunIds: string[]): RunOrchestrator {
-  const handle = (runId: string, role: string): WorkloadHandle => ({
-    id: `${role}_${runId}`,
-    runId,
-    role,
-  });
+/** An inert sandbox backend whose `stopSandbox` records the ids it was called with. */
+function recordingSandboxBackend(stoppedRunIds: string[]): SandboxBackend {
   return {
     async initialize() {},
     async shutdown() {},
-    async cleanupOrphans(): Promise<CleanupReport> {
-      return { workloads: 0, isolationBoundaries: 0, workspaces: 0 };
+    async cleanupOrphans() {
+      return { sandboxes: 0, workspaces: 0 };
     },
     async ensureImages() {},
-    async createIsolationBoundary(runId: string): Promise<IsolationBoundary> {
-      return {
-        id: `net_${runId}`,
-        name: `appstrate-exec-${runId}`,
-        workspace: { kind: "directory", path: `/tmp/test-ws-${runId}` },
-        sidecarEndpoints: {
-          sidecarUrl: "http://sidecar:8080",
-          llmProxyUrl: "http://sidecar:8080/llm",
-          forwardProxyUrl: "http://sidecar:8081",
-          noProxy: "sidecar,localhost,127.0.0.1",
-        },
-      };
+    async startSandbox(spec) {
+      return { id: spec.id, controlUrl: "http://127.0.0.1:1" };
     },
-    async removeIsolationBoundary() {},
-    async createSidecar(runId: string): Promise<WorkloadHandle> {
-      return handle(runId, "sidecar");
+    async stopSandbox(id) {
+      stoppedRunIds.push(id);
     },
-    async createWorkload(spec: WorkloadSpec): Promise<WorkloadHandle> {
-      return handle(spec.runId, spec.role);
-    },
-    async startWorkload() {},
-    async stopWorkload() {},
-    async removeWorkload() {},
-    async waitForExit(): Promise<number> {
-      return 0;
-    },
-    async *streamLogs(): AsyncGenerator<string> {},
-    async stopByRunId(runId: string): Promise<StopResult> {
-      stoppedRunIds.push(runId);
-      return "stopped";
-    },
-    async resolvePlatformApiUrl(): Promise<string> {
-      return "http://platform:3000";
+    async listSandboxes() {
+      return [];
     },
   };
 }

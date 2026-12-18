@@ -14,17 +14,14 @@
  * but refuses `medium` — the same fact the unit suite pins.
  */
 
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { runLogs, runs } from "@appstrate/db/schema";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
-import {
-  createFakeOrchestrator,
-  waitForRunPipelineSettled,
-} from "../../helpers/run-connection-fixtures.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import {
   seedAgent,
   seedOrgModel,
@@ -34,7 +31,6 @@ import {
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { GENERATION_SETTING_DROPPED_EVENT } from "../../../src/services/run-context-builder.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
 
 const app = getTestApp();
 
@@ -43,14 +39,6 @@ const MODEL_LABEL = "Marker Flash";
 
 describe("run launch — dropped-generation-setting marker in run_logs", () => {
   let ctx: TestContext;
-
-  beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
-  });
-
-  afterAll(() => {
-    _setOrchestratorForTesting(null);
-  });
 
   beforeEach(async () => {
     await truncateAll();

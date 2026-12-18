@@ -283,12 +283,11 @@ export const runs = pgTable(
     // Set at creation alongside the sink (`RUN_BOOT_DEADLINE_SECONDS`).
     //
     // Split rationale (mirrors Kubernetes `startupProbe` vs `livenessProbe`):
-    // between run creation and the runner's first event the run is being
-    // provisioned BY THE PLATFORM — image pull, boundary create, container
-    // boot — and no runner exists yet to heartbeat. The provisioner attests
-    // liveness on its behalf (`recordBootHeartbeat`), which would otherwise
-    // let a wedged provisioner keep a run alive forever; this column is the
-    // ceiling on that attestation. After the first event the ordinary
+    // a loop the platform hosts beats for itself from the moment it waits for
+    // a run slot (`startRunHeartbeat`, services/run-heartbeat.ts), through its
+    // sandbox start, before any event exists — a heartbeat that would
+    // otherwise let a wedged start keep a run alive forever; this column is
+    // the ceiling on that phase. After the first event the ordinary
     // `last_heartbeat_at` stall rule owns liveness and this column is inert.
     bootDeadlineAt: timestamp("boot_deadline_at", { withTimezone: true }),
     // CLI-provided execution environment metadata (os, cli version, git sha,
@@ -315,8 +314,9 @@ export const runs = pgTable(
     runnerKind: text("runner_kind"),
     /**
      * The `model_provider_credentials` row this run is allowed to fetch
-     * tokens for (via `/internal/oauth-token/:credentialId`). Snapshotted
-     * at run creation time. Stamped for every platform-origin run whose
+     * tokens for (`resolveRunOAuthToken` in `apps/api`'s
+     * `services/model-providers/token-resolver.ts`). Snapshotted at run
+     * creation time. Stamped for every platform-origin run whose
      * non-aliased model resolves to a DB credential, OAuth or API key. Null
      * for aliased models, remote-origin runs and scheduler synthesis
      * pre-resolution.

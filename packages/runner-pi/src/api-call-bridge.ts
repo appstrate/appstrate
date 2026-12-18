@@ -4,10 +4,8 @@
  * Build the LLM-facing `{ns}__api_call` Pi tools for callers that resolve
  * integrations via an AFPS {@link IntegrationApiCallResolver} (today: the
  * `appstrate` CLI). Each apiCall integration becomes ONE Pi tool named
- * `{namespace}__api_call` — matching the platform sidecar's namespacing
- * (`runtime-pi/sidecar/mcp.ts`), so the LLM-facing surface is identical
- * whether the run executes inside a container (MCP) or in-process (AFPS
- * resolver).
+ * `{namespace}__api_call` — the name a run the platform executes gives it,
+ * so the LLM-facing surface is identical wherever the run executes.
  *
  * The unified `api_call` surface exposes one tool per integration — the
  * integration is implied by the tool name, not a parameter.
@@ -40,8 +38,7 @@ import {
 } from "@appstrate/core/integration";
 
 // Pull body + responseMode JSON schemas from the canonical AFPS source so
-// the LLM-facing schema documents the discriminated body union. Same
-// rationale as the sidecar api_call bridge.
+// the LLM-facing schema documents the discriminated body union.
 const SCHEMA_PROPERTIES =
   (apiCallRequestJsonSchema as { properties?: Record<string, unknown> }).properties ?? {};
 const BODY_SCHEMA = SCHEMA_PROPERTIES.body ?? {};
@@ -144,7 +141,7 @@ function selectedApiCallToolNames(
   return new Set(selectedApiCallConfigs(integration, selection).map((cfg) => cfg.toolName));
 }
 
-/** `upstreamName`: the tool's name within its integration (`api_call…`), as the sidecar names it. */
+/** `upstreamName`: the tool's name within its integration (`api_call…`). */
 function makeApiCallExtension(
   tool: AfpsTool,
   integrationId: string,

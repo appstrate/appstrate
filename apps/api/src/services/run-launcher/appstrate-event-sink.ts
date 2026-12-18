@@ -71,7 +71,7 @@ export async function persistRunEvent(
     }
 
     case FILE_PUBLISHED_EVENT_TYPE: {
-      // The `files` row already exists (POST /api/runs/:id/files); this event
+      // The `files` row already exists (`storeRunFile`); this event
       // only persists a run_log so the file streams over the run_log SSE. The
       // tag comes from `PUBLISHED_FILE_LOG_EVENT` (`@appstrate/core/file-uri`),
       // which is also what the readers' membership set is built from — writing
@@ -260,13 +260,11 @@ interface RunnerCostVerdict {
 /**
  * Price a runner row SERVER-SIDE, and classify what that price is worth.
  *
- * The `cost` on an `appstrate.metric` event is produced inside the agent
- * container and is advisory: the platform holds both factors itself — the
- * kickoff snapshot `runs.model_cost` and the reported counts — and prices
- * them with Pi's `calculateCost`, as the LLM-proxy meter does. Summed counters
- * carry their tier bands, each priced at its tier (RUN_COST.md). That also lets
- * `MODEL_COST` be withheld from a container running an aliased model without
- * changing what the run is billed.
+ * The `cost` on an `appstrate.metric` event is computed by the runner and is
+ * advisory: the platform holds both factors itself — the kickoff snapshot
+ * `runs.model_cost` and the reported counts — and prices them with Pi's
+ * `calculateCost`, as the LLM-proxy meter does. Summed counters carry their
+ * tier bands, each priced at its tier (RUN_COST.md).
  *
  * A run that dies without terminal usage (watchdog kill, crash, timeout,
  * cancel) is priced from the cumulative snapshot finalize preserved
@@ -323,10 +321,10 @@ const REPORTED_COST_DIVERGENCE_USD = 1e-6;
  * that the two disagreed. The reported `cost` field itself is permanent: a
  * remote-origin run (NULL `model_source`) is billed from it verbatim.
  *
- * Population: server-priced runs whose container reported a cost — in practice
+ * Population: server-priced runs whose runner reported a cost — in practice
  * OAuth-subscription runs, the one platform route the LLM proxy does not serve
- * (a proxy-served run writes no runner row); an aliased run gets no
- * `MODEL_COST` and reports no cost. Both sides price each request at its tier.
+ * (a proxy-served run, an aliased one included, writes no runner row). Both
+ * sides price each request at its tier.
  *
  * It is the only live check that `@appstrate/runner-pi` (also the CLI's remote
  * runner) prices as the server does. `runner-cost-parity.test.ts` pins the two

@@ -6,7 +6,6 @@ import {
   pullImage,
   createContainer,
   startContainer,
-  streamLogs,
   waitForExit,
   removeContainer,
   stopContainer,
@@ -105,6 +104,13 @@ afterEach(async () => {
 
 function uid(): string {
   return Math.random().toString(36).slice(2, 10);
+}
+
+/** A stopped container's stdout and stderr, as the raw Docker API returns them (frame headers included). */
+async function containerOutput(id: string): Promise<string> {
+  const res = await fetch(`${DOCKER_URL}/containers/${id}/logs?stdout=true&stderr=true`);
+  expect(res.ok).toBe(true);
+  return res.text();
 }
 
 /**
@@ -256,68 +262,6 @@ describeRequiresDocker("startContainer", () => {
       const res = await fetch(`${DOCKER_URL}/containers/${id}/json`);
       const data = (await res.json()) as any;
       expect(data.State.Running).toBe(true);
-    },
-    TIMEOUT,
-  );
-});
-
-// ─── streamLogs ─────────────────────────────────────────────
-
-describeRequiresDocker("streamLogs", () => {
-  it(
-    "captures stdout output",
-    async () => {
-      const id = await createRawContainer(["sh", "-c", "echo hello && echo world"]);
-      await startContainer(id);
-
-      const lines: string[] = [];
-      for await (const line of streamLogs(id)) {
-        lines.push(line);
-      }
-
-      expect(lines).toContain("hello");
-      expect(lines).toContain("world");
-    },
-    TIMEOUT,
-  );
-
-  it(
-    "captures stderr output",
-    async () => {
-      const id = await createRawContainer(["sh", "-c", "echo err >&2"]);
-      await startContainer(id);
-
-      const lines: string[] = [];
-      for await (const line of streamLogs(id)) {
-        lines.push(line);
-      }
-
-      expect(lines).toContain("err");
-    },
-    TIMEOUT,
-  );
-
-  it(
-    "stops iteration on abort signal",
-    async () => {
-      const id = await createRawContainer([
-        "sh",
-        "-c",
-        "while true; do echo tick; sleep 0.1; done",
-      ]);
-      await startContainer(id);
-
-      const controller = new AbortController();
-      const lines: string[] = [];
-
-      setTimeout(() => controller.abort(), 500);
-
-      for await (const line of streamLogs(id, controller.signal)) {
-        lines.push(line);
-      }
-
-      expect(lines.length).toBeGreaterThan(0);
-      expect(lines[0]).toBe("tick");
     },
     TIMEOUT,
   );
@@ -748,23 +692,17 @@ describeRequiresDocker("ensureNetwork", () => {
 // ─── Full lifecycle ─────────────────────────────────────────
 
 describeRequiresDocker("Full lifecycle", () => {
-  it("create -> start -> streamLogs -> waitForExit -> remove", async () => {
+  it("create -> start -> waitForExit -> remove", async () => {
     const id = await createRawContainer(["sh", "-c", 'echo "hello $GREETING"'], {
       env: ["GREETING=world"],
     });
 
     await startContainer(id);
 
-    // Stream logs
-    const lines: string[] = [];
-    for await (const line of streamLogs(id)) {
-      lines.push(line);
-    }
-
     // Wait for exit
     const exitCode = await waitForExit(id);
     expect(exitCode).toBe(0);
-    expect(lines.join(" ")).toContain("hello world");
+    expect(await containerOutput(id)).toContain("hello world");
 
     // Remove
     await removeContainer(id);
@@ -933,10 +871,7 @@ describeRequiresDocker("runEphemeralCommand", () => {
       const probeId = trackContainer(((await createRes.json()) as { Id: string }).Id);
       await startContainer(probeId);
       await waitForExit(probeId);
-      // streamLogs after wait → exit code observable + log buffer flushed.
-      const out: string[] = [];
-      for await (const line of streamLogs(probeId)) out.push(line);
-      expect(out.join("").trim()).toContain("1001:1001");
+      expect(await containerOutput(probeId)).toContain("1001:1001");
     },
     TIMEOUT,
   );
@@ -1015,7 +950,7 @@ describeRequiresDocker("ensureImagePin", () => {
       await pullImage(OTHER_IMAGE);
       await ensureImagePin(IMAGE, SLOT);
 
-      // What a release bump looks like: PI_IMAGE now points elsewhere and the
+      // What a release bump looks like: SIDECAR_IMAGE now points elsewhere and the
       // old pin protects an image nothing launches any more.
       expect(await ensureImagePin(OTHER_IMAGE, SLOT)).toBe("replaced");
       const pin = await inspectPin();

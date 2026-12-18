@@ -12,9 +12,9 @@ An agent is an [AFPS package](/features/packages) of type `agent`. It is made of
 - `manifest.json`: identity, input and output schemas, timeout, dependencies and their configuration.
 - `prompt.md`: the instructions the model receives.
 
-At run time Appstrate assembles the agent, its [skills](/features/skills), its [integrations](/integrations/how-integrations-work) and the [tools](/features/tools) they bring, starts a sandbox (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)) and lets the model loop until it calls the `output` tool, finishes, fails, or hits the timeout.
+At run time Appstrate assembles the agent, its [skills](/features/skills), its [integrations](/integrations/how-integrations-work) and the [tools](/features/tools) they bring, starts a sandbox when one of its integrations runs locally (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)), and lets the model loop until it calls the `output` tool, finishes, fails, or hits the timeout.
 
-Plain text the model writes outside a tool call is never delivered to anyone. Results leave the run through tools: `output` for structured data, `log` for progress, and files written under `./outputs/` (see [Files](/features/files)).
+Plain text the model writes outside a tool call is never delivered to anyone. Results leave the run through tools: `output` for structured data, `log` for progress, and, when the run has a workspace, files written under `./outputs/` (see [Files](/features/files)).
 
 ## Drafts, versions and where an agent lives
 
@@ -129,7 +129,7 @@ The platform validates manifests on every write path.
 
 `prompt.md` is your text. The platform prepends a preamble built from the run context, so the model sees, when they apply:
 
-- the environment (ephemeral container, network access, timeout, workspace layout);
+- when the run has a sandbox, its environment (ephemeral container, network access, timeout, workspace layout);
 - the skills (files under `.pi/skills/`, announced to the model by the runtime from their `SKILL.md` frontmatter);
 - a catalog of the integrations started for the run (name, description and the location of its `INTEGRATION.md` when it ships one). The file itself is written under `.pi/integrations/` in the workspace, like a skill's `SKILL.md` (Preview), and the agent reads it before its first call to that integration;
 - the **User Input** and **Files** of this run;

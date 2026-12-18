@@ -131,7 +131,7 @@ const chatModule: AppstrateModule = {
 
   // Loopback bearer for the module's own inference calls — the proxy
   // surfaces are bearer-only (cookies refused), and this strategy is the
-  // only producer/consumer of its token shape (see loopback-auth.ts).
+  // only consumer of its token shape (see @appstrate/runner-pi/loopback-token).
   authStrategies() {
     return [chatLoopbackStrategy];
   },

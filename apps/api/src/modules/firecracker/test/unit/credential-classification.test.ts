@@ -3,28 +3,31 @@
 /**
  * Credential classification coverage (prod-gaps B5, SEC).
  *
- * The MMDS broker (credential-split.ts) moves KNOWN-SECRET sidecar/agent
- * env keys off the at-rest config drive. The failure mode this test guards
+ * The MMDS broker (credential-split.ts) moves KNOWN-SECRET sidecar env
+ * keys off the at-rest config drive. The failure mode this test guards
  * against: someone adds a new secret-bearing key to the sidecar env
  * builders (services/orchestrator/sidecar-env.ts) and forgets to classify
  * it in SIDECAR_SECRET_KEYS — the secret then lands on the config drive at
  * rest, silently.
  *
- * Mechanism: build the sidecar env from fully-populated launch specs
- * (every optional branch exercised, both LLM auth modes), collect the
- * union of emitted keys, and FAIL if any key is neither a known secret nor
- * explicitly classified non-secret below. Adding an env key to the
- * builders forces the author to make a conscious classification decision.
+ * Mechanism: build the sidecar env through the engine's own builder, the
+ * one production calls, from a launch spec with every member set
+ * (`Required<SidecarLaunchSpec>`: a new member of the spec fails the
+ * typecheck until it is set here) and with every operator key the engine
+ * forwards set in its environment. FAIL if any emitted key is neither a
+ * known secret nor explicitly classified non-secret below. Adding an env
+ * key to the builders forces the author to make a conscious decision.
+ *
+ * `SidecarLaunchSpec` is a TypeScript interface with no runtime schema
+ * (the daemon's wire schema pins `runToken` only and passes the rest
+ * through), so its completeness is held by the type, not by a key list.
  */
 
 import { describe, it, expect } from "bun:test";
-import type {
-  SidecarLaunchSpec,
-  IntegrationSpawnSpec,
-  LlmProxyConfig,
-} from "@appstrate/core/sidecar-types";
-import { SIDECAR_SECRET_KEYS, AGENT_SECRET_KEYS } from "../../credential-split.ts";
-import { buildBaseSidecarEnv } from "../../../../services/orchestrator/sidecar-env.ts";
+import type { SidecarLaunchSpec, IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import { SIDECAR_OPERATOR_ENV_KEYS } from "@appstrate/runner-pi";
+import { SIDECAR_SECRET_KEYS } from "../../credential-split.ts";
+import { FirecrackerOrchestrator } from "../../orchestrator.ts";
 
 /**
  * Every sidecar env key the builders can emit that is NOT a secret.
@@ -32,9 +35,8 @@ import { buildBaseSidecarEnv } from "../../../../services/orchestrator/sidecar-e
  * secret and belongs in SIDECAR_SECRET_KEYS instead.
  */
 const CLASSIFIED_NON_SECRET: readonly string[] = [
-  // Listen ports — plain configuration.
+  // Listen port — plain configuration.
   "PORT",
-  "FORWARD_PROXY_PORT",
   // Run identifier — an opaque id, not a credential.
   "RUN_ID",
   // Platform base URL — reachable-address configuration, no credential.
@@ -45,19 +47,32 @@ const CLASSIFIED_NON_SECRET: readonly string[] = [
   "MODEL_CONTEXT_WINDOW",
   // Model max tokens — a number, plain configuration.
   "MODEL_MAX_TOKENS",
-  // The model's own endpoint — an address, not a credential (platform mode holds none).
-  "PI_BASE_URL",
-  // Backing model ids (alias↔real) — a masking concern, not a credential.
-  "PI_MODEL_SWAP_JSON",
-  // Api shape of the platform llm-proxy route — a protocol name; the sidecar
-  // authenticates there with RUN_TOKEN.
-  "PI_LLM_PLATFORM_API_SHAPE",
   // Integration runtime adapter selector (docker/process) — layered by each
   // orchestrator after the base build; plain configuration.
   "INTEGRATION_RUNTIME_ADAPTER",
+  // Operator knobs forwarded from the daemon's environment
+  // (SIDECAR_OPERATOR_ENV_KEYS): the envelope cap and token budgets are
+  // numbers; the runner image refs are public image names; the MCP tool
+  // timeout is a number; the log level is a word.
+  "SIDECAR_MAX_MCP_ENVELOPE_BYTES",
+  "RUNNER_IMAGE_NODE",
+  "RUNNER_IMAGE_BUN",
+  "RUNNER_IMAGE_PYTHON",
+  "RUNNER_IMAGE_UV",
+  "RUNNER_IMAGE_BINARY",
+  "APPSTRATE_MCP_TOOL_TIMEOUT_MS",
+  "LOG_LEVEL",
+  "SIDECAR_INLINE_TOOL_OUTPUT_TOKENS",
+  "SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS",
   // Operator-trusted internal egress hostnames (comma list, forwarded from the
   // platform's EGRESS_ALLOW_INTERNAL_HOSTS) — network policy, no credential.
   "EGRESS_ALLOW_INTERNAL_HOSTS",
+  // Where the workspace gateway reaches the workspace — a path, no credential.
+  "SIDECAR_WORKSPACE_JSON",
+  // Namespace allocation mode — a literal, plain configuration.
+  "SIDECAR_NAMESPACES",
+  // The sidecar's lifetime deadline — a number, plain configuration.
+  "SIDECAR_MAX_LIFETIME_SECONDS",
 ];
 
 /** Minimal but structurally valid integration spawn spec. */
@@ -72,63 +87,61 @@ const integrationSpec: IntegrationSpawnSpec = {
   spawnEnv: { GMAIL_TOKEN: "secret" },
 };
 
-/** Spec fields common to both auth-mode variants — every optional branch set. */
-function buildSpec(llm: LlmProxyConfig): SidecarLaunchSpec {
-  return {
-    runToken: "run-token",
-    sidecarAuthToken: "sidecar-auth-token",
-    proxyUrl: "http://user:pass@proxy.example:8080",
-    llm,
-    modelContextWindow: 200_000,
-    modelMaxTokens: 8_192,
-    integrations: [integrationSpec],
-    connectLoginSpec: integrationSpec,
-  };
-}
+/** A launch spec with every member set — the type refuses one left out. */
+const fullSpec: Required<SidecarLaunchSpec> = {
+  runToken: "run-token",
+  sidecarAuthToken: "sidecar-auth-token",
+  proxyUrl: "http://user:pass@proxy.example:8080",
+  modelContextWindow: 200_000,
+  modelMaxTokens: 8_192,
+  integrations: [integrationSpec],
+  connectLoginSpec: integrationSpec,
+  connectResultKey: "connect-result-key",
+  workspace: { kind: "local", root: "/workspace" },
+  runnerResources: { memoryBytes: 1_073_741_824, nanoCpus: 1_000_000_000 },
+  namespaces: "given",
+  maxLifetimeSeconds: 600,
+};
 
-// No modelSwap: the oauth mode is a pure bearer-swap (aliases are rejected
-// for oauth-subscription providers platform-side).
-const oauthSpec = buildSpec({
-  authMode: "oauth",
-  baseUrl: "https://api.anthropic.com",
-  credentialId: "cred_1",
-});
+/**
+ * A value for every key the engine reads from its environment into the
+ * sidecar's: every operator key (a positive integer passes the numeric
+ * filter) and the internal-egress host list.
+ */
+const FORWARDED_ENV: Record<string, string> = {
+  ...Object.fromEntries(SIDECAR_OPERATOR_ENV_KEYS.map((key) => [key, "1"])),
+  EGRESS_ALLOW_INTERNAL_HOSTS: "llm.internal",
+};
 
-const platformSpec = buildSpec({
-  authMode: "platform",
-  apiShape: "openai-completions",
-  baseUrl: "https://api.openai.com/v1",
-  modelSwap: {
-    alias: "public-alias",
-    real: "real-model-id",
-    clientApiShape: "pi-messages" as const,
-    backingApiShape: "openai-completions" as const,
-    backing: { providerId: "openai", dialect: null, reasoning: false, input: ["text"] },
-  },
-});
-
+/** The keys of the sidecar env the engine builds for a start carrying `spec`. */
 function emittedKeys(spec: SidecarLaunchSpec): string[] {
-  return Object.keys(
-    buildBaseSidecarEnv({
-      spec,
-      baseEnv: {},
-      port: "8080",
-      forwardProxyPort: "8081",
-      runId: "run_test",
-      platformApiUrl: "http://10.0.0.1:3000",
-      workspace: { kind: "directory", path: "/tmp/ws" },
-    }),
-  );
+  const saved = Object.fromEntries(Object.keys(FORWARDED_ENV).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, FORWARDED_ENV);
+  try {
+    const orch = new FirecrackerOrchestrator({ platformApiUrl: "http://10.0.0.1:3000" });
+    const build = Reflect.get(orch, "buildSidecarEnv") as (
+      this: FirecrackerOrchestrator,
+      spec: unknown,
+    ) => Record<string, string>;
+    return Object.keys(
+      build.call(orch, {
+        id: "run_test",
+        sidecar: spec,
+        workspace: true,
+        resources: null,
+        maxLifetimeSeconds: 600,
+      }),
+    );
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 }
 
 describe("sidecar env key classification (MMDS broker coverage)", () => {
-  const allEmitted = new Set<string>([
-    ...emittedKeys(oauthSpec),
-    ...emittedKeys(platformSpec),
-    // Orchestrator-local — layered after the base build (see sidecar-env.ts
-    // module doc), so the builders never emit it; include it by hand.
-    "INTEGRATION_RUNTIME_ADAPTER",
-  ]);
+  const allEmitted = new Set<string>(emittedKeys(fullSpec));
 
   it("classifies every emitted sidecar env key as secret or explicitly non-secret", () => {
     const classified = new Set([...SIDECAR_SECRET_KEYS, ...CLASSIFIED_NON_SECRET]);
@@ -156,29 +169,10 @@ describe("sidecar env key classification (MMDS broker coverage)", () => {
     // Pin the exact expected set so a silent shrink is also caught.
     expect([...SIDECAR_SECRET_KEYS].sort()).toEqual([
       "CONNECT_LOGIN_JSON",
+      "CONNECT_RESULT_KEY",
       "INTEGRATIONS_TO_SPAWN_JSON",
-      "PI_LLM_OAUTH_CONFIG_JSON",
       "PROXY_URL",
       "RUN_TOKEN",
-      "SIDECAR_AUTH_TOKEN",
-    ]);
-  });
-
-  it("emits the oauth secret only on the oauth branch", () => {
-    expect(new Set(emittedKeys(oauthSpec)).has("PI_LLM_OAUTH_CONFIG_JSON")).toBe(true);
-    expect(new Set(emittedKeys(platformSpec)).has("PI_LLM_OAUTH_CONFIG_JSON")).toBe(false);
-  });
-});
-
-describe("agent env key classification", () => {
-  it("pins AGENT_SECRET_KEYS to the sink secret, the model key and the sidecar bearer", () => {
-    // The agent env is built by buildRuntimePiEnv
-    // (services/run-launcher/pi.ts). If it grows another secret-bearing
-    // key, the author must add it to AGENT_SECRET_KEYS in
-    // credential-split.ts AND update this pin consciously.
-    expect([...AGENT_SECRET_KEYS].sort()).toEqual([
-      "APPSTRATE_SINK_SECRET",
-      "MODEL_API_KEY",
       "SIDECAR_AUTH_TOKEN",
     ]);
   });

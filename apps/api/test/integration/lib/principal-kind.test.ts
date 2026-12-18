@@ -27,7 +27,7 @@ import { seedApiKey, seedPackage, seedSpace, seedSpaceMember } from "../../helpe
 import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
 // The minting secret is process-local to that file: importing it by path gets
 // the instance whose strategy the running app verifies against.
-import { mintMcpLoopbackToken } from "../../../../../packages/module-chat/src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 
 /** Org-level, and absent from a `member`'s role set — see `lib/permissions.ts`. */
 const GRANT = "model-provider-credentials:read";

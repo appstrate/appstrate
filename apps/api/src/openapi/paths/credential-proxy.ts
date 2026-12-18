@@ -1249,7 +1249,9 @@ export const credentialProxyPaths = {
             "`connection_set_too_large`; `tool_definition_not_approved` — the tool holds an " +
             "approval (this space's or the organization's) or is undeclared on a closed catalog, " +
             "and the server lists it at a definition nobody approved (review it in the " +
-            "integration's settings); `insufficient_scopes` — the " +
+            "integration's settings), no longer offers a tool under that name, or cut its tool " +
+            "list before reaching it, so its definition could not be checked; in all three " +
+            "nothing was sent, and `detail` says which; `insufficient_scopes` — the " +
             "connection lacks scopes the tool's `tools_policy` entry requires " +
             "(`errors[0].missing_scopes`, `required_scopes`, `auth_key`, `connection_id`, " +
             "`owned_by_actor`, `remedy`). With `X-Appstrate-Connect-Offers: 1` and " +

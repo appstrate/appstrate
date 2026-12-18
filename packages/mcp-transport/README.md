@@ -94,13 +94,14 @@ character set, `inputSchema.type === "object"`) and duplicates are rejected;
 a registration error throws to the caller.
 
 - `serveModernPost` serves MCP 2026-07-28 alone (`createMcpHandler`, a 2025
-  request refused). The sidecar's `/mcp` (`runtime-pi/sidecar/mcp.ts`) is
+  request refused). The sidecar's `/mcp` (`sandbox/sidecar/mcp.ts`), whose one
+  client is the platform's (`run-loop/sandbox-session.ts`, pinned `modern`), is
   served this way.
 - `serveDualEraPost` also serves a 2025 request (`isLegacyRequest`, or a body
   that did not parse) on the same server, over a stateless transport that
   answers JSON unless a progress token asks for SSE. The platform's `/api/mcp`
-  and its run MCP server (`/internal/mcp`, `apps/api/src/services/run-tools-mcp.ts`)
-  are served this way.
+  and its run MCP server (`/api/runs/{id}/mcp`, `apps/api/src/services/run-tools-mcp.ts`,
+  which `appstrate run` reaches) are served this way.
 
 Descriptors and results go out verbatim on 2026-07-28. On 2025 the SDK's own
 codec carries a 2026-07-28 tool down: an `outputSchema` whose root is not an
@@ -147,23 +148,26 @@ documents link here rather than restate it.
   with a 4xx other than 401/403 is re-probed at once; an outage (refused
   connection, timeout, 5xx) keeps the verdict and surfaces its own error.
 - **`era: "modern"`** pins 2026-07-28 (the SDK's pin mode), for a
-  first-party server modern by construction: the sidecar's `/mcp`, and the
-  platform's own `/api/mcp`, which the chat reaches in-process. The probe is
-  the whole handshake, under the same 10 s bound: a 5xx, a timeout, an auth
-  refusal or a fault of the injected `fetch` fails the connect as itself, and
-  a server answering with no modern evidence fails it too. `initialize` is
-  never sent, and the verdict cache is neither read nor written.
+  first-party server modern by construction: the platform's own `/api/mcp`,
+  which the chat reaches in-process, and the sidecar's `/mcp`, which the
+  platform reaches through the sandbox. The probe is the whole handshake, under
+  the same 10 s bound: a 5xx, a timeout, an auth refusal or a fault of the
+  injected `fetch` fails the connect as itself, and a server answering with no
+  modern evidence fails it too. `initialize` is never sent, and the verdict
+  cache is neither read nor written.
 
 `getProtocol()` says which era was negotiated.
 
 **Tools.** `tools/list` pages are raw requests, never the SDK's `listTools()`
 (which answers `[]` to a server advertising no `tools` capability).
-`listTools()` walks every page, up to 64, and throws past that; a server
-repeating its cursor throws too, never a partial list. It answers the usable
-`tools` and the `excluded` ones, each with a one-line reason naming what is
-wrong. One rule, in either era, since every reader (the sidecar, the CLI, the
-server's tool sync) serves or proposes the tools to a run, whose client is on
-2026-07-28 and whose model is handed each input schema: an entry is kept,
+`listTools()` walks every page, up to 64, and throws past that, or past 1 000
+tools or 8 MiB of descriptors; a server repeating its cursor throws too, never
+a partial list. It answers the usable `tools` and the `excluded` ones, each
+with a one-line reason naming what is wrong. One rule, in either era, since
+every reader (the platform's run loop and chat, the sidecar, the CLI, the
+server's tool sync) serves or proposes the tools to a run, whose local tools
+cross the sidecar's 2026-07-28 `/mcp` and whose model is handed each input
+schema: an entry is kept,
 verbatim, when it is a `Tool` as that client reads one (the SDK's `ToolSchema`
 with the wire's `inputSchema.$schema` string and without `execution`, which
 the 2026-07-28 wire deleted: the SDK keeps its per-revision wire schemas
@@ -204,12 +208,11 @@ up to 48 MiB, including the JSON envelope and base64. The same limit applies to 
 on a shared SSE connection, so independent reads can continue for the life of the session.
 Each read fetches the current resource. The client does not retain resource bodies between calls.
 
-### `connectMcpClient(transport, options?)` / `createMcpSseClient(url, options)` / `wrapClient(client, transport)`
+### `connectMcpClient(transport, options?)` / `wrapClient(client, transport)`
 
 The same `AppstrateMcpClient` surface on the v2 client SDK over any other
 transport: `connectMcpClient` connects over a non-HTTP one (stdio, the
-`SubprocessTransport`) on the SDK's default `initialize` handshake,
-`createMcpSseClient` over the deprecated HTTP+SSE transport, and `wrapClient`
+`SubprocessTransport`) on the SDK's default `initialize` handshake, and `wrapClient`
 wraps a `Client` already connected (an in-process pair). Tools are listed and
 called as above, on the era the connection negotiated.
 

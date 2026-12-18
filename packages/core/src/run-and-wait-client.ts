@@ -184,7 +184,9 @@ export const INLINE_MANIFEST_RULE =
   "run whose selection omits `log` cannot write its own progress entries, whatever its `prompt` asks. " +
   "A complete deterministic manifest may override every field, including " +
   "a strict `output.schema`; the run has the `output` tool exactly when its manifest declares " +
-  "a non-empty `output.schema`.";
+  "a non-empty `output.schema`. The run has a workspace (shell commands, files to read and " +
+  "write, a skill's scripts) only when `dependencies.integrations` names `@appstrate/sandbox` " +
+  "or another integration with a local source: declare it whenever the task needs one.";
 
 /**
  * Turn the concise manifest accepted by `run_and_wait` into the one canonical

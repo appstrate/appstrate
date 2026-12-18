@@ -2,8 +2,8 @@
 
 /**
  * Single-shot "runtime ready" signal emitted by any Pi-based runner
- * (runtime-pi container entrypoint, CLI `apps/cli/src/commands/run.ts`,
- * GitHub Action) after the bundle is loaded and providers are wired,
+ * (CLI `apps/cli/src/commands/run.ts`, GitHub Action) after the bundle
+ * is loaded and providers are wired,
  * but before `PiRunner.run()` starts.
  *
  * Purpose: give the user (dashboard or terminal) a first log line
@@ -20,9 +20,8 @@
  * line doubles as the liveness transition for platform-origin runs
  * without any type-specific server logic.
  *
- * Lives in `@appstrate/runner-pi` (not `runtime-pi/`) so both the
- * in-container bootloader and external Pi-based runners (CLI, GitHub
- * Action) share the exact same signal shape.
+ * Lives in `@appstrate/runner-pi` so every Pi-based runner (CLI, GitHub
+ * Action) emits the exact same signal shape.
  */
 
 import type { EventSink } from "@appstrate/afps-runtime/interfaces";
@@ -30,17 +29,17 @@ import type { EventSink } from "@appstrate/afps-runtime/interfaces";
 export interface RuntimeReadyPayload {
   /**
    * Count of the extension factories wired when the runtime reports ready:
-   * every integration tool, in the container and in the CLI alike.
+   * every integration tool.
    * The CLI has no sidecar boot report. Its run log carries this count for diagnosis.
    */
   extensions: number;
-  /** Caller-computed elapsed ms since its own "boot start" (process entry for runtime-pi, command entry for the CLI). */
+  /** Caller-computed elapsed ms since its own "boot start" (the CLI's command entry). */
   bootDurationMs: number;
   /**
    * Per-phase cold-start durations (ms), merged into the event `data` so the
    * dashboard can see *where* the boot time went (provisioning, bundle
-   * prepare, SDK import, MCP connect). Optional — only the container
-   * entrypoint measures these; external runners (CLI, GitHub Action) omit it.
+   * prepare, SDK import, MCP connect). Optional — a runner that does not
+   * measure them omits it.
    */
   phaseTimings?: Record<string, number>;
 }
@@ -68,41 +67,5 @@ export async function emitRuntimeReady(
       ...(payload.phaseTimings ?? {}),
     },
     level: "info",
-  });
-}
-
-/** Options for {@link emitBootProgress}. */
-export interface BootProgressOptions {
-  /** Maps to the `run_logs` level on the emitted event. Defaults to `"info"`. */
-  level?: "info" | "warn" | "error";
-  /** Structured fields persisted alongside the log line (durations, ids, …). */
-  data?: Record<string, unknown>;
-  /** Clock override for tests. */
-  now?: () => number;
-}
-
-/**
- * Emit a single granular boot breadcrumb as an `appstrate.progress` event.
- *
- * Complements {@link emitRuntimeReady}: where that emits the single terminal
- * "runtime ready" line, this emits the per-phase trail leading up to it
- * (bundle loaded, MCP connected, per-integration spawn timings, …) so the
- * dashboard shows *why* a cold start took as long as it did — and surfaces an
- * integration that failed to boot. Routed through the same event pipeline, so
- * each breadcrumb lands in `run_logs` at its own level.
- */
-export async function emitBootProgress(
-  sink: EventSink,
-  runId: string,
-  message: string,
-  opts: BootProgressOptions = {},
-): Promise<void> {
-  await sink.handle({
-    type: "appstrate.progress",
-    timestamp: (opts.now ?? Date.now)(),
-    runId,
-    message,
-    ...(opts.data ? { data: opts.data } : {}),
-    level: opts.level ?? "info",
   });
 }

@@ -3,24 +3,22 @@
 
 /**
  * Wire format for `api_call` upstream-response metadata threaded
- * back over MCP — shared between the sidecar serializer and the
- * runtime-side parser.
+ * back over MCP — shared between the platform's serializer (its `api_call`
+ * tool source) and the runtime-side parser (`@appstrate/runner-pi`).
  *
  * The MCP `api_call` tool's `CallToolResult` carries the upstream
  * payload via `content[]` (text or `resource_link`). HTTP status and
  * response headers are out-of-band on `_meta`, under the namespaced
  * key {@link UPSTREAM_META_KEY}.
  *
- * Why this lives in `@appstrate/mcp-transport`: the sidecar (serializer)
- * and the runtime-pi agent (parser) live in distinct Docker images that
- * cannot import each other's tree at runtime, but both already depend
- * on `@appstrate/mcp-transport` for the MCP wire-format adapter. Hosting
- * the constants + types here is the canonical way to keep both sides in
- * lockstep without duplicating definitions or adding a parity test.
+ * Why this lives in `@appstrate/mcp-transport`: the serializer and the
+ * parser both already depend on it for the MCP wire-format adapter. Hosting
+ * the constants + types here keeps both sides in lockstep without
+ * duplicating definitions or adding a parity test.
  *
  * Allowlist rationale: we never ship `set-cookie` (state-bearing
- * cookies are owned by the sidecar's cookie jar, not the agent),
- * `www-authenticate` (the sidecar answers auth challenges itself),
+ * cookies are owned by the platform's cookie jar, not the agent),
+ * `www-authenticate` (the platform answers auth challenges itself),
  * or any header that could let a
  * malicious upstream influence the agent's runtime configuration.
  * Everything required by Google-resumable / S3-multipart / tus /
@@ -29,7 +27,7 @@
  */
 
 /**
- * MCP `_meta` key under which the sidecar packages upstream HTTP
+ * MCP `_meta` key under which the platform packages upstream HTTP
  * status + response headers. Namespaced to avoid colliding with
  * vendor-specific or future SDK-defined `_meta` keys.
  *
@@ -40,12 +38,12 @@
 export const UPSTREAM_META_KEY = "dev.appstrate/upstream";
 
 /**
- * Headers the sidecar is willing to forward AND the runtime is willing
+ * Headers the platform is willing to forward AND the runtime is willing
  * to consume. Lowercase comparison; outgoing keys are also lowercased
  * so the resolver / agent never see casing variance.
  *
  * Defence-in-depth: the runtime-side parser re-applies this allowlist
- * on parse so a compromised / misbehaving sidecar can't slip a header
+ * on parse so a misbehaving producer can't slip a header
  * through.
  */
 export const UPSTREAM_HEADER_ALLOWLIST = new Set<string>([
@@ -93,21 +91,13 @@ export const UPSTREAM_HEADER_ALLOWLIST = new Set<string>([
 ]);
 
 /**
- * Serialised upstream metadata. Always present on every
- * `api_call` `CallToolResult` regardless of success or failure:
- *
- * - On a real upstream exchange: `status` is the upstream HTTP code,
- *   `headers` is the allowlisted projection.
- * - When the sidecar answered itself (no upstream response reached the
- *   agent — a pre-flight refusal such as credential fetch failure, URL
- *   not in `authorizedUris` or body too large, or a failure after
- *   sending such as a timeout or unreachable upstream): the sidecar
- *   ships `status: 0`, `headers: {}` so the runtime can distinguish it
- *   from "upstream returned 5xx" without relying on the absence of
- *   `_meta`.
+ * Serialised upstream metadata, on every `api_call` `CallToolResult` the upstream answered:
+ * `status` is the upstream HTTP code, `headers` the allowlisted projection. A call the platform
+ * refuses or fails itself (a pre-flight refusal, a timeout, an unreachable upstream) has no result:
+ * the tool call fails with the platform's code and message.
  */
 export interface UpstreamMeta {
-  /** Upstream HTTP status code, or 0 when the sidecar answered itself. */
+  /** Upstream HTTP status code. */
   status: number;
   /** Lowercased, allowlisted upstream response headers. */
   headers: Record<string, string>;
@@ -117,14 +107,6 @@ export interface UpstreamMeta {
    * `error_description` are server-controlled text.
    */
   required_scopes?: string[];
-}
-
-/** `_meta` key of the code of an `api_call` the sidecar answered itself (beside status 0). */
-export const API_CALL_ERROR_META_KEY = "dev.appstrate/api-call-error";
-
-/** Serialised proxy failure. `code` is afps-runtime's `ApiCallFailureCode`, or the kind of a request the preparation refused. */
-export interface ApiCallErrorMeta {
-  code: string;
 }
 
 /**

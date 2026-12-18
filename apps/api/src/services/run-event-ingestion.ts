@@ -49,10 +49,12 @@ import {
   recordFilePartialPublication,
 } from "@appstrate/core/telemetry";
 import { persistRunEvent, writeRunnerLedgerRow } from "./run-launcher/appstrate-event-sink.ts";
+import { awaitRunProxyMetering } from "./llm-proxy/metering.ts";
 import {
   updateRun,
   appendRunLog,
   computeRunSpend,
+  isServedByLlmProxy,
   readIntegrationsUnbound,
   readLastEmittedOutput,
   readTokenUsage,
@@ -307,8 +309,9 @@ async function ingestInner(
  *   4. Build the result payload (`{ output }`) in the
  *      platform shape; consumers of `runs.result` get the same structure
  *      whether the run executed in-process or came from a remote runner.
- *   5. Build the terminal params shared by the CAS and the broadcast.
- *   6. CAS-update the run row (status, result, cost, sink_closed_at).
+ *   5-6. Under the run row's lock, read the run's spend from the ledger and
+ *      CAS-update the run row (status, result, cost, sink_closed_at), then
+ *      build the terminal params of the broadcast.
  *      Idempotent: zero rows affected = already finalized.
  *   7. Write the terminal log rows, then emit `onRunStatusChange` (modules react asynchronously).
  *
@@ -527,8 +530,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
   //     here rather than from `result.cost`. It rarely moves the number: the
   //     upsert is monotone, so the metric side-channel's own rows already hold
   //     this run's cost and a lower candidate cannot regress them. What it does
-  //     guarantee is a priced row where the container reported no cost at all —
-  //     an aliased run, which is never given `MODEL_COST`. See
+  //     guarantee is a priced row where the runner reported no cost at all. See
   //     `resolveRunnerCost`.
   const terminalCost = typeof result.cost === "number" ? result.cost : null;
   if (terminalCost !== null || tokenUsageIsNonZero(validatedUsage)) {
@@ -550,13 +552,12 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
     );
   }
 
-  // Cost and its provenance are read together, AFTER the barrier above so both
-  // see the run's terminal runner row. Caching only the number would leave the
-  // UI rendering a confident `$0.0000` for a run nothing could price.
-  const { costUsd: cost, pricingStatus: costPricingStatus } = await computeRunSpend(
-    run.id,
-    run.orgId,
-  );
+  //     The proxy rows of a run the proxy serves land only once each streamed
+  //     call's usage tap ends, possibly after its loop settled on that last
+  //     message: await those still metered in this process (bounded). A row
+  //     landing later re-caches the spend itself (`refreshSettledRunSpend`).
+  await awaitRunProxyMetering(run.id);
+
   const now = new Date();
   const packageEphemeral = isInlineShadowPackageId(run.packageId);
   // Wall-clock duration as the authoritative value. Runners (PiRunner,
@@ -565,24 +566,12 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
   // `duration` column stays null on every successful run and the UI
   // loses the value the moment `isRunning` flips to false.
   const resolvedDurationMs = result.durationMs ?? now.getTime() - run.startedAt.getTime();
+  // A run the proxy serves caches the token counters of the rows its cost sums
+  // (the loop's own usage misses a call whose stream it aborted); every other
+  // run caches the usage its runner reported.
+  const usageFromLedger = isServedByLlmProxy(run);
 
-  // 5. Terminal params shared by the CAS below and the `onRunStatusChange`
-  //    broadcast in step 7. Forwarding `runs.model_source` lets a subscriber
-  //    tell platform-paid runs (system models) from BYOK runs (org models)
-  //    without a re-query — a metering subscriber keys its recording on it,
-  //    and omitting the field made it treat every run as `"system"`.
-  const terminalParams: RunStatusChangeParams = {
-    orgId: run.orgId,
-    runId: run.id,
-    packageId: run.packageId,
-    spaceId: run.spaceId,
-    status,
-    packageEphemeral,
-    duration: resolvedDurationMs,
-    ...(cost > 0 ? { cost } : {}),
-    ...(run.modelSource !== null ? { modelSource: run.modelSource } : {}),
-  };
-  // 6. CAS close — single gate for all subsequent side effects. Concurrent
+  // 5-6. CAS close — single gate for all subsequent side effects. Concurrent
   //    finalize retries (platform synthesis vs container POST) hit the same
   //    row; the CAS lets exactly one proceed.
   // The CAS and the run-workspace teardown enqueue are ONE transaction: the
@@ -590,7 +579,15 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
   // objects is durable too. (The enqueue is a bounded INSERT of two rows and
   // does NO storage I/O — the outbox worker performs the physical deletes — so
   // it adds no latency to the terminal broadcast below.)
-  const rowsAffected = await db.transaction(async (tx) => {
+  const { closed, spend } = await db.transaction(async (tx) => {
+    // Cost and its provenance are read together, AFTER the barriers above so
+    // both see the run's terminal runner row and proxy rows, and under the run
+    // row's lock: a proxy row landing meanwhile re-caches the spend under the
+    // same lock (`refreshSettledRunSpend`), so whichever locks second reads it.
+    // Caching only the number would leave the UI rendering a confident
+    // `$0.0000` for a run nothing could price.
+    await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, run.id)).for("update");
+    const spend = await computeRunSpend(run.id, run.orgId, tx);
     const closed = await tx
       .update(runs)
       .set({
@@ -602,13 +599,13 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
         modelErrorMessage: modelFailure?.providerMessage ?? null,
         completedAt: now,
         duration: resolvedDurationMs,
-        cost: cost > 0 ? cost : null,
+        cost: spend.costUsd > 0 ? spend.costUsd : null,
         // Written even when `cost` is nulled above: a zero cost with an
         // `unpriced` verdict is the whole point — the absence of a number and
         // the absence of PRICING are different facts, and only the second one
         // is a platform gap. Left untouched (NULL) when no ledger row of this
         // run carries a status.
-        ...(costPricingStatus !== null ? { costPricingStatus } : {}),
+        ...(spend.pricingStatus !== null ? { costPricingStatus: spend.pricingStatus } : {}),
         sinkClosedAt: now,
         // Terminal artifacts summary from the container's outputs sweep. Only
         // written when the runner reported it (older containers omit it) — an
@@ -622,9 +619,11 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
         // ATOMICALLY (COALESCE evaluates in the UPDATE itself — a metric event
         // landing between the JS read above and this CAS cannot be clobbered
         // by a stale value); zeros only when nothing was ever recorded.
-        tokenUsage: preserveLastKnownUsage
-          ? sql`COALESCE(${runs.tokenUsage}, ${JSON.stringify({ input_tokens: 0, output_tokens: 0 })}::jsonb)`
-          : validatedUsage,
+        tokenUsage: usageFromLedger
+          ? spend.tokenUsage
+          : preserveLastKnownUsage
+            ? sql`COALESCE(${runs.tokenUsage}, ${JSON.stringify({ input_tokens: 0, output_tokens: 0 })}::jsonb)`
+            : validatedUsage,
       })
       .where(and(eq(runs.id, run.id), sql`sink_closed_at IS NULL`))
       .returning({ id: runs.id });
@@ -637,10 +636,28 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
       // over, and a run-detail page marks the run read on that signal.
       await recordRunFinished(scope, run.id, tx);
     }
-    return closed;
+    return { closed, spend };
   });
+  const cost = spend.costUsd;
 
-  if (rowsAffected.length === 0) {
+  // Terminal params of the `onRunStatusChange` broadcast in step 7. Forwarding
+  // `runs.model_source` lets a subscriber tell platform-paid runs (system
+  // models) from BYOK runs (org models) without a re-query — a metering
+  // subscriber keys its recording on it, and omitting the field made it treat
+  // every run as `"system"`.
+  const terminalParams: RunStatusChangeParams = {
+    orgId: run.orgId,
+    runId: run.id,
+    packageId: run.packageId,
+    spaceId: run.spaceId,
+    status,
+    packageEphemeral,
+    duration: resolvedDurationMs,
+    ...(cost > 0 ? { cost } : {}),
+    ...(run.modelSource !== null ? { modelSource: run.modelSource } : {}),
+  };
+
+  if (closed.length === 0) {
     logger.debug("finalizeRun idempotent — sink already closed", { runId: run.id });
     return;
   }
@@ -773,7 +790,7 @@ export async function synthesiseFinalize(
   runId: string,
   terminal: {
     status: TerminalRunStatus;
-    error?: { message: string; stack?: string };
+    error?: { message: string };
     durationMs?: number;
   },
 ): Promise<void> {

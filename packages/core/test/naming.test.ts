@@ -15,8 +15,6 @@ import {
   sanitizeFilename,
   attachmentDisposition,
   MAX_FILENAME_LEN,
-  encodeFilenameHeader,
-  decodeFilenameHeader,
   extensionForMime,
 } from "../src/naming.ts";
 
@@ -258,7 +256,6 @@ describe("sanitizeFilename", () => {
     // The orphaned half is dropped, not kept: the string is well-formed UTF-16.
     expect(cut).toBe("a".repeat(MAX_FILENAME_LEN - 1));
     expect(() => attachmentDisposition(cut)).not.toThrow();
-    expect(() => encodeFilenameHeader(cut)).not.toThrow();
 
     // A pair that ends BEFORE the cut is untouched — the fix must not eat a
     // legitimate emoji.
@@ -267,8 +264,8 @@ describe("sanitizeFilename", () => {
   });
 });
 
-describe("filename encoders are total", () => {
-  // Both sit on the last line before a response header is written, so a throw
+describe("attachmentDisposition is total", () => {
+  // It sits on the last line before a response header is written, so a throw
   // here is a 500 on a download that would otherwise have worked. A lone
   // surrogate can reach them from any producer, not just the truncation above.
   const LONE_HIGH = "rapport\ud83d.pdf";
@@ -277,9 +274,7 @@ describe("filename encoders are total", () => {
   it("substitutes U+FFFD for an unpaired surrogate instead of throwing", () => {
     for (const name of [LONE_HIGH, LONE_LOW]) {
       expect(() => encodeURIComponent(name)).toThrow();
-      expect(() => encodeFilenameHeader(name)).not.toThrow();
-      expect(() => attachmentDisposition(name)).not.toThrow();
-      expect(encodeFilenameHeader(name)).toBe("rapport%EF%BF%BD.pdf");
+      expect(attachmentDisposition(name)).toEndWith("filename*=UTF-8''rapport%EF%BF%BD.pdf");
     }
   });
 
@@ -287,81 +282,7 @@ describe("filename encoders are total", () => {
     expect(attachmentDisposition("rapport été.pdf")).toBe(
       "attachment; filename=\"rapport _t_.pdf\"; filename*=UTF-8''rapport%20%C3%A9t%C3%A9.pdf",
     );
-    expect(encodeFilenameHeader("\u{1f4ca}.png")).toBe("%F0%9F%93%8A.png");
-  });
-});
-
-describe("encodeFilenameHeader / decodeFilenameHeader", () => {
-  // "baogao.md" in Chinese, "rapport-ete.md" with acute accents, and a
-  // bar-chart emoji: the three shapes an agent writing to `outputs/` produces
-  // on a French/international product.
-  const NON_ASCII = ["报告.md", "rapport-été.md", "\u{1f4ca}.png"];
-
-  it("round-trips a non-ASCII name byte-for-byte", () => {
-    for (const name of NON_ASCII) {
-      expect(decodeFilenameHeader(encodeFilenameHeader(name))).toBe(name);
-    }
-  });
-
-  it("emits a header-safe ASCII value for a non-ASCII name", () => {
-    for (const name of NON_ASCII) {
-      const encoded = encodeFilenameHeader(name);
-      expect(encoded).not.toBe(name);
-      expect([...encoded].every((ch) => ch.charCodeAt(0) < 128)).toBe(true);
-    }
-  });
-
-  it("is the only form an HTTP header can carry (the bug this encoding fixes)", () => {
-    // Two distinct failure modes for a raw name, both fixed by encoding:
-    //
-    // 1. Outside Latin-1 (CJK, emoji) `Headers` THROWS. In the uploader that
-    //    throw lands inside the fetch try, where it is classified as a
-    //    retryable network fault: 3 attempts, backoff, then the deliverable is
-    //    permanently lost as `upload_failed`.
-    for (const name of ["报告.md", "\u{1f4ca}.png"]) {
-      expect(() => new Headers({ "X-File-Name": name })).toThrow();
-      expect(() => new Headers({ "X-File-Name": encodeFilenameHeader(name) })).not.toThrow();
-    }
-    // 2. Inside Latin-1 (a French accent) it is ACCEPTED, which is worse: the
-    //    value survives the send and is silently mojibaked by the UTF-8 write /
-    //    Latin-1 read round-trip on the way in. Encoding removes the ambiguity.
-    const accented = "rapport-été.md";
-    expect(() => new Headers({ "X-File-Name": accented })).not.toThrow();
-    expect(encodeFilenameHeader(accented)).not.toBe(accented);
-  });
-
-  it("leaves a plain ASCII name unchanged on the wire (logs stay readable)", () => {
-    expect(encodeFilenameHeader("report.html")).toBe("report.html");
-    expect(decodeFilenameHeader("report.html")).toBe("report.html");
-  });
-
-  it("rejects a raw, un-encoded value instead of guessing", () => {
-    // A space and a `/` are both outside the encoder's alphabet.
-    expect(decodeFilenameHeader("Nice Name.bin")).toBeNull();
-    expect(decodeFilenameHeader("nested/report.md")).toBeNull();
-    for (const name of NON_ASCII) expect(decodeFilenameHeader(name)).toBeNull();
-  });
-
-  it("rejects a malformed or invalid-UTF-8 escape", () => {
-    expect(decodeFilenameHeader("%zz.md")).toBeNull();
-    expect(decodeFilenameHeader("truncated%")).toBeNull();
-    expect(decodeFilenameHeader("%E4%")).toBeNull();
-    expect(decodeFilenameHeader("%FF.md")).toBeNull();
-  });
-
-  it("rejects an empty or over-long value", () => {
-    expect(decodeFilenameHeader("")).toBeNull();
-    // The bound is internal; assert it behaviourally. 64K is far past any
-    // ceiling a real name could need.
-    expect(decodeFilenameHeader("a".repeat(65_536))).toBeNull();
-    // …while a full-length name of 3-byte code points still decodes, so the
-    // ceiling can never reject a name `sanitizeFilename` would accept.
-    const longName = "报".repeat(MAX_FILENAME_LEN);
-    expect(decodeFilenameHeader(encodeFilenameHeader(longName))).toBe(longName);
-  });
-
-  it("round-trips a name carrying `%` literally", () => {
-    expect(decodeFilenameHeader(encodeFilenameHeader("100%-done.md"))).toBe("100%-done.md");
+    expect(attachmentDisposition("\u{1f4ca}.png")).toEndWith("filename*=UTF-8''%F0%9F%93%8A.png");
   });
 });
 

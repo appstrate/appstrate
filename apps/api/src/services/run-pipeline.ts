@@ -28,7 +28,9 @@ import { validateAgentReadiness } from "./agent-readiness.ts";
 import { versionRefOf } from "./agent-version-resolver.ts";
 import {
   resolveRunConnectionsOrError,
+  sandboxMissingFor,
   type LaunchOverrides,
+  type ServedWithoutConnection,
 } from "./integration-connection-resolver.ts";
 import {
   assertIntegrationVersionsResolved,
@@ -37,14 +39,18 @@ import {
   type ResolvedIntegrationVersionMap,
 } from "./integration-service.ts";
 import { assertDependencyOverrideKeysDeclared } from "../lib/launch-schemas.ts";
-import type { ResolvedConnectionMap, RunIntegrationUnbound } from "@appstrate/core/integration";
+import {
+  type ResolvedConnectionMap,
+  type RunIntegrationUnbound,
+} from "@appstrate/core/integration";
 import { parseScopedName } from "@appstrate/core/naming";
 import type { ModelCost } from "@appstrate/core/module";
 import { mintSinkCredentials } from "../lib/mint-sink-credentials.ts";
 import { encrypt } from "@appstrate/connect";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import { getEnv } from "@appstrate/env";
-import { getOrchestrator } from "./orchestrator/index.ts";
+import { assertSandboxBackend } from "./orchestrator/sandbox-backends.ts";
+import { IN_PROCESS_PLATFORM_ORIGIN } from "./run-launcher/run-transport.ts";
 import { assertRunCapacityReady } from "./orchestrator/agent-runtime-readiness.ts";
 import { ApiError, type ResolutionFieldError } from "../lib/errors.ts";
 import type { LoadedPackage } from "../types/index.ts";
@@ -53,6 +59,7 @@ import type { ConnectOfferPolicy } from "../lib/connect-offer-policy.ts";
 import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
 import type { FileReference } from "./run-launcher/types.ts";
 import { preflightGateApiError, runPreflightGates } from "./run-preflight-gates.ts";
+import { skillScriptWarnings } from "./skill-scripts-warning.ts";
 import type { RunSize } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { runWithSpan } from "@appstrate/core/telemetry";
@@ -145,9 +152,9 @@ interface RunPipelineParams {
    */
   launchOverrides?: LaunchOverrides | null;
   /**
-   * W3C `traceparent` to seed the run-execution trace tree with. Forwarded
-   * into the runtime so its outbound traffic becomes child spans of the
-   * platform's trace. Routes resolve this via `runTraceparent(c)`, which
+   * W3C `traceparent` to seed the run-execution trace tree with: the parent
+   * of the run's `appstrate.run.execute` span, which the run's loop runs
+   * inside. Routes resolve this via `runTraceparent(c)`, which
    * honors `OTEL_TRUST_INCOMING_TRACE`: the inbound header only when trusted,
    * otherwise the in-process SERVER span. Background runners (scheduler) leave
    * it unset.
@@ -216,6 +223,11 @@ export async function resolveRunPreflight(params: {
   connectOffers?: ConnectOfferPolicy | null;
   /** Request paths only, like `connectOffers`: forwarded to readiness verbatim. */
   launchSpaces?: LaunchSpacesLookup;
+  /**
+   * The run executes on a remote runner (`POST /api/runs/remote`), which has a workspace of its
+   * own: no `skill_scripts_need_sandbox`.
+   */
+  remoteRunner?: true;
   noServeWithoutConnection?: boolean;
 }): Promise<ResolutionFieldError[]> {
   const { agent, spaceId, orgId, actor } = params;
@@ -269,7 +281,7 @@ export async function resolveRunPreflight(params: {
     manifestCache: params.manifestCache,
   });
 
-  return validateAgentReadiness({
+  const warnings = await validateAgentReadiness({
     agent,
     versionRef: params.versionRef,
     orgId,
@@ -281,6 +293,16 @@ export async function resolveRunPreflight(params: {
     ...(params.launchSpaces ? { launchSpaces: params.launchSpaces } : {}),
     noServeWithoutConnection: params.noServeWithoutConnection,
   });
+  if (params.remoteRunner) return warnings;
+  return [
+    ...warnings,
+    ...(await skillScriptWarnings({
+      agentManifest: agent.manifest as Record<string, unknown>,
+      orgId,
+      dependencyOverrides: params.dependencyOverrides ?? null,
+      manifestCache,
+    })),
+  ];
 }
 
 /** The manifest memo seeded with the pinned integration manifests — see `resolveRunPreflight`. */
@@ -475,7 +497,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   // Its warnings repeat the preflight's; the run records them as `integrationsUnbound`.
   let resolvedConnections: ResolvedConnectionMap | null = null;
   let integrationsUnbound: RunIntegrationUnbound[] | undefined;
-  let servedWithoutConnection: string[] = [];
+  let servedWithoutConnection: ServedWithoutConnection[] = [];
   let connectionsMs = 0;
   // An actor-less run leaves the connection snapshot null (nothing to pin).
   // Scheduled actor-less runs that declare integrations never reach here —
@@ -505,10 +527,26 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     servedWithoutConnection = outcome.servedWithoutConnection;
   }
 
+  // A local integration the run carries has its tools in a sandbox: on an instance with no
+  // sandbox backend the run is refused here, before any write or credential decrypt. The refusals
+  // a member or an administrator can fix come first: a connection (the cascade above, which also
+  // decides what the run carries) and the organization's model (`model_not_configured`, raised by
+  // `buildRunContext`). A local integration the run starts without (nothing to bind, switched off
+  // in the space) needs no sandbox.
+  if (
+    modelCascade &&
+    (await sandboxMissingFor(
+      agent.manifest as Record<string, unknown>,
+      { resolved: resolvedConnections },
+      manifestCache,
+    ))
+  ) {
+    assertSandboxBackend();
+  }
+
   // --- Step 3: Build run context ---
   let context;
   let plan;
-  let agentPackage: Buffer | null;
   let versionLabel: string | null;
   let versionRef: string;
   let proxyLabel: string | null;
@@ -530,7 +568,6 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     ({
       context,
       plan,
-      agentPackage,
       versionLabel,
       versionRef,
       proxyLabel,
@@ -605,22 +642,14 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     throw err;
   }
 
-  // --- Step 4: Mint sink credentials ---
-  // Every run — platform and remote — uses the same signed-event
-  // protocol. The container reads `APPSTRATE_SINK_URL` +
-  // `APPSTRATE_SINK_SECRET` from its env and POSTs CloudEvents back;
-  // the platform's event-ingestion pipeline is the single writer.
-  //
-  // The base URL comes from the orchestrator — `APP_URL` is a public
-  // hostname meant for OAuth redirects and CLI clients, not for
-  // container-to-platform traffic. Docker orchestrator resolves to the
-  // platform's Docker-network hostname (bridge-internal, survives
-  // container renames); process orchestrator resolves to loopback.
+  // --- Step 4: Mint the run's sink secret ---
+  // Every run — platform and remote — goes through the same event ingestion, which opens a
+  // run's sink from its row: the loop this process hosts reaches it in-process
+  // (`openInProcessEventSink`), so only the secret is kept, never the URLs.
   const env = getEnv();
-  const sinkBaseUrl = await getOrchestrator().resolvePlatformApiUrl();
   const sinkCredentials = mintSinkCredentials({
     runId,
-    appUrl: sinkBaseUrl,
+    appUrl: IN_PROCESS_PLATFORM_ORIGIN,
     ttlSeconds: env.REMOTE_RUN_SINK_DEFAULT_TTL_SECONDS,
   });
 
@@ -729,7 +758,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     runId,
     "progress",
     "progress",
-    "run created · starting containers",
+    "run created",
     { platform: true },
     "info",
   ).catch((err) => {
@@ -761,9 +790,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     agent,
     context,
     plan,
-    agentPackage,
     modelSource,
-    sinkCredentials,
     integrationsUnbound,
   }).catch((err) => {
     logger.error("Unhandled error in background run", {

@@ -17,6 +17,7 @@
 import type { ExecutionContext } from "../types/execution-context.ts";
 import { isFileField } from "@appstrate/afps-shared/file-field";
 import type { PromptViewUpload } from "./prompt-renderer.ts";
+import type { BundleSkill } from "./bundle-resources.ts";
 import { jsonText } from "@appstrate/afps-shared/json-text";
 
 /**
@@ -57,7 +58,10 @@ function formatFileSize(bytes: number): string {
 export interface PlatformPromptIntegration {
   id: string;
   description?: string;
-  /** Workspace-relative path of the member's `INTEGRATION.md`, when it ships one. */
+  /**
+   * Where the member's `INTEGRATION.md` is read, when it ships one: a workspace-relative path,
+   * or its URI when the run has no sandbox.
+   */
   location?: string;
 }
 
@@ -108,10 +112,12 @@ export interface PlatformPromptOptions {
    */
   workspaceTmpfsSizePercent?: number;
   /**
-   * The run executes inside the agent runtime image. Surfaces the tools the
-   * image bakes (the `- **Python**` and `- **PDF tools**` bullets). Omit
-   * where the agent runs on a host (a process backend, `appstrate run`): the
-   * bullets then render nothing rather than naming tools that may be absent.
+   * The run's tools execute in the `pi` runner image
+   * (`sandbox/runners/pi`, tools installed by its `agent-tools.sh`).
+   * Surfaces what that image bakes (the `- **Python**`, `- **PDF tools**`
+   * and `- **Shell tools**` bullets). Omit elsewhere (`appstrate run`, a
+   * runner in another image): the bullets then render nothing rather than
+   * naming tools that may be absent.
    */
   runsInAgentImage?: boolean;
   /**
@@ -159,6 +165,30 @@ export interface PlatformPromptOptions {
    * as a platform-managed section BEFORE the raw prompt.
    */
   deliverables?: boolean;
+
+  /**
+   * The run has no sandbox: no file system, shell or network of its own, only its tools. The
+   * prompt then says nothing of a container, workspace, disk, compute or deliverables, lists
+   * the skills itself (no runner announces them), and has every document (skill, integration
+   * doc, input file) read by URI with `readTool`. Absent: the sandbox prompt, unchanged.
+   */
+  noSandbox?: {
+    readTool: string;
+    skills: ReadonlyArray<BundleSkill>;
+  };
+
+  /**
+   * The run's workspace is a sandbox the loop reaches through its tools, not the
+   * directory it runs in. The prompt then names no container of the loop's own,
+   * lists the skills itself (no runner announces them) at their path in the
+   * workspace, has every file (skill, integration doc, input file) read with
+   * `readTool`, and gives every path relative to the workspace root. Exclusive
+   * with {@link noSandbox}.
+   */
+  sandbox?: {
+    readTool: string;
+    skills: ReadonlyArray<BundleSkill>;
+  };
 }
 
 // The context-free-filename vocabulary lives in `@appstrate/core/naming`: three
@@ -192,92 +222,16 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   // --- System identity & environment ---
   sections.push("## System\n");
   sections.push(`You are an AI agent running on the ${platformName} platform.`);
-  sections.push("You execute a specific task inside an isolated, ephemeral container.\n");
-
-  sections.push("### Environment");
-  sections.push(
-    "- **Ephemeral container**: This container is destroyed when your run ends. " +
-      "Any files you create, modifications you make, or data you store on the filesystem will be permanently lost. " +
-      "Do NOT rely on the filesystem for persistence.",
-  );
-  sections.push(
-    "- **Network access**: Outbound HTTP/HTTPS is available. " +
-      "Use `curl`, `fetch`, or any HTTP client to call public APIs and websites directly.",
-  );
-  // What the runtime image bakes. Stating the Python libraries stops agents
-  // (and weaker models especially) from running speculative `pip install`
-  // steps or spiralling on ModuleNotFoundError before trying the import.
-  if (opts.runsInAgentImage) {
-    sections.push(
-      "- **Python**: `python3` is available with common data libraries pre-installed " +
-        "(`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`). Import them directly — no `pip install` needed. " +
-        "Nothing else is installed: for any other package, run `pip install` before the first import " +
-        "(it takes a few seconds; the environment is discarded when the run ends).",
-    );
-    sections.push(
-      "- **PDF tools**: `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` (poppler) are installed. " +
-        "Prefer `pdftotext` to extract the text of a PDF.",
-    );
-    sections.push(
-      "- **Shell tools**: `file`, `zip`, `unzip`, `git` and `curl` are installed. " +
-        "You are not root: system packages cannot be added during the run.",
-    );
+  if (opts.noSandbox && opts.sandbox) {
+    throw new Error("renderPlatformPrompt: `noSandbox` and `sandbox` are exclusive");
   }
-  if (opts.timeoutSeconds) {
-    sections.push(
-      `- **Timeout**: You have ${opts.timeoutSeconds} seconds to complete this task. ` +
-        "Work efficiently and output your result promptly.",
-    );
+  if (opts.noSandbox) {
+    renderNoSandboxEnvironment(sections, opts);
+  } else if (opts.sandbox) {
+    renderRemoteSandboxEnvironment(sections, opts);
+  } else {
+    renderSandboxEnvironment(sections, opts);
   }
-  // Workspace bullet — only mention `./files/` when uploads are actually
-  // wired. Surfacing it unconditionally caused agents with no file fields to
-  // burn tokens listing an empty directory and hypothesising about missing
-  // attachments. The matching `## Files` section below is also gated on
-  // `opts.uploads`, so the two stay consistent.
-  const hasUploads = (opts.uploads?.length ?? 0) > 0;
-  sections.push(
-    "- **Workspace**: Your current working directory is the agent workspace. " +
-      (hasUploads
-        ? "Input files are available under `./files/` (relative to cwd) and listed in the `## Files` section below. "
-        : "") +
-      "You may use the filesystem for temporary processing during this run only.",
-  );
-  // Disk bullet. The workspace bullet above invites filesystem
-  // use; without the cap next to it, a dependency install can die with ENOSPC
-  // mid-run. MB takes precedence if a caller accidentally supplies both
-  // backend representations, keeping the output deterministic.
-  if (opts.workspaceTmpfsSizeMb) {
-    sections.push(
-      `- **Disk**: the workspace is a RAM-backed tmpfs capped at ${opts.workspaceTmpfsSizeMb} MB. ` +
-        "Keep dependency installs, clones and other bulky scratch work under `/tmp`, " +
-        "outside this workspace cap. Write user deliverables under `./outputs/`.",
-    );
-  } else if (opts.workspaceTmpfsSizePercent) {
-    sections.push(
-      `- **Disk**: the writable root, including the workspace, is a RAM-backed tmpfs capped at ${opts.workspaceTmpfsSizePercent}% of guest RAM. ` +
-        "All writes consume guest RAM shared with the agent, system, and sidecar. " +
-        "Keep installations, clones, and verification artifacts lean; " +
-        "write user deliverables under `./outputs/`.",
-    );
-  }
-  if (opts.agentResources?.semantics === "limits") {
-    sections.push(
-      `- **Compute**: hard container limits: ${opts.agentResources.memoryMb} MiB RAM and ` +
-        `${opts.agentResources.cpu} vCPU quota. ` +
-        (opts.workspaceTmpfsSizeMb
-          ? "The RAM-backed workspace counts toward this container RAM limit. "
-          : "") +
-        "Exceeding the memory limit can kill a process " +
-        "(often exit 137); fit installations and verification work within this budget.",
-    );
-  } else if (opts.agentResources?.semantics === "sizing") {
-    sections.push(
-      `- **Compute**: agent sizing budget: ${opts.agentResources.memoryMb} MiB RAM and ` +
-        `${opts.agentResources.cpu} vCPU. The microVM adds or shares capacity for the system ` +
-        "and sidecar, so the total visible capacity may be higher; keep agent work within this budget.",
-    );
-  }
-  sections.push("");
 
   // --- Communication contract ---
   // The platform parses ONLY the typed events your tools emit. Plain
@@ -324,20 +278,51 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   // set, and the Communication contract above already states the only
   // platform invariant the model can't infer from `tools/list`. Skills are
   // not listed either: Pi announces them itself (`<available_skills>`, from
-  // each SKILL.md frontmatter), and a second list could only disagree.
+  // each SKILL.md frontmatter), and a second list could only disagree. A run
+  // without a sandbox has no skills directory for Pi to read: it is the one
+  // case the prompt lists them.
 
   // --- Integrations ---
   // The runner has no catalog of its own for these, so this one mirrors
   // Pi's skills catalog: tools are advertised via MCP `tools/list` under
   // `{ns}__*`, and `<location>` discloses the integration's
   // `INTEGRATION.md` for the agent to read on demand.
+  // Without a sandbox no runner announces the skills, so the prompt does, in Pi's own shape.
+  // Nor does it when the workspace is a sandbox the loop reaches through its tools.
+  const listedSkills = opts.noSandbox ?? opts.sandbox;
+  if (listedSkills && listedSkills.skills.length > 0) {
+    sections.push("### Skills");
+    sections.push(
+      "The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, " +
+        `read its \`<location>\` with the ${inlineCode(listedSkills.readTool)} tool before acting. ` +
+        (opts.noSandbox
+          ? "The skill's other files are read the same way: replace `SKILL.md` in that URI with the file's path relative to the skill.\n"
+          : "The skill's other files sit beside it, in the same directory of your workspace (paths are relative to the workspace root).\n"),
+    );
+    sections.push("<available_skills>");
+    for (const skill of listedSkills.skills) {
+      sections.push("  <skill>");
+      sections.push(`    <name>${escapeXml(skill.name)}</name>`);
+      if (skill.description) {
+        sections.push(`    <description>${escapeXml(skill.description)}</description>`);
+      }
+      sections.push(`    <location>${escapeXml(skill.location)}</location>`);
+      sections.push("  </skill>");
+    }
+    sections.push("</available_skills>\n");
+  }
+
   if (opts.integrations && opts.integrations.length > 0) {
     sections.push("### Integrations");
     sections.push(
       "The following integrations are available in this run. Their tools are listed with your other tools, prefixed by the integration's namespace.",
     );
     sections.push(
-      "When an integration lists a `<location>`, read that file with your file-read tool before your first call to that integration's tools. The path is relative to your working directory.\n",
+      opts.noSandbox
+        ? `When an integration lists a \`<location>\`, read it with the ${inlineCode(opts.noSandbox.readTool)} tool before your first call to that integration's tools.\n`
+        : opts.sandbox
+          ? `When an integration lists a \`<location>\`, read that file with the ${inlineCode(opts.sandbox.readTool)} tool before your first call to that integration's tools. The path is relative to the workspace root.\n`
+          : "When an integration lists a `<location>`, read that file with your file-read tool before your first call to that integration's tools. The path is relative to your working directory.\n",
     );
     sections.push("<available_integrations>");
     for (const integ of opts.integrations) {
@@ -405,13 +390,26 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   // reference (`context_files`). Saying "uploaded" would be wrong there.
   if (opts.uploads && opts.uploads.length > 0) {
     sections.push("## Files\n");
-    sections.push("The following files are available on the local filesystem:\n");
+    sections.push(
+      opts.noSandbox
+        ? `The following files came with the run; read one with the ${inlineCode(opts.noSandbox.readTool)} tool, by its URI:\n`
+        : opts.sandbox
+          ? "The following files are in your workspace:\n"
+          : "The following files are available on the local filesystem:\n",
+    );
     for (const file of opts.uploads) {
+      const where = file.unreadable ? "not readable without a sandbox" : `→ \`${file.path}\``;
       sections.push(
-        `- **${file.name}** (${file.type || "unknown"}, ${formatFileSize(file.size)}) → \`${file.path}\``,
+        `- **${file.name}** (${file.type || "unknown"}, ${formatFileSize(file.size)}) ${where}`,
       );
     }
-    sections.push("\nRead the files directly from the filesystem (paths are relative to cwd).\n");
+    sections.push(
+      opts.noSandbox
+        ? ""
+        : opts.sandbox
+          ? `\nRead them with the ${inlineCode(opts.sandbox.readTool)} tool (paths are relative to the workspace root).\n`
+          : "\nRead the files directly from the filesystem (paths are relative to cwd).\n",
+    );
   }
 
   // --- Checkpoint ---
@@ -478,7 +476,8 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   // for the user; the platform sweeps `./outputs/` at finalize and publishes
   // each file as a durable run file. Rendered here — before the raw prompt
   // (and before Output Format) — so the raw user prompt stays strictly last.
-  if (opts.deliverables) {
+  // A run without a sandbox has no `./outputs/` to sweep.
+  if (opts.deliverables && !opts.noSandbox) {
     sections.push("## Deliverables\n");
     sections.push(
       "Write any file you produce for the user (generated documents, exports, data files) " +
@@ -541,4 +540,186 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   }
 
   return sections.join("\n") + "\n---\n\n" + opts.template;
+}
+
+/** The `## System` lines after the identity, for a run in a sandbox. */
+function renderSandboxEnvironment(sections: string[], opts: PlatformPromptOptions): void {
+  sections.push("You execute a specific task inside an isolated, ephemeral container.\n");
+
+  sections.push("### Environment");
+  sections.push(
+    "- **Ephemeral container**: This container is destroyed when your run ends. " +
+      "Any files you create, modifications you make, or data you store on the filesystem will be permanently lost. " +
+      "Do NOT rely on the filesystem for persistence.",
+  );
+  // Workspace bullet — only mention `./files/` when uploads are actually
+  // wired. Surfacing it unconditionally caused agents with no file fields to
+  // burn tokens listing an empty directory and hypothesising about missing
+  // attachments. The matching `## Files` section below is also gated on
+  // `opts.uploads`, so the two stay consistent.
+  const hasUploads = (opts.uploads?.length ?? 0) > 0;
+  renderMachineBullets(
+    sections,
+    opts,
+    CONTAINER_MACHINE,
+    "- **Workspace**: Your current working directory is the agent workspace. " +
+      (hasUploads
+        ? "Input files are available under `./files/` (relative to cwd) and listed in the `## Files` section below. "
+        : "") +
+      "You may use the filesystem for temporary processing during this run only.",
+  );
+  sections.push("");
+}
+
+/** How the machine bullets name the machine the run's tools act on. */
+interface MachineWording {
+  /** Owner of a hard RAM/CPU limit: `container`, `sandbox`. */
+  limitsOf: string;
+  /** The allocation a sizing budget is for: `agent`, `sandbox`. */
+  sizingOf: string;
+  /** What shares guest RAM with the writable root, after "shared with". */
+  guestRamSharedWith: string;
+  /** What the microVM adds or shares capacity for, beside the run's own work. */
+  microVmAlsoRuns: string;
+  /** The work the sizing budget bounds. */
+  sizedWork: string;
+}
+
+/** A loop running beside its workspace: the loop and its tools share one machine. */
+const CONTAINER_MACHINE: MachineWording = {
+  limitsOf: "container",
+  sizingOf: "agent",
+  guestRamSharedWith: "the agent, system, and sidecar",
+  microVmAlsoRuns: "the system and sidecar",
+  sizedWork: "agent work",
+};
+
+/** A sandbox the loop reaches through its tools: only the tools' work runs in it. */
+const SANDBOX_MACHINE: MachineWording = {
+  limitsOf: "sandbox",
+  sizingOf: "sandbox",
+  guestRamSharedWith: "everything running in the sandbox",
+  microVmAlsoRuns: "the system",
+  sizedWork: "your work",
+};
+
+/**
+ * The facts of the machine the run's tools act on, shared by the container
+ * and the sandbox forms: network, the tools the runtime image bakes, the
+ * timeout, the workspace (`workspaceBullet`), its disk cap and the compute
+ * allocation. Each line renders only from the option that states it.
+ */
+function renderMachineBullets(
+  sections: string[],
+  opts: PlatformPromptOptions,
+  machine: MachineWording,
+  workspaceBullet: string,
+): void {
+  sections.push(
+    "- **Network access**: Outbound HTTP/HTTPS is available. " +
+      "Use `curl`, `fetch`, or any HTTP client to call public APIs and websites directly.",
+  );
+  // What the runtime image bakes. Stating the Python libraries stops agents
+  // (and weaker models especially) from running speculative `pip install`
+  // steps or spiralling on ModuleNotFoundError before trying the import.
+  if (opts.runsInAgentImage) {
+    sections.push(
+      "- **Python**: `python3` is available with common data libraries pre-installed " +
+        "(`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`). Import them directly — no `pip install` needed. " +
+        "Nothing else is installed: for any other package, run `pip install` before the first import " +
+        "(it takes a few seconds; the environment is discarded when the run ends).",
+    );
+    sections.push(
+      "- **PDF tools**: `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` (poppler) are installed. " +
+        "Prefer `pdftotext` to extract the text of a PDF.",
+    );
+    sections.push(
+      "- **Shell tools**: `file`, `zip`, `unzip`, `git` and `curl` are installed. " +
+        "You are not root: system packages cannot be added during the run.",
+    );
+  }
+  if (opts.timeoutSeconds) {
+    sections.push(
+      `- **Timeout**: You have ${opts.timeoutSeconds} seconds to complete this task. ` +
+        "Work efficiently and output your result promptly.",
+    );
+  }
+  sections.push(workspaceBullet);
+  // Disk bullet. The workspace bullet above invites filesystem
+  // use; without the cap next to it, a dependency install can die with ENOSPC
+  // mid-run. MB takes precedence if a caller accidentally supplies both
+  // backend representations, keeping the output deterministic.
+  if (opts.workspaceTmpfsSizeMb) {
+    sections.push(
+      `- **Disk**: the workspace is a RAM-backed tmpfs capped at ${opts.workspaceTmpfsSizeMb} MB. ` +
+        "Keep dependency installs, clones and other bulky scratch work under `/tmp`, " +
+        "outside this workspace cap. Write user deliverables under `./outputs/`.",
+    );
+  } else if (opts.workspaceTmpfsSizePercent) {
+    sections.push(
+      `- **Disk**: the writable root, including the workspace, is a RAM-backed tmpfs capped at ${opts.workspaceTmpfsSizePercent}% of guest RAM. ` +
+        `All writes consume guest RAM shared with ${machine.guestRamSharedWith}. ` +
+        "Keep installations, clones, and verification artifacts lean; " +
+        "write user deliverables under `./outputs/`.",
+    );
+  }
+  if (opts.agentResources?.semantics === "limits") {
+    sections.push(
+      `- **Compute**: hard ${machine.limitsOf} limits: ${opts.agentResources.memoryMb} MiB RAM and ` +
+        `${opts.agentResources.cpu} vCPU quota. ` +
+        (opts.workspaceTmpfsSizeMb
+          ? `The RAM-backed workspace counts toward this ${machine.limitsOf} RAM limit. `
+          : "") +
+        "Exceeding the memory limit can kill a process " +
+        "(often exit 137); fit installations and verification work within this budget.",
+    );
+  } else if (opts.agentResources?.semantics === "sizing") {
+    sections.push(
+      `- **Compute**: ${machine.sizingOf} sizing budget: ${opts.agentResources.memoryMb} MiB RAM and ` +
+        `${opts.agentResources.cpu} vCPU. The microVM adds or shares capacity for ${machine.microVmAlsoRuns}, ` +
+        `so the total visible capacity may be higher; keep ${machine.sizedWork} within this budget.`,
+    );
+  }
+}
+
+/**
+ * The `## System` lines after the identity, for a run whose workspace is a
+ * sandbox reached through its tools: what the workspace is and how paths name
+ * it, then the facts of the sandbox's machine ({@link renderMachineBullets}).
+ */
+function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPromptOptions): void {
+  sections.push(
+    "You execute a specific task in an isolated, ephemeral workspace that you reach through your tools.\n",
+  );
+  sections.push("### Environment");
+  const hasUploads = (opts.uploads?.length ?? 0) > 0;
+  renderMachineBullets(
+    sections,
+    opts,
+    SANDBOX_MACHINE,
+    "- **Workspace**: your file and terminal tools act on the run's workspace; every path is relative to its root. " +
+      (hasUploads
+        ? "Input files are available under `files/` and listed in the `## Files` section below. "
+        : "") +
+      "The workspace is destroyed when your run ends: do NOT rely on it for persistence.",
+  );
+  sections.push("");
+}
+
+/**
+ * The `## System` lines after the identity, for a run without a sandbox: the timeout is the one
+ * fact of its environment the agent can act on; everything else it reaches through its tools.
+ */
+function renderNoSandboxEnvironment(sections: string[], opts: PlatformPromptOptions): void {
+  sections.push(
+    "You execute a specific task through your tools only: you have no file system, shell or network access of your own.\n",
+  );
+  if (opts.timeoutSeconds) {
+    sections.push("### Environment");
+    sections.push(
+      `- **Timeout**: You have ${opts.timeoutSeconds} seconds to complete this task. ` +
+        "Work efficiently and output your result promptly.",
+    );
+    sections.push("");
+  }
 }

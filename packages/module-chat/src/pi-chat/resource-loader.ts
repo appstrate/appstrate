@@ -9,5 +9,7 @@
  * session, the in-memory SessionManager — must name the SAME two paths, and
  * nothing gets to choose others.
  */
-export const PI_CHAT_CWD = "/tmp";
-export const PI_CHAT_AGENT_DIR = "/tmp/pi-chat";
+export {
+  HOSTED_SESSION_CWD as PI_CHAT_CWD,
+  HOSTED_SESSION_AGENT_DIR as PI_CHAT_AGENT_DIR,
+} from "@appstrate/runner-pi";

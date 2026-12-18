@@ -78,6 +78,7 @@ import { loadAttachmentImages } from "../src/pi-chat/attachment-inputs.ts";
 import { reachableSpace } from "./reachable-space.ts";
 import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "../src/skills.ts";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
+import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { PiChatUiStreamMapper } from "../src/pi-chat/ui-stream-mapper.ts";
 import type { FirstTurnTitleInput } from "../src/session-title.ts";
 import { spaceIdRefusal } from "@appstrate/core/mcp-spaces";
@@ -1549,6 +1550,7 @@ describe("handleChatStream", () => {
         async start(controller) {
           const { surfaceKey: _cached, ...platformMcp } = input.platformMcp;
           const tools = await buildPlatformMcpTools({
+            largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
             ...platformMcp,
             writeChunk: () => {},
             signal: new AbortController().signal,

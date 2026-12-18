@@ -21,6 +21,7 @@ import {
   RESOURCE_TEXT_MAX_BYTES,
 } from "@appstrate/mcp-transport";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
+import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import {
   MCP_SURFACE_CACHE_MAX_ENTRIES,
   MCP_SURFACE_CACHE_TTL_MS,
@@ -214,6 +215,7 @@ function buildTurn(
   fileDelivery: FileDelivery = { image: true, pdf: true },
 ) {
   return buildPlatformMcpTools({
+    largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
     url: MCP_URL,
     headers: { authorization: "Bearer loopback", "x-surface": surface },
     // Every file named here is the conversation's own: it names no space.

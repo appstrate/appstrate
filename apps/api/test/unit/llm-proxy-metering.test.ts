@@ -16,6 +16,7 @@ import {
   tapSseUsage,
   guardSseTeardown,
   drainProxyMetering,
+  awaitRunProxyMetering,
   forwardMeteredResponse,
   recordProxyUsage,
   UNPARSED_USAGE_REQUEST_ID_PREFIX,
@@ -522,8 +523,8 @@ describe("forwardMeteredResponse — aliased error synthesis and header allowlis
     alias: "appstrate-medium",
     real: "deepseek-SECRET",
     // The gateway PROXIES: its caller already speaks the backing's protocol,
-    // so both fields carry the same shape (unlike the sidecar on an aliased
-    // agent run, whose client speaks `pi-messages`).
+    // so both fields carry the same shape (unlike an aliased agent run, whose
+    // loop speaks `pi-messages`).
     clientApiShape: "anthropic-messages" as const,
     backingApiShape: "anthropic-messages" as const,
   };
@@ -1052,6 +1053,79 @@ describe("drainProxyMetering", () => {
     await drain;
     expect(drained).toBe(true);
     expect(recorded.map((r) => r.usage)).toEqual([{ inputTokens: 5, outputTokens: 3 }]);
+  });
+});
+
+describe("awaitRunProxyMetering", () => {
+  /** A streamed call of `runId`, read to its end, whose usage write waits for `release`. */
+  async function streamedCallMeteredLater(runId: string) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const recorded: RecordUsageInputs[] = [];
+    const res = await forwardMeteredResponse(
+      new Response(streamFrom(['data: {"usage":{"prompt_tokens":5,"completion_tokens":3}}\n\n']), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      }),
+      openaiCompletionsAdapter,
+      makeCtx({ runId }),
+      {
+        recordUsage: async (inputs) => {
+          await gate;
+          recorded.push(inputs);
+        },
+      },
+    );
+    await readAll(res.body!);
+    return { release, recorded };
+  }
+
+  it("waits for the run's own calls only", async () => {
+    const mine = await streamedCallMeteredLater("run_await_mine");
+    const other = await streamedCallMeteredLater("run_await_other");
+
+    let outcome: { pending: number; drained: boolean } | undefined;
+    const wait = awaitRunProxyMetering("run_await_mine", 1_000).then((o) => (outcome = o));
+    await Bun.sleep(20);
+    expect(outcome).toBeUndefined();
+
+    mine.release();
+    await wait;
+    expect(outcome).toEqual({ pending: 1, drained: true });
+    expect(mine.recorded).toHaveLength(1);
+    // The other run's call is still in flight, and was not awaited.
+    expect(other.recorded).toHaveLength(0);
+    other.release();
+    expect(await awaitRunProxyMetering("run_await_other", 1_000)).toEqual({
+      pending: 1,
+      drained: true,
+    });
+  });
+
+  it("gives up at its bound on a stuck call, and says so", async () => {
+    const warnSpy = spyOn(logger, "warn").mockImplementation(() => {});
+    try {
+      const stuck = await streamedCallMeteredLater("run_await_stuck");
+      expect(await awaitRunProxyMetering("run_await_stuck", 20)).toEqual({
+        pending: 1,
+        drained: false,
+      });
+      expect(warnSpy).toHaveBeenCalledWith(
+        "llm-proxy: run finalized with proxy metering still in flight — re-cached when it lands",
+        { runId: "run_await_stuck", pending: 1, timeoutMs: 20 },
+      );
+      stuck.release();
+      expect((await awaitRunProxyMetering("run_await_stuck", 1_000)).drained).toBe(true);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("returns at once for a run with nothing in flight", async () => {
+    expect(await awaitRunProxyMetering("run_await_idle", 1_000)).toEqual({
+      pending: 0,
+      drained: true,
+    });
   });
 });
 

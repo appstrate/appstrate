@@ -13,6 +13,12 @@ const PUBLISH_MAX_RETRIES = 3;
 const PUBLISH_BASE_DELAY_MS = 100;
 
 const inFlight = new Map<string, AbortController>();
+/**
+ * The runs whose agent loop executes inside THIS process rather than in a container or on a
+ * remote host. Only this process can keep such a run alive, so only it may vouch for it: the
+ * platform stop finalises these, and the shutdown gate lets their model calls through.
+ */
+const hosted = new Map<string, Promise<void>>();
 
 export function trackRun(runId: string): AbortController {
   const controller = new AbortController();
@@ -22,6 +28,37 @@ export function trackRun(runId: string): AbortController {
 
 export function untrackRun(runId: string): void {
   inFlight.delete(runId);
+}
+
+/**
+ * Records that this process hosts `runId`'s loop. Returns the idempotent unregister, called once
+ * the loop has released everything it held.
+ */
+export function registerHostedRun(runId: string): () => void {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  hosted.set(runId, promise);
+  return () => {
+    if (hosted.get(runId) === promise) hosted.delete(runId);
+    resolve();
+  };
+}
+
+/** Settles once the loop of `runId` this process hosts is released; undefined when it hosts none. */
+export function hostedRunReleased(runId: string): Promise<void> | undefined {
+  return hosted.get(runId);
+}
+
+export function isHostedRun(runId: string): boolean {
+  return hosted.has(runId);
+}
+
+export function listHostedRuns(): string[] {
+  return [...hosted.keys()];
+}
+
+/** Aborts the run's signal in this process only, without asking the other instances. */
+export function abortLocalRun(runId: string): void {
+  inFlight.get(runId)?.abort();
 }
 
 export function abortRun(runId: string): void {
@@ -69,7 +106,9 @@ export async function initCancelSubscriber(): Promise<void> {
       await getPubSub()
     ).subscribe(CANCEL_CHANNEL, (runId: string) => {
       const controller = inFlight.get(runId);
-      if (controller) {
+      // The channel also hands this instance its own stop requests, already applied by
+      // `abortRun`: only a run still going here is stopped by another instance's request.
+      if (controller && !controller.signal.aborted) {
         logger.info("Aborting run on a cross-instance stop request", { runId });
         controller.abort();
       }
@@ -94,16 +133,27 @@ export async function stopCancelSubscriber(): Promise<void> {
   }
 }
 
-/** Wait for all in-flight runs to complete, up to timeoutMs. Returns true if all drained. */
-export async function waitForInFlight(timeoutMs: number): Promise<boolean> {
-  if (inFlight.size === 0) return true;
-
+/**
+ * Wait for the in-flight runs to complete, up to timeoutMs. Returns true if all drained. The runs
+ * `parked` names (waiting at the closed run gate, which will never start them) are not waited for:
+ * the platform stop finalises them.
+ */
+export async function waitForInFlight(
+  timeoutMs: number,
+  parked: () => readonly string[] = () => [],
+): Promise<boolean> {
+  const running = () => {
+    const skip = new Set(parked());
+    let count = 0;
+    for (const runId of inFlight.keys()) if (!skip.has(runId)) count++;
+    return count;
+  };
   const deadline = Date.now() + timeoutMs;
   const pollInterval = 500;
 
-  while (inFlight.size > 0 && Date.now() < deadline) {
+  while (running() > 0 && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, pollInterval));
   }
 
-  return inFlight.size === 0;
+  return running() === 0;
 }

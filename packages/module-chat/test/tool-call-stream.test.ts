@@ -18,6 +18,7 @@ import { bindExternalStoreMessage, type ThreadMessage } from "@assistant-ui/reac
 import type { ExtensionAPI } from "@appstrate/runner-pi";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
+import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { PiChatUiStreamMapper } from "../src/pi-chat/ui-stream-mapper.ts";
 import type { AgentSessionEvent } from "../src/pi-chat/pi-events.ts";
 import { activityGroupOf, conversationTools } from "../src/ui/conversation-tools.ts";
@@ -308,6 +309,7 @@ describe("a call_integration_tool call's outcome", () => {
       (params) => OUTCOMES[String(params.arguments?.tool)]!.answer,
     );
     const built = await buildPlatformMcpTools({
+      largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
       ...mcp,
       headers: {},
       organization: inertTurnSpaces(),

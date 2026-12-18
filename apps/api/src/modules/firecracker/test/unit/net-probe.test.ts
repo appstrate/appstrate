@@ -37,8 +37,7 @@ function fakeLogger(): {
 }
 
 // Bun's `typeof fetch` carries a `preconnect` member these one-shot mocks
-// never need, so cast at the assignment boundary (same pattern as
-// llm-proxy.test.ts / integration-connections.ts).
+// never need, so cast at the assignment boundary.
 /** fetch that always resolves (host CAN reach the platform). */
 const reachableFetch = (async () => new Response("ok", { status: 200 })) as unknown as typeof fetch;
 /** fetch that always rejects (host CANNOT reach the platform). */

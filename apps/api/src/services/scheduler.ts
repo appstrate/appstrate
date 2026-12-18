@@ -406,11 +406,15 @@ export async function initScheduleWorker(): Promise<void> {
   }
 }
 
-/** Shutdown schedule worker and queue. */
+/**
+ * Shutdown schedule worker and queue. Called when the process starts stopping, so it drains
+ * nothing: a fire not yet started would only create a run the stop then cuts. BullMQ keeps such a
+ * fire in Redis for the next process; the in-memory queue loses it, as it does at exit anyway.
+ */
 export async function shutdownScheduleWorker(): Promise<void> {
   const queue = await scheduleQueue?.catch(() => null);
   scheduleQueue = null;
-  await queue?.shutdown();
+  await queue?.shutdown(0);
   logger.info("Schedule worker stopped");
 }
 

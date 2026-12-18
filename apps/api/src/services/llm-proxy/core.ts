@@ -140,8 +140,8 @@ export class LlmProxyModelApiMismatchError extends Error {
  * Thrown when an OAuth-subscription model is requested through this generic
  * gateway. The gateway forges nothing — a raw bearer alone won't satisfy a
  * subscription upstream — so subscription providers have no path here.
- * Subscription models are served exclusively by the Pi engine (in-process chat
- * engine + sidecar bearer-swap for runs), where pi-ai emits the provider's own
+ * Subscription models are served exclusively by the Pi engine (the in-process
+ * chat engine, and a run's loop holding its subscription token), where pi-ai emits the provider's own
  * subscription request shape.
  */
 export class LlmProxyUnsupportedSubscriptionError extends Error {
@@ -171,7 +171,7 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
   // No fingerprint forging: an OAuth-subscription provider has no path through
   // this generic gateway (a bare bearer won't satisfy a subscription upstream).
   // Subscription chat runs on the in-process Pi engine (module-chat), not here;
-  // subscription runs go through the sidecar's oauth gateway. Reject them here.
+  // a subscription run's loop calls its upstream directly. Reject them here.
   if (getModelProvider(resolved.providerId)?.authMode === "oauth2") {
     throw new LlmProxyUnsupportedSubscriptionError(resolved.providerId);
   }
@@ -187,12 +187,10 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
   // in error prose). Rewrite it back to the alias on every response branch —
   // and on the cached body — so a caller of `/api/llm-proxy/*` (incl. a
   // dashboard `jwt_user`) never sees the backing. The request `model` was
-  // already rewritten alias→real by `request.rewriteModel` above. This mirrors
-  // the in-container sidecar path; both share `@appstrate/core/model-swap`.
+  // already rewritten alias→real by `request.rewriteModel` above (`@appstrate/core/model-swap`).
   //
   // Both protocol fields carry the SAME shape here, and that is the honest
-  // statement of what this boundary does: unlike the sidecar (which terminates
-  // the container's canonical dialect and re-originates), the gateway PROXIES —
+  // statement of what this boundary does: the gateway PROXIES —
   // its caller already speaks the backing's protocol, so there is no backing
   // catalog to carry and no model record to rebuild.
   const swap: ModelSwap | null = resolved.aliased

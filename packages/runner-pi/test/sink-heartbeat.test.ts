@@ -2,7 +2,7 @@
 
 /**
  * Unit tests for `startSinkHeartbeat` — the runner-side liveness
- * keep-alive used by both the CLI and the runtime-pi container.
+ * keep-alive `appstrate run` keeps while it reports to a platform.
  *
  * The helper's job is narrow:
  *   - fire a signed POST against the heartbeat URL on a jittered

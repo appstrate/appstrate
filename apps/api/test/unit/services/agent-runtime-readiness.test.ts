@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Unit tests for agent-runtime readiness: the flag tracks a successful orchestrator
+ * Unit tests for agent-runtime readiness: the flag tracks a successful sandbox backend
  * `initialize()` (#1129). Retry mechanics are covered by the retry helper's suite.
  */
 
@@ -21,8 +21,8 @@ async function waitFor(predicate: () => boolean, timeoutMs = 2_000): Promise<voi
   }
 }
 
-/** Fake orchestrator whose `initialize()` fails its first `failures` calls. */
-function flakyOrchestrator(failures: number) {
+/** Fake backend whose `initialize()` fails its first `failures` calls. */
+function flakyBackend(failures: number) {
   const fake = {
     calls: 0,
     initialize: async (): Promise<void> => {
@@ -56,21 +56,26 @@ describe("agent runtime readiness", () => {
   });
 
   it("becomes ready once initialize() succeeds", async () => {
-    const orchestrator = flakyOrchestrator(1);
+    const backend = flakyBackend(1);
 
-    await initializeAgentRuntime(orchestrator, fast);
+    await initializeAgentRuntime(backend, fast);
     expect(isAgentRuntimeReady()).toBe(false);
 
     await waitFor(isAgentRuntimeReady);
-    expect(orchestrator.calls).toBe(2);
+    expect(backend.calls).toBe(2);
   });
 
   it("stays not ready while initialize() keeps failing (fail-closed)", async () => {
-    const orchestrator = flakyOrchestrator(Infinity);
+    const backend = flakyBackend(Infinity);
 
-    await initializeAgentRuntime(orchestrator, fast);
-    await waitFor(() => orchestrator.calls >= 4);
+    await initializeAgentRuntime(backend, fast);
+    await waitFor(() => backend.calls >= 4);
 
     expect(isAgentRuntimeReady()).toBe(false);
+  });
+
+  it("is ready at once on an instance without a sandbox backend", async () => {
+    await initializeAgentRuntime(null, fast);
+    expect(isAgentRuntimeReady()).toBe(true);
   });
 });

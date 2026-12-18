@@ -47,7 +47,7 @@ import {
 } from "../../../src/services/package-items/config.ts";
 // By path, as `mcp-read-skill.test.ts` does: the minting secret is process-local
 // to the module instance whose auth strategy the app registered.
-import { mintMcpLoopbackToken } from "../../../../../packages/module-chat/src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import type { InjectedSkills } from "@appstrate/core/chat-contract";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
 
