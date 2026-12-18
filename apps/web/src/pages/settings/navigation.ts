@@ -27,7 +27,7 @@ import {
   type RoutePath,
   type SettingsScope,
 } from "../../lib/route-access";
-import { SCOPE_LABEL_KEYS, SETTINGS_TABS, settingsTabsAt } from "../../lib/settings-surface";
+import { SETTINGS_TABS, settingsTabsAt } from "../../lib/settings-surface";
 
 /** What a pattern's `:org` and `:space` segments are filled with. */
 export interface SettingsAddressScope {
@@ -60,7 +60,6 @@ export interface SettingsNavItem {
 
 export interface SettingsNavSection {
   scope: SettingsScope;
-  labelKey: string;
   items: SettingsNavItem[];
 }
 
@@ -100,6 +99,9 @@ const ENTRIES: Record<SettingsScope, readonly EntryDef[]> = {
   ],
 };
 
+/** How many entries a space's settings declare: the row of tabs their head holds while loading. */
+export const SPACE_SETTINGS_ENTRY_COUNT = ENTRIES.workspace.length;
+
 /**
  * The rail as drawn for `scopes`: entries whose route `RouteGate` refuses (feature, team space,
  * permission) are gone, empty sections too. An entry with tabs stays while one of its tabs is
@@ -120,11 +122,7 @@ export function visibleSettingsSections(
     return canReach(pattern) ? { to: addressOf(pattern, address), pattern, icon, labelKey } : null;
   };
   return scopes
-    .map((scope) => ({
-      scope,
-      labelKey: SCOPE_LABEL_KEYS[scope],
-      items: ENTRIES[scope].map(itemOf).filter((item) => item !== null),
-    }))
+    .map((scope) => ({ scope, items: ENTRIES[scope].map(itemOf).filter((item) => item !== null) }))
     .filter((section) => section.items.length > 0);
 }
 

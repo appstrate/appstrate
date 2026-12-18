@@ -167,8 +167,8 @@ test("a form that outlives a space switch drops its draft and stays guarded", as
   await expect(name).toHaveValue(target.name);
   await expect(save).toHaveCount(0);
   await name.fill("Draft after the switch");
-  // The space's settings are the Studio sidebar's « Espace de travail » group.
-  await page.locator("#app-sidebar").getByRole("link", { name: "Membres", exact: true }).click();
+  // The space's settings pages are the row of tabs under the page's title.
+  await page.getByRole("tab", { name: "Membres", exact: true }).click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Annuler", exact: true }).click();
   await expect(name).toHaveValue("Draft after the switch");

@@ -54,6 +54,9 @@ const MenuSheetContext = React.createContext<MenuSheet | null>(null);
 /** On a sheet, the id of the sub-menu: the level its trigger opens. */
 const SubSheetContext = React.createContext<string | undefined>(undefined);
 
+/** From `md` up, closes the whole menu, its open sub-menus with it. */
+const MenuCloseContext = React.createContext<() => void>(() => {});
+
 interface DropdownMenuProps {
   open?: boolean;
   defaultOpen?: boolean;
@@ -68,6 +71,8 @@ function DropdownMenu({ open, defaultOpen, onOpenChange, modal, children }: Drop
   const [name, setName] = React.useState("");
   const [level, setLevel] = React.useState<SheetLevel | null>(null);
   const [slot, setSlot] = React.useState<HTMLElement | null>(null);
+  const actions = React.useRef<MenuPrimitive.Root.Actions>(null);
+  const close = React.useCallback(() => actions.current?.close(), []);
   if (!mobile) {
     return (
       <MenuPrimitive.Root
@@ -75,8 +80,9 @@ function DropdownMenu({ open, defaultOpen, onOpenChange, modal, children }: Drop
         defaultOpen={defaultOpen}
         onOpenChange={onOpenChange}
         modal={modal}
+        actionsRef={actions}
       >
-        {children}
+        <MenuCloseContext.Provider value={close}>{children}</MenuCloseContext.Provider>
       </MenuPrimitive.Root>
     );
   }
@@ -132,14 +138,24 @@ function DropdownMenuSubTrigger({
   className,
   variant,
   inset,
+  closeOnClick = false,
+  onPointerDown,
+  onClick,
   children,
   ...props
 }: WithClassName<MenuPrimitive.SubmenuTrigger.Props> & {
   inset?: boolean;
   variant?: "default" | "destructive";
+  /**
+   * From `md` up, a mouse or pen click is an item's press (`onClick`, a link `render` followed, the menu
+   * closed); a key, a screen reader or a touch opens the sub-menu, as WAI-ARIA's menu pattern does.
+   */
+  closeOnClick?: boolean;
 }) {
   const sheet = React.useContext(MenuSheetContext);
   const id = React.useContext(SubSheetContext);
+  const close = React.useContext(MenuCloseContext);
+  const pointerType = React.useRef<string | undefined>(undefined);
   if (sheet && id) {
     const marks = Object.fromEntries(
       Object.entries(props).filter(([key]) => key.startsWith("data-")),
@@ -150,7 +166,9 @@ function DropdownMenuSubTrigger({
         data-sheet-level={id}
         disabled={props.disabled}
         className={cn(variant === "destructive" && DESTRUCTIVE_ITEM, className)}
-        onClick={(event) => sheet.setLevel({ id, title: triggerName(event.currentTarget) })}
+        onClick={(event) =>
+          sheet.setLevel({ id, title: triggerName(event.currentTarget, props.label) })
+        }
       >
         {children}
       </SheetMenuLevelRow>
@@ -165,6 +183,19 @@ function DropdownMenuSubTrigger({
         className,
       )}
       {...props}
+      onPointerDown={(event) => {
+        // A screen reader's synthesized press holds no button, as Base UI's `useClick` reads it.
+        pointerType.current = event.buttons === 0 ? undefined : event.pointerType;
+        onPointerDown?.(event);
+      }}
+      onClick={(event) => {
+        if (!closeOnClick) return onClick?.(event);
+        // A key's click has no `detail`; Base UI ignores a mouse press here and opens on the others.
+        const mouseLike = pointerType.current === "mouse" || pointerType.current === "pen";
+        if (!mouseLike || event.detail === 0) return event.preventDefault();
+        onClick?.(event);
+        close();
+      }}
     >
       {children}
       <ChevronRight className="ml-auto" />
