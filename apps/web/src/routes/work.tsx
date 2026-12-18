@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Work table, under `/o/:org/s/:space`: the chat and the Studio, its space settings pages
- * (the sidebar's group « Espace », « Réglages »), and an unknown page of a space. It mounts the
- * Work shell once, as its layout. Access: `./access/work.ts`.
+ * The Work table, under `/o/:org/s/:space`: the chat and the Studio, its space settings pages, and
+ * an unknown page of a space. It mounts the Work shell once, as its layout. Access:
+ * `./access/work.ts`.
  *
  * One address outside a space is the table's too: the organization's bare address (`/o/:org`),
  * which is no page but a redirect to the organization's home in a space, a Work address. It sits

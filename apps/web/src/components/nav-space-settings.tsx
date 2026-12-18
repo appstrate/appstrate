@@ -1,19 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Studio sidebar's one entry to a space's settings, in a group « Espace » after Construire,
- * drawn as the other groups are (a heading, no rule). In a space, « Réglages » opens the settings
- * index and a « ⋯ » lists its pages; its tooltip, its menu's title and its accessible name keep
- * « Réglages de l'espace », since the heading is hidden on the collapsed bar and is no part of the
- * link's name. In « Tous les espaces », « Réglages d'un espace » has no page of its own and opens a
- * menu of the spaces whose settings the caller reaches, each page judged in that space: a space
- * opens its settings index, its submenu its pages. Absent when no page qualifies.
+ * The Studio sidebar's group « Espace ». In a space, « Réglages » opens the space's settings and a
+ * « ⋯ » lists their pages; under « Tous les espaces », « Réglages d'un espace » opens a menu of the
+ * spaces whose settings the caller reaches, a space leading to its settings, its submenu to its pages.
  */
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Check, Ellipsis, LayoutGrid, Settings } from "lucide-react";
-import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { cn } from "@appstrate/ui/cn";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,24 +22,28 @@ import {
   DropdownMenuTrigger,
 } from "@appstrate/ui/components/dropdown-menu";
 import {
+  SIDEBAR_REVEAL_ON_HOVER,
   SidebarGroup,
   SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarMenuSkeleton,
 } from "@appstrate/ui/components/sidebar";
 import { ALL_SPACES } from "../lib/addresses";
 import { isUnder } from "../lib/route-access";
-import { settingsIndexOf, type SettingsNavItem } from "../pages/settings/navigation";
-import { useCanReach } from "../hooks/use-can-reach";
-import { useAddress, useOrgPath, useOrgSlug } from "../hooks/use-scope";
+import { spaceLabel } from "../lib/space-label";
+import type { SettingsNavItem } from "../pages/settings/navigation";
+import { useSettingsAddress } from "../pages/settings/use-settings-shell";
+import { useAddress } from "../hooks/use-scope";
 import { useSpaces } from "../hooks/use-spaces";
-import { useSpaceSettingsPages, useSpacesSettingsPages } from "../hooks/use-space-settings-pages";
+import {
+  useAllSpacesSettingsMenu,
+  useWorkingSpaceSettingsPages,
+} from "../hooks/use-space-settings-pages";
 import { SpaceName } from "./space-name";
 
-/** Bounded under the viewport's room: a long list scrolls instead of leaving the screen. */
+/** At most 24rem tall within the room the viewport leaves, so a long list scrolls. */
 const MENU_CLASS = "max-h-[min(24rem,var(--available-height))] min-w-56 md:max-w-72";
 
 /** A space's pages as menu links, the page on screen checked as the other menus mark theirs. */
@@ -65,18 +65,18 @@ function PageLinks({ items, current }: { items: SettingsNavItem[]; current?: Set
 function InSpaceEntry({ spaceId }: { spaceId: string }) {
   const { t } = useTranslation();
   const { pathname } = useLocation();
-  const org = useOrgSlug() ?? undefined;
-  const { items, current } = useSpaceSettingsPages();
   const space = useSpaces().data?.find((s) => s.id === spaceId);
+  const index = useSettingsAddress().index("workspace");
+  const { items, current } = useWorkingSpaceSettingsPages();
   if (items.length === 0) return null;
-  const index = settingsIndexOf("workspace", { org, space: spaceId });
   const active = isUnder(pathname, index);
-  const label = t("nav.spaceSettings");
+  const label = t("workspaceSettings.title", { ns: "settings" });
   return (
     <EntryFrame>
       <SidebarMenuButton
         isActive={active}
         tooltip={label}
+        // The group's heading is no part of the link's name: it names itself, « Réglages » its prefix.
         render={<Link to={index} aria-label={label} aria-current={active ? "page" : undefined} />}
       >
         <Settings />
@@ -110,10 +110,7 @@ function InSpaceEntry({ spaceId }: { spaceId: string }) {
  */
 function AllSpacesEntry() {
   const { t } = useTranslation();
-  const canReach = useCanReach();
-  const orgPath = useOrgPath();
-  const org = useOrgSlug() ?? undefined;
-  const spaces = useSpacesSettingsPages();
+  const { spaces, orgSpacesHref } = useAllSpacesSettingsMenu();
   if (spaces.length === 0) return null;
   const label = t("nav.settingsOfASpace");
   return (
@@ -124,15 +121,16 @@ function AllSpacesEntry() {
           <span className="min-w-0 flex-1 truncate">{label}</span>
           <Ellipsis
             aria-hidden
-            className="desktop-pointer:opacity-0 desktop-pointer:group-hover/menu-item:opacity-100 desktop-pointer:group-focus-within/menu-item:opacity-100 desktop-pointer:group-has-[[data-popup-open]]/menu-item:opacity-100 ml-auto transition-opacity group-data-[collapsible=icon]:hidden"
+            className={cn(SIDEBAR_REVEAL_ON_HOVER, "ml-auto transition-opacity")}
           />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="right" align="start" sheetTitle={label} className={MENU_CLASS}>
-          {spaces.map(({ space, items }) => (
+          {spaces.map(({ space, index, items }) => (
             <DropdownMenuSub key={space.id}>
               <DropdownMenuSubTrigger
                 closeOnClick
-                render={<Link to={settingsIndexOf("workspace", { org, space: space.id })} />}
+                label={spaceLabel(space, t)}
+                render={<Link to={index} />}
               >
                 <SpaceName space={space} size="md" />
               </DropdownMenuSubTrigger>
@@ -141,10 +139,10 @@ function AllSpacesEntry() {
               </DropdownMenuSubContent>
             </DropdownMenuSub>
           ))}
-          {canReach("/o/:org/settings/spaces") && (
+          {orgSpacesHref && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuLinkItem render={<Link to={orgPath("settings/spaces")} />}>
+              <DropdownMenuLinkItem render={<Link to={orgSpacesHref} />}>
                 <LayoutGrid />
                 {t("nav.allOrgSpaces")}
               </DropdownMenuLinkItem>
@@ -157,33 +155,15 @@ function AllSpacesEntry() {
 }
 
 /** A group « Espace » after Construire, headed as Activité and Construire are (`NavOrg`). */
-function EntryFrame({ heading, children }: { heading?: ReactNode; children: ReactNode }) {
+function EntryFrame({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   return (
     <SidebarGroup>
-      {heading ?? <SidebarGroupLabel>{t("nav.section.space")}</SidebarGroupLabel>}
+      <SidebarGroupLabel>{t("nav.section.space")}</SidebarGroupLabel>
       <SidebarMenu>
         <SidebarMenuItem>{children}</SidebarMenuItem>
       </SidebarMenu>
     </SidebarGroup>
-  );
-}
-
-/**
- * The group's place while the permissions load, its heading drawn as `NavOrg` draws the other
- * groups', so the sidebar does not move when it lands.
- */
-export function NavSpaceSettingsSkeleton() {
-  return (
-    <EntryFrame
-      heading={
-        <div className="flex h-8 items-center px-2">
-          <Skeleton className="h-3 w-20" />
-        </div>
-      }
-    >
-      <SidebarMenuSkeleton showIcon />
-    </EntryFrame>
   );
 }
 

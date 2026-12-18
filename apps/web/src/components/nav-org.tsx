@@ -24,7 +24,7 @@ import { useFirstRunsPage } from "../hooks/use-paginated-runs";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useCanReach } from "../hooks/use-can-reach";
 import { usePermissions } from "../hooks/use-permissions";
-import { NavSpaceSettings, NavSpaceSettingsSkeleton } from "./nav-space-settings";
+import { NavSpaceSettings } from "./nav-space-settings";
 import {
   SidebarGroup,
   SidebarGroupLabel,
@@ -55,11 +55,11 @@ type NavItem = {
   icon: LucideIcon;
 };
 
-// Two groups, split by what you are DOING rather than by object type:
-// Activité is what happened (dashboard, files, then Runs, rendered specially with its running
-// spinner and unread badge), Construire is what you configure and assemble (agents, skills,
+// Three groups: two split by what you are DOING rather than by object type, then the space's
+// settings. Activité is what happened (dashboard, files, then Runs, rendered specially with its
+// running spinner and unread badge), Construire is what you configure and assemble (agents, skills,
 // integrations, schedules). A schedule is a trigger you set up, like an agent, so it ends
-// Construire. The space's settings follow as one entry (`NavSpaceSettings`).
+// Construire. Espace holds the one entry to the space's settings (`NavSpaceSettings`).
 const ACTIVITY_ITEMS: readonly NavItem[] = [
   { rest: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
   { rest: "files", labelKey: "nav.files", icon: FileText },
@@ -151,6 +151,7 @@ export function NavOrg() {
     const groups = [
       { id: "activity", rows: ACTIVITY_ITEMS.length + 1 },
       { id: "build", rows: BUILD_ITEMS.length },
+      { id: "space", rows: 1 },
     ];
     return (
       <>
@@ -168,7 +169,6 @@ export function NavOrg() {
             </SidebarMenu>
           </SidebarGroup>
         ))}
-        <NavSpaceSettingsSkeleton />
       </>
     );
   }

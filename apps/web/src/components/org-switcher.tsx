@@ -34,7 +34,7 @@ import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useContextNames } from "../hooks/use-context-names";
 import { ALL_SPACES, isSpaceId, orgPath, studioPath } from "../lib/addresses";
 import { useOrgPath, useCurrentSpaceId } from "../hooks/use-scope";
-import { allSpacesOffered, isSpaceEnterable } from "../lib/space-lists";
+import { allSpacesOffered, isSpaceEnterable, personalFirst } from "../lib/space-lists";
 import { Command, CommandInput } from "@appstrate/ui/components/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
@@ -303,7 +303,7 @@ export function OrgSwitcher() {
   // deliberately never says whose space it is (RBAC spec §3.6).
   const shownSpaces = (orgSpaces.data ?? [])
     .filter((a) => matchesSearch(query, [spaceLabel(a, t)]))
-    .sort((a, b) => Number(Boolean(b.personal)) - Number(Boolean(a.personal)));
+    .sort(personalFirst);
 
   /**
    * Another organization: its address is the selection (`switchOrg` opens its home). The panel

@@ -98,7 +98,7 @@ export const STUDIO_ROUTES = {
     operations: ["getIntegration"],
   },
 
-  // The space's settings: one space only, opened from the sidebar's « Espace » › « Réglages ».
+  // The space's settings: one space only.
   "/o/:org/s/:space/settings": {
     scopes: SPACE_SCOPE,
     open: "layout only: the index opens the first entry the caller reaches, every tab gates itself",

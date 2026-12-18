@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import type { QueryClient } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import type { components } from "../../api/client.ts";
 import type { StudioRest } from "../../lib/addresses.ts";
 import { NavOrg } from "../nav-org.tsx";
 import {
-  useSpaceSettingsPages,
-  useSpacesSettingsPages,
+  useAllSpacesSettingsMenu,
+  useWorkingSpaceSettingsPages,
 } from "../../hooks/use-space-settings-pages.ts";
-import { useCanReach } from "../../hooks/use-can-reach.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -95,6 +94,22 @@ describe("the main navigation", () => {
   });
 });
 
+describe("the navigation while the permissions load", () => {
+  it("holds the place of its three groups, the space's settings included", () => {
+    // The space listing has not answered.
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(["orgs"], [{ id: "org_1", slug: "acme", role: "member" }]);
+    const html = renderInSpace(
+      <SidebarProvider>
+        <NavOrg />
+      </SidebarProvider>,
+      { spanning: false, readSpace: false, spaceId: "spc_a", queryClient },
+    );
+    expect(html.match(/data-sidebar="group"/g)).toHaveLength(3);
+    expect(html).not.toContain('data-sidebar="group-label"');
+  });
+});
+
 describe("the navigation in « Tous les espaces »", () => {
   // The working space reads no run; another one does.
   const spaces = [
@@ -165,17 +180,15 @@ describe("the space's settings entry", () => {
   const activeLinks = (html: string) =>
     [...html.matchAll(/<a[^>]*data-active="true"[^>]*>/g)].map((m) => m[0]);
 
-  it("replaces the old group with a group « Espace » after Construire, headed as the others, no rule", () => {
+  it("sits in a group « Espace » after Construire, headed as the others", () => {
     const html = navFor([...ADMIN, "agents:read"]);
-    expect(html).not.toContain("Espace de travail");
-    expect(html).not.toContain('data-sidebar="separator"');
     const entry = html.indexOf(ENTRY);
     const heading = html.lastIndexOf('data-sidebar="group-label"', entry);
     expect(heading).toBeGreaterThan(html.indexOf("<span>Agents</span>"));
     expect(html.slice(heading, entry)).toMatch(/^[^>]*>Espace<\/div>/);
     const link = html.slice(entry, html.indexOf("</a>", entry));
     expect(link).toContain("<span>Réglages</span>");
-    // None of the pages is drawn in the sidebar any more: they sit under its « ⋯ ».
+    // Its pages sit under its « ⋯ », not in the sidebar.
     expect(html).not.toContain("<span>Webhooks</span>");
     expect(html).toContain('href="/o/acme/s/spc_a/settings"');
   });
@@ -244,7 +257,7 @@ describe("the « ⋯ » of the space's settings", () => {
   const pages = (permissions: string[], rest?: StudioRest) =>
     probe(
       () => {
-        const { items, current } = useSpaceSettingsPages();
+        const { items, current } = useWorkingSpaceSettingsPages();
         return { to: items.map((item) => item.to), current: current?.to ?? null };
       },
       [testSpace("spc_a", permissions)],
@@ -282,27 +295,35 @@ describe("the space's settings entry in « Tous les espaces »", () => {
     expect(button).toContain('data-sidebar="menu-button"');
     expect(html).not.toContain('href="/o/acme/s/all/settings"');
     expect(html).not.toContain("Réglages de l'espace");
-    // Under the same heading « Espace » as in a space, no rule.
+    // Under the same heading « Espace » as in a space.
     const heading = html.lastIndexOf('data-sidebar="group-label"', html.indexOf(ENTRY));
     expect(html.slice(heading)).toMatch(/^[^>]*>Espace<\/div>/);
-    expect(html).not.toContain('data-sidebar="separator"');
   });
 
-  it("lists the spaces that qualify, each with its pages judged by its own grants", () => {
+  it("lists the spaces that qualify, each leading to its settings, its pages judged by its own grants", () => {
     const listed = probe(
-      () => useSpacesSettingsPages().map(({ space, items }) => [space.id, items.map((i) => i.to)]),
+      () =>
+        useAllSpacesSettingsMenu().spaces.map(({ space, index, items }) => [
+          space.id,
+          index,
+          items.map((i) => i.to),
+        ]),
       spaces,
       { overview: true },
     );
     expect(listed).toEqual([
-      ["spc_a", ["/o/acme/s/spc_a/settings/webhooks"]],
-      ["spc_b", ["/o/acme/s/spc_b/settings/members", "/o/acme/s/spc_b/settings/api-keys"]],
+      ["spc_a", "/o/acme/s/spc_a/settings", ["/o/acme/s/spc_a/settings/webhooks"]],
+      [
+        "spc_b",
+        "/o/acme/s/spc_b/settings",
+        ["/o/acme/s/spc_b/settings/members", "/o/acme/s/spc_b/settings/api-keys"],
+      ],
     ]);
   });
 
   it("puts the personal space first and leaves out a space that cannot be entered", () => {
     const listed = probe(
-      () => useSpacesSettingsPages().map(({ space }) => space.id),
+      () => useAllSpacesSettingsMenu().spaces.map(({ space }) => space.id),
       [
         testSpace("spc_a", ["webhooks:read"]),
         { ...testSpace("spc_b", ["webhooks:read"]), access: "closed" },
@@ -320,11 +341,11 @@ describe("the space's settings entry in « Tous les espaces »", () => {
 
   it("offers the organization's spaces page at its foot only to a caller who reaches it", () => {
     const footer = (orgPermissions: string[]) =>
-      probe(() => useCanReach()("/o/:org/settings/spaces"), spaces, {
+      probe(() => useAllSpacesSettingsMenu().orgSpacesHref ?? null, spaces, {
         overview: true,
         orgPermissions,
       });
-    expect(footer(["spaces:read"])).toBe(true);
-    expect(footer([])).toBe(false);
+    expect(footer(["spaces:read"])).toBe("/o/acme/settings/spaces");
+    expect(footer([])).toBeNull();
   });
 });
