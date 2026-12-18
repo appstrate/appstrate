@@ -20,6 +20,15 @@ describe("reasoningTitle", () => {
     expect(reasoningTitle("  \n---\n")).toBe("---");
     expect(reasoningTitle(" \n ")).toBe("");
   });
+
+  it("reads a line of unclosed link marks in linear time", () => {
+    for (const marks of ["[\\", "[]("]) {
+      const line = `x${marks.repeat(200_000)}`;
+      const started = performance.now();
+      expect(reasoningTitle(line)).toBe(line);
+      expect(performance.now() - started).toBeLessThan(500);
+    }
+  });
 });
 
 describe("reasoningSaysMore", () => {

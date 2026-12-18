@@ -4,7 +4,8 @@
 
 /** A line's markdown marks: heading, quote and list markers ahead, emphasis and code around words. */
 const LEADING_MARKS = /^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)+/;
-const LINK = /!?\[([^\]]*)\]\([^)]*\)/g;
+// Each class stops at the next opening delimiter too: a model's line of `[` or `[](` stays linear.
+const LINK = /!?\[([^[\]]*)\]\([^()]*\)/g;
 const EMPHASIS = /\*\*|__|~~|[*`]|(?<![\w])_|_(?![\w])/g;
 
 /** A line of reasoning as words, without its markdown; "" when it holds none. */
