@@ -263,6 +263,7 @@ describe("runRemote — transcript tail", () => {
       { type: "reasoning", content: "thinking it over" },
       { type: "text", content: "Working on it." },
     ],
+    message: "msg_streamed",
   };
   const output = {
     id: "5",
@@ -315,7 +316,7 @@ describe("runRemote — transcript tail", () => {
     expect(pages.every((url) => url.searchParams.get("limit") === "200")).toBe(true);
   });
 
-  it("writes each entry as the same JSONL event a local run writes, without its id or its turn", async () => {
+  it("writes each entry as the same JSONL event a local run writes, without its id, its turn or its message key", async () => {
     const calls: FetchCall[] = [];
     const opts = withCapturedWriters(buildBaseOpts({ fetchImpl: tailScript(calls), json: true }));
     await runToTerminal(opts, new AbortController().signal);
@@ -327,7 +328,9 @@ describe("runRemote — transcript tail", () => {
       .map((line) => JSON.parse(line) as { type: string; entry?: unknown });
     const entries = events.filter((e) => e.type === "appstrate.transcript.entry");
     expect(entries.map((e) => e.entry)).toEqual(
-      [prompt, answer, output].map(({ id: _id, turn_id: _turn, ...entry }) => entry),
+      [prompt, answer, output].map(
+        ({ id: _id, turn_id: _turn, message: _key, ...entry }: Record<string, unknown>) => entry,
+      ),
     );
     expect(events.at(-1)!.type).toBe("appstrate.finalize");
   });

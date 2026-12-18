@@ -714,9 +714,14 @@ async function fetchTranscriptPage(
   const entries = page.data.map((raw: unknown) => {
     const parsed = publicTranscriptEntrySchema.safeParse(raw);
     if (parsed.success) {
-      // The position and the turn belong to the served entry: a local run's entry body has neither.
-      const { id, turn_id: _turn, ...entry } = parsed.data;
-      return { id, entry };
+      // The position, the turn and a streamed assistant entry's `message` key belong to the served
+      // entry: a local run's entry body carries none of them.
+      const { id, turn_id: _turn, ...served } = parsed.data;
+      if ("message" in served) {
+        const { message: _key, ...entry } = served;
+        return { id, entry };
+      }
+      return { id, entry: served };
     }
     if (isPlainObject(raw) && typeof raw.id === "string") return { id: raw.id, entry: undefined };
     throw new RemoteRunError(`GET /api/runs/${runId}/transcript answered an unreadable page`, {

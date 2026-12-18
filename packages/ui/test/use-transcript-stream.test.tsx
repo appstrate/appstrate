@@ -146,31 +146,43 @@ describe("useTranscript's message in progress", () => {
       parts: [{ type: "text", content: "Salut" }],
       message: "m1",
     };
-    streamAnswers(
-      () =>
-        new Response(
-          frame("partial", {
-            turn_id: "trn_1",
-            message: "m1",
-            seq: 1,
-            parts: [{ index: 0, type: "text", content: "Sal" }],
-          }) +
-            frame("entry", stored) +
-            frame("delta", {
+    // The stream stays open: no `end` clears the message in progress before the assertions.
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            frame("partial", {
               turn_id: "trn_1",
               message: "m1",
-              seq: 2,
-              type: "text",
-              index: 0,
-              delta: "ut",
+              seq: 1,
+              parts: [{ index: 0, type: "text", content: "Sal" }],
             }) +
-            "event: end\ndata: {}\n\n",
-          { headers: { "Content-Type": "text/event-stream" } },
-        ),
-    );
+              frame("entry", stored) +
+              frame("delta", {
+                turn_id: "trn_1",
+                message: "m1",
+                seq: 2,
+                type: "text",
+                index: 0,
+                delta: "ut",
+              }) +
+              // Read after the delta of m1: once it shows, that delta was handled.
+              frame("partial", {
+                turn_id: "trn_1",
+                message: "m2",
+                seq: 1,
+                parts: [{ index: 0, type: "text", content: "Suite" }],
+              }),
+          ),
+        );
+      },
+    });
+    streamAnswers(() => new Response(body, { headers: { "Content-Type": "text/event-stream" } }));
     const probe = mount(source());
-    await until(() => probe.read().complete);
-    expect(probe.read().live).toEqual([]);
+    await until(() => probe.read().live.some((message) => message.message === "m2"));
+    expect(probe.read().complete).toBe(false);
+    expect(probe.read().live.map((message) => message.message)).toEqual(["m2"]);
     expect(probe.read().entries.map((entry) => entry.id)).toEqual(["1", "2"]);
     probe.unmount();
   });

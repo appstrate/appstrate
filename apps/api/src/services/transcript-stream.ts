@@ -239,8 +239,18 @@ export async function startTranscriptStream(
           subscriberId: id,
           error: getErrorMessage(err),
         });
-        await stop();
-        onFailure?.();
+        // The caller is told even when releasing the live subscription fails: the connection
+        // must close, and the chain must stay usable (a rejection would be unhandled).
+        try {
+          await stop();
+        } catch (stopErr: unknown) {
+          logger.warn("transcript stream: stopping after a failed read failed", {
+            subscriberId: id,
+            error: getErrorMessage(stopErr),
+          });
+        } finally {
+          onFailure?.();
+        }
       }),
     );
   };

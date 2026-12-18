@@ -34,7 +34,8 @@
  *   - a conversation whose id is not `chs_` + 32 lowercase hex digits (`SESSION_ID_PATTERN`, what
  *     the chat API accepts) is converted like any other and stays readable, but the chat accepts
  *     no new message in it. Ids are not rewritten (other tables reference them): the report lists
- *     them, and they neither fail the run nor keep the boot refused.
+ *     the converted ones, and they neither fail the run nor keep the boot refused. One that cannot
+ *     be converted is reported as unconvertible, whatever its id.
  */
 
 import { parseArgs } from "node:util";
@@ -570,7 +571,7 @@ export interface UnifiedTranscriptResult {
     droppedParts: number;
   }[];
   unconvertible: { sessionId: string; problems: ConversationProblem[] }[];
-  /** Ids of the conversations considered whose id is not a {@link SESSION_ID_PATTERN} one, capped at {@link AFFECTED_LISTED}. */
+  /** Ids of the converted conversations whose id is not a {@link SESSION_ID_PATTERN} one, capped at {@link AFFECTED_LISTED}; an unconvertible one is listed with its problems instead. */
   nonConformingIds: string[];
 }
 
@@ -747,12 +748,6 @@ export async function runUnifiedTranscript(options: {
           )
           .orderBy(asc(chatMessages.sessionId), asc(chatMessages.seq));
         for (const session of rows) {
-          if (!SESSION_ID_PATTERN.test(session.id)) {
-            nonConformingCount += 1;
-            if (result.nonConformingIds.length < AFFECTED_LISTED) {
-              result.nonConformingIds.push(session.id);
-            }
-          }
           const messages = stored
             .filter((row) => row.sessionId === session.id)
             .map((row) => ({
@@ -765,8 +760,15 @@ export async function runUnifiedTranscript(options: {
               ),
             }));
           const converted = convertConversation(session.id, messages);
-          if (converted.ok) await writeConversation(tx, session, messages, converted);
-          else result.unconvertible.push({ sessionId: session.id, problems: converted.problems });
+          if (converted.ok) {
+            await writeConversation(tx, session, messages, converted);
+            if (!SESSION_ID_PATTERN.test(session.id)) {
+              nonConformingCount += 1;
+              if (result.nonConformingIds.length < AFFECTED_LISTED) {
+                result.nonConformingIds.push(session.id);
+              }
+            }
+          } else result.unconvertible.push({ sessionId: session.id, problems: converted.problems });
         }
         if (!apply) throw new DryRunRollback();
       });
@@ -792,7 +794,7 @@ export async function runUnifiedTranscript(options: {
       "parts bounded to fit an entry",
       "empty conversations",
       "unconvertible",
-      "ids the chat refuses",
+      "converted, ids the chat refuses",
     ],
     [
       [
@@ -831,7 +833,7 @@ export async function runUnifiedTranscript(options: {
         ? `, ... and ${nonConformingCount - result.nonConformingIds.length} more`
         : "";
     out(
-      `conversations whose id the chat refuses: ${nonConformingCount}. They stay readable; the chat ` +
+      `converted conversations whose id the chat refuses: ${nonConformingCount}. They stay readable; the chat ` +
         `API accepts no new message in them, since a conversation id is chs_ followed by 32 ` +
         `lowercase hex digits${more}:`,
     );

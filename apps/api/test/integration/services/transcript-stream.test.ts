@@ -159,12 +159,7 @@ describe("startTranscriptStream", () => {
   });
 
   it("stops forwarding a message once its entry, carrying the key, is sent: no settled frame needed", async () => {
-    const host = await openTranscriptLive({ runId }, runId);
-    host.delta({ type: "text", index: 0, delta: "Hel" });
-    const key = host.endMessage()!;
-    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [say("Hello", key)]);
     const frames: TranscriptStreamFrame[] = [];
-
     const stop = await startTranscriptStream({
       id: "transcript-entry-retires",
       scope: { orgId: ctx.orgId },
@@ -174,21 +169,51 @@ describe("startTranscriptStream", () => {
       send: (frame) => frames.push(frame),
       drained: () => Promise.resolve(),
     });
-    // A late piece of the message, published after its entry was sent; `settled` never is.
-    const late = {
+    const pubsub = await getPubSub();
+    const publish = (frame: unknown) =>
+      pubsub.publish(`transcript:live:run:${runId}`, JSON.stringify(frame));
+    const delta = (message: string, seq: number) => ({
       event: "delta",
-      data: { turn_id: runId, message: key, seq: 2, type: "text", index: 0, delta: "lo" },
+      data: { turn_id: runId, message, seq, type: "text", index: 0, delta: `#${seq}` },
+    });
+    const partial = (message: string, seq: number) => ({
+      event: "partial",
+      data: {
+        turn_id: runId,
+        message,
+        seq,
+        parts: [{ index: 0, type: "text", content: "Hello" }],
+      },
+    });
+    const waitFor = async (done: () => boolean) => {
+      for (let i = 0; i < 100 && !done(); i++) await Bun.sleep(20);
+      expect(done()).toBe(true);
     };
-    await (await getPubSub()).publish(`transcript:live:run:${runId}`, JSON.stringify(late));
-    await Bun.sleep(300);
-    await stop();
-    await host.close();
+    const key = "msg-retired";
+    const other = "msg-other";
 
-    const names = frames.map((frame) => frame.event);
-    expect(names).toContain("entry");
-    expect(names).not.toContain("delta");
-    expect(names).not.toContain("partial");
-    expect(names).not.toContain("settled");
+    await publish(delta(key, 1));
+    await waitFor(() => frames.some((frame) => frame.event === "delta"));
+    // Its entry carries the key: sending it retires the message. No `settled` frame is published.
+    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [say("Hello", key)]);
+    await waitFor(() => frames.some((frame) => frame.event === "entry"));
+    // Pieces a stream that had not retired the message would forward.
+    await publish(delta(key, 2));
+    await publish(partial(key, 3));
+    await publish(delta(other, 1));
+    await waitFor(() =>
+      frames.some((frame) => frame.event === "delta" && frame.data.message === other),
+    );
+    await Bun.sleep(200);
+    await stop();
+
+    const ofKey = frames.filter(
+      (frame) =>
+        (frame.event === "delta" || frame.event === "partial") && frame.data.message === key,
+    );
+    expect(ofKey.map((frame) => frame.event)).toEqual(["delta"]);
+    expect(frames.map((frame) => frame.event)).not.toContain("partial");
+    expect(frames.map((frame) => frame.event)).not.toContain("settled");
   });
 
   /** The stored-entries read, failing on the calls `failOn` names (1-based) and real otherwise. */
