@@ -6,6 +6,7 @@ import {
   publicTranscriptEntrySchema,
   runLaunchedStepDataSchema,
   toPublicTranscriptEntry,
+  TRANSCRIPT_PART_BYTE_LIMIT,
   transcriptEntryBodySchema,
   type TranscriptEntry,
   type TranscriptEntryBody,
@@ -257,5 +258,47 @@ describe("boundTranscriptEntry", () => {
       data: { short: 1, message: expect.stringContaining("truncated") },
     });
     expect(parse(step).success).toBe(true);
+  });
+
+  it("bounding twice at the part budget keeps the original size", () => {
+    // A producer bounds each entry, and the store bounds it again with the same budget.
+    const entry: TranscriptEntryBody = {
+      kind: "message",
+      role: "assistant",
+      parts: [
+        { type: "text", content: "t".repeat(100_000) },
+        { type: "tool_call", id: "c", name: "t", arguments: { q: "q".repeat(100_000) } },
+      ],
+    };
+    const once = boundTranscriptEntry(entry, TRANSCRIPT_PART_BYTE_LIMIT);
+    if (once.kind !== "message" || once.role !== "assistant") throw new Error("shape");
+    expect((once.parts[0] as { content: string }).content).toEndWith("…(truncated, 100000 bytes)");
+    expect(boundTranscriptEntry(once, TRANSCRIPT_PART_BYTE_LIMIT)).toEqual(once);
+
+    const tool = boundTranscriptEntry(
+      {
+        ...toolResponse,
+        parts: [
+          { type: "tool_call_response", id: "c", response: "r".repeat(70_000), is_error: false },
+        ],
+      },
+      TRANSCRIPT_PART_BYTE_LIMIT,
+    );
+    expect(boundTranscriptEntry(tool, TRANSCRIPT_PART_BYTE_LIMIT)).toEqual(tool);
+  });
+
+  it("cuts a text over the part budget that only ends like a cut", () => {
+    const content = `${"u".repeat(70_000)}…(truncated, 99999 bytes)`;
+    const bounded = boundTranscriptEntry(
+      { kind: "message", role: "user", parts: [{ type: "text", content }] },
+      TRANSCRIPT_PART_BYTE_LIMIT,
+    );
+    expect(bounded).toMatchObject({
+      parts: [
+        {
+          content: `${"u".repeat(TRANSCRIPT_PART_BYTE_LIMIT)}…(truncated, ${Buffer.byteLength(content)} bytes)`,
+        },
+      ],
+    });
   });
 });

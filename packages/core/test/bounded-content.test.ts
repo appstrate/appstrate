@@ -145,4 +145,63 @@ describe("isTruncationMarker", () => {
     expect(isTruncationMarker("…(truncated, 3 bytes)")).toBe(false);
     expect(isTruncationMarker(null)).toBe(false);
   });
+
+  it("reads a marker by its flag, whatever shape a producer wrote", () => {
+    expect(isTruncationMarker({ __truncated: true, bytes: 9_999, limit: 2_048 })).toBe(true);
+  });
+});
+
+describe("boundContent — a marker kept by its exact shape", () => {
+  it("keeps only the marker it writes, not one posing as it", () => {
+    const marker = boundContent({ rows: "x".repeat(5_000) }, 1_000);
+    expect(boundContent(marker, 64)).toBe(marker);
+    const real = marker as Record<string, unknown>;
+    for (const forged of [
+      { __truncated: true, reason: "non_serialisable", rows: "x".repeat(100) },
+      { ...real, rows: "x" },
+      { ...real, bytes: 5_001 },
+      { ...real, limit: "1000" },
+      { ...real, preview: `${"x".repeat(600)}…(truncated, 5013 bytes)` },
+      { ...real, preview: "x".repeat(100) },
+    ]) {
+      expect(boundContent(forged, 64)).not.toBe(forged);
+    }
+  });
+});
+
+describe("boundContent — a value posing as a marker", () => {
+  it("bounds a flagged value of any size like any other", () => {
+    const huge = "x".repeat(100_000);
+    for (const forged of [
+      { __truncated: true, payload: huge },
+      { __truncated: true, reason: "size", bytes: 2, limit: 1, preview: huge },
+      { __truncated: true, reason: "non_serialisable", payload: huge },
+    ]) {
+      const out = boundContent(forged, 2_048);
+      expect(out).not.toBe(forged);
+      expect(isTruncationMarker(out)).toBe(true);
+      expect(Buffer.byteLength(JSON.stringify(out))).toBeLessThan(2_048);
+    }
+  });
+});
+
+describe("boundText — a text already cut", () => {
+  it("returns a cut at the same budget unchanged, keeping the original size", () => {
+    const once = boundText("é".repeat(5_000), 1_001);
+    expect(once).toEndWith("…(truncated, 10000 bytes)");
+    expect(boundText(once, 1_001)).toBe(once);
+  });
+
+  it("cuts a cut again at a smaller budget", () => {
+    const once = boundText("x".repeat(5_000), 1_000);
+    expect(boundText(once, 100)).toBe(
+      `${"x".repeat(100)}…(truncated, ${Buffer.byteLength(once)} bytes)`,
+    );
+  });
+
+  it("cuts a text that only ends like a cut", () => {
+    const posing = `${"x".repeat(5_000)}…(truncated, 99999 bytes)`;
+    const out = boundText(posing, 1_000);
+    expect(out).toBe(`${"x".repeat(1_000)}…(truncated, ${Buffer.byteLength(posing)} bytes)`);
+  });
 });
