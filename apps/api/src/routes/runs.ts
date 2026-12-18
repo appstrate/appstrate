@@ -27,7 +27,7 @@ import {
   assertRunVisible,
   requireRunsRead,
 } from "../lib/run-visibility.ts";
-import { callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
+import { callerPermissions, callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { parseStrictQuery } from "../lib/list-query.ts";
 import { parseListLimit } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
@@ -80,7 +80,7 @@ import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
 import { respondTranscriptPage } from "@appstrate/core/transcript-page";
-import { listTranscriptEntries } from "../services/state/transcript.ts";
+import { listTranscriptEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
 
 /**
  * Wire-shape guard for the agent-run body (`POST /agents/{scope}/{name}/run`).
@@ -584,8 +584,9 @@ export function createRunsRouter() {
     if (!exec) throw notFound("Run not found");
     assertRunVisible(c, exec);
 
+    const withheld = await runTranscriptWithheld(scope, runId, callerPermissions(c));
     return respondTranscriptPage(c, getPublicAppOrigin(), (page) =>
-      listTranscriptEntries({ orgId: scope.orgId }, { runId }, page),
+      listTranscriptEntries({ orgId: scope.orgId }, { runId }, page, withheld),
     );
   });
 

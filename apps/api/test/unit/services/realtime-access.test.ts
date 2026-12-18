@@ -57,6 +57,7 @@ describe("followRunTranscript", () => {
     const entries: PublicTranscriptEntry[] = [];
     const stop = followRunTranscript(caller(), "run_1", (entry) => entries.push(entry), {
       mayRead: async () => true,
+      withheld: async () => new Set<"system" | "user">(["user"]),
       start,
     });
     await settle();
@@ -65,6 +66,7 @@ describe("followRunTranscript", () => {
     expect(params.owner).toEqual({ runId: "run_1" });
     expect(params.scope).toEqual({ orgId: "org_1" });
     expect(params.afterId).toBeUndefined();
+    expect([...params.withheld]).toEqual(["user"]);
     state.resolveStart();
     await settle();
 
@@ -85,6 +87,7 @@ describe("followRunTranscript", () => {
     const { state, start } = fakeStream();
     const stop = followRunTranscript(caller(), "run_1", () => {}, {
       mayRead: async () => true,
+      withheld: async () => new Set<"system" | "user">(["user"]),
       start,
     });
     await settle();

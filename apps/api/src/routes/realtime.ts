@@ -63,7 +63,12 @@ import { logger } from "../lib/logger.ts";
 import type { TranscriptStreamFrame } from "@appstrate/core/transcript";
 import { startTranscriptStream } from "../services/transcript-stream.ts";
 import { parseTranscriptPosition } from "@appstrate/core/transcript-page";
-import type { TranscriptReadOwner } from "../services/state/transcript.ts";
+import {
+  NOTHING_WITHHELD,
+  runTranscriptWithheld,
+  type TranscriptReadOwner,
+  type TranscriptWithheld,
+} from "../services/state/transcript.ts";
 import { callHook } from "../lib/modules/module-loader.ts";
 import { reachedSpaces } from "../lib/reachable-spaces.ts";
 import { MAX_STREAMS_PER_PRINCIPAL, RECONNECT_RETRY_MS } from "../lib/realtime-limits.ts";
@@ -562,6 +567,7 @@ type StreamSubscription =
         subId: string,
         send: (frame: TranscriptStreamFrame) => void,
         drained: () => Promise<void>,
+        signal: AbortSignal,
       ) => Promise<() => Promise<void>>;
     };
 
@@ -640,8 +646,11 @@ function openRealtimeStream(
     let ended = false;
     /** Set once the last frame is queued (a run's transcript `end`): the stream closes once it is written. */
     let complete = false;
+    /** Aborted with the stream: a transcript still paging its stored entries stops there. */
+    const startAbort = new AbortController();
     const end = () => {
       ended = true;
+      startAbort.abort();
       pending.length = 0;
       releaseDrainWaiters();
       wake?.();
@@ -728,7 +737,7 @@ function openRealtimeStream(
     let stopTranscript: (() => Promise<void>) | undefined;
     const transcriptStarted =
       subscription.kind === "transcript"
-        ? subscription.start(subId, sendTranscript, drained).then(
+        ? subscription.start(subId, sendTranscript, drained, startAbort.signal).then(
             (stop) => {
               stopTranscript = stop;
               if (ended || stream.aborted) void stop();
@@ -744,8 +753,8 @@ function openRealtimeStream(
         : null;
     stream.onAbort(() => {
       removeSubscriber(subId);
+      end();
       void stopTranscript?.();
-      wake?.();
     });
     // Belt-and-braces teardown for half-open connections. Hono only wires its
     // `c.req.raw.signal` listener on Bun < 1.2 (`isOldBunVersion` in
@@ -889,6 +898,7 @@ function openRealtimeStream(
     } finally {
       clearTimeout(expiry);
       releaseSlot();
+      startAbort.abort();
       releaseDrainWaiters();
       await transcriptStarted;
       await stopTranscript?.();
@@ -1000,12 +1010,22 @@ function transcriptOwner(c: Context<AppEnv>): TranscriptReadOwner {
 function transcriptSubscription(
   orgId: string,
   owner: TranscriptReadOwner,
+  withheld: TranscriptWithheld,
   afterId: number | undefined,
 ): StreamSubscription {
   return {
     kind: "transcript",
-    start: (subId, send, drained) =>
-      startTranscriptStream({ id: subId, scope: { orgId }, owner, afterId, send, drained }),
+    start: (subId, send, drained, signal) =>
+      startTranscriptStream({
+        id: subId,
+        scope: { orgId },
+        owner,
+        withheld,
+        afterId,
+        send,
+        drained,
+        signal,
+      }),
   };
 }
 
@@ -1017,7 +1037,7 @@ export function createRealtimeRouter() {
   // `validateSSEAuth` resolves the principal and its grants in the space from
   // inside the handler; each route asks them what it opens.
 
-  // GET /api/realtime/runs/:id — stream run status + log changes
+  // GET /api/realtime/runs/:id — stream run status and metric changes
   router.get("/runs/:id", async (c) => {
     const validated = await validateSSEAuth(c);
     if (!validated) throw unauthorized("Invalid session or org");
@@ -1133,10 +1153,16 @@ export function createRealtimeRouter() {
       if (!(await mayReadRun(realtimeCaller(c, validated), owner.runId))) {
         throw notFound("Run not found");
       }
+      const caller = realtimeCaller(c, validated);
       return openRealtimeStream(
         c,
         subId,
-        transcriptSubscription(validated.orgId, owner, afterId),
+        transcriptSubscription(
+          validated.orgId,
+          owner,
+          await runTranscriptWithheld(caller.scope, owner.runId, caller.permissions),
+          afterId,
+        ),
         validated,
       );
     }
@@ -1155,11 +1181,16 @@ export function createRealtimeRouter() {
       reach: await reachedSpaces(c, orgId),
     });
     if (readable !== true) throw notFound("Conversation not found");
-    return openRealtimeStream(c, subId, transcriptSubscription(orgId, owner, afterId), {
-      userId: user.id,
-      orgId,
-      credential,
-    });
+    return openRealtimeStream(
+      c,
+      subId,
+      transcriptSubscription(orgId, owner, NOTHING_WITHHELD, afterId),
+      {
+        userId: user.id,
+        orgId,
+        credential,
+      },
+    );
   });
 
   // GET /api/realtime/changes — the caller's change feed: `resource_change` hints for the orgs

@@ -4,9 +4,12 @@
  * One subscriber of a transcript stream (`GET /api/realtime/transcript`, and the MCP
  * `run_and_wait` progress through `followRunTranscript`): the stored entries of one owner after the
  * position the client holds, then the message in progress, then what comes. The caller has decided
- * the subscriber may read the owner; this only orders the frames.
+ * the subscriber may read the owner; this only orders the frames, and leaves out the messages of a
+ * run its reader may not be given (`TranscriptWithheld`).
  *
- * No gap, no duplicate. The two live sources are subscribed BEFORE the stored entries are read:
+ * No gap, no duplicate. Positions commit in order per owner (`appendTranscriptEntries` serializes
+ * an owner's appends), so a position past the last one sent never leaves an earlier one to come.
+ * The two live sources are subscribed BEFORE the stored entries are read:
  * the appends (`transcript_entry_insert`, positions only) and the host's frames (pub/sub, see
  * `transcript-live.ts`). What they deliver while the store is paged is held, then handled in
  * arrival order once the page is sent; an append is read by its position and skipped when that
@@ -38,6 +41,7 @@ import {
   listTranscriptEntries,
   readTranscriptEntry,
   type TranscriptReadOwner,
+  type TranscriptWithheld,
 } from "./state/transcript.ts";
 import { requestTranscriptSnapshot, subscribeTranscriptLive } from "./transcript-live.ts";
 
@@ -46,6 +50,9 @@ const PAGE_SIZE = 200;
 
 /** Deltas held for a message whose snapshot has not arrived yet; past it the oldest are dropped. */
 const MAX_HELD_DELTAS = 2_000;
+
+/** Settled message keys remembered, so a frame of one arriving late is not drawn again. */
+const MAX_SETTLED_KEYS = 1_000;
 
 type LiveInput =
   | { kind: "insert"; id: number }
@@ -57,11 +64,15 @@ export interface TranscriptStreamParams {
   id: string;
   scope: OrgScope;
   owner: TranscriptReadOwner;
+  /** The message roles of a run's transcript its reader is not given; none for a conversation. */
+  withheld: TranscriptWithheld;
   /** The last entry the client holds; absent: from the first. */
   afterId: number | undefined;
   send: (frame: TranscriptStreamFrame) => void;
   /** Resolves once what was sent is written: the stored transcript is paged at the client's pace. */
   drained: () => Promise<void>;
+  /** Aborted when the subscriber goes away: the start ends, and nothing it opened stays open. */
+  signal?: AbortSignal;
 }
 
 /** Is `owner` a run that reached a terminal status? */
@@ -78,7 +89,7 @@ async function runEnded(scope: OrgScope, owner: TranscriptReadOwner): Promise<bo
 export async function startTranscriptStream(
   params: TranscriptStreamParams,
 ): Promise<() => Promise<void>> {
-  const { id, scope, owner, afterId, send, drained } = params;
+  const { id, scope, owner, withheld, afterId, send, drained, signal } = params;
   const floor = afterId ?? 0;
   const sent = new Set<number>();
   let lastSent = floor;
@@ -86,6 +97,8 @@ export async function startTranscriptStream(
   const forwarded = new Map<string, number>();
   /** Per message key, deltas past a gap, waiting for the snapshot that fills it. */
   const held = new Map<string, TranscriptDelta[]>();
+  /** Messages announced `settled`, oldest first. */
+  const settledKeys = new Set<string>();
   let stopped = false;
   let replaying = true;
   const backlog: LiveInput[] = [];
@@ -102,10 +115,13 @@ export async function startTranscriptStream(
   /** Send every entry stored after the last one sent. */
   const catchUp = async (): Promise<void> => {
     for (;;) {
-      const page = await listTranscriptEntries(scope, owner, {
-        afterId: lastSent,
-        limit: PAGE_SIZE,
-      });
+      if (stopped) return;
+      const page = await listTranscriptEntries(
+        scope,
+        owner,
+        { afterId: lastSent, limit: PAGE_SIZE },
+        withheld,
+      );
       if (stopped) return;
       for (const entry of page) sendEntry(entry);
       if (page.length < PAGE_SIZE) return;
@@ -134,6 +150,7 @@ export async function startTranscriptStream(
 
   const handleLive = async (frame: TranscriptLiveFrame): Promise<void> => {
     const key = frame.data.message;
+    if (frame.event !== "settled" && settledKeys.has(key)) return;
     switch (frame.event) {
       case "partial": {
         if (frame.data.seq <= (forwarded.get(key) ?? 0)) return;
@@ -163,6 +180,9 @@ export async function startTranscriptStream(
         if (stopped) return;
         forwarded.delete(key);
         held.delete(key);
+        settledKeys.add(key);
+        if (settledKeys.size > MAX_SETTLED_KEYS)
+          settledKeys.delete(settledKeys.values().next().value!);
         send(frame);
         return;
     }
@@ -178,7 +198,7 @@ export async function startTranscriptStream(
       return stop();
     }
     if (input.id <= floor || sent.has(input.id)) return;
-    const entry = await readTranscriptEntry(scope, owner, input.id);
+    const entry = await readTranscriptEntry(scope, owner, input.id, withheld);
     if (entry && !stopped) sendEntry(entry);
   };
 
@@ -209,21 +229,44 @@ export async function startTranscriptStream(
   let stopping: Promise<void> | undefined;
   const stop = (): Promise<void> => {
     stopped = true;
+    backlog.length = 0;
     removeSubscriber(id);
     stopping ??= Promise.resolve(stopLive?.());
     return stopping;
   };
+  signal?.addEventListener("abort", () => void stop(), { once: true });
   try {
-    stopLive = await subscribeTranscriptLive(owner, (frame) => enqueue({ kind: "live", frame }));
+    const release = await subscribeTranscriptLive(owner, (frame) =>
+      enqueue({ kind: "live", frame }),
+    );
+    stopLive = release;
+    // Aborted while subscribing: `stop` ran before there was a subscription to release.
+    if (stopped) await release();
     // An ended run has no message in progress: its stream ends after the stored entries.
-    if (await runEnded(scope, owner)) enqueue({ kind: "run_ended" });
+    else if (await runEnded(scope, owner)) enqueue({ kind: "run_ended" });
     else await requestTranscriptSnapshot(owner);
     await catchUp();
   } catch (err) {
     await stop();
     throw err;
   }
+  if (stopped) return stop;
   replaying = false;
-  for (const input of backlog.splice(0)) enqueue(input);
+  // A message settled while the stored entries were paged: its entry was sent, so its pieces are not.
+  const settledMeanwhile = new Set(
+    backlog.flatMap((input) =>
+      input.kind === "live" && input.frame.event === "settled" ? [input.frame.data.message] : [],
+    ),
+  );
+  for (const input of backlog.splice(0)) {
+    if (
+      input.kind === "live" &&
+      input.frame.event !== "settled" &&
+      settledMeanwhile.has(input.frame.data.message)
+    ) {
+      continue;
+    }
+    enqueue(input);
+  }
   return stop;
 }

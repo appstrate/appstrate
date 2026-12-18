@@ -219,7 +219,7 @@ export const realtimePaths = {
         "The stream sends the stored entries after the client's position, then the message the model is writing, then what comes, in order, with no entry missing or repeated.\n\n" +
         "Events (data schemas: `x-sse-events` of the `200` response):\n" +
         "- `entry` — one stored entry, as `GET /api/runs/{id}/transcript` serves it (a reasoning part carries no signature). Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.\n" +
-        "- `partial` — the assistant message being streamed, every piece up to `seq`, sent once when the stream joins it midway. `message` keys it; `turn_id` is the run id, or the assistant message id of a chat turn.\n" +
+        "- `partial` — the assistant message being streamed, every piece up to `seq`, sent once when the stream joins it midway. `message` keys it; `turn_id` is the run id for a run, and the turn id (`trn_` and 32 hex characters) of a chat turn.\n" +
         "- `delta` — one more piece of that message (`seq` counts from 1; a piece at or below a `partial`'s `seq` is already in it).\n" +
         "- `settled` — the message is stored: its `entry` was sent before this frame, and the client drops the message in progress.\n" +
         "- `end` — a run's transcript only, with empty data: the run is over and every entry was sent. The stream then closes; do not reconnect (an `EventSource` reconnects on its own: close it on this frame). A conversation's stream never ends.\n" +
@@ -227,7 +227,7 @@ export const realtimePaths = {
         "Once the run reaches a terminal status, the stream sends the entries stored since the last one sent, then `end`; for a run already over, the stored entries after the position, then `end`.\n\n" +
         "Only a run hosted by this platform streams `partial` and `delta`; a run executed elsewhere (`POST /api/runs/remote`) streams its entries only.\n\n" +
         "Position: the `Last-Event-ID` header wins; else `after`; neither starts at the first entry. A position that is not a non-negative integer is a 400.\n\n" +
-        "Access, for a run: the space streams' authentication (`?token=apst_…`, or the session cookie with `orgId` and `spaceId`), `runs:read` or `runs:read-all` in the space (else 403), and the read rule of `GET /api/runs/{id}`: a run the caller may not read answers 404. " +
+        "Access, for a run: the space streams' authentication (`?token=apst_…`, or the session cookie with `orgId` and `spaceId`), `runs:read` or `runs:read-all` in the space (else 403), and the read rule of `GET /api/runs/{id}`: a run the caller may not read answers 404. A caller without `agents:read` in the run's space is not sent the run's `system` and `user` messages (the agent's prompt, the task and its resolved input), as `input` is `null` for them, unless the run is an inline one; nobody is sent a system agent's `system` message. " +
         "For a conversation: the dashboard session cookie only (anything else is 401), with `orgId`; the conversation is served exactly when the chat module would open it to the caller, and 404 otherwise.",
       parameters: [
         {

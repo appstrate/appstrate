@@ -249,6 +249,25 @@ describe("run launch origin", () => {
     ]);
   });
 
+  it("launches with no origin, and notes nothing, when the conversation or run behind it is gone", async () => {
+    const gone: LaunchOrigin[] = [
+      { chatSessionId: "chs_deleted", turnId: "trn_gone", toolCallId: "toolu_gone" },
+      { runId: "run_deleted", toolCallId: "toolu_gone" },
+    ];
+    for (const origin of gone) {
+      const runId = await launchedRunId(
+        await dispatchInProcess(inlineRequest(authHeaders(ctx)), { origin }),
+      );
+      expect(await originOf(runId)).toEqual({
+        runId: null,
+        chatSessionId: null,
+        toolCallId: null,
+      });
+    }
+    expect(await entriesOf({ chatSessionId: "chs_deleted" })).toEqual([]);
+    expect(await entriesOf({ runId: "run_deleted" })).toEqual([]);
+  });
+
   it("records no launch without a tool call", async () => {
     const origin: LaunchOrigin = { chatSessionId: sessionId, turnId: "trn_none", toolCallId: null };
     const runId = await launchedRunId(

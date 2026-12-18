@@ -5,9 +5,9 @@
  * run or a conversation. A run is one turn, whose id is the run id.
  */
 
-import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, not, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { transcriptEntries } from "@appstrate/db/schema";
+import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { isTruncationMarker } from "@appstrate/core/bounded-content";
 import {
@@ -18,8 +18,9 @@ import {
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
-import type { DbOrTx } from "../../lib/db-helpers.ts";
-import type { OrgScope } from "../../lib/scope.ts";
+import { type DbOrTx } from "../../lib/db-helpers.ts";
+import { readsAgentContent } from "../../lib/permissions.ts";
+import type { OrgScope, SpaceScope } from "../../lib/scope.ts";
 import { logger } from "../../lib/logger.ts";
 
 export type TranscriptStep = Extract<TranscriptEntryBody, { kind: "step" }>;
@@ -53,25 +54,29 @@ function entryBytes(entry: TranscriptEntryBody): number {
 }
 
 /**
- * `entry` within {@link TRANSCRIPT_ENTRY_BYTE_LIMIT}: bounded again, at halving part budgets, until
- * it fits. Never dropped: an entry no budget fits (thousands of parts) is stored at the smallest.
+ * `entry` with every part within {@link TRANSCRIPT_PART_BYTE_LIMIT} (an entry ingested over HTTP
+ * from a remote runner arrives unbounded), then within {@link TRANSCRIPT_ENTRY_BYTE_LIMIT}: bounded
+ * again, at halving part budgets, until it fits. Never dropped: an entry no budget fits (thousands
+ * of parts) is stored at the smallest.
  */
 function fitEntry(entry: TranscriptEntryBody, owner: TranscriptOwner): TranscriptEntryBody {
   const bytes = entryBytes(entry);
-  if (bytes <= TRANSCRIPT_ENTRY_BYTE_LIMIT) return entry;
-  let bounded = entry;
   let budget = TRANSCRIPT_PART_BYTE_LIMIT;
-  for (; budget >= MIN_PART_BYTES; budget /= 2) {
+  let bounded = boundTranscriptEntry(entry, budget);
+  for (; entryBytes(bounded) > TRANSCRIPT_ENTRY_BYTE_LIMIT && budget > MIN_PART_BYTES;) {
+    budget /= 2;
     bounded = boundTranscriptEntry(entry, budget);
-    if (entryBytes(bounded) <= TRANSCRIPT_ENTRY_BYTE_LIMIT) break;
   }
-  logger.warn("transcript entry over the store's budget: bounded", {
-    ...owner,
-    kind: entry.kind,
-    bytes,
-    storedBytes: entryBytes(bounded),
-    partBudgetBytes: Math.max(budget, MIN_PART_BYTES),
-  });
+  const storedBytes = entryBytes(bounded);
+  if (bytes > TRANSCRIPT_ENTRY_BYTE_LIMIT) {
+    logger.warn("transcript entry over the store's budget: bounded", {
+      ...owner,
+      kind: entry.kind,
+      bytes,
+      storedBytes,
+      partBudgetBytes: budget,
+    });
+  }
   return bounded;
 }
 
@@ -82,8 +87,41 @@ function ownerColumns(owner: TranscriptOwner) {
 }
 
 /**
- * Append `entries` in order; returns their positions. A conversation records no system
- * instructions (`@appstrate/core/transcript`): a `system` message there is refused, whole batch.
+ * Order the commits of `owner`'s appends: `transcript_entries.id` is allocated at INSERT, so two
+ * writers on one owner could otherwise commit out of id order, and a reader resuming `after` the
+ * higher id would skip the lower one for good. The lock is held to the end of the transaction.
+ *
+ * The owner's row is locked FOR KEY SHARE first (what the INSERT's foreign key takes anyway): a
+ * transaction holding that row FOR UPDATE (the run finalize) appends under its own lock, so
+ * taking the advisory lock before waiting on the row would close a cycle with it. Row, then
+ * advisory lock, and nothing else is taken while this one is held.
+ */
+async function lockOwnerAppends(
+  tx: DbOrTx,
+  scope: OrgScope,
+  owner: TranscriptOwner,
+): Promise<void> {
+  if ("runId" in owner) {
+    await tx
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(eq(runs.id, owner.runId), eq(runs.orgId, scope.orgId)))
+      .for("key share");
+  } else {
+    await tx
+      .select({ id: chatSessions.id })
+      .from(chatSessions)
+      .where(and(eq(chatSessions.id, owner.chatSessionId), eq(chatSessions.orgId, scope.orgId)))
+      .for("key share");
+  }
+  const key = "runId" in owner ? owner.runId : owner.chatSessionId;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`transcript:${key}`})::bigint)`);
+}
+
+/**
+ * Append `entries` in order; returns their positions, which are committed in order per owner
+ * ({@link lockOwnerAppends}). A conversation records no system instructions
+ * (`@appstrate/core/transcript`): a `system` message there is refused, whole batch.
  */
 export async function appendTranscriptEntries(
   scope: OrgScope,
@@ -99,16 +137,19 @@ export async function appendTranscriptEntries(
     throw new Error("A conversation's transcript records no system message");
   }
   const columns = ownerColumns(owner);
-  const rows = await executor
-    .insert(transcriptEntries)
-    .values(
-      entries.map((entry) => {
-        const stored = fitEntry(toPgSafe(entry), owner);
-        return { orgId: scope.orgId, ...columns, kind: stored.kind, entry: stored };
-      }),
-    )
-    .returning({ id: transcriptEntries.id });
-  return rows.map((row) => row.id);
+  const values = entries.map((entry) => {
+    const stored = fitEntry(toPgSafe(entry), owner);
+    return { orgId: scope.orgId, ...columns, kind: stored.kind, entry: stored };
+  });
+  const write = async (tx: DbOrTx): Promise<number[]> => {
+    await lockOwnerAppends(tx, scope, owner);
+    const rows = await tx.insert(transcriptEntries).values(values).returning({
+      id: transcriptEntries.id,
+    });
+    return rows.map((row) => row.id);
+  };
+  // A caller's transaction keeps the lock to its own end; alone, the append is its own.
+  return executor === db ? db.transaction(write) : write(executor);
 }
 
 /** Append one entry; returns its position. */
@@ -142,6 +183,49 @@ export async function recordRunStep(
   }
 }
 
+/** The message roles of a run's transcript a reader is not given. */
+export type TranscriptWithheld = ReadonlySet<"system" | "user">;
+
+/** What a reader of a conversation's transcript is given: all of it. */
+export const NOTHING_WITHHELD: TranscriptWithheld = new Set();
+
+/**
+ * What a reader of `runId`'s transcript is not given, by the rule that guards `runs.input` and an
+ * agent's prompt: the run's `system` message is the agent's prompt, and its `user` messages carry
+ * the task with the input's editor-imposed values, so a reader without `agents:read` in the run's
+ * space gets neither, and a `system` agent's prompt is nobody's. An inline run's packages are
+ * caller-provided and stay visible, as `runs.input` does. A run with no row withholds both.
+ */
+export async function runTranscriptWithheld(
+  scope: SpaceScope,
+  runId: string,
+  permissions: ReadonlySet<string>,
+): Promise<TranscriptWithheld> {
+  const [row] = await db
+    .select({ source: packages.source, ephemeral: packages.ephemeral })
+    .from(runs)
+    .leftJoin(packages, eq(packages.id, runs.packageId))
+    .where(and(eq(runs.id, runId), eq(runs.orgId, scope.orgId), eq(runs.spaceId, scope.spaceId)))
+    .limit(1);
+  if (!row) return new Set(["system", "user"]);
+  const caller = row.ephemeral === true || readsAgentContent(permissions);
+  const withheld = new Set<"system" | "user">();
+  if (!caller) withheld.add("user");
+  if (!caller || row.source === "system") withheld.add("system");
+  return withheld;
+}
+
+/** The SQL filter dropping the withheld roles' messages; `undefined` when none is. */
+function withheldFilter(withheld: TranscriptWithheld): SQL | undefined {
+  if (withheld.size === 0) return undefined;
+  return not(
+    and(
+      eq(transcriptEntries.kind, "message"),
+      inArray(sql`(${transcriptEntries.entry} ->> 'role')`, [...withheld]),
+    )!,
+  );
+}
+
 function ownedBy(scope: OrgScope, owner: TranscriptReadOwner) {
   return [
     eq(transcriptEntries.orgId, scope.orgId),
@@ -151,16 +235,17 @@ function ownedBy(scope: OrgScope, owner: TranscriptReadOwner) {
   ];
 }
 
-/** The entry of `owner` at position `id`; `null` when `owner` holds none there. */
+/** The entry of `owner` at position `id`; `null` when `owner` holds none there, or it is withheld. */
 export async function readTranscriptEntry(
   scope: OrgScope,
   owner: TranscriptReadOwner,
   id: number,
+  withheld: TranscriptWithheld = NOTHING_WITHHELD,
 ): Promise<TranscriptEntry | null> {
   const [row] = await db
     .select({ id: transcriptEntries.id, entry: transcriptEntries.entry })
     .from(transcriptEntries)
-    .where(and(eq(transcriptEntries.id, id), ...ownedBy(scope, owner)))
+    .where(and(eq(transcriptEntries.id, id), ...ownedBy(scope, owner), withheldFilter(withheld)))
     .limit(1);
   return row ? { ...row.entry, id: String(row.id) } : null;
 }
@@ -170,8 +255,9 @@ export async function listTranscriptEntries(
   scope: OrgScope,
   owner: TranscriptReadOwner,
   page: { afterId?: number | undefined; limit: number },
+  withheld: TranscriptWithheld = NOTHING_WITHHELD,
 ): Promise<TranscriptEntry[]> {
-  const filters = ownedBy(scope, owner);
+  const filters: (SQL | undefined)[] = [...ownedBy(scope, owner), withheldFilter(withheld)];
   if (page.afterId !== undefined) filters.push(gt(transcriptEntries.id, page.afterId));
   const rows = await db
     .select({ id: transcriptEntries.id, entry: transcriptEntries.entry })

@@ -73,10 +73,12 @@ export function orderedRunSink(
     if (live && entry?.kind === "message" && entry.role === "assistant") {
       const key = live.endMessage();
       const stored = opened.handle(event);
+      // Settled whatever the store answered: a message that failed to store has no entry to wait
+      // for, and its bubble must not stay.
       if (key)
         void stored.then(
           () => live.settled(key),
-          () => {},
+          () => live.settled(key),
         );
       return stored;
     }
@@ -86,6 +88,7 @@ export function orderedRunSink(
   return {
     handle,
     flushHeld,
+    drain: opened.drain,
     async finalize(result: TerminalRunResult) {
       await flushHeld();
       await opened.finalize(result);

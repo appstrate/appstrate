@@ -49,7 +49,7 @@ import {
 } from "./call-journal.ts";
 import { bodyReadError, proxyCall, ProxyCallError } from "./core.ts";
 import type { ProxyRunSelection } from "./integration-resolver.ts";
-import { inProcessMcpFetch, ownMcpEndpoint } from "./own-mcp-endpoint.ts";
+import { inProcessOwnOrgMcpFetch } from "./own-mcp-endpoint.ts";
 
 interface McpOperationInput {
   scope: SpaceScope;
@@ -389,9 +389,7 @@ export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperati
   return mcpOperation(input, async ({ method, href, init, signal, reached, fail }) => {
     const maxResponseBytes = exchangeBound();
     const inProcess =
-      input.launchOrigin && ownMcpEndpoint(href)
-        ? inProcessMcpFetch(href, input.launchOrigin())
-        : undefined;
+      input.launchOrigin && inProcessOwnOrgMcpFetch(href, input.scope.orgId, input.launchOrigin);
     let result;
     try {
       result = await proxyCall({

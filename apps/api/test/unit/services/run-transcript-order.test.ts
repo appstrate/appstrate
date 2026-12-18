@@ -26,6 +26,7 @@ function recordingSink() {
       stored.push("finalize");
     },
     emit: () => {},
+    drain: async () => {},
   };
   const drain = async () => {
     while (pending.length > 0) pending.shift()!();
@@ -111,5 +112,27 @@ describe("orderedRunSink", () => {
     await stored;
     await Bun.sleep(0);
     expect(calls).toEqual(["end", "settled:msg_1"]);
+  });
+
+  it("settles a streamed message whose entry the store refused", async () => {
+    const calls: string[] = [];
+    const live: TranscriptLiveHost = {
+      delta: () => {},
+      endMessage: () => "msg_2",
+      settled: (key) => calls.push(`settled:${key}`),
+      close: async () => {},
+    };
+    const failing: InProcessEventSink = {
+      handle: () => Promise.reject(new Error("store down")),
+      finalize: async () => {},
+      emit: () => {},
+      drain: async () => {},
+    };
+    const ordered = orderedRunSink(failing, RUN, { live });
+
+    await expect(ordered.handle(message("assistant", "lost"))).rejects.toThrow("store down");
+    await Bun.sleep(0);
+
+    expect(calls).toEqual(["settled:msg_2"]);
   });
 });

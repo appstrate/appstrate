@@ -39,3 +39,17 @@ export function inProcessMcpFetch(href: string, origin: LaunchOrigin): typeof fe
     return dispatchInProcess(new Request(url, init), { origin });
   }) as typeof fetch;
 }
+
+/**
+ * {@link inProcessMcpFetch} for a run of `orgId`, when `href` is this instance's MCP endpoint of
+ * that same organization. The origin names rows of the launching run's organization, so another
+ * organization's endpoint is reached over the network, as any other MCP server, and launches with
+ * none.
+ */
+export function inProcessOwnOrgMcpFetch(
+  href: string,
+  orgId: string,
+  origin: () => LaunchOrigin,
+): typeof fetch | undefined {
+  return ownMcpEndpoint(href)?.orgId === orgId ? inProcessMcpFetch(href, origin()) : undefined;
+}

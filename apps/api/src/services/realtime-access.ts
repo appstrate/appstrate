@@ -16,6 +16,7 @@ import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { REALTIME_CHANNELS } from "./realtime.ts";
+import { runTranscriptWithheld, type TranscriptWithheld } from "./state/transcript.ts";
 import { startTranscriptStream } from "./transcript-stream.ts";
 import type { RealtimeChannel } from "./realtime.ts";
 import { readsRun } from "../lib/run-visibility.ts";
@@ -113,20 +114,27 @@ export function followRunTranscript(
   onEntry: (entry: PublicTranscriptEntry) => void,
   deps: {
     mayRead?: (caller: RealtimeCaller, runId: string) => Promise<boolean>;
+    withheld?: (caller: RealtimeCaller, runId: string) => Promise<TranscriptWithheld>;
     start?: typeof startTranscriptStream;
   } = {},
 ): () => void {
   const mayRead = deps.mayRead ?? mayReadRun;
+  const withheldFor =
+    deps.withheld ??
+    ((who: RealtimeCaller, id: string) => runTranscriptWithheld(who.scope, id, who.permissions));
   const start = deps.start ?? startTranscriptStream;
   let stopped = false;
   let stopStream: (() => Promise<void>) | undefined;
   void mayRead(caller, runId)
     .then(async (allowed) => {
       if (!allowed || stopped) return;
+      const withheld = await withheldFor(caller, runId);
+      if (stopped) return;
       const stop = await start({
         id: `run-transcript-${runId}-${crypto.randomUUID().slice(0, 8)}`,
         scope: { orgId: caller.scope.orgId },
         owner: { runId },
+        withheld,
         afterId: undefined,
         send: (frame) => {
           if (frame.event === "entry" && !stopped) onEntry(frame.data);

@@ -4,6 +4,7 @@ import { describe, expect, it } from "bun:test";
 import { getEnv } from "@appstrate/env";
 import {
   inProcessMcpFetch,
+  inProcessOwnOrgMcpFetch,
   ownMcpEndpoint,
 } from "../../../src/services/credential-proxy/own-mcp-endpoint.ts";
 
@@ -53,5 +54,18 @@ describe("inProcessMcpFetch", () => {
     expect(send(`${origin}/api/mcp/o/org_2`, { method: "POST" })).rejects.toThrow(
       "Only the platform's own MCP endpoint is served in-process",
     );
+  });
+});
+
+describe("inProcessOwnOrgMcpFetch", () => {
+  const launch = () => ({ runId: "run_1", toolCallId: "toolu_1" });
+
+  it("serves the endpoint of the run's own organization in-process", () => {
+    expect(inProcessOwnOrgMcpFetch(`${origin}/api/mcp/o/org_1`, "org_1", launch)).toBeFunction();
+  });
+
+  it("carries no origin to another organization's endpoint, nor to a URL that is not one", () => {
+    expect(inProcessOwnOrgMcpFetch(`${origin}/api/mcp/o/org_2`, "org_1", launch)).toBeUndefined();
+    expect(inProcessOwnOrgMcpFetch(`${origin}/elsewhere`, "org_1", launch)).toBeUndefined();
   });
 });

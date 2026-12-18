@@ -35,6 +35,8 @@ import {
 export interface InProcessEventSink extends EventSink {
   /** Fire-and-forget form for the runner's tools; a failed event is logged, never thrown. */
   readonly emit: RuntimeEventEmitter;
+  /** Resolves once every event handed to the sink so far was delivered or refused. */
+  drain(): Promise<void>;
 }
 
 interface InProcessEventSinkOptions {
@@ -110,6 +112,9 @@ export async function openInProcessEventSink(
 
   return {
     handle,
+    drain: async () => {
+      await queue;
+    },
     async finalize(result: TerminalRunResult) {
       await queue;
       finalized = true;

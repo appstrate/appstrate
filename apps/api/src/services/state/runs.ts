@@ -65,7 +65,7 @@ import { type Actor, actorFilter } from "../../lib/actor.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
 import { readsAgentContent, type SpaceGrant } from "../../lib/permissions.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
-import { appendTranscriptEntry } from "./transcript.ts";
+import { appendTranscriptEntry, type TranscriptOwner } from "./transcript.ts";
 import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import { getPlatformRunLimits } from "../run-limits.ts";
 import { detachOrDeleteContainedFiles } from "../files.ts";
@@ -727,32 +727,76 @@ function launchOriginColumns(origin: LaunchOrigin | undefined) {
   };
 }
 
+/** What a launch's origin names that still exists, as `createRun` resolves it under lock. */
+interface ResolvedLaunchOrigin {
+  /** The origin the run records; none when its row is gone, or belongs to another organization. */
+  stored: LaunchOrigin | undefined;
+  /** The transcript the launch is noted in, in the launcher's own organization. */
+  launcher: { scope: OrgScope; owner: TranscriptOwner } | undefined;
+}
+
 /**
- * Record a run a tool call launched in its launcher's transcript (a `run_launched` step), in the
- * transaction creating the run, so a reader knows the call's run before the call returns: the
- * conversation's turn, or the launching run's transcript, in that run's own organization (a run
- * may launch through another organization's MCP server; the call's response names the run there
- * all the same). Nothing without a tool call.
+ * The origin captured before preflight, checked in the run's transaction: its row is locked
+ * `FOR KEY SHARE` (what the foreign key does at the INSERT anyway), so it cannot go between this
+ * check and the INSERT. A conversation or run deleted meanwhile leaves the launch with no origin
+ * and no note, never a failed insert. A launching run of another organization (it may launch
+ * through that organization's MCP server) is noted in its own transcript, but not recorded: the
+ * origin columns reference rows of the run's own organization.
  */
-async function recordRunLaunched(
+async function resolveLaunchOrigin(
   tx: DbOrTx,
   scope: OrgScope,
   origin: LaunchOrigin | undefined,
-  run: Omit<RunLaunchedStepData, "tool_call_id">,
-): Promise<void> {
-  if (!origin?.toolCallId) return;
-  const data: RunLaunchedStepData = { tool_call_id: origin.toolCallId, ...run };
-  const step = transcriptStep("run_launched", "info", data);
+): Promise<ResolvedLaunchOrigin> {
+  const gone: ResolvedLaunchOrigin = { stored: undefined, launcher: undefined };
+  if (!origin) return gone;
   if ("chatSessionId" in origin) {
-    const owner = { chatSessionId: origin.chatSessionId, turnId: origin.turnId };
-    await appendTranscriptEntry(scope, owner, step, tx);
-    return;
+    const [session] = await tx
+      .select({ id: chatSessions.id })
+      .from(chatSessions)
+      .where(and(eq(chatSessions.id, origin.chatSessionId), eq(chatSessions.orgId, scope.orgId)))
+      .for("key share");
+    return session
+      ? {
+          stored: origin,
+          launcher: {
+            scope,
+            owner: { chatSessionId: origin.chatSessionId, turnId: origin.turnId },
+          },
+        }
+      : gone;
   }
   const [launcher] = await tx
     .select({ orgId: runs.orgId })
     .from(runs)
-    .where(eq(runs.id, origin.runId));
-  if (launcher) await appendTranscriptEntry(launcher, { runId: origin.runId }, step, tx);
+    .where(eq(runs.id, origin.runId))
+    .for("key share");
+  if (!launcher) return gone;
+  return {
+    stored: launcher.orgId === scope.orgId ? origin : undefined,
+    launcher: { scope: launcher, owner: { runId: origin.runId } },
+  };
+}
+
+/**
+ * Record a run a tool call launched in its launcher's transcript (a `run_launched` step), in the
+ * transaction creating the run, so a reader knows the call's run before the call returns: the
+ * conversation's turn, or the launching run's transcript. Nothing without a tool call.
+ */
+async function recordRunLaunched(
+  tx: DbOrTx,
+  resolved: ResolvedLaunchOrigin,
+  toolCallId: string | null | undefined,
+  run: Omit<RunLaunchedStepData, "tool_call_id">,
+): Promise<void> {
+  if (!toolCallId || !resolved.launcher) return;
+  const data: RunLaunchedStepData = { tool_call_id: toolCallId, ...run };
+  await appendTranscriptEntry(
+    resolved.launcher.scope,
+    resolved.launcher.owner,
+    transcriptStep("run_launched", "info", data),
+    tx,
+  );
 }
 
 export async function createRun(scope: SpaceScope, params: CreateRunParams): Promise<void> {
@@ -819,6 +863,8 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       }
     }
 
+    const origin = await resolveLaunchOrigin(tx, scope, params.launchOrigin);
+
     // Last of the admission locks: `run_number` is per (org, space, package) and
     // nothing outside this file takes it, but it is still acquired after the
     // per-org key so the two are always seen in the same order.
@@ -881,7 +927,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       modelConnectionLabel: params.modelConnectionLabel ?? null,
       runSize: params.runSize ?? null,
       payerUserId: params.payerUserId ?? null,
-      ...launchOriginColumns(params.launchOrigin),
+      ...launchOriginColumns(origin.stored),
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }
         : {}),
@@ -913,7 +959,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
         .onConflictDoNothing();
     }
 
-    await recordRunLaunched(tx, scope, params.launchOrigin, {
+    await recordRunLaunched(tx, origin, params.launchOrigin?.toolCallId, {
       runId: id,
       spaceId: scope.spaceId,
       packageId,

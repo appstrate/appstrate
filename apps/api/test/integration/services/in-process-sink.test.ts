@@ -235,6 +235,23 @@ describe("in-process event sink", () => {
     expect((await readRun(runId)).lastEventSequence).toBe(2);
   });
 
+  it("drains the events still queued, without awaiting each handle", async () => {
+    const runId = await seedOpenRun(ctx);
+    const sink = await openInProcessEventSink(runId, {
+      ingest: async (input) => {
+        await Bun.sleep(20);
+        return ingestRunEvent(input);
+      },
+    });
+
+    void sink.handle(progress(runId, "first"));
+    void sink.handle(progress(runId, "second"));
+    expect(await progressMessages(runId)).toEqual([]);
+    await sink.drain();
+
+    expect(await progressMessages(runId)).toEqual(["first", "second"]);
+  });
+
   it("gives up after the HttpSink's attempt count", async () => {
     const runId = await seedOpenRun(ctx);
     let calls = 0;

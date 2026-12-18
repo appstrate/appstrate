@@ -7,8 +7,13 @@
  */
 
 import { describe, it, expect, beforeEach, spyOn } from "bun:test";
+import { db } from "@appstrate/db/client";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
-import { TRANSCRIPT_ENTRY_BYTE_LIMIT, type TranscriptEntryBody } from "@appstrate/core/transcript";
+import {
+  TRANSCRIPT_ENTRY_BYTE_LIMIT,
+  TRANSCRIPT_PART_BYTE_LIMIT,
+  type TranscriptEntryBody,
+} from "@appstrate/core/transcript";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
@@ -17,6 +22,7 @@ import {
   appendTranscriptEntries,
   appendTranscriptEntry,
   listTranscriptEntries,
+  readTranscriptEntry,
   type TranscriptOwner,
   type TranscriptReadOwner,
 } from "../../../src/services/state/transcript.ts";
@@ -121,5 +127,80 @@ describe("transcript store", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it("bounds every part of an entry under the entry budget too", async () => {
+    const entry: TranscriptEntryBody = {
+      kind: "message",
+      role: "assistant",
+      parts: [{ type: "text", content: "x".repeat(200 * 1024) }],
+    };
+    expect(Buffer.byteLength(JSON.stringify(entry), "utf8")).toBeLessThan(
+      TRANSCRIPT_ENTRY_BYTE_LIMIT,
+    );
+
+    await appendTranscriptEntry({ orgId: ctx.orgId }, { runId }, entry);
+
+    const [stored] = await listTranscriptEntries({ orgId: ctx.orgId }, { runId }, { limit: 1 });
+    const content = (stored as unknown as { parts: [{ content: string }] }).parts[0].content;
+    // The cut's marker rides on top of the budget.
+    expect(Buffer.byteLength(content, "utf8")).toBeLessThan(TRANSCRIPT_PART_BYTE_LIMIT + 256);
+  });
+
+  it("commits the appends of one owner in the order their positions were taken", async () => {
+    const owner: TranscriptOwner = { runId };
+    const scope = { orgId: ctx.orgId };
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let firstTaken!: () => void;
+    const taken = new Promise<void>((resolve) => (firstTaken = resolve));
+
+    const first = db.transaction(async (tx) => {
+      const [id] = await appendTranscriptEntries(scope, owner, [log("first")], tx);
+      firstTaken();
+      await gate;
+      order.push("first committed");
+      return id!;
+    });
+    await taken;
+    const second = appendTranscriptEntry(scope, owner, log("second")).then((id) => {
+      order.push("second committed");
+      return id;
+    });
+    await Bun.sleep(100);
+    release();
+    const [firstId, secondId] = await Promise.all([first, second]);
+
+    expect(order).toEqual(["first committed", "second committed"]);
+    expect(secondId).toBeGreaterThan(firstId);
+    const [head] = await listTranscriptEntries(scope, { runId }, { limit: 1 });
+    expect(head!.id).toBe(String(firstId));
+  });
+
+  it("leaves out the roles a reader is not given, in pages and by position", async () => {
+    const entries: TranscriptEntryBody[] = [
+      { kind: "message", role: "system", parts: [{ type: "text", content: "prompt" }] },
+      { kind: "message", role: "user", parts: [{ type: "text", content: "task" }] },
+      log("kept"),
+    ];
+    const [systemId, userId, stepId] = await appendTranscriptEntries(
+      { orgId: ctx.orgId },
+      { runId },
+      entries,
+    );
+    const scope = { orgId: ctx.orgId };
+
+    const noTask = new Set<"system" | "user">(["user"]);
+    expect(
+      (await listTranscriptEntries(scope, { runId }, { limit: 10 }, noTask)).map((e) => e.id),
+    ).toEqual([String(systemId), String(stepId)]);
+    expect(
+      (
+        await listTranscriptEntries(scope, { runId }, { limit: 1 }, new Set(["system", "user"]))
+      ).map((e) => e.id),
+    ).toEqual([String(stepId)]);
+    expect(await readTranscriptEntry(scope, { runId }, userId!, noTask)).toBeNull();
+    expect(await readTranscriptEntry(scope, { runId }, userId!)).not.toBeNull();
   });
 });
