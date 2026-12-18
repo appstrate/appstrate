@@ -14,6 +14,7 @@ import {
   forgetProtocolEras,
   handlerFetch,
   legacyMcpHandler,
+  modernMcpHandler,
 } from "@appstrate/mcp-transport/testing";
 
 /**
@@ -47,7 +48,9 @@ beforeEach(() => forgetProtocolEras());
 
 describe("connectPlatformIntegration", () => {
   it("opens {platformApiUrl}/internal/mcp with the run token on every request", async () => {
-    const serve = handlerFetch(legacyMcpHandler({ tools: [log] }));
+    const serve = handlerFetch(
+      modernMcpHandler({ tools: [log], legacy: legacyMcpHandler({ tools: [log] }) }),
+    );
     const seen: { url: string; auth: string | null; rpcMethod?: string }[] = [];
     const fetchFn = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const request = new Request(String(input), init);
@@ -71,10 +74,9 @@ describe("connectPlatformIntegration", () => {
     } finally {
       await client.close();
     }
-    // Built by `createMcpServer`, legacy by construction: no era probe.
+    // The platform serves both eras: the sidecar speaks 2026-07-28 to it.
     expect(seen.flatMap((request) => request.rpcMethod ?? [])).toEqual([
-      "initialize",
-      "notifications/initialized",
+      "server/discover",
       "tools/list",
     ]);
     for (const request of seen) {

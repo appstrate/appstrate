@@ -26,6 +26,7 @@ import { describe, it, expect, mock } from "bun:test";
 import { Hono } from "hono";
 import { buildSidecarRuntimeDeps, type AppDeps } from "../app.ts";
 import { createTestApp } from "./helpers/authed-app.ts";
+import { mcpRpc as rpc } from "./helpers/mcp-request.ts";
 import { mountMcp } from "../mcp.ts";
 import { buildApiCallHost } from "./helpers/api-call-host.ts";
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
@@ -58,23 +59,6 @@ const defaultFetchCredentials = async (): Promise<CredentialsResponse> => ({
   credentialHeaderPrefix: "Bearer ",
   credentialFieldName: "access_token",
 });
-
-async function rpc(
-  app: ReturnType<typeof createTestApp>,
-  body: { method: string; params?: unknown },
-): Promise<{ status: number; json: Record<string, unknown> }> {
-  const res = await app.request("/mcp", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      Host: "localhost",
-    },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }),
-  });
-  const text = await res.text();
-  return { status: res.status, json: JSON.parse(text) };
-}
 
 interface ContentBlock {
   type: string;
@@ -622,6 +606,23 @@ describe("token-aware spill — third-party MCP tool results", () => {
     expect(contents[0]!.text).toBe(tree);
     expect(contents[0]!.mimeType).toBe("text/plain");
     expect(tokenBudget.consumedTokens()).toBe(0);
+  });
+
+  // The budget measures text: a lone `structuredContent` is mirrored into text before it.
+  it("spills an oversized lone structuredContent", async () => {
+    const tokenBudget = new TokenBudget({ inlineCapTokens: 4_000, runBudgetTokens: 100_000 });
+    const app = await buildTestApp({
+      deps: makeDeps(),
+      tokenBudget,
+      thirdParty: [
+        {
+          ...textTool(() => ""),
+          handler: async () => ({ content: [], structuredContent: { rows: "x".repeat(30_000) } }),
+        },
+      ],
+    });
+    const result = (await callTree(app)).json.result as CallToolResult;
+    expect(result.content).toEqual([expect.objectContaining({ type: "resource_link" })]);
   });
 
   it("api_call consumption forces the next third-party result to spill", async () => {

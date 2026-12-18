@@ -18,12 +18,7 @@
  *    core (`./credential-proxy.ts`) which is the SOLE place those
  *    invariants live.
  *
- * 2. Both protocol eras, stateless, **per-request**. Each POST is served by
- *    `serveDualEraPost` over the tools listed at that moment: MCP 2026-07-28
- *    (the agent's era) on the v2 SDK, 2025 on the v1 SDK, with the 2025
- *    down-level of a third-party tool whose `outputSchema` or
- *    `structuredContent` is not an object (SEP-2106, #2722). Neither leg
- *    keeps a session or a standalone stream, so POST is the only verb.
+ * 2. MCP 2026-07-28 only, stateless, each POST over the tools listed at that moment.
  *
  * 3. Binary upstream responses spill to the run-scoped {@link BlobStore}
  *    and are surfaced as MCP `resource_link` blocks (see
@@ -36,8 +31,8 @@
 import type { Hono } from "hono";
 import {
   parseMcpPost,
-  serveDualEraPost,
-  McpError,
+  serveModernPost,
+  ResourceNotFoundError,
   API_CALL_ERROR_META_KEY,
   API_CALL_TOOL_META_KEY,
   API_UPLOAD_TOOL_META_KEY,
@@ -1046,8 +1041,7 @@ function buildBlobResourceProvider(blobStore: BlobStore) {
       if (linked) return linked;
       const record = blobStore.read(uri);
       if (!record) {
-        // -32002: the MCP spec's code for a URI that does not resolve.
-        throw new McpError(-32002, `Resource not found: ${uri}`, { uri });
+        throw new ResourceNotFoundError(uri);
       }
       // Same predicate as the spill decision in `responseToToolResult` — a body
       // stored as text must read back as text. These were two separate lists
@@ -1384,12 +1378,9 @@ interface MountMcpOptions {
   toolsProvider?: () => AppstrateToolDefinition[];
 }
 
-/** How the sidecar names itself to the agent, on either era. */
-const SIDECAR_SERVER_INFO = { name: "appstrate-sidecar", version: "1" };
-
 /**
  * Mount the MCP endpoint on the supplied Hono app. Each POST is served on
- * both protocol eras ({@link serveDualEraPost}) over the tools
+ * MCP 2026-07-28 ({@link serveModernPost}) over the tools
  * {@link MountMcpOptions.toolsProvider} lists then.
  */
 export function mountMcp(app: Hono, options: MountMcpOptions): void {
@@ -1402,8 +1393,7 @@ export function mountMcp(app: Hono, options: MountMcpOptions): void {
     const hostError = validateMcpHostHeader(c.req.raw);
     if (hostError) return hostError;
 
-    // Stateless on both eras: no standalone server→client stream to open
-    // (GET) and no session to terminate (DELETE), so POST is the only verb.
+    // Stateless: no stream to open (GET), no session to end (DELETE).
     if (c.req.method.toUpperCase() !== "POST") {
       const res = jsonRpcErrorResponse(405, -32000, "Method not allowed.");
       res.headers.set("Allow", "POST");
@@ -1457,10 +1447,10 @@ export function mountMcp(app: Hono, options: MountMcpOptions): void {
     // (= host.buildTools) exactly like any spawned/remote integration tool.
     // One pipeline.
     // A malformed descriptor throws here: the 500 fails the agent boot.
-    return serveDualEraPost(
+    return serveModernPost(
       {
         tools: options.toolsProvider?.() ?? [],
-        serverInfo: SIDECAR_SERVER_INFO,
+        serverInfo: { name: "appstrate-sidecar", version: "1" },
         options: resources ? { resources } : {},
         request: c.req.raw,
         body,

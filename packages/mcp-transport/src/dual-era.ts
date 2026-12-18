@@ -2,10 +2,8 @@
 // Copyright 2026 Appstrate
 
 /**
- * Both MCP eras from one v2 SDK server factory, as the SDK prescribes: 2026-07-28 traffic on
- * `createMcpHandler`, 2025 traffic on a stateless transport answering JSON unless a progress token
- * asks for SSE (the SDK's own 2025 leg always streams). Its 2025 codec carries 2026-07-28 tools
- * down to that wire (SEP-2106).
+ * One v2 SDK server on 2026-07-28 (`createMcpHandler`), or also on 2025 over a stateless transport
+ * answering JSON unless a progress token asks for SSE (the SDK's own 2025 leg always streams).
  */
 
 import { z } from "zod";
@@ -14,7 +12,6 @@ import {
   isLegacyRequest,
   ProtocolError,
   Server,
-  WebStandardStreamableHTTPServerTransport,
   type CallToolResult,
   type ServerCapabilities,
   type ServerContext,
@@ -25,7 +22,7 @@ import {
   type ServerNotification,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { Logger } from "@appstrate/core/logger";
-import { serveAuthenticatedPost, type McpPost } from "./streamable-post.ts";
+import { serveAuthenticatedPost, withBody, type McpPost } from "./streamable-post.ts";
 import {
   createMcpSurface,
   methodEntries,
@@ -114,7 +111,7 @@ export function createServer(
 }
 
 /** One authenticated POST: what the caller may do, and the request with its bytes already read. */
-interface DualEraPost {
+interface AuthenticatedPost {
   tools: ReadonlyArray<AppstrateToolDefinition>;
   serverInfo: Implementation;
   options: CreateMcpServerOptions;
@@ -125,23 +122,15 @@ interface DualEraPost {
 }
 
 /**
- * Serves one POST; a registration error throws to the caller. The modern leg's out-of-band reports
- * are logged: one answered with a 4xx (a request the SDK refused) at debug, any other as a fault.
+ * Serves one POST on 2026-07-28 alone: the SDK refuses a 2025 request. A registration error throws
+ * to the caller. Out-of-band reports are logged: one answered with a 4xx (a request the SDK
+ * refused) at debug, any other as a fault.
  */
-export async function serveDualEraPost(
-  { tools, serverInfo, options, request, body, post }: DualEraPost,
+export async function serveModernPost(
+  { tools, serverInfo, options, request, body, post }: AuthenticatedPost,
   logger: Pick<Logger, "debug" | "warn">,
 ): Promise<Response> {
   const server = createServer(tools, serverInfo, options);
-  if (post === null || (await isLegacyRequest(request, post.payload))) {
-    return serveAuthenticatedPost(
-      server,
-      WebStandardStreamableHTTPServerTransport,
-      request,
-      body,
-      post,
-    );
-  }
   const report = (error: Error, status: number | undefined) =>
     status !== undefined && status >= 400 && status < 500
       ? logger.debug("mcp.modern_request_rejected", { error: error.message, status })
@@ -152,8 +141,23 @@ export async function serveDualEraPost(
     legacy: "reject",
     onerror: (error) => (answered ? report(error, undefined) : reported.push(error)),
   });
-  const response = await modern.fetch(request, { parsedBody: post.payload });
+  const response = await modern.fetch(
+    withBody(request, body),
+    post ? { parsedBody: post.payload } : undefined,
+  );
   answered = true;
   for (const error of reported) report(error, response.status);
   return response;
+}
+
+/** {@link serveModernPost}, with a 2025 request served on the same server's stateless 2025 leg. */
+export async function serveDualEraPost(
+  input: AuthenticatedPost,
+  logger: Pick<Logger, "debug" | "warn">,
+): Promise<Response> {
+  const { tools, serverInfo, options, request, body, post } = input;
+  if (post === null || (await isLegacyRequest(request, post.payload))) {
+    return serveAuthenticatedPost(createServer(tools, serverInfo, options), request, body, post);
+  }
+  return serveModernPost(input, logger);
 }

@@ -77,7 +77,7 @@ import { SidecarEnvError } from "./env.ts";
 
 import type { CredentialBundle } from "@appstrate/connect/connect";
 
-import { McpHost, type HostUnavailableTool } from "./mcp-host.ts";
+import { McpHost, type HostUnavailableTool, type McpHostRegistration } from "./mcp-host.ts";
 import { runnerKeyOf } from "./runner-peers.ts";
 import { logger } from "./logger.ts";
 import { platformUrl } from "./platform-post.ts";
@@ -550,7 +550,6 @@ async function connectStreamableHttp(
   fetchFn: typeof fetch,
   clientInfo: { name: string; version: string },
   deps: Pick<ConnectRemoteHttpDeps, "createClient" | "connectDeadlineMs">,
-  era: "auto" | "legacy" = "auto",
 ): Promise<AppstrateMcpClient> {
   const createClient = deps.createClient ?? createMcpHttpClient;
   const toolTimeoutMs = toolTimeoutMsFromEnv();
@@ -558,7 +557,6 @@ async function connectStreamableHttp(
     createClient(endpoint, {
       fetch: fetchFn,
       clientInfo,
-      era,
       retry: { deadlineMs: deps.connectDeadlineMs ?? REMOTE_PROVISION_TIMEOUT_MS },
       ...(toolTimeoutMs !== undefined ? { defaultTimeoutMs: toolTimeoutMs } : {}),
     }),
@@ -836,8 +834,6 @@ export async function connectPlatformIntegration(
     platformFetch,
     { name: "appstrate-sidecar-platform-integration", version: "0.1.0" },
     deps,
-    // Built by `createMcpServer`, legacy by construction: no era probe per run.
-    "legacy",
   );
 }
 
@@ -1245,8 +1241,8 @@ async function startLocalIntegration(params: {
 
 /**
  * Register a started local integration's client on the host. Returns the
- * namespace the host actually allocated (may be a disambiguated suffix) and
- * the number of tools the registration added.
+ * namespace the host actually allocated (may be a disambiguated suffix), the
+ * number of tools the registration added, and the host's registration.
  */
 async function registerLocalIntegration(
   host: McpHost,
@@ -1270,9 +1266,9 @@ async function registerLocalIntegration(
     /** `IntegrationSpawnSpec.blockedTools`: names the space blocks. */
     blockedTools?: readonly string[];
   },
-): Promise<{ allocatedNs: string; toolCount: number; unavailable: HostUnavailableTool[] }> {
+): Promise<{ allocatedNs: string; toolCount: number; registration: McpHostRegistration }> {
   const sizeBefore = host.routeCount();
-  const { namespace: allocatedNs, unavailable } = await host.register({
+  const registration = await host.register({
     integrationId: spec.integrationId,
     namespace: spec.namespace,
     client: wrapped,
@@ -1281,7 +1277,11 @@ async function registerLocalIntegration(
     ...((filters.hiddenTools?.length ?? 0) > 0 ? { hiddenTools: filters.hiddenTools } : {}),
     blockedTools: filters.blockedTools,
   });
-  return { allocatedNs, toolCount: host.routeCount() - sizeBefore, unavailable };
+  return {
+    allocatedNs: registration.namespace,
+    toolCount: host.routeCount() - sizeBefore,
+    registration,
+  };
 }
 
 /** Every string of a JSON value, property names included, as the tool receives them. */
@@ -1429,37 +1429,45 @@ function reportRejectedCredential(
  * Surface the shortfall as a `warn` breadcrumb so it reaches the boot report
  * and run logs instead of the LLM silently behaving as if the tool was never
  * authorised. Non-fatal by design: an optional tool that the upstream dropped
- * shouldn't abort an otherwise-healthy run.
+ * shouldn't abort an otherwise-healthy run. Tools `refused` under `"*"` are named too, not a loss.
  */
 export function pushUnavailableToolBreadcrumb(
   spec: IntegrationSpawnSpec,
   unavailable: readonly HostUnavailableTool[],
   breadcrumbs: IntegrationBootBreadcrumb[],
+  refused: readonly HostUnavailableTool[] = [],
 ): void {
-  if (unavailable.length === 0) return;
+  if (unavailable.length + refused.length === 0) return;
   // The selection, plus any gated tool outside it: the denominator never falls below the shortfall.
   const requested = new Set([
     ...(nativeToolAllowlist(spec) ?? []),
     ...unavailable.map(({ name }) => name),
   ]).size;
+  const all = [...unavailable, ...refused];
   // Server-controlled names reach the run log: only plain tokens are quoted.
-  const quotable = unavailable.filter(({ name }) => isMcpToolName(name));
-  const shown = quotable.slice(0, UNAVAILABLE_TOOLS_NAMED_MAX);
+  const shown = all.filter(({ name }) => isMcpToolName(name)).slice(0, UNAVAILABLE_TOOLS_NAMED_MAX);
   const named = shown
     .map(({ name, reason, detail }) => `${name} (${reason}${detail ? `: ${detail}` : ""})`)
     .join(", ");
   // Unquotable names are counted in the rest.
-  const rest = unavailable.length - shown.length;
+  const rest = all.length - shown.length;
+  const counts = [
+    ...(unavailable.length > 0
+      ? [`${unavailable.length}/${requested} selected tool(s) unavailable`]
+      : []),
+    ...(refused.length > 0 ? [`${refused.length} listed tool(s) not exposed`] : []),
+  ];
   breadcrumbs.push({
     message:
-      `${specTag(spec)}: ${unavailable.length}/${requested} selected tool(s) unavailable` +
+      `${specTag(spec)}: ${counts.join(", ")}` +
       (named ? `: ${named}${rest > 0 ? ` +${rest} more` : ""}` : ""),
-    level: "warn",
+    level: unavailable.length > 0 ? "warn" : "info",
     data: {
       integrationId: spec.integrationId,
       ...connectionLabelOf(spec),
       requested,
       missing: unavailable.length,
+      ...(refused.length > 0 ? { refused: refused.length } : {}),
     },
   });
 }
@@ -1573,8 +1581,8 @@ function zeroToolReason(spec: IntegrationSpawnSpec): string {
  * path a spawn/connect failure takes. No second failure mechanism.
  *
  * `unavailable` is the exception: a surface emptied because each selected tool is unavailable
- * (blocked or unapproved in the space, no longer listed) is a degraded run, reported as such,
- * not a misconfigured one — the run goes on without this integration's tools.
+ * (any {@link UnavailableTool} reason) is a degraded run, reported as such, not a misconfigured
+ * one — the run goes on without this integration's tools.
  */
 export function assertIntegrationExposesTools(
   spec: IntegrationSpawnSpec,
@@ -1672,12 +1680,7 @@ export async function bootIntegrations(
   onAdapterPrepared?: (adapter: IntegrationRuntimeAdapter) => void,
 ): Promise<BootIntegrationsResult> {
   const host = new McpHost({
-    onLog: (event) =>
-      logger.info("integration host event", {
-        source: event.source,
-        level: event.level,
-        data: event.data,
-      }),
+    onLog: ({ source, level, data }) => logger[level]("integration host event", { source, data }),
     // Same budget and blob store as api_call: one inline cap, one run budget.
     ...(apiCallDeps ? { outputBudget: apiCallDeps } : {}),
   });
@@ -2096,11 +2099,7 @@ export async function bootIntegrations(
       if (upstream.kind === "remote") {
         const { client, authKey } = upstream;
         const sizeBefore = host.routeCount();
-        const {
-          namespace: allocatedNs,
-          unavailable: unavailableTools,
-          listed,
-        } = await host.register({
+        const registration = await host.register({
           integrationId: spec.integrationId,
           namespace: spec.namespace,
           client,
@@ -2116,8 +2115,9 @@ export async function bootIntegrations(
           blockedTools: spec.blockedTools,
           approvedToolFingerprints: spec.approvedToolFingerprints,
         });
+        const { namespace: allocatedNs, unavailable: unavailableTools, listed } = registration;
         const added = host.routeCount() - sizeBefore;
-        pushUnavailableToolBreadcrumb(spec, unavailableTools, breadcrumbs);
+        pushUnavailableToolBreadcrumb(spec, unavailableTools, breadcrumbs, registration.refused);
         // Always reported, the platform's own endpoint included: the unavailable tools are the
         // only channel to the run's degraded marking (the platform records no snapshot for it).
         reports.push(reportToolsObserved(spec, listed, unavailableTools, bundleFetchOpts));
@@ -2170,7 +2170,7 @@ export async function bootIntegrations(
       const {
         allocatedNs,
         toolCount: added,
-        unavailable,
+        registration,
       } = await registerLocalIntegration(
         host,
         spec,
@@ -2186,7 +2186,8 @@ export async function bootIntegrations(
           blockedTools: spec.blockedTools,
         },
       );
-      pushUnavailableToolBreadcrumb(spec, unavailable, breadcrumbs);
+      const { unavailable, refused } = registration;
+      pushUnavailableToolBreadcrumb(spec, unavailable, breadcrumbs, refused);
       // Local sources have no snapshot: the report carries only `unavailable` (no `tools`), the
       // channel by which a run losing a selected tool is marked degraded.
       if (unavailable.length > 0) {
@@ -2405,12 +2406,7 @@ export async function runConnectOnce(
   const adapterCtx = await adapter.prepare(runId);
 
   const host = new McpHost({
-    onLog: (event) =>
-      logger.info("connect-run host event", {
-        source: event.source,
-        level: event.level,
-        data: event.data,
-      }),
+    onLog: ({ source, level, data }) => logger[level]("connect-run host event", { source, data }),
   });
 
   const clients: AppstrateMcpClient[] = [];

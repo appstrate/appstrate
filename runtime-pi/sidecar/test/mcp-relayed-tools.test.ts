@@ -5,13 +5,10 @@
  * allows: an `outputSchema` whose root is not an object (`type: ["null","object"]`, `type:
  * "array"`) and a `structuredContent` of any JSON value (#2722). The agent's client, pinned to
  * 2026-07-28 as `runtime-pi/entrypoint.ts` connects it, must list and call them as the upstream
- * declared them; a 2025 client must get a list and results its own schemas accept. The agent-side
- * path (`buildMcpDirectFactories`) is driven over the same connection.
+ * declared them, driven through the agent-side path (`buildMcpDirectFactories`).
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   createMcpHttpClient,
   parseMcpPost,
@@ -120,19 +117,13 @@ async function relayingSidecar(
   return { fetchSidecar, registration, close: () => host.dispose() };
 }
 
-/** Every call each era is given: relayed tool name, value the upstream returns. */
+/** Every call the agent makes: relayed tool name, value the upstream returns. */
 const CALLS: [string, unknown][] = [
   ["gh__get_issue", null],
   ["gh__get_issue", { id: "x" }],
   ["gh__list_items", [{ n: 1 }, { n: 2 }]],
   ["gh__get_status", { ok: true }],
 ];
-
-const wrapped = (schema: Record<string, unknown>) => ({
-  type: "object",
-  properties: { result: schema },
-  required: ["result"],
-});
 
 afterEach(() => forgetProtocolEras());
 
@@ -165,22 +156,6 @@ describe("sidecar /mcp — the agent's 2026-07-28 connection", () => {
       await sidecar.close();
     }
   });
-
-  for (const [name, value] of CALLS) {
-    it(`relays ${name} → ${JSON.stringify(value)} verbatim`, async () => {
-      const sidecar = await relayingSidecar();
-      const agent = await agentClient(sidecar.fetchSidecar);
-      try {
-        await agent.listTools();
-        const result = await agent.callTool({ name, arguments: { value } });
-        expect(result.structuredContent as unknown).toEqual(value);
-        expect(result.content).toEqual([{ type: "text", text: JSON.stringify(value) }]);
-      } finally {
-        await agent.close();
-        await sidecar.close();
-      }
-    });
-  }
 
   it("registers every relayed tool as a Pi tool and executes it, the value reaching the model as text", async () => {
     const sidecar = await relayingSidecar();
@@ -218,59 +193,6 @@ describe("sidecar /mcp — the agent's 2026-07-28 connection", () => {
       }
     } finally {
       await agent.close();
-      await sidecar.close();
-    }
-  });
-});
-
-describe("sidecar /mcp — a 2025 connection", () => {
-  /** The `structuredContent` a 2025 client receives: only an object result of an object schema is carried as is. */
-  const legacyValue = (name: string, value: unknown) =>
-    name === "gh__get_status" ? value : { result: value };
-
-  it("lists every relayed tool in a shape the v1 SDK client accepts and validates each result", async () => {
-    const sidecar = await relayingSidecar();
-    const client = new Client({ name: "v1", version: "1.0.0" });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL("http://sidecar:8080/mcp"), {
-        fetch: sidecar.fetchSidecar,
-      }),
-    );
-    try {
-      const listed: Record<string, unknown> = Object.fromEntries(
-        (await client.listTools()).tools.map((tool) => [tool.name, tool.outputSchema]),
-      );
-      expect(listed).toEqual({
-        gh__get_issue: wrapped(NULLABLE),
-        gh__list_items: wrapped(LIST),
-        gh__get_status: OBJECT,
-        gh__get_unmirrored: wrapped(NULLABLE),
-      });
-      for (const [name, value] of CALLS) {
-        const result = await client.callTool({ name, arguments: { value } });
-        expect(result.structuredContent).toEqual(legacyValue(name, value));
-      }
-    } finally {
-      await client.close();
-      await sidecar.close();
-    }
-  });
-
-  it("answers the v2 client on the 2025 era", async () => {
-    const sidecar = await relayingSidecar();
-    const client = await createMcpHttpClient("http://sidecar:8080/mcp", {
-      era: "legacy",
-      fetch: sidecar.fetchSidecar,
-    });
-    try {
-      expect(client.getProtocol()?.era).toBe("legacy");
-      expect((await client.listTools()).tools).toHaveLength(UPSTREAM_TOOLS.length);
-      for (const [name, value] of CALLS) {
-        const result = await client.callTool({ name, arguments: { value } });
-        expect(result.structuredContent as unknown).toEqual(legacyValue(name, value));
-      }
-    } finally {
-      await client.close();
       await sidecar.close();
     }
   });
@@ -371,6 +293,19 @@ describe("sidecar /mcp — a relayed definition no client could call", () => {
       const sidecar = await relayingSidecar({ endpoint, era, allowedTools: UPSTREAM_NAMES });
       try {
         expect(sidecar.registration.unavailable).toEqual([]);
+        expect(sidecar.registration.refused).toEqual([]);
+      } finally {
+        await sidecar.close();
+      }
+    });
+
+    it(`${era} upstream: under "*", reports each invalid tool as refused, not as a loss`, async () => {
+      const sidecar = await relayingSidecar({ endpoint, era });
+      try {
+        expect(sidecar.registration.unavailable).toEqual([]);
+        expect(
+          sidecar.registration.refused.map(({ name, reason }) => [name, reason]).sort(),
+        ).toEqual(invalid.map(({ name }) => [name, "invalid_definition"]).sort());
       } finally {
         await sidecar.close();
       }
@@ -397,23 +332,4 @@ describe("sidecar /mcp — a relayed definition no client could call", () => {
       }
     });
   }
-
-  it("gives a 2025 client a list its schemas accept", async () => {
-    const sidecar = await relayingSidecar({
-      endpoint: listingAlso([...UNCOMPILABLE, ...MALFORMED]),
-      era: "legacy",
-    });
-    const client = new Client({ name: "v1", version: "1.0.0" });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL("http://sidecar:8080/mcp"), {
-        fetch: sidecar.fetchSidecar,
-      }),
-    );
-    try {
-      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(RELAYED);
-    } finally {
-      await client.close();
-      await sidecar.close();
-    }
-  });
 });

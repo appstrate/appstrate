@@ -2,9 +2,7 @@
 
 /**
  * Tests for `createMcpHttpClient` + `wrapClient`. The HTTP transport is
- * exercised against a Hono app running an `WebStandardStreamableHTTPServerTransport`
- * — this is the exact same shape the sidecar mounts in production, so
- * any regression here is also a regression at the sidecar boundary.
+ * exercised against a stateless 2025-era server (`legacyMcpHandler`).
  *
  * The `wrapClient` surface (cancellation + timeout threading) is
  * exercised against the in-process pair, which uses `InMemoryTransport`
@@ -13,14 +11,13 @@
 
 import { describe, it, expect } from "bun:test";
 import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
   createInProcessPair,
   createMcpHttpClient,
-  createMcpServer,
   wrapClient,
   type AppstrateToolDefinition,
 } from "../src/index.ts";
+import { handlerFetch, legacyMcpHandler } from "../src/testing.ts";
 
 function echoTool(): AppstrateToolDefinition {
   return {
@@ -59,38 +56,16 @@ function slowTool(): AppstrateToolDefinition {
   };
 }
 
-/**
- * Build a fetch shim that mounts a sidecar-shaped /mcp endpoint without
- * pulling in Hono — the test code path is identical: Request in,
- * Response out, fresh transport per request to satisfy the SDK's
- * stateless-mode invariant.
- */
 function mountStandalone(tools: AppstrateToolDefinition[]): {
   fetch: typeof fetch;
   url: URL;
 } {
-  const handler = async (request: Request): Promise<Response> => {
-    const server = createMcpServer(tools, { name: "test", version: "0.0.0" });
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-      enableDnsRebindingProtection: false,
-    });
-    try {
-      await server.connect(transport);
-      return await transport.handleRequest(request);
-    } finally {
-      await transport.close();
-      await server.close();
-    }
+  return {
+    fetch: handlerFetch(
+      legacyMcpHandler({ tools, serverInfo: { name: "test", version: "0.0.0" } }),
+    ),
+    url: new URL("http://test.invalid/mcp"),
   };
-
-  const fetcher: typeof fetch = ((req: Request | string | URL, init?: RequestInit) => {
-    const request = req instanceof Request ? req : new Request(req as string, init);
-    return handler(request);
-  }) as typeof fetch;
-
-  return { fetch: fetcher, url: new URL("http://test.invalid/mcp") };
 }
 
 describe("createMcpHttpClient", () => {

@@ -3,18 +3,15 @@
 import { describe, it, expect } from "bun:test";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
 import { ErrorCode, McpError, ResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
   createInProcessPair,
   createMcpHttpClient,
-  createMcpServer,
-  parseMcpPost,
-  serveStatelessPost,
   wrapClient,
   type AppstrateResourceProvider,
   type AppstrateSkillProvider,
 } from "../src/index.ts";
-import { handlerFetch } from "../src/testing.ts";
+import { handlerFetch, legacyMcpHandler } from "../src/testing.ts";
+import { createServer } from "../src/dual-era.ts";
 import type { SkillEntry } from "@appstrate/core/skill-uri";
 
 const ENTRY: SkillEntry = {
@@ -110,27 +107,15 @@ describe("createInProcessPair — skills extension (SEP-2640)", () => {
   });
 
   it("rejects a skill provider without a resource provider", () => {
-    expect(() => createMcpServer([], undefined, { skills })).toThrow(
+    expect(() => createServer([], { name: "t", version: "0" }, { skills })).toThrow(
       "the skills extension requires a resource provider",
     );
   });
 });
 
-/** A stateless HTTP server on the v1 SDK answering with `skills`. */
+/** A stateless 2025-era HTTP server answering with `skills`. */
 function skillsFetch(provider: AppstrateSkillProvider): typeof fetch {
-  return handlerFetch(async (request) => {
-    if (request.method !== "POST") return new Response(null, { status: 405 });
-    const body = await request.arrayBuffer();
-    return serveStatelessPost(
-      createMcpServer([], undefined, { resources, skills: provider }),
-      new WebStandardStreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-      }),
-      new Request(request.url, { method: "POST", headers: request.headers, body }),
-      parseMcpPost(body),
-    );
-  });
+  return handlerFetch(legacyMcpHandler({ resources, skills: provider }));
 }
 
 describe("AppstrateMcpClient.listSkills", () => {

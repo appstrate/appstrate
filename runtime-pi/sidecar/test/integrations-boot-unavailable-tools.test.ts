@@ -7,7 +7,7 @@
  * registration (server didn't advertise one under the declared name, or no
  * free exposed name was left for it), the shortfall must
  * surface as a `warn` breadcrumb rather than the LLM silently behaving as if
- * the tool was never authorised.
+ * the tool was never authorised; a tool refused under `"*"` is named at `info`.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -119,6 +119,39 @@ describe("pushUnavailableToolBreadcrumb", () => {
     );
     expect(breadcrumbs[0]!.message).toBe("@scope/gh [work]: 1/1 selected tool(s) unavailable");
     expect(breadcrumbs[0]!.data).toMatchObject({ requested: 1, missing: 1 });
+  });
+
+  it('names the tools refused under "*" at info, and at warn beside a selected loss', () => {
+    const refused = [
+      {
+        name: "search",
+        reason: "invalid_definition" as const,
+        detail: "outputSchema is not a JSON object",
+      },
+    ];
+    const alone: IntegrationBootBreadcrumb[] = [];
+    pushUnavailableToolBreadcrumb(specWith(undefined), [], alone, refused);
+    expect(alone).toEqual([
+      expect.objectContaining({
+        level: "info",
+        message:
+          "@scope/gh [work]: 1 listed tool(s) not exposed: search (invalid_definition: outputSchema is not a JSON object)",
+      }),
+    ]);
+    const beside: IntegrationBootBreadcrumb[] = [];
+    pushUnavailableToolBreadcrumb(
+      specWith(undefined),
+      [{ name: "close_issue", reason: "definition_not_approved" }],
+      beside,
+      refused,
+    );
+    expect(beside).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        message:
+          "@scope/gh [work]: 1/1 selected tool(s) unavailable, 1 listed tool(s) not exposed: close_issue (definition_not_approved), search (invalid_definition: outputSchema is not a JSON object)",
+      }),
+    ]);
   });
 
   it("is silent when nothing is unavailable", () => {

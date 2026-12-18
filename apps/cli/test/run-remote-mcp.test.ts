@@ -34,7 +34,7 @@ import { buildIntegrationResolver } from "../src/commands/run/resolver.ts";
 import {
   buildIntegrationTools,
   cliPromptInputs,
-  emitReducedTools,
+  emitToolReports,
   unavailableIntegrationLines,
 } from "../src/commands/run.ts";
 import {
@@ -254,7 +254,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
         };
         expect(extensions.reducedTools).toEqual([entry]);
         const lines: string[] = [];
-        await emitReducedTools(
+        await emitToolReports(
           createConsoleSink({
             json: true,
             writeStdout: (line) => {
@@ -262,7 +262,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
             },
           }),
           "run_test",
-          extensions.reducedTools,
+          extensions,
         );
         expect(lines).toHaveLength(1);
         expect(JSON.parse(lines[0]!)).toMatchObject({
@@ -314,11 +314,69 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
         expect(tools.map((t) => t.name)).toEqual(["acme_docs__a", "acme_docs__list"]);
         const result = await tools[1]!.execute("call_list", {});
         expect(result.content).toEqual([{ type: "text", text: "[1,2]" }]);
+        expect(extensions.excludedTools).toEqual([
+          {
+            namespace: "acme_docs",
+            originalName: "broken",
+            reason: "invalid_definition",
+            detail: expect.stringContaining("outputSchema does not compile"),
+            selected: false,
+          },
+        ]);
       } finally {
         await extensions.close();
       }
     } finally {
       modern.stop(true);
+    }
+  });
+
+  it("reports a selected tool the server lists unusable, with what is wrong", async () => {
+    const endpoint = legacyMcpHandler({ tools: [echoTool("a")] });
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (req) => {
+        const listing = (await req.clone().text()).includes('"tools/list"');
+        const res = await endpoint(req);
+        if (!listing) return res;
+        const body = (await res.json()) as { result: { tools: unknown[] } };
+        body.result.tools.push({ name: "b", inputSchema: "nope" });
+        return Response.json(body, { status: res.status });
+      },
+    });
+    try {
+      const { extensions, tools } = await wire(
+        makeBundle({ url: `http://127.0.0.1:${server.port}/mcp`, tools: ["a", "b"] }),
+      );
+      try {
+        expect(tools.map((t) => t.name)).toEqual(["acme_docs__a"]);
+        const entry = {
+          namespace: "acme_docs",
+          originalName: "b",
+          reason: "invalid_definition" as const,
+          detail: "inputSchema is not a JSON object",
+        };
+        expect(extensions.excludedTools).toEqual([{ ...entry, selected: true }]);
+        const lines: string[] = [];
+        await emitToolReports(
+          createConsoleSink({ json: true, writeStdout: (line) => void lines.push(line) }),
+          "run_test",
+          extensions,
+        );
+        expect(lines.map((line) => JSON.parse(line))).toEqual([
+          expect.objectContaining({
+            level: "warn",
+            message:
+              'Tool acme_docs: "b" not exposed (invalid_definition: inputSchema is not a JSON object)',
+            data: { event: "tool_rejected", ...entry },
+          }),
+        ]);
+      } finally {
+        await extensions.close();
+      }
+    } finally {
+      server.stop(true);
     }
   });
 
@@ -720,7 +778,8 @@ describe("run --local — integration bound to the runtime", () => {
 
   /** The run's MCP server: every request must carry a valid signature of its exact body. */
   beforeAll(() => {
-    const handler = legacyMcpHandler({ tools: [echoTool("a"), echoTool("b")] });
+    const tools = [echoTool("a"), echoTool("b")];
+    const handler = modernMcpHandler({ tools, legacy: legacyMcpHandler({ tools }) });
     runServer = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -785,10 +844,9 @@ describe("run --local — integration bound to the runtime", () => {
     );
     // A fresh message id per request.
     expect(new Set(posts.map((request) => request.msgId)).size).toBe(posts.length);
-    // The server is legacy by construction: no era probe spends a signed request.
+    // The instance serves both eras: the CLI speaks 2026-07-28 to it.
     expect(posts.map((request) => request.rpcMethod)).toEqual([
-      "initialize",
-      "notifications/initialized",
+      "server/discover",
       "tools/list",
       "tools/call",
     ]);
@@ -804,7 +862,7 @@ describe("run --local — integration bound to the runtime", () => {
       {
         id: DOCS,
         reason: UNAVAILABLE_INTEGRATION_REASONS.resolve_error,
-        detail: expect.stringContaining("invalid signature"),
+        detail: expect.stringContaining("HTTP 401"),
       },
     ]);
   });

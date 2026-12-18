@@ -590,7 +590,7 @@ describe("the served skill cache", () => {
       () => undefined,
       (e: unknown) => e,
     );
-    expect(err).toMatchObject({ code: -32002 });
+    expect(err).toBeInstanceOf(ResourceNotFoundError);
   });
 
   it("evicts the least recently used skill past its byte budget, and keeps none larger than it", async () => {

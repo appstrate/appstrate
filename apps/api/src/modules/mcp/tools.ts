@@ -38,6 +38,7 @@ import {
   RESOURCE_BLOB_MAX_BYTES,
   RESOURCE_OVERSIZED_NOTE,
   RESOURCE_TEXT_MAX_BYTES,
+  ResourceNotFoundError,
   type AppstrateRequestExtra,
   type AppstrateResourceProvider,
   type AppstrateTool,
@@ -2382,11 +2383,11 @@ async function readSkillResource(ctx: McpToolContext, uri: string): Promise<Read
   try {
     return await ctx.skills.read(uri);
   } catch (err) {
-    if (!(err instanceof McpError)) throw err;
+    const notFound = err instanceof ResourceNotFoundError;
+    if (!notFound && !(err instanceof McpError)) throw err;
     throw new ToolRefusal({
-      code: err.code === RESOURCE_NOT_FOUND_ERROR_CODE ? "not_found" : "invalid_argument",
-      error:
-        err.code === RESOURCE_NOT_FOUND_ERROR_CODE ? `Skill file not found: ${uri}` : err.message,
+      code: notFound ? "not_found" : "invalid_argument",
+      error: notFound ? `Skill file not found: ${uri}` : err.message,
       arguments: ["uri"],
     });
   }
@@ -2536,13 +2537,10 @@ function buildFileResourceReader(ctx: McpToolContext): {
   };
 }
 
-/** JSON-RPC code for an unknown resource (MCP 2025-11-25, resources "Error Handling"). */
-export const RESOURCE_NOT_FOUND_ERROR_CODE = -32002;
-
 /**
  * `resources/read` for `appfile://` URIs: a refusal is a JSON-RPC error here, as
  * the resource protocol has no tool-result channel. A file that does not
- * resolve is `-32002`; a malformed URI is `-32602`. No `list()`: files surface
+ * resolve is a {@link ResourceNotFoundError}; a malformed URI is `-32602`. No `list()`: files surface
  * only via `resource_link`, so `resources/list` is empty.
  */
 export function buildFileResourceProvider(ctx: McpToolContext): AppstrateResourceProvider {
@@ -2552,11 +2550,8 @@ export function buildFileResourceProvider(ctx: McpToolContext): AppstrateResourc
       reader.read(uri).catch((err: unknown) => {
         if (!(err instanceof ToolRefusal)) throw err;
         const { code, error } = err.refusal;
-        throw new McpError(
-          code === "not_found" ? RESOURCE_NOT_FOUND_ERROR_CODE : ErrorCode.InvalidParams,
-          error,
-          { uri },
-        );
+        if (code === "not_found") throw new ResourceNotFoundError(uri, error);
+        throw new McpError(ErrorCode.InvalidParams, error, { uri });
       }),
   };
 }

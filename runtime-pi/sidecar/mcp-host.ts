@@ -17,9 +17,8 @@
  *
  * What this module owns:
  *   - The {@link McpHost} class — registry of upstream MCP clients plus
- *     a snapshot of their advertised tools.
- *   - The {@link buildMultiplexedTools} function — produces a flat
- *     `AppstrateToolDefinition[]` ready for `createMcpServer`.
+ *     a snapshot of their advertised tools; `buildTools()` produces the flat
+ *     `AppstrateToolDefinition[]` the sidecar's `/mcp` serves.
  *   - The `notifications/message` → CloudEvents transducer hook.
  *
  * What it deliberately does NOT own:
@@ -200,7 +199,7 @@ interface McpHostUpstream {
 
 interface McpHostOptions {
   /** Sink for `notifications/message` from third-party servers. */
-  onLog?: (event: { source: string; level: string; data: unknown }) => void;
+  onLog?: (event: { source: string; level: "info" | "warn"; data: unknown }) => void;
   /**
    * Run-scoped budget applied to untrusted upstream results. Trusted
    * upstreams (the in-process `api_call` server) budget their own output.
@@ -209,8 +208,8 @@ interface McpHostOptions {
 }
 
 /**
- * A selected tool the host does not expose, with `detail` saying what is wrong with an
- * `invalid_definition` one: for the run log, never sent to the platform.
+ * A tool the host does not expose, with `detail` saying what is wrong with an `invalid_definition`
+ * one: for the run log, never for tools-observed, `runs.metadata` or the prompt.
  */
 export interface HostUnavailableTool extends UnavailableTool {
   detail?: string;
@@ -221,6 +220,8 @@ export interface McpHostRegistration {
   /** The ALLOCATED namespace — the `{namespace}__` prefix of every tool the upstream exposes. */
   namespace: string;
   unavailable: HostUnavailableTool[];
+  /** Tools the host refused that the `"*"` wildcard admitted: named in the run log, not a loss. */
+  refused: HostUnavailableTool[];
   /** The definitions the upstream listed that a client can read, before the host's filtering. */
   listed: readonly AppstrateTool[];
 }
@@ -450,6 +451,7 @@ export class McpHost {
     const unavailable: HostUnavailableTool[] = [...new Set(upstream.allowedTools ?? [])]
       .filter((name) => !listedNames.has(name))
       .map((name) => ({ name, reason: "not_listed" as const }));
+    const refused: HostUnavailableTool[] = [];
     const excludedBySelection = (
       name: string,
       exclusion: NonNullable<ReturnType<typeof toolExclusion>>,
@@ -484,9 +486,11 @@ export class McpHost {
         },
       });
       // Only a tool the agent selected is a loss; an unrestricted selection names none.
-      if (allowlist?.has(name)) {
-        unavailable.push({ name, reason, ...(detail === undefined ? {} : { detail }) });
-      }
+      (allowlist?.has(name) ? unavailable : refused).push({
+        name,
+        reason,
+        ...(detail === undefined ? {} : { detail }),
+      });
     };
     for (const { name, reason } of excluded) {
       const exclusion = toolExclusion(name, allowlist, hiddenSet, blockedSet);
@@ -674,7 +678,7 @@ export class McpHost {
       if (!siblings.has(key)) siblings.set(key, finalName);
     }
 
-    return { namespace: normalisedNs, unavailable, listed: tools };
+    return { namespace: normalisedNs, unavailable, refused, listed: tools };
   }
 
   private routeFor(upstream: McpHostUpstream, originalName: string): ToolRoute {
@@ -730,11 +734,7 @@ export class McpHost {
     return total;
   }
 
-  /**
-   * Build {@link AppstrateToolDefinition}s — a flat list ready for
-   * `serveDualEraPost` (the sidecar's `/mcp`). The handler dispatches `tools/call` to the
-   * upstream client identified by the prefix.
-   */
+  /** The tools the sidecar's `/mcp` serves, each dispatching `tools/call` to its upstream. */
   buildTools(): AppstrateToolDefinition[] {
     const labelsBySlot = this.labelsBySlot();
     const tools: AppstrateToolDefinition[] = [];

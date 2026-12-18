@@ -3,8 +3,8 @@
 
 /**
  * The era-neutral half of an Appstrate MCP server: tool and provider types,
- * registration checks and one async handler per MCP method. A binding to a protocol era only maps its request shapes onto these
- * handlers.
+ * registration checks and one async handler per MCP method, which `createServer` (`dual-era.ts`)
+ * registers on the v2 SDK server.
  */
 
 import type { SkillEntry } from "@appstrate/core/skill-uri";
@@ -22,11 +22,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { compileOutputSchema, type CompiledOutputSchema } from "./output-schema-compiler.ts";
 
-/**
- * What a handler may read from the request it serves. Structural: the v1 SDK's
- * per-request context carries these members and passes straight through; another
- * SDK's context is mapped onto it.
- */
+/** What a handler may read from the request it serves, mapped from the SDK's request context. */
 export interface AppstrateRequestExtra {
   /** Aborted when the client cancels the request or disconnects. */
   signal: AbortSignal;
@@ -105,17 +101,16 @@ function validateDescriptor(descriptor: AppstrateTool): void {
 }
 
 /**
- * Resource provider hooks. Pass `resources` to
- * `createMcpServer` to expose `resources/list` and `resources/read`.
+ * Resource provider hooks. Pass `resources` to expose `resources/list` and
+ * `resources/read`.
  *
  * - `list()` is called whenever the client invokes `resources/list`. It
  *   returns the *currently* enumerable resources — the agent never
  *   sees ephemeral `resource_link` blocks here per spec, so blob caches
  *   typically return `[]` and rely on `resource_link` from tool results.
  * - `read(uri, extra)` is called for `resources/read`. Return one or
- *   more `contents` blocks — never silently empty. Throw an `McpError`
- *   with `-32002` for an unknown resource (MCP 2025-11-25; `serveDualEraPost`
- *   sends it as -32602 on either era, as the v2 SDK does) and
+ *   more `contents` blocks — never silently empty. Throw a
+ *   `ResourceNotFoundError` for an unknown resource and an `McpError` with
  *   `ErrorCode.InvalidParams` (-32602) for a malformed URI.
  */
 export interface AppstrateResourceProvider {
@@ -127,8 +122,8 @@ export interface AppstrateResourceProvider {
 }
 
 /**
- * Prompt provider hooks. Pass `prompts` to `createMcpServer` to expose
- * `prompts/list` and `prompts/get`.
+ * Prompt provider hooks. Pass `prompts` to expose `prompts/list` and
+ * `prompts/get`.
  *
  * - `list(extra)` returns the prompts the caller may use right now.
  * - `get(name, args, extra)` renders one. Throw an `McpError` with
@@ -149,8 +144,7 @@ const SKILLS_EXTENSION_ID = "io.modelcontextprotocol/skills";
 
 /**
  * Skill provider hooks (SEP-2640). Pass `skills` with `resources` to
- * `createMcpServer` to declare the `io.modelcontextprotocol/skills`
- * extension and answer `skills/list` / `skills/get`; the skill files
+ * declare the `io.modelcontextprotocol/skills` extension and answer `skills/list` / `skills/get`; the skill files
  * themselves are read through the resource provider.
  *
  * - `list(extra)` returns the skills the caller may read.

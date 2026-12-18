@@ -6,7 +6,7 @@
  * boot report, a thrown error, the logs or a tool call's result is built from the origin, the
  * HTTP status and a cause only. Driven through the real Streamable HTTP client, against fake
  * servers behind a stubbed global `fetch` (the egress guard stays on: the injected resolver
- * answers a public address).
+ * answers a public address). Last, the level the host's events are logged at.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -163,6 +163,52 @@ describe("bootIntegrations — a failing remote MCP server", () => {
       expect(outcome).toContain(ORIGIN);
       expect(outcome).not.toContain(SECRET);
       expect(lines.join("\n")).not.toContain(SECRET);
+    } finally {
+      await result.shutdown();
+    }
+  });
+});
+
+describe("bootIntegrations — the host's events", () => {
+  it("logs a warning event at warn", async () => {
+    const tool = (
+      name: string,
+      outputSchema?: Record<string, unknown>,
+    ): AppstrateToolDefinition => ({
+      descriptor: { name, inputSchema: { type: "object" }, ...(outputSchema && { outputSchema }) },
+      handler: async () => ({ content: [] }),
+    });
+    const broken = tool("broken", { type: "object", properties: { a: { $ref: "#/$defs/x" } } });
+    serveWith(handlerFetch(modernMcpHandler({ tools: [tool("echo"), broken] })));
+    const logged: string[] = [];
+    _setLogSinkForTesting((level, line) => {
+      if (line.includes('"event":"tool_rejected"')) logged.push(level);
+    });
+    const previous = {
+      adapter: process.env.INTEGRATION_RUNTIME_ADAPTER,
+      level: process.env.LOG_LEVEL,
+    };
+    process.env.INTEGRATION_RUNTIME_ADAPTER = HERMETIC_PROCESS_ADAPTER_ID;
+    // The test preload pins `error`.
+    process.env.LOG_LEVEL = "info";
+    const result = await bootIntegrations(
+      [{ ...spec(), toolAllowlist: ["echo", "broken"] } as IntegrationSpawnSpec],
+      {
+        platformApiUrl: "http://platform.local",
+        runToken: "run-token",
+        callReporter: noCallReporter,
+      },
+    ).finally(() => {
+      for (const [key, value] of [
+        ["INTEGRATION_RUNTIME_ADAPTER", previous.adapter],
+        ["LOG_LEVEL", previous.level],
+      ] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+    try {
+      expect(logged).toEqual(["warn"]);
     } finally {
       await result.shutdown();
     }

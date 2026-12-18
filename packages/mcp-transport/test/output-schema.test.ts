@@ -31,7 +31,7 @@ async function call(result: CallToolResult): Promise<CallToolResult> {
 
 const text = [{ type: "text" as const, text: "{}" }];
 
-describe("createMcpServer — declared outputSchema", () => {
+describe("createInProcessPair — declared outputSchema", () => {
   it("returns a result whose structuredContent matches", async () => {
     const structuredContent = { done: true, ref: "x" };
     expect((await call({ content: text, structuredContent })).structuredContent).toEqual(
@@ -57,7 +57,7 @@ describe("createMcpServer — declared outputSchema", () => {
   });
 });
 
-describe("createMcpServer — the outputSchema engine", () => {
+describe("createInProcessPair — the outputSchema engine", () => {
   const returning = (name: string, outputSchema: Record<string, unknown>, value: unknown) =>
     ({
       descriptor: { name, inputSchema: { type: "object" }, outputSchema },

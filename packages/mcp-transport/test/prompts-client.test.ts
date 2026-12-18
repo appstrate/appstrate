@@ -3,17 +3,13 @@
 import { describe, it, expect } from "bun:test";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
   createInProcessPair,
   createMcpHttpClient,
-  createMcpServer,
-  parseMcpPost,
-  serveStatelessPost,
   wrapClient,
   type AppstratePromptProvider,
 } from "../src/index.ts";
-import { handlerFetch } from "../src/testing.ts";
+import { handlerFetch, legacyMcpHandler } from "../src/testing.ts";
 
 const PROMPT = {
   name: "run-demo",
@@ -34,21 +30,9 @@ const prompts: AppstratePromptProvider = {
   },
 };
 
-/** A stateless HTTP server on the v1 SDK serving `provider`. */
+/** A stateless 2025-era HTTP server serving `provider`. */
 function promptsFetch(provider: AppstratePromptProvider): typeof fetch {
-  return handlerFetch(async (request) => {
-    if (request.method !== "POST") return new Response(null, { status: 405 });
-    const body = await request.arrayBuffer();
-    return serveStatelessPost(
-      createMcpServer([], undefined, { prompts: provider }),
-      new WebStandardStreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-      }),
-      new Request(request.url, { method: "POST", headers: request.headers, body }),
-      parseMcpPost(body),
-    );
-  });
+  return handlerFetch(legacyMcpHandler({ prompts: provider }));
 }
 
 /** {@link promptsFetch}, with `method` answered by `page(params)` instead. */

@@ -9,6 +9,7 @@ import {
   ErrorCode,
   McpError,
   parseMcpPost,
+  ResourceNotFoundError,
   serveDualEraPost,
   type AppstratePromptProvider,
   type AppstrateRequestExtra,
@@ -37,7 +38,7 @@ const resources: AppstrateResourceProvider = {
   list: () => [{ uri: ENTRY.uri, name: "refunds", mimeType: "text/markdown" }],
   read: (uri) => {
     if (uri !== ENTRY.uri) {
-      throw new McpError(-32002, "Resource not found", { uri });
+      throw new ResourceNotFoundError(uri, "Resource not found");
     }
     return { contents: [{ uri, mimeType: "text/markdown", text: "# Refunds" }] };
   },
@@ -357,7 +358,6 @@ describe("serveDualEraPost — modern wire", () => {
       ),
     );
     for (const { error } of [await callModern("resources/read", { uri }, { name: uri }), legacy]) {
-      // The SDK sends `-32002` as `-32602`, and the message names no stale `MCP error -32002:` prefix.
       expect(error).toEqual({
         code: ErrorCode.InvalidParams,
         message: "Resource not found",

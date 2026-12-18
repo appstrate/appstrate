@@ -539,7 +539,7 @@ describe("run_and_wait", () => {
         },
       ],
     });
-    // Through `createMcpServer`, so a projection drifting from RunAndWaitResult fails here.
+    // Through the SDK server, so a projection drifting from RunAndWaitResult fails here.
     const pair = await createInProcessPair([tool]);
     try {
       const res = (await pair.client.callTool({
