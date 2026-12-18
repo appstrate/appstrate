@@ -659,7 +659,10 @@ export function guardSseTeardown(
   });
 }
 
-/** Streams still being metered — the tap settles once the stream ended and its row is written. */
+/**
+ * Streams still being metered — the tap settles once the stream ended and its
+ * row is written. A run's calls are tracked under its id.
+ */
 const inFlightMetering = createInFlightRegistry();
 
 /**
@@ -671,6 +674,43 @@ export function drainProxyMetering(
   timeoutMs: number,
 ): Promise<{ pending: number; drained: boolean }> {
   return inFlightMetering.drain(timeoutMs);
+}
+
+/**
+ * Bound of {@link awaitRunProxyMetering}. The tap of a stream whose client read
+ * it to the end ends with it, leaving one ledger insert: well under this. A tap
+ * still reading after a cancel or a kill is a generation the provider has not
+ * finished (the upstream fetch outlives its client), which no short wait covers
+ * and a long one would hold the cancel request, or a stop-time finalize within
+ * `PLATFORM_STOP_FINALIZE_TIMEOUT_MS`, on.
+ */
+export const RUN_PROXY_METERING_WAIT_MS = 2_000;
+
+/**
+ * Await the streamed calls of `runId` still being metered IN THIS PROCESS,
+ * capped at `timeoutMs` — the finalize barrier before `runs.cost` is cached:
+ * an SSE call's row lands only after its tap ends, which can be after the run's
+ * loop settled on that last message. A call served by another replica is not
+ * visible here. Either way a row landing after the run settled re-caches its
+ * spend (`refreshSettledRunSpend`, `state/runs.ts`): waiting here spares that
+ * second write for the common case, and the timeout is logged.
+ */
+export async function awaitRunProxyMetering(
+  runId: string,
+  timeoutMs: number = RUN_PROXY_METERING_WAIT_MS,
+): Promise<{ pending: number; drained: boolean }> {
+  const outcome = await inFlightMetering.drain(timeoutMs, runId);
+  if (!outcome.drained) {
+    logger.warn(
+      "llm-proxy: run finalized with proxy metering still in flight — re-cached when it lands",
+      {
+        runId,
+        pending: outcome.pending,
+        timeoutMs,
+      },
+    );
+  }
+  return outcome;
 }
 
 /**
@@ -752,6 +792,7 @@ export async function forwardMeteredResponse(
             error: getErrorMessage(err),
           });
         }),
+      ctx.runId ?? undefined,
     );
     const headers = buildClientHeaders(upstream.headers, swap);
     // Tell an intermediary not to buffer this stream. `/api/realtime/*` sets

@@ -21,6 +21,7 @@ import {
   max,
   exists,
   type SQL,
+  type SQLWrapper,
   sql,
 } from "drizzle-orm";
 import { runListConditions, type GlobalRunListFilters } from "../../lib/run-list-filters.ts";
@@ -52,6 +53,7 @@ import {
   type RunStatus,
 } from "@appstrate/core/run-status";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
+import { notifyRunMetric } from "@appstrate/db/notify";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { extractFileIds } from "@appstrate/core/file-uri";
 import { getEnv } from "@appstrate/env";
@@ -1221,6 +1223,12 @@ interface RunSpend {
    * `priced`.
    */
   pricingStatus: PricingStatus | null;
+  /**
+   * The four token counters summed over the SAME rows. The cached
+   * `runs.token_usage` of a run the proxy serves ({@link isServedByLlmProxy});
+   * every other run keeps the usage its runner reported.
+   */
+  tokenUsage: TokenUsage;
 }
 
 /**
@@ -1258,18 +1266,34 @@ interface RunSpend {
  * `(run_id, org_id) → runs(id, org_id)` enforces the same invariant at the
  * DB level for new rows; this filter covers any pre-constraint legacy rows.
  */
-export async function computeRunSpend(runId: string, orgId: string): Promise<RunSpend> {
-  const [row] = await db
+export async function computeRunSpend(
+  runId: string,
+  orgId: string,
+  executor: Db = db,
+): Promise<RunSpend> {
+  // `SUM` of an integer column is a bigint, which the driver returns as a string.
+  const sumTokens = (column: SQLWrapper) => sql<string>`COALESCE(SUM(${column}), 0)`;
+  const [row] = await executor
     .select({
       total: sql<string>`COALESCE(SUM(${llmUsage.costUsd}), 0)`,
       anyUnpriced: sql<boolean | null>`bool_or(${llmUsage.pricingStatus} = 'unpriced')`,
       anyPartial: sql<boolean | null>`bool_or(${llmUsage.pricingStatus} = 'partial')`,
       anyStatus: sql<boolean | null>`bool_or(${llmUsage.pricingStatus} IS NOT NULL)`,
+      inputTokens: sumTokens(llmUsage.inputTokens),
+      outputTokens: sumTokens(llmUsage.outputTokens),
+      cacheReadTokens: sumTokens(llmUsage.cacheReadTokens),
+      cacheWriteTokens: sumTokens(llmUsage.cacheWriteTokens),
     })
     .from(llmUsage)
     .where(and(eq(llmUsage.runId, runId), eq(llmUsage.orgId, orgId), notRunnerMirrorSql));
 
   return {
+    tokenUsage: {
+      input_tokens: Number(row?.inputTokens ?? 0),
+      output_tokens: Number(row?.outputTokens ?? 0),
+      cache_read_input_tokens: Number(row?.cacheReadTokens ?? 0),
+      cache_creation_input_tokens: Number(row?.cacheWriteTokens ?? 0),
+    },
     costUsd: Number(row?.total ?? 0),
     pricingStatus: !row?.anyStatus
       ? null
@@ -1279,6 +1303,68 @@ export async function computeRunSpend(runId: string, orgId: string): Promise<Run
           ? "partial"
           : "priced",
   };
+}
+
+/**
+ * Re-cache the spend of a run already TERMINAL after a proxy row landed on it
+ * late: a streamed call that outlived the run's finalize, or a durable retry
+ * replaying one. Moves `cost`, `cost_pricing_status` and, for a run the proxy
+ * serves, `token_usage` to what the ledger holds now; never `status`,
+ * `completed_at` or another column a `run_update` frame carries, so no status
+ * event fires again. The change is announced on `run_metric`, the frame that
+ * carries cost. A run not yet terminal is left to finalize.
+ *
+ * Race-free with finalize: both lock the run row (`FOR UPDATE`) before reading
+ * the ledger in a statement of their own, so whichever locks second reads every
+ * row committed before. A refresh locking first finds the run open and does
+ * nothing, and finalize's read then includes the row; a refresh waiting on
+ * finalize's lock finds the run terminal and reads it all. Two refreshes
+ * converge the same way: the last to lock reads the most.
+ */
+export async function refreshSettledRunSpend(runId: string, orgId: string): Promise<void> {
+  const refreshed = await db.transaction(async (tx) => {
+    const [run] = await tx
+      .select({
+        status: runs.status,
+        inferenceRoute: runs.inferenceRoute,
+        tokenUsage: runs.tokenUsage,
+        spaceId: runs.spaceId,
+        userId: runs.userId,
+        endUserId: runs.endUserId,
+        packageId: runs.packageId,
+      })
+      .from(runs)
+      .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)))
+      .for("update");
+    if (!run || !(terminalRunStatusValues as readonly string[]).includes(run.status)) return null;
+    const spend = await computeRunSpend(runId, orgId, tx);
+    const fromLedger = isServedByLlmProxy(run);
+    await tx
+      .update(runs)
+      .set({
+        cost: spend.costUsd > 0 ? spend.costUsd : null,
+        ...(spend.pricingStatus !== null ? { costPricingStatus: spend.pricingStatus } : {}),
+        ...(fromLedger ? { tokenUsage: spend.tokenUsage } : {}),
+      })
+      .where(eq(runs.id, runId));
+    return {
+      run,
+      spend,
+      tokenUsage: fromLedger ? spend.tokenUsage : readTokenUsage(run.tokenUsage, runId),
+    };
+  });
+  if (!refreshed?.run.packageId) return;
+  await notifyRunMetric(db, {
+    run_id: runId,
+    org_id: orgId,
+    space_id: refreshed.run.spaceId,
+    user_id: refreshed.run.userId,
+    end_user_id: refreshed.run.endUserId,
+    package_id: refreshed.run.packageId,
+    token_usage: refreshed.tokenUsage,
+    cost_so_far: refreshed.spend.costUsd,
+    cost_pricing_status: refreshed.spend.pricingStatus,
+  });
 }
 
 /**

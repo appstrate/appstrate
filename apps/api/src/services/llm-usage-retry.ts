@@ -30,6 +30,7 @@ import {
   type LlmUsageEntry,
   type RecordLlmUsageOptions,
 } from "./llm-usage-ledger.ts";
+import { refreshSettledRunSpend } from "./state/runs.ts";
 
 const QUEUE_NAME = "llm-usage-retry";
 const RETRY_ATTEMPTS = 288; // five-minute cap => roughly 24 hours of retries
@@ -77,7 +78,8 @@ export async function initLlmUsageRetryWorker(): Promise<void> {
   const queue = await getQueue();
   queue.process(
     async (job) => {
-      await recordLlmUsage(job.data.entry, { onConflict: job.data.onConflict });
+      const landed = await recordLlmUsage(job.data.entry, { onConflict: job.data.onConflict });
+      await refreshRunAfterLanding(job.data.entry, landed);
     },
     { concurrency: 4, backoffStrategy: retryBackoff },
   );
@@ -103,9 +105,9 @@ export async function recordLlmUsageReliably(
   entry: LlmUsageEntry,
   opts: RecordLlmUsageOptions & { required?: boolean } = {},
 ): Promise<void> {
+  let landed: number | null;
   try {
-    await recordLlmUsage(entry, opts);
-    return;
+    landed = await recordLlmUsage(entry, opts);
   } catch (directError) {
     if (opts.required || entry.source === "runner") throw directError;
 
@@ -124,6 +126,7 @@ export async function recordLlmUsageReliably(
         requestId: entry.requestId ?? null,
         error: getErrorMessage(directError),
       });
+      return;
     } catch (queueError) {
       logger.error("Failed to persist or enqueue llm_usage", {
         source: entry.source,
@@ -146,6 +149,28 @@ export async function recordLlmUsageReliably(
         "llm_usage persistence and durable retry enqueue both failed",
       );
     }
+  }
+  await refreshRunAfterLanding(entry, landed);
+}
+
+/**
+ * A proxy row of a run, once it landed (`landed`: its serial id, null when the
+ * request-id dedup absorbed a replay): re-cache the run's spend if the run
+ * already settled (`refreshSettledRunSpend`). The row is durable whatever
+ * happens here, so a failure is logged, never thrown: a throw would queue or
+ * replay a write that already landed, whose replay lands and refreshes nothing.
+ */
+async function refreshRunAfterLanding(entry: LlmUsageEntry, landed: number | null): Promise<void> {
+  if (landed === null || entry.source !== "proxy" || !entry.runId) return;
+  try {
+    await refreshSettledRunSpend(entry.runId, entry.orgId);
+  } catch (err) {
+    logger.warn("llm_usage: could not re-cache a settled run's spend after a late proxy row", {
+      runId: entry.runId,
+      orgId: entry.orgId,
+      requestId: entry.requestId ?? null,
+      error: getErrorMessage(err),
+    });
   }
 }
 
