@@ -30,7 +30,11 @@
  *   - a conversation whose messages hold no part converts to nothing, its read pointers are
  *     cleared and its `chat_messages` rows, which hold nothing, are deleted so the boot guard stops
  *     counting it. One that yields no entry from parts (dropped, inert or empty) is unconvertible
- *     instead: deleting its rows would lose them.
+ *     instead: deleting its rows would lose them;
+ *   - a conversation whose id is not `chs_` + 32 lowercase hex digits (`SESSION_ID_PATTERN`, what
+ *     the chat API accepts) is converted like any other and stays readable, but the chat accepts
+ *     no new message in it. Ids are not rewritten (other tables reference them): the report lists
+ *     them, and they neither fail the run nor keep the boot refused.
  */
 
 import { parseArgs } from "node:util";
@@ -58,6 +62,7 @@ import {
 } from "@appstrate/core/transcript";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { fitTranscriptEntry } from "../../apps/api/src/services/state/transcript-fit.ts";
+import { SESSION_ID_PATTERN } from "../../packages/module-chat/src/session-id.ts";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 import { table } from "./lib/report-table.ts";
 import { rewriteFileReads } from "./0055-chat-file-read-receipts.ts";
@@ -563,6 +568,8 @@ export interface UnifiedTranscriptResult {
     droppedParts: number;
   }[];
   unconvertible: { sessionId: string; problems: ConversationProblem[] }[];
+  /** Ids of the conversations considered whose id is not a {@link SESSION_ID_PATTERN} one, capped at {@link AFFECTED_LISTED}. */
+  nonConformingIds: string[];
 }
 
 const AFFECTED_LISTED = 50;
@@ -605,8 +612,10 @@ export async function runUnifiedTranscript(options: {
     emptyConversations: 0,
     affected: [],
     unconvertible: [],
+    nonConformingIds: [],
   };
   let affectedCount = 0;
+  let nonConformingCount = 0;
   const timeouts = async (tx: Tx) => {
     await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
     await tx.execute(sql`SET LOCAL statement_timeout = '300s'`);
@@ -736,6 +745,12 @@ export async function runUnifiedTranscript(options: {
           )
           .orderBy(asc(chatMessages.sessionId), asc(chatMessages.seq));
         for (const session of rows) {
+          if (!SESSION_ID_PATTERN.test(session.id)) {
+            nonConformingCount += 1;
+            if (result.nonConformingIds.length < AFFECTED_LISTED) {
+              result.nonConformingIds.push(session.id);
+            }
+          }
           const messages = stored
             .filter((row) => row.sessionId === session.id)
             .map((row) => ({
@@ -775,6 +790,7 @@ export async function runUnifiedTranscript(options: {
       "parts bounded to fit an entry",
       "empty conversations",
       "unconvertible",
+      "ids the chat refuses",
     ],
     [
       [
@@ -787,6 +803,7 @@ export async function runUnifiedTranscript(options: {
         String(result.entryBoundedParts),
         String(result.emptyConversations),
         String(result.unconvertible.length),
+        String(nonConformingCount),
       ],
     ],
   ).forEach(out);
@@ -805,6 +822,18 @@ export async function runUnifiedTranscript(options: {
     for (const { sessionId, problems } of result.unconvertible) {
       for (const problem of problems) out(`  ${sessionId} seq ${problem.seq}: ${problem.reason}`);
     }
+  }
+  if (nonConformingCount > 0) {
+    const more =
+      nonConformingCount > result.nonConformingIds.length
+        ? `, ... and ${nonConformingCount - result.nonConformingIds.length} more`
+        : "";
+    out(
+      `conversations whose id the chat refuses: ${nonConformingCount}. They stay readable; the chat ` +
+        `API accepts no new message in them, since a conversation id is chs_ followed by 32 ` +
+        `lowercase hex digits${more}:`,
+    );
+    for (const sessionId of result.nonConformingIds) out(`  ${sessionId}`);
   }
   if (!apply) {
     out("0074: DRY RUN — every batch rolled back, nothing kept. Re-run with --apply to commit.");

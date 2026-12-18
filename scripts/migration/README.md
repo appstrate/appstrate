@@ -2071,6 +2071,12 @@ part, has no faithful conversion. It is listed by session and
 `seq`, with the reason and never the content, and nothing of it is written. It keeps the boot
 refused: fix the row (or delete the conversation) by hand, then re-run.
 
+A conversation whose id is not `chs_` followed by 32 lowercase hex digits (one an API client chose
+itself; the dashboard always minted that shape) is converted and stays readable, but the chat API
+accepts no new message in it. Ids are not rewritten, other tables reference them: the report counts
+and lists them (`conversations whose id the chat refuses`), and they neither fail the run nor keep
+the boot refused.
+
 Each batch is one transaction (`lock_timeout` 5s, `statement_timeout` 300s), each conversation in
 it converted whole, entries and watermarks: one holding an entry is done, and the next run skips
 it. A failure inside a batch rolls the whole batch back, and the next run converts it again.

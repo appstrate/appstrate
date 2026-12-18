@@ -645,8 +645,9 @@ describe("0074 — conversations converted, run logs kept", () => {
   async function seedConversation(
     contents: { messageId: string; content: ChatMessageContent }[],
     marks: { answer?: number; read?: number } = {},
+    id?: string,
   ): Promise<string> {
-    const sessionId = `chs_${crypto.randomUUID()}`;
+    const sessionId = id ?? `chs_${crypto.randomUUID()}`;
     await db.insert(chatSessions).values({ id: sessionId, orgId: ctx.orgId, userId: ctx.user.id });
     const seqs: number[] = [];
     for (const { messageId, content } of contents) {
@@ -829,6 +830,28 @@ describe("0074 — conversations converted, run logs kept", () => {
     expect(await entriesOf(bad)).toHaveLength(0);
     expect(await entriesOf(good)).toHaveLength(2);
     expect(await pending()).toBe(1);
+  });
+  it("names the conversations whose id the chat refuses, converting them all without failing", async () => {
+    const conforming = await seedConversation(
+      simple("ok"),
+      {},
+      `chs_${crypto.randomUUID().replace(/-/g, "")}`,
+    );
+    const legacyId = crypto.randomUUID();
+    await db.insert(chatSessions).values({ id: legacyId, orgId: ctx.orgId, userId: ctx.user.id });
+    for (const { messageId, content } of simple("legacy")) {
+      await db.insert(chatMessages).values({ sessionId: legacyId, messageId, content });
+    }
+    const result = await run(true);
+    expect(result.nonConformingIds).toEqual([legacyId]);
+    expect(result.unconvertible).toHaveLength(0);
+    expect(await entriesOf(conforming)).toHaveLength(2);
+    expect(await entriesOf(legacyId)).toHaveLength(2);
+    expect(await pending()).toBe(0);
+    const report = lines.join("\n");
+    expect(report).toContain("the chat API accepts no new message in them");
+    expect(report).toContain(`  ${legacyId}`);
+    expect(report).not.toContain(`  ${conforming}\n`);
   });
   it("keeps each message's date on its entries", async () => {
     const sessionId = await seedConversation(simple("d"));
