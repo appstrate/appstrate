@@ -55,6 +55,7 @@ import {
   getLocalServer,
   getDeclaredLocalToolDefinitions,
   findInvalidLocalToolSchemas,
+  findPartlyDeclaredToolSchemas,
   getLocalServerTools,
   getLocalServerEnv,
   type LocalServer,
@@ -3634,5 +3635,20 @@ describe("getDeclaredLocalToolDefinitions / findInvalidLocalToolSchemas", () => 
     expect(findInvalidLocalToolSchemas(withTools([{ name: "a", input_schema: schema }]))).toEqual(
       [],
     );
+  });
+
+  it("refuses a catalog declaring schemas on some tools only, at build", () => {
+    const partial = withTools([{ name: "a", input_schema: schema }, { name: "b" }]);
+    expect(findPartlyDeclaredToolSchemas(partial)).toHaveLength(1);
+    expect(findPartlyDeclaredToolSchemas(withTools([{ name: "a" }, { name: "b" }]))).toEqual([]);
+    expect(
+      findPartlyDeclaredToolSchemas(
+        withTools([
+          { name: "a", input_schema: schema },
+          { name: "b", input_schema: schema },
+        ]),
+      ),
+    ).toEqual([]);
+    expect(findPartlyDeclaredToolSchemas(baseManifest())).toEqual([]);
   });
 });

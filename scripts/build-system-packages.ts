@@ -39,6 +39,7 @@ import { computeIntegrity } from "@appstrate/core/integrity";
 import {
   findInvalidLocalToolSchemas,
   findInvalidScopeTokens,
+  findPartlyDeclaredToolSchemas,
   findUnboundedInjectedCredentials,
   findUnevaluableExpressions,
   findUnexposedDefaultTools,
@@ -151,6 +152,7 @@ async function main() {
       findInvalidScopeTokens,
       findUnexposedDefaultTools,
       findInvalidLocalToolSchemas,
+      findPartlyDeclaredToolSchemas,
     ].flatMap((find) => find(manifest).map((v) => ({ dirName, ...v }))),
   );
   if (refused.length > 0) {

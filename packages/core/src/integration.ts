@@ -1151,7 +1151,27 @@ export function getDeclaredLocalToolDefinitions(manifest: unknown): DeclaredLoca
   return definitions;
 }
 
-/** WRITE-path rule: a `source.server.tools` entry's `input_schema` must be a JSON object. */
+/**
+ * Build rule for a system package: its `source.server.tools` entries all declare an
+ * `input_schema` or none does (a partly declared catalog announces nothing, silently).
+ */
+export function findPartlyDeclaredToolSchemas(manifest: unknown): {
+  path: IssuePath;
+  message: string;
+}[] {
+  const tools = getLocalServerTools(manifest);
+  if (!tools) return [];
+  const missing = tools.filter((tool) => !tool.input_schema).map((tool) => tool.name);
+  if (missing.length === 0 || missing.length === tools.length) return [];
+  return [
+    {
+      path: ["source", "server", "tools"],
+      message: `input_schema is declared on some tools but not on ${missing.join(", ")}: declare it on every tool or on none`,
+    },
+  ];
+}
+
+/** Build rule: a `source.server.tools` entry's `input_schema` must be a JSON object. */
 export function findInvalidLocalToolSchemas(manifest: unknown): {
   path: IssuePath;
   message: string;

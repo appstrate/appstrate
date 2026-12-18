@@ -172,7 +172,7 @@ export interface LocalServerSpec {
   /** Literal `mcp_config.env` entries, merged into the runner env under `delivery.env`. */
   env?: Record<string, string>;
   /** Advisory `source.server.tools` catalog. */
-  tools?: Array<{ name: string; description?: string }>;
+  tools?: Array<{ name: string; description?: string; input_schema?: Record<string, unknown> }>;
   /**
    * Appstrate runtime override → `_meta["dev.appstrate/mcp-server"].runtime`. AFPS has no `bun`
    * server type, so a bun-native server keeps a valid `type` and declares the real runtime here.

@@ -97,6 +97,7 @@ import {
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
 import { runnerGrants } from "./runner-grants.ts";
+import { isSystemPackage } from "./system-packages.ts";
 
 interface ResolveIntegrationsInput {
   orgId: string;
@@ -552,8 +553,16 @@ async function resolveOne(
     specSourceKind === "local" ? resolveWorkspaceMount(integrationId, manifest) : {};
   // Literal `source.server.mcp_config.env`, merged under each connection's `delivery.env`.
   const serverEnv = specSourceKind === "local" ? getLocalServerEnv(manifest) : {};
-  const declaredTools =
-    specSourceKind === "local" ? getDeclaredLocalToolDefinitions(manifest) : null;
+  // A system package's manifest and server ship in one release, and
+  // `scripts/test/sandbox-mcp.test.ts` holds their definitions equal by fingerprint: only such a
+  // manifest speaks for its server's tools (an organization's server may list fields a manifest
+  // cannot declare, which its fingerprints cover).
+  const declared =
+    specSourceKind === "local" && isSystemPackage(integrationId)
+      ? getDeclaredLocalToolDefinitions(manifest)
+      : null;
+  // Past the bound a listing is read with, nothing is announced from the declaration.
+  const declaredTools = declared && declared.length <= OBSERVED_TOOLS_MAX_COUNT ? declared : null;
   // The run's size and the proxy network, granted to a system package only.
   const grants = runnerGrants(integrationId, manifest);
 
