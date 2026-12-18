@@ -4,7 +4,7 @@
  * A space's settings are one entry of the Studio sidebar, after Construire. In a space,
  * « Réglages de l'espace » opens them and its « ⋯ » lists their pages (Général, Membres, Clés API,
  * Webhooks, Utilisateurs finaux); under « Tous les espaces », « Réglages d'un espace » opens a menu
- * of the spaces, each a submenu of its pages. Nothing in the chat. On the page, the header band
+ * of the spaces, each leading to its settings and a submenu of its pages. Nothing in the chat. On the page, the header band
  * carries the trail alone: the title « Réglages de l'espace » and the row of pages open the content.
  */
 
@@ -119,7 +119,7 @@ test("a space's settings page carries its title and its pages in the content, th
   await expect(heading).toBeVisible();
 });
 
-test("under « Tous les espaces » the entry opens a menu of the spaces, each a submenu of its pages", async ({
+test("under « Tous les espaces » the entry opens a menu of the spaces, each leading to its settings and a submenu of its pages", async ({
   authedPage: page,
   browserCtx,
   orgOnlyClient,
@@ -150,6 +150,27 @@ test("under « Tous les espaces » the entry opens a menu of the spaces, each a 
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(entry(page)).toHaveAttribute("data-active", "true");
   await expect(spacesButton(page)).toHaveCount(0);
+
+  // The space itself, clicked, enters its settings' index: Général for its owner.
+  await page.goto(at.all("agents"));
+  await spacesButton(page).click();
+  await expect(spaceItem).toHaveAttribute("href", at.studio("settings", target.id));
+  await spaceItem.click();
+  await expect(page).toHaveURL(atPath(at.spaceSettings("general", target.id)));
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  // From the keyboard, ArrowRight opens its pages, ArrowLeft goes back, Enter enters the space's.
+  await page.goto(at.all("agents"));
+  await spacesButton(page).click();
+  await spaceItem.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(membres).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(membres).toHaveCount(0);
+  await expect(spaceItem).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(atPath(at.spaceSettings("general", target.id)));
+  await expect(page.getByRole("menu")).toHaveCount(0);
 });
 
 test("the chat carries no settings entry, in a space or under « Tous les espaces »", async ({

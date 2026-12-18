@@ -4,7 +4,8 @@
  * The Studio sidebar's one entry to a space's settings, after Construire. In a space, « Réglages
  * de l'espace » opens the settings index and a « ⋯ » lists its pages; in « Tous les espaces »,
  * « Réglages d'un espace » has no page of its own and opens a menu of the spaces whose settings
- * the caller reaches, each page judged in that space. Absent when no page qualifies.
+ * the caller reaches, each page judged in that space: a space opens its settings index, its
+ * submenu its pages. Absent when no page qualifies.
  */
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
@@ -108,6 +109,7 @@ function AllSpacesEntry() {
   const { t } = useTranslation();
   const canReach = useCanReach();
   const orgPath = useOrgPath();
+  const org = useOrgSlug() ?? undefined;
   const spaces = useSpacesSettingsPages();
   if (spaces.length === 0) return null;
   const label = t("nav.settingsOfASpace");
@@ -125,7 +127,10 @@ function AllSpacesEntry() {
         <DropdownMenuContent side="right" align="start" sheetTitle={label} className={MENU_CLASS}>
           {spaces.map(({ space, items }) => (
             <DropdownMenuSub key={space.id}>
-              <DropdownMenuSubTrigger>
+              <DropdownMenuSubTrigger
+                closeOnClick
+                render={<Link to={settingsIndexOf("workspace", { org, space: space.id })} />}
+              >
                 <SpaceName space={space} size="md" />
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="min-w-48">

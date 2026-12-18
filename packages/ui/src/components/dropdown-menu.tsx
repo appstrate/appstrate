@@ -54,6 +54,12 @@ const MenuSheetContext = React.createContext<MenuSheet | null>(null);
 /** On a sheet, the id of the sub-menu: the level its trigger opens. */
 const SubSheetContext = React.createContext<string | undefined>(undefined);
 
+/**
+ * From `md` up, closes the menu a sub-menu trigger sits in and every one above it, as an item's
+ * press does.
+ */
+const MenuCloseContext = React.createContext<() => void>(() => {});
+
 interface DropdownMenuProps {
   open?: boolean;
   defaultOpen?: boolean;
@@ -68,6 +74,8 @@ function DropdownMenu({ open, defaultOpen, onOpenChange, modal, children }: Drop
   const [name, setName] = React.useState("");
   const [level, setLevel] = React.useState<SheetLevel | null>(null);
   const [slot, setSlot] = React.useState<HTMLElement | null>(null);
+  const actions = React.useRef<MenuPrimitive.Root.Actions>(null);
+  const close = React.useCallback(() => actions.current?.close(), []);
   if (!mobile) {
     return (
       <MenuPrimitive.Root
@@ -75,8 +83,9 @@ function DropdownMenu({ open, defaultOpen, onOpenChange, modal, children }: Drop
         defaultOpen={defaultOpen}
         onOpenChange={onOpenChange}
         modal={modal}
+        actionsRef={actions}
       >
-        {children}
+        <MenuCloseContext.Provider value={close}>{children}</MenuCloseContext.Provider>
       </MenuPrimitive.Root>
     );
   }
@@ -117,10 +126,21 @@ function DropdownMenuTrigger({ onClick, ...props }: MenuPrimitive.Trigger.Props)
   );
 }
 
-function DropdownMenuSub(props: MenuPrimitive.SubmenuRoot.Props) {
+function DropdownMenuSub(props: Omit<MenuPrimitive.SubmenuRoot.Props, "actionsRef">) {
   const sheet = React.useContext(MenuSheetContext);
   const id = React.useId();
-  if (!sheet) return <MenuPrimitive.SubmenuRoot {...props} />;
+  const closeAbove = React.useContext(MenuCloseContext);
+  const actions = React.useRef<MenuPrimitive.Root.Actions>(null);
+  const close = React.useCallback(() => {
+    actions.current?.close();
+    closeAbove();
+  }, [closeAbove]);
+  if (!sheet)
+    return (
+      <MenuCloseContext.Provider value={close}>
+        <MenuPrimitive.SubmenuRoot {...props} actionsRef={actions} />
+      </MenuCloseContext.Provider>
+    );
   return <SubSheetContext.Provider value={id}>{props.children}</SubSheetContext.Provider>;
 }
 
@@ -132,14 +152,23 @@ function DropdownMenuSubTrigger({
   className,
   variant,
   inset,
+  closeOnClick = false,
+  onClick,
   children,
   ...props
 }: WithClassName<MenuPrimitive.SubmenuTrigger.Props> & {
   inset?: boolean;
   variant?: "default" | "destructive";
+  /**
+   * From `md` up, a press of the trigger itself (a click, Enter, Space) is an item's: its `onClick`
+   * runs, a link `render` is followed, and the menu closes. A hover or ArrowRight still opens the
+   * sub-menu; so does a touch, as the sheet's row does below `md`, the only way to its rows there.
+   */
+  closeOnClick?: boolean;
 }) {
   const sheet = React.useContext(MenuSheetContext);
   const id = React.useContext(SubSheetContext);
+  const close = React.useContext(MenuCloseContext);
   if (sheet && id) {
     const marks = Object.fromEntries(
       Object.entries(props).filter(([key]) => key.startsWith("data-")),
@@ -165,6 +194,21 @@ function DropdownMenuSubTrigger({
         className,
       )}
       {...props}
+      onClick={
+        closeOnClick
+          ? (event) => {
+              // A touch opened the sub-menu on its press: the link is not followed.
+              if ((event.nativeEvent as Partial<PointerEvent>).pointerType === "touch") {
+                event.preventDefault();
+                return;
+              }
+              onClick?.(event);
+              // Base UI's own handler would open the sub-menu, as Enter and Space do by default.
+              event.preventBaseUIHandler();
+              close();
+            }
+          : onClick
+      }
     >
       {children}
       <ChevronRight className="ml-auto" />
