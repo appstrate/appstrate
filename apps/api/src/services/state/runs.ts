@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LaunchOrigin } from "@appstrate/core/module";
+import type { RunLaunchedStepData } from "@appstrate/core/transcript";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
 import {
   eq,
   and,
@@ -55,12 +57,13 @@ import { extractFileIds } from "@appstrate/core/file-uri";
 import { getEnv } from "@appstrate/env";
 import { logger } from "../../lib/logger.ts";
 import { listResponse } from "@appstrate/core/list-query";
-import { olderThanTimestampCursor, scopedWhere } from "../../lib/db-helpers.ts";
+import { olderThanTimestampCursor, scopedWhere, type DbOrTx } from "../../lib/db-helpers.ts";
 import { orgOrSystemFilter } from "../../lib/package-helpers.ts";
 import { type Actor, actorFilter } from "../../lib/actor.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
 import { readsAgentContent, type SpaceGrant } from "../../lib/permissions.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
+import { appendTranscriptEntry } from "./transcript.ts";
 import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import { getPlatformRunLimits } from "../run-limits.ts";
 import { detachOrDeleteContainedFiles } from "../files.ts";
@@ -722,6 +725,34 @@ function launchOriginColumns(origin: LaunchOrigin | undefined) {
   };
 }
 
+/**
+ * Record a run a tool call launched in its launcher's transcript (a `run_launched` step), in the
+ * transaction creating the run, so a reader knows the call's run before the call returns: the
+ * conversation's turn, or the launching run's transcript, in that run's own organization (a run
+ * may launch through another organization's MCP server; the call's response names the run there
+ * all the same). Nothing without a tool call.
+ */
+async function recordRunLaunched(
+  tx: DbOrTx,
+  scope: OrgScope,
+  origin: LaunchOrigin | undefined,
+  run: Omit<RunLaunchedStepData, "tool_call_id">,
+): Promise<void> {
+  if (!origin?.toolCallId) return;
+  const data: RunLaunchedStepData = { tool_call_id: origin.toolCallId, ...run };
+  const step = transcriptStep("run_launched", "info", data);
+  if ("chatSessionId" in origin) {
+    const owner = { chatSessionId: origin.chatSessionId, turnId: origin.turnId };
+    await appendTranscriptEntry(scope, owner, step, tx);
+    return;
+  }
+  const [launcher] = await tx
+    .select({ orgId: runs.orgId })
+    .from(runs)
+    .where(eq(runs.id, origin.runId));
+  if (launcher) await appendTranscriptEntry(launcher, { runId: origin.runId }, step, tx);
+}
+
 export async function createRun(scope: SpaceScope, params: CreateRunParams): Promise<void> {
   const { id, packageId, actor, input } = params;
 
@@ -879,6 +910,12 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
         )
         .onConflictDoNothing();
     }
+
+    await recordRunLaunched(tx, scope, params.launchOrigin, {
+      runId: id,
+      spaceId: scope.spaceId,
+      packageId,
+    });
   });
 }
 

@@ -12,17 +12,23 @@ import type { LaunchOrigin } from "@appstrate/core/module";
 
 const current = new AsyncLocalStorage<LaunchOrigin>();
 
+/** The conversation turn a tool call is made in. */
+export interface ChatTurnRef {
+  chatSessionId: string;
+  turnId: string;
+}
+
 /**
- * `run()` with every platform hop it makes attributed to the conversation's tool call. Without a
- * conversation there is no origin to record and `run()` runs as is.
+ * `run()` with every platform hop it makes attributed to the conversation turn's tool call.
+ * Without a conversation there is no origin to record and `run()` runs as is.
  */
 export function withChatToolCall<T>(
-  chatSessionId: string | undefined,
+  turn: ChatTurnRef | undefined,
   toolCallId: string | undefined,
   run: () => T,
 ): T {
-  if (!chatSessionId) return run();
-  return current.run({ chatSessionId, toolCallId: toolCallId ?? null }, run);
+  if (!turn) return run();
+  return current.run({ ...turn, toolCallId: toolCallId ?? null }, run);
 }
 
 /** The origin of the hop being made, when a tool call is making it. */

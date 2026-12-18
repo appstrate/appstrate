@@ -10,7 +10,7 @@
 import { describe, expect, it } from "bun:test";
 import type * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import type { PublicTranscriptEntry, RunLaunchedStepData } from "@appstrate/core/transcript";
 import {
   isRunCall,
   isRunLaunchCall,
@@ -37,8 +37,9 @@ const t = (key: string, params?: Record<string, string | number>) =>
 function call(
   name: string,
   args: unknown,
-  response?: { response: unknown; runId?: string; is_error?: boolean },
+  response?: { response: unknown; is_error?: boolean },
   state: ToolCallItem["state"] = response ? "success" : "running",
+  launched?: RunLaunchedStepData,
 ): ToolCallItem {
   return {
     kind: "tool",
@@ -56,10 +57,10 @@ function call(
             id: "c1",
             is_error: response.is_error ?? false,
             response: response.response,
-            ...(response.runId ? { runId: response.runId } : {}),
           },
         }
       : {}),
+    ...(launched ? { launched } : {}),
     state,
     live: false,
   };
@@ -69,8 +70,14 @@ const AGENT = { scope: "@acme", name: "digest" };
 const launched = (status: string) =>
   call("run_and_wait", AGENT, {
     response: { id: "run_1", status, packageId: "@acme/digest" },
-    runId: "run_1",
   });
+/** The platform's record of `c1` launching `run_1` (a `run_launched` step). */
+const LAUNCH: RunLaunchedStepData = {
+  tool_call_id: "c1",
+  runId: "run_1",
+  spaceId: "spc_2",
+  packageId: "@acme/digest",
+};
 
 describe("runCallOf", () => {
   it("knows a launch from its first chunk, whatever namespace its tool carries", () => {
@@ -96,8 +103,41 @@ describe("runCallOf", () => {
       spaceId: "spc_2",
       launchFailed: false,
     });
-    // Any call whose response stamps a run is that run.
-    expect(isRunCall(call("get_run", {}, { response: {}, runId: "run_3" }))).toBe(true);
+    // A call the platform recorded launching a run is that run, whatever its name.
+    expect(isRunCall(call("appstrate__call", {}, { response: {} }, "success", LAUNCH))).toBe(true);
+  });
+
+  it("names the run before the call returns, from the platform's record of the launch", () => {
+    expect(runCallOf(call("run_and_wait", AGENT, undefined, "running", LAUNCH))).toEqual({
+      runId: "run_1",
+      spaceId: "spc_2",
+      packageId: "@acme/digest",
+      launchFailed: false,
+    });
+    // Once there, the response is what the call says of its run.
+    const answered = call(
+      "run_and_wait",
+      AGENT,
+      { response: { id: "run_1", status: "success", spaceId: "spc_2" } },
+      "success",
+      LAUNCH,
+    );
+    expect(runCallOf(answered)).toEqual({
+      runId: "run_1",
+      status: "success",
+      spaceId: "spc_2",
+      packageId: "@acme/digest",
+      launchFailed: false,
+    });
+    // A launch that failed after its run was created still names that run.
+    const failed = call(
+      "run_and_wait",
+      AGENT,
+      { response: "timeout", is_error: true },
+      "error",
+      LAUNCH,
+    );
+    expect(runCallOf(failed)).toMatchObject({ runId: "run_1", launchFailed: false });
   });
 
   it("says a launch that started no run failed, and leaves every other call alone", () => {
@@ -147,6 +187,86 @@ describe("a run among a transcript's blocks", () => {
       fold: true,
     });
     expect(blocks.map((block) => block.kind)).toEqual(["activity", "tool", "activity"]);
+  });
+
+  const launchStep = (id: string): PublicTranscriptEntry => ({
+    id,
+    kind: "step",
+    type: "run_launched",
+    level: "info",
+    data: { ...LAUNCH },
+  });
+  const waitCall: PublicTranscriptEntry = {
+    id: "1",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "tool_call", id: "c1", name: "run_and_wait", arguments: AGENT }],
+  };
+
+  it("gives an unanswered launch its run from the platform's record, which draws no line", () => {
+    // The record may be stored before the call's own message: it is read wherever it sits.
+    for (const entries of [
+      [waitCall, launchStep("2")],
+      [launchStep("1"), { ...waitCall, id: "2" }],
+    ]) {
+      const items = transcriptItems(entries, [], { running: true });
+      expect(items.map((item) => item.kind)).toEqual(["tool"]);
+      expect(runCallOf(items[0] as ToolCallItem)).toMatchObject({ runId: "run_1" });
+    }
+  });
+
+  it("draws a read of a run launched earlier as an ordinary call, never a second run", () => {
+    const items = transcriptItems(
+      [
+        waitCall,
+        launchStep("2"),
+        {
+          id: "3",
+          kind: "message",
+          role: "tool",
+          parts: [
+            {
+              type: "tool_call_response",
+              id: "c1",
+              response: { id: "run_1", status: "success" },
+              is_error: false,
+            },
+          ],
+        },
+        {
+          id: "4",
+          kind: "message",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool_call",
+              id: "c2",
+              name: "invoke_operation",
+              arguments: { operation_id: "getRun", path_params: { runId: "run_1" } },
+            },
+          ],
+        },
+        {
+          id: "5",
+          kind: "message",
+          role: "tool",
+          parts: [
+            {
+              type: "tool_call_response",
+              id: "c2",
+              response: { status: 200, body: { id: "run_1", status: "success" } },
+              is_error: false,
+            },
+          ],
+        },
+      ],
+      [],
+      { running: false },
+    );
+    const runs = items.filter((item) => item.kind === "tool" && isRunCall(item));
+    expect(runs.map((item) => (item as ToolCallItem).callId)).toEqual(["c1"]);
+    const blocks = transcriptBlocks(items, { fold: true });
+    expect(blocks.map((block) => block.kind)).toEqual(["tool", "activity"]);
   });
 });
 
@@ -208,6 +328,17 @@ describe("NestedRunBlock", () => {
     expect(html).not.toContain("aria-expanded");
   });
 
+  it("draws a launch the platform recorded, before its call returns, as that run running", () => {
+    const item = call("run_and_wait", AGENT, undefined, "running", LAUNCH);
+    const html = render(block(item, undefined, { aroundRunning: true }));
+    expect(html).not.toContain("run.starting");
+    expect(html).toContain("transcript.run.running");
+    expect(html).toContain('data-run-id="run_1"');
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain("transcript.run.loading");
+    expect(html).toContain('href="/agents/@acme/digest/runs/run_1"');
+  });
+
   it("opened, reads the run's transcript", () => {
     const html = render(block(launched("running"), true));
     expect(html).toContain('aria-expanded="true"');
@@ -265,7 +396,6 @@ describe("NestedRunBlock", () => {
       );
     const named = call("run_and_wait", AGENT, {
       response: { id: "run_1", status: "running", packageId: "@acme/digest", spaceId: "spc_2" },
-      runId: "run_1",
     });
     const opened = acrossSpaces(block(named, true));
     expect(opened).toContain('aria-expanded="true"');
@@ -304,7 +434,6 @@ describe("NestedRunBlock", () => {
               id: "c1",
               response: { id: "run_1", status: "success" },
               is_error: false,
-              runId: "run_1",
             },
           ],
         },
@@ -352,7 +481,6 @@ describe("NestedRunBlock", () => {
               id: "c1",
               response: { status: 201, body: { id: "run_1", status: "pending" } },
               is_error: false,
-              runId: "run_1",
             },
           ],
         },

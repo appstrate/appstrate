@@ -9503,14 +9503,13 @@ export interface components {
                         icon?: string;
                     };
                 };
-                runId?: string;
             }[];
         }) | {
             id: string;
             /** @constant */
             kind: "step";
             /** @enum {string} */
-            type: "compaction" | "warning" | "error" | "retry" | "deadline" | "reprompt" | "output" | "file_published" | "log" | "runtime_ready" | "turn_end";
+            type: "compaction" | "warning" | "error" | "retry" | "deadline" | "reprompt" | "output" | "file_published" | "log" | "runtime_ready" | "turn_end" | "run_launched";
             /** @enum {string} */
             level: "debug" | "info" | "warn" | "error";
             data: {

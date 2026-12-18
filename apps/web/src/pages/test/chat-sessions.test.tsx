@@ -219,7 +219,7 @@ describe("chat surfaces held to the caller's grants", () => {
         <ChatHostProvider value={hostWith(granted)}>
           {runBlock(
             { id: "run_1", status: "running", packageId: "@acme/bot" },
-            { runId: "run_1", acted_space_ids: ["spc_b"] },
+            { acted_space_ids: ["spc_b"] },
           )}
         </ChatHostProvider>,
       );

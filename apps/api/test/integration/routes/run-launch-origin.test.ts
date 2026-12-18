@@ -4,7 +4,9 @@
  * What launched a run (`runs.origin_*`, #2715) is written at creation from the server-side
  * context of an in-process dispatch, never from the request: the chat hands its tool call to
  * `inProcess.dispatch`, the MCP router forwards it to every route a tool re-enters, and a launch
- * from REST or an external MCP client records none, whatever its headers say.
+ * from REST or an external MCP client records none, whatever its headers say. A run a tool call
+ * launched is also recorded in its launcher's transcript (a `run_launched` step), in the
+ * transaction creating it, so a reader knows the call's run before the call returns.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
@@ -13,7 +15,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
-import { chatSessions, runs } from "@appstrate/db/schema";
+import { chatSessions, runs, transcriptEntries } from "@appstrate/db/schema";
 import {
   inlineAgentManifest,
   seedDefaultOrgModel,
@@ -62,6 +64,37 @@ describe("run launch origin", () => {
     return row;
   }
 
+  /** The transcript entries of an owner, with the organization and turn each is recorded under. */
+  async function entriesOf(owner: { chatSessionId: string } | { runId: string }) {
+    return db
+      .select({
+        orgId: transcriptEntries.orgId,
+        turnId: transcriptEntries.turnId,
+        entry: transcriptEntries.entry,
+      })
+      .from(transcriptEntries)
+      .where(
+        "runId" in owner
+          ? eq(transcriptEntries.runId, owner.runId)
+          : eq(transcriptEntries.chatSessionId, owner.chatSessionId),
+      )
+      .orderBy(transcriptEntries.id);
+  }
+
+  async function launchesIn(runId: string) {
+    return (await entriesOf({ runId })).filter(
+      (row) => row.entry.kind === "step" && row.entry.type === "run_launched",
+    );
+  }
+
+  async function packageOf(runId: string): Promise<string | null> {
+    const [row] = await db
+      .select({ packageId: runs.packageId })
+      .from(runs)
+      .where(eq(runs.id, runId));
+    return row!.packageId;
+  }
+
   async function launchedRunId(res: Response): Promise<string> {
     expect(res.status).toBe(201);
     return ((await res.json()) as { id: string }).id;
@@ -107,7 +140,11 @@ describe("run launch origin", () => {
   }
 
   it("records the chat tool call that launched an inline run in-process", async () => {
-    const origin: LaunchOrigin = { chatSessionId: sessionId, toolCallId: "toolu_inline" };
+    const origin: LaunchOrigin = {
+      chatSessionId: sessionId,
+      turnId: "trn_inline",
+      toolCallId: "toolu_inline",
+    };
     const runId = await launchedRunId(
       await dispatchInProcess(inlineRequest(authHeaders(ctx)), { origin }),
     );
@@ -123,6 +160,24 @@ describe("run launch origin", () => {
       origin_chat_session_id: sessionId,
       origin_tool_call_id: "toolu_inline",
     });
+    // The conversation's turn learns the run when it is created, not when the call returns.
+    expect(await entriesOf({ chatSessionId: sessionId })).toEqual([
+      {
+        orgId: ctx.orgId,
+        turnId: "trn_inline",
+        entry: {
+          kind: "step",
+          type: "run_launched",
+          level: "info",
+          data: {
+            tool_call_id: "toolu_inline",
+            runId,
+            spaceId: ctx.defaultSpaceId,
+            packageId: await packageOf(runId),
+          },
+        },
+      },
+    ]);
     // Deleting the conversation detaches the run; the call id stays, naming a call of no origin.
     await db.delete(chatSessions).where(eq(chatSessions.id, sessionId));
     expect(await originOf(runId)).toEqual({
@@ -133,7 +188,11 @@ describe("run launch origin", () => {
   });
 
   it("carries the origin through the MCP router to the route a tool re-enters", async () => {
-    const origin: LaunchOrigin = { chatSessionId: sessionId, toolCallId: "toolu_mcp" };
+    const origin: LaunchOrigin = {
+      chatSessionId: sessionId,
+      turnId: "trn_mcp",
+      toolCallId: "toolu_mcp",
+    };
     const bearer = loopbackHeaders(ctx, ctx.orgId, {
       orgRole: "owner",
       permissions: ["mcp:read", "mcp:invoke", "agents:read", "agents:write", "agents:run"],
@@ -148,6 +207,69 @@ describe("run launch origin", () => {
       chatSessionId: sessionId,
       toolCallId: "toolu_mcp",
     });
+  });
+
+  it("records a run launched by a run's tool call in the launching run's transcript", async () => {
+    const parent = await launchedRunId(await dispatchInProcess(inlineRequest(authHeaders(ctx))));
+    expect(await launchesIn(parent)).toEqual([]);
+    const origin: LaunchOrigin = { runId: parent, toolCallId: "toolu_child" };
+    const child = await launchedRunId(
+      await dispatchInProcess(inlineRequest(authHeaders(ctx)), { origin }),
+    );
+    expect(await launchesIn(parent)).toEqual([
+      {
+        orgId: ctx.orgId,
+        turnId: parent,
+        entry: {
+          kind: "step",
+          type: "run_launched",
+          level: "info",
+          data: {
+            tool_call_id: "toolu_child",
+            runId: child,
+            spaceId: ctx.defaultSpaceId,
+            packageId: await packageOf(child),
+          },
+        },
+      },
+    ]);
+  });
+
+  it("records the launch in the launching run's own organization", async () => {
+    const parent = await launchedRunId(await dispatchInProcess(inlineRequest(authHeaders(ctx))));
+    const other = await createTestContext({ orgSlug: "launchorigin-other" });
+    await seedDefaultOrgModel(other);
+    const child = await launchedRunId(
+      await dispatchInProcess(inlineRequest(authHeaders(other)), {
+        origin: { runId: parent, toolCallId: "toolu_across" },
+      }),
+    );
+    expect(await launchesIn(parent)).toMatchObject([
+      { orgId: ctx.orgId, entry: { data: { tool_call_id: "toolu_across", runId: child } } },
+    ]);
+  });
+
+  it("records no launch without a tool call", async () => {
+    const origin: LaunchOrigin = { chatSessionId: sessionId, turnId: "trn_none", toolCallId: null };
+    const runId = await launchedRunId(
+      await dispatchInProcess(inlineRequest(authHeaders(ctx)), { origin }),
+    );
+    expect(await originOf(runId)).toMatchObject({ chatSessionId: sessionId, toolCallId: null });
+    expect(await entriesOf({ chatSessionId: sessionId })).toEqual([]);
+  });
+
+  it("records no launch when the run is not created", async () => {
+    const origin: LaunchOrigin = {
+      chatSessionId: sessionId,
+      turnId: "trn_refused",
+      toolCallId: "toolu_refused",
+    };
+    const res = await dispatchInProcess(
+      inlineRequest(authHeaders(ctx), { ...INLINE_BODY, manifest: { name: 1 } }),
+      { origin },
+    );
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(await entriesOf({ chatSessionId: sessionId })).toEqual([]);
   });
 
   it("records no origin for a REST launch, whatever headers it sends", async () => {
@@ -175,6 +297,7 @@ describe("run launch origin", () => {
       chatSessionId: null,
       toolCallId: null,
     });
+    expect(await entriesOf({ chatSessionId: sessionId })).toEqual([]);
   });
 
   it("refuses an origin in the launch body", async () => {

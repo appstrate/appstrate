@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A tool call that names a run, read off the call and its response: pure. A call launching a run
- * (`run_and_wait`, `invoke_operation` of `runAgent` / `runInline`, the same reached through an
- * integration's `<ns>__` prefix) is a run from its first chunk; any call whose response the server
- * stamped with a `runId` is one too. The renderer draws such a call as that run (`nested-run.tsx`).
+ * A tool call that launched a run, read off the call, the platform's record of the launch and the
+ * call's response: pure. A call launching a run by its name and arguments (`run_and_wait`,
+ * `invoke_operation` of `runAgent` / `runInline`, the same reached through an integration's `<ns>__`
+ * prefix) is a run from its first chunk; any call the platform recorded launching one
+ * (`ToolCallItem.launched`, a `run_launched` step) is one too. A call that only reads a run is an
+ * ordinary call. The renderer draws such a call as that run (`nested-run.tsx`).
  */
 
 import { terminalRunStatusValues, type TerminalRunStatus } from "@appstrate/core/run-status";
@@ -50,7 +52,7 @@ export function isTerminalRunStatus(
 }
 
 export interface RunCall {
-  /** `null` while the run is being launched (no response yet). */
+  /** `null` while the run is being launched (not created yet). */
   runId: string | null;
   /** The status the response states (a launch's `pending`, a wait's terminal one). */
   status?: string;
@@ -62,21 +64,39 @@ export interface RunCall {
   launchFailed: boolean;
 }
 
-/** The run `item` names, or `null` for a call that names none. */
+/**
+ * The run `item` launched, or `null` for a call that launched none. The response, once there, is
+ * what the call says of its run; before it, the platform's record of the launch names the run.
+ */
 export function runCallOf(item: ToolCallItem): RunCall | null {
   const launch = isRunLaunchCall(item.name, item.arguments);
-  const response = item.response;
-  if (!response) return launch ? { runId: null, launchFailed: false } : null;
-  const resource = response.is_error ? null : runResource(response.response);
+  const { response, launched } = item;
+  if (!launch && !launched) return null;
   // A run resource names the run of a launch only: a read returning one is not that run.
-  const runId = response.runId ?? (launch && typeof resource?.id === "string" ? resource.id : null);
-  if (!runId)
-    return launch && item.state !== "success" ? { runId: null, launchFailed: true } : null;
-  const status = typeof resource?.status === "string" ? resource.status : undefined;
+  const resource = launch && response && !response.is_error ? runResource(response.response) : null;
+  const runId = (typeof resource?.id === "string" ? resource.id : null) ?? launched?.runId ?? null;
+  if (!runId) {
+    if (!response) return { runId: null, launchFailed: false };
+    return item.state !== "success" ? { runId: null, launchFailed: true } : null;
+  }
+  if (!response) {
+    // Only the launch's record names the run yet.
+    return {
+      runId,
+      spaceId: launched?.spaceId,
+      packageId: launched?.packageId,
+      launchFailed: false,
+    };
+  }
+  const fromResource = resource?.id === runId;
+  const status = fromResource && typeof resource.status === "string" ? resource.status : undefined;
   const spaceId =
     response.acted_space_ids?.[response.acted_space_ids.length - 1] ??
-    (typeof resource?.spaceId === "string" ? resource.spaceId : undefined);
-  const packageId = typeof resource?.packageId === "string" ? resource.packageId : undefined;
+    (fromResource && typeof resource.spaceId === "string" ? resource.spaceId : launched?.spaceId);
+  const packageId =
+    fromResource && typeof resource.packageId === "string"
+      ? resource.packageId
+      : launched?.packageId;
   return {
     runId,
     ...(status ? { status } : {}),

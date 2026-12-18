@@ -281,6 +281,13 @@ describe("filters, search, counts, text", () => {
       step("4", "warning", "warn", { message: "slow", code: "model_fallback" }),
       step("5", "error", "error", { message: "quota", error_category: "rate_limited" }),
       step("6", "file_published", "info", { name: "report.pdf" }),
+      // The platform's record of a launch is no line: no filter, search, count or copy finds it.
+      step("7", "run_launched", "info", {
+        tool_call_id: "c9",
+        runId: "run_launched9",
+        spaceId: "spc_1",
+        packageId: "@acme/digest",
+      }),
     ],
     [],
     { running: false },
@@ -298,6 +305,7 @@ describe("filters, search, counts, text", () => {
     expect(keep([], "report.pdf")).toEqual(["6"]);
     expect(keep([], "model_fallback")).toEqual(["4"]);
     expect(keep(["steps"], "quota")).toEqual(["5"]);
+    expect(keep([], "run_launched")).toEqual([]);
   });
 
   it("counts each filter", () => {

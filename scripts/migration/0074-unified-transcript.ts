@@ -24,8 +24,8 @@
  *   - an assistant message joins the open turn (a turn of its own when none is open) and becomes,
  *     per step (`step-start`), one `assistant` entry (text, reasoning without signature, tool
  *     calls with their `lookup` stamp) then one `tool` entry per call that settled (its output, or
- *     its error text, with the presentation, duration, acted spaces and run of the call's stored
- *     metadata); the summary it made becomes a `compaction` step, anchored on the entry its kept
+ *     its error text, with the presentation, duration and acted spaces of the call's stored
+ *     metadata; a launch call stays drawn as its run by its name and arguments); the summary it made becomes a `compaction` step, anchored on the entry its kept
  *     history started at; its closing metadata becomes the `turn_end` step;
  *   - a run notice (`run_notice_<run>`) is the assistant message of its own turn of that id, with
  *     no `turn_end`, as the chat posts one now.
@@ -56,7 +56,6 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { chatMessages, chatSessions, runs, type ChatMessageContent } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { isAttachmentUri } from "@appstrate/core/file-uri";
-import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
 import {
   appstrateResumeSchema,
@@ -238,16 +237,6 @@ function toolNameOf(part: Json): string | undefined {
   return undefined;
 }
 
-/** The run a successful response names, by the driver's rule (`runIdOf`). */
-function runIdOf(output: unknown): string | undefined {
-  const payload = unwrapMcpResult(output);
-  if (!isObject(payload)) return undefined;
-  const candidates = [isObject(payload.body) ? payload.body.id : undefined, payload.id];
-  return candidates.find(
-    (id): id is string => typeof id === "string" && id.startsWith("run_") && id.length > 4,
-  );
-}
-
 /** A settled call's response part; `undefined` while the call had none (the turn died). */
 function toolResponseOf(part: Json, id: string): ToolResponsePart | undefined {
   let response: unknown;
@@ -273,7 +262,6 @@ function toolResponseOf(part: Json, id: string): ToolResponsePart | undefined {
   const meta = readAppstrateToolPartMetadata(part.resultProviderMetadata);
   const duration = meta?.durationMs;
   const acted = meta?.actedSpaceIds?.filter((spaceId) => spaceId.length > 0);
-  const runId = isError ? undefined : runIdOf(response);
   return {
     type: "tool_call_response",
     id,
@@ -284,7 +272,6 @@ function toolResponseOf(part: Json, id: string): ToolResponsePart | undefined {
       : {}),
     ...(acted?.length ? { acted_space_ids: acted } : {}),
     ...(meta?.presentation ? { presentation: meta.presentation } : {}),
-    ...(runId ? { runId } : {}),
   };
 }
 

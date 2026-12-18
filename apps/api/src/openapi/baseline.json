@@ -50632,10 +50632,6 @@
                               "additionalProperties": false
                             }
                           ]
-                        },
-                        "runId": {
-                          "type": "string",
-                          "minLength": 1
                         }
                       },
                       "required": ["type", "id", "response", "is_error"],
@@ -50672,7 +50668,8 @@
                   "file_published",
                   "log",
                   "runtime_ready",
-                  "turn_end"
+                  "turn_end",
+                  "run_launched"
                 ]
               },
               "level": {

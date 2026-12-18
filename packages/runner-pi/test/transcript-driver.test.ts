@@ -178,13 +178,63 @@ describe("transcript driver — assistant messages", () => {
     ];
     for (const [stopReason, errorMessage, stopRequested, expected] of cases) {
       const { session, messages } = drive({ stopRequested: () => stopRequested });
-      session.endMessage({ stopReason, ...(errorMessage ? { errorMessage } : {}) });
+      session.endMessage({
+        stopReason,
+        content: [{ type: "text", text: "so far" }],
+        ...(errorMessage ? { errorMessage } : {}),
+      });
       expect([stopReason, stopRequested, messages("assistant")[0]?.finish_reason]).toEqual([
         stopReason,
         stopRequested,
         expected,
       ]);
     }
+  });
+
+  it("records no message for a request stopped before the model wrote anything, still counting it", () => {
+    let stopped = false;
+    const { session, driver, entries, usages, messages } = drive({
+      stopRequested: () => stopped,
+    });
+    session.emit({ type: "message_start", message: { role: "assistant" } });
+    session.endMessage({ stopReason: "stop", content: [{ type: "text", text: "done" }] });
+    stopped = true;
+    // The next request Pi had started when the loop stopped (after `output`, or a cancel).
+    session.emit({ type: "message_start", message: { role: "assistant" } });
+    session.endMessage({
+      stopReason: "aborted",
+      errorMessage: "Request was aborted",
+      usage: USAGE,
+    });
+
+    expect(messages("assistant").map((m) => m.finish_reason)).toEqual(["stop"]);
+    expect(entries.filter((entry) => entry.kind === "step")).toEqual([]);
+    expect(driver.modelCalls()).toBe(2);
+    expect(driver.usage()).toMatchObject({ input_tokens: 10, output_tokens: 20 });
+    expect(usages.length).toBeGreaterThan(0);
+    expect(driver.terminalError()).toBeUndefined();
+  });
+
+  it("keeps a cancelled message the model had started writing", () => {
+    const { session, messages } = drive({ stopRequested: () => true });
+    session.endMessage({
+      stopReason: "aborted",
+      errorMessage: "Request was aborted",
+      content: [{ type: "text", text: "Half an ans" }],
+    });
+    expect(messages("assistant")).toMatchObject([
+      { finish_reason: "cancelled", parts: [{ type: "text", content: "Half an ans" }] },
+    ]);
+  });
+
+  it("names the model the host gives in place of the id the loop requested", () => {
+    const named = drive({ model: "deepseek-v4-1-flash" });
+    named.session.endMessage({ stopReason: "stop", model: "47a5c2f0-preset", content: [] });
+    expect(named.messages("assistant")[0]?.model).toBe("deepseek-v4-1-flash");
+
+    const own = drive();
+    own.session.endMessage({ stopReason: "stop", model: "claude-sonnet-5", content: [] });
+    expect(own.messages("assistant")[0]?.model).toBe("claude-sonnet-5");
   });
 
   it("ignores a message that is not the assistant's (the prompt echo, a steer)", () => {
@@ -212,7 +262,7 @@ describe("transcript driver — assistant messages", () => {
 });
 
 describe("transcript driver — tool responses", () => {
-  it("settles each response with its duration, error flag and named run", () => {
+  it("settles each response with its duration and error flag, naming no run", () => {
     let now = 1_000;
     const { session, messages } = drive({ now: () => now });
     session.emit({ type: "tool_execution_start", toolCallId: "a", toolName: "t", args: {} });
@@ -228,7 +278,6 @@ describe("transcript driver — tool responses", () => {
         response: { content: [{ type: "text", text: '{"body":{"id":"run_abc"}}' }] },
         is_error: false,
         duration_ms: 250,
-        runId: "run_abc",
       },
       { type: "tool_call_response", id: "b", response: "nope", is_error: true, duration_ms: 0 },
     ]);
@@ -767,7 +816,7 @@ describe("transcript driver — the `output` tool", () => {
     expect(driver.terminalError()).toBeUndefined();
   });
 
-  it("reads the loop's own abort after `output` as a requested stop", () => {
+  it("reads the loop's own abort after `output` as a requested stop, recording no message", () => {
     const { session, driver, steps, messages } = drive({ outputRequired: true });
     outputEnd(session, false);
     session.endMessage({ stopReason: "aborted", errorMessage: "Request was aborted" });
@@ -775,7 +824,7 @@ describe("transcript driver — the `output` tool", () => {
     expect(driver.terminalError()).toBeUndefined();
     expect(driver.lastUpstreamError()).toBeUndefined();
     expect(steps("error")).toEqual([]);
-    expect(messages("assistant")[0]!.finish_reason).toBe("cancelled");
+    expect(messages("assistant")).toEqual([]);
   });
 
   it("keeps a failure latched before `output` as the upstream cause", () => {

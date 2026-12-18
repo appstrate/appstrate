@@ -161,6 +161,8 @@ async function turn(
     orgId: "org_context",
     userId: "user_context",
     chatSessionId,
+    turnId: "trn_context",
+    modelName: "context-model",
     history,
     prompt: promptEntry,
     sink: {

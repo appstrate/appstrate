@@ -91,6 +91,10 @@ export interface PiChatInput {
   orgId: string;
   userId: string;
   chatSessionId: string;
+  /** The turn's id: what its entries, and the runs its calls launch, are recorded under. */
+  turnId: string;
+  /** The model's name its assistant messages record (`model`): the provider's id, an alias's own. */
+  modelName: string;
   /** The chat request's `Request-Id`. */
   requestId?: string;
   /** The conversation's stored entries before the turn's user entry. */
@@ -262,7 +266,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
           turnBudget: {
             deadlineAt: turnDeadlineAt,
             stepCount: () => modelCalls(),
-            chatSessionId: input.chatSessionId,
+            turn: { chatSessionId: input.chatSessionId, turnId: input.turnId },
           },
         }),
         (ms) => (timings.mcpHandshakeMs = ms),
@@ -453,6 +457,8 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
 
     const lookupTools = mcpTools?.lookupTools;
     driver = createTranscriptDriver(typedSession, {
+      // A proxied turn requests the platform's model entry by its id: the entries name the model.
+      model: input.modelName,
       contextWindow: {
         tokens: sizing.contextWindow,
         ...(modelBinding.windowAssumed ? { assumed: true } : {}),

@@ -27,7 +27,8 @@ describe("PiRunner — output tool", () => {
   });
 
   // The accepted `output` is the run's result, and the call settles its step
-  // before the run finalizes. The transcript opens on the launch prompt.
+  // before the run finalizes. The transcript opens on the launch prompt and ends on the call's
+  // response: the request the run's stop aborted records nothing.
   it("records an `output` step and folds the output into the run result", async () => {
     let calls = 0;
     const { sink } = await runAgainstStub({
@@ -70,10 +71,8 @@ describe("PiRunner — output tool", () => {
       "assistant",
       "output",
       "tool",
-      "assistant",
     ]);
-    // The run's own stop after `output`: a cancelled message, no failure.
-    expect(entries.at(-1)).toMatchObject({ role: "assistant", finish_reason: "cancelled" });
+    // The run's own stop after `output` aborts the request Pi had started: no message, no failure.
     expect(entries.find((e) => e.kind === "step" && e.type === "output")).toEqual({
       kind: "step",
       type: "output",

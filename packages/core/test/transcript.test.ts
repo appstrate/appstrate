@@ -4,6 +4,7 @@ import { describe, it, expect } from "bun:test";
 import {
   boundTranscriptEntry,
   publicTranscriptEntrySchema,
+  runLaunchedStepDataSchema,
   toPublicTranscriptEntry,
   transcriptEntryBodySchema,
   TRANSCRIPT_VERSION,
@@ -45,7 +46,6 @@ const toolResponse: TranscriptEntryBody = {
       is_error: false,
       duration_ms: 1200,
       acted_space_ids: ["spc_1"],
-      runId: "run_1",
     },
   ],
 };
@@ -105,6 +105,18 @@ describe("transcriptEntryBodySchema", () => {
     expect(parse({ ...assistant, finish_reason: "tool_calls" }).success).toBe(false);
     expect(parse({ kind: "step", type: "turn", level: "info", data: {} }).success).toBe(false);
     expect(parse({ kind: "step", type: "log", level: "notice", data: {} }).success).toBe(false);
+    // A run a call launched is the platform's `run_launched` step, never its response's.
+    const response = toolResponse.kind === "message" ? toolResponse.parts[0] : undefined;
+    expect(parse({ ...toolResponse, parts: [{ ...response, runId: "run_1" }] }).success).toBe(
+      false,
+    );
+  });
+
+  it("describes the run a call launched", () => {
+    const data = { tool_call_id: "call_1", runId: "run_1", spaceId: "spc_1", packageId: "@a/b" };
+    expect(runLaunchedStepDataSchema.safeParse(data).success).toBe(true);
+    expect(parse({ kind: "step", type: "run_launched", level: "info", data }).success).toBe(true);
+    expect(runLaunchedStepDataSchema.safeParse({ ...data, runId: "" }).success).toBe(false);
   });
 
   it("refuses a file that is not a platform reference", () => {

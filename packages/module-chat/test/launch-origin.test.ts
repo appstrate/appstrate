@@ -17,10 +17,12 @@ function recordingFetch() {
   return { fetch, seen };
 }
 
+const TURN = { chatSessionId: "chs_1", turnId: "trn_1" };
+
 describe("chat launch origin", () => {
   it("hands each hop made inside a tool call its origin, beside the request", async () => {
     const { fetch, seen } = recordingFetch();
-    await withChatToolCall("chs_1", "toolu_1", async () => {
+    await withChatToolCall(TURN, "toolu_1", async () => {
       await fetch("http://localhost/api/runs/inline", { method: "POST" });
       // An awaited hop later in the same call keeps it.
       await Promise.resolve();
@@ -29,11 +31,11 @@ describe("chat launch origin", () => {
     expect(seen).toEqual([
       {
         url: "http://localhost/api/runs/inline",
-        options: { origin: { chatSessionId: "chs_1", toolCallId: "toolu_1" } },
+        options: { origin: { chatSessionId: "chs_1", turnId: "trn_1", toolCallId: "toolu_1" } },
       },
       {
         url: "http://localhost/api/runs/run_1",
-        options: { origin: { chatSessionId: "chs_1", toolCallId: "toolu_1" } },
+        options: { origin: { chatSessionId: "chs_1", turnId: "trn_1", toolCallId: "toolu_1" } },
       },
     ]);
   });
@@ -49,7 +51,7 @@ describe("chat launch origin", () => {
     const { fetch, seen } = recordingFetch();
     await Promise.all(
       ["toolu_a", "toolu_b"].map((id) =>
-        withChatToolCall("chs_1", id, async () => {
+        withChatToolCall(TURN, id, async () => {
           await new Promise((resolve) => setTimeout(resolve, id === "toolu_a" ? 5 : 0));
           await fetch(`http://localhost/${id}`);
         }),
@@ -67,7 +69,9 @@ describe("chat launch origin", () => {
 
   it("records a missing call id as none", async () => {
     const { fetch, seen } = recordingFetch();
-    await withChatToolCall("chs_1", undefined, () => fetch("http://localhost/api/runs/inline"));
-    expect(seen[0]!.options).toEqual({ origin: { chatSessionId: "chs_1", toolCallId: null } });
+    await withChatToolCall(TURN, undefined, () => fetch("http://localhost/api/runs/inline"));
+    expect(seen[0]!.options).toEqual({
+      origin: { chatSessionId: "chs_1", turnId: "trn_1", toolCallId: null },
+    });
   });
 });

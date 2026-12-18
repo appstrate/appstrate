@@ -83,8 +83,6 @@ const toolCallResponsePartSchema = z.strictObject({
   acted_space_ids: z.array(z.string().min(1)).optional(),
   /** How a reader draws the response, when only the response says it (the chat's MCP `_meta`). */
   presentation: toolPresentationSchema.optional(),
-  /** The run this response names (a launch, a wait), which a reader nests. */
-  runId: z.string().min(1).optional(),
 });
 
 /** A file of the platform's store (`appfile://`) or a staged upload (`upload://`), by reference. */
@@ -132,7 +130,8 @@ export type TranscriptFinishReason = (typeof TRANSCRIPT_FINISH_REASONS)[number];
 
 /**
  * Step types. The list only grows: a new type is an addition, and a reader shows a type it does
- * not know as a generic step.
+ * not know as a generic step. `run_launched` is the platform's: a tool call of this transcript
+ * launched a run ({@link runLaunchedStepDataSchema}).
  */
 export const TRANSCRIPT_STEP_TYPES = [
   "compaction",
@@ -146,11 +145,29 @@ export const TRANSCRIPT_STEP_TYPES = [
   "log",
   "runtime_ready",
   "turn_end",
+  "run_launched",
 ] as const;
 export type TranscriptStepType = (typeof TRANSCRIPT_STEP_TYPES)[number];
 
 export const TRANSCRIPT_STEP_LEVELS = ["debug", "info", "warn", "error"] as const;
 export type TranscriptStepLevel = (typeof TRANSCRIPT_STEP_LEVELS)[number];
+
+/**
+ * The `data` of a `run_launched` step: the run a tool call launched, recorded by the platform in
+ * the launcher's transcript (a conversation's or a run's) when the run is created, so a reader
+ * knows the call's run before the call returns. A reader draws no line for it: it gives the call
+ * its run. Once the call's response names the run, the response is what a reader reads.
+ */
+export const runLaunchedStepDataSchema = z.object({
+  /** The `id` of the `tool_call` that launched the run. */
+  tool_call_id: z.string().min(1),
+  runId: z.string().min(1),
+  /** The space the run runs in. */
+  spaceId: z.string().min(1),
+  /** The agent's package. */
+  packageId: z.string().min(1),
+});
+export type RunLaunchedStepData = z.infer<typeof runLaunchedStepDataSchema>;
 
 const stepShape = {
   kind: z.literal("step"),
@@ -194,6 +211,11 @@ function entrySchema<R extends z.ZodType, X extends z.ZodRawShape>(reasoningPart
         role: z.literal("assistant"),
         parts: z.array(z.union([textPartSchema, reasoningPart, toolCallPartSchema])),
         finish_reason: z.enum(TRANSCRIPT_FINISH_REASONS).optional(),
+        /**
+         * The model that answered, by the provider's model id (OpenTelemetry `gen_ai.request.model`),
+         * whatever id the loop addressed it by (a proxied chat turn addresses the platform's
+         * model entry); a model alias by its own id, its backing staying private.
+         */
         model: z.string().min(1).optional(),
         usage: tokenUsageSchema.optional(),
         /** From the model request's first streamed event to its last; absent when unobserved. */

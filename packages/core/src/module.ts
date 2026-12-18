@@ -1470,12 +1470,14 @@ export interface ReachedSpaces {
 }
 
 /**
- * What launched a run through an in-process dispatch: a chat conversation's tool call, or a run's.
- * Stored on the runs it creates (`runs.origin_*`). It travels beside the request, never in it, so
- * no HTTP caller can claim one.
+ * What launched a run through an in-process dispatch: a chat conversation's tool call (in the
+ * turn `turnId`), or a run's. Stored on the runs it creates (`runs.origin_*`); a run launched by a
+ * tool call is also recorded in the launcher's transcript, in that turn (a `run_launched` step,
+ * `@appstrate/core/transcript`). It travels beside the request, never in it, so no HTTP caller can
+ * claim one.
  */
 export type LaunchOrigin =
-  | { chatSessionId: string; toolCallId: string | null }
+  | { chatSessionId: string; turnId: string; toolCallId: string | null }
   | { runId: string; toolCallId: string | null };
 
 /** Server-side context of one {@link PlatformServices.inProcess} dispatch. */

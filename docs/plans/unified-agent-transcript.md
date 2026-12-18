@@ -74,8 +74,11 @@ The schema is `packages/core/src/transcript.ts`: a `message` entry of role `syst
   task is the first `user` message, so the Journal starts with the task, as a
   conversation starts with the question. A conversation records no `system`
   message: the store refuses one on a conversation's transcript.
-- A tool response that names a run carries its `runId`, which the renderer uses
-  to nest that run (§2.7).
+- A run a tool call launched is recorded in the launcher's transcript when the
+  platform creates it: a `run_launched` step (`tool_call_id`, `runId`, `spaceId`,
+  `packageId`), written in the run row's transaction, in the conversation's turn
+  or the launching run's transcript. The renderer nests that run under the call
+  before the call returns (§2.7); it draws no line of its own.
 
 ### 2.2 One driver — `packages/runner-pi/src/transcript/`
 
@@ -128,7 +131,9 @@ closure notice.
   dispatch, never from a header a client can write. A launch from the REST API,
   the CLI or an external MCP client leaves them empty. They sit beside the
   existing trigger columns (`apiKeyId`, `userId`, `scheduleId`) and answer « which
-  runs did this conversation launch » and « what launched this run ».
+  runs did this conversation launch » and « what launched this run ». A launch
+  by a tool call (`origin_tool_call_id` set) also appends the `run_launched` step
+  of §2.1 to the launcher's transcript, in the same transaction as the run row.
 
 `run_logs` and `chat_messages` are retired (§3).
 
@@ -204,9 +209,11 @@ Plain-props components over entries plus the live partial:
   (`transcript-markdown.ts`): the app provides its renderer once, at its root, so
   the Journal and the runs nested anywhere render it; the chat's own streamed
   answer keeps assistant-ui's primitive in the same prose.
-- **Nested runs, at any depth.** A tool call whose response names a run (the
-  chat's `run_and_wait`, `runAgent`, `runInline`; a run reaching the Appstrate
-  MCP server through an integration) renders as that run: collapsed, a header
+- **Nested runs, at any depth.** A tool call that launched a run (the chat's
+  `run_and_wait`, `runAgent`, `runInline`, known from its name and arguments; any
+  call a `run_launched` step names, a run reaching the Appstrate MCP server
+  through an integration included) renders as that run, named by the step until
+  its response names it; a call that only reads a run is an ordinary call. It renders: collapsed, a header
   and a summary (« en cours · 12 étapes »); expanded, what the run did, live, on
   the rail an activity lays its steps on, drawn flat by the renderer of the
   transcript holding it (no list, no scroll of its own), and again for any run

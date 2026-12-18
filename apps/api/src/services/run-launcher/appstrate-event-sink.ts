@@ -56,19 +56,25 @@ export async function persistRunEvent(
 ): Promise<void> {
   const transcript = readTranscriptEntryEvent(event);
   if (transcript) {
-    if (transcript.ok) {
+    // A `run_launched` step is the platform's record of a launch (`createRun`): a runner's is forged.
+    const error = !transcript.ok
+      ? transcript.error
+      : transcript.entry.kind === "step" && transcript.entry.type === "run_launched"
+        ? "a run_launched step is recorded by the platform, never by a runner"
+        : null;
+    if (transcript.ok && error === null) {
       await appendTranscriptEntry(scope, { runId }, transcript.entry, executor);
       return;
     }
     logger.warn("run event rejected: invalid transcript entry", {
       runId,
       eventType: event.type,
-      error: transcript.error,
+      error,
     });
     await appendTranscriptEntry(
       scope,
       { runId },
-      eventRejectedStep(event.type, `Event "${event.type}" was rejected: ${transcript.error}`),
+      eventRejectedStep(event.type, `Event "${event.type}" was rejected: ${error}`),
       executor,
     );
     return;

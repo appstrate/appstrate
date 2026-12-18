@@ -172,6 +172,8 @@ async function runStubbedTurn(abortSettles: boolean) {
     orgId: "org_teardown",
     userId: "user_teardown",
     chatSessionId: "chs_teardown",
+    turnId: "trn_teardown",
+    modelName: "teardown-model",
     history: [],
     prompt: {
       id: "1",

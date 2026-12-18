@@ -104,6 +104,28 @@ describe("persistRunEvent", () => {
     });
   });
 
+  it("refuses a run_launched step from a runner: the platform records launches", async () => {
+    await persist(
+      transcriptEntryEvent(
+        runId,
+        transcriptStep("run_launched", "info", {
+          tool_call_id: "call_1",
+          runId: "run_forged",
+          spaceId: ctx.defaultSpaceId,
+          packageId: agentId,
+        }),
+      ),
+    );
+
+    const rows = await runTranscriptRows(runId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.entry).toMatchObject({
+      kind: "step",
+      type: "warning",
+      data: { code: "event_rejected" },
+    });
+  });
+
   // Runners send only transcript entries and metrics; anything else (a retired type, a
   // third party's) is sequenced by ingestion and writes nothing here.
   it("writes nothing for any other event type", async () => {

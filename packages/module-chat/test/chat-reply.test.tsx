@@ -179,7 +179,7 @@ describe("a run the reply launched", () => {
         toolResponsePart(
           "c_run",
           { id: "run_1", status: "success", packageId: "@acme/digest" },
-          { runId: "run_1", acted_space_ids: ["spc_1"] },
+          { acted_space_ids: ["spc_1"] },
         ),
       ]),
       assistantEntry("e_b", "Terminé."),
@@ -190,6 +190,26 @@ describe("a run the reply launched", () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('href="/o/acme/s/all/agents/@acme/digest/runs/run_1"');
     expect(statusRegions(html)).toBe(0);
+  });
+
+  it("is the run the platform recorded, before its call answers", () => {
+    const html = render(
+      [
+        assistantEntry("e_a", [runCall("c_run")]),
+        stepEntry("e_l", "run_launched", {
+          tool_call_id: "c_run",
+          runId: "run_1",
+          spaceId: "spc_1",
+          packageId: "@acme/digest",
+        }),
+      ],
+      { running: true },
+    );
+    expect(html).toContain('data-run-id="run_1"');
+    expect(html).not.toContain("run.starting");
+    expect(html).toContain('/agents/@acme/digest/runs/run_1"');
+    // The record itself draws no line: no system step of the turn.
+    expect(html).not.toContain("run_launched");
   });
 
   it("says a launch that started no run failed", () => {

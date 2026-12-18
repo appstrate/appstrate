@@ -556,6 +556,20 @@ describe("createConsoleSink — human mode, steps", () => {
     await streams.sink().handle(stepEvent("log", "info", { message: "3 invoices filed" }));
     expect(streams.stdout).toBe("→ 3 invoices filed\n");
   });
+
+  it("prints the run a call launched, hidden in quiet mode like the call", async () => {
+    const launched = stepEvent("run_launched", "info", {
+      tool_call_id: "toolu_0123456789",
+      runId: "run_child",
+      spaceId: "spc_1",
+      packageId: "@acme/digest",
+    });
+    await streams.sink().handle(launched);
+    expect(streams.stdout).toBe("→ run launched: run_child #23456789\n");
+    const quiet = memoryStreams();
+    await quiet.sink({ verbosity: "quiet" }).handle(launched);
+    expect(quiet.stdout).toBe("");
+  });
 });
 
 describe("createConsoleSink — human mode, other events", () => {

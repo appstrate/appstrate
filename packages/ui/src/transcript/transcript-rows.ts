@@ -11,13 +11,18 @@
  * - two or more consecutive steps of level info or debug are one group (« 3 étapes système »); a
  *   warning or an error stays in view, a line of its own;
  * - per-turn token counts are not items: the `turn_end` step closing a chat turn is the chat's
- *   footer, never a line.
+ *   footer, never a line;
+ * - a `run_launched` step is no line either: it gives the call that launched the run its run.
  *
  * A filter or a search in force folds nothing: the reader is looking for lines.
  */
 
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
-import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import {
+  runLaunchedStepDataSchema,
+  type PublicTranscriptEntry,
+  type RunLaunchedStepData,
+} from "@appstrate/core/transcript";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { LiveTranscriptMessage } from "./transcript-state.ts";
 import {
@@ -82,6 +87,8 @@ export interface ToolCallItem {
   /** The server stamped it a lookup when it was made. */
   lookup: boolean;
   response?: ToolResponsePart;
+  /** The run the call launched, as the platform recorded it at launch (a `run_launched` step). */
+  launched?: RunLaunchedStepData;
   state: ToolCallState;
   live: boolean;
 }
@@ -138,8 +145,14 @@ export function transcriptItems(
 ): TranscriptItem[] {
   const responses = new Map<string, { part: ToolResponsePart; entryId: string }>();
   const calls = new Set<string>();
+  const launches = new Map<string, RunLaunchedStepData>();
   for (const entry of entries) {
-    if (entry.kind !== "message") continue;
+    if (entry.kind === "step") {
+      const launch =
+        entry.type === "run_launched" ? runLaunchedStepDataSchema.safeParse(entry.data) : null;
+      if (launch?.success) launches.set(launch.data.tool_call_id, launch.data);
+      continue;
+    }
     if (entry.role === "tool") {
       for (const part of entry.parts) responses.set(part.id, { part, entryId: entry.id });
     } else if (entry.role === "assistant") {
@@ -154,6 +167,7 @@ export function transcriptItems(
     isLive: boolean,
   ): ToolCallItem => {
     const answered = responses.get(call.id);
+    const launched = launches.get(call.id);
     const presentation = answered?.part.presentation ?? call.presentation;
     return {
       kind: "tool",
@@ -166,6 +180,7 @@ export function transcriptItems(
       ...(presentation ? { presentation } : {}),
       lookup: call.lookup === true,
       ...(answered ? { response: answered.part } : {}),
+      ...(launched ? { launched } : {}),
       state: callState(answered?.part, running),
       live: isLive,
     };
@@ -173,7 +188,7 @@ export function transcriptItems(
 
   for (const entry of entries) {
     if (entry.kind === "step") {
-      if (entry.type !== "turn_end") {
+      if (entry.type !== "turn_end" && entry.type !== "run_launched") {
         items.push({ kind: "step", id: entry.id, entryId: entry.id, step: entry });
       }
       continue;

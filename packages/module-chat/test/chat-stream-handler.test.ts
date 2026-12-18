@@ -715,6 +715,9 @@ describe("handleChatStream", () => {
     expect(input.presetId).toBe(MODEL_PRESET_ID);
     expect(input.orgId).toBe(ctx.orgId);
     expect(input.chatSessionId).toBe(sessionId);
+    expect(input.turnId).toBe(((await res.json()) as { turn_id: string }).turn_id);
+    // The entries name the model, though the request addresses the preset.
+    expect(input.modelName).toBe("gpt-4o-mini");
     expect(input.requestId).toBe(TEST_REQUEST_ID);
     expect(input.modelBinding.authMode).toBe("proxy");
     expect(input.modelBinding.model.id).toBe(MODEL_PRESET_ID);

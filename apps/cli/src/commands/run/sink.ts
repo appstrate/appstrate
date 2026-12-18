@@ -27,6 +27,8 @@
  *   - `output` / `file_published` steps: always, `✓` on stdout
  *   - `deadline` / `reprompt` / `compaction` / `log` steps and the boot
  *     time of `runtime_ready`: always, `→` on stdout
+ *   - `run_launched` (the run a tool call launched, before its response):
+ *     hidden in `quiet`, like the call; `→ run launched: <run> #<call>` otherwise
  *
  * The sinks never touch the network and swallow no errors silently —
  * any thrown exception bubbles up to the run command's top-level handler.
@@ -261,6 +263,15 @@ function renderStep(
       const session = numberField(data, "session_setup_ms");
       if (verbosity !== "verbose" || session === undefined) return null;
       return { stream: "stdout", text: dim(arrow(`session ready in ${session}ms`)) };
+    }
+    case "run_launched": {
+      const runId = stringField(data, "runId");
+      const call = stringField(data, "tool_call_id");
+      if (verbosity === "quiet" || !runId) return null;
+      return {
+        stream: "stdout",
+        text: arrow(`run launched: ${runId}${call ? callTag(call) : ""}`),
+      };
     }
     case "log":
     case "retry":

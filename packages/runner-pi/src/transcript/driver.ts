@@ -27,7 +27,6 @@ import {
   type TranscriptStepType,
 } from "@appstrate/core/transcript";
 import { boundContent } from "@appstrate/core/bounded-content";
-import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { ModelCost } from "@appstrate/core/module";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
@@ -125,6 +124,11 @@ export interface TranscriptDriverOptions {
   onOutputSettled?: () => void;
   /** The window the model runs against, stamped on each assistant message; `assumed`: the fallback. */
   contextWindow?: { tokens: number; assumed?: boolean };
+  /**
+   * The model each assistant message names (its `model`), when the id the loop requests is not
+   * the model's (a proxied chat turn requests the platform's model entry). Default: Pi's.
+   */
+  model?: string;
   now?: () => number;
 }
 
@@ -243,16 +247,6 @@ void _assertPiEventConforms;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** The run a tool response names: a launch's `body.id` or a wait's `id`, `run_`-prefixed. */
-function runIdOf(result: unknown): string | undefined {
-  const payload = unwrapMcpResult(result);
-  if (!isRecord(payload)) return undefined;
-  const candidates = [isRecord(payload.body) ? payload.body.id : undefined, payload.id];
-  return candidates.find(
-    (id): id is string => typeof id === "string" && id.startsWith("run_") && id.length > 4,
-  );
 }
 
 function contentBlocks(message: PiMessage): PiContentBlock[] {
@@ -390,19 +384,25 @@ export function createTranscriptDriver(
       { stopReason: message.stopReason, errorMessage: message.errorMessage },
       stopRequested(),
     );
-    void emitEntry(
-      {
-        kind: "message",
-        role: "assistant",
-        parts: assistantParts(message),
-        ...(finishReason ? { finish_reason: finishReason } : {}),
-        ...(typeof message.model === "string" && message.model ? { model: message.model } : {}),
-        ...(ownUsage ? { usage: ownUsage } : {}),
-        ...(latencyMs !== undefined ? { latency_ms: latencyMs } : {}),
-        ...windowStamp,
-      },
-      message,
-    );
+    const parts = assistantParts(message);
+    const model = options.model ?? message.model;
+    // A request the loop stopped before the model wrote anything (the stop after `output`, a
+    // cancel between two requests) is no message: counted and latched, never recorded.
+    if (finishReason !== "cancelled" || parts.length > 0) {
+      void emitEntry(
+        {
+          kind: "message",
+          role: "assistant",
+          parts,
+          ...(finishReason ? { finish_reason: finishReason } : {}),
+          ...(typeof model === "string" && model ? { model } : {}),
+          ...(ownUsage ? { usage: ownUsage } : {}),
+          ...(latencyMs !== undefined ? { latency_ms: latencyMs } : {}),
+          ...windowStamp,
+        },
+        message,
+      );
+    }
     latch(message);
     countRequest(message);
   };
@@ -414,7 +414,6 @@ export function createTranscriptDriver(
     if (event.toolCallId) {
       const startedAt = toolStarts.get(event.toolCallId);
       toolStarts.delete(event.toolCallId);
-      const runId = isError ? undefined : runIdOf(event.result);
       const kept = options.toolResponse?.(event.toolName ?? "", event.result, isError) ?? {
         response: event.result,
       };
@@ -430,7 +429,6 @@ export function createTranscriptDriver(
             ...(startedAt !== undefined ? { duration_ms: Math.max(0, now() - startedAt) } : {}),
             ...(kept.actedSpaceIds?.length ? { acted_space_ids: kept.actedSpaceIds } : {}),
             ...(kept.presentation ? { presentation: kept.presentation } : {}),
-            ...(runId ? { runId } : {}),
           },
         ],
       });

@@ -530,6 +530,8 @@ async function runTurn(
       orgId: "org_live",
       userId: "user_live",
       chatSessionId: "chs_live",
+      turnId: "trn_live",
+      modelName: "live-model",
       ...(turn.requestId ? { requestId: turn.requestId } : {}),
       history,
       prompt,
@@ -614,6 +616,8 @@ describe("runPiChat against a stub provider", () => {
     // no inline usage row (one would double-bill).
     const body = JSON.parse(capture.bodies[0]!) as { model?: string };
     expect(body.model).toBe("preset_live");
+    // The transcript names the model, not the preset the request addressed.
+    expect(assistant[0]).toMatchObject({ model: "live-model" });
     expect(capture.bodies[0]).not.toContain("upstream-model-must-stay-behind-proxy");
     expect(usage).toEqual([]);
 

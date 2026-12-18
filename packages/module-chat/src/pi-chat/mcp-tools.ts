@@ -12,15 +12,13 @@
  * to the wrapper every loop's tools go through (`toolSourceFactories`), as one tool source: one
  * forwarding Pi tool per advertised tool, its result finished by the chat (spaces, connect
  * offers, the turn's large results, images). `run_and_wait` gets a bespoke
- * extension that streams a LIVE preliminary run card into the UI stream (the
- * run id appears the moment the run is launched, then the card updates as the
- * run progresses) while the tool result stays blocked on completion — the same
- * behaviour the live run card needs. `read_resource` reads a large result the turn kept by
+ * extension bounded by the turn's deadline, its result blocked on the run's completion (the
+ * platform records the run in the turn's transcript at launch). `read_resource` reads a large result the turn kept by
  * range or pattern, and any other resource of the platform server (a skill's files, by
  * `skill://` URI) through `resources/read`.
  */
 
-import { withChatToolCall } from "../launch-origin.ts";
+import { withChatToolCall, type ChatTurnRef } from "../launch-origin.ts";
 import type { InlineRunModel } from "@appstrate/core/run-and-wait-client";
 import {
   ACTIVE_SPACES_META_KEY,
@@ -321,9 +319,9 @@ export interface PiTurnBudget {
   stepCount: () => number;
   /**
    * Trace attribution, and the origin of every run this turn launches, so an orphaned run can
-   * still report back (C3).
+   * still report back (C3) and the turn's transcript learns each run its calls launch.
    */
-  chatSessionId?: string;
+  turn?: ChatTurnRef;
   /** Clock seam (tests inject a fixed now). */
   now?: () => number;
 }
@@ -654,7 +652,7 @@ function platformToolSource(
   tools: readonly Tool[],
   getClient: () => Promise<AppstrateMcpClient>,
   turnSignal: AbortSignal,
-  chatSessionId: string | undefined,
+  turn: ChatTurnRef | undefined,
 ): { source: ToolSource; received: (args: object) => CallToolResult | undefined } {
   const upstream = new Map(tools.map((tool) => [stripMcpToolPrefix(tool.name), tool]));
   const announced = [...upstream].map(([name, tool]) => ({
@@ -672,7 +670,7 @@ function platformToolSource(
         const callSignal = signal ?? turnSignal;
         const client = await untilAborted(getClient(), callSignal);
         // A run the call launches records it as its origin.
-        const result = await withChatToolCall(chatSessionId, toolCallId, () =>
+        const result = await withChatToolCall(turn, toolCallId, () =>
           client.callTool(
             { name: upstream.get(name)!.name, arguments: args },
             { signal: callSignal },
@@ -703,7 +701,7 @@ function platformToolFactories(
     tools,
     getClient,
     opts.signal,
-    opts.turnBudget.chatSessionId,
+    opts.turnBudget.turn,
   );
   const schemas = new Map(source.announced.map((d) => [d.descriptor.name, d.descriptor]));
   const factories = toolSourceFactories<PiToolResult>([source], {
@@ -1034,8 +1032,9 @@ function withoutWaitArgument(inputSchema: unknown): Record<string, unknown> {
 
 /**
  * `run_and_wait` Pi tool: launch a run, wait for it, and return the FINAL run payload as the tool
- * result. While it waits, the call has no response; the run's own transcript is what a reader
- * follows (the run carries this call's id as its origin).
+ * result. While it waits, the call has no response: the platform records the run in the turn's
+ * transcript when it creates it (a `run_launched` step naming this call), and a reader follows
+ * the run's own transcript.
  */
 function makeRunAndWaitExtension(
   tool: { name: string; description?: string; inputSchema: unknown },
@@ -1124,7 +1123,7 @@ function makeRunAndWaitExtension(
           headers: { ...ctx.headers, "x-space-id": target.id },
           // The launch records this call as the run's origin.
           fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
-            withChatToolCall(ctx.turnBudget.chatSessionId, toolCallId, () =>
+            withChatToolCall(ctx.turnBudget.turn, toolCallId, () =>
               ctx.fetch(input, init),
             )) as typeof fetch,
           signal: execSignal ?? ctx.signal,
@@ -1135,14 +1134,14 @@ function makeRunAndWaitExtension(
           ...(ctx.inlineRunModel ? { inlineRunModel: ctx.inlineRunModel } : {}),
           budget: {
             turnDeadlineAt: ctx.turnBudget.deadlineAt,
-            chatSessionId: ctx.turnBudget.chatSessionId,
+            chatSessionId: ctx.turnBudget.turn?.chatSessionId,
             ...(ctx.turnBudget.now ? { now: ctx.turnBudget.now } : {}),
           },
         })) {
           finalPayload = step.payload;
           if (step.isError) {
             // This tool launches over REST. Restrict its alternatives to the same tool and
-            // record them before any preliminary card, tool result or history can reveal them.
+            // record them before any tool result or history can reveal them.
             const projected = projectActiveInSpaces(step.payload.body, eligible);
             if (projected) {
               const unrecorded = await recordResultSpaces(ctx.organization, projected.ids);
@@ -1156,10 +1155,7 @@ function makeRunAndWaitExtension(
             }
           }
         }
-        // The final step is ALSO delivered as the tool result (tool_execution_end
-        // re-emits it under the same id — an idempotent update to the same card).
-        // That last write is the one the card keeps, and it carries the budget
-        // note appended to `content` — the very channel the card parses.
+        // The final step is the call's response, the budget note appended to its `content`.
         return withTurnBudgetNote(
           { ...toPiToolResult(finalPayload, runAndWaitScope), actedSpaceIds: [target.id] },
           ctx.turnBudget,

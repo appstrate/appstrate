@@ -182,8 +182,9 @@ export function useRunStatus(
     refreshRef.current = () => void readProducedFiles();
 
     // 1. One-shot current-status fetch (best-effort). On a mid-run reload the
-    //     persisted launch result only holds the transient `pending`, so the
-    //     line would read "Lancement" until the SSE snapshot lands. Seed the
+    //     call holds no live status (a launch result's transient `pending`, or
+    //     none for a run named by its launch step), so the line would not say
+    //     where the run is until the SSE snapshot lands. Seed the
     //     live lifecycle fields from the run resource so the line is correct
     //     immediately. Every setter is a `prev ?? …` merge, so a live
     //     `run_update` frame that arrives first always wins.

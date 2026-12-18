@@ -247,7 +247,6 @@ describe("convertConversation (0074)", () => {
           is_error: false,
           duration_ms: 13,
           acted_space_ids: ["spc_1"],
-          runId: "run_launched1",
         },
       ],
     });
