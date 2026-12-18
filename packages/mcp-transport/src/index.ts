@@ -16,40 +16,30 @@
  * carries anyway.
  *
  * The server half: `createMcpSurface` builds the era-neutral handler table
- * (`surface.ts`), `createMcpServer` binds it to the v1 SDK (the 2025
- * `initialize` handshake), and `createInProcessPair` connects such a server to
- * a client over `InMemoryTransport`. The rest of the file re-exports the HTTP
+ * (`surface.ts`), `createMcpServer` binds it to the 2025 wire on the v1 SDK
+ * (`legacy-era.ts`), `serveDualEraPost` serves both eras from it
+ * (`dual-era.ts`), and `createInProcessPair` connects a 2025 server to a
+ * client over `InMemoryTransport`. The rest of the file re-exports the HTTP
  * client, the stateless POST helpers and the wire constants shared by the
  * sidecar, runtime-pi and the platform.
  */
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { z } from "zod";
-import {
-  CallToolRequestSchema,
-  GetPromptRequestSchema,
-  ListPromptsRequestSchema,
-  ListResourcesRequestSchema,
-  ListToolsRequestSchema,
-  ReadResourceRequestSchema,
-  type Implementation,
-  type ServerNotification,
-} from "@modelcontextprotocol/sdk/types.js";
-import {
-  createMcpSurface,
-  methodEntries,
-  type McpMethod,
-  type AppstratePromptProvider,
-  type AppstrateRequestExtra,
-  type AppstrateResourceProvider,
-  type AppstrateSkillProvider,
-  type AppstrateToolDefinition,
-  type CreateMcpServerOptions,
+import type { Implementation, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type {
+  AppstratePromptProvider,
+  AppstrateRequestExtra,
+  AppstrateResourceProvider,
+  AppstrateSkillProvider,
+  AppstrateToolDefinition,
 } from "./surface.ts";
+import { createMcpServer } from "./legacy-era.ts";
 
-export { createMcpSurface, isMcpToolName, methodEntries } from "./surface.ts";
+export { createMcpServer } from "./legacy-era.ts";
+export { isRequestRejection, serveDualEraPost } from "./dual-era.ts";
+export { isMcpToolName } from "./surface.ts";
 export type {
   AppstratePromptProvider,
   AppstrateRequestExtra,
@@ -58,62 +48,6 @@ export type {
   AppstrateToolDefinition,
   CreateMcpServerOptions,
 } from "./surface.ts";
-
-// `skills/*` are extension methods the SDK has no request schema for.
-const SkillsListRequestSchema = z.object({
-  method: z.literal("skills/list"),
-  params: z.looseObject({}).optional(),
-});
-const SkillsGetRequestSchema = z.object({
-  method: z.literal("skills/get"),
-  params: z.looseObject({ uri: z.unknown().optional() }).optional(),
-});
-
-/** The v1 SDK routes a request by the `method` literal of the schema it is registered with. */
-const REQUEST_SCHEMAS = {
-  "tools/list": ListToolsRequestSchema,
-  "tools/call": CallToolRequestSchema,
-  "resources/list": ListResourcesRequestSchema,
-  "resources/read": ReadResourceRequestSchema,
-  "prompts/list": ListPromptsRequestSchema,
-  "prompts/get": GetPromptRequestSchema,
-  "skills/list": SkillsListRequestSchema,
-  "skills/get": SkillsGetRequestSchema,
-} satisfies Record<McpMethod, unknown>;
-
-const DEFAULT_SERVER_INFO: Implementation = {
-  name: "appstrate-mcp-server",
-  version: "0.0.0",
-};
-
-/**
- * Build an MCP `Server` that exposes the supplied tool definitions via
- * `tools/list` and `tools/call`. The server is *not* yet connected to a
- * transport — the caller decides whether to wire it through
- * `InMemoryTransport`, stdio, or HTTP.
- *
- * Duplicate tool names throw eagerly (silent overrides hide adapter bugs
- * in whichever layer aggregates Appstrate's per-package registries).
- */
-export function createMcpServer(
-  tools: ReadonlyArray<AppstrateToolDefinition>,
-  serverInfo: Implementation = DEFAULT_SERVER_INFO,
-  options: CreateMcpServerOptions = {},
-): Server {
-  const surface = createMcpSurface(tools, options);
-  const server = new Server(serverInfo, {
-    capabilities: surface.capabilities,
-    instructions: surface.instructions,
-  });
-
-  for (const [method, handler] of methodEntries(surface)) {
-    server.setRequestHandler(REQUEST_SCHEMAS[method], (request, extra) =>
-      handler(request.params ?? {}, extra),
-    );
-  }
-
-  return server;
-}
 
 /** A connected `(server, client)` pair sharing an in-memory transport. */
 export interface InProcessMcpPair {

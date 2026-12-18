@@ -83,9 +83,9 @@ app.post("/mcp", async (c) => {
 
 The sidecar (`runtime-pi/sidecar/mcp.ts`) and the platform's run-tools server
 (`apps/api/src/services/run-tools-mcp.ts`) serve POSTs this way, on the 2025 era
-only. The platform's MCP module router serves both eras: 2025 requests this way
-(`serveAuthenticatedStatelessPost`), 2026-07-28 ones on the v2 SDK's
-`createMcpHandler`, both from one `createMcpSurface`. A tool handler reports progress without risking its
+only. `serveDualEraPost` serves both eras from one surface: 2025
+requests this way (`serveAuthenticatedStatelessPost`), 2026-07-28 ones on the
+v2 SDK's `createMcpHandler`; the platform's MCP module router serves through it. A tool handler reports progress without risking its
 result with `notifyDetached(extra, notification, onError)`, and a client
 requests it per call with `callTool(args, { onProgress })` — which also turns
 the call's timeout into an idle timeout.
@@ -98,14 +98,34 @@ Builds an SDK `Server` with `tools/list` + `tools/call` handlers wired to
 the supplied registry. Validates each descriptor (non-empty name, valid
 character set, `inputSchema.type === "object"`) and rejects duplicates.
 
-### `createMcpSurface(tools, options)`
+It is the 2025 binding (v1 SDK, `initialize` handshake), and carries tools of
+the 2026-07-28 model down to that wire (`legacy-era.ts`): an `outputSchema`
+the 2025 `ToolSchema` refuses (a root `type` other than `"object"` —
+`["null","object"]`, `"array"`, a bare `oneOf` — or malformed `properties` /
+`required`) is listed as `{type: "object", properties: {result: <schema>},
+required: ["result"]}`, its same-document `$ref`s rebased under
+`/properties/result`, and that tool's `structuredContent` sent as
+`{result: <value>}`, as is any non-object `structuredContent`. `content` is
+untouched. The output is validated against the tool's own schema before the
+wrap, on either era.
 
-The SDK-neutral half of `createMcpServer`: the capabilities, instructions and
-`methods`, one handler per MCP method name (`tools/list`, `resources/read`,
-`skills/get`, ...; resources, prompts and skills only when their provider is
-given), with descriptors validated and duplicates rejected. `methodEntries(surface)`
-lists them as `(method, handler)` pairs for a server built on another SDK to
-register in a loop.
+### `serveDualEraPost({ tools, serverInfo, options, request, body, post }, onError)`
+
+One authenticated POST, served on the era it speaks from one surface: a 2025
+request (`isLegacyRequest`, or a body that did not parse) by `createMcpServer`
+on `serveAuthenticatedStatelessPost`, a 2026-07-28 one by the v2 SDK's
+`createMcpHandler`, which serves descriptors and results verbatim. `onError`
+receives what the modern leg reports, with the HTTP status it answered;
+`isRequestRejection(status)` tells a refused request (4xx) from a fault.
+
+### The era-neutral surface
+
+`createMcpSurface` (`src/surface.ts`, not exported) is what both bindings
+share: the capabilities, instructions and one handler per MCP method name
+(`tools/list`, `resources/read`, `skills/get`, ...; resources, prompts and
+skills only when their provider is given), with descriptors validated and
+duplicates rejected. `createMcpServer` registers it on the v1 SDK through the
+2025 translation, `serveDualEraPost`'s modern leg on the v2 SDK verbatim.
 
 ### `createInProcessPair(tools, options?)`
 

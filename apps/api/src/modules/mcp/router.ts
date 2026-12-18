@@ -57,11 +57,12 @@ import { createResourceServerChallenge } from "@better-auth/oauth-provider";
 import { createInsufficientScopeError } from "better-auth/oauth2";
 import { APIError } from "better-auth/api";
 import {
+  isRequestRejection,
   parseMcpPost,
+  serveDualEraPost,
   type AppstrateResourceProvider,
   type McpPost,
 } from "@appstrate/mcp-transport";
-import { isRequestRejection, serveDualEraPost } from "./dual-era.ts";
 import { CHAT_LOOPBACK_AUTH_METHOD, OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
 import { RUN_AND_WAIT_RESUME_INSTRUCTION } from "@appstrate/core/run-and-wait-client";
 import { requireModulePermission } from "@appstrate/core/permissions";

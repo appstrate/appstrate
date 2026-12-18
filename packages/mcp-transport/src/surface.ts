@@ -51,16 +51,23 @@ type AppstrateToolHandler = (
 ) => Promise<CallToolResult>;
 
 /**
- * Tool registration shape — pairs the wire-format `Tool` descriptor with
- * the in-process handler that fulfils it.
+ * A tool descriptor in the era-neutral model of MCP 2026-07-28 (SEP-2106): its `outputSchema`
+ * may be any JSON Schema object, not only an `object`-typed root. The 2025 leg of a server
+ * carries it through `legacyEraSurface` (`legacy-era.ts`).
+ */
+export type AppstrateTool = Omit<Tool, "outputSchema"> & { outputSchema?: Record<string, unknown> };
+
+/**
+ * Tool registration shape — pairs the wire-format descriptor with the
+ * in-process handler that fulfils it.
  */
 export interface AppstrateToolDefinition {
   /**
-   * MCP `Tool` descriptor as it appears in `tools/list`. The SDK requires
-   * `name` and `inputSchema`; everything else (`description`, `title`,
-   * `annotations`) is optional.
+   * MCP `Tool` descriptor as it appears in `tools/list` on the 2026-07-28 wire. The SDK
+   * requires `name` and `inputSchema`; everything else (`description`, `title`,
+   * `annotations`, `outputSchema`) is optional.
    */
-  descriptor: Tool;
+  descriptor: AppstrateTool;
   handler: AppstrateToolHandler;
 }
 
@@ -75,7 +82,7 @@ export function isMcpToolName(name: string): boolean {
   return TOOL_NAME_PATTERN.test(name);
 }
 
-function validateDescriptor(descriptor: Tool): void {
+function validateDescriptor(descriptor: AppstrateTool): void {
   if (typeof descriptor.name !== "string" || !isMcpToolName(descriptor.name)) {
     throw new Error(
       `MCP server: tool name must match ${TOOL_NAME_PATTERN} (got '${String(descriptor.name)}')`,
@@ -177,11 +184,12 @@ const compiledOutputSchemas = new WeakMap<object, JsonSchemaValidator<unknown>>(
 /**
  * A tool's successful result must match its `outputSchema` (MCP 2025-06-18). A mismatch is a
  * server bug: a JSON-RPC internal error, never a tool result the model could take for an outcome.
+ * Era-neutral: the tool's own schema and value, before a 2025 leg wraps either (`null` is a value).
  */
-function assertToolOutput(descriptor: Tool, result: CallToolResult): void {
+function assertToolOutput(descriptor: AppstrateTool, result: CallToolResult): void {
   const schema = descriptor.outputSchema;
   if (!schema || result.isError) return;
-  if (!result.structuredContent) {
+  if (result.structuredContent === undefined) {
     throw new McpError(
       ErrorCode.InternalError,
       `Tool ${descriptor.name} declares an outputSchema but returned no structuredContent`,
@@ -203,7 +211,7 @@ function assertToolOutput(descriptor: Tool, result: CallToolResult): void {
 
 /** Params and result of each MCP method the surface serves. */
 interface McpMethods {
-  "tools/list": { params: unknown; result: { tools: Tool[] } };
+  "tools/list": { params: unknown; result: { tools: AppstrateTool[] } };
   "tools/call": {
     params: { name: string; arguments?: Record<string, unknown> };
     result: CallToolResult;
@@ -222,21 +230,25 @@ interface McpMethods {
 
 export type McpMethod = keyof McpMethods;
 
-/** One handler per method, present only when its provider was given. */
-type McpMethodHandlers = {
-  [M in McpMethod]?: (
-    params: McpMethods[M]["params"],
-    extra: AppstrateRequestExtra,
-  ) => Promise<McpMethods[M]["result"]>;
+type McpMethodHandler<M extends McpMethod> = (
+  params: McpMethods[M]["params"],
+  extra: AppstrateRequestExtra,
+) => Promise<McpMethods[M]["result"]>;
+
+/** One handler per method: the tool methods always, the others only when their provider was given. */
+type McpMethodHandlers = { [M in "tools/list" | "tools/call"]: McpMethodHandler<M> } & {
+  [M in Exclude<McpMethod, "tools/list" | "tools/call">]?: McpMethodHandler<M>;
 };
 
 /**
  * One Appstrate MCP server, independent of the era that serves it. A binding
  * registers exactly the methods in `methods`, which match the capabilities.
  */
-interface McpSurface {
+export interface McpSurface {
   capabilities: Record<string, unknown>;
   instructions: string | undefined;
+  /** The registered descriptors by name, as the 2026-07-28 wire lists them. */
+  tools: ReadonlyMap<string, AppstrateTool>;
   methods: McpMethodHandlers;
 }
 
@@ -324,5 +336,10 @@ export function createMcpSurface(
     };
   }
 
-  return { capabilities, instructions: options.instructions, methods };
+  return {
+    capabilities,
+    instructions: options.instructions,
+    tools: new Map([...registry].map(([name, tool]) => [name, tool.descriptor])),
+    methods,
+  };
 }

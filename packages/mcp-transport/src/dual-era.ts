@@ -11,10 +11,14 @@
  * JSON-response mode, so it would answer every 2025 request over SSE; the v1
  * leg answers JSON unless the request carries a progress token, and opens an
  * SSE body with a comment so Bun sends its headers at once. The SDK's leg can
- * replace it once it offers a JSON answer (#2563).
+ * replace it once it offers a JSON answer (#2563). The 2025 leg is
+ * {@link createMcpServer}, so it carries 2026-07-28 tool descriptors and results
+ * through the down-level translation of `legacy-era.ts`; the 2026 leg serves them
+ * verbatim.
  *
- * Lives beside its one consumer, so `@appstrate/mcp-transport` (shipped in the
- * runtime image) never depends on the v2 server.
+ * The one dual-era server binding, for every host serving MCP: the platform's MCP
+ * module and the run's sidecar, which relays third-party tools of either era to the
+ * agent (#2722). The v2 server ships in the runtime image with it.
  */
 
 import { z } from "zod";
@@ -26,18 +30,20 @@ import {
   type ServerCapabilities,
   type ServerContext,
 } from "@modelcontextprotocol/server";
-import type { Implementation, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
 import {
-  createMcpServer,
-  createMcpSurface,
   McpError,
+  type Implementation,
+  type ServerNotification,
+} from "@modelcontextprotocol/sdk/types.js";
+import { createMcpServer } from "./legacy-era.ts";
+import { serveAuthenticatedStatelessPost, type McpPost } from "./streamable-post.ts";
+import {
+  createMcpSurface,
   methodEntries,
-  serveAuthenticatedStatelessPost,
   type AppstrateRequestExtra,
   type AppstrateToolDefinition,
   type CreateMcpServerOptions,
-  type McpPost,
-} from "@appstrate/mcp-transport";
+} from "./surface.ts";
 
 /** Skills results are per caller and no `list_changed` tells a client to refetch. */
 const SKILLS_CACHE = { ttlMs: 0, cacheScope: "private" } as const;

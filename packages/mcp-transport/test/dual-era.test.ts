@@ -2,24 +2,21 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import type { SkillEntry } from "@appstrate/core/skill-uri";
+import { UnsupportedProtocolVersionError } from "@modelcontextprotocol/server";
 import {
   createMcpHttpClient,
   ErrorCode,
+  isRequestRejection,
   McpError,
   parseMcpPost,
+  serveDualEraPost,
   type AppstratePromptProvider,
   type AppstrateRequestExtra,
   type AppstrateResourceProvider,
   type AppstrateSkillProvider,
   type AppstrateToolDefinition,
-} from "@appstrate/mcp-transport";
-import {
-  forgetProtocolEras,
-  handlerFetch,
-  MODERN_PROTOCOL_VERSION,
-} from "@appstrate/mcp-transport/testing";
-import { UnsupportedProtocolVersionError } from "@modelcontextprotocol/server";
-import { isRequestRejection, serveDualEraPost } from "../../../../src/modules/mcp/dual-era.ts";
+} from "../src/index.ts";
+import { forgetProtocolEras, handlerFetch, MODERN_PROTOCOL_VERSION } from "../src/testing.ts";
 
 const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 const URL_ = "http://mcp.test/mcp";

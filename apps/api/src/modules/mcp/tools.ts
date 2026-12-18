@@ -2926,7 +2926,7 @@ function withSpaceArgument(
     need === null || space.surface[need];
   const granted = grantedSpaces(spaces, holds(act));
   const schema = tool.descriptor.inputSchema;
-  const descriptor: Tool = {
+  const descriptor: AppstrateToolDefinition["descriptor"] = {
     ...tool.descriptor,
     // Leading: clients cap long descriptions, and this is the part that varies.
     description: granted

@@ -3,7 +3,7 @@
 /**
  * The wire of the chat's hand-written fakes of the platform MCP endpoint, for the surfaces
  * `modernMcpHandler` (`@appstrate/mcp-transport/testing`) does not serve: skills, resources,
- * prompts. Answers as the real endpoint does on 2026-07-28 (`apps/api/src/modules/mcp/dual-era.ts`).
+ * prompts. Answers as the real endpoint does on 2026-07-28 (`serveDualEraPost`, `@appstrate/mcp-transport`).
  */
 
 import { MODERN_PROTOCOL_VERSION } from "@appstrate/mcp-transport/testing";

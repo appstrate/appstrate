@@ -2,7 +2,7 @@
 
 /** The presentation stamped on the platform's MCP tool results (`@appstrate/core/mcp-presentation`). */
 
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import {
   TOOL_PRESENTATION_META_KEY,
@@ -84,7 +84,9 @@ function presentCaller(result: CallToolResult): ToolPresentation | undefined {
   };
 }
 
-function withIcons(descriptor: Tool): Tool {
+type ToolDescriptor = AppstrateToolDefinition["descriptor"];
+
+function withIcons(descriptor: ToolDescriptor): ToolDescriptor {
   const icons = toolIcons(descriptor.name);
   return icons ? { ...descriptor, icons } : descriptor;
 }
