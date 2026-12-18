@@ -133,14 +133,15 @@ export const chatStreamSchema = z
 /** Entries read per page when the turn rebuilds the conversation. */
 const HISTORY_PAGE = 1_000;
 
-/** Every stored entry of a conversation, in order. */
+/** The stored entries of a conversation, in order: all of them, or those after position `fromId`. */
 async function conversationEntries(
   deps: ChatPlatformDeps,
   orgId: string,
   chatSessionId: string,
+  fromId?: number,
 ): Promise<TranscriptEntry[]> {
   const entries: TranscriptEntry[] = [];
-  let afterId: number | undefined;
+  let afterId: number | undefined = fromId;
   for (;;) {
     const page = await deps.transcript.list(orgId, chatSessionId, {
       ...(afterId !== undefined ? { afterId } : {}),
@@ -248,24 +249,27 @@ export async function handleChatStream(
     bodySkills,
     originRequest,
   );
-  // Read for the skills its messages cite, which the caller context needs before the turn can be
-  // claimed. The history the turn replays is read after the claim: a turn still ending is then over.
-  const cited = conversation
-    .then(() => conversationEntries(deps, orgId, chatSessionId))
-    .then((entries) =>
-      // The skills the conversation's messages cite: injected like pins, without a verdict.
-      citedSkills([
-        ...entries.flatMap((entry) =>
-          entry.kind === "message" && entry.role === "user"
-            ? entry.parts.flatMap((part) => (part.type === "text" ? [part.content] : []))
-            : [],
-        ),
-        // The typed text: a directive read as `/label` cites nothing.
-        ...message.parts.flatMap((part) =>
-          part.type === "text" && typeof part.text === "string" ? [part.text] : [],
-        ),
-      ]),
-    );
+  // The conversation as stored before the claim: read for the skills its messages cite, which the
+  // caller context needs before the turn can be claimed, and kept as the head of the history the
+  // turn replays. The transcript is append-only, so only the entries stored since are read after
+  // the claim.
+  const storedBeforeClaim = conversation.then(() =>
+    conversationEntries(deps, orgId, chatSessionId),
+  );
+  const cited = storedBeforeClaim.then((entries) =>
+    // The skills the conversation's messages cite: injected like pins, without a verdict.
+    citedSkills([
+      ...entries.flatMap((entry) =>
+        entry.kind === "message" && entry.role === "user"
+          ? entry.parts.flatMap((part) => (part.type === "text" ? [part.content] : []))
+          : [],
+      ),
+      // The typed text: a directive read as `/label` cites nothing.
+      ...message.parts.flatMap((part) =>
+        part.type === "text" && typeof part.text === "string" ? [part.text] : [],
+      ),
+    ]),
+  );
 
   const origin = selfOrigin();
   const platformFetch = dispatchFetch(deps);
@@ -517,8 +521,19 @@ ${contextBlock}`;
   let history: TranscriptEntry[];
   try {
     // The claim holds the conversation: the previous turn has stored its last entry, and the next
-    // writer is this turn's own user entry.
-    history = await conversationEntries(deps, orgId, chatSessionId);
+    // writer is this turn's own user entry. What a turn still ending stored after the first read is
+    // the tail past that read's last entry.
+    const head = await storedBeforeClaim;
+    const lastRead = head.at(-1);
+    history = [
+      ...head,
+      ...(await conversationEntries(
+        deps,
+        orgId,
+        chatSessionId,
+        lastRead ? Number(lastRead.id) : undefined,
+      )),
+    ];
     // Spaces the context block detailed are recorded with the turn they served.
     const recordedDetails = detailedSpaceIds.filter((id) => !engaged.has(id));
     if (recordedDetails.length > 0) {

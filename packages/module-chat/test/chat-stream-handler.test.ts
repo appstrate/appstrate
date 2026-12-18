@@ -703,6 +703,45 @@ describe("handleChatStream", () => {
     expect(JSON.stringify(calls[0]!.history)).toContain("arrivé en retard");
   });
 
+  it("reads each stored entry once: the post-claim read starts after the first read's last entry", async () => {
+    const sessionId = mintSessionId();
+    await h.seedTurn(sessionId, [ctx.defaultSpaceId], [userText("avant"), assistantText("ok")]);
+    const stored = await h.entriesOf(sessionId);
+    const afterIds: Array<number | undefined> = [];
+    let returned = 0;
+    const { engine, calls } = scriptedEngine();
+    const res = await postChat(sessionId, undefined, engine, {
+      transcript: {
+        ...transcriptService,
+        list: async (orgId, id, page) => {
+          afterIds.push(page?.afterId);
+          const read = await transcriptService.list(orgId, id, page);
+          returned += read.length;
+          // An entry stored between the two reads.
+          if (afterIds.length === 1) {
+            await transcriptService.append(
+              orgId,
+              { chatSessionId: sessionId, turnId: "trn_00000000000000000000000000000001" },
+              [assistantText("entre deux lectures")],
+            );
+          }
+          return read;
+        },
+      },
+    });
+    expect(res.status).toBe(202);
+    await drainTurns();
+
+    expect(afterIds).toEqual([undefined, Number(stored.at(-1)!.id)]);
+    // The two stored entries once, plus the one appended between the reads once.
+    expect(returned).toBe(stored.length + 1);
+    expect(calls[0]!.history.map((entry) => entry.id)).toEqual([
+      ...stored.map((entry) => entry.id),
+      String(Number(stored.at(-1)!.id) + 1),
+    ]);
+    expect(JSON.stringify(calls[0]!.history)).toContain("entre deux lectures");
+  });
+
   it("releases the claim and the slot when the user entry cannot be stored", async () => {
     const sessionId = mintSessionId();
     let ran = false;
