@@ -43,7 +43,7 @@ import { useBreadcrumb } from "../stores/breadcrumb-store";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { useRouteHandle } from "../hooks/use-route-handle";
 import { CONFIGURATION_TAB } from "../lib/settings-section-href";
-import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../lib/settings-surface";
+import { SETTINGS_RAIL_ROWS, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
@@ -58,7 +58,8 @@ import { ShellHeaderActions } from "./shell-header-slots";
 import { ShellPageHeading } from "./shell-page-heading";
 import { PageHeading } from "./page-header";
 import { CONTENT_TAB_RULE } from "./detail-tabs";
-import { SPACE_PILL_CLASS } from "./space-name";
+import { SpaceSettingsHeading } from "./space-name";
+import { SPACE_SETTINGS_ENTRY_COUNT } from "../pages/settings/navigation";
 import { ACROSS_SPACES, agentsKeys, packageKeys } from "../lib/query-keys";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { DetailBarSkeleton } from "./detail-bar";
@@ -109,9 +110,8 @@ export function TextSkeleton({ lines = 3, className }: { lines?: number; classNa
 }
 
 /**
- * `PageHeader`'s box on a collection page: the same height, so the real title
- * replaces it in place. Publishes the part of the trail the page already knows
- * from its address.
+ * `PageHeader`'s box on a collection page, drawn by `PageHeading` itself, so the real title
+ * replaces it in place. Publishes the part of the trail the page already knows from its address.
  */
 function HeaderBlocks({
   breadcrumbs,
@@ -126,20 +126,18 @@ function HeaderBlocks({
 }) {
   useBreadcrumb(breadcrumbs);
   return (
-    <div data-page-header className="mb-4">
-      <div className="flex min-h-9 items-center justify-between gap-4">
-        <Skeleton className="h-7 w-44" />
-        {deeds > 0 && (
-          <div className="flex shrink-0 gap-2">
-            {/* On a phone each deed is a 32px icon square (`TOOLBAR_PHONE_ICON`). */}
-            {Array.from({ length: deeds }, (_, i) => (
-              <DeedSkeleton key={i} className="w-28 max-sm:w-8" />
-            ))}
-          </div>
-        )}
-      </div>
-      {description && <SkeletonLine className="mt-1 w-56 text-sm" />}
-    </div>
+    <PageHeading
+      variant="collection"
+      title={undefined}
+      actions={
+        // On a phone each deed is a 32px icon square (`TOOLBAR_PHONE_ICON`).
+        deeds > 0 &&
+        Array.from({ length: deeds }, (_, i) => (
+          <DeedSkeleton key={i} className="w-28 max-sm:w-8" />
+        ))
+      }
+      description={description && <SkeletonLine className="w-56" />}
+    />
   );
 }
 
@@ -1176,35 +1174,26 @@ function PillTabsSkeleton({ count, className }: { count: number; className?: str
 }
 
 /**
- * The head of a settings page (`SettingsPane`) before it knows its entry: the title, then the tab
- * rows the address promises. A space's settings add the pill naming the space beside the title,
- * and the row of their entries, whose own tabs make a lighter row under it.
+ * The head of a settings page (`SettingsPane`) while it loads or the caller's permissions are not
+ * yet known. A rail entry's title waits; a space's title is constant, drawn as is, over the row of
+ * its entries and, for an entry split in tabs (`entryTabs`), the lighter row of those.
  */
 export function SettingsHeadSkeleton({
   workspace,
   entryTabs,
 }: {
   workspace: boolean;
-  /** How many tabs the entry at this address is split into, if it is. */
   entryTabs: number | undefined;
 }) {
-  return (
+  return workspace ? (
+    <>
+      <SpaceSettingsHeading />
+      <UnderlineTabsSkeleton count={SPACE_SETTINGS_ENTRY_COUNT} />
+      {entryTabs && <PillTabsSkeleton count={entryTabs} className="mb-6" />}
+    </>
+  ) : (
     <div aria-hidden>
-      <PageHeading
-        variant="collection"
-        title={undefined}
-        aside={
-          workspace && <Skeleton className={cn(SPACE_PILL_CLASS, "w-28 border-transparent")} />
-        }
-      />
-      {workspace ? (
-        <>
-          <UnderlineTabsSkeleton count={SETTINGS_RAIL_PLACEHOLDER.workspace.rows} />
-          {entryTabs && <PillTabsSkeleton count={entryTabs} className="mb-6" />}
-        </>
-      ) : (
-        entryTabs && <UnderlineTabsSkeleton count={entryTabs} />
-      )}
+      <PageHeading variant="collection" title={undefined} />
     </div>
   );
 }
@@ -1333,7 +1322,7 @@ export function OrganizationShellSkeleton() {
   }
   return (
     <RailShellSkeleton
-      rails={[SETTINGS_RAIL_PLACEHOLDER.organization.rows, SETTINGS_RAIL_PLACEHOLDER.me.rows]}
+      rails={[SETTINGS_RAIL_ROWS.organization, SETTINGS_RAIL_ROWS.me]}
       sectionList={handle.sectionList}
       page={<SettingsPageSkeleton />}
     />
@@ -1344,7 +1333,7 @@ export function OrganizationShellSkeleton() {
 export function AccountShellSkeleton() {
   return (
     <RailShellSkeleton
-      rails={[SETTINGS_RAIL_PLACEHOLDER.account.rows]}
+      rails={[SETTINGS_RAIL_ROWS.account]}
       sectionList={useRouteHandle().sectionList}
       page={<SettingsPageSkeleton />}
     />

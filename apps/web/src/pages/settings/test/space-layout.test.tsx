@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
+import { QueryClient } from "@tanstack/react-query";
 import { installThemeEnv } from "../../../test/theme-env.ts";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
@@ -65,6 +66,24 @@ describe("the space's settings layout", () => {
       { href: "/o/acme/s/spc_a/settings/webhooks", selected: false },
       { href: "/o/acme/s/spc_a/settings/end-users", selected: false },
     ]);
+  });
+
+  it("names the row of entries « Réglages de l'espace » for assistive technology", () => {
+    expect(draw("settings/members")).toContain(
+      `data-variant="line" aria-label="${t("workspaceSettings.title")}"`,
+    );
+  });
+
+  it("draws its constant title before the permissions land, holding the row of entries", () => {
+    const html = renderInSpace(<SpaceSettingsLayout />, {
+      spanning: false,
+      rest: "settings/members",
+      queryClient: new QueryClient(),
+      handle: routeHandleAt("/o/acme/s/spc_a/settings/members"),
+    });
+    expect(html).toContain(`>${t("workspaceSettings.title")}</h1>`);
+    expect(html).not.toContain('role="tablist"');
+    expect(html).toContain("flex h-11 items-center gap-4");
   });
 
   it("names the entry in an h2 for assistive technology, the tab row naming it on screen", () => {

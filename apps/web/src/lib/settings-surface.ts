@@ -6,10 +6,12 @@ import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { routeOf } from "./route-match";
 import type { RoutePath, SettingsScope } from "./route-access";
 
-export const SCOPE_LABEL_KEYS: Record<SettingsScope, string> = {
+/** The scopes a rail lists; a space's settings carry their entries as tabs instead. */
+export type RailScope = Exclude<SettingsScope, "workspace">;
+
+export const SCOPE_LABEL_KEYS: Record<RailScope, string> = {
   organization: "unifiedSettings.orgSettings",
   me: "unifiedSettings.hereGroup",
-  workspace: "workspaceSettings.sectionGeneral",
   account: "account.sectionAccount",
 };
 
@@ -21,6 +23,15 @@ const SETTINGS_TRAIL_ROOT_KEY: Record<SettingsScope, string> = {
   workspace: "settings:workspaceSettings.title",
 };
 
+/** The trail's first entry: the scope's index, at `href`. */
+export function settingsTrailRoot(
+  label: (key: string) => string,
+  scope: SettingsScope,
+  href: string,
+): BreadcrumbEntry {
+  return { label: label(SETTINGS_TRAIL_ROOT_KEY[scope]), href };
+}
+
 /** A settings entry's trail: its scope's index, then the entry (`sectionKey`). */
 export function settingsTrail(
   label: (key: string) => string,
@@ -28,7 +39,7 @@ export function settingsTrail(
   index: (scope: SettingsScope) => string,
   sectionKey: string,
 ): BreadcrumbEntry[] {
-  const root = scope ? [{ label: label(SETTINGS_TRAIL_ROOT_KEY[scope]), href: index(scope) }] : [];
+  const root = scope ? [settingsTrailRoot(label, scope, index(scope))] : [];
   return [...root, { label: label(sectionKey) }];
 }
 
@@ -38,17 +49,11 @@ export const CATALOGUE_KIND_TITLE_KEY: Record<PackageType, string> = {
   integration: "packages.type.integrations",
 };
 
-export interface RailPlaceholder {
-  scope: SettingsScope;
-  labelKey: string;
-  rows: number;
-}
-
-export const SETTINGS_RAIL_PLACEHOLDER: Record<SettingsScope, RailPlaceholder> = {
-  organization: { scope: "organization", labelKey: SCOPE_LABEL_KEYS.organization, rows: 6 },
-  me: { scope: "me", labelKey: SCOPE_LABEL_KEYS.me, rows: 3 },
-  workspace: { scope: "workspace", labelKey: SCOPE_LABEL_KEYS.workspace, rows: 5 },
-  account: { scope: "account", labelKey: SCOPE_LABEL_KEYS.account, rows: 5 },
+/** The rows a rail's group holds before its entries are known. */
+export const SETTINGS_RAIL_ROWS: Record<RailScope, number> = {
+  organization: 6,
+  me: 3,
+  account: 5,
 };
 
 export interface SettingsTab {
@@ -56,7 +61,7 @@ export interface SettingsTab {
   labelKey: string;
 }
 
-/** Each tab is a route gated by its own access; the entry stands for all of them. */
+/** A space settings entry split in tabs, each a route gated by its own access. */
 export const SETTINGS_TABS = {
   "/o/:org/s/:space/settings/end-users": [
     { pattern: "/o/:org/s/:space/settings/end-users", labelKey: "endUsers.tabAccounts" },
@@ -66,7 +71,9 @@ export const SETTINGS_TABS = {
       labelKey: "spaceAuth.tabTitle",
     },
   ],
-} as const satisfies Partial<Record<RoutePath, readonly SettingsTab[]>>;
+} as const satisfies Partial<
+  Record<Extract<RoutePath, `/o/:org/s/:space/settings/${string}`>, readonly SettingsTab[]>
+>;
 
 /** The tabs of the entry a URL lies under, all of them; `undefined` outside an entry with tabs. */
 export function settingsTabsAt(pathname: string): readonly SettingsTab[] | undefined {

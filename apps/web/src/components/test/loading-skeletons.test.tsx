@@ -181,26 +181,30 @@ describe("loading skeletons", () => {
     const at = (path: string) => ({ initialEntries: [path], handle: routeHandleAt(path) });
     const underline = "flex h-11 items-center gap-4";
     const pills = "bg-muted inline-flex h-8";
-    // A rail's entry: the title alone, an entry split in tabs adding its underlined row.
+    // A rail's entry: its title's place alone.
     const general = render(<SettingsPageSkeleton />, at("/o/acme/settings/general"));
     expect(general).toContain("data-page-header");
+    expect(general).not.toContain("<h1");
     expect(count(general, underline)).toBe(0);
-    // A space's: the title and the space's pill, the row of its entries, an entry's own tabs as
-    // the lighter row under it.
+    // A space's: its constant title drawn, the space's pill, the row of its entries, an entry's own
+    // tabs as the lighter row under it.
+    const title = `>${i18n.t("settings:workspaceSettings.title")}</h1>`;
     const members = render(<SettingsPageSkeleton />, at("/o/acme/s/spc_a/settings/members"));
+    expect(members).toContain(title);
     expect(members).toContain("h-6 rounded-md border");
     expect(count(members, underline)).toBe(1);
     expect(count(members, pills)).toBe(0);
     const endUsers = render(<SettingsPageSkeleton />, at("/o/acme/s/spc_a/settings/end-users"));
+    expect(endUsers).toContain(title);
     expect(count(endUsers, underline)).toBe(1);
     expect(count(endUsers, pills)).toBe(1);
-    for (const html of [general, members, endUsers]) expect(html).not.toContain("<h1");
   });
 
   it("draws the dashboard's title row with the line under it", () => {
     const html = render(<DashboardSkeleton />);
     expect(html).toContain("data-page-header");
-    expect(html).toContain("mt-1 w-56");
+    // The line in `PageHeading`'s own description box, so the real line replaces it in place.
+    expect(html).toContain('mt-1 text-sm"><span class="relative block w-56');
   });
 
   it("holds a reader's read-only note, not a composer, in the chat", () => {

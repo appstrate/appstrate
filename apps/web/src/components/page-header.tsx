@@ -8,7 +8,7 @@ import { SkeletonLine } from "./skeleton-line";
 
 type PageTitleVariant = "default" | "collection";
 
-/** The `<h1>`'s type; level-one collection pages use a larger destination title. */
+/** A page title's type (an `<h1>`, a settings page's `<h2>`); `collection` is a level-one page's. */
 export const PAGE_TITLE_CLASS = "text-lg font-semibold";
 const COLLECTION_TITLE_CLASS = "text-lg font-semibold md:text-2xl";
 const TITLE_CLASS: Record<PageTitleVariant, string> = {
@@ -18,7 +18,7 @@ const TITLE_CLASS: Record<PageTitleVariant, string> = {
 
 interface PageHeadingProps {
   /** `undefined` while the page still reads what it is: a skeleton holds the title's place. */
-  title: ReactNode | undefined;
+  title: ReactNode;
   variant?: PageTitleVariant;
   /** Custom leading icon node. */
   icon?: ReactNode;
@@ -27,10 +27,7 @@ interface PageHeadingProps {
   /** One line under the title, styled like a settings heading's. */
   description?: ReactNode;
   actions?: ReactNode;
-  /**
-   * The actions' box as a portal target, drawn even while empty: a layout owns the heading and
-   * the page under it fills it (`SettingsPageActions`).
-   */
+  /** The actions' box as a portal target, drawn even while empty (`SettingsPageActions`). */
   actionsRef?: Ref<HTMLDivElement>;
   /** Lets an action group move below the title when the container is genuinely too narrow. */
   wrapActions?: boolean;
@@ -91,16 +88,11 @@ export function PageHeading({
   );
 }
 
-/** The page's title: its one `<h1>`, every section below it an `<h2>`. */
+/** The page's title, its one `<h1>`, and its trail, which the shell header draws. */
 export function PageHeader({
   breadcrumbs,
   ...heading
-}: Omit<PageHeadingProps, "title" | "actionsRef"> & {
-  title: ReactNode;
-  breadcrumbs?: BreadcrumbEntry[];
-}) {
-  // Pages declare their trail here, next to the code that knows the dynamic
-  // labels; the shell header draws it.
+}: Omit<PageHeadingProps, "actionsRef"> & { breadcrumbs?: BreadcrumbEntry[] }) {
   useBreadcrumb(breadcrumbs ?? []);
   return <PageHeading {...heading} />;
 }

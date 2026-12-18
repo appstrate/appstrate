@@ -108,22 +108,22 @@ they start with `packages/` or `e2e/`.
   (« Refuser » first and quieter, as on the onboarding screens), and a dot on
   the closed control says there is one. Products are tabs
   (`components/product-tabs.tsx`), the foot is the profile (`components/nav-user.tsx`).
-  Navigation links are `SidebarNavLink`.
+  Navigation links are `SidebarMenuButton`s rendering a `Link`.
 - The switcher's trigger shows the reader's role in the space after the space's name
   (`switcher.currentWithRole` names both to a screen reader); none in « Tous les espaces ».
-- **The sidebar's two groups are split by what you do, not by object type**
+- **The sidebar's first two groups are split by what you do, not by object type**
   (`components/nav-org.tsx`). Activité is what happened: Tableau de bord, Fichiers,
   Runs. Construire is what you configure and assemble: Agents, Skills, Intégrations,
   Planifications (last: a schedule is a trigger you set up, like an agent). The order
-  is declared once there; the collapsed bar, the phone sheet and the active state
+  is declared once there; the desktop sidebar, the phone sheet and the active state
   all read it.
-  After them, a group « Espace » holds the one entry to the space's settings
-  (`components/nav-space-settings.tsx`), headed like the two others, never set apart by a
-  rule: « Réglages » in a space (its tooltip, menu title and accessible name « Réglages de
-  l'espace », the heading being hidden on the collapsed bar), « Réglages d'un espace » under
-  « Tous les espaces »; a group whose entries are all closed to the caller is not drawn.
+  A third group, « Espace », holds the one entry to the space's settings
+  (`components/nav-space-settings.tsx`), headed like the two others: « Réglages » in a space
+  (its tooltip, menu title and accessible name « Réglages de l'espace », as a group's heading is
+  no part of its links' names), « Réglages d'un espace » under « Tous les espaces »; a group
+  whose entries are all closed to the caller is not drawn.
 - The sidebar collapses completely (shadcn `offcanvas`, Cmd+B); the header then
-  carries the burger and the hover peek. On a phone it is a `Sheet`. Navigation
+  carries the burger. On a phone it is a `Sheet`. Navigation
   state is not duplicated: the header's trail is not drawn by the page, a
   `PageHeader` publishes its `breadcrumbs` to `stores/breadcrumb-store.ts` and
   `ShellBreadcrumb` draws them.
@@ -220,7 +220,7 @@ they start with `packages/` or `e2e/`.
     « Réglages d'un espace » under « Tous les espaces »; absent in the chat and when no page is
     reachable). No rail of its own
     (`pages/settings/space-layout.tsx`): in the settings column the page is titled « Réglages de
-    l'espace » with the space's pill beside it (`CurrentSpacePill`), its entries a row of tabs
+    l'espace » with the space's pill beside it (`SpaceSettingsHeading`), its entries a row of tabs
     under the title, an entry's own tabs a lighter pill row under that one; the entry is named by
     an `<h2>` (seen on a page under it only), the trail reads « Réglages de l'espace › Membres ».
 
@@ -243,10 +243,11 @@ they start with `packages/` or `e2e/`.
   a route with its own gate, a tab the caller cannot reach is not drawn, the entry stays while one
   tab is reachable and opens on the first. A settings page is drawn as a Studio collection page:
   the header band carries the trail alone, the content opens on the title (`PageHeading`,
-  `variant="collection"`), its pills beside it and its actions at its right, then the entry's tabs
-  under it (`UnderlineTabList`, `href` per tab, so links activate on click, never on focus), even
-  when only one is left, so the page always names where it is. The skeletons read the same table
-  (`SettingsHeadSkeleton`).
+  `variant="collection"`), its actions at its right. A space's settings carry their entries under
+  it as a row of tabs named « Réglages de l'espace » (`ContentTabBar`, `href` per tab, so links
+  activate on click, never on focus), an entry's tabs the lighter row under that (`CollectionTabs`),
+  even when only one is left, so the page always names where it is. The skeletons read the same
+  table (`SettingsHeadSkeleton`), a space's constant title drawn as is.
   **Every page publishes its trail** (`useBreadcrumb`), on all four levels, and **the header
   names the tab** from it (`useDocumentTitle` in `ShellBreadcrumb`, never a page's own call):
   « Catalogue › Agents › agent-form », « Catalogue › Agents », « Paramètres › Utilisateurs »,
@@ -304,7 +305,7 @@ only the open tab's panel.
    in the shell header (section 2). What would sit under the title
    opens the overview tab: an agent's description, home space and origin
    (`AgentIdentity`), a package's description, a run's trigger, start, cost and
-   duration (`RunHeaderSummary`). A settings page's sub-page (a webhook) keeps the section heading and draws its tabs in the page with `UnderlineTabList`.
+   duration (`RunHeaderSummary`). A settings page's sub-page (a webhook) keeps the section heading and draws its tabs in the page with `ContentTabBar`.
 1. **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon`
    (`PackageIcon`), the `title`, its pills in `badge` (only what the reader would
    not assume: a draft or « Modifié », an older version read-only, an availability
@@ -334,8 +335,8 @@ only the open tab's panel.
    A page with no package (a run, a schedule, a file) opens the line with its
    spaces, a dot, then its `meta`. `DetailBarSkeleton` draws the same line, a
    chip-shaped block first when `packageId` is set.
-   `PageHeader` with `variant="collection"` is for level-one pages only (lists and the
-   dashboard): title and actions, followed by the toolbar at the same spacing on every list.
+   `PageHeading` with `variant="collection"` titles a level-one page: a list, the dashboard, a
+   settings page (`SettingsPane`). Title and actions, then the toolbar at the same spacing on every list.
    `description` is a status line (the dashboard's date and running count), never an
    explanation: those belong in the content or empty state.
 2. **The Actions menu** is one trigger at every width, labelled « Actions »,

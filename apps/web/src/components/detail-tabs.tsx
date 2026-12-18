@@ -37,20 +37,22 @@ export function DetailTabs<T extends string>({
   );
 }
 
-/** The rule under an underlined tab bar drawn in a page's body, and the gap to what follows. */
+/** The rule under `ContentTabBar`, and the gap to what follows; its skeleton's too. */
 export const CONTENT_TAB_RULE = "mb-6 shadow-[inset_0_-1px_0_0_var(--color-border)]";
 
 /**
- * Underlined tabs, `end` at the far right (a search, a filter): the tab list of
- * `HeaderTabBar`, and of a page that draws it in its own body (a settings page)
- * on `CONTENT_TAB_RULE`. Needs a `<Tabs>` above.
+ * Underlined tabs, `end` at the far right (a search, a filter): the tab list of `HeaderTabBar` and
+ * of `ContentTabBar`. Needs a `<Tabs>` above.
  */
 export function UnderlineTabList<T extends string>({
   tabs,
   end,
+  label,
 }: {
   tabs: readonly DetailTab<T>[];
   end?: React.ReactNode;
+  /** Names the tab list for screen readers. */
+  label?: string;
 }) {
   return (
     <div className="flex items-center justify-between gap-4">
@@ -61,6 +63,7 @@ export function UnderlineTabList<T extends string>({
             (manual activation), so the router is the one thing that navigates. */}
         <TabsList
           variant="line"
+          aria-label={label}
           activateOnFocus={!tabs.some((tab) => tab.href)}
           className="h-11 w-max justify-start gap-1 md:gap-2"
         >
@@ -109,6 +112,21 @@ export function HeaderTabBar<T extends string>({
     <ShellHeaderTabs>
       <UnderlineTabList tabs={tabs} end={end} />
     </ShellHeaderTabs>
+  );
+}
+
+/** The tab bar a page draws in its own body (a settings page), on its rule; inside a `<Tabs>`. */
+export function ContentTabBar<T extends string>({
+  tabs,
+  label,
+}: {
+  tabs: readonly DetailTab<T>[];
+  label?: string;
+}) {
+  return (
+    <div className={CONTENT_TAB_RULE}>
+      <UnderlineTabList tabs={tabs} label={label} />
+    </div>
   );
 }
 

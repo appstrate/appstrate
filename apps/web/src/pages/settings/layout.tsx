@@ -16,10 +16,10 @@ import { SettingsPageActionTargetProvider } from "../../components/settings/sett
 import { RailLink } from "../../components/settings/rail-link";
 import { RailGroup, SETTINGS_PAGE_WIDTH } from "../../components/settings/rail-shell";
 import { PageHeading, PAGE_TITLE_CLASS } from "../../components/page-header";
-import { CurrentSpacePill } from "../../components/space-name";
+import { SpaceSettingsHeading } from "../../components/space-name";
 import { Tabs } from "@appstrate/ui/components/tabs";
 import { cn } from "@appstrate/ui/cn";
-import { CollectionTabs, CONTENT_TAB_RULE, UnderlineTabList } from "../../components/detail-tabs";
+import { CollectionTabs, ContentTabBar } from "../../components/detail-tabs";
 import {
   PlaceholderRows,
   SettingsHeadSkeleton,
@@ -35,9 +35,11 @@ import {
 import type { SettingsScope } from "../../lib/route-access";
 import { settingsSectionKey } from "../../lib/settings-section";
 import {
-  SETTINGS_RAIL_PLACEHOLDER,
+  SCOPE_LABEL_KEYS,
+  SETTINGS_RAIL_ROWS,
   settingsTabsAt,
   settingsTrail,
+  type RailScope,
 } from "../../lib/settings-surface";
 import {
   activeSettingsItem,
@@ -64,7 +66,7 @@ export function RailGroups({
   asList,
   leading: Leading,
 }: {
-  scopes: readonly SettingsScope[];
+  scopes: readonly RailScope[];
   sections: SettingsNavSection[];
   activeItem: SettingsNavItem | undefined;
   ready: boolean;
@@ -78,11 +80,17 @@ export function RailGroups({
     // One run of groups, no rule between them: a group's title marks its scope.
     <div className="flex-1 [&>section+section]:pt-0">
       {Leading && <Leading ready={ready} asList={asList} />}
-      {ready
-        ? sections.map((section) => (
-            <RailGroup key={section.scope} title={label(section.labelKey)}>
-              <nav className="mt-1.5 flex flex-col gap-0.5" aria-label={label(section.labelKey)}>
-                {section.items.map((item) => (
+      {scopes.map((scope) => {
+        const title = label(SCOPE_LABEL_KEYS[scope]);
+        const items = ready
+          ? sections.find((section) => section.scope === scope)?.items
+          : undefined;
+        if (ready && !items) return null;
+        return (
+          <RailGroup key={scope} title={title}>
+            {items ? (
+              <nav className="mt-1.5 flex flex-col gap-0.5" aria-label={title}>
+                {items.map((item) => (
                   <RailLink
                     key={item.to}
                     item={item}
@@ -92,16 +100,12 @@ export function RailGroups({
                   />
                 ))}
               </nav>
-            </RailGroup>
-          ))
-        : scopes.map((scope) => {
-            const group = SETTINGS_RAIL_PLACEHOLDER[scope];
-            return (
-              <RailGroup key={scope} title={label(group.labelKey)}>
-                <PlaceholderRows rows={group.rows} asList={asList} />
-              </RailGroup>
-            );
-          })}
+            ) : (
+              <PlaceholderRows rows={SETTINGS_RAIL_ROWS[scope]} asList={asList} />
+            )}
+          </RailGroup>
+        );
+      })}
     </div>
   );
 }
@@ -125,43 +129,24 @@ function SectionTrail({ entries }: { entries: BreadcrumbEntry[] }) {
   return null;
 }
 
-/** Where a page under the pane portals its status pills (`SettingsPageBadges`). */
-function BadgeTarget({ target }: { target: (node: HTMLDivElement | null) => void }) {
-  return <div ref={target} className="flex shrink-0 items-center gap-2 empty:hidden" />;
-}
-
-/** An entry's tabs as a row of links, the one of the URL marked; `pills` for the lighter row. */
+/** A space entry's own tabs: a lighter row of links under the row of entries, the URL's marked. */
 function EntryTabs({
   item,
   pathname,
-  pills = false,
 }: {
   item: SettingsNavItem & { tabs: readonly SettingsNavTab[] };
   pathname: string;
-  pills?: boolean;
 }) {
   const { t } = useTranslation("settings");
-  const active = item.tabs.find((tab) => tab.to === pathname)?.to;
-  if (pills) {
-    return (
-      <div className="mb-6">
-        <CollectionTabs
-          value={active ?? ""}
-          options={item.tabs.map((tab) => ({ value: tab.to, label: t(tab.labelKey) }))}
-          label={t(item.labelKey)}
-          hrefOf={(to) => to}
-        />
-      </div>
-    );
-  }
   return (
-    <Tabs value={active ?? null}>
-      <div className={CONTENT_TAB_RULE}>
-        <UnderlineTabList
-          tabs={item.tabs.map((tab) => ({ value: tab.to, label: t(tab.labelKey), href: tab.to }))}
-        />
-      </div>
-    </Tabs>
+    <div className="mb-6">
+      <CollectionTabs
+        value={item.tabs.find((tab) => tab.to === pathname)?.to ?? ""}
+        options={item.tabs.map((tab) => ({ value: tab.to, label: t(tab.labelKey) }))}
+        label={t(item.labelKey)}
+        hrefOf={(to) => to}
+      />
+    </div>
   );
 }
 
@@ -171,22 +156,21 @@ const hasTabs = (
 
 /**
  * The page under a settings entry, Studio-style: the shell header carries the trail alone, the
- * content opens on the title (its one `<h1>`), the pills beside it, the actions at its right, then
- * the entry's tabs. A space's settings, which no rail lists, title the page « Réglages de l'espace »
- * with the space beside it and carry their entries as a row of tabs; the entry is named by an
- * `<h2>` there (seen only on a page under it, a webhook). An address the rail lists no entry for
- * draws the outlet alone (a space's row of entries stays), whose own gate says why.
+ * content opens on the title (its one `<h1>`), the actions at its right. A space's settings, which
+ * no rail lists, title the page « Réglages de l'espace », the space beside it, and carry their
+ * entries as a row of tabs, an entry's own tabs under it; the entry is named by an `<h2>` there
+ * (seen only on a page under it, a webhook, its pills beside it). An address the rail lists no
+ * entry for draws the outlet alone (a space's row of entries stays), whose own gate says why.
  */
 export function SettingsPane({
   scopes,
   sections,
   ready,
-  wide = false,
 }: {
+  /** The shell's scopes: an address whose route names none (`settingsScope`) reads as the first, if any. */
   scopes: readonly SettingsScope[];
   sections: SettingsNavSection[];
   ready: boolean;
-  wide?: boolean;
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const { pathname } = useLocation();
@@ -212,31 +196,25 @@ export function SettingsPane({
   const entries = sections.flatMap((section) => section.items);
 
   // Until the permissions land no entry is reachable, so none is active yet: the head's places
-  // (title, tab rows) are held rather than pushed in later.
+  // that depend on them (title of an entry, tab rows) are held rather than pushed in later.
   const head = !ready ? (
     <SettingsHeadSkeleton workspace={workspace} entryTabs={settingsTabsAt(pathname)?.length} />
   ) : workspace ? (
     <>
-      <PageHeading
-        variant="collection"
-        title={t("workspaceSettings.title")}
-        aside={<CurrentSpacePill />}
-        actionsRef={setActionTarget}
-      />
+      <SpaceSettingsHeading actionsRef={setActionTarget} />
       {entries.length > 0 && (
         <Tabs value={activeItem?.to ?? null}>
-          <div className={CONTENT_TAB_RULE}>
-            <UnderlineTabList
-              tabs={entries.map((item) => ({
-                value: item.to,
-                label: t(item.labelKey),
-                href: item.to,
-              }))}
-            />
-          </div>
+          <ContentTabBar
+            label={t("workspaceSettings.title")}
+            tabs={entries.map((item) => ({
+              value: item.to,
+              label: t(item.labelKey),
+              href: item.to,
+            }))}
+          />
         </Tabs>
       )}
-      {hasTabs(activeItem) && <EntryTabs item={activeItem} pathname={pathname} pills />}
+      {hasTabs(activeItem) && <EntryTabs item={activeItem} pathname={pathname} />}
       {activeItem && (
         <div
           className={cn(
@@ -247,32 +225,25 @@ export function SettingsPane({
           <h2 className={subPageTitle ? cn("break-all", PAGE_TITLE_CLASS) : "sr-only"}>
             {subPageTitle ?? t(activeItem.labelKey)}
           </h2>
-          <BadgeTarget target={setBadgeTarget} />
+          {/* Where a page under the entry portals its status pills (`SettingsPageBadges`). */}
+          <div ref={setBadgeTarget} className="flex shrink-0 items-center gap-2 empty:hidden" />
         </div>
       )}
     </>
   ) : (
     activeItem && (
-      <>
-        <PageHeading
-          variant="collection"
-          title={
-            subPageTitle ? (
-              <span className="break-all">{subPageTitle}</span>
-            ) : (
-              t(activeItem.labelKey)
-            )
-          }
-          aside={<BadgeTarget target={setBadgeTarget} />}
-          actionsRef={setActionTarget}
-        />
-        {hasTabs(activeItem) && <EntryTabs item={activeItem} pathname={pathname} />}
-      </>
+      <PageHeading
+        variant="collection"
+        title={
+          subPageTitle ? <span className="break-all">{subPageTitle}</span> : t(activeItem.labelKey)
+        }
+        actionsRef={setActionTarget}
+      />
     )
   );
 
   return (
-    <div className={wide ? undefined : SETTINGS_PAGE_WIDTH}>
+    <div className={SETTINGS_PAGE_WIDTH}>
       {sectionKey && <SectionTrail entries={settingsTrail(t, scope, address.index, sectionKey)} />}
       {head}
       <div key={contentKey} data-settings-content-scope={scope}>

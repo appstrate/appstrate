@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { IdentityTile } from "@appstrate/ui/components/identity-tile";
 import { cn } from "@appstrate/ui/cn";
@@ -9,6 +9,7 @@ import { useViewer } from "../hooks/use-viewer";
 import { useSpaces, useSpacesOf } from "../hooks/use-spaces";
 import { useCurrentSpaceId } from "../hooks/use-scope";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
+import { PageHeading } from "./page-header";
 import { spaceTile } from "../lib/identity-tile-props";
 import { spaceLabel, spaceLabels } from "../lib/space-label";
 import { STACK_TILE, TileStack } from "@appstrate/ui/components/tile-stack";
@@ -188,17 +189,27 @@ export function WorkingSpaceName({
   return spanning ? <SpaceNameOf spaceId={spaceId ?? workingSpaceId} {...props} /> : null;
 }
 
-/** The box of {@link CurrentSpacePill}, shared with its skeleton. */
-export const SPACE_PILL_CLASS = "bg-card h-6 rounded-md border pr-2 pl-1 font-medium";
+const SPACE_PILL_CLASS = "bg-card h-6 rounded-md border pr-2 pl-1 font-medium";
 
-/** The open space, named in a pill beside a title that concerns it (« Réglages de l'espace »). */
-export function CurrentSpacePill() {
+/**
+ * A space's settings' title, « Réglages de l'espace », the open space named in a pill beside it.
+ * Constant, so drawn as is while the rest of the head waits (`SettingsHeadSkeleton`).
+ */
+export function SpaceSettingsHeading({ actionsRef }: { actionsRef?: Ref<HTMLDivElement> }) {
+  const { t } = useTranslation("settings");
   const spaceId = useCurrentSpaceId();
   return (
-    <SpaceNameOf
-      spaceId={spaceId}
-      className={cn(SPACE_PILL_CLASS, "max-w-64")}
-      fallback={<Skeleton className={cn(SPACE_PILL_CLASS, "w-28 border-transparent")} />}
+    <PageHeading
+      variant="collection"
+      title={t("workspaceSettings.title")}
+      aside={
+        <SpaceNameOf
+          spaceId={spaceId}
+          className={cn(SPACE_PILL_CLASS, "max-w-64")}
+          fallback={<Skeleton className={cn(SPACE_PILL_CLASS, "w-28 border-transparent")} />}
+        />
+      }
+      actionsRef={actionsRef}
     />
   );
 }
