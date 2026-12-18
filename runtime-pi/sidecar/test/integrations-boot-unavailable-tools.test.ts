@@ -67,6 +67,24 @@ describe("pushUnavailableToolBreadcrumb", () => {
     );
   });
 
+  it("says what is wrong with an invalid definition", () => {
+    const breadcrumbs: IntegrationBootBreadcrumb[] = [];
+    pushUnavailableToolBreadcrumb(
+      specWith(["search"]),
+      [
+        {
+          name: "search",
+          reason: "invalid_definition",
+          detail: "outputSchema is not a JSON object",
+        },
+      ],
+      breadcrumbs,
+    );
+    expect(breadcrumbs[0]!.message).toBe(
+      "@scope/gh [work]: 1/1 selected tool(s) unavailable: search (invalid_definition: outputSchema is not a JSON object)",
+    );
+  });
+
   it("does not quote a server-controlled name that is not a plain token, and counts it in the rest", () => {
     const breadcrumbs: IntegrationBootBreadcrumb[] = [];
     pushUnavailableToolBreadcrumb(

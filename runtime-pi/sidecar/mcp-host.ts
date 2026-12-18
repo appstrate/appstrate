@@ -31,7 +31,7 @@
 
 import { isMcpProtocolError } from "@appstrate/mcp-transport";
 import { scrubSecretMaterial } from "./redact.ts";
-import { assistantVisibleMcpResult } from "@appstrate/core/mcp-result";
+import { assistantVisibleMcpResult, mirrorStructuredContent } from "@appstrate/core/mcp-result";
 import {
   allocateMcpToolNamespace,
   isValidToolName,
@@ -131,21 +131,6 @@ function relayProgress(extra: AppstrateRequestExtra): ProgressRelay | undefined 
   };
 }
 
-/**
- * A result whose only payload is its `structuredContent`: MCP asks a server to mirror it in a text
- * block (SHOULD, not MUST — SEP-2106 lets it be any JSON value, `null` included), and the agent
- * shows the model `content` alone, so an unmirrored value would reach the model as an empty
- * result. The JSON goes into one text block, ahead of the output budget, which bounds it like any
- * other text.
- */
-function mirrorStructuredContent(result: CallToolResult): CallToolResult {
-  if (result.content.length > 0 || result.structuredContent === undefined) return result;
-  return {
-    ...result,
-    content: [{ type: "text", text: JSON.stringify(result.structuredContent) }],
-  };
-}
-
 interface McpHostUpstream {
   /** Remaining provisioning budget for the initial catalogue request. */
   listSignal?: AbortSignal;
@@ -222,11 +207,19 @@ interface McpHostOptions {
   outputBudget?: ToolOutputBudgetDeps;
 }
 
+/**
+ * A selected tool the host does not expose, with `detail` saying what is wrong with an
+ * `invalid_definition` one: for the run log, never sent to the platform.
+ */
+export interface HostUnavailableTool extends UnavailableTool {
+  detail?: string;
+}
+
 /** What {@link McpHost.register} did with one upstream. */
 export interface McpHostRegistration {
   /** The ALLOCATED namespace — the `{namespace}__` prefix of every tool the upstream exposes. */
   namespace: string;
-  unavailable: UnavailableTool[];
+  unavailable: HostUnavailableTool[];
   /** The tools the upstream listed, as the server returned them (before the host's own filtering). */
   listed: readonly Tool[];
 }
@@ -444,7 +437,7 @@ export class McpHost {
     const hiddenSet = upstream.hiddenTools ? new Set<string>(upstream.hiddenTools) : null;
     const blockedSet = upstream.blockedTools ? new Set<string>(upstream.blockedTools) : null;
     const listedNames = new Set(tools.map((tool) => tool.name));
-    const unavailable: UnavailableTool[] = [...new Set(upstream.allowedTools ?? [])]
+    const unavailable: HostUnavailableTool[] = [...new Set(upstream.allowedTools ?? [])]
       .filter((name) => !listedNames.has(name))
       .map((name) => ({ name, reason: "not_listed" as const }));
     // A name listed twice is judged once, on its first occurrence: a later duplicate must not
@@ -596,6 +589,7 @@ export class McpHost {
         );
       } else {
         if ("exclusion" in exposure) {
+          const detail = "detail" in exposure ? { detail: exposure.detail } : {};
           this.options.onLog?.({
             source: `host:${normalisedNs}`,
             level: "warn",
@@ -604,11 +598,12 @@ export class McpHost {
               reason: exposure.exclusion,
               namespace: normalisedNs,
               originalName: tool.name,
+              ...detail,
             },
           });
           // Only a tool the agent selected is a loss; an unrestricted selection names none.
           if (allowlist?.has(tool.name)) {
-            unavailable.push({ name: tool.name, reason: "name_collision" });
+            unavailable.push({ name: tool.name, reason: exposure.exclusion, ...detail });
           }
           continue;
         }
@@ -755,7 +750,7 @@ export class McpHost {
         } finally {
           relay?.close();
         }
-        const visible = mirrorStructuredContent({ ...assistantVisibleMcpResult(result) });
+        const visible = { ...mirrorStructuredContent(assistantVisibleMcpResult(result)) };
         if (budget) {
           const store = budget.blobStore;
           visible.content = visible.content.map((block) => {

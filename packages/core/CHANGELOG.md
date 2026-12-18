@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `UNAVAILABLE_TOOL_REASONS` (`@appstrate/core/sidecar-types`) gains `invalid_definition`: a listed tool whose definition no client could use (#2722).
+- `@appstrate/core/mcp-result` exports `mirrorStructuredContent`: a tool result carrying a `structuredContent` and no `content` gets one text block holding its JSON, the `structuredContent` kept (#2722).
 - `@appstrate/core/dashboard-addresses` exports `chatConversationRest` (`chat/<conversation>`, what follows the space segment) and `chatConversationPath` (`/o/<org>/s/<space>/chat/<conversation>`, the space being the conversation's origin space or `all`): a conversation's page, for a server that writes its address where no browser builds it.
 - `@appstrate/core/realtime-url` exports `realtimeOrgUrl({ orgId, channels?, viewAs? })`: the URL of an organization's realtime stream, `/api/orgs/{orgId}/realtime`, with the channels and a role preview in the query.
 - `SseFrame` (`@appstrate/core/sse`) gains an optional `retry`: the reconnection delay in milliseconds a frame's `retry:` field asks for, set by `parseSseFrames` only when the field holds ASCII digits alone (any other value is ignored, as WHATWG specifies). Frames without the field are unchanged.

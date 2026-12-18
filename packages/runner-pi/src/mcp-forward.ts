@@ -7,7 +7,7 @@
  * CLI's remote MCP tools.
  */
 
-import { assistantVisibleMcpResult } from "@appstrate/core/mcp-result";
+import { assistantVisibleMcpResult, mirrorStructuredContent } from "@appstrate/core/mcp-result";
 import {
   readToolIntegration,
   type AppstrateMcpClient,
@@ -130,7 +130,7 @@ export function mcpToolForwardFactory(opts: McpToolForwardOptions): ExtensionFac
             { name: opts.upstreamName ?? tool.name, arguments: call.args },
             { ...(signal ? { signal } : {}), onProgress: () => {} },
           );
-          return { call, result: assistantVisibleMcpResult(result) };
+          return { call, result: mirrorStructuredContent(assistantVisibleMcpResult(result)) };
         })().catch((err: unknown) => {
           completed(true);
           throw err;

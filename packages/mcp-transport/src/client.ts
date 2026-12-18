@@ -26,12 +26,14 @@ import {
 } from "@modelcontextprotocol/client";
 import { createCache } from "@appstrate/core/cache";
 import type { SkillEntry, SkillResource } from "@appstrate/core/skill-uri";
+import { z } from "zod";
 import { readToolListPage } from "./tool-list.ts";
+import { createOutputSchemaCompiler, type CompiledOutputSchema } from "./output-schema-compiler.ts";
 import {
+  CallToolResultSchema,
   ErrorCode,
   GetPromptResultSchema,
   ListPromptsResultSchema,
-  ListToolsResultSchema,
   McpError,
   ResultSchema,
   type CallToolResult,
@@ -723,6 +725,9 @@ function readPromptPage(raw: unknown): { items: Prompt[]; nextCursor?: string } 
   return { items: page.data.prompts, nextCursor: page.data.nextCursor };
 }
 
+/** A `tools/list` page whose entries are left to {@link readToolListPage}. */
+const ToolListPageSchema = z.looseObject({ tools: z.array(z.unknown()) });
+
 /** MCP 2026-07-28 `HeaderMismatch`. */
 const HEADER_MISMATCH = -32020;
 
@@ -743,9 +748,14 @@ function dualEraSession(
       return era ? { era, version: client.getNegotiatedProtocolVersion() } : undefined;
     },
     async listToolsPage(cursor, options) {
-      // A page without `tools` is the SDK's typed `INVALID_RESULT`, never a TypeError here.
+      // Each entry is read by `readToolListPage`, not by the era's schema: on the 2025 era that
+      // schema refuses the whole page for one entry it rejects. A page without `tools` is still the
+      // SDK's typed `INVALID_RESULT`. (On 2026-07-28 the SDK checks the wire shape before any
+      // schema: an entry whose `inputSchema` is not `type: "object"` or whose `outputSchema` is not
+      // an object costs the whole page there.)
       const raw = await client.request(
         { method: "tools/list", params: cursor ? { cursor } : {} },
+        ToolListPageSchema,
         options,
       );
       const read = readToolListPage(raw, client.getProtocolEra() === "modern");
@@ -810,7 +820,29 @@ function dualEraSession(
   return session;
 }
 
+/** `tools/call` results as MCP 2026-07-28 allows them: `structuredContent` any JSON value (SEP-2106). */
+const LenientCallToolResultSchema = CallToolResultSchema.omit({ structuredContent: true });
+
+/**
+ * A v1 client's session, read as leniently as a modern one: `tools/list` pages through
+ * {@link readToolListPage} (an entry the v1 schema would refuse costs that entry only, never the
+ * list), and `tools/call` keeps any `structuredContent`, validated against the definition last
+ * listed with the compiler the modern session uses. A tool whose `outputSchema` does not compile
+ * is refused before the call, as the v2 client SDK does.
+ */
 function legacySession(client: LegacyClient): SdkSession {
+  const compile = createOutputSchemaCompiler();
+  let listed = new Map<string, { tool: Tool; compiled?: CompiledOutputSchema }>();
+  const compiledFor = (name: string): CompiledOutputSchema | undefined => {
+    const entry = listed.get(name);
+    const schema: unknown = entry?.tool.outputSchema;
+    if (!entry || schema === undefined) return undefined;
+    entry.compiled ??=
+      typeof schema === "object" && schema !== null && !Array.isArray(schema)
+        ? compile(schema as Record<string, unknown>)
+        : { ok: false, error: "it is not a JSON object" };
+    return entry.compiled;
+  };
   return {
     capabilities: () => client.getServerCapabilities(),
     serverVersion: () => client.getServerVersion(),
@@ -818,20 +850,49 @@ function legacySession(client: LegacyClient): SdkSession {
     protocol: () =>
       client.getServerCapabilities() ? { era: "legacy", version: undefined } : undefined,
     async listToolsPage(cursor, options) {
-      // A raw request: `client.listTools()` would reset the validators to this one page.
-      const page = await client.request(
+      // A raw request: a refresh installs its definitions only once complete (`replaceTools`).
+      const raw = await client.request(
         { method: "tools/list", params: cursor ? { cursor } : {} },
-        ListToolsResultSchema,
+        ResultSchema,
         options,
       );
+      if (!Array.isArray(raw.tools)) {
+        throw new McpError(ErrorCode.InvalidRequest, "tools/list answered without a `tools` array");
+      }
+      const page = readToolListPage(raw, false);
       return { tools: page.tools, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
     },
     replaceTools(tools) {
-      // The v1 client validates `callTool` outputs against the validators this caches.
-      (client as unknown as { cacheToolMetadata(tools: Tool[]): void }).cacheToolMetadata(tools);
+      listed = new Map(tools.map((tool) => [tool.name, { tool }]));
     },
     async callTool(args, options) {
-      return (await client.callTool(args, undefined, options)) as CallToolResult;
+      const compiled = compiledFor(args.name);
+      if (compiled && !compiled.ok) {
+        throw new McpError(
+          ErrorCode.InvalidParams,
+          `Tool '${args.name}' has an invalid outputSchema: ${compiled.error}`,
+        );
+      }
+      const result = (await client.request(
+        { method: "tools/call", params: args },
+        LenientCallToolResultSchema,
+        options,
+      )) as CallToolResult;
+      if (!compiled || result.isError) return result;
+      if (result.structuredContent === undefined) {
+        throw new McpError(
+          ErrorCode.InvalidRequest,
+          `Tool ${args.name} has an output schema but did not return structured content`,
+        );
+      }
+      const verdict = compiled.validate(result.structuredContent);
+      if (!verdict.valid) {
+        throw new McpError(
+          ErrorCode.InvalidParams,
+          `Structured content does not match the tool's output schema: ${verdict.errorMessage}`,
+        );
+      }
+      return result;
     },
     readResource: (args, options) => client.readResource(args, options),
     request: (method, params, options) => client.request({ method, params }, ResultSchema, options),

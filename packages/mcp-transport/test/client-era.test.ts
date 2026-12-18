@@ -1068,6 +1068,91 @@ describe("tool outputs are validated against the listed outputSchema", () => {
   });
 });
 
+describe("wrapClient (v1): a definition or result the v1 schemas would refuse costs that tool only", () => {
+  const ARRAY = { type: "array", items: { type: "number" } };
+  const LISTED = [
+    { name: "plain", inputSchema: { type: "object" } },
+    { name: "array_out", inputSchema: { type: "object" }, outputSchema: ARRAY },
+    { name: "boolean_out", inputSchema: { type: "object" }, outputSchema: true },
+    { name: "missing_ref", inputSchema: { type: "object" }, outputSchema: { $ref: "#/$defs/No" } },
+  ];
+
+  /**
+   * A stdio-like server answering raw JSON-RPC, as a local integration may: the v1 SDK server
+   * would refuse to send these results itself.
+   */
+  async function rawServer(structured: () => unknown) {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    let calls = 0;
+    serverTransport.onmessage = (message) => {
+      const { id, method } = message as { id?: number; method: string };
+      if (id === undefined) return;
+      if (method === "tools/call") calls += 1;
+      const result =
+        method === "initialize"
+          ? {
+              protocolVersion: "2025-11-25",
+              capabilities: { tools: {} },
+              serverInfo: { name: "raw", version: "1.0.0" },
+            }
+          : method === "tools/list"
+            ? { tools: LISTED }
+            : { content: [], structuredContent: structured() };
+      void serverTransport.send({ jsonrpc: "2.0", id, result } as never);
+    };
+    await serverTransport.start();
+    const client = new Client({ name: "raw-test", version: "0.0.0" });
+    await client.connect(clientTransport);
+    return {
+      client: wrapClient(client, { close: () => serverTransport.close() }),
+      calls: () => calls,
+    };
+  }
+
+  it("lists every tool, whatever its outputSchema", async () => {
+    const { client } = await rawServer(() => null);
+    try {
+      expect((await client.listTools()).tools as unknown).toEqual(LISTED);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("carries a non-object structuredContent, validated against the tool's schema", async () => {
+    let answer: unknown = [1, 2];
+    const { client } = await rawServer(() => answer);
+    try {
+      await client.listTools();
+      expect((await client.callTool({ name: "array_out" })).structuredContent as unknown).toEqual([
+        1, 2,
+      ]);
+      answer = ["x"];
+      await expect(client.callTool({ name: "array_out" })).rejects.toThrow(
+        /does not match the tool's output schema/,
+      );
+      answer = null;
+      expect((await client.callTool({ name: "plain" })).structuredContent).toBeNull();
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("refuses a call of a tool whose outputSchema cannot compile before sending it", async () => {
+    const { client, calls } = await rawServer(() => ({}));
+    try {
+      await client.listTools();
+      for (const name of ["boolean_out", "missing_ref"]) {
+        await expect(client.callTool({ name })).rejects.toThrow(
+          new RegExp(`Tool '${name}' has an invalid outputSchema`),
+        );
+      }
+      expect(calls()).toBe(0);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
 describe("tools/list pagination on every SDK line", () => {
   const paged = (n: number): AppstrateToolDefinition[] =>
     Array.from({ length: n }, (_, i) => ({

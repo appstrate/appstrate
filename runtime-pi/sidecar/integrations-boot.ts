@@ -79,7 +79,7 @@ import { SidecarEnvError } from "./env.ts";
 
 import type { CredentialBundle } from "@appstrate/connect/connect";
 
-import { McpHost } from "./mcp-host.ts";
+import { McpHost, type HostUnavailableTool } from "./mcp-host.ts";
 import { runnerKeyOf } from "./runner-peers.ts";
 import { logger } from "./logger.ts";
 import { platformUrl } from "./platform-post.ts";
@@ -1366,7 +1366,7 @@ async function registerLocalIntegration(
     /** `IntegrationSpawnSpec.blockedTools`: names the space blocks. */
     blockedTools?: readonly string[];
   },
-): Promise<{ allocatedNs: string; toolCount: number; unavailable: UnavailableTool[] }> {
+): Promise<{ allocatedNs: string; toolCount: number; unavailable: HostUnavailableTool[] }> {
   const sizeBefore = host.routeCount();
   const { namespace: allocatedNs, unavailable } = await host.register({
     integrationId: spec.integrationId,
@@ -1533,7 +1533,7 @@ function reportRejectedCredential(
  */
 export function pushUnavailableToolBreadcrumb(
   spec: IntegrationSpawnSpec,
-  unavailable: readonly UnavailableTool[],
+  unavailable: readonly HostUnavailableTool[],
   breadcrumbs: IntegrationBootBreadcrumb[],
 ): void {
   if (unavailable.length === 0) return;
@@ -1545,7 +1545,9 @@ export function pushUnavailableToolBreadcrumb(
   // Server-controlled names reach the run log: only plain tokens are quoted.
   const quotable = unavailable.filter(({ name }) => isMcpToolName(name));
   const shown = quotable.slice(0, UNAVAILABLE_TOOLS_NAMED_MAX);
-  const named = shown.map(({ name, reason }) => `${name} (${reason})`).join(", ");
+  const named = shown
+    .map(({ name, reason, detail }) => `${name} (${reason}${detail ? `: ${detail}` : ""})`)
+    .join(", ");
   // Unquotable names are counted in the rest.
   const rest = unavailable.length - shown.length;
   breadcrumbs.push({
@@ -1565,6 +1567,11 @@ export function pushUnavailableToolBreadcrumb(
 /** Tools named in one breadcrumb; the rest are counted. */
 const UNAVAILABLE_TOOLS_NAMED_MAX = 20;
 
+/** The unavailable tools as the platform and the agent receive them: the host's `detail` stays in the run log. */
+function toWireUnavailable(unavailable: readonly HostUnavailableTool[]): UnavailableTool[] {
+  return unavailable.map(({ name, reason }) => ({ name, reason }));
+}
+
 /**
  * The allowlist the integration's own server is asked for: the synthetic `api_call`/`api_upload`
  * names sit in the selection but are registered by the in-process api_call server, never listed
@@ -1582,12 +1589,12 @@ function nativeToolAllowlist(spec: IntegrationSpawnSpec): readonly string[] | un
 async function reportToolsObserved(
   spec: IntegrationSpawnSpec,
   listed: readonly unknown[] | undefined,
-  unavailable: readonly UnavailableTool[],
+  unavailable: readonly HostUnavailableTool[],
   opts: BundleFetchOptions,
 ): Promise<void> {
   const observed = {
     ...(listed && capObservedTools(listed)),
-    unavailable: unavailable.slice(0, OBSERVED_TOOLS_MAX_COUNT),
+    unavailable: toWireUnavailable(unavailable.slice(0, OBSERVED_TOOLS_MAX_COUNT)),
   };
   const ctx = { integrationId: spec.integrationId, connectionId: spec.connection?.id };
   try {
@@ -2222,7 +2229,9 @@ export async function bootIntegrations(
           namespace: allocatedNs,
           ...connectionLabelOf(spec),
           toolCount: added + apiCallAdded,
-          ...(unavailableTools.length > 0 ? { unavailableTools } : {}),
+          ...(unavailableTools.length > 0
+            ? { unavailableTools: toWireUnavailable(unavailableTools) }
+            : {}),
         });
         logger.info("integration registered (remote http)", {
           integrationId: spec.integrationId,
@@ -2308,7 +2317,7 @@ export async function bootIntegrations(
         namespace: allocatedNs,
         ...connectionLabelOf(spec),
         toolCount: added + apiCallAdded,
-        ...(unavailable.length > 0 ? { unavailableTools: unavailable } : {}),
+        ...(unavailable.length > 0 ? { unavailableTools: toWireUnavailable(unavailable) } : {}),
       });
       logger.info("integration registered", {
         integrationId: spec.integrationId,

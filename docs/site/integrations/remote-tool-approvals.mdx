@@ -154,13 +154,14 @@ Saving or publishing an agent refuses a selected tool whose approvals the server
 
 A run whose selected tools are unavailable does not fail: it continues without them and is marked **degraded**. This holds for a local integration too: when it loses a selected tool, the sidecar reports it and the run is marked degraded. This includes a blocked `api_call` or `api_upload`: it is removed from the run and reported with `blocked_in_space`, like any selected tool the space blocks. A selection of all tools (`"*"`) resolved at run time against a closed catalog version exposes only the declared and approved tools. The run page shows **Tools unavailable during this run**, listing each tool with its reason, and the model is told in its system prompt which tools it does not have.
 
-| Reason shown                                | Meaning                                                                               |
-| ------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Not listed by the server at launch          | `not_listed`: the server did not list the tool.                                       |
-| Hidden by the integration                   | `hidden_tools`: the integration withholds it.                                         |
-| Definition not approved by the organization | `definition_not_approved`: undeclared on a closed catalog, or changed since approval. |
-| Name already taken by another tool          | `name_collision`: two tools would reach the agent under one name.                     |
-| Blocked in this space                       | `blocked_in_space`: the space or the organization blocks it.                          |
+| Reason shown                                | Meaning                                                                                                                 |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Not listed by the server at launch          | `not_listed`: the server did not list the tool.                                                                         |
+| Hidden by the integration                   | `hidden_tools`: the integration withholds it.                                                                           |
+| Definition not approved by the organization | `definition_not_approved`: undeclared on a closed catalog, or changed since approval.                                   |
+| Name already taken by another tool          | `name_collision`: two tools would reach the agent under one name.                                                       |
+| Blocked in this space                       | `blocked_in_space`: the space or the organization blocks it.                                                            |
+| Invalid definition sent by the server       | `invalid_definition`: its input schema is not an object, or its output schema is not a JSON object or does not compile. |
 
 An integration fails at boot only when it registers no callable tool and lost none to policy or listing, as described in [How integrations work](/integrations/how-integrations-work#declaring-integrations-in-an-agent). One whose selected tools are all unavailable is started with no tools and the run is degraded.
 

@@ -174,7 +174,12 @@ picks a **protocol era**; other documents link here rather than restate it.
 `getProtocol()` says which era was negotiated.
 
 **Tools.** `tools/list` pages are raw requests, never the SDK's `listTools()`
-(which answers `[]` to a server advertising no `tools` capability).
+(which answers `[]` to a server advertising no `tools` capability), read
+entry by entry: an entry without a name or an object `inputSchema` is
+dropped, never the page. On a modern connection the SDK checks the page's
+wire shape first, so there an entry whose `inputSchema` is not
+`type: "object"` or whose `outputSchema` is not an object still fails the
+page.
 `listTools()` walks every page, up to 64, and throws past that. On a modern
 connection a tool with an invalid `x-mcp-header` is excluded and reported
 through `onWarning`. A server repeating its cursor throws too, never a
@@ -202,8 +207,24 @@ Each read fetches the current resource. The client does not retain resource bodi
 `wrapClient(client, transport)` gives the same surface over a connected v1
 SDK `Client`: in-process pairs, stdio subprocesses, the HTTP+SSE transport.
 Their servers are 2025-era by construction. `listTools()` walks the pages
-there too, and the v1 client validates outputs against every page's tools,
-installed only once the walk completes.
+there too, read entry by entry as above rather than by the v1
+`ListToolsResultSchema`. A call keeps any `structuredContent` (an object or
+not, as MCP 2026-07-28 allows) and validates it against the definitions of
+the last complete walk with the v2 SDK's validator; a tool whose
+`outputSchema` cannot compile is refused before the call, as on the HTTP
+client.
+
+### `exposeTool(tool, { integrationId, namespace, isTaken })`
+
+Turns a third-party tool into the one its host serves: sanitised
+(`sanitiseToolDescriptor`, which leaves an `outputSchema` of any root shape
+as it is, descriptions aside), named `{namespace}__{name}`, stamped with its
+integration. It answers an exclusion instead when no free name is left
+(`name_collision`) or when no client could use the definition
+(`invalid_definition`, with a one-line `detail`): an `inputSchema` whose root
+is not `type: "object"`, an `outputSchema` that is not a JSON object or does
+not compile with the validators of both SDKs. The sidecar's `McpHost` and the
+CLI's `run --local` go through it; a host's own tools do not.
 
 ### `@appstrate/mcp-transport/testing`
 

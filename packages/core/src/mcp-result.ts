@@ -144,3 +144,21 @@ export function assistantVisibleMcpResult<
   delete projected.structuredContent;
   return projected;
 }
+
+/**
+ * A result whose only payload is its `structuredContent`, with that value mirrored as JSON into
+ * one text block; any other result as is. MCP asks a server to mirror it (SHOULD, not MUST — since
+ * SEP-2106 it may be any JSON value, `null` included), and a Pi host shows the model `content`
+ * alone, so an unmirrored value would reach the model as an empty result. Applied by every Pi host
+ * after {@link assistantVisibleMcpResult}, before any output budget, which bounds the text.
+ */
+export function mirrorStructuredContent<
+  T extends { content: Array<{ type: string }>; structuredContent?: unknown },
+>(result: T): T {
+  if (result.content.length > 0 || result.structuredContent === undefined) return result;
+  // Every MCP content union holds the text block.
+  return {
+    ...result,
+    content: [{ type: "text", text: JSON.stringify(result.structuredContent) }],
+  } as T;
+}

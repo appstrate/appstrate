@@ -892,13 +892,18 @@ export interface IntegrationBootBreadcrumb {
   data?: Record<string, unknown>;
 }
 
-/** Why a tool the agent selected is not callable in this run. */
+/**
+ * Why a tool the agent selected is not callable in this run. `invalid_definition`: its server's
+ * definition cannot be served or called (an `inputSchema` whose root is not `{ type: "object" }`,
+ * an `outputSchema` that is not a JSON object or does not compile).
+ */
 export const UNAVAILABLE_TOOL_REASONS = [
   "not_listed",
   "hidden_tools",
   "blocked_in_space",
   "definition_not_approved",
   "name_collision",
+  "invalid_definition",
 ] as const;
 export type UnavailableToolReason = (typeof UNAVAILABLE_TOOL_REASONS)[number];
 /** A selected tool this run cannot call, with the reason. */

@@ -7,7 +7,7 @@ import {
   omitTurnBudgetNote,
   turnBudgetNoteBlock,
 } from "../src/chat-turn-metadata.ts";
-import { unwrapMcpResult } from "../src/mcp-result.ts";
+import { mirrorStructuredContent, unwrapMcpResult } from "../src/mcp-result.ts";
 
 describe("unwrapMcpResult — envelope peeling", () => {
   const payload = { status: 200, body: { ok: true } };
@@ -90,5 +90,28 @@ describe("unwrapMcpResult — payload among several text parts", () => {
       { type: "image", data: "…" },
     ];
     expect(unwrapMcpResult(parts)).toEqual(parts);
+  });
+});
+
+describe("mirrorStructuredContent", () => {
+  it.each([[null], [[1, 2]], ["text"], [0], [{ ok: true }]])(
+    "mirrors a lone structuredContent %p into one text block, keeping it",
+    (structuredContent) => {
+      const lone: { content: { type: string; text?: string }[]; structuredContent: unknown } = {
+        content: [],
+        structuredContent,
+      };
+      expect(mirrorStructuredContent(lone)).toEqual({
+        content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+        structuredContent,
+      });
+    },
+  );
+
+  it("leaves a result with content, or without structuredContent, as it is", () => {
+    const withContent = { content: [{ type: "text", text: "said" }], structuredContent: [1] };
+    expect(mirrorStructuredContent(withContent)).toBe(withContent);
+    const empty = { content: [] };
+    expect(mirrorStructuredContent(empty)).toBe(empty);
   });
 });

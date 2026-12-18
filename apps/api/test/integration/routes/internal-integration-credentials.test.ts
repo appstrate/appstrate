@@ -603,6 +603,7 @@ describe("GET /internal/integration-credentials/:scope/:name", () => {
         unavailable: [
           { name: "send", reason: "not_listed" },
           { name: "write", reason: "blocked_in_space" },
+          { name: "fetch", reason: "invalid_definition" },
         ],
       };
       expect((await observed(connectionId, both)).status).toBe(204);
@@ -612,6 +613,7 @@ describe("GET /internal/integration-credentials/:scope/:name", () => {
         unavailable_tools: [
           { integration_id: INTEGRATION, name: "send", reason: "not_listed" },
           { integration_id: INTEGRATION, name: "write", reason: "blocked_in_space" },
+          { integration_id: INTEGRATION, name: "fetch", reason: "invalid_definition" },
         ],
       });
       const snapshots = await db.select().from(integrationToolSnapshots);

@@ -23,7 +23,11 @@ import {
   verify,
 } from "@appstrate/afps-runtime/events";
 import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
-import { forgetProtocolEras, legacyMcpHandler } from "@appstrate/mcp-transport/testing";
+import {
+  forgetProtocolEras,
+  legacyMcpHandler,
+  modernMcpHandler,
+} from "@appstrate/mcp-transport/testing";
 import { buildApiCallExtensionFactory, integrationOf } from "@appstrate/runner-pi";
 import { buildRemoteMcpExtensions } from "../src/commands/run/remote-mcp.ts";
 import { buildIntegrationResolver } from "../src/commands/run/resolver.ts";
@@ -272,6 +276,49 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
       }
     } finally {
       big.stop(true);
+    }
+  });
+
+  it("wires a 2026-07-28 tool with a non-object output, leaving out one whose outputSchema cannot compile", async () => {
+    const listOut: AppstrateToolDefinition = {
+      descriptor: {
+        name: "list",
+        inputSchema: { type: "object" },
+        outputSchema: { type: "array", items: { type: "number" } },
+      },
+      // Unmirrored: the model is handed the value as text all the same.
+      handler: async () => ({ content: [], structuredContent: [1, 2] }) as never,
+    };
+    const broken: AppstrateToolDefinition = {
+      ...echoTool("broken"),
+      descriptor: {
+        name: "broken",
+        inputSchema: { type: "object" },
+        outputSchema: { type: "object", properties: { a: { $ref: "#/$defs/Missing" } } },
+      },
+    };
+    const modern = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: modernMcpHandler({ tools: [echoTool("a"), listOut, broken] }),
+    });
+    try {
+      const { extensions, tools } = await wire(
+        makeBundle({
+          url: `http://127.0.0.1:${modern.port}/mcp`,
+          tools: "*",
+          integration: { allow_undeclared_tools: true },
+        }),
+      );
+      try {
+        expect(tools.map((t) => t.name)).toEqual(["acme_docs__a", "acme_docs__list"]);
+        const result = await tools[1]!.execute("call_list", {});
+        expect(result.content).toEqual([{ type: "text", text: "[1,2]" }]);
+      } finally {
+        await extensions.close();
+      }
+    } finally {
+      modern.stop(true);
     }
   });
 

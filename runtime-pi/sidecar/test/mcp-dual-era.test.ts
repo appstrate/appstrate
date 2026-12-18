@@ -84,17 +84,26 @@ async function upstreamEndpoint(request: Request): Promise<Response> {
 }
 
 /** A sidecar app relaying the upstream under the `gh` namespace, as the integration boot does. */
-async function relayingSidecar() {
+async function relayingSidecar(
+  relay: {
+    endpoint?: (request: Request) => Promise<Response>;
+    era?: "modern" | "legacy";
+    allowedTools?: string[];
+  } = {},
+) {
+  const { endpoint = upstreamEndpoint, era = "modern", allowedTools } = relay;
   const upstream = await createMcpHttpClient("http://upstream.test/mcp", {
-    fetch: handlerFetch(upstreamEndpoint),
+    fetch: handlerFetch(endpoint),
+    ...(era === "legacy" ? { era } : {}),
   });
-  expect(upstream.getProtocol()?.era).toBe("modern");
+  expect(upstream.getProtocol()?.era).toBe(era);
   const host = new McpHost();
-  await host.register({
+  const registration = await host.register({
     connection: { label: "work", accountId: null },
     integrationId: "@test/github",
     namespace: "gh",
     client: upstream,
+    ...(allowedTools ? { allowedTools } : {}),
   });
   const app = createTestApp({
     config: { platformApiUrl: "http://mock:3000", runToken: "tok", proxyUrl: "" },
@@ -108,7 +117,7 @@ async function relayingSidecar() {
     headers.set("Host", "sidecar:8080");
     return app.request(new URL(String(input)).pathname, { ...init, headers });
   }) as typeof fetch;
-  return { fetchSidecar, close: () => host.dispose() };
+  return { fetchSidecar, registration, close: () => host.dispose() };
 }
 
 /** Every call each era is given: relayed tool name, value the upstream returns. */
@@ -260,6 +269,130 @@ describe("sidecar /mcp — a 2025 connection", () => {
         const result = await client.callTool({ name, arguments: { value } });
         expect(result.structuredContent as unknown).toEqual(legacyValue(name, value));
       }
+    } finally {
+      await client.close();
+      await sidecar.close();
+    }
+  });
+});
+
+describe("sidecar /mcp — a relayed definition no client could call", () => {
+  /** What the 2026-07-28 wire carries but no validator compiles. */
+  const UNCOMPILABLE = [
+    {
+      name: "missing_ref",
+      inputSchema: { type: "object" },
+      outputSchema: { type: "object", properties: { a: { $ref: "#/$defs/Missing" } } },
+    },
+    {
+      name: "draft_04",
+      inputSchema: { type: "object" },
+      outputSchema: { $schema: "http://json-schema.org/draft-04/schema#", type: "object" },
+    },
+  ];
+  /** What only a 2025 page can carry: the 2026-07-28 wire schema refuses the page for it. */
+  const MALFORMED = [
+    { name: "untyped_input", inputSchema: {} },
+    { name: "boolean_output", inputSchema: { type: "object" }, outputSchema: true },
+  ];
+
+  /** The upstream, with `extra` appended to each `tools/list` page it answers. */
+  const listingAlso =
+    (extra: readonly object[]) =>
+    async (request: Request): Promise<Response> => {
+      const listing =
+        request.method === "POST" && (await request.clone().text()).includes('"tools/list"');
+      const response = await upstreamEndpoint(request);
+      if (!listing) return response;
+      const body = (await response.json()) as { result: { tools: unknown[] } };
+      body.result.tools.push(...extra);
+      const headers = new Headers(response.headers);
+      headers.delete("content-length");
+      return new Response(JSON.stringify(body), { status: response.status, headers });
+    };
+
+  const UPSTREAM_NAMES = UPSTREAM_TOOLS.map((tool) => tool.descriptor.name);
+  const RELAYED = ["gh__get_issue", "gh__get_status", "gh__get_unmirrored", "gh__list_items"];
+
+  for (const [era, invalid] of [
+    ["modern", UNCOMPILABLE],
+    ["legacy", [...UNCOMPILABLE, ...MALFORMED]],
+  ] as const) {
+    const endpoint = listingAlso(invalid);
+
+    it(`${era} upstream: serves the other tools, and reports each selected invalid one with what is wrong`, async () => {
+      const sidecar = await relayingSidecar({
+        endpoint,
+        era,
+        allowedTools: [...UPSTREAM_NAMES, ...invalid.map((tool) => tool.name)],
+      });
+      try {
+        expect(sidecar.registration.listed.map((tool) => tool.name)).toEqual([
+          ...UPSTREAM_NAMES,
+          ...invalid.map((tool) => tool.name),
+        ]);
+        const details: Record<string, RegExp> = {
+          missing_ref: /^outputSchema does not compile: can't resolve reference/,
+          draft_04: /^outputSchema does not compile: .*unsupported dialect/,
+          untyped_input: /^inputSchema is not a JSON Schema whose root is \{ "type": "object" \}$/,
+          boolean_output: /^outputSchema is not a JSON object$/,
+        };
+        expect(sidecar.registration.unavailable).toEqual(
+          invalid.map(({ name }) => ({
+            name,
+            reason: "invalid_definition",
+            detail: expect.stringMatching(details[name]!),
+          })),
+        );
+      } finally {
+        await sidecar.close();
+      }
+    });
+
+    it(`${era} upstream: names no invalid tool the agent did not select`, async () => {
+      const sidecar = await relayingSidecar({ endpoint, era, allowedTools: UPSTREAM_NAMES });
+      try {
+        expect(sidecar.registration.unavailable).toEqual([]);
+      } finally {
+        await sidecar.close();
+      }
+    });
+
+    it(`${era} upstream: boots the agent, whose 2026-07-28 connection lists and wires the other tools`, async () => {
+      const sidecar = await relayingSidecar({ endpoint, era });
+      const agent = await createMcpHttpClient("http://sidecar:8080/mcp", {
+        era: "modern",
+        fetch: sidecar.fetchSidecar,
+      });
+      try {
+        expect((await agent.listTools()).tools.map((tool) => tool.name).sort()).toEqual(RELAYED);
+        const factories = await buildMcpDirectFactories({
+          mcp: agent,
+          runId: "run_1",
+          workspace: "/tmp",
+          emit: () => {},
+        });
+        expect(factories).toHaveLength(RELAYED.length);
+      } finally {
+        await agent.close();
+        await sidecar.close();
+      }
+    });
+  }
+
+  it("gives a 2025 client a list its schemas accept", async () => {
+    const sidecar = await relayingSidecar({
+      endpoint: listingAlso([...UNCOMPILABLE, ...MALFORMED]),
+      era: "legacy",
+    });
+    const client = new Client({ name: "v1", version: "1.0.0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("http://sidecar:8080/mcp"), {
+        fetch: sidecar.fetchSidecar,
+      }),
+    );
+    try {
+      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(RELAYED);
     } finally {
       await client.close();
       await sidecar.close();

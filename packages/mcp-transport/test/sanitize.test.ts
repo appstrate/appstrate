@@ -149,6 +149,21 @@ describe("sanitiseToolDescriptor", () => {
     });
     expect("outputSchema" in out).toBe(false);
   });
+
+  // SEP-2106: an outputSchema is any JSON Schema 2020-12; its root shape is never a reason to touch it.
+  it.each([
+    ["a nullable object", { type: ["null", "object"], properties: { id: { type: "string" } } }],
+    ["an array", { type: "array", items: { type: "object", required: ["n"] } }],
+    ["a bare oneOf", { oneOf: [{ type: "string" }, { $ref: "#/$defs/Ref" }], $defs: { Ref: {} } }],
+  ])("keeps an outputSchema whose root is %s untouched", (_label, outputSchema) => {
+    const { tool: out, reduced } = sanitiseToolDescriptor({
+      name: "typed",
+      inputSchema: { type: "object" },
+      outputSchema: outputSchema as never,
+    });
+    expect(out.outputSchema as unknown).toEqual(outputSchema);
+    expect(reduced).toEqual([]);
+  });
 });
 
 describe("isHiddenCodePoint — tag characters", () => {

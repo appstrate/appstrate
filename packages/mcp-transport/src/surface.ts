@@ -181,6 +181,16 @@ const outputValidator = new AjvJsonSchemaValidator();
 /** Compiled once per schema object: a server is built per request, its tools' schemas are not. */
 const compiledOutputSchemas = new WeakMap<object, JsonSchemaValidator<unknown>>();
 
+/** The surface's validator of an `outputSchema`, compiled once per schema object; throws when it does not compile. */
+export function surfaceOutputValidator(schema: object): JsonSchemaValidator<unknown> {
+  let validate = compiledOutputSchemas.get(schema);
+  if (!validate) {
+    validate = outputValidator.getValidator(schema as JsonSchemaType);
+    compiledOutputSchemas.set(schema, validate);
+  }
+  return validate;
+}
+
 /**
  * A tool's successful result must match its `outputSchema` (MCP 2025-06-18). A mismatch is a
  * server bug: a JSON-RPC internal error, never a tool result the model could take for an outcome.
@@ -195,12 +205,7 @@ function assertToolOutput(descriptor: AppstrateTool, result: CallToolResult): vo
       `Tool ${descriptor.name} declares an outputSchema but returned no structuredContent`,
     );
   }
-  let validate = compiledOutputSchemas.get(schema);
-  if (!validate) {
-    validate = outputValidator.getValidator(schema as JsonSchemaType);
-    compiledOutputSchemas.set(schema, validate);
-  }
-  const verdict = validate(result.structuredContent);
+  const verdict = surfaceOutputValidator(schema)(result.structuredContent);
   if (!verdict.valid) {
     throw new McpError(
       ErrorCode.InternalError,
