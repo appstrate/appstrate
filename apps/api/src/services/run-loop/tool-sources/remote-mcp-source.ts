@@ -49,7 +49,7 @@ interface RemoteMcpRun extends ApiCallRun {
 
 export interface RemoteMcpToolSource extends ToolSource {
   /** `null`: no snapshot to announce from; the session waits for {@link ToolSource.ready}. */
-  readonly announcedFromSnapshot: readonly ToolSourceDefinition[] | null;
+  readonly announcedBeforeStart: readonly ToolSourceDefinition[] | null;
   close(): Promise<void>;
 }
 
@@ -250,7 +250,7 @@ export function remoteMcpToolSource(input: {
           : [],
       )
     : null;
-  const announcedFromSnapshot = snapshotTools
+  const announcedBeforeStart = snapshotTools
     ? exposeSpecTools(spec, snapshotTools, { trusted: false }).definitions
     : null;
 
@@ -258,8 +258,8 @@ export function remoteMcpToolSource(input: {
     integrationId,
     required: input.required,
     ...connectionOf(spec),
-    announced: announcedFromSnapshot ?? [],
-    announcedFromSnapshot,
+    announced: announcedBeforeStart ?? [],
+    announcedBeforeStart,
     ready,
     call: async (name, args, signal, toolCallId) => {
       await ready;

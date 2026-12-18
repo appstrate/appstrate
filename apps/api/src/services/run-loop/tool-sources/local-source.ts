@@ -4,7 +4,7 @@
  * A local integration's tools for a run whose loop runs in this process: served by its runner in
  * the run's sandbox, reached through the sandbox sidecar's MCP surface, under the namespace the
  * platform allocated and handed to the sidecar. The tools announced come from the integration's
- * stored listing when there is one; its real definitions are the sidecar's report
+ * stored listing when there is one, else from the definitions its manifest declares; its real definitions are the sidecar's report
  * (`GET /integrations`), kept only under the spec's namespace and within the exposure the platform
  * applies to a stored listing: the sandbox is not trusted to apply it.
  *
@@ -31,7 +31,7 @@ import {
   type SandboxSession,
 } from "../sandbox-session.ts";
 import { connectionOf } from "./api-source.ts";
-import { exposeSpecTools, specToolExclusion, type UpstreamTool } from "./exposure.ts";
+import { exposeSpecTools, specToolExclusion, upstreamTool, type UpstreamTool } from "./exposure.ts";
 
 /**
  * Least time between two asks of the sidecar's report: one that answers `starting` at once,
@@ -77,8 +77,11 @@ function admittedTools(
 }
 
 export interface LocalToolSource extends ToolSource {
-  /** `null`: no stored listing to announce from; the session waits for {@link ToolSource.ready}. */
-  readonly announcedFromSnapshot: readonly ToolSourceDefinition[] | null;
+  /**
+   * The definitions announced before the sandbox starts: the stored listing's, else those the
+   * manifest declares. `null`: neither exists; the session waits for {@link ToolSource.ready}.
+   */
+  readonly announcedBeforeStart: readonly ToolSourceDefinition[] | null;
 }
 
 export function localToolSource(input: {
@@ -171,23 +174,27 @@ export function localToolSource(input: {
   // Observed by the host; this keeps an unobserved failure from being reported as unhandled.
   ready.catch(() => {});
 
-  const snapshotTools: UpstreamTool[] | null = input.snapshot
+  // The fingerprint of a declared definition is the one the server's own listing of it gets
+  // (`toolDefinitionFingerprint` of the raw tool), so an unchanged server reports no drift.
+  const announcedTools: UpstreamTool[] | null = input.snapshot
     ? input.snapshot.tools.flatMap((entry) =>
         entry.definition
           ? [{ tool: entry.definition as Tool, fingerprint: entry.fingerprint }]
           : [],
       )
-    : null;
-  const announcedFromSnapshot = snapshotTools
-    ? exposeSpecTools(spec, snapshotTools, { trusted: false }).definitions
+    : spec.declaredTools
+      ? spec.declaredTools.map((tool) => upstreamTool(tool as Tool))
+      : null;
+  const announcedBeforeStart = announcedTools
+    ? exposeSpecTools(spec, announcedTools, { trusted: false }).definitions
     : null;
 
   return {
     integrationId,
     required: input.required,
     ...connectionOf(spec),
-    announced: announcedFromSnapshot ?? [],
-    announcedFromSnapshot,
+    announced: announcedBeforeStart ?? [],
+    announcedBeforeStart,
     ready,
     call: async (name, args, signal) => {
       const served = await ready;

@@ -37,6 +37,7 @@ import { AFPS_SCHEMA_VERSION, validateManifest } from "@appstrate/core/validatio
 import { zipArtifact } from "@appstrate/core/zip";
 import { computeIntegrity } from "@appstrate/core/integrity";
 import {
+  findInvalidLocalToolSchemas,
   findInvalidScopeTokens,
   findUnboundedInjectedCredentials,
   findUnevaluableExpressions,
@@ -149,6 +150,7 @@ async function main() {
       findUnevaluableExpressions,
       findInvalidScopeTokens,
       findUnexposedDefaultTools,
+      findInvalidLocalToolSchemas,
     ].flatMap((find) => find(manifest).map((v) => ({ dirName, ...v }))),
   );
   if (refused.length > 0) {

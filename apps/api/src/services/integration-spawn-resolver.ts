@@ -39,6 +39,7 @@ import {
   getLocalServer,
   getRemoteSource,
   isRuntimeBoundIntegration,
+  getDeclaredLocalToolDefinitions,
   getLocalServerEnv,
   isUnauthenticatedIntegration,
   resolveEffectiveToolSelection,
@@ -551,6 +552,8 @@ async function resolveOne(
     specSourceKind === "local" ? resolveWorkspaceMount(integrationId, manifest) : {};
   // Literal `source.server.mcp_config.env`, merged under each connection's `delivery.env`.
   const serverEnv = specSourceKind === "local" ? getLocalServerEnv(manifest) : {};
+  const declaredTools =
+    specSourceKind === "local" ? getDeclaredLocalToolDefinitions(manifest) : null;
   // The run's size and the proxy network, granted to a system package only.
   const grants = runnerGrants(integrationId, manifest);
 
@@ -565,6 +568,7 @@ async function resolveOne(
       ...(server ? { server: serverWire(server) } : {}),
     },
     ...workspaceMount,
+    ...(declaredTools ? { declaredTools } : {}),
     ...(specSourceKind === "local" && grants.proxyNetwork ? { network: "proxy" as const } : {}),
     ...(specSourceKind === "local" && grants.sized ? { sized: true as const } : {}),
   });

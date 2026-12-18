@@ -1721,3 +1721,202 @@ describe("api_upload tool source", () => {
     await sources.close();
   });
 });
+
+describe("a local source announced from its manifest", () => {
+  const bundle: AppstrateRunPlan["bundle"] = {
+    bundleFormatVersion: "1.0",
+    root: "@acme/agent@1.0.0" as never,
+    packages: new Map(),
+    integrity: "sha256-stub",
+  };
+  const SEARCH_SCHEMA = {
+    type: "object" as const,
+    properties: { query: { type: "string" } },
+    required: ["query"],
+  };
+  const CREATE_SCHEMA = { type: "object" as const, properties: { title: { type: "string" } } };
+  const declared = [
+    { name: "search", description: "Search the docs", inputSchema: SEARCH_SCHEMA },
+    { name: "create", description: "Create a doc", inputSchema: CREATE_SCHEMA },
+  ];
+  const definitions = {
+    [ID]: {
+      search: { description: "Search the docs", inputSchema: SEARCH_SCHEMA },
+      create: { description: "Create a doc", inputSchema: CREATE_SCHEMA },
+    },
+  };
+
+  async function openDeclared(options: {
+    declaredTools?: IntegrationSpawnSpec["declaredTools"];
+    listed?: NonNullable<Parameters<typeof startFakeSandbox>[0]>["definitions"];
+    isReady: () => boolean;
+    overrides?: Partial<OpenRunToolSourcesInput>;
+  }) {
+    await seedRunFor([ID]);
+    const fake = startFakeSandbox({
+      tools: { [ID]: [{ name: "search" }, { name: "create" }] },
+      definitions: options.listed ?? definitions,
+      state: () => (options.isReady() ? { state: "ready" } : { state: "starting" }),
+    });
+    let session: SandboxSession | undefined;
+    const opened = await open(
+      [
+        {
+          ...remoteSpec({ toolAllowlist: ["search", "create"], blockedTools: [], hiddenTools: [] }),
+          sourceKind: "local",
+          manifest: { name: ID, version: "1.0.0", server: { type: "node", entry_point: "x.ts" } },
+          ...(options.declaredTools ? { declaredTools: options.declaredTools } : {}),
+        },
+      ],
+      {
+        ...options.overrides,
+        ...options.overrides,
+        startSandbox: async (specs) => {
+          session = await openSandboxSession({
+            runId: host.id,
+            plan: {
+              bundle,
+              runToken: "run-token",
+              proxyUrl: null,
+              timeout: 60,
+              resources: defaultTestAgentResources(),
+              llmConfig: { contextWindow: null, maxTokens: null } as AppstrateRunPlan["llmConfig"],
+            },
+            specs,
+            signal: new AbortController().signal,
+            backend: fake.backend,
+            connectDeadlineMs: 2_000,
+            bootGraceMs: 0,
+            health: { intervalMs: 60_000 },
+          });
+          return session;
+        },
+      },
+    );
+    return {
+      ...opened,
+      fake,
+      close: async () => {
+        await opened.sources.close();
+        await session?.stop();
+        fake.close();
+      },
+    };
+  }
+
+  it("returns before the sandbox is ready, exposes the declared definitions, and a call waits", async () => {
+    let ready = false;
+    const local = await openDeclared({ declaredTools: declared, isReady: () => ready });
+    try {
+      expect([...local.sources.toolNames].sort()).toEqual(["docs__create", "docs__search"]);
+      const search = local.sources.announced.find(
+        (a) => a.definition.descriptor.name === "docs__search",
+      )!;
+      expect(search.definition.descriptor.description).toBe("Search the docs");
+      expect(search.definition.descriptor.inputSchema).toMatchObject(SEARCH_SCHEMA);
+      expect(local.fake.calls).toEqual([]);
+      const call = local.tools.get("docs__search")!.execute("c1", { query: "x" });
+      await Bun.sleep(50);
+      expect(local.fake.calls).toEqual([]);
+      ready = true;
+      await call;
+      expect(local.fake.calls.map((c) => c.name)).toEqual(["docs__search"]);
+      expect(local.notStarted).toEqual([]);
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("reports no drift when the real listing matches the declared definitions", async () => {
+    const local = await openDeclared({ declaredTools: declared, isReady: () => true });
+    try {
+      const result = (await local.tools.get("docs__search")!.execute("c1", { query: "x" })) as {
+        content: { text: string }[];
+      };
+      expect(JSON.parse(result.content[0]!.text)).toEqual({ query: "x" });
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("refuses the first call of a tool whose real definition differs, with the current one", async () => {
+    await db
+      .insert(orgPackageSettings)
+      .values({ orgId: ctx.orgId, packageId: ID, toolAdmission: "auto" });
+    const local = await openDeclared({
+      declaredTools: declared,
+      isReady: () => true,
+      listed: {
+        [ID]: {
+          ...definitions[ID],
+          search: { description: "Search v2", inputSchema: SEARCH_SCHEMA },
+        },
+      },
+    });
+    try {
+      const search = local.tools.get("docs__search")!;
+      await expect(search.execute("c1", { query: "x" })).rejects.toThrow(
+        "changed since it was announced",
+      );
+      await expect(search.execute("c2", { query: "x" })).resolves.toBeDefined();
+      // The unchanged tool goes through at once.
+      await expect(local.tools.get("docs__create")!.execute("c3", {})).resolves.toBeDefined();
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("settles a required source that becomes ready after the connect deadline, within its own", async () => {
+    const since = Date.now();
+    const local = await openDeclared({
+      declaredTools: declared,
+      isReady: () => Date.now() - since > 500,
+      overrides: {
+        requiredIntegrationIds: new Set([ID]),
+        connectDeadlineMs: 200,
+        sandboxReadinessMs: 3_000,
+      },
+    });
+    try {
+      expect(await local.sources.settleRequired()).toBeNull();
+      expect(local.requiredFailures).toEqual([]);
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("reports the first required source that fails, with its own error", async () => {
+    const local = await openDeclared({
+      declaredTools: declared,
+      isReady: () => false,
+      overrides: {
+        requiredIntegrationIds: new Set([ID]),
+        connectDeadlineMs: 5_000,
+        sandboxReadinessMs: 300,
+      },
+    });
+    try {
+      const failure = await local.sources.settleRequired();
+      expect(failure?.integrationId).toBe(ID);
+      expect(String(failure?.error)).toContain("was not ready within 300 ms");
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("waits for the sandbox when the spec carries no declared definitions", async () => {
+    let ready = false;
+    const opening = openDeclared({ isReady: () => ready });
+    // The resolver leaves `declaredTools` off a catalog with an entry lacking a schema: the open
+    // does not return until the sandbox reports.
+    const state = await Promise.race([
+      opening.then(() => "opened"),
+      Bun.sleep(300).then(() => "waiting"),
+    ]);
+    expect(state).toBe("waiting");
+    ready = true;
+    const local = await opening;
+    expect([...local.sources.toolNames].sort()).toEqual(["docs__create", "docs__search"]);
+    await local.close();
+  });
+});

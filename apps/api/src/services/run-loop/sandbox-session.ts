@@ -349,8 +349,11 @@ function sidecarLaunchSpec(
       ? { modelContextWindow: plan.llmConfig.contextWindow }
       : {}),
     ...(plan.llmConfig.maxTokens != null ? { modelMaxTokens: plan.llmConfig.maxTokens } : {}),
-    // A spec's `api_call` is served by the platform (`api-source.ts`), never by the sidecar.
-    integrations: input.specs.map(({ apiCalls: _served, ...spec }) => spec),
+    // A spec's `api_call` is served by the platform (`api-source.ts`), and the tools its manifest
+    // declares are announced by the platform: neither goes to the sidecar.
+    integrations: input.specs.map(
+      ({ apiCalls: _served, declaredTools: _declared, ...spec }) => spec,
+    ),
     namespaces: "given",
   };
 }

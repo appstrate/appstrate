@@ -53,6 +53,8 @@ import {
   AUTH_META_KEY,
   CONNECTION_META_KEY,
   getLocalServer,
+  getDeclaredLocalToolDefinitions,
+  findInvalidLocalToolSchemas,
   getLocalServerTools,
   getLocalServerEnv,
   type LocalServer,
@@ -3587,5 +3589,50 @@ describe("selectsPlatformLog", () => {
   it("is false when the selection does not name `log`", () => {
     expect(selectsPlatformLog(entry(["note", "pin"]))).toBe(false);
     expect(selectsPlatformLog(entry([]))).toBe(false);
+  });
+});
+
+describe("getDeclaredLocalToolDefinitions / findInvalidLocalToolSchemas", () => {
+  const withTools = (tools: unknown) =>
+    baseManifest({ source: { kind: "local", server: { ...LOCAL_SOURCE.server, tools } } });
+  const schema = { type: "object", properties: { q: { type: "string" } } };
+
+  it("returns every entry as an upstream tool when all declare a schema", () => {
+    const m = withTools([
+      { name: "search", description: "Search", input_schema: schema },
+      { name: "send", input_schema: { type: "object" } },
+    ]);
+    expect(getDeclaredLocalToolDefinitions(m)).toEqual([
+      { name: "search", description: "Search", inputSchema: schema },
+      { name: "send", inputSchema: { type: "object" } },
+    ]);
+    expect(getLocalServerTools(m)![0]!.input_schema).toEqual(schema);
+  });
+
+  it("is null unless every entry declares a schema, and for an empty or absent catalog", () => {
+    expect(
+      getDeclaredLocalToolDefinitions(
+        withTools([{ name: "a", input_schema: schema }, { name: "b" }]),
+      ),
+    ).toBeNull();
+    expect(getDeclaredLocalToolDefinitions(withTools([]))).toBeNull();
+    expect(getDeclaredLocalToolDefinitions(baseManifest({ source: LOCAL_SOURCE }))).toBeNull();
+    expect(getDeclaredLocalToolDefinitions(baseManifest())).toBeNull();
+  });
+
+  it("treats a schema that is not an object as undeclared, and the write rule names it", () => {
+    const m = withTools([
+      { name: "a", input_schema: "nope" },
+      { name: "b", input_schema: [] },
+    ]);
+    expect(getDeclaredLocalToolDefinitions(m)).toBeNull();
+    expect(getLocalServerTools(m)).toEqual([{ name: "a" }, { name: "b" }]);
+    expect(findInvalidLocalToolSchemas(m).map((i) => i.path)).toEqual([
+      ["source", "server", "tools", 0, "input_schema"],
+      ["source", "server", "tools", 1, "input_schema"],
+    ]);
+    expect(findInvalidLocalToolSchemas(withTools([{ name: "a", input_schema: schema }]))).toEqual(
+      [],
+    );
   });
 });

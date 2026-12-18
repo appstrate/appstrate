@@ -8,6 +8,7 @@ import {
 } from "@appstrate/afps-shared/companion-files";
 import {
   findCleartextInjectedCredentials,
+  findInvalidLocalToolSchemas,
   findInvalidScopeTokens,
   findNonSnakeCaseIdentityClaimKeys,
   findUnboundedInjectedCredentials,
@@ -90,6 +91,7 @@ export const CONFIG_BY_TYPE: Record<PackageType, PackageTypeConfig> = {
       ...findConnectionlessVariables(manifest),
       ...findInvalidConnectionRequirement(manifest),
       ...findUnexposedDefaultTools(manifest),
+      ...findInvalidLocalToolSchemas(manifest),
       ...findRuntimeBinding(manifest),
       ...findWorkspaceMountCollisions(manifest),
     ],

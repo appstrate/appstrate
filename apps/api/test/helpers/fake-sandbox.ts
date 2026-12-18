@@ -78,6 +78,11 @@ export interface FakeSandboxOptions {
   special?: Record<string, "symlink" | "fifo" | "device">;
   /** Most entries a listing holds before it is cut (`listMaxEntries` otherwise). */
   listMaxEntries?: number;
+  /**
+   * The definitions the server lists for a tool, by integration id then tool name, in place of
+   * `Tool <name>` and an empty object schema.
+   */
+  definitions?: Record<string, Record<string, Pick<Tool, "description" | "inputSchema">>>;
   /** The selected tools a ready spec reports it could not expose, by integration id. */
   unavailable?: Record<string, UnavailableTool[]>;
 }
@@ -230,30 +235,41 @@ export function startFakeSandbox(opts: FakeSandboxOptions = {}): FakeSandbox {
         return {
           ...base,
           state: "ready",
-          tools: [...descriptors(s), ...(opts.rogueTools?.[s.integrationId] ?? [])].map(
-            (descriptor) => ({
+          // The fingerprint is the one of the definition the server lists, as the sidecar's.
+          tools: [
+            ...listings(s).map(({ upstream, descriptor }) => ({
+              descriptor: { ...descriptor },
+              fingerprint: toolDefinitionFingerprint(upstream),
+            })),
+            ...(opts.rogueTools?.[s.integrationId] ?? []).map((descriptor) => ({
               descriptor: { ...descriptor },
               fingerprint: toolDefinitionFingerprint(descriptor),
-            }),
-          ),
+            })),
+          ],
           ...(opts.unavailable?.[s.integrationId]
             ? { unavailable_tools: opts.unavailable[s.integrationId] }
             : {}),
         };
       });
-    const descriptors = (s: IntegrationSpawnSpec): Tool[] =>
+    const listings = (s: IntegrationSpawnSpec): { upstream: Tool; descriptor: Tool }[] =>
       (opts.tools?.[s.integrationId] ?? []).map((tool) => {
         const upstream: Tool = {
           name: tool.name,
           description: `Tool ${tool.name}`,
           inputSchema: { type: "object", properties: {} },
+          ...opts.definitions?.[s.integrationId]?.[tool.name],
         };
-        return withToolIntegration(
-          { ...upstream, name: `${s.namespace}__${tool.name}` },
-          s.integrationId,
+        return {
           upstream,
-        );
+          descriptor: withToolIntegration(
+            { ...upstream, name: `${s.namespace}__${tool.name}` },
+            s.integrationId,
+            upstream,
+          ),
+        };
       });
+    const descriptors = (s: IntegrationSpawnSpec): Tool[] =>
+      listings(s).map(({ descriptor }) => descriptor);
     const mcp = modernMcpHandler({
       tools: specs
         .flatMap((s) =>
