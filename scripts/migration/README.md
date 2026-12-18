@@ -2033,14 +2033,17 @@ applied, becomes entries of its conversation:
 | its outcome (`output-available`, `output-error`, `output-denied`) | a `tool` entry `tool_call_response` (`is_error` on the last two; presentation, duration, acted spaces); a call with no outcome has none                              |
 | assistant `metadata.appstrate.turn.summary`                       | `compaction` step, its `kept_from_entry_id` the entry its kept history starts at                                                                                     |
 | assistant `metadata.appstrate.turn`                               | `turn_end` step, same finish reason and error fields; `tool_step_budget` = the stored one, else the old total cap `maxSteps` minus one                               |
-| `run_notice_<run>` message                                        | assistant entry of its own turn `run_notice_<run>`, no `turn_end`                                                                                                    |
+| `run_notice_<run>` message                                        | assistant entry of its own turn `run_notice_<run>`, closed by a `turn_end` step (`finish_reason` `stop`), as the live notice                                         |
+| assistant `metadata.appstrate.turn` ending in `deadline`          | a `deadline` step before the `turn_end`, as the live engine writes it; the notice the old chat appended as the message's last text part moves to it                  |
 
 A user message opens a turn (`trn_` + 32 hex, hashed from the conversation and the message id, so
 a dry run and the apply mint the same); every assistant message up to the next user message joins
 it. A summary the old reader ignored (its anchor not before it, past its message, or on a tool
 result) is dropped and counted: the next turn replays the whole history, as it did. A message with
 nothing to show is counted and yields nothing. Each entry is validated against the stored schema,
-then bounded as the chat bounds it (each part to 64 KiB, the transcript's part limit). Each entry
+then bounded as the chat bounds it (each part to 64 KiB, the transcript's part limit), then as the
+store bounds it (an entry still over 512 KiB, the entry limit, has its parts bounded again at
+halving budgets until it fits), so the report counts what the store keeps. Each entry
 keeps its message's `created_at`. Each watermark becomes the id of the last entry produced up to
 the message its `seq` named (`turn_end` included), `NULL` before any: a read watermark at or past
 the answer one stays so.
@@ -2052,29 +2055,33 @@ keeps the boot refused, so one row cannot hold an instance down:
   assistant), a part that is not an object, a malformed agent launch, a message whose role is not
   `user` or `assistant` or whose parts are not a list;
 - a part over 64 KiB (a text, a tool's arguments or output) is **bounded to a marker of about 512
-  bytes**, as the chat bounds it. This is permanent once `chat_messages` is dropped: the dry run
-  tells you which conversations are concerned, restore the dump to recover them;
-- a conversation that yields no entry because its messages are empty **converts to nothing**: its
-  read watermarks are cleared and its `chat_messages` rows, which hold nothing, are deleted so the
-  guard stops counting it. One that yields no entry because every part was dropped is
-  unconvertible instead (below): deleting its rows would lose them.
+  bytes**, as the chat bounds it, and an entry still over 512 KiB (a step of many large tool calls)
+  has its parts **bounded again** until it fits, as the store bounds it, counted apart ("bounded to
+  fit an entry"). This is permanent once `chat_messages` is dropped: the dry run tells you which
+  conversations are concerned, restore the dump to recover them;
+- a conversation whose messages hold no part **converts to nothing**: its read watermarks are
+  cleared and its `chat_messages` rows, which hold nothing, are deleted so the guard stops counting
+  it. One that yields no entry from the parts it holds (dropped, inert `data-*`, a lone
+  `step-start`, empty texts) is unconvertible instead (below): deleting its rows would lose them.
 
 Unconvertible, the remaining refusal: a conversation with an entry that is not a stored entry
 once converted (a file part without an attachment URI or media type, a tool part without call id or
-name, a malformed field the schema checks), or whose every part is dropped, has no faithful
-conversion. It is listed by session and
+name, a malformed field the schema checks), or that yields no entry while a message of it holds a
+part, has no faithful conversion. It is listed by session and
 `seq`, with the reason and never the content, and nothing of it is written. It keeps the boot
 refused: fix the row (or delete the conversation) by hand, then re-run.
 
 Each batch is one transaction (`lock_timeout` 5s, `statement_timeout` 300s), each conversation in
 it converted whole, entries and watermarks: one holding an entry is done, and the next run skips
-it. `chat_messages` and `run_logs` are kept untouched for this release (an empty conversation's
-`chat_messages` rows aside); the next one drops them, with this script, its guard entry, the scripts
+it. A failure inside a batch rolls the whole batch back, and the next run converts it again.
+`chat_messages` and `run_logs` are kept untouched for this release (the rows of a conversation whose
+messages hold no part aside); the next one drops them, with this script, its guard entry, the scripts
 it imports (`0055`, `0061`, `0067`, `0072`) and their tests.
 
 `set -a && . ./.env && set +a && bun scripts/migration/0074-unified-transcript.ts [--apply]
 [--batch-size <n>]`; under PGlite, the database named and the app
-stopped (`lib/database-target.ts`). Counts unmeasured: rehearse on a restored production dump and
-record them in the Log.
+stopped (`lib/database-target.ts`). Each batch is bounded (`--batch-size` conversations, inserts of
+at most 500 rows); rehearse the run on a restored production dump before the release, and record
+its counts in the Log.
 
 Rollback: restore the `pg_dump`. Entries written by this release are not read by the previous one.

@@ -246,11 +246,13 @@ until it has run.
   `acted_space_ids`), `file` → `file`. Each turn's entries share a `turn_id` minted from the
   conversation and the user message, and each entry keeps its message's date. The
   `chat_sessions` pointers (`lastAssistantSeq`, `lastReadSeq`) are rewritten to
-  entry ids. A part the live chat would not write is dropped and a part over
-  64 KiB is bounded, both counted per conversation in the script's report.
+  entry ids. A part the live chat would not write is dropped, and a part over
+  64 KiB or an entry over 512 KiB is bounded as the store bounds it, all counted
+  per conversation in the script's report.
 - **One release, one operator step.** Runs and the chat switch in the same
-  release, with one script and one boot-guard entry. The production volume was
-  measured (read-only, aggregates); the batching is sized from it.
+  release, with one script and one boot-guard entry. The script works in bounded
+  batches (one transaction each); the run is rehearsed on a restored production
+  dump before the release.
 - **The following release** drops `run_logs` and `chat_messages`, deletes the
   scripts `0074` imports and the guard entry (`NO_TRANSITIONAL_CODE.md` §4).
 

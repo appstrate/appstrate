@@ -90,6 +90,9 @@ export async function startTranscriptStream(
   params: TranscriptStreamParams,
 ): Promise<() => Promise<void>> {
   const { id, scope, owner, withheld, afterId, send, drained, signal } = params;
+  // Gone before it started (the route closes a stream whose authorization failed before it
+  // starts it): the abort listener below would never fire, and the whole transcript would page.
+  if (signal?.aborted) return () => Promise.resolve();
   const floor = afterId ?? 0;
   const sent = new Set<number>();
   let lastSent = floor;
@@ -115,14 +118,14 @@ export async function startTranscriptStream(
   /** Send every entry stored after the last one sent. */
   const catchUp = async (): Promise<void> => {
     for (;;) {
-      if (stopped) return;
+      if (stopped || signal?.aborted) return;
       const page = await listTranscriptEntries(
         scope,
         owner,
         { afterId: lastSent, limit: PAGE_SIZE },
         withheld,
       );
-      if (stopped) return;
+      if (stopped || signal?.aborted) return;
       for (const entry of page) sendEntry(entry);
       if (page.length < PAGE_SIZE) return;
       await drained();

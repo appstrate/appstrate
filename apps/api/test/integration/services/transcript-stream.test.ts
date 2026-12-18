@@ -93,6 +93,27 @@ describe("startTranscriptStream", () => {
     expect(activeSubscriberCount()).toBe(0);
   });
 
+  it("sends nothing and registers nothing when its subscriber is gone before it starts", async () => {
+    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, filler(450));
+    const abort = new AbortController();
+    abort.abort();
+    const frames: TranscriptStreamFrame[] = [];
+
+    const stop = await startTranscriptStream({
+      id: "transcript-aborted-before",
+      scope: { orgId: ctx.orgId },
+      owner: { runId },
+      withheld: new Set(),
+      afterId: undefined,
+      send: (frame) => frames.push(frame),
+      drained: () => Promise.resolve(),
+      signal: abort.signal,
+    });
+    expect(frames).toHaveLength(0);
+    expect(activeSubscriberCount()).toBe(0);
+    await stop();
+  });
+
   it("does not send the pieces of a message whose entry it sent while paging", async () => {
     await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, filler(200));
     const host = await openTranscriptLive({ runId }, runId);

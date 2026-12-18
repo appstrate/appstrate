@@ -11,9 +11,7 @@ import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/s
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { isTruncationMarker } from "@appstrate/core/bounded-content";
 import {
-  boundTranscriptEntry,
   TRANSCRIPT_ENTRY_BYTE_LIMIT,
-  TRANSCRIPT_PART_BYTE_LIMIT,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
@@ -22,6 +20,7 @@ import { type DbOrTx } from "../../lib/db-helpers.ts";
 import { readsAgentContent } from "../../lib/permissions.ts";
 import type { OrgScope, SpaceScope } from "../../lib/scope.ts";
 import { logger } from "../../lib/logger.ts";
+import { fitTranscriptEntry } from "./transcript-fit.ts";
 
 export type TranscriptStep = Extract<TranscriptEntryBody, { kind: "step" }>;
 
@@ -46,38 +45,19 @@ export function eventRejectedStep(eventType: string, message: string): Transcrip
   return warningStep("event_rejected", message, { event_type: eventType });
 }
 
-/** Smallest part budget the store backstop bounds an entry to. */
-const MIN_PART_BYTES = 256;
-
-function entryBytes(entry: TranscriptEntryBody): number {
-  return Buffer.byteLength(JSON.stringify(entry), "utf8");
-}
-
-/**
- * `entry` with every part within {@link TRANSCRIPT_PART_BYTE_LIMIT} (an entry ingested over HTTP
- * from a remote runner arrives unbounded), then within {@link TRANSCRIPT_ENTRY_BYTE_LIMIT}: bounded
- * again, at halving part budgets, until it fits. Never dropped: an entry no budget fits (thousands
- * of parts) is stored at the smallest.
- */
+/** {@link fitTranscriptEntry}, logged when the entry was over the store's budget. */
 function fitEntry(entry: TranscriptEntryBody, owner: TranscriptOwner): TranscriptEntryBody {
-  const bytes = entryBytes(entry);
-  let budget = TRANSCRIPT_PART_BYTE_LIMIT;
-  let bounded = boundTranscriptEntry(entry, budget);
-  for (; entryBytes(bounded) > TRANSCRIPT_ENTRY_BYTE_LIMIT && budget > MIN_PART_BYTES;) {
-    budget /= 2;
-    bounded = boundTranscriptEntry(entry, budget);
-  }
-  const storedBytes = entryBytes(bounded);
-  if (bytes > TRANSCRIPT_ENTRY_BYTE_LIMIT) {
+  const fitted = fitTranscriptEntry(entry);
+  if (fitted.bytes > TRANSCRIPT_ENTRY_BYTE_LIMIT) {
     logger.warn("transcript entry over the store's budget: bounded", {
       ...owner,
       kind: entry.kind,
-      bytes,
-      storedBytes,
-      partBudgetBytes: budget,
+      bytes: fitted.bytes,
+      storedBytes: fitted.storedBytes,
+      partBudgetBytes: fitted.partBudgetBytes,
     });
   }
-  return bounded;
+  return fitted.entry;
 }
 
 function ownerColumns(owner: TranscriptOwner) {

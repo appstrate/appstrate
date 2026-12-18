@@ -19,17 +19,18 @@
  *
  * Unattended defaults (docs/NO_TRANSITIONAL_CODE.md §2). A conversation is refused only when one
  * of its entries is not a stored entry once converted (a row the chat itself could never have
- * written), or when every part of it is dropped (below): it is listed, nothing of it is written,
- * and it keeps the boot refused until fixed by hand. Everything else converts with a loss the
- * report counts, per conversation:
+ * written), or when it yields no entry while a message of it holds a part (below): it is listed,
+ * nothing of it is written, and it keeps the boot refused until fixed by hand. Everything else
+ * converts with a loss the report counts, per conversation:
  *   - a part or a message the live chat would not write (an unknown or malformed part, a role
  *     other than user and assistant) is dropped;
  *   - a part over the transcript's 64 KiB part limit is bounded to its marker, as the chat bounds
- *     it, which is permanent once `chat_messages` is dropped;
- *   - a conversation that yields no entry because its messages are empty converts to nothing,
- *     its read pointers are cleared and its `chat_messages` rows, which hold nothing, are deleted
- *     so the boot guard stops counting it. One that yields no entry because its parts were dropped
- *     is unconvertible instead: deleting its rows would lose them.
+ *     it, and an entry still over the store's 512 KiB entry limit has its parts bounded again until
+ *     it fits, as the store bounds it: both permanent once `chat_messages` is dropped;
+ *   - a conversation whose messages hold no part converts to nothing, its read pointers are
+ *     cleared and its `chat_messages` rows, which hold nothing, are deleted so the boot guard stops
+ *     counting it. One that yields no entry from parts (dropped, inert or empty) is unconvertible
+ *     instead: deleting its rows would lose them.
  */
 
 import { parseArgs } from "node:util";
@@ -41,10 +42,12 @@ import {
   transcriptEntries,
   type ChatMessageContent,
 } from "@appstrate/db/schema";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
 import {
   appstrateResumeSchema,
+  CHAT_TURN_DEADLINE_MS,
   readAppstrateToolPartMetadata,
 } from "@appstrate/core/chat-turn-metadata";
 import {
@@ -54,6 +57,7 @@ import {
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
+import { fitTranscriptEntry } from "../../apps/api/src/services/state/transcript-fit.ts";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 import { table } from "./lib/report-table.ts";
 import { rewriteFileReads } from "./0055-chat-file-read-receipts.ts";
@@ -109,6 +113,8 @@ export type ConvertedConversation =
       droppedParts: number;
       /** Parts bounded to a marker by the transcript's part limit. */
       truncatedParts: number;
+      /** Parts bounded again so that their entry fits the store's entry limit. */
+      entryBoundedParts: number;
     }
   | { ok: false; problems: ConversationProblem[] };
 
@@ -297,6 +303,23 @@ function assistantEntries(content: ChatMessageContent, losses: Losses) {
   return { entries, projected };
 }
 
+/**
+ * The text the old chat appended to a turn cut by its deadline, now its `deadline` step's. Copied,
+ * not imported (a script never reaches into a module): it is the text the stored rows hold.
+ */
+export const DEADLINE_NOTICE =
+  `⏱️ Ce tour a atteint sa limite de temps (${Math.max(1, Math.round(CHAT_TURN_DEADLINE_MS / 60_000))} minutes) et a été interrompu ici.\n\n` +
+  `Les runs déjà lancés ne sont pas annulés : ils continuent de s'exécuter en arrière-plan. ` +
+  `Envoyez-moi un message pour que je récupère leurs résultats et reprenne le travail où il s'est arrêté.`;
+
+/** `content` without the deadline notice the old chat appended as its last part, if it did. */
+function withoutDeadlineNotice(content: ChatMessageContent): ChatMessageContent {
+  const last = content.parts.at(-1);
+  return field(last, "type") === "text" && field(last, "text") === DEADLINE_NOTICE
+    ? { ...content, parts: content.parts.slice(0, -1) }
+    : content;
+}
+
 /** The finish reason a turn's last assistant entry carries, when replay or a reader reads it there. */
 function turnFinishReason(turn: Json): "error" | "length" | "content_filter" | undefined {
   const mapped = FINISH_REASONS[typeof turn.finishReason === "string" ? turn.finishReason : ""];
@@ -342,7 +365,7 @@ function turnEndData(turn: Json): Json {
   return Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined));
 }
 
-/** How many parts (or step data values) `boundTranscriptEntry` cut. */
+/** How many parts (or step data values) differ between an entry and its bounded form. */
 function countBoundedParts(before: TranscriptEntryBody, after: TranscriptEntryBody): number {
   const pairs: [unknown, unknown][] =
     before.kind === "step"
@@ -374,6 +397,7 @@ export function convertConversation(
   const losses: Losses = { dropped: 0 };
   let emptyMessages = 0;
   let truncatedParts = 0;
+  let entryBoundedParts = 0;
   let openTurn: string | undefined;
   let current = 0;
 
@@ -420,11 +444,11 @@ export function convertConversation(
     current = index;
     const anchor = { first: entries.length, projected: [] as number[] };
     anchors.push(anchor);
-    const { content, messageId } = message;
-    if (
-      !Array.isArray(content.parts) ||
-      (content.role !== "user" && content.role !== "assistant")
-    ) {
+    const { messageId } = message;
+    let { content } = message;
+    const skipped =
+      !Array.isArray(content.parts) || (content.role !== "user" && content.role !== "assistant");
+    if (skipped) {
       losses.dropped += 1;
     } else if (content.role === "user") {
       openTurn = turnIdOf(sessionId, messageId);
@@ -436,9 +460,12 @@ export function convertConversation(
     } else {
       const notice = messageId.startsWith(NOTICE_PREFIX);
       const turnId = notice ? messageId : (openTurn ??= turnIdOf(sessionId, messageId));
+      const turn = notice ? undefined : field(field(content.metadata, "appstrate"), "turn");
+      // The live engine writes the notice as the `deadline` step, not as the message's text.
+      const deadline = isObject(turn) && turn.finishReason === "deadline";
+      if (deadline) content = withoutDeadlineNotice(content);
       const projection = assistantEntries(content, losses);
       anchor.projected = projection.projected.map((offset) => anchor.first + offset);
-      const turn = notice ? undefined : field(field(content.metadata, "appstrate"), "turn");
       const finish = isObject(turn) ? turnFinishReason(turn) : undefined;
       // The turn's last assistant entry says how the turn ended, as the live writer's does.
       const lastAssistant = projection.entries.findLastIndex((e) => e.role === "assistant");
@@ -460,26 +487,40 @@ export function convertConversation(
             plan(turnId, transcriptStep("compaction", "info", data), anchored.entry);
           }
         }
+        if (deadline) {
+          const data = { message: DEADLINE_NOTICE, deadline_ms: CHAT_TURN_DEADLINE_MS };
+          plan(turnId, transcriptStep("deadline", "warn", data));
+        }
         plan(turnId, transcriptStep("turn_end", "info", turnEndData(turn)));
+      } else if (notice && projection.entries.length > 0) {
+        // Closed as the live notice closes its own turn (`appendRunNotice`).
+        plan(turnId, transcriptStep("turn_end", "info", { finish_reason: "stop" }));
       }
     }
-    if (entries.length === anchor.first) emptyMessages += 1;
+    if (!skipped && entries.length === anchor.first) emptyMessages += 1;
     lastEntryUpTo.push(entries.length - 1);
   });
 
-  // Converting it to nothing would lose what was dropped: listed, never deleted.
-  if (entries.length === 0 && losses.dropped > 0) {
+  // Only messages without a part convert to nothing: deleting any other row would lose it.
+  const holding = messages.find(
+    ({ content }) => !Array.isArray(content.parts) || content.parts.length > 0,
+  );
+  if (entries.length === 0 && holding) {
     problems.push({
-      seq: messages[0]?.seq ?? 0,
-      reason: `every part is one the transcript does not hold (${losses.dropped} dropped)`,
+      seq: holding.seq,
+      reason: `no part converts to an entry (${losses.dropped} dropped, the rest inert or empty)`,
     });
   }
   entries.forEach((planned, index) => {
     const parsed = transcriptEntryBodySchema.safeParse(planned.entry);
     if (parsed.success) {
-      const bounded = boundTranscriptEntry(parsed.data, TRANSCRIPT_PART_BYTE_LIMIT);
-      truncatedParts += countBoundedParts(parsed.data, bounded);
-      planned.entry = bounded;
+      // Bounded as the chat bounds it, then fitted as the store will (it refits nothing more).
+      const safe = toPgSafe(parsed.data);
+      const bounded = boundTranscriptEntry(safe, TRANSCRIPT_PART_BYTE_LIMIT);
+      const fitted = fitTranscriptEntry(bounded).entry;
+      truncatedParts += countBoundedParts(safe, bounded);
+      entryBoundedParts += countBoundedParts(bounded, fitted);
+      planned.entry = fitted;
       return;
     }
     const seq = messages[planned.message]?.seq ?? 0;
@@ -495,6 +536,7 @@ export function convertConversation(
     droppedSummaries,
     droppedParts: losses.dropped,
     truncatedParts,
+    entryBoundedParts,
   };
 }
 
@@ -509,10 +551,17 @@ export interface UnifiedTranscriptResult {
   droppedParts: number;
   /** Parts bounded to a marker by the transcript's part limit (permanent). */
   truncatedParts: number;
-  /** Conversations of empty messages only, converted to nothing; their `chat_messages` rows are deleted. */
+  /** Parts bounded again so that their entry fits the store's entry limit (permanent). */
+  entryBoundedParts: number;
+  /** Conversations of messages without parts, converted to nothing; their `chat_messages` rows are deleted. */
   emptyConversations: number;
   /** The conversations a loss touched, capped at {@link AFFECTED_LISTED}. */
-  affected: { sessionId: string; truncatedParts: number; droppedParts: number }[];
+  affected: {
+    sessionId: string;
+    truncatedParts: number;
+    entryBoundedParts: number;
+    droppedParts: number;
+  }[];
   unconvertible: { sessionId: string; problems: ConversationProblem[] }[];
 }
 
@@ -552,6 +601,7 @@ export async function runUnifiedTranscript(options: {
     droppedSummaries: 0,
     droppedParts: 0,
     truncatedParts: 0,
+    entryBoundedParts: 0,
     emptyConversations: 0,
     affected: [],
     unconvertible: [],
@@ -626,13 +676,16 @@ export async function runUnifiedTranscript(options: {
     result.droppedSummaries += converted.droppedSummaries.length;
     result.droppedParts += converted.droppedParts;
     result.truncatedParts += converted.truncatedParts;
-    if (converted.droppedParts > 0 || converted.truncatedParts > 0) {
+    result.entryBoundedParts += converted.entryBoundedParts;
+    const { droppedParts, truncatedParts, entryBoundedParts } = converted;
+    if (droppedParts > 0 || truncatedParts > 0 || entryBoundedParts > 0) {
       affectedCount += 1;
       if (result.affected.length < AFFECTED_LISTED) {
         result.affected.push({
           sessionId: session.id,
-          truncatedParts: converted.truncatedParts,
-          droppedParts: converted.droppedParts,
+          truncatedParts,
+          entryBoundedParts,
+          droppedParts,
         });
       }
     }
@@ -719,6 +772,7 @@ export async function runUnifiedTranscript(options: {
       "summaries dropped",
       "parts dropped",
       "parts truncated",
+      "parts bounded to fit an entry",
       "empty conversations",
       "unconvertible",
     ],
@@ -730,6 +784,7 @@ export async function runUnifiedTranscript(options: {
         String(result.droppedSummaries),
         String(result.droppedParts),
         String(result.truncatedParts),
+        String(result.entryBoundedParts),
         String(result.emptyConversations),
         String(result.unconvertible.length),
       ],
@@ -737,9 +792,12 @@ export async function runUnifiedTranscript(options: {
   ).forEach(out);
   if (affectedCount > 0) {
     const more = affectedCount > result.affected.length ? ` (first ${result.affected.length})` : "";
-    out(`conversations with parts dropped or truncated: ${affectedCount}${more}`);
+    out(`conversations with parts dropped or bounded: ${affectedCount}${more}`);
     for (const row of result.affected) {
-      out(`  ${row.sessionId}: ${row.truncatedParts} truncated, ${row.droppedParts} dropped`);
+      out(
+        `  ${row.sessionId}: ${row.truncatedParts} truncated, ` +
+          `${row.entryBoundedParts} bounded to fit an entry, ${row.droppedParts} dropped`,
+      );
     }
   }
   if (result.unconvertible.length > 0) {

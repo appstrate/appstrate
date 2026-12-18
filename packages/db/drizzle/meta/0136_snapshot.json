@@ -12484,7 +12484,7 @@
         },
         "transcript_entries_kind_matches_entry": {
           "name": "transcript_entries_kind_matches_entry",
-          "value": "kind = (entry ->> 'kind')"
+          "value": "kind IS NOT DISTINCT FROM (entry ->> 'kind')"
         }
       },
       "isRLSEnabled": false

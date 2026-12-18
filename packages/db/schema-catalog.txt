@@ -1186,7 +1186,7 @@ constraint spaces spaces_pkey PRIMARY KEY (id)
 constraint spaces spaces_visibility_valid CHECK ((visibility = ANY (ARRAY['open'::text, 'closed'::text, 'private'::text])))
 constraint storage_deletion_jobs storage_deletion_jobs_pkey PRIMARY KEY (id)
 constraint transcript_entries transcript_entries_chat_session_id_org_id_fk FOREIGN KEY (chat_session_id, org_id) REFERENCES chat_sessions(id, org_id) ON DELETE CASCADE
-constraint transcript_entries transcript_entries_kind_matches_entry CHECK ((kind = (entry ->> 'kind'::text)))
+constraint transcript_entries transcript_entries_kind_matches_entry CHECK ((NOT (kind IS DISTINCT FROM (entry ->> 'kind'::text))))
 constraint transcript_entries transcript_entries_kind_valid CHECK ((kind = ANY (ARRAY['message'::text, 'step'::text])))
 constraint transcript_entries transcript_entries_one_owner CHECK (((run_id IS NULL) <> (chat_session_id IS NULL)))
 constraint transcript_entries transcript_entries_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE

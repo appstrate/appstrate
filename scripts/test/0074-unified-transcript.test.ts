@@ -6,7 +6,7 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   chatMessages,
@@ -16,13 +16,17 @@ import {
   type ChatMessageContent,
 } from "@appstrate/db/schema";
 import {
+  TRANSCRIPT_ENTRY_BYTE_LIMIT,
   TRANSCRIPT_PART_BYTE_LIMIT,
   transcriptEntryBodySchema,
   type TranscriptEntry,
 } from "@appstrate/core/transcript";
+import { isTruncationMarker } from "@appstrate/core/bounded-content";
 import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
+import { CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
 import {
   convertConversation,
+  DEADLINE_NOTICE,
   runUnifiedTranscript,
   type StoredChatMessage,
 } from "../migration/0074-unified-transcript.ts";
@@ -188,6 +192,21 @@ const text = (role: string, value: string): ChatMessageContent => ({
   parts: [{ type: "text", text: value }],
 });
 
+/** One step of ten tool calls of about 60 KiB each: every part under the part limit, the entry over its own. */
+const wideStep: ChatMessageContent = {
+  role: "assistant",
+  parts: [
+    { type: "step-start" },
+    ...Array.from({ length: 10 }, (_, i) => ({
+      type: "tool-write",
+      toolCallId: `w${i}`,
+      state: "output-available",
+      input: { body: "y".repeat(60 * 1024) },
+      output: "ok",
+    })),
+  ],
+};
+
 const m = (seq: number, messageId: string, content: ChatMessageContent): StoredChatMessage => ({
   seq,
   messageId,
@@ -298,6 +317,8 @@ describe("convertConversation (0074)", () => {
         },
       },
       expect.objectContaining({ role: "assistant", finish_reason: "stop" }),
+      // A notice closes its own turn, as the live one does.
+      { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
       {
         kind: "message",
         role: "user",
@@ -328,15 +349,15 @@ describe("convertConversation (0074)", () => {
         },
       },
     ]);
-    expect(converted.entries[11]!.keptFrom).toBe(9);
-    expect(converted.lastEntryUpTo).toEqual([0, 7, 8, 9, 12]);
+    expect(converted.entries[12]!.keptFrom).toBe(10);
+    expect(converted.lastEntryUpTo).toEqual([0, 7, 9, 10, 13]);
 
     const turns = converted.entries.map((planned) => planned.turnId);
     expect(new Set(turns.slice(0, 8)).size).toBe(1);
     expect(turns[0]).toMatch(/^trn_[0-9a-f]{32}$/);
-    expect(turns[8]).toBe("run_notice_run_1");
-    expect(new Set(turns.slice(9)).size).toBe(1);
-    expect(turns[9]).not.toBe(turns[0]);
+    expect(turns.slice(8, 10)).toEqual(["run_notice_run_1", "run_notice_run_1"]);
+    expect(new Set(turns.slice(10)).size).toBe(1);
+    expect(turns[10]).not.toBe(turns[0]);
     // The same conversation mints the same turn ids, so a dry run shows what the apply writes.
     const again = convertConversation("chs_x", [m(1, "u1", userWithFile("spc_1"))]);
     expect(again.ok && again.entries[0]!.turnId).toBe(turns[0]!);
@@ -426,6 +447,8 @@ describe("convertConversation (0074)", () => {
     ]);
     if (!converted.ok) throw new Error(JSON.stringify(converted.problems));
     expect(converted.droppedParts).toBe(5);
+    // The skipped system message is a dropped one, not an empty one too.
+    expect(converted.emptyMessages).toBe(0);
     expect(converted.entries.map((planned) => planned.entry)).toMatchObject([
       { role: "user", parts: [{ type: "text", content: "Salut" }] },
       { role: "assistant", parts: [{ type: "text", content: "Oui" }] },
@@ -439,13 +462,31 @@ describe("convertConversation (0074)", () => {
     expect(converted).toMatchObject({ ok: false, problems: [{ seq: 4 }] });
   });
 
-  it("converts a conversation of empty messages to nothing", () => {
-    expect(convertConversation("chs_x", [m(7, "x", text("user", ""))])).toMatchObject({
+  it("converts a conversation of messages without parts to nothing", () => {
+    const converted = convertConversation("chs_x", [
+      m(7, "x", { role: "user", parts: [] }),
+      m(8, "y", { role: "assistant", parts: [] }),
+    ]);
+    expect(converted).toMatchObject({
       ok: true,
       entries: [],
-      lastEntryUpTo: [-1],
-      emptyMessages: 1,
+      lastEntryUpTo: [-1, -1],
+      emptyMessages: 2,
     });
+  });
+
+  it("refuses a conversation whose parts are all inert or empty, instead of converting it to nothing", () => {
+    for (const content of [
+      text("user", ""),
+      { role: "user", parts: [retired] },
+      { role: "assistant", parts: [{ type: "step-start" }] },
+    ]) {
+      const converted = convertConversation("chs_x", [
+        m(3, "e", { role: "user", parts: [] }),
+        m(4, "x", content),
+      ]);
+      expect(converted).toMatchObject({ ok: false, problems: [{ seq: 4 }] });
+    }
   });
 
   it("counts the parts the transcript's part limit bounds", () => {
@@ -468,6 +509,70 @@ describe("convertConversation (0074)", () => {
     ]);
     if (!converted.ok) throw new Error(JSON.stringify(converted.problems));
     expect(converted.truncatedParts).toBe(2);
+  });
+
+  it("bounds an entry over the store's entry limit as the store does, and counts it", () => {
+    const converted = convertConversation("chs_x", [
+      m(1, "u1", text("user", "a")),
+      m(2, "a1", wideStep),
+    ]);
+    if (!converted.ok) throw new Error(JSON.stringify(converted.problems));
+    expect(converted.truncatedParts).toBe(0);
+    expect(converted.entryBoundedParts).toBe(10);
+    const step = converted.entries[1]!.entry;
+    expect(Buffer.byteLength(JSON.stringify(step))).toBeLessThanOrEqual(
+      TRANSCRIPT_ENTRY_BYTE_LIMIT,
+    );
+    if (step.kind !== "message" || step.role !== "assistant") throw new Error("not the step");
+    for (const part of step.parts) {
+      expect(part.type === "tool_call" && isTruncationMarker(part.arguments)).toBe(true);
+    }
+  });
+
+  it("writes a run notice's turn_end, and a deadline turn's deadline step", () => {
+    const converted = convertConversation("chs_x", [
+      m(1, "u1", text("user", "a")),
+      m(2, "a1", {
+        role: "assistant",
+        parts: [
+          { type: "step-start" },
+          { type: "text", text: "Je commence" },
+          { type: "text", text: DEADLINE_NOTICE },
+        ],
+        metadata: { appstrate: { turn: { finishReason: "deadline", stepCount: 1 } } },
+      }),
+      m(3, "run_notice_run_9", text("assistant", "📦 fini")),
+    ]);
+    if (!converted.ok) throw new Error(JSON.stringify(converted.problems));
+    expect(converted.entries.map((planned) => planned.entry)).toEqual([
+      expect.objectContaining({ role: "user" }),
+      // The notice text is the step's now, not the message's.
+      {
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "text", content: "Je commence" }],
+        finish_reason: "stop",
+      },
+      {
+        kind: "step",
+        type: "deadline",
+        level: "warn",
+        data: {
+          message: DEADLINE_NOTICE,
+          deadline_ms: CHAT_TURN_DEADLINE_MS,
+        },
+      },
+      expect.objectContaining({
+        type: "turn_end",
+        data: { finish_reason: "deadline", step_count: 1 },
+      }),
+      expect.objectContaining({ role: "assistant", parts: [{ type: "text", content: "📦 fini" }] }),
+      { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
+    ]);
+    expect(converted.entries.slice(-2).map((planned) => planned.turnId)).toEqual([
+      "run_notice_run_9",
+      "run_notice_run_9",
+    ]);
   });
 
   it("writes the turn's real finish reason on its last assistant entry", () => {
@@ -590,7 +695,7 @@ describe("0074 — conversations converted, run logs kept", () => {
     expect(await pending()).toBe(2);
 
     // The dry run counts what the apply writes, and writes nothing.
-    const counts = { conversations: 2, entries: 13 + 2, unconvertible: [] };
+    const counts = { conversations: 2, entries: 14 + 2, unconvertible: [] };
     expect(await run(false)).toMatchObject(counts);
     expect(lines.at(-1)).toContain("DRY RUN");
     expect(await db.$count(transcriptEntries)).toBe(0);
@@ -605,17 +710,18 @@ describe("0074 — conversations converted, run logs kept", () => {
     expect(await db.$count(chatMessages)).toBe(7);
 
     const entries = await entriesOf(sessionId);
-    expect(entries).toHaveLength(13);
+    expect(entries).toHaveLength(14);
     expect(entries[8]!.turnId).toBe(`run_notice_${done.id}`);
     expect(JSON.stringify(entries[8])).toContain(
       `](/o/${ctx.orgId}/s/${ctx.defaultSpaceId}/agents/@mig0074/triage/runs/${done.id})`,
     );
-    expect(entries[11]).toMatchObject({
+    expect(entries[9]).toMatchObject({ type: "turn_end", turnId: `run_notice_${done.id}` });
+    expect(entries[12]).toMatchObject({
       type: "compaction",
-      data: { kept_from_entry_id: entries[9]!.id },
+      data: { kept_from_entry_id: entries[10]!.id },
     });
     const session = await sessionRow(sessionId);
-    expect(session.lastAnswerEntryId).toBe(Number(entries[12]!.id));
+    expect(session.lastAnswerEntryId).toBe(Number(entries[13]!.id));
     expect(session.lastReadEntryId).toBe(Number(entries[7]!.id));
     // A user message alone has no answer entry of its own: the watermark names the user entry.
     const aheadEntries = await entriesOf(readAhead);
@@ -627,7 +733,7 @@ describe("0074 — conversations converted, run logs kept", () => {
     // The chat's replay reads the converted history: the summary, then the launch on.
     const bodies = entries.map(({ turnId: _turn, ...entry }) => entry as TranscriptEntry);
     const checkpoint = resolveSummaryCheckpoint(bodies);
-    expect(checkpoint).toEqual({ startIndex: 9, text: "Résumé", tokensBefore: 5000 });
+    expect(checkpoint).toEqual({ startIndex: 10, text: "Résumé", tokensBefore: 5000 });
     const options = {
       estimateTokens: () => 10,
       baseTokens: 0,
@@ -639,7 +745,7 @@ describe("0074 — conversations converted, run logs kept", () => {
       checkpoint: { ...checkpoint!, summaryTokens: 10 },
     });
     expect(replayed.summary).toEqual({ text: "Résumé", tokensBefore: 5000 });
-    expect(replayed.origins[0]).toBe(entries[9]!.id);
+    expect(replayed.origins[0]).toBe(entries[10]!.id);
     const whole = buildConversationHistory(bodies, model, options);
     expect(whole.toolCallCount).toBe(4);
     expect(whole.toolResultCount).toBeGreaterThanOrEqual(3);
@@ -759,10 +865,13 @@ describe("0074 — conversations converted, run logs kept", () => {
         } as unknown as ChatMessageContent,
       },
     ]);
-    const empty = await seedConversation([{ messageId: "u2", content: text("user", "") }], {
-      answer: 1,
-      read: 1,
-    });
+    const empty = await seedConversation(
+      [{ messageId: "u2", content: { role: "user", parts: [] } }],
+      {
+        answer: 1,
+        read: 1,
+      },
+    );
     expect(await pending()).toBe(2);
     expect(await run(false)).toMatchObject({ truncatedParts: 1, droppedParts: 1 });
 
@@ -774,7 +883,9 @@ describe("0074 — conversations converted, run logs kept", () => {
       emptyConversations: 1,
       affected: [{ sessionId: lossy, truncatedParts: 1, droppedParts: 1 }],
     });
-    expect(lines.join("\n")).toContain(`${lossy}: 1 truncated, 1 dropped`);
+    expect(lines.join("\n")).toContain(
+      `${lossy}: 1 truncated, 0 bounded to fit an entry, 1 dropped`,
+    );
     expect(await pending()).toBe(0);
     expect(await entriesOf(empty)).toHaveLength(0);
     expect(await sessionRow(empty)).toMatchObject({
@@ -782,5 +893,69 @@ describe("0074 — conversations converted, run logs kept", () => {
       lastReadEntryId: null,
     });
     expect(await db.$count(chatMessages, eq(chatMessages.sessionId, empty))).toBe(0);
+  });
+
+  it("reports the parts the store's entry limit bounds, in the dry run and the apply", async () => {
+    const wide = await seedConversation([
+      { messageId: "u1", content: text("user", "a") },
+      { messageId: "a1", content: wideStep },
+    ]);
+    const line = `${wide}: 0 truncated, 10 bounded to fit an entry, 0 dropped`;
+    expect(await run(false)).toMatchObject({ entryBoundedParts: 10, truncatedParts: 0 });
+    expect(lines.join("\n")).toContain(line);
+    lines.length = 0;
+    expect(await run(true)).toMatchObject({
+      entryBoundedParts: 10,
+      affected: [{ sessionId: wide, entryBoundedParts: 10 }],
+    });
+    expect(lines.join("\n")).toContain(line);
+    // What the store kept is what was reported.
+    const [, step] = await entriesOf(wide);
+    if (step?.kind !== "message" || step.role !== "assistant") throw new Error("not the step");
+    expect(
+      step.parts.filter((part) => "arguments" in part && isTruncationMarker(part.arguments)),
+    ).toHaveLength(10);
+  });
+
+  it("keeps an unconvertible conversation's messages, and its refusal", async () => {
+    const inert = await seedConversation([
+      { messageId: "u1", content: { role: "user", parts: [retired] } },
+      { messageId: "a1", content: { role: "assistant", parts: [{ type: "step-start" }] } },
+    ]);
+    expect(await run(true).catch((error: Error) => error)).toBeInstanceOf(Error);
+    expect(lines.join("\n")).toContain(`${inert} seq`);
+    expect(await db.$count(chatMessages, eq(chatMessages.sessionId, inert))).toBe(2);
+    expect(await entriesOf(inert)).toHaveLength(0);
+    expect(await pending()).toBe(1);
+  });
+
+  it("rolls a batch back whole when it fails inside its transaction, and converts it on the rerun", async () => {
+    const ids = [];
+    for (const value of ["a", "b", "c"]) {
+      ids.push(await seedConversation(simple(value), { answer: 2, read: 1 }));
+    }
+    const before = await Promise.all(ids.map(sessionRow));
+    // The batch fails once two of its conversations are written, whatever their order.
+    await db.execute(sql`CREATE FUNCTION mig0074_fail() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF (SELECT count(*) FROM transcript_entries) >= 4 THEN RAISE EXCEPTION 'killed'; END IF;
+        RETURN NEW;
+      END $$`);
+    await db.execute(sql`CREATE TRIGGER mig0074_fail BEFORE INSERT ON transcript_entries
+      FOR EACH ROW EXECUTE FUNCTION mig0074_fail()`);
+    try {
+      const failure = await run(true, { batchSize: 3 }).catch((error: Error) => error);
+      expect(String((failure as Error).cause)).toContain("killed");
+    } finally {
+      await db.execute(sql`DROP TRIGGER mig0074_fail ON transcript_entries`);
+      await db.execute(sql`DROP FUNCTION mig0074_fail()`);
+    }
+    expect(await db.$count(transcriptEntries)).toBe(0);
+    expect(await Promise.all(ids.map(sessionRow))).toEqual(before);
+    expect(await pending()).toBe(3);
+
+    expect(await run(true, { batchSize: 3 })).toMatchObject({ conversations: 3, entries: 6 });
+    for (const id of ids) expect(await entriesOf(id)).toHaveLength(2);
+    expect(await pending()).toBe(0);
   });
 });

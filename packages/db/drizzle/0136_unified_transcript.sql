@@ -40,7 +40,7 @@ CREATE TABLE "transcript_entries" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "transcript_entries_one_owner" CHECK ((run_id IS NULL) <> (chat_session_id IS NULL)),
 	CONSTRAINT "transcript_entries_kind_valid" CHECK (kind IN ('message', 'step')),
-	CONSTRAINT "transcript_entries_kind_matches_entry" CHECK (kind = (entry ->> 'kind'))
+	CONSTRAINT "transcript_entries_kind_matches_entry" CHECK (kind IS NOT DISTINCT FROM (entry ->> 'kind'))
 );
 --> statement-breakpoint
 ALTER TABLE "transcript_entries" ADD CONSTRAINT "transcript_entries_org_id_organizations_id_fk" FOREIGN KEY ("org_id") REFERENCES "public"."organizations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

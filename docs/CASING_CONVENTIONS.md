@@ -259,7 +259,7 @@ Two vocabularies of side stay distinct on purpose: `provided_by: organization|me
 
 `notifications.payload` of a `credential_needs_reconnection` row: `packageId` (4b), `integration_name`, `label`, `cause`, `connection_id` (absent when not recorded).
 
-**Retired, read by no route**: `run_logs.data` and `chat_messages.content` (an AI SDK `UIMessage` with Appstrate metadata) are kept, untouched, for one release; the data script `scripts/migration/0074-unified-transcript.ts` reads the latter to convert it into transcript entries, and nothing else reads or writes either. The following release drops both tables.
+**Retired, read by no route**: `run_logs.data` and `chat_messages.content` (an AI SDK `UIMessage` with Appstrate metadata) are kept for one release; the data script `scripts/migration/0074-unified-transcript.ts` reads the latter to convert it into transcript entries and deletes only the rows of a conversation whose messages hold no part, and nothing else reads or writes either. The following release drops both tables.
 
 **Opaque, producer-defined** (client- or agent-supplied, returned verbatim): `runs.input`, `runs.result`, `runs.checkpoint`, `package_schedules.input`, `runs.context_snapshot` (caller-supplied environment metadata), `end_users.metadata`, `package_persistence.content`. Manifests (`packages.draft_manifest`, `package_versions.manifest`) are AFPS, hence snake_case by Zone 1. `integration_tool_approvals.definition` is an MCP tool descriptor kept as the server listed it (third-party vocabulary: camelCase `inputSchema`, `outputSchema`, `annotations`), returned as-is, never re-keyed; the same descriptor sits in `integration_tool_snapshots.tools[].definition`.
 

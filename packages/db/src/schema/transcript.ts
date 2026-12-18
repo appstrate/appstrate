@@ -32,9 +32,9 @@ export const transcriptEntries = pgTable(
     runId: text("run_id"),
     chatSessionId: text("chat_session_id"),
     /**
-     * The turn the entry belongs to: the run id for a run's entries (a run notice is
-     * `run_notice_<run id>`), `trn_<32 hex>` for a live chat turn, the stored message id for an
-     * entry migrated from `chat_messages`.
+     * The turn the entry belongs to: the run id for a run's entries; in a conversation,
+     * `trn_<32 hex>` for a chat turn (one migrated from `chat_messages` by script 0074 hashes it
+     * from the conversation and message ids) and `run_notice_<run id>` for a run's notice.
      */
     turnId: text("turn_id").notNull(),
     kind: text("kind").notNull().$type<TranscriptEntryBody["kind"]>(),
@@ -68,7 +68,10 @@ export const transcriptEntries = pgTable(
     }).onDelete("cascade"),
     check("transcript_entries_one_owner", sql`(run_id IS NULL) <> (chat_session_id IS NULL)`),
     check("transcript_entries_kind_valid", sql`kind IN ('message', 'step')`),
-    // `kind` is the indexable copy of the entry's own discriminator.
-    check("transcript_entries_kind_matches_entry", sql`kind = (entry ->> 'kind')`),
+    // `kind` is the indexable copy of the entry's own discriminator; an entry without one fails.
+    check(
+      "transcript_entries_kind_matches_entry",
+      sql`kind IS NOT DISTINCT FROM (entry ->> 'kind')`,
+    ),
   ],
 );
