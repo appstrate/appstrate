@@ -2,7 +2,7 @@
 
 /**
  * Migration `0074`: every conversation stored as `chat_messages` becomes the transcript entries
- * the chat writes now, its read watermarks become entry ids, and the run log rows are deleted.
+ * the chat writes now, its read watermarks become entry ids; the run log rows are left alone.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -15,7 +15,12 @@ import {
   transcriptEntries,
   type ChatMessageContent,
 } from "@appstrate/db/schema";
-import { transcriptEntryBodySchema, type TranscriptEntry } from "@appstrate/core/transcript";
+import {
+  TRANSCRIPT_PART_BYTE_LIMIT,
+  transcriptEntryBodySchema,
+  type TranscriptEntry,
+} from "@appstrate/core/transcript";
+import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import {
   convertConversation,
   runUnifiedTranscript,
@@ -187,6 +192,7 @@ const m = (seq: number, messageId: string, content: ChatMessageContent): StoredC
   seq,
   messageId,
   content,
+  createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, seq)),
 });
 
 /** The conversation both suites convert, by message id. */
@@ -286,7 +292,7 @@ describe("convertConversation (0074)", () => {
           model_label: "Claude",
           connection_label: "Perso",
           step_count: 3,
-          tool_step_budget: 20,
+          tool_step_budget: 19,
           tool_step_budget_reached: false,
           context: { tokens: 100, window: 1000, compact_at: 800 },
         },
@@ -314,7 +320,7 @@ describe("convertConversation (0074)", () => {
         data: {
           finish_reason: "error",
           step_count: 1,
-          tool_step_budget: 20,
+          tool_step_budget: 19,
           tool_step_budget_reached: false,
           error_category: "rate_limited",
           error_retryable: true,
@@ -387,30 +393,124 @@ describe("convertConversation (0074)", () => {
     ]);
   });
 
-  it.each([
-    [
-      "an unknown part type",
-      { role: "assistant", parts: [{ type: "source-url", url: "https://x" }] },
-      'assistant part 0 has the unknown type "source-url"',
-    ],
-    [
-      "a file part without an attachment URI",
-      { role: "user", parts: [{ type: "file", url: "https://x", mediaType: "a/b" }] },
-      "entry 0 is not a stored entry (parts.0.uri)",
-    ],
-    ["no entry", text("user", ""), "it yields no entry"],
-  ])("refuses a conversation with %s, naming the row", (_, content, reason) => {
-    expect(convertConversation("chs_x", [m(7, "x", content as ChatMessageContent)])).toEqual({
+  it("refuses a file part without an attachment URI, naming the row", () => {
+    const content = {
+      role: "user",
+      parts: [{ type: "file", url: "https://x", mediaType: "a/b" }],
+    } as ChatMessageContent;
+    expect(convertConversation("chs_x", [m(7, "x", content)])).toEqual({
       ok: false,
-      problems: [{ seq: 7, reason }],
+      problems: [{ seq: 7, reason: "entry 0 is not a stored entry (parts.0.uri)" }],
     });
+  });
+
+  it("drops what the live chat would not write, and counts it", () => {
+    const converted = convertConversation("chs_x", [
+      m(1, "u1", {
+        role: "user",
+        parts: [
+          { type: "text", text: "Salut" },
+          { type: "source-url", url: "https://x" },
+          "not an object",
+          { type: AGENT_PROMPT_PART_TYPE, data: { nope: true } },
+        ],
+      } as unknown as ChatMessageContent),
+      m(2, "a1", {
+        role: "assistant",
+        parts: [
+          { type: "source-url", url: "https://x" },
+          { type: "text", text: "Oui" },
+        ],
+      }),
+      m(3, "s1", { role: "system", parts: [{ type: "text", text: "x" }] }),
+    ]);
+    if (!converted.ok) throw new Error(JSON.stringify(converted.problems));
+    expect(converted.droppedParts).toBe(5);
+    expect(converted.entries.map((planned) => planned.entry)).toMatchObject([
+      { role: "user", parts: [{ type: "text", content: "Salut" }] },
+      { role: "assistant", parts: [{ type: "text", content: "Oui" }] },
+    ]);
+  });
+
+  it("converts a conversation that yields no entry to nothing", () => {
+    expect(convertConversation("chs_x", [m(7, "x", text("user", ""))])).toMatchObject({
+      ok: true,
+      entries: [],
+      lastEntryUpTo: [-1],
+      emptyMessages: 1,
+    });
+  });
+
+  it("counts the parts the transcript's part limit bounds", () => {
+    const big = "x".repeat(TRANSCRIPT_PART_BYTE_LIMIT + 10);
+    const converted = convertConversation("chs_x", [
+      m(1, "u1", text("user", "a")),
+      m(2, "a1", {
+        role: "assistant",
+        parts: [
+          { type: "text", text: big },
+          {
+            type: "tool-search",
+            toolCallId: "c1",
+            state: "output-available",
+            input: {},
+            output: { blob: big },
+          },
+        ],
+      }),
+    ]);
+    if (!converted.ok) throw new Error(JSON.stringify(converted.problems));
+    expect(converted.truncatedParts).toBe(2);
+  });
+
+  it("writes the turn's real finish reason on its last assistant entry", () => {
+    const ended = (reason: string): ChatMessageContent => ({
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        { type: "text", text: "A" },
+        { type: "step-start" },
+        { type: "text", text: "B" },
+      ],
+      metadata: {
+        appstrate: { turn: { finishReason: reason, maxSteps: 30, maxStepsReached: false } },
+      },
+    });
+    const finishes = (reason: string) => {
+      const converted = convertConversation("chs_x", [m(1, "a1", ended(reason))]);
+      if (!converted.ok) throw new Error(JSON.stringify(converted.problems));
+      return converted.entries.flatMap(({ entry }) =>
+        entry.kind === "message" && entry.role === "assistant" ? [entry.finish_reason] : [],
+      );
+    };
+    expect(finishes("error")).toEqual(["stop", "error"]);
+    expect(finishes("length")).toEqual(["stop", "length"]);
+    expect(finishes("stop")).toEqual(["stop", "stop"]);
+  });
+
+  it("maps the old total step cap to the tool budget, which is one less", () => {
+    const budgetOf = (turn: Record<string, unknown>) => {
+      const converted = convertConversation("chs_x", [
+        m(1, "a1", {
+          role: "assistant",
+          parts: [{ type: "text", text: "A" }],
+          metadata: { appstrate: { turn: { maxStepsReached: false, ...turn } } },
+        }),
+      ]);
+      if (!converted.ok) throw new Error(JSON.stringify(converted.problems));
+      const end = converted.entries.at(-1)!.entry;
+      return end.kind === "step" ? end.data["tool_step_budget"] : undefined;
+    };
+    expect(budgetOf({ maxSteps: 30 })).toBe(29);
+    expect(budgetOf({ maxSteps: 30, toolStepBudget: 29 })).toBe(29);
+    expect(budgetOf({ maxSteps: 20, toolStepBudget: 15 })).toBe(15);
   });
 });
 
-describe("0074 — conversations converted, run logs deleted", () => {
+describe("0074 — conversations converted, run logs kept", () => {
   let ctx: TestContext;
   const lines: string[] = [];
-  const run = (apply: boolean, extra: { batchSize?: number; runLogsBatchSize?: number } = {}) =>
+  const run = (apply: boolean, extra: { batchSize?: number } = {}) =>
     runUnifiedTranscript({ apply, out: (line) => lines.push(line), ...extra });
 
   const entriesOf = async (sessionId: string) =>
@@ -480,21 +580,21 @@ describe("0074 — conversations converted, run logs deleted", () => {
     const readAhead = await seedConversation(simple("x"), { answer: 1, read: 2 });
     for (let i = 0; i < 3; i += 1) await seedRunLog({ runId: done.id, orgId: ctx.orgId });
     const before = await sessionRow(sessionId);
-    expect(await pending()).toBe(2 + 3);
+    expect(await pending()).toBe(2);
 
     // The dry run counts what the apply writes, and writes nothing.
-    const counts = { conversations: 2, entries: 13 + 2, unconvertible: [], runLogs: 3 };
+    const counts = { conversations: 2, entries: 13 + 2, unconvertible: [] };
     expect(await run(false)).toMatchObject(counts);
     expect(lines.at(-1)).toContain("DRY RUN");
     expect(await db.$count(transcriptEntries)).toBe(0);
     expect(await db.$count(runLogs)).toBe(3);
     expect(await sessionRow(sessionId)).toEqual(before);
 
-    expect(await run(true, { runLogsBatchSize: 2 })).toMatchObject(counts);
+    expect(await run(true)).toMatchObject(counts);
     expect(lines).toContain("0074: APPLIED — committed.");
     expect(await pending()).toBe(0);
-    expect(await db.$count(runLogs)).toBe(0);
-    // Not dropped: the next release does.
+    // Neither is dropped nor deleted: the next release does.
+    expect(await db.$count(runLogs)).toBe(3);
     expect(await db.$count(chatMessages)).toBe(7);
 
     const entries = await entriesOf(sessionId);
@@ -569,7 +669,7 @@ describe("0074 — conversations converted, run logs deleted", () => {
     // Increasing ids in conversation order, the first batch's left as they were.
     expect((await entryIds()).slice(0, 4)).toEqual(firstIds);
 
-    expect(await run(true)).toMatchObject({ conversations: 0, entries: 0, runLogs: 0 });
+    expect(await run(true)).toMatchObject({ conversations: 0, entries: 0 });
     expect(await db.$count(transcriptEntries)).toBe(10);
   });
 
@@ -602,7 +702,13 @@ describe("0074 — conversations converted, run logs deleted", () => {
 
   it("leaves an unconvertible conversation pending and lists it, converting the others", async () => {
     const bad = await seedConversation([
-      { messageId: "a1", content: { role: "assistant", parts: [{ type: "source-url" }] } },
+      {
+        messageId: "u1",
+        content: {
+          role: "user",
+          parts: [{ type: "file", url: "https://x", mediaType: "a/b" }],
+        } as ChatMessageContent,
+      },
     ]);
     const good = await seedConversation(simple("ok"));
     expect(await run(true).catch((error: Error) => error)).toBeInstanceOf(Error);
@@ -610,5 +716,64 @@ describe("0074 — conversations converted, run logs deleted", () => {
     expect(await entriesOf(bad)).toHaveLength(0);
     expect(await entriesOf(good)).toHaveLength(2);
     expect(await pending()).toBe(1);
+  });
+  it("keeps each message's date on its entries", async () => {
+    const sessionId = await seedConversation(simple("d"));
+    const dates = [new Date("2026-01-02T03:04:05Z"), new Date("2026-01-02T03:04:09Z")];
+    const rows = await db
+      .select({ seq: chatMessages.seq })
+      .from(chatMessages)
+      .where(eq(chatMessages.sessionId, sessionId))
+      .orderBy(chatMessages.seq);
+    for (const [i, row] of rows.entries()) {
+      await db
+        .update(chatMessages)
+        .set({ createdAt: dates[i]! })
+        .where(eq(chatMessages.seq, row.seq));
+    }
+    await run(true);
+    const stored = await db
+      .select({ createdAt: transcriptEntries.createdAt })
+      .from(transcriptEntries)
+      .where(eq(transcriptEntries.chatSessionId, sessionId))
+      .orderBy(transcriptEntries.id);
+    expect(stored.map((row) => row.createdAt)).toEqual(dates);
+  });
+
+  it("reports the truncated and dropped parts, and clears a conversation that yields nothing", async () => {
+    const big = "x".repeat(TRANSCRIPT_PART_BYTE_LIMIT + 10);
+    const lossy = await seedConversation([
+      { messageId: "u1", content: text("user", "a") },
+      {
+        messageId: "a1",
+        content: {
+          role: "assistant",
+          parts: [{ type: "source-url" }, { type: "text", text: big }],
+        } as unknown as ChatMessageContent,
+      },
+    ]);
+    const empty = await seedConversation([{ messageId: "u2", content: text("user", "") }], {
+      answer: 1,
+      read: 1,
+    });
+    expect(await pending()).toBe(2);
+    expect(await run(false)).toMatchObject({ truncatedParts: 1, droppedParts: 1 });
+
+    const result = await run(true);
+    expect(result).toMatchObject({
+      conversations: 2,
+      truncatedParts: 1,
+      droppedParts: 1,
+      emptyConversations: 1,
+      affected: [{ sessionId: lossy, truncatedParts: 1, droppedParts: 1 }],
+    });
+    expect(lines.join("\n")).toContain(`${lossy}: 1 truncated, 1 dropped`);
+    expect(await pending()).toBe(0);
+    expect(await entriesOf(empty)).toHaveLength(0);
+    expect(await sessionRow(empty)).toMatchObject({
+      lastAnswerEntryId: null,
+      lastReadEntryId: null,
+    });
+    expect(await db.$count(chatMessages, eq(chatMessages.sessionId, empty))).toBe(0);
   });
 });

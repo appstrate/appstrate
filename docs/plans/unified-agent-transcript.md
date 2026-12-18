@@ -182,8 +182,8 @@ The runner sends `RUNNER_PROTOCOL_VERSION` (`2`: the transcript) in
 platform refuses any other value before any run row or cost, naming
 `appstrate self-update` (`NO_TRANSITIONAL_CODE.md` §1: refuse the old form,
 never accept both). It is raised in the same commit that changes what a runner
-posts; there is no second header or version. `TRANSCRIPT_VERSION` numbers the
-entry shape.
+posts; there is no second header or version. The entry shape carries none: a
+reader skips an entry it cannot read.
 
 ### 2.7 One renderer — `packages/ui/src/transcript/`
 
@@ -232,10 +232,10 @@ Plain-props components over entries plus the live partial:
 `scripts/migration/` script, and a `PENDING_DATA_SCRIPTS` entry refuses boot
 until it has run.
 
-- **Runs are not converted.** Their history rows are deleted; status and result
-  stay in `runs`. An old run's page shows its status and result and the Journal's
-  empty state (« Aucun journal pour ce run »). The script deletes `run_logs` in
-  batches and resumes where it stopped. Output recovery for a run stopped across
+- **Runs are not converted.** Their history rows are kept in `run_logs`, which
+  nothing reads any more; status and result stay in `runs`. An old run's page
+  shows its status and result and the Journal's empty state (« Aucun journal pour
+  ce run »). The release after this one drops `run_logs`. Output recovery for a run stopped across
   the upgrade is lost; the shutdown pass has already finalised in-process runs,
   and a CLI run in flight is refused by §2.6 at its next event.
 - **Conversations are converted**, because their rows are the model's memory and
@@ -243,14 +243,16 @@ until it has run.
   (without signature: none was ever stored, so those turns replay as they do
   today), tool parts → `tool_call` + `tool_call_response` (with
   `providerMetadata.appstrate` lifted into `presentation` / `duration_ms` /
-  `acted_space_ids`), `file` → `file`. Each message's entries take the message id
-  as `turn_id`. The `chat_sessions` pointers (`lastAssistantSeq`, `lastReadSeq`)
-  are rewritten to entry ids.
+  `acted_space_ids`), `file` → `file`. Each turn's entries share a `turn_id` minted from the
+  conversation and the user message, and each entry keeps its message's date. The
+  `chat_sessions` pointers (`lastAssistantSeq`, `lastReadSeq`) are rewritten to
+  entry ids. A part the live chat would not write is dropped and a part over
+  64 KiB is bounded, both counted per conversation in the script's report.
 - **One release, one operator step.** Runs and the chat switch in the same
   release, with one script and one boot-guard entry. The production volume was
   measured (read-only, aggregates); the batching is sized from it.
-- **The following release** drops `run_logs` and `chat_messages` and deletes the
-  guard entry (`NO_TRANSITIONAL_CODE.md` §4).
+- **The following release** drops `run_logs` and `chat_messages`, deletes the
+  scripts `0074` imports and the guard entry (`NO_TRANSITIONAL_CODE.md` §4).
 
 ---
 
@@ -336,7 +338,7 @@ a turn is what answers one message.
 4. Reasoning is visible as in the chat, to anyone who may read the run; no new
    permission.
 5. Old runs are not converted: status and result only.
-6. Their `run_logs` rows are deleted by a batched, resumable script.
+6. Their `run_logs` rows are kept, unread; the next release drops the table.
 7. Conversations are converted and continue normally.
 8. One table for both owners.
 9. One row per entry, grouped by turn, appended, bounded.

@@ -1133,7 +1133,7 @@ constraint runs runs_model_error_status_http CHECK (((model_error_status >= 100)
 constraint runs runs_open_sink_has_secret CHECK (((sink_expires_at IS NULL) OR (sink_secret_encrypted IS NOT NULL)))
 constraint runs runs_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint runs runs_origin_chat_session_id_org_id_fk FOREIGN KEY (origin_chat_session_id, org_id) REFERENCES chat_sessions(id, org_id) ON DELETE SET NULL (origin_chat_session_id)
-constraint runs runs_origin_run_id_runs_id_fk FOREIGN KEY (origin_run_id) REFERENCES runs(id) ON DELETE SET NULL
+constraint runs runs_origin_run_id_org_id_fk FOREIGN KEY (origin_run_id, org_id) REFERENCES runs(id, org_id) ON DELETE SET NULL (origin_run_id)
 constraint runs runs_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE SET NULL
 constraint runs runs_payer_iff_user_source CHECK (((NOT ((model_source)::text IS DISTINCT FROM 'user'::text)) = (payer_user_id IS NOT NULL)))
 constraint runs runs_pkey PRIMARY KEY (id)
@@ -1186,6 +1186,7 @@ constraint spaces spaces_pkey PRIMARY KEY (id)
 constraint spaces spaces_visibility_valid CHECK ((visibility = ANY (ARRAY['open'::text, 'closed'::text, 'private'::text])))
 constraint storage_deletion_jobs storage_deletion_jobs_pkey PRIMARY KEY (id)
 constraint transcript_entries transcript_entries_chat_session_id_org_id_fk FOREIGN KEY (chat_session_id, org_id) REFERENCES chat_sessions(id, org_id) ON DELETE CASCADE
+constraint transcript_entries transcript_entries_kind_matches_entry CHECK ((kind = (entry ->> 'kind'::text)))
 constraint transcript_entries transcript_entries_kind_valid CHECK ((kind = ANY (ARRAY['message'::text, 'step'::text])))
 constraint transcript_entries transcript_entries_one_owner CHECK (((run_id IS NULL) <> (chat_session_id IS NULL)))
 constraint transcript_entries transcript_entries_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE

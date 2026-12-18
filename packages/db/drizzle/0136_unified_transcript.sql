@@ -4,9 +4,9 @@
 -- 1. `runs`: what launched a run through the platform, a chat conversation's tool call or a run's
 --    call to the Appstrate MCP server. `chat_session_id` held the conversation half under another
 --    name and is renamed, with its foreign key and index, to `origin_chat_session_id`;
---    `origin_run_id` (FK to `runs`, SET NULL) and `origin_tool_call_id` are new. At most one
---    origin. The tool call id is written only beside an origin but outlives it: a CHECK pairing
---    them would refuse the FKs' own SET NULL.
+--    `origin_run_id` (tenant-bound composite FK to `runs`, `SET NULL (origin_run_id)`) and
+--    `origin_tool_call_id` are new. At most one origin. The tool call id is written only beside
+--    an origin but outlives it: a CHECK pairing them would refuse the FKs' own SET NULL.
 -- 2. `transcript_entries`: one row per entry, appended, owned by exactly one run or one chat
 --    conversation, each through a tenant-bound composite FK that cascades. `id` is the entry's
 --    position (ordering, paging, stream resume); `created_at` is for display only. The run log
@@ -26,7 +26,7 @@ ALTER TABLE "runs" RENAME CONSTRAINT "runs_chat_session_id_org_id_fk" TO "runs_o
 ALTER INDEX "idx_runs_chat_session_started" RENAME TO "idx_runs_origin_chat_session_started";--> statement-breakpoint
 ALTER TABLE "runs" ADD COLUMN "origin_run_id" text;--> statement-breakpoint
 ALTER TABLE "runs" ADD COLUMN "origin_tool_call_id" text;--> statement-breakpoint
-ALTER TABLE "runs" ADD CONSTRAINT "runs_origin_run_id_runs_id_fk" FOREIGN KEY ("origin_run_id") REFERENCES "public"."runs"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "runs" ADD CONSTRAINT "runs_origin_run_id_org_id_fk" FOREIGN KEY ("origin_run_id","org_id") REFERENCES "public"."runs"("id","org_id") ON DELETE SET NULL ("origin_run_id") ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "idx_runs_origin_run_started" ON "runs" USING btree ("origin_run_id","started_at") WHERE "runs"."origin_run_id" IS NOT NULL;--> statement-breakpoint
 ALTER TABLE "runs" ADD CONSTRAINT "runs_at_most_one_origin" CHECK (origin_run_id IS NULL OR origin_chat_session_id IS NULL);--> statement-breakpoint
 CREATE TABLE "transcript_entries" (
@@ -39,7 +39,8 @@ CREATE TABLE "transcript_entries" (
 	"entry" jsonb NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "transcript_entries_one_owner" CHECK ((run_id IS NULL) <> (chat_session_id IS NULL)),
-	CONSTRAINT "transcript_entries_kind_valid" CHECK (kind IN ('message', 'step'))
+	CONSTRAINT "transcript_entries_kind_valid" CHECK (kind IN ('message', 'step')),
+	CONSTRAINT "transcript_entries_kind_matches_entry" CHECK (kind = (entry ->> 'kind'))
 );
 --> statement-breakpoint
 ALTER TABLE "transcript_entries" ADD CONSTRAINT "transcript_entries_org_id_organizations_id_fk" FOREIGN KEY ("org_id") REFERENCES "public"."organizations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

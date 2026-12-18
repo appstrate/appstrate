@@ -7,7 +7,6 @@ import {
   runLaunchedStepDataSchema,
   toPublicTranscriptEntry,
   transcriptEntryBodySchema,
-  TRANSCRIPT_VERSION,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "../src/transcript.ts";
@@ -59,10 +58,6 @@ const system: TranscriptEntryBody = {
 const parse = (value: unknown) => transcriptEntryBodySchema.safeParse(value);
 
 describe("transcriptEntryBodySchema", () => {
-  it("is version 1", () => {
-    expect(TRANSCRIPT_VERSION).toBe(1);
-  });
-
   it("accepts each kind of entry", () => {
     expect(parse(assistant).success).toBe(true);
     expect(parse(toolResponse).success).toBe(true);

@@ -5301,12 +5301,12 @@
           "onDelete": "set null",
           "onUpdate": "no action"
         },
-        "runs_origin_run_id_runs_id_fk": {
-          "name": "runs_origin_run_id_runs_id_fk",
+        "runs_origin_run_id_org_id_fk": {
+          "name": "runs_origin_run_id_org_id_fk",
           "tableFrom": "runs",
           "tableTo": "runs",
-          "columnsFrom": ["origin_run_id"],
-          "columnsTo": ["id"],
+          "columnsFrom": ["origin_run_id", "org_id"],
+          "columnsTo": ["id", "org_id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -12481,6 +12481,10 @@
         "transcript_entries_kind_valid": {
           "name": "transcript_entries_kind_valid",
           "value": "kind IN ('message', 'step')"
+        },
+        "transcript_entries_kind_matches_entry": {
+          "name": "transcript_entries_kind_matches_entry",
+          "value": "kind = (entry ->> 'kind')"
         }
       },
       "isRLSEnabled": false

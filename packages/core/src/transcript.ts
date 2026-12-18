@@ -7,7 +7,8 @@
  *
  * Roles, part types and finish reasons take the OpenTelemetry GenAI names (`tool_call`,
  * `tool_call_response`, `finish_reason`); what those conventions do not cover is a `step` entry
- * with a type of ours. The shape is versioned by {@link TRANSCRIPT_VERSION}, not by theirs.
+ * with a type of ours. The shape carries no version: every schema is strict, and a reader skips
+ * an entry it cannot read, so adding a step type or a field is a change older readers skip.
  *
  * Turns. A turn is one input from outside (a person's message; a run's launch by a person, a
  * schedule or an API caller) and everything the agent does until it settles. A chat turn's id is
@@ -36,9 +37,6 @@ import { boundContent, boundText } from "./bounded-content.ts";
 import { isAttachmentUri } from "./file-uri.ts";
 import { toolPresentationSchema } from "./mcp-presentation.ts";
 import { tokenUsageSchema } from "./token-usage.ts";
-
-/** Version of the stored entry shape; a change that breaks a reader raises it. */
-export const TRANSCRIPT_VERSION = 1;
 
 /** Byte budget of one part of an entry as its producer bounds it (`boundTranscriptEntry`). */
 export const TRANSCRIPT_PART_BYTE_LIMIT = 64 * 1024;
@@ -129,8 +127,8 @@ export const TRANSCRIPT_FINISH_REASONS = [
 export type TranscriptFinishReason = (typeof TRANSCRIPT_FINISH_REASONS)[number];
 
 /**
- * Step types. The list only grows: a new type is an addition, and a reader shows a type it does
- * not know as a generic step. `run_launched` is the platform's: a tool call of this transcript
+ * Step types. The list only grows: a new type is an addition, which a reader that does not know
+ * it skips (the schemas are strict). `run_launched` is the platform's: a tool call of this transcript
  * launched a run ({@link runLaunchedStepDataSchema}).
  */
 export const TRANSCRIPT_STEP_TYPES = [

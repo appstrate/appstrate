@@ -415,20 +415,19 @@ export const runs = pgTable(
       .where(
         sql`${table.bootDeadlineAt} IS NOT NULL AND ${table.sinkClosedAt} IS NULL AND ${table.lastEventSequence} = 0`,
       ),
-    // Tenant-integrity FK for the launching conversation. The live migration
-    // uses PostgreSQL's column-list `SET NULL (origin_chat_session_id)` so deleting a
-    // session detaches the run without trying to null the NOT-NULL org_id.
+    // Tenant-integrity FKs for what launched the run. The live migration uses PostgreSQL's
+    // column-list `SET NULL (origin_chat_session_id)` / `SET NULL (origin_run_id)` so deleting the
+    // origin detaches the run without trying to null the NOT-NULL org_id.
     // Drizzle cannot express that column list; see the analogous llm_usage FKs.
     foreignKey({
       name: "runs_origin_chat_session_id_org_id_fk",
       columns: [table.originChatSessionId, table.orgId],
       foreignColumns: [chatSessions.id, chatSessions.orgId],
     }).onDelete("set null"),
-    // Not tenant-bound: a run may reach another organization's MCP server it is connected to.
     foreignKey({
-      name: "runs_origin_run_id_runs_id_fk",
-      columns: [table.originRunId],
-      foreignColumns: [table.id],
+      name: "runs_origin_run_id_org_id_fk",
+      columns: [table.originRunId, table.orgId],
+      foreignColumns: [table.id, table.orgId],
     }).onDelete("set null"),
     check("runs_at_most_one_actor", sql`NOT (user_id IS NOT NULL AND end_user_id IS NOT NULL)`),
     check("runs_at_most_one_origin", sql`origin_run_id IS NULL OR origin_chat_session_id IS NULL`),
