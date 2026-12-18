@@ -563,6 +563,10 @@ const SidebarMenuButton = React.forwardRef<
 );
 SidebarMenuButton.displayName = "SidebarMenuButton";
 
+/** Under a mouse, hidden until its menu item is hovered or focused or holds an open popup. */
+const SIDEBAR_REVEAL_ON_HOVER =
+  "desktop-pointer:opacity-0 desktop-pointer:group-focus-within/menu-item:opacity-100 desktop-pointer:group-hover/menu-item:opacity-100 desktop-pointer:group-has-[[data-popup-open]]/menu-item:opacity-100";
+
 const SidebarMenuAction = React.forwardRef<
   HTMLButtonElement,
   React.ComponentProps<"button"> & {
@@ -577,18 +581,20 @@ const SidebarMenuAction = React.forwardRef<
     props: {
       "data-sidebar": "menu-action",
       className: cn(
-        "text-sidebar-foreground ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground peer-hover/menu-button:text-sidebar-accent-foreground desktop-pointer:right-1 absolute top-1.5 right-3 flex aspect-square w-5 items-center justify-center rounded-md p-0 transition-transform outline-none focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
+        "text-sidebar-foreground ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground peer-hover/menu-button:text-sidebar-accent-foreground desktop-pointer:right-1 absolute top-1.5 right-3 flex aspect-square w-5 desktop-pointer:w-6 items-center justify-center rounded-md p-0 transition-transform outline-none focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
         // On touch, a thumb's 44 px around it, within the row (`pr-11` on the button), centred on
-        // the default row's 44 px; under a mouse the row is 32 px and the box alone is the target.
+        // the default row's 44 px; under a mouse, a 24 px box centred on the 32 px row (WCAG 2.5.8).
         "desktop-pointer:after:hidden after:absolute after:-inset-3",
         "peer-data-[size=sm]/menu-button:top-1",
-        "desktop-pointer:peer-data-[size=default]/menu-button:top-1.5 peer-data-[size=default]/menu-button:top-3",
+        "desktop-pointer:peer-data-[size=default]/menu-button:top-1 peer-data-[size=default]/menu-button:top-3",
         "peer-data-[size=lg]/menu-button:top-2.5",
         "group-data-[collapsible=icon]:hidden",
-        // Revealed by hover, focus or its open popup under a mouse; always there on touch, where
-        // nothing hovers (the `desktop-pointer` variant, not a width).
+        // Always there on touch, where nothing hovers (the `desktop-pointer` variant, not a width).
         showOnHover &&
-          "peer-data-[active=true]/menu-button:text-sidebar-accent-foreground desktop-pointer:opacity-0 desktop-pointer:group-focus-within/menu-item:opacity-100 desktop-pointer:group-hover/menu-item:opacity-100 desktop-pointer:data-popup-open:opacity-100",
+          cn(
+            "peer-data-[active=true]/menu-button:text-sidebar-accent-foreground",
+            SIDEBAR_REVEAL_ON_HOVER,
+          ),
         className,
       ),
       ...props,
@@ -714,6 +720,7 @@ export {
   SidebarInset,
   SidebarMenu,
   SidebarMenuAction,
+  SIDEBAR_REVEAL_ON_HOVER,
   SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,

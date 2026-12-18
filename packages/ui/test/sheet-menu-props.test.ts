@@ -37,6 +37,11 @@ describe("triggerName", () => {
     expect(name(element({ "aria-label": "Actions" }, text("⋯")))).toBe("Actions");
   });
 
+  it("takes the call site's label before anything it reads", () => {
+    const row = element({ "aria-label": "Actions" }, text("SStudio"));
+    expect(triggerName(row as unknown as HTMLElement, "Studio")).toBe("Studio");
+  });
+
   it("trims the text it reads", () => {
     expect(name(element({}, text("  Réglages "), text(" ")))).toBe("Réglages");
   });

@@ -54,10 +54,7 @@ const MenuSheetContext = React.createContext<MenuSheet | null>(null);
 /** On a sheet, the id of the sub-menu: the level its trigger opens. */
 const SubSheetContext = React.createContext<string | undefined>(undefined);
 
-/**
- * From `md` up, closes the menu a sub-menu trigger sits in and every one above it, as an item's
- * press does.
- */
+/** From `md` up, closes the whole menu, its open sub-menus with it. */
 const MenuCloseContext = React.createContext<() => void>(() => {});
 
 interface DropdownMenuProps {
@@ -126,21 +123,10 @@ function DropdownMenuTrigger({ onClick, ...props }: MenuPrimitive.Trigger.Props)
   );
 }
 
-function DropdownMenuSub(props: Omit<MenuPrimitive.SubmenuRoot.Props, "actionsRef">) {
+function DropdownMenuSub(props: MenuPrimitive.SubmenuRoot.Props) {
   const sheet = React.useContext(MenuSheetContext);
   const id = React.useId();
-  const closeAbove = React.useContext(MenuCloseContext);
-  const actions = React.useRef<MenuPrimitive.Root.Actions>(null);
-  const close = React.useCallback(() => {
-    actions.current?.close();
-    closeAbove();
-  }, [closeAbove]);
-  if (!sheet)
-    return (
-      <MenuCloseContext.Provider value={close}>
-        <MenuPrimitive.SubmenuRoot {...props} actionsRef={actions} />
-      </MenuCloseContext.Provider>
-    );
+  if (!sheet) return <MenuPrimitive.SubmenuRoot {...props} />;
   return <SubSheetContext.Provider value={id}>{props.children}</SubSheetContext.Provider>;
 }
 
@@ -153,6 +139,7 @@ function DropdownMenuSubTrigger({
   variant,
   inset,
   closeOnClick = false,
+  onPointerDown,
   onClick,
   children,
   ...props
@@ -160,15 +147,15 @@ function DropdownMenuSubTrigger({
   inset?: boolean;
   variant?: "default" | "destructive";
   /**
-   * From `md` up, a press of the trigger itself (a click, Enter, Space) is an item's: its `onClick`
-   * runs, a link `render` is followed, and the menu closes. A hover or ArrowRight still opens the
-   * sub-menu; so does a touch, as the sheet's row does below `md`, the only way to its rows there.
+   * From `md` up, a mouse or pen click is an item's press (`onClick`, a link `render` followed, the menu
+   * closed); a key, a screen reader or a touch opens the sub-menu, as WAI-ARIA's menu pattern does.
    */
   closeOnClick?: boolean;
 }) {
   const sheet = React.useContext(MenuSheetContext);
   const id = React.useContext(SubSheetContext);
   const close = React.useContext(MenuCloseContext);
+  const pointerType = React.useRef<string | undefined>(undefined);
   if (sheet && id) {
     const marks = Object.fromEntries(
       Object.entries(props).filter(([key]) => key.startsWith("data-")),
@@ -179,7 +166,9 @@ function DropdownMenuSubTrigger({
         data-sheet-level={id}
         disabled={props.disabled}
         className={cn(variant === "destructive" && DESTRUCTIVE_ITEM, className)}
-        onClick={(event) => sheet.setLevel({ id, title: triggerName(event.currentTarget) })}
+        onClick={(event) =>
+          sheet.setLevel({ id, title: triggerName(event.currentTarget, props.label) })
+        }
       >
         {children}
       </SheetMenuLevelRow>
@@ -194,21 +183,19 @@ function DropdownMenuSubTrigger({
         className,
       )}
       {...props}
-      onClick={
-        closeOnClick
-          ? (event) => {
-              // A touch opened the sub-menu on its press: the link is not followed.
-              if ((event.nativeEvent as Partial<PointerEvent>).pointerType === "touch") {
-                event.preventDefault();
-                return;
-              }
-              onClick?.(event);
-              // Base UI's own handler would open the sub-menu, as Enter and Space do by default.
-              event.preventBaseUIHandler();
-              close();
-            }
-          : onClick
-      }
+      onPointerDown={(event) => {
+        // A screen reader's synthesized press holds no button, as Base UI's `useClick` reads it.
+        pointerType.current = event.buttons === 0 ? undefined : event.pointerType;
+        onPointerDown?.(event);
+      }}
+      onClick={(event) => {
+        if (!closeOnClick) return onClick?.(event);
+        // A key's click has no `detail`; Base UI ignores a mouse press here and opens on the others.
+        const mouseLike = pointerType.current === "mouse" || pointerType.current === "pen";
+        if (!mouseLike || event.detail === 0) return event.preventDefault();
+        onClick?.(event);
+        close();
+      }}
     >
       {children}
       <ChevronRight className="ml-auto" />

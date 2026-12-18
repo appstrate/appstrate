@@ -11,11 +11,11 @@ export function withoutAnchoring<P extends object>(props: P): Omit<P, AnchoredKe
 
 /**
  * What a trigger is called, read when it is pressed: the sheet's accessible name when the content
- * gives none. Its text without what is hidden from assistive technology (`aria-hidden`), as its
- * accessible name reads it: a tile's initials are not part of the name beside it.
+ * gives none. The call site's `label` first, else its text without what assistive technology skips
+ * (`aria-hidden`): a tile's initials are not part of the name beside it.
  */
-export function triggerName(trigger: HTMLElement): string {
-  return trigger.getAttribute("aria-label") ?? announcedText(trigger).trim();
+export function triggerName(trigger: HTMLElement, label?: string): string {
+  return label ?? trigger.getAttribute("aria-label") ?? announcedText(trigger).trim();
 }
 
 const TEXT_NODE = 3;
