@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Link, useLocation } from "react-router";
+import { Link } from "react-router";
 import { useStore } from "zustand";
-import { ALL_SPACES, readAddress, type StudioRest } from "../lib/addresses";
-import { isUnder, type SettingsScope } from "../lib/route-access";
-import { SETTINGS_RAIL_PLACEHOLDER } from "../lib/settings-surface";
-import { activeSettingsItem } from "../pages/settings/navigation";
-import { useSettingsSections } from "../pages/settings/use-settings-sections";
+import { readAddress, type StudioRest } from "../lib/addresses";
+import { isUnder } from "../lib/route-access";
 import { useAddress, useStudioPath } from "../hooks/use-scope";
 import { breadcrumbStore } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
@@ -27,6 +24,7 @@ import { useFirstRunsPage } from "../hooks/use-paginated-runs";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useCanReach } from "../hooks/use-can-reach";
 import { usePermissions } from "../hooks/use-permissions";
+import { NavSpaceSettings, NavSpaceSettingsSkeleton } from "./nav-space-settings";
 import {
   SidebarGroup,
   SidebarGroupLabel,
@@ -57,11 +55,11 @@ type NavItem = {
   icon: LucideIcon;
 };
 
-// Three groups, split by what you are DOING rather than by object type:
+// Two groups, split by what you are DOING rather than by object type:
 // Activité is what happened (dashboard, files, then Runs, rendered specially with its running
 // spinner and unread badge), Construire is what you configure and assemble (agents, skills,
 // integrations, schedules). A schedule is a trigger you set up, like an agent, so it ends
-// Construire. Espace de travail is the open space's own settings (`SPACE_SETTINGS_SCOPES`).
+// Construire. The space's settings follow as one entry (`NavSpaceSettings`).
 const ACTIVITY_ITEMS: readonly NavItem[] = [
   { rest: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
   { rest: "files", labelKey: "nav.files", icon: FileText },
@@ -75,9 +73,6 @@ const BUILD_ITEMS: readonly NavItem[] = [
   { rest: "integrations", labelKey: "nav.integrations", icon: Boxes },
   { rest: "schedules", labelKey: "nav.schedules", icon: Calendar },
 ];
-
-/** The space's settings group: the `workspace` scope of the settings rails, gated by the same code. */
-const SPACE_SETTINGS_SCOPES = ["workspace"] as const satisfies readonly SettingsScope[];
 
 /** One entry of a group: the page it opens, marked where the reader stands. */
 function NavEntry({
@@ -126,13 +121,6 @@ export function NavOrg() {
   const hasRunning = useRunning(spanning);
   const canReach = useCanReach();
   const ready = usePermissions().ready;
-  const { pathname } = useLocation();
-  // The space's settings join the Studio only where a space is open: « Tous les espaces » has none,
-  // and the chat draws its own navigation.
-  const inSpace = address.level === "work" && address.space !== ALL_SPACES;
-  const settingsSections = useSettingsSections(SPACE_SETTINGS_SCOPES);
-  const settingsSection = inSpace ? settingsSections[0] : undefined;
-  const activeSettings = settingsSection && activeSettingsItem(settingsSections, pathname);
 
   // Every entry, Runs included, is shown exactly when its route's declaration
   // (`lib/route-access.ts`) opens the page it lands on — a custom space role
@@ -163,7 +151,6 @@ export function NavOrg() {
     const groups = [
       { id: "activity", rows: ACTIVITY_ITEMS.length + 1 },
       { id: "build", rows: BUILD_ITEMS.length },
-      ...(inSpace ? [{ id: "workspace", rows: SETTINGS_RAIL_PLACEHOLDER.workspace.rows }] : []),
     ];
     return (
       <>
@@ -181,6 +168,7 @@ export function NavOrg() {
             </SidebarMenu>
           </SidebarGroup>
         ))}
+        <NavSpaceSettingsSkeleton />
       </>
     );
   }
@@ -233,22 +221,7 @@ export function NavOrg() {
         </SidebarGroup>
       )}
 
-      {settingsSection && (
-        <SidebarGroup>
-          <SidebarGroupLabel>{t(settingsSection.labelKey, { ns: "settings" })}</SidebarGroupLabel>
-          <SidebarMenu>
-            {settingsSection.items.map((item) => (
-              <NavEntry
-                key={item.to}
-                to={item.to}
-                label={t(item.labelKey, { ns: "settings" })}
-                icon={item.icon}
-                active={activeSettings?.to === item.to}
-              />
-            ))}
-          </SidebarMenu>
-        </SidebarGroup>
-      )}
+      <NavSpaceSettings />
     </>
   );
 }

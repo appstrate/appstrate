@@ -2,7 +2,7 @@
 
 /**
  * The Work table, under `/o/:org/s/:space`: the chat and the Studio, its space settings pages
- * under the sidebar's « Espace de travail » group, and an unknown page of a space. It mounts the
+ * (the sidebar's « Réglages de l'espace » entry), and an unknown page of a space. It mounts the
  * Work shell once, as its layout. Access: `./access/work.ts`.
  *
  * One address outside a space is the table's too: the organization's bare address (`/o/:org`),
@@ -230,7 +230,7 @@ export const workRoutes = (
           <SpaceSettingsIndexRedirect />
         </Suspense>,
         pageRoutes(SPACE_SETTINGS),
-        // A space's index is no list: its sections are the Studio sidebar's group.
+        // A space's index is no list: its entries are the pane's row of tabs.
         { traits: { settingsScope: "workspace" } },
       )}
       {/* An unknown page of a space the reader opens: said inside the shell, the sidebar kept. */}

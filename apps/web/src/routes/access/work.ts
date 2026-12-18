@@ -98,10 +98,10 @@ export const STUDIO_ROUTES = {
     operations: ["getIntegration"],
   },
 
-  // The space's settings: one space only, its entries the sidebar's « Espace de travail » group.
+  // The space's settings: one space only, opened from the sidebar's « Réglages de l'espace » entry.
   "/o/:org/s/:space/settings": {
     scopes: SPACE_SCOPE,
-    open: "layout only: the index opens the first entry the sidebar lists, every tab gates itself",
+    open: "layout only: the index opens the first entry the caller reaches, every tab gates itself",
   },
   // A personal space has no field to write: drawn and named as its owner, always private.
   "/o/:org/s/:space/settings/general": {

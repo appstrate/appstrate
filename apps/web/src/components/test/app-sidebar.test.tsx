@@ -182,7 +182,7 @@ describe("the drawer's footer", () => {
   });
 });
 
-describe("the space's settings group", () => {
+describe("the space's settings entry", () => {
   const render = (product: "studio" | "chat") =>
     renderInSpace(
       <SidebarProvider>
@@ -194,8 +194,8 @@ describe("the space's settings group", () => {
       },
     );
 
-  it("heads its entries in the Studio's sidebar and never in the chat's", () => {
-    expect(render("studio")).toContain("Espace de travail");
-    expect(render("chat")).not.toContain("Espace de travail");
+  it("sits in the Studio's sidebar and never in the chat's", () => {
+    expect(render("studio")).toContain("<span>Réglages de l'espace</span>");
+    expect(render("chat")).not.toContain("Réglages de l'espace");
   });
 });
