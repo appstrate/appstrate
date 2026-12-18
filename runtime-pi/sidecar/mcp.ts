@@ -1378,11 +1378,7 @@ interface MountMcpOptions {
   toolsProvider?: () => AppstrateToolDefinition[];
 }
 
-/**
- * Mount the MCP endpoint on the supplied Hono app. Each POST is served on
- * MCP 2026-07-28 ({@link serveModernPost}) over the tools
- * {@link MountMcpOptions.toolsProvider} lists then.
- */
+/** Mount the MCP endpoint on the supplied Hono app. */
 export function mountMcp(app: Hono, options: MountMcpOptions): void {
   const resources = options.blobStore ? buildBlobResourceProvider(options.blobStore) : undefined;
   app.all("/mcp", async (c) => {
@@ -1400,10 +1396,7 @@ export function mountMcp(app: Hono, options: MountMcpOptions): void {
       return res;
     }
 
-    // Body-size guard: the body is pre-read (bounded) before any SDK sees
-    // it. `Content-Length`, when declared, is enforced up-front; otherwise
-    // we stream and abort if the cap is exceeded mid-read. Either way the
-    // SDK never sees a body larger than MAX_MCP_REQUEST_BODY_SIZE.
+    // The SDK never sees a body over MAX_MCP_REQUEST_BODY_SIZE: declared or read, it is capped first.
     const envelopeOversizeError = (actual: number | null) => ({
       jsonrpc: "2.0" as const,
       error: {

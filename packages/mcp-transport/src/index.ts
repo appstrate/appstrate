@@ -14,9 +14,6 @@
  * it back to JSON Schema on the wire is wasteful. The low-level `Server`
  * lets us pass the descriptor through verbatim, which is what `tools/list`
  * carries anyway.
- *
- * The server half: `surface.ts` builds the handler table, `dual-era.ts` serves it. The rest
- * re-exports the clients, the POST helpers and the wire constants.
  */
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -52,10 +49,7 @@ export interface InProcessMcpPair {
   close(): Promise<void>;
 }
 
-/**
- * {@link serveDualEraPost}'s server for `tools` and the providers, in-process, with a v2 SDK client
- * connected on its default `initialize` handshake: first-party tools, with no stdio hop.
- */
+/** The package's server for `tools`, in-process, with a v2 SDK client connected on `initialize`. */
 export async function createInProcessPair(
   tools: ReadonlyArray<AppstrateToolDefinition>,
   options: {

@@ -11,7 +11,6 @@ import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/
 
 type OutputValidator = (value: unknown) => { valid: boolean; errorMessage?: string };
 
-/** A compiled `outputSchema`, or why it does not compile (the engine's message, cut to 200 characters). */
 export type CompiledOutputSchema =
   { ok: true; validate: OutputValidator } | { ok: false; error: string };
 

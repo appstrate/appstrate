@@ -52,16 +52,8 @@ type AppstrateToolHandler = (
  */
 export type AppstrateTool = Omit<Tool, "outputSchema"> & { outputSchema?: Record<string, unknown> };
 
-/**
- * Tool registration shape — pairs the wire-format descriptor with the
- * in-process handler that fulfils it.
- */
 export interface AppstrateToolDefinition {
-  /**
-   * MCP `Tool` descriptor as it appears in `tools/list` on the 2026-07-28 wire. The SDK
-   * requires `name` and `inputSchema`; everything else (`description`, `title`,
-   * `annotations`, `outputSchema`) is optional.
-   */
+  /** The descriptor as `tools/list` carries it on the 2026-07-28 wire. */
   descriptor: AppstrateTool;
   handler: AppstrateToolHandler;
 }

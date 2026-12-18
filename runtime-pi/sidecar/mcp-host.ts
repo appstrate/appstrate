@@ -207,10 +207,7 @@ interface McpHostOptions {
   outputBudget?: ToolOutputBudgetDeps;
 }
 
-/**
- * A tool the host does not expose, with `detail` saying what is wrong with an `invalid_definition`
- * one: for the run log, never for tools-observed, `runs.metadata` or the prompt.
- */
+/** A tool the host does not expose; an `invalid_definition`'s `detail` is for the run log only. */
 export interface HostUnavailableTool extends UnavailableTool {
   detail?: string;
 }

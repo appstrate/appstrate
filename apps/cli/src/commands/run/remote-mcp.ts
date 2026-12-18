@@ -106,7 +106,6 @@ interface ReducedTool {
   reduced: ToolDescriptorReduction[];
 }
 
-/** The run's MCP server on the instance it reports to, and the run secret signing its requests. */
 interface ExcludedTool {
   namespace: string;
   originalName: string;
@@ -116,6 +115,7 @@ interface ExcludedTool {
   selected: boolean;
 }
 
+/** The run's MCP server on the instance it reports to, and the run secret signing its requests. */
 interface RunToolsMcp {
   url: string;
   runSecret: string;

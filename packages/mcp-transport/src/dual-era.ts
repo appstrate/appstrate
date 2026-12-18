@@ -63,14 +63,11 @@ export function createServer(
 ): Server {
   const surface = createMcpSurface(tools, options);
   const server = new Server(serverInfo, {
-    // The surface types its capabilities as a plain record, SDK-neutral; the v2 type is the same wire shape.
     capabilities: surface.capabilities as ServerCapabilities,
     instructions: surface.instructions,
   });
 
-  // The surface's handlers return v1 shapes and throw v1 errors. Their results are the same wire
-  // shapes the v2 SDK declares, so one cast stands for every method here; the SDK has already
-  // parsed the params against the shape each handler declares.
+  // The surface's v1 result shapes are the v2 wire shapes, and the SDK parsed each handler's params.
   const register = server.setRequestHandler.bind(server) as unknown as (
     method: string,
     ...rest: unknown[]
@@ -81,10 +78,8 @@ export function createServer(
         throw wireError(err);
       });
     if (method === "skills/list" || method === "skills/get") {
-      // Not the SDK's `SkillsExtension` (`/ext/skills`): it attaches to the high-level `McpServer`
-      // and serves skill files through a resource template of its own, where this server reads
-      // the surface's providers. The SDK adds cache fields to spec results only; `skills/*`
-      // require them too on 2026-07-28, whose requests alone carry the `_meta` envelope.
+      // Not the SDK's `SkillsExtension`, which serves skill files from a resource template of its
+      // own. The SDK adds cache fields to spec results only; 2026-07-28 requires them of `skills/*`.
       register(
         method,
         { params: SKILLS_PARAMS[method] },
@@ -121,11 +116,7 @@ interface AuthenticatedPost {
   post: McpPost | null;
 }
 
-/**
- * Serves one POST on 2026-07-28 alone: the SDK refuses a 2025 request. A registration error throws
- * to the caller. Out-of-band reports are logged: one answered with a 4xx (a request the SDK
- * refused) at debug, any other as a fault.
- */
+/** One POST on 2026-07-28 alone (README, "serveModernPost / serveDualEraPost"). */
 export async function serveModernPost(
   { tools, serverInfo, options, request, body, post }: AuthenticatedPost,
   logger: Pick<Logger, "debug" | "warn">,

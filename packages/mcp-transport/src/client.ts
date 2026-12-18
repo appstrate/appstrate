@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * MCP client factories, all on the v2 client SDK: `createMcpHttpClient` (Streamable HTTP, era
- * negotiated: this package's README), `createMcpSseClient`, `connectMcpClient` (any other
- * transport) and `wrapClient` (an SDK `Client` already connected).
+ * MCP client factories, all on the v2 client SDK; how each connects: this package's README.
  *
  * No reconnection logic (the caller decides whether to retry) and no auth: credentials ride in
  * the injected `fetch` (the credential proxy) or in static headers.
@@ -100,12 +98,8 @@ export interface AppstrateMcpClientOptions {
 
 export interface McpHttpClientOptions extends AppstrateMcpClientOptions {
   /**
-   * `auto` (default): negotiate the era. `modern`: `server/discover` at 2026-07-28 and nothing
-   * else, for a first-party server modern by construction (the platform's own `/api/mcp`, the
-   * sidecar's `/mcp`): a failed probe fails the connect with its own error, never falls back to
-   * `initialize`. `legacy`: the `initialize` handshake, no probe, for a first-party server legacy
-   * by construction (the platform's run-tools server). Only `auto` reads or writes the remembered
-   * legacy verdicts.
+   * `auto` (default) negotiates; `modern` pins 2026-07-28, never falling back to `initialize`;
+   * `legacy` sends `initialize`, no probe. Only `auto` uses the legacy verdicts (README).
    */
   era?: "auto" | "modern" | "legacy";
   bearerToken?: string;
@@ -361,7 +355,6 @@ function isInconclusiveProbe(err: unknown): boolean {
   return isRequestTimeout(err);
 }
 
-/** A server-authored JSON-RPC failure. */
 export function isMcpProtocolError(err: unknown): err is ProtocolError {
   return err instanceof ProtocolError;
 }
@@ -658,7 +651,6 @@ function readPromptPage(raw: unknown): { items: Prompt[]; nextCursor?: string } 
   return { items: page.data.prompts, nextCursor: page.data.nextCursor };
 }
 
-/** A `tools/list` page whose entries are left to {@link readToolListPage}. */
 const ToolListPageSchema = z.looseObject({ tools: z.array(z.unknown()) });
 
 /** MCP 2026-07-28 `HeaderMismatch`. */
@@ -707,11 +699,7 @@ export function createMcpSseClient(
   return connectMcpClient(transport, options);
 }
 
-/**
- * The client surface over a connected v2 SDK `Client`. `tools/list` pages are raw requests read by
- * {@link readToolListPage}; each `callTool` gets the last complete walk's definition, so the SDK
- * validates its output and mirrors `x-mcp-header` parameters.
- */
+/** The client surface over a connected v2 SDK `Client` (README, "Tools"). */
 export function wrapClient(
   client: DualEraClient,
   transport: { close(): Promise<void> },
@@ -772,10 +760,9 @@ export function wrapClient(
     try {
       return await send(definition);
     } catch (err) {
-      // On a modern connection mirroring headers (SEP-2243), `HeaderMismatch` is the transport's
-      // rejection before the tool runs: the definition is stale, so it is refreshed and the call
-      // sent once more with it (never without, which would set the SDK's own resend going).
-      // On a legacy one -32020 is the server's own code for a call that may have run.
+      // On a modern connection `HeaderMismatch` (SEP-2243) refuses the call before the tool runs:
+      // the definition is stale, so it is refreshed and the call resent once with it (never without,
+      // which would start the SDK's own resend). On a legacy one -32020 may follow a run call.
       if (
         client.getProtocolEra() !== "modern" ||
         !definition ||

@@ -24,10 +24,6 @@ import { TOOL_INTEGRATION_META_KEY } from "./tool-meta.ts";
 import { compileOutputSchema } from "./output-schema-compiler.ts";
 import { isObjectRootSchema, type AppstrateTool } from "./surface.ts";
 
-/**
- * Why an upstream tool is not exposed by {@link exposeTool}: its definition cannot be served or
- * called (`invalid_definition`, with what is wrong in `detail`), or no free name is left for it.
- */
 export type ToolExposureExclusion =
   | { exclusion: Extract<UnavailableToolReason, "invalid_definition">; detail: string }
   | { exclusion: Extract<UnavailableToolReason, "name_collision"> };
