@@ -79,7 +79,7 @@ async function upstreamEndpoint(request: Request): Promise<Response> {
       body,
       post: parseMcpPost(body),
     },
-    () => {},
+    { debug: () => {}, warn: () => {} },
   );
 }
 

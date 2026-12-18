@@ -7,9 +7,8 @@
  * handlers.
  */
 
-import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
-import type { JsonSchemaType, JsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
 import type { SkillEntry } from "@appstrate/core/skill-uri";
+import { isPlainObject } from "@appstrate/core/safe-json";
 import {
   McpError,
   ErrorCode,
@@ -21,6 +20,7 @@ import {
   type ServerNotification,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
+import { compileOutputSchema, type CompiledOutputSchema } from "./output-schema-compiler.ts";
 
 /**
  * What a handler may read from the request it serves. Structural: the v1 SDK's
@@ -52,8 +52,7 @@ type AppstrateToolHandler = (
 
 /**
  * A tool descriptor in the era-neutral model of MCP 2026-07-28 (SEP-2106): its `outputSchema`
- * may be any JSON Schema object, not only an `object`-typed root. The 2025 leg of a server
- * carries it through `legacyEraSurface` (`legacy-era.ts`).
+ * may be any JSON Schema object, not only an `object`-typed root.
  */
 export type AppstrateTool = Omit<Tool, "outputSchema"> & { outputSchema?: Record<string, unknown> };
 
@@ -82,6 +81,11 @@ export function isMcpToolName(name: string): boolean {
   return TOOL_NAME_PATTERN.test(name);
 }
 
+/** Whether `schema` has the `{ type: "object" }` root every MCP revision requires of an `inputSchema`. */
+export function isObjectRootSchema(schema: unknown): boolean {
+  return isPlainObject(schema) && schema.type === "object";
+}
+
 function validateDescriptor(descriptor: AppstrateTool): void {
   if (typeof descriptor.name !== "string" || !isMcpToolName(descriptor.name)) {
     throw new Error(
@@ -93,8 +97,7 @@ function validateDescriptor(descriptor: AppstrateTool): void {
   // at registration time — a malformed schema would only surface during
   // a `tools/call` arg validation failure or, worse, succeed silently if
   // the LLM happens to send a matching shape. Catch it eagerly.
-  const schema = descriptor.inputSchema as Record<string, unknown> | undefined;
-  if (!schema || typeof schema !== "object" || schema.type !== "object") {
+  if (!isObjectRootSchema(descriptor.inputSchema)) {
     throw new Error(
       `MCP server: tool '${descriptor.name}' must declare inputSchema with { type: "object" }`,
     );
@@ -111,9 +114,9 @@ function validateDescriptor(descriptor: AppstrateTool): void {
  *   typically return `[]` and rely on `resource_link` from tool results.
  * - `read(uri, extra)` is called for `resources/read`. Return one or
  *   more `contents` blocks — never silently empty. Throw an `McpError`
- *   with `-32002` for an unknown resource (MCP 2025-11-25; the 2026-07-28
- *   codec sends it as -32602) and `ErrorCode.InvalidParams` (-32602) for a
- *   malformed URI.
+ *   with `-32002` for an unknown resource (MCP 2025-11-25; `serveDualEraPost`
+ *   sends it as -32602 on either era, as the v2 SDK does) and
+ *   `ErrorCode.InvalidParams` (-32602) for a malformed URI.
  */
 export interface AppstrateResourceProvider {
   list?: (extra: AppstrateRequestExtra) => Promise<Resource[]> | Resource[];
@@ -177,39 +180,45 @@ export interface CreateMcpServerOptions {
   instructions?: string;
 }
 
-const outputValidator = new AjvJsonSchemaValidator();
-/** Compiled once per schema object: a server is built per request, its tools' schemas are not. */
-const compiledOutputSchemas = new WeakMap<object, JsonSchemaValidator<unknown>>();
+/** Compiled once per schema object: a surface is built per request, its tools' schemas are not. */
+const compiledOutputs = new WeakMap<object, CompiledOutputSchema>();
 
-/** The surface's validator of an `outputSchema`, compiled once per schema object; throws when it does not compile. */
-export function surfaceOutputValidator(schema: object): JsonSchemaValidator<unknown> {
-  let validate = compiledOutputSchemas.get(schema);
-  if (!validate) {
-    validate = outputValidator.getValidator(schema as JsonSchemaType);
-    compiledOutputSchemas.set(schema, validate);
+function compiledOutput(schema: Record<string, unknown>): CompiledOutputSchema {
+  let compiled = compiledOutputs.get(schema);
+  if (!compiled) {
+    compiled = compileOutputSchema(schema);
+    compiledOutputs.set(schema, compiled);
   }
-  return validate;
+  return compiled;
 }
 
 /**
  * A tool's successful result must match its `outputSchema` (MCP 2025-06-18). A mismatch is a
  * server bug: a JSON-RPC internal error, never a tool result the model could take for an outcome.
- * Era-neutral: the tool's own schema and value, before a 2025 leg wraps either (`null` is a value).
+ * Era-neutral: the tool's own schema and value, before a 2025 wire wraps either (`null` is a value).
  */
-function assertToolOutput(descriptor: AppstrateTool, result: CallToolResult): void {
-  const schema = descriptor.outputSchema;
-  if (!schema || result.isError) return;
+function assertToolOutput(
+  name: string,
+  compiled: CompiledOutputSchema,
+  result: CallToolResult,
+): void {
+  if (!compiled.ok) {
+    throw new McpError(
+      ErrorCode.InternalError,
+      `Tool ${name} declares an outputSchema that does not compile: ${compiled.error}`,
+    );
+  }
   if (result.structuredContent === undefined) {
     throw new McpError(
       ErrorCode.InternalError,
-      `Tool ${descriptor.name} declares an outputSchema but returned no structuredContent`,
+      `Tool ${name} declares an outputSchema but returned no structuredContent`,
     );
   }
-  const verdict = surfaceOutputValidator(schema)(result.structuredContent);
+  const verdict = compiled.validate(result.structuredContent);
   if (!verdict.valid) {
     throw new McpError(
       ErrorCode.InternalError,
-      `Tool ${descriptor.name} returned structuredContent outside its outputSchema: ${verdict.errorMessage}`,
+      `Tool ${name} returned structuredContent outside its outputSchema: ${verdict.errorMessage}`,
     );
   }
 }
@@ -314,7 +323,10 @@ export function createMcpSurface(
         throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${name}`);
       }
       const result = await reg.handler(args ?? {}, extra);
-      assertToolOutput(reg.descriptor, result);
+      const schema = reg.descriptor.outputSchema;
+      if (schema && !result.isError) {
+        assertToolOutput(name, compiledOutput(schema), result);
+      }
       return result;
     },
   };

@@ -56,3 +56,39 @@ describe("createMcpServer — declared outputSchema", () => {
     expect(result.isError).toBe(true);
   });
 });
+
+describe("createMcpServer — the outputSchema engine", () => {
+  const returning = (name: string, outputSchema: Record<string, unknown>, value: unknown) =>
+    ({
+      descriptor: { name, inputSchema: { type: "object" }, outputSchema },
+      handler: async () => ({ content: text, structuredContent: value }),
+    }) as AppstrateToolDefinition;
+
+  it("validates with JSON Schema 2020-12, the dialect of a schema declaring none", async () => {
+    const tuple = { type: "array", prefixItems: [{ type: "string" }], items: false };
+    const schema = { type: "object", properties: { t: tuple } };
+    const pair = await createInProcessPair([returning("tuple", schema, { t: ["a"] })]);
+    try {
+      const result = await pair.client.callTool({ name: "tuple", arguments: {} });
+      expect(result.structuredContent).toEqual({ t: ["a"] });
+    } finally {
+      await pair.close();
+    }
+  });
+
+  it("validates each tool against its own schema when two declare the same $id", async () => {
+    const $id = "https://example.com/out";
+    const pair = await createInProcessPair([
+      returning("a", { $id, type: "object", required: ["a"] }, { a: 1 }),
+      returning("b", { $id, type: "object", required: ["b"] }, { b: 1 }),
+    ]);
+    try {
+      for (const name of ["a", "b"]) {
+        const result = await pair.client.callTool({ name, arguments: {} });
+        expect(result.structuredContent).toEqual({ [name]: 1 });
+      }
+    } finally {
+      await pair.close();
+    }
+  });
+});

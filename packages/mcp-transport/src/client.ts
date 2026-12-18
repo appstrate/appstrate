@@ -28,7 +28,8 @@ import { createCache } from "@appstrate/core/cache";
 import type { SkillEntry, SkillResource } from "@appstrate/core/skill-uri";
 import { z } from "zod";
 import { readToolListPage } from "./tool-list.ts";
-import { createOutputSchemaCompiler, type CompiledOutputSchema } from "./output-schema-compiler.ts";
+import { compileOutputSchema, type CompiledOutputSchema } from "./output-schema-compiler.ts";
+import { isPlainObject } from "@appstrate/core/safe-json";
 import {
   CallToolResultSchema,
   ErrorCode,
@@ -831,16 +832,14 @@ const LenientCallToolResultSchema = CallToolResultSchema.omit({ structuredConten
  * is refused before the call, as the v2 client SDK does.
  */
 function legacySession(client: LegacyClient): SdkSession {
-  const compile = createOutputSchemaCompiler();
   let listed = new Map<string, { tool: Tool; compiled?: CompiledOutputSchema }>();
   const compiledFor = (name: string): CompiledOutputSchema | undefined => {
     const entry = listed.get(name);
     const schema: unknown = entry?.tool.outputSchema;
     if (!entry || schema === undefined) return undefined;
-    entry.compiled ??=
-      typeof schema === "object" && schema !== null && !Array.isArray(schema)
-        ? compile(schema as Record<string, unknown>)
-        : { ok: false, error: "it is not a JSON object" };
+    entry.compiled ??= isPlainObject(schema)
+      ? compileOutputSchema(schema)
+      : { ok: false, error: "it is not a JSON object" };
     return entry.compiled;
   };
   return {

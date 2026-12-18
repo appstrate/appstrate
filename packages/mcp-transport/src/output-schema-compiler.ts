@@ -2,11 +2,9 @@
 // Copyright 2026 Appstrate
 
 /**
- * How a client of this package compiles a tool's `outputSchema`: with the v2 client SDK's
- * validator, which picks the JSON Schema dialect from `$schema` (2020-12 when absent, SEP-1613).
- * The modern session, the legacy session and the judgment of a relayed definition
- * (`exposeTool`) compile with it, so a definition judged compilable compiles in the agent's client
- * and in the upstream session alike.
+ * The one JSON Schema engine of the package's `outputSchema` checks: the v2 SDK's validator (dialect
+ * from `$schema`, 2020-12 when absent). One engine per schema, so a root `$id` never resolves to
+ * another tool's schema.
  */
 
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
@@ -17,22 +15,13 @@ type OutputValidator = (value: unknown) => { valid: boolean; errorMessage?: stri
 export type CompiledOutputSchema =
   { ok: true; validate: OutputValidator } | { ok: false; error: string };
 
-/**
- * A compiler with an engine of its own: compiled schemas stay in it, so one per session (or per
- * process for a short-lived one) bounds what it holds.
- */
-export function createOutputSchemaCompiler(): (
-  schema: Record<string, unknown>,
-) => CompiledOutputSchema {
-  const validator = new AjvJsonSchemaValidator();
-  return (schema) => {
-    try {
-      const validate = validator.getValidator(
-        schema as Parameters<AjvJsonSchemaValidator["getValidator"]>[0],
-      );
-      return { ok: true, validate };
-    } catch (err) {
-      return { ok: false, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) };
-    }
-  };
+export function compileOutputSchema(schema: Record<string, unknown>): CompiledOutputSchema {
+  try {
+    const validate = new AjvJsonSchemaValidator().getValidator(
+      schema as Parameters<AjvJsonSchemaValidator["getValidator"]>[0],
+    );
+    return { ok: true, validate };
+  } catch (err) {
+    return { ok: false, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) };
+  }
 }

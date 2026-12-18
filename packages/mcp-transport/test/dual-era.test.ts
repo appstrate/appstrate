@@ -2,11 +2,11 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import type { SkillEntry } from "@appstrate/core/skill-uri";
-import { UnsupportedProtocolVersionError } from "@modelcontextprotocol/server";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   createMcpHttpClient,
   ErrorCode,
-  isRequestRejection,
   McpError,
   parseMcpPost,
   serveDualEraPost,
@@ -97,8 +97,14 @@ const tools: AppstrateToolDefinition[] = [
   },
 ];
 
-/** What the modern leg reported, with the status it answered. */
-const reports: { error: Error; status: number | undefined }[] = [];
+/** What the endpoint logged. */
+const logs: { level: "debug" | "warn"; message: string; data?: Record<string, unknown> }[] = [];
+const logger = {
+  debug: (message: string, data?: Record<string, unknown>) =>
+    logs.push({ level: "debug", message, data }),
+  warn: (message: string, data?: Record<string, unknown>) =>
+    logs.push({ level: "warn", message, data }),
+};
 
 /** The endpoint as the platform router drives it: body read first, then served with `served`. */
 async function endpointWith(
@@ -116,7 +122,7 @@ async function endpointWith(
       body,
       post: parseMcpPost(body),
     },
-    (error, status) => reports.push({ error, status }),
+    logger,
   );
 }
 
@@ -195,7 +201,7 @@ const callModern = async (method: string, params?: Record<string, unknown>, o?: 
 
 afterEach(() => {
   forgetProtocolEras();
-  reports.length = 0;
+  logs.length = 0;
   held.extra = undefined;
   held.release = undefined;
 });
@@ -283,14 +289,17 @@ describe("serveDualEraPost — modern wire", () => {
     expect((await callModern("skills/get", { uri: ENTRY.uri })).result.skill).toEqual(ENTRY);
   });
 
-  it("refuses an unsupported version with -32022 naming the supported ones, and reports it", async () => {
+  it("refuses an unsupported version with -32022 naming the supported ones, logged as a rejection", async () => {
     const { error } = await callModern("tools/list", {}, { version: "2099-01-01" });
     expect(error.code).toBe(-32022);
     expect(error.data.supported).toContain(MODERN_PROTOCOL_VERSION);
-    expect(reports).toHaveLength(1);
-    expect(reports[0]!.error).toBeInstanceOf(UnsupportedProtocolVersionError);
-    expect(reports[0]!.error).toMatchObject({ code: -32022 });
-    expect(reports[0]!.status).toBe(400);
+    expect(logs).toEqual([
+      {
+        level: "debug",
+        message: "mcp.modern_request_rejected",
+        data: { error: expect.any(String), status: 400 },
+      },
+    ]);
   });
 
   it("serves a request without an Accept header", async () => {
@@ -322,12 +331,7 @@ describe("serveDualEraPost — modern wire", () => {
     const { error } = await callModern("tools/list", {}, { headerMethod: "prompts/list" });
     expect(error.code).toBe(-32020);
     // A plain `Error` from the SDK: only the answer's 4xx says it is the client's mistake.
-    expect(reports.map((r) => isRequestRejection(r.status))).toEqual([true]);
-  });
-
-  it("tells a refused request from a fault by the status it was answered", () => {
-    for (const status of [400, 404, 406, 413, 415]) expect(isRequestRejection(status)).toBe(true);
-    for (const status of [200, 202, 500, undefined]) expect(isRequestRejection(status)).toBe(false);
+    expect(logs.map((log) => log.message)).toEqual(["mcp.modern_request_rejected"]);
   });
 
   it("answers an unknown method with HTTP 404 and -32601, an unknown tool with -32602", async () => {
@@ -345,22 +349,21 @@ describe("serveDualEraPost — modern wire", () => {
     expect((await callModern("skills/get")).error.code).toBe(ErrorCode.InvalidParams);
   });
 
-  it("answers an unknown resource with -32602 carrying the data on modern, -32002 on legacy", async () => {
+  it("answers an unknown resource with -32602 carrying the data, on either era", async () => {
     const uri = "skill://space/acme/other/other/SKILL.md";
-    const modern = await callModern("resources/read", { uri }, { name: uri });
-    // The code is re-encoded and the message names none: no stale `MCP error -32002:` prefix.
-    expect(modern.error).toEqual({
-      code: ErrorCode.InvalidParams,
-      message: "Resource not found",
-      data: { uri },
-    });
-
     const legacy = await rpc(
       await endpoint(
         legacyRequest({ jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri } }),
       ),
     );
-    expect(legacy.error.code).toBe(-32002);
+    for (const { error } of [await callModern("resources/read", { uri }, { name: uri }), legacy]) {
+      // The SDK sends `-32002` as `-32602`, and the message names no stale `MCP error -32002:` prefix.
+      expect(error).toEqual({
+        code: ErrorCode.InvalidParams,
+        message: "Resource not found",
+        data: { uri },
+      });
+    }
   });
 
   it("answers JSON without a progress token, SSE with the notification first with one", async () => {
@@ -465,5 +468,132 @@ describe("serveDualEraPost — legacy wire", () => {
   it("answers an unparsable body with -32700", async () => {
     const { error } = await rpc(await endpoint(legacyRequest("{nope")));
     expect(error.code).toBe(-32700);
+  });
+});
+
+describe("serveDualEraPost — 2026-07-28 tools (SEP-2106) on both eras", () => {
+  const LIST = {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "array",
+    items: { $ref: "#/$defs/Item" },
+    $defs: { Item: { type: "object", properties: { n: { type: "number" } }, required: ["n"] } },
+  };
+  const NULLABLE = { type: ["null", "object"], properties: { id: { type: "string" } } };
+  const OBJECT = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] };
+
+  /** Returns `args.value` as its `structuredContent`, with no text block of its own. */
+  const relay = (
+    name: string,
+    outputSchema?: Record<string, unknown>,
+  ): AppstrateToolDefinition => ({
+    descriptor: {
+      name,
+      inputSchema: { type: "object" },
+      ...(outputSchema ? { outputSchema } : {}),
+    },
+    // A relay hands back any JSON value here, whatever the v1 type of the result says.
+    handler: async (args) => ({ content: [], structuredContent: args.value }) as never,
+  });
+  const relayed = [
+    relay("list", LIST),
+    relay("nullable", NULLABLE),
+    relay("object", OBJECT),
+    relay("untyped"),
+  ];
+  const serve = (request: Request) => endpointWith(relayed, request);
+
+  /** Each call: tool, value, and the `structuredContent` a 2025 client receives. */
+  const CALLS: [string, unknown, unknown][] = [
+    ["list", [{ n: 1 }], { result: [{ n: 1 }] }],
+    ["nullable", null, { result: null }],
+    ["nullable", { id: "x" }, { result: { id: "x" } }],
+    ["object", { ok: true }, { ok: true }],
+    ["untyped", [1, 2], { result: [1, 2] }],
+  ];
+
+  const legacyRpc = async (method: string, params: Record<string, unknown> = {}) => {
+    const response = await serve(legacyRequest({ jsonrpc: "2.0", id: 1, method, params }));
+    expect(response.headers.get("content-type")).toStartWith("application/json");
+    return rpc(response);
+  };
+
+  it("lists on the 2025 wire each non-object outputSchema wrapped, its $ref rebased, an object one as is", async () => {
+    const { result } = await legacyRpc("tools/list");
+    expect(Object.fromEntries(result.tools.map((t: any) => [t.name, t.outputSchema]))).toEqual({
+      list: {
+        $schema: LIST.$schema,
+        type: "object",
+        properties: { result: { ...LIST, items: { $ref: "#/properties/result/$defs/Item" } } },
+        required: ["result"],
+      },
+      nullable: { type: "object", properties: { result: NULLABLE }, required: ["result"] },
+      object: OBJECT,
+      untyped: undefined,
+    });
+  });
+
+  it("answers a 2025 client with each value wrapped as its listed schema says, a text fallback for a non-object one", async () => {
+    const { result } = await legacyRpc("tools/call", {
+      name: "untyped",
+      arguments: { value: [1, 2] },
+    });
+    expect(result.content).toEqual([{ type: "text", text: "[1,2]" }]);
+
+    const client = new Client({ name: "v1", version: "1.0.0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(URL_), { fetch: handlerFetch(serve) }),
+    );
+    try {
+      await client.listTools();
+      for (const [name, value, legacy] of CALLS) {
+        const called = await client.callTool({ name, arguments: { value } });
+        expect(called.structuredContent).toEqual(legacy as Record<string, unknown>);
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("serves the tools verbatim on the 2026-07-28 wire", async () => {
+    const client = await createMcpHttpClient(URL_, { era: "modern", fetch: handlerFetch(serve) });
+    try {
+      const listed = (await client.listTools()).tools.find((t) => t.name === "list");
+      expect(listed?.outputSchema as unknown).toEqual(LIST);
+      for (const [name, value] of CALLS) {
+        const called = await client.callTool({ name, arguments: { value } });
+        expect(called.structuredContent as unknown).toEqual(value);
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("refuses a value outside the tool's own schema on both eras", async () => {
+    const legacy = await legacyRpc("tools/call", { name: "object", arguments: { value: [] } });
+    expect(legacy.error.code).toBe(ErrorCode.InternalError);
+    const modern = await rpc(
+      await serve(
+        modernRequest(
+          "tools/call",
+          { name: "object", arguments: { value: [] } },
+          { name: "object" },
+        ),
+      ),
+    );
+    expect(modern.error.code).toBe(ErrorCode.InternalError);
+  });
+
+  it("answers a 2025 request carrying a progress token over SSE, the notification first", async () => {
+    const response = await endpoint(
+      legacyRequest({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "progress", _meta: { progressToken: "p" } },
+      }),
+    );
+    expect(response.headers.get("content-type")).toStartWith("text/event-stream");
+    const messages = await rpcMessages(response);
+    expect(messages.map((m) => m.method ?? "result")).toEqual(["notifications/progress", "result"]);
   });
 });

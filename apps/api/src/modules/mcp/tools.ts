@@ -40,6 +40,7 @@ import {
   RESOURCE_TEXT_MAX_BYTES,
   type AppstrateRequestExtra,
   type AppstrateResourceProvider,
+  type AppstrateTool,
   type AppstrateToolDefinition,
   type ReadResourceResult,
 } from "@appstrate/mcp-transport";
@@ -2926,7 +2927,7 @@ function withSpaceArgument(
     need === null || space.surface[need];
   const granted = grantedSpaces(spaces, holds(act));
   const schema = tool.descriptor.inputSchema;
-  const descriptor: AppstrateToolDefinition["descriptor"] = {
+  const descriptor: AppstrateTool = {
     ...tool.descriptor,
     // Leading: clients cap long descriptions, and this is the part that varies.
     description: granted

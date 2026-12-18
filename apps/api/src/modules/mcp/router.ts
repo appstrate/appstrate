@@ -57,7 +57,6 @@ import { createResourceServerChallenge } from "@better-auth/oauth-provider";
 import { createInsufficientScopeError } from "better-auth/oauth2";
 import { APIError } from "better-auth/api";
 import {
-  isRequestRejection,
   parseMcpPost,
   serveDualEraPost,
   type AppstrateResourceProvider,
@@ -663,11 +662,6 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     app.use(path, requireModulePermission("mcp", "read"));
   }
 
-  // A client's malformed request stays at debug; anything else on the 2026 leg is a fault.
-  const reportModernLeg = (err: Error, answeredStatus: number | undefined) =>
-    isRequestRejection(answeredStatus)
-      ? logger.debug("mcp.modern_request_rejected", { error: err.message, status: answeredStatus })
-      : logger.warn("mcp.modern_leg_fault", { error: err.message, status: answeredStatus });
   const serveMcp = async (c: Context<McpEnv>) => {
     // Org guard. By here the global pipeline has resolved the caller's org into
     // `c.get("orgId")`: for a Bearer caller it was pinned from the token's MCP
@@ -868,7 +862,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
         body: await c.req.arrayBuffer(),
         post: c.get("mcpPost") ?? null,
       },
-      reportModernLeg,
+      logger,
     );
   };
   app.post(MCP_PATH, serveMcp);

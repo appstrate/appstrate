@@ -35,7 +35,6 @@
 
 import type { Hono } from "hono";
 import {
-  isRequestRejection,
   parseMcpPost,
   serveDualEraPost,
   McpError,
@@ -1389,18 +1388,6 @@ interface MountMcpOptions {
 const SIDECAR_SERVER_INFO = { name: "appstrate-sidecar", version: "1" };
 
 /**
- * What the 2026-07-28 leg reports out of band: a client's malformed request stays at debug,
- * anything else is a fault of the leg.
- */
-function reportModernLeg(err: Error, answeredStatus: number | undefined): void {
-  if (isRequestRejection(answeredStatus)) {
-    logger.debug("mcp.modern_request_rejected", { error: err.message, status: answeredStatus });
-  } else {
-    logger.warn("mcp.modern_leg_fault", { error: err.message, status: answeredStatus });
-  }
-}
-
-/**
  * Mount the MCP endpoint on the supplied Hono app. Each POST is served on
  * both protocol eras ({@link serveDualEraPost}) over the tools
  * {@link MountMcpOptions.toolsProvider} lists then.
@@ -1479,7 +1466,7 @@ export function mountMcp(app: Hono, options: MountMcpOptions): void {
         body,
         post: parseMcpPost(body),
       },
-      reportModernLeg,
+      logger,
     );
   });
 }

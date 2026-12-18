@@ -4,6 +4,16 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { isJSONRPCRequest } from "@modelcontextprotocol/sdk/types.js";
 
+interface StatelessTransport {
+  handleRequest(request: Request, options?: { parsedBody?: unknown }): Promise<Response>;
+  close(): Promise<void>;
+}
+
+interface StatelessServer<T> {
+  connect(transport: T): Promise<void>;
+  close(): Promise<void>;
+}
+
 export interface McpPost {
   payload: unknown;
   /** A request of it carries `_meta.progressToken`: answer over SSE so progress can keep it alive. */
@@ -75,9 +85,9 @@ function isSseResponse(response: Response): boolean {
 }
 
 /** An SSE answer is still being written by the tool: the pair must outlive it. */
-export async function serveStatelessPost(
-  server: Server,
-  transport: WebStandardStreamableHTTPServerTransport,
+export async function serveStatelessPost<T extends StatelessTransport>(
+  server: StatelessServer<NoInfer<T>>,
+  transport: T,
   request: Request,
   post: McpPost | null,
 ): Promise<Response> {
@@ -105,38 +115,47 @@ export async function serveStatelessPost(
 }
 
 /**
- * A fresh stateless transport for one request: no session, a JSON answer
- * unless a request of `post` asks for progress, and the SDK's Host-header
- * allowlist off — it would reject reverse-proxied hosts, so each caller
- * authenticates the request or checks its host itself.
+ * Answer one POST of an authenticated endpoint with `server` on a fresh stateless `Transport` of its
+ * SDK line: JSON unless `post` asks for progress, and no Host-header allowlist (it would reject
+ * reverse-proxied hosts; the DNS-rebinding attack it guards against needs an endpoint answering
+ * without the caller's credential). `body` holds the request's bytes, already read.
  */
-function createStatelessTransport(post: McpPost | null): WebStandardStreamableHTTPServerTransport {
-  return new WebStandardStreamableHTTPServerTransport({
+export function serveAuthenticatedPost<T extends StatelessTransport>(
+  server: StatelessServer<NoInfer<T>>,
+  Transport: new (options: {
+    sessionIdGenerator: undefined;
+    enableJsonResponse: boolean;
+    enableDnsRebindingProtection: false;
+  }) => T,
+  request: Request,
+  body: ArrayBuffer | Uint8Array<ArrayBuffer>,
+  post: McpPost | null,
+): Promise<Response> {
+  const transport = new Transport({
     sessionIdGenerator: undefined,
     enableJsonResponse: !post?.requestsProgress,
     enableDnsRebindingProtection: false,
   });
+  const forwarded = new Request(request.url, {
+    method: request.method,
+    headers: request.headers,
+    body,
+  });
+  return serveStatelessPost(server, transport, forwarded, post);
 }
 
-/**
- * Answer one POST of an authenticated endpoint with `server` on a
- * {@link createStatelessTransport}: the DNS-rebinding attack the Host
- * allowlist guards against (a browser driving a localhost server) needs an
- * endpoint that answers without the caller's credential. `body` holds the
- * request's bytes, already read by the caller, and `post` their
- * {@link parseMcpPost} parse; the SDK reads the bytes itself only when they
- * did not parse.
- */
+/** {@link serveAuthenticatedPost} for a server of the v1 SDK (2025 wire only). */
 export function serveAuthenticatedStatelessPost(
   server: Server,
   request: Request,
   body: ArrayBuffer | Uint8Array<ArrayBuffer>,
   post: McpPost | null,
 ): Promise<Response> {
-  const forwarded = new Request(request.url, {
-    method: request.method,
-    headers: request.headers,
+  return serveAuthenticatedPost(
+    server,
+    WebStandardStreamableHTTPServerTransport,
+    request,
     body,
-  });
-  return serveStatelessPost(server, createStatelessTransport(post), forwarded, post);
+    post,
+  );
 }

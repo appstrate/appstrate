@@ -9,6 +9,8 @@
  */
 
 import { allocateMcpToolName } from "@appstrate/core/naming";
+import { isPlainObject } from "@appstrate/core/safe-json";
+import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   MAX_PARAMETER_DESCRIPTION_BYTES,
@@ -19,15 +21,16 @@ import {
 } from "./sanitize.ts";
 import type { ToolIntegration } from "@appstrate/core/integration";
 import { TOOL_INTEGRATION_META_KEY } from "./tool-meta.ts";
-import { createOutputSchemaCompiler } from "./output-schema-compiler.ts";
-import { surfaceOutputValidator } from "./surface.ts";
+import { compileOutputSchema } from "./output-schema-compiler.ts";
+import { isObjectRootSchema } from "./surface.ts";
 
 /**
  * Why an upstream tool is not exposed by {@link exposeTool}: its definition cannot be served or
  * called (`invalid_definition`, with what is wrong in `detail`), or no free name is left for it.
  */
 export type ToolExposureExclusion =
-  { exclusion: "invalid_definition"; detail: string } | { exclusion: "name_collision" };
+  | { exclusion: Extract<UnavailableToolReason, "invalid_definition">; detail: string }
+  | { exclusion: Extract<UnavailableToolReason, "name_collision"> };
 
 export interface ToolExposureOptions {
   /** Package id of the integration serving the tool (`@scope/name`). */
@@ -48,7 +51,7 @@ export function exposeTool(
   opts: ToolExposureOptions,
 ): { descriptor: Tool; reduced: ToolDescriptorReduction[] } | ToolExposureExclusion {
   const { tool: sanitised, reduced } = sanitiseToolDescriptor(tool);
-  const fault = definitionFault(tool, sanitised);
+  const fault = definitionFault(tool);
   if (fault !== undefined) return { exclusion: "invalid_definition", detail: fault };
   let name: string;
   try {
@@ -66,42 +69,22 @@ export function exposeTool(
   };
 }
 
-const isJsonObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** The client-side compiler: the process's relayed definitions are judged by one engine. */
-const compileClientOutputSchema = createOutputSchemaCompiler();
-
 /**
- * What makes a relayed definition unusable, or `undefined`. Every MCP revision requires an
- * `inputSchema` whose root is `{ type: "object" }` (a model provider refuses any other tool
- * parameters), and an `outputSchema` that is a JSON object; a server binding refuses the first, a
- * 2025 client rejects the whole `tools/list` holding the second. An `outputSchema` that does not
- * compile excludes the tool too: the client SDK refuses every call of such a tool before sending it,
- * the upstream session (raw schema) as the agent's client would, and the surface could validate no
- * result of it (exposed schema, the one it compiles once per object).
+ * What makes a relayed definition unusable, or `undefined`: a server binding refuses its
+ * `inputSchema`, a client its `outputSchema`'s shape, or no engine compiles that schema.
  */
-function definitionFault(raw: Tool, exposed: Tool): string | undefined {
-  const input: unknown = raw.inputSchema;
-  if (!isJsonObject(input) || input.type !== "object") {
+function definitionFault(raw: Tool): string | undefined {
+  if (!isObjectRootSchema(raw.inputSchema)) {
     return 'inputSchema is not a JSON Schema whose root is { "type": "object" }';
   }
   const output: unknown = raw.outputSchema;
   if (output === undefined) return undefined;
-  if (!isJsonObject(output)) return "outputSchema is not a JSON object";
-  const compiled = compileClientOutputSchema(output);
-  let error = compiled.ok ? undefined : compiled.error;
-  if (error === undefined && exposed.outputSchema !== undefined) {
-    try {
-      surfaceOutputValidator(exposed.outputSchema);
-    } catch (err) {
-      error = (err instanceof Error ? err.message : String(err)).slice(0, 200);
-    }
-  }
-  if (error === undefined) return undefined;
-  // The engine's message may quote the server's schema: bounded, one line, no hidden characters.
+  if (!isPlainObject(output)) return "outputSchema is not a JSON object";
+  const compiled = compileOutputSchema(output);
+  if (compiled.ok) return undefined;
+  // The engine's message may quote the server's schema: one line, no hidden characters.
   return sanitiseTextField(
-    `outputSchema does not compile: ${error.replace(/\s+/g, " ")}`,
+    `outputSchema does not compile: ${compiled.error.replace(/\s+/g, " ")}`,
     MAX_PARAMETER_DESCRIPTION_BYTES,
   );
 }

@@ -2,23 +2,10 @@
 // Copyright 2026 Appstrate
 
 /**
- * An authenticated MCP endpoint speaking both protocol eras from one surface:
- * 2026-07-28 traffic on the v2 SDK's `createMcpHandler`, 2025 traffic (the
- * `initialize` handshake) on the v1 SDK through
- * {@link serveAuthenticatedStatelessPost}, routed by `isLegacyRequest`.
- *
- * The handler's own `legacy: "stateless"` leg builds its transport without a
- * JSON-response mode, so it would answer every 2025 request over SSE; the v1
- * leg answers JSON unless the request carries a progress token, and opens an
- * SSE body with a comment so Bun sends its headers at once. The SDK's leg can
- * replace it once it offers a JSON answer (#2563). The 2025 leg is
- * {@link createMcpServer}, so it carries 2026-07-28 tool descriptors and results
- * through the down-level translation of `legacy-era.ts`; the 2026 leg serves them
- * verbatim.
- *
- * The one dual-era server binding, for every host serving MCP: the platform's MCP
- * module and the run's sidecar, which relays third-party tools of either era to the
- * agent (#2722). The v2 server ships in the runtime image with it.
+ * Both MCP eras from one v2 SDK server factory, as the SDK prescribes: 2026-07-28 traffic on
+ * `createMcpHandler`, 2025 traffic on a stateless transport answering JSON unless a progress token
+ * asks for SSE (the SDK's own 2025 leg always streams). Its 2025 codec carries 2026-07-28 tools
+ * down to that wire (SEP-2106).
  */
 
 import { z } from "zod";
@@ -27,6 +14,8 @@ import {
   isLegacyRequest,
   ProtocolError,
   Server,
+  WebStandardStreamableHTTPServerTransport,
+  type CallToolResult,
   type ServerCapabilities,
   type ServerContext,
 } from "@modelcontextprotocol/server";
@@ -35,8 +24,8 @@ import {
   type Implementation,
   type ServerNotification,
 } from "@modelcontextprotocol/sdk/types.js";
-import { createMcpServer } from "./legacy-era.ts";
-import { serveAuthenticatedStatelessPost, type McpPost } from "./streamable-post.ts";
+import type { Logger } from "@appstrate/core/logger";
+import { serveAuthenticatedPost, type McpPost } from "./streamable-post.ts";
 import {
   createMcpSurface,
   methodEntries,
@@ -56,12 +45,8 @@ function requestExtra(ctx: ServerContext): AppstrateRequestExtra {
   };
 }
 
-/**
- * The providers throw the v1 `McpError`, whose message starts with its code. The modern wire
- * re-encodes some codes (`-32002` goes out as `-32602`), so that prefix would name a code the
- * client never receives: the error is rethrown with its own message, code and data.
- */
-function modernWireError(err: unknown): unknown {
+/** The providers throw the v1 `McpError` (message prefixed with its code), which the v2 SDK would answer as an internal error. */
+function wireError(err: unknown): unknown {
   if (!(err instanceof McpError)) return err;
   const prefix = `MCP error ${err.code}: `;
   const message = err.message.startsWith(prefix) ? err.message.slice(prefix.length) : err.message;
@@ -74,7 +59,7 @@ const SKILLS_PARAMS = {
   "skills/get": z.object({ uri: z.string() }),
 } as const;
 
-function createModernServer(
+function createServer(
   tools: ReadonlyArray<AppstrateToolDefinition>,
   serverInfo: Implementation,
   options: CreateMcpServerOptions,
@@ -96,11 +81,11 @@ function createModernServer(
   for (const [method, handler] of methodEntries(surface)) {
     const serve = (params: unknown, ctx: ServerContext) =>
       handler(params, requestExtra(ctx)).catch((err: unknown) => {
-        throw modernWireError(err);
+        throw wireError(err);
       });
     if (method === "skills/list" || method === "skills/get") {
       // Not the SDK's `SkillsExtension` (`/ext/skills`): it attaches to the high-level `McpServer`
-      // and serves skill files through a resource template of its own, where both eras here read
+      // and serves skill files through a resource template of its own, where this server reads
       // the surface's providers. The SDK adds cache fields to spec results only; `skills/*`
       // require them too.
       register(
@@ -110,6 +95,13 @@ function createModernServer(
           ...(await serve(params, ctx)),
           ...SKILLS_CACHE,
         }),
+      );
+    } else if (method === "tools/call") {
+      register(method, async (request: { params: { name: string } }, ctx: ServerContext) =>
+        server.projectCallToolResult(
+          (await serve(request.params, ctx)) as CallToolResult,
+          surface.tools.get(request.params.name)?.outputSchema,
+        ),
       );
     } else {
       register(method, (request: { params?: unknown }, ctx: ServerContext) =>
@@ -133,47 +125,35 @@ interface DualEraPost {
 }
 
 /**
- * What the modern leg reports out of band, with the HTTP status it answered the request with
- * (`undefined` when reported after the answer, while streaming or closing). It never alters a
- * response.
- */
-type ModernLegReport = (error: Error, answeredStatus: number | undefined) => void;
-
-/**
- * Whether a report is the modern leg refusing the request (version, headers, media type,
- * capabilities): the SDK answers those, and only those, with a 4xx. Most come as a plain
- * `Error` naming no class or code, so the answer's status is the one robust discriminator.
- */
-export function isRequestRejection(answeredStatus: number | undefined): boolean {
-  return answeredStatus !== undefined && answeredStatus >= 400 && answeredStatus < 500;
-}
-
-/**
- * Serves one POST. The modern handler is built per request around its server: it holds no
- * timer, listener or registry outside itself, so it needs no closing.
+ * Serves one POST; a registration error throws to the caller. The modern leg's out-of-band reports
+ * are logged: one answered with a 4xx (a request the SDK refused) at debug, any other as a fault.
  */
 export async function serveDualEraPost(
   { tools, serverInfo, options, request, body, post }: DualEraPost,
-  onError: ModernLegReport,
+  logger: Pick<Logger, "debug" | "warn">,
 ): Promise<Response> {
+  const server = createServer(tools, serverInfo, options);
   if (post === null || (await isLegacyRequest(request, post.payload))) {
-    return serveAuthenticatedStatelessPost(
-      createMcpServer(tools, serverInfo, options),
+    return serveAuthenticatedPost(
+      server,
+      WebStandardStreamableHTTPServerTransport,
       request,
       body,
       post,
     );
   }
-  // Built before the handler: a registration error throws to the caller, as on the legacy leg.
-  const server = createModernServer(tools, serverInfo, options);
+  const report = (error: Error, status: number | undefined) =>
+    status !== undefined && status >= 400 && status < 500
+      ? logger.debug("mcp.modern_request_rejected", { error: error.message, status })
+      : logger.warn("mcp.modern_leg_fault", { error: error.message, status });
   const reported: Error[] = [];
   let answered = false;
   const modern = createMcpHandler(() => server, {
     legacy: "reject",
-    onerror: (error) => (answered ? onError(error, undefined) : reported.push(error)),
+    onerror: (error) => (answered ? report(error, undefined) : reported.push(error)),
   });
   const response = await modern.fetch(request, { parsedBody: post.payload });
   answered = true;
-  for (const error of reported) onError(error, response.status);
+  for (const error of reported) report(error, response.status);
   return response;
 }
