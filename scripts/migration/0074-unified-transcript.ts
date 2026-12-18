@@ -4,7 +4,7 @@
 /**
  * 0074 — one transcript (#2715): every conversation stored as `chat_messages` is converted to the
  * transcript entries the chat writes now, and the `run_logs` rows are deleted. Run after the
- * release's migrations (drizzle `0137`, `0138`) and before it first serves (`pg_dump` first): it
+ * release's migrations (drizzle `0136`) and before it first serves (`pg_dump` first): it
  * refuses to boot while a conversation or a run log row is left (the `0074` entry of
  * `PENDING_DATA_SCRIPTS`, `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). Why, and
  * rollback: scripts/migration/README.md, "0074".

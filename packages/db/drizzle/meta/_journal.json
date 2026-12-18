@@ -958,21 +958,7 @@
       "idx": 136,
       "version": "7",
       "when": 1797500000000,
-      "tag": "0136_run_origin",
-      "breakpoints": true
-    },
-    {
-      "idx": 137,
-      "version": "7",
-      "when": 1797514559783,
-      "tag": "0137_transcript_entries",
-      "breakpoints": true
-    },
-    {
-      "idx": 138,
-      "version": "7",
-      "when": 1797600000000,
-      "tag": "0138_chat_read_positions",
+      "tag": "0136_unified_transcript",
       "breakpoints": true
     }
   ]

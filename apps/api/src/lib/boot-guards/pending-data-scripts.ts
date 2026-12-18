@@ -138,7 +138,7 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   },
   {
     script: "scripts/migration/0074-unified-transcript.ts",
-    opens: { migration: "0138" },
+    opens: { migration: "0136" },
     // The conversations `0074` converts and the run log rows it deletes (`UNIFIED_TRANSCRIPT`).
     pending: (database) =>
       count(
@@ -147,8 +147,8 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
           + (SELECT count(*) FROM run_logs))::int AS pending`,
       ),
     consequence:
-      "Conversations not converted to the transcript, or run logs not deleted (migrations 0137 " +
-      "and 0138 applied, `0074` not). Until it runs, a conversation stored before this release " +
+      "Conversations not converted to the transcript, or run logs not deleted (migration 0136 " +
+      "applied, `0074` not). Until it runs, a conversation stored before this release " +
       "opens empty, its next turn starts with no memory of it, and its read state points nowhere.",
     removeWhen:
       "the release after the one that ships `0074`: delete this entry, `UNIFIED_TRANSCRIPT`, " +
