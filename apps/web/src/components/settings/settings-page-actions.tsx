@@ -26,7 +26,7 @@ export function SettingsPageActionTargetProvider({
   );
 }
 
-/** Status pills of a page under the shell's heading, drawn beside the title, never among the actions. */
+/** Status pills of a page in a space's settings, beside its entry's name, never among the actions. */
 export function SettingsPageBadges({ children }: { children: ReactNode }) {
   const target = useContext(SettingsPageBadgeTargetContext);
   if (target === undefined) return children;

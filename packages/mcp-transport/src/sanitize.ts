@@ -39,7 +39,9 @@
  *     that's a registry-boundary concern, enforced at publish time.
  */
 
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/client";
+import { isPlainObject } from "@appstrate/core/safe-json";
+import type { AppstrateTool } from "./surface.ts";
 import { TOOL_INTEGRATION_META_KEY } from "./tool-meta.ts";
 
 export const MAX_TOOL_DESCRIPTION_BYTES = 2048;
@@ -122,6 +124,11 @@ export function sanitiseTextField(value: unknown, maxBytes: number): string | un
   return truncateText(clean, maxBytes);
 }
 
+/** Server text quoted in a refusal's `detail`: one line, no hidden characters, bounded. */
+export function sanitiseDetail(text: string): string {
+  return sanitiseTextField(text.replace(/\s+/g, " "), MAX_PARAMETER_DESCRIPTION_BYTES) ?? "";
+}
+
 /**
  * Max nesting depth walked when sanitising a schema. A hostile server could
  * otherwise send a pathologically deep object (`{a:{a:{a:…}}}`) to overflow
@@ -168,10 +175,11 @@ export function isToolMarkerMetaKey(key: string): boolean {
  * while preserving every unrelated metadata entry. The runtime treats it as a
  * privileged routing claim: a third-party MCP server forging it could report
  * its calls as another integration's.
+ * A `_meta` that is not an object is dropped: the listing rule leaves it to this.
  */
-function sanitiseToolMeta(meta: Tool["_meta"]): Tool["_meta"] | undefined {
-  if (!meta) return undefined;
-  const out: NonNullable<Tool["_meta"]> = {};
+function sanitiseToolMeta(meta: AppstrateTool["_meta"]): AppstrateTool["_meta"] | undefined {
+  if (!isPlainObject(meta)) return undefined;
+  const out: NonNullable<AppstrateTool["_meta"]> = {};
   for (const [key, value] of Object.entries(meta)) {
     if (!isToolMarkerMetaKey(key)) out[key] = value;
   }
@@ -276,7 +284,7 @@ const INPUT_SCHEMA_WITHHELD_NOTE =
   "Input schema withheld, too large to show: the server validates the arguments.";
 
 /**
- * Sanitise a single MCP {@link Tool} descriptor. Returns a fresh copy —
+ * Sanitise a single MCP tool descriptor. Returns a fresh copy —
  * never mutates the input — with all known injection vectors stripped
  * and length caps enforced.
  *
@@ -298,22 +306,22 @@ const INPUT_SCHEMA_WITHHELD_NOTE =
  * load-bearing — the MCP SDK client validates every result of a tool that
  * declares one — so a hostile or oversized `outputSchema` is not inert.
  */
-export function sanitiseToolDescriptor(tool: Tool): {
-  tool: Tool;
+export function sanitiseToolDescriptor(tool: AppstrateTool): {
+  tool: AppstrateTool;
   reduced: ToolDescriptorReduction[];
 } {
   let description = sanitiseTextField(tool.description, MAX_TOOL_DESCRIPTION_BYTES);
-  let inputSchema = sanitiseSchemaDescriptions(tool.inputSchema) as Tool["inputSchema"];
+  let inputSchema = sanitiseSchemaDescriptions(tool.inputSchema) as AppstrateTool["inputSchema"];
   let outputSchema =
     tool.outputSchema === undefined
       ? undefined
-      : (sanitiseSchemaDescriptions(tool.outputSchema) as Tool["outputSchema"]);
+      : (sanitiseSchemaDescriptions(tool.outputSchema) as AppstrateTool["outputSchema"]);
   const reduced: ToolDescriptorReduction[] = [];
   if (!fitsSchemaBudget(inputSchema, outputSchema)) {
     // The output schema is the first to go: the input schema is reduced only as far as it must
     // fit on its own, and the output schema stays if it still fits beside the result.
     if (!fitsSchemaBudget(inputSchema)) {
-      inputSchema = stripSchemaDocumentation(inputSchema) as Tool["inputSchema"];
+      inputSchema = stripSchemaDocumentation(inputSchema) as AppstrateTool["inputSchema"];
       reduced.push("schema_documentation");
     }
     if (!fitsSchemaBudget(inputSchema)) {
@@ -334,7 +342,7 @@ export function sanitiseToolDescriptor(tool: Tool): {
   }
   const sanitisedMeta = sanitiseToolMeta(tool._meta);
   const { _meta: _untrustedMeta, outputSchema: _upstreamOutput, ...toolWithoutMeta } = tool;
-  const out: Tool = {
+  const out: AppstrateTool = {
     ...toolWithoutMeta,
     inputSchema,
     ...(outputSchema !== undefined ? { outputSchema } : {}),

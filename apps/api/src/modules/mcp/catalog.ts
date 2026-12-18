@@ -5,7 +5,7 @@
  * joined onto their routes' guards, so the index and tools read the enforcing table.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@appstrate/mcp-transport";
 import { getPlatformOperations, type PlatformOperations } from "../../lib/platform-app.ts";
 import { isGranted, type RouteRequirement } from "../../lib/route-requirements.ts";
 import type { OperationSpaceScope } from "../../lib/operation-space.ts";

@@ -503,7 +503,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       }
       process.stderr.write(unavailableIntegrationLines(remoteMcp.unavailable));
     }
-    await emitReducedTools(sink, emittedRunId, remoteMcp.reducedTools);
+    await emitToolReports(sink, emittedRunId, remoteMcp);
     // The catalog lists only integrations the agent can call.
     const promptInputs = cliPromptInputs(
       bundle,
@@ -885,13 +885,16 @@ export function renderLocalPrompt(inputs: Parameters<typeof renderPlatformPrompt
   return prompt;
 }
 
-/** One `warning` step per reduced tool: local JSONL, human output and the platform's transcript. */
-export async function emitReducedTools(
+/**
+ * One `warning` step per reduced tool and per tool not exposed: local JSONL, human output and the
+ * platform's transcript.
+ */
+export async function emitToolReports(
   sink: EventSink,
   runId: string,
-  entries: RemoteMcpExtensions["reducedTools"],
+  { reducedTools, excludedTools }: Pick<RemoteMcpExtensions, "reducedTools" | "excludedTools">,
 ) {
-  for (const entry of entries) {
+  for (const entry of reducedTools) {
     await sink.handle(
       transcriptEntryEvent(
         runId,
@@ -902,6 +905,21 @@ export async function emitReducedTools(
           namespace: entry.namespace,
           original_name: entry.originalName,
           reduced: entry.reduced,
+        }),
+      ),
+    );
+  }
+  for (const { selected, ...entry } of excludedTools) {
+    await sink.handle(
+      transcriptEntryEvent(
+        runId,
+        transcriptStep("warning", selected ? "warn" : "info", {
+          message: `Tool ${entry.namespace}: ${JSON.stringify(entry.originalName)} not exposed (${entry.reason}${entry.detail ? `: ${entry.detail}` : ""})`,
+          code: "tool_rejected",
+          namespace: entry.namespace,
+          original_name: entry.originalName,
+          reason: entry.reason,
+          ...(entry.detail ? { detail: entry.detail } : {}),
         }),
       ),
     );

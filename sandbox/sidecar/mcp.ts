@@ -23,7 +23,8 @@
 import type { Hono } from "hono";
 import {
   parseMcpPost,
-  McpError,
+  ResourceNotFoundError,
+  serveModernPost,
   type AppstrateToolDefinition,
   type ReadResourceResult,
   type Resource,
@@ -31,7 +32,6 @@ import {
 } from "@appstrate/mcp-transport";
 import { logger } from "./logger.ts";
 import { hostnameOf, isControlHostAllowed } from "./control-host.ts";
-import { serveModernPost } from "@appstrate/mcp-transport/dual-era";
 import {
   ABSOLUTE_MAX_RESPONSE_SIZE,
   MAX_MCP_ENVELOPE_SIZE,
@@ -91,11 +91,7 @@ function buildBlobResourceProvider(blobStore: BlobStore) {
       const linked = await blobStore.readLink(uri, extra.signal, ABSOLUTE_MAX_RESPONSE_SIZE);
       if (linked) return linked;
       const record = blobStore.read(uri);
-      if (!record) {
-        // -32002: the MCP spec's code for a URI that does not resolve (the 2026-07-28 wire
-        // carries it as -32602).
-        throw new McpError(-32002, `Resource not found: ${uri}`, { uri });
-      }
+      if (!record) throw new ResourceNotFoundError(uri);
       // Every stored blob is a spilled text result (`spillTextIfOverBudget`): it reads back as text.
       return {
         contents: [
@@ -127,6 +123,20 @@ interface MountMcpOptions {
 }
 
 const MCP_SERVER_INFO = { name: "appstrate-sidecar", version: "1" };
+
+/** The log of out-of-band `/mcp` errors, their messages scrubbed: a runner's text may hold a secret. */
+const mcpLogger = {
+  debug: (msg: string, data?: Record<string, unknown>) => logger.debug(msg, scrubError(data)),
+  warn: (msg: string, data?: Record<string, unknown>) => logger.warn(msg, scrubError(data)),
+};
+
+function scrubError(
+  data: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  return typeof data?.error === "string"
+    ? { ...data, error: scrubSecretMaterial(data.error) }
+    : data;
+}
 
 /** The part of Bun's `Server` (Hono's `c.env` under `Bun.serve`) that sets a request's idle timeout. */
 interface BunServerTimeout {
@@ -205,19 +215,11 @@ export function mountMcp(app: Hono, options: MountMcpOptions): void {
         tools,
         serverInfo: MCP_SERVER_INFO,
         options: serverOptions,
-        request: new Request(c.req.raw.url, {
-          method: c.req.raw.method,
-          headers: c.req.raw.headers,
-          body: bodyBytes,
-          signal: c.req.raw.signal,
-        }),
+        request: c.req.raw,
+        body: bodyBytes,
         post: parseMcpPost(bodyBytes),
       },
-      (error, answeredStatus) =>
-        logger.warn("sidecar /mcp: request reported an error", {
-          error: scrubSecretMaterial(error.message),
-          ...(answeredStatus !== undefined ? { status: answeredStatus } : {}),
-        }),
+      mcpLogger,
     );
   });
 }

@@ -5,7 +5,7 @@
  * remote and platform sources from their own listing, a local one from its sandbox's report.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@appstrate/mcp-transport";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";

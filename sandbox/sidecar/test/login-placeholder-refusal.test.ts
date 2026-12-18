@@ -6,8 +6,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import type { AppstrateMcpClient } from "@appstrate/mcp-transport";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { AppstrateMcpClient, CallToolResult } from "@appstrate/mcp-transport";
 import { refuseLoginPlaceholders } from "../integrations-boot.ts";
 
 function recordingClient() {

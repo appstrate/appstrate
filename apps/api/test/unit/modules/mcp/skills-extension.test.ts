@@ -8,8 +8,8 @@
 
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
-import { ResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { createInProcessPair } from "@appstrate/mcp-transport";
+import { z } from "zod";
+import { createInProcessPair, ResourceNotFoundError } from "@appstrate/mcp-transport";
 import {
   SKILL_DEFINITION_META_KEY,
   SKILL_LOCK_VERSION_META_KEY,
@@ -24,6 +24,8 @@ import type { ServedSkillsContext } from "../../../../src/services/served-skills
 import { buildSkillServer as createServer } from "../../../../src/modules/mcp/skills.ts";
 import type { SkillRead } from "../../../../src/services/skill-read.ts";
 
+/** The result schema the SDK client requires to send a method outside the spec (`skills/*`). */
+const ResultSchema = z.looseObject({});
 const encode = (text: string) => new TextEncoder().encode(text);
 const sha256 = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 const SPACE = "spc_1";
@@ -328,7 +330,7 @@ describe("skills/list, skills/get and resources/read", () => {
           () => undefined,
           (e: unknown) => e,
         );
-        expect(readErr).toMatchObject({ code: -32002 });
+        expect(readErr).toBeInstanceOf(ResourceNotFoundError);
       }
     } finally {
       await p.close();
@@ -367,7 +369,7 @@ describe("skills/list, skills/get and resources/read", () => {
           () => undefined,
           (e: unknown) => e,
         );
-      expect(err).toMatchObject({ code: -32002 });
+      expect(err).toBeInstanceOf(ResourceNotFoundError);
       expect(reads.at(-1)).toBe("spc_2 @acme/tone");
     } finally {
       await p.close();
@@ -455,7 +457,7 @@ describe("skills/list, skills/get and resources/read", () => {
           () => undefined,
           (e: unknown) => e,
         );
-      expect(err).toMatchObject({ code: -32002 });
+      expect(err).toBeInstanceOf(ResourceNotFoundError);
     } finally {
       await p.close();
     }
@@ -589,7 +591,7 @@ describe("the served skill cache", () => {
       () => undefined,
       (e: unknown) => e,
     );
-    expect(err).toMatchObject({ code: -32002 });
+    expect(err).toBeInstanceOf(ResourceNotFoundError);
   });
 
   it("evicts the least recently used skill past its byte budget, and keeps none larger than it", async () => {

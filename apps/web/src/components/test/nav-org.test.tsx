@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import type { QueryClient } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import type { components } from "../../api/client.ts";
 import type { StudioRest } from "../../lib/addresses.ts";
 import { NavOrg } from "../nav-org.tsx";
+import {
+  useAllSpacesSettingsMenu,
+  useWorkingSpaceSettingsPages,
+} from "../../hooks/use-space-settings-pages.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -90,6 +94,22 @@ describe("the main navigation", () => {
   });
 });
 
+describe("the navigation while the permissions load", () => {
+  it("holds the place of its three groups, the space's settings included", () => {
+    // The space listing has not answered.
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(["orgs"], [{ id: "org_1", slug: "acme", role: "member" }]);
+    const html = renderInSpace(
+      <SidebarProvider>
+        <NavOrg />
+      </SidebarProvider>,
+      { spanning: false, readSpace: false, spaceId: "spc_a", queryClient },
+    );
+    expect(html.match(/data-sidebar="group"/g)).toHaveLength(3);
+    expect(html).not.toContain('data-sidebar="group-label"');
+  });
+});
+
 describe("the navigation in « Tous les espaces »", () => {
   // The working space reads no run; another one does.
   const spaces = [
@@ -147,7 +167,7 @@ describe("the navigation in « Tous les espaces »", () => {
   });
 });
 
-describe("the space's settings group", () => {
+describe("the space's settings entry", () => {
   const ADMIN = [
     "space-settings:write",
     "space-members:read",
@@ -155,48 +175,177 @@ describe("the space's settings group", () => {
     "webhooks:read",
     "end-users:read",
   ];
-  const labels = ["Général", "Membres", "Clés API", "Webhooks", "Utilisateurs finaux"];
-  const at = (html: string, label: string) => html.indexOf(`<span>${label}</span>`);
+  // The link reads « Réglages » under its group « Espace », named in full for who does not see it.
+  const ENTRY = `aria-label="Réglages de l'espace"`;
+  const activeLinks = (html: string) =>
+    [...html.matchAll(/<a[^>]*data-active="true"[^>]*>/g)].map((m) => m[0]);
 
-  it("lists the entries of the settings rail, in its order, after Construire", () => {
+  it("sits in a group « Espace » after Construire, headed as the others", () => {
     const html = navFor([...ADMIN, "agents:read"]);
-    const heading = html.indexOf("Espace de travail");
-    expect(heading).toBeGreaterThan(html.indexOf("Construire"));
-    const order = labels.map((label) => at(html, label));
-    expect(order.every((position) => position > heading)).toBe(true);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
-    expect(html).toContain('href="/o/acme/s/spc_a/settings/general"');
-    expect(html).toContain('href="/o/acme/s/spc_a/settings/end-users"');
+    const entry = html.indexOf(ENTRY);
+    const heading = html.lastIndexOf('data-sidebar="group-label"', entry);
+    expect(heading).toBeGreaterThan(html.indexOf("<span>Agents</span>"));
+    expect(html.slice(heading, entry)).toMatch(/^[^>]*>Espace<\/div>/);
+    const link = html.slice(entry, html.indexOf("</a>", entry));
+    expect(link).toContain("<span>Réglages</span>");
+    // Its pages sit under its « ⋯ », not in the sidebar.
+    expect(html).not.toContain("<span>Webhooks</span>");
+    expect(html).toContain('href="/o/acme/s/spc_a/settings"');
   });
 
-  it("holds neither general, members nor API keys in a personal space", () => {
-    const personal = { ...testSpace("spc_a", ADMIN), personal: true };
-    const html = navFor(ADMIN, [personal]);
-    expect(html).toContain("Espace de travail");
-    expect(at(html, "Webhooks")).toBeGreaterThan(-1);
-    expect(html).not.toContain('href="/o/acme/s/spc_a/settings/general"');
-    for (const label of ["Membres", "Clés API", "Utilisateurs finaux"]) {
-      expect(at(html, label)).toBe(-1);
+  it("opens its pages from a « ⋯ » revealed under a mouse, always there on touch", () => {
+    const html = navFor(ADMIN);
+    const action =
+      html.match(/<button[^>]*aria-label="Pages des réglages de l'espace"[^>]*>/)?.[0] ?? "";
+    expect(action).toContain('aria-haspopup="menu"');
+    expect(action).toContain('data-sidebar="menu-action"');
+    expect(action).toContain("desktop-pointer:opacity-0");
+    expect(action).not.toMatch(/(?<![:\w-])md:opacity-0/);
+  });
+
+  it("is present while the caller reaches one page of the space's settings, absent otherwise", () => {
+    expect(navFor(["webhooks:read"])).toContain(ENTRY);
+    // Webhooks is the one page a personal space keeps.
+    expect(navFor(ADMIN, [{ ...testSpace("spc_a", ADMIN), personal: true }])).toContain(ENTRY);
+    expect(navFor(["agents:read"])).not.toContain(ENTRY);
+    // Its heading goes with it: it would head nothing.
+    expect(navFor(["agents:read"])).not.toContain(">Espace</div>");
+    expect(navFor(["agents:read"])).not.toContain("Pages des réglages");
+  });
+
+  it("is active on every page of the space's settings, a webhook's included", () => {
+    for (const rest of ["settings/general", "settings/webhooks/wh_1", "settings/end-users/sso"]) {
+      const active = activeLinks(navFor(ADMIN, undefined, false, rest as StudioRest));
+      expect({ rest, active: active.length }).toEqual({ rest, active: 1 });
+      expect(active[0]).toContain('href="/o/acme/s/spc_a/settings"');
+      expect(active[0]).toContain('aria-current="page"');
     }
+    expect(activeLinks(navFor(ADMIN, undefined, false, "dashboard"))[0]).not.toContain("/settings");
+  });
+});
+
+/** What a hook of the entry answers, rendered as JSON where the sidebar stands. */
+function probe(
+  read: () => unknown,
+  spaces: ReturnType<typeof testSpace>[],
+  {
+    overview = false,
+    rest = "dashboard",
+    orgPermissions = [],
+  }: { overview?: boolean; rest?: StudioRest; orgPermissions?: string[] } = {},
+): unknown {
+  function Probe() {
+    return <pre>{JSON.stringify(read())}</pre>;
+  }
+  const queryClient = memberSpaceClient(spaces);
+  queryClient.setQueryData(
+    ["orgs"],
+    [{ id: "org_1", name: "Nav", slug: "acme", role: "member", permissions: orgPermissions }],
+  );
+  const html = renderInSpace(<Probe />, {
+    spanning: overview,
+    readSpace: false,
+    spaceId: spaces[0]?.id ?? null,
+    queryClient,
+    rest,
+  });
+  const json = html.match(/<pre>(.*)<\/pre>/s)?.[1] ?? "null";
+  return JSON.parse(json.replace(/&quot;/g, '"').replace(/&amp;/g, "&"));
+}
+
+describe("the « ⋯ » of the space's settings", () => {
+  const pages = (permissions: string[], rest?: StudioRest) =>
+    probe(
+      () => {
+        const { items, current } = useWorkingSpaceSettingsPages();
+        return { to: items.map((item) => item.to), current: current?.to ?? null };
+      },
+      [testSpace("spc_a", permissions)],
+      { rest },
+    ) as { to: string[]; current: string | null };
+
+  it("lists only the pages the caller reaches, in the settings' order", () => {
+    expect(pages(["webhooks:read", "space-members:read"]).to).toEqual([
+      "/o/acme/s/spc_a/settings/members",
+      "/o/acme/s/spc_a/settings/webhooks",
+    ]);
   });
 
-  it("is absent in « Tous les espaces » and when no entry is reachable", () => {
-    expect(navFor(ADMIN, [testSpace("spc_a", ADMIN)], true)).not.toContain("Espace de travail");
-    expect(navFor(["agents:read"])).not.toContain("Espace de travail");
+  it("names the page on screen, a webhook's detail marking Webhooks", () => {
+    expect(pages(["webhooks:read", "api-keys:read"], "settings/webhooks/wh_1").current).toBe(
+      "/o/acme/s/spc_a/settings/webhooks",
+    );
+    expect(pages(["webhooks:read"], "dashboard").current).toBeNull();
+  });
+});
+
+describe("the space's settings entry in « Tous les espaces »", () => {
+  // spc_a administers its webhooks only; spc_b its members and API keys; spc_c nothing of it.
+  const spaces = [
+    testSpace("spc_a", ["webhooks:read", "agents:read"]),
+    testSpace("spc_b", ["space-members:read", "api-keys:read"]),
+    testSpace("spc_c", ["agents:read"]),
+  ];
+  const ENTRY = "Réglages d'un espace";
+
+  it("is one button opening a menu, with no page of its own", () => {
+    const html = navFor(["agents:read"], spaces, true);
+    const button = html.match(/<button[^>]*>(?:(?!<\/button>).)*Réglages d'un espace/s)?.[0];
+    expect(button).toContain('aria-haspopup="menu"');
+    expect(button).toContain('data-sidebar="menu-button"');
+    expect(html).not.toContain('href="/o/acme/s/all/settings"');
+    expect(html).not.toContain("Réglages de l'espace");
+    // Under the same heading « Espace » as in a space.
+    const heading = html.lastIndexOf('data-sidebar="group-label"', html.indexOf(ENTRY));
+    expect(html.slice(heading)).toMatch(/^[^>]*>Espace<\/div>/);
   });
 
-  it("marks the entry the page sits under, a webhook's page marking Webhooks", () => {
-    const html = navFor(ADMIN, undefined, false, "settings/webhooks/wh_1");
-    const active = [...html.matchAll(/<a[^>]*data-active="true"[^>]*>/g)].map((m) => m[0]);
-    expect(active).toHaveLength(1);
-    expect(active[0]).toContain('href="/o/acme/s/spc_a/settings/webhooks"');
-    expect(active[0]).toContain('aria-current="page"');
+  it("lists the spaces that qualify, each leading to its settings, its pages judged by its own grants", () => {
+    const listed = probe(
+      () =>
+        useAllSpacesSettingsMenu().spaces.map(({ space, index, items }) => [
+          space.id,
+          index,
+          items.map((i) => i.to),
+        ]),
+      spaces,
+      { overview: true },
+    );
+    expect(listed).toEqual([
+      ["spc_a", "/o/acme/s/spc_a/settings", ["/o/acme/s/spc_a/settings/webhooks"]],
+      [
+        "spc_b",
+        "/o/acme/s/spc_b/settings",
+        ["/o/acme/s/spc_b/settings/members", "/o/acme/s/spc_b/settings/api-keys"],
+      ],
+    ]);
   });
 
-  it("marks End users on each of its tabs", () => {
-    const html = navFor(ADMIN, undefined, false, "settings/end-users/sso");
-    const active = [...html.matchAll(/<a[^>]*data-active="true"[^>]*>/g)].map((m) => m[0]);
-    expect(active).toHaveLength(1);
-    expect(active[0]).toContain('href="/o/acme/s/spc_a/settings/end-users"');
+  it("puts the personal space first and leaves out a space that cannot be entered", () => {
+    const listed = probe(
+      () => useAllSpacesSettingsMenu().spaces.map(({ space }) => space.id),
+      [
+        testSpace("spc_a", ["webhooks:read"]),
+        { ...testSpace("spc_b", ["webhooks:read"]), access: "closed" },
+        { ...testSpace("spc_c", ["webhooks:read"]), personal: true },
+      ],
+      { overview: true },
+    );
+    expect(listed).toEqual(["spc_c", "spc_a"]);
+  });
+
+  it("is absent when no space qualifies", () => {
+    const html = navFor(["agents:read"], [spaces[2]!, testSpace("spc_d", ["runs:read"])], true);
+    expect(html).not.toContain(ENTRY);
+  });
+
+  it("offers the organization's spaces page at its foot only to a caller who reaches it", () => {
+    const footer = (orgPermissions: string[]) =>
+      probe(() => useAllSpacesSettingsMenu().orgSpacesHref ?? null, spaces, {
+        overview: true,
+        orgPermissions,
+      });
+    expect(footer(["spaces:read"])).toBe("/o/acme/settings/spaces");
+    expect(footer([])).toBeNull();
   });
 });

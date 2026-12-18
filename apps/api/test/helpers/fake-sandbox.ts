@@ -21,7 +21,7 @@
  * and of the sidecar. Installed with `_setSandboxBackendForTesting`.
  */
 
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, Tool } from "@appstrate/mcp-transport";
 import {
   SIDECAR_AUTH_HEADER,
   WORKSPACE_GATEWAY_LIMITS,

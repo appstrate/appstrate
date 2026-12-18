@@ -14,7 +14,7 @@
  */
 
 import { z } from "zod";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@appstrate/mcp-transport";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import {
   CALL_JOURNAL_FLUSH_TIMEOUT_MS,

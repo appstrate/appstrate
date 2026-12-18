@@ -37,16 +37,11 @@ import { unzipBounded } from "@appstrate/core/zip";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import { findCause } from "@appstrate/core/error-cause";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
-  ErrorCode,
-  ListRootsRequestSchema,
-  McpError,
-  type Tool,
-} from "@modelcontextprotocol/sdk/types.js";
-import {
-  wrapClient,
+  connectMcpClient,
+  isMcpProtocolError,
   isMcpToolName,
+  isRequestTimeout,
   type AppstrateMcpClient,
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
@@ -64,7 +59,7 @@ import { SidecarEnvError } from "./env.ts";
 
 import type { CredentialBundle } from "@appstrate/connect/connect";
 
-import { McpHost } from "./mcp-host.ts";
+import { McpHost, type HostUnavailableTool, type McpHostRegistration } from "./mcp-host.ts";
 import type { IntegrationReadiness } from "./integrations-readiness.ts";
 import { runnerKeyOf } from "./runner-peers.ts";
 import { logger } from "./logger.ts";
@@ -730,67 +725,29 @@ async function startLocalIntegration(params: {
   const spawnMs = performance.now() - spawnStart;
 
   const connectStart = performance.now();
-  const client = new Client(
-    { name: "appstrate-sidecar-integration-host", version: "0.1.0" },
-    // Advertise MCP Roots capability when the spec declares a workspace
-    // mount and the sandbox backend carried a handle. The server
-    // (local server runner) can then call roots/list to discover the
-    // shared workspace root and bound its filesystem operations to it.
-    // SOTA-consistent: cyanheads/git-mcp-server, modelcontextprotocol/
-    // servers/filesystem all rely on the Roots protocol for boundary
-    // discovery instead of trusting CWD or hardcoded paths.
-    //
-    // `listChanged: false` is deliberate: the workspace boundary is
-    // static for the lifetime of a run — the sandbox backend mounts a
-    // single per-run volume at boot and never reconfigures it. Setting
-    // `true` would force every Roots-aware server to subscribe to a
-    // notification channel that will never fire. If multi-root or
-    // dynamic remounting ever lands, flip this to `true` and emit
-    // `notifications/roots/list_changed` from the mount-change path.
+  // MCP Roots (static: the run's one workspace volume is never remounted): a Roots-aware server
+  // bounds its filesystem operations to the shared root instead of trusting its CWD.
+  const roots =
     spec.workspaceMount && params.workspaceHandle
-      ? { capabilities: { roots: { listChanged: false } } }
-      : undefined,
-  );
-  if (spec.workspaceMount && params.workspaceHandle) {
-    const rootUri = `file://${spec.workspaceMount.mount}`;
-    client.setRequestHandler(ListRootsRequestSchema, async () => ({
-      roots: [
-        {
-          uri: rootUri,
-          name: "workspace",
-          _meta: {
-            "dev.appstrate/workspace": {
-              access: spec.workspaceMount!.access,
-            },
+      ? [
+          {
+            uri: `file://${spec.workspaceMount.mount}`,
+            name: "workspace",
+            _meta: { "dev.appstrate/workspace": { access: spec.workspaceMount.access } },
           },
-        },
-      ],
-    }));
-  }
-  const connectPromise = client.connect(spawnedIntegration.transport);
-  // If the timeout wins the race, `connectPromise` is orphaned and may reject
-  // later (once the hung transport finally errors) — attach a no-op catch so
-  // that late rejection never surfaces as an unhandledRejection.
-  connectPromise.catch(() => {});
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(() => reject(new Error("MCP connect timeout (30s)")), 30_000);
-    timeoutId.unref?.();
+        ]
+      : undefined;
+  // The connect closes the transport on failure, reclaiming the just-spawned runtime.
+  const connecting = connectMcpClient(spawnedIntegration.transport, {
+    clientInfo: { name: "appstrate-sidecar-integration-host", version: "0.1.0" },
+    signal: AbortSignal.timeout(30_000),
+    defaultTimeoutMs: toolTimeoutMsFromEnv(),
+    ...(roots ? { roots } : {}),
   });
-  try {
-    await Promise.race([connectPromise, timeoutPromise]);
-  } catch (err) {
-    // Connect failed or timed out: reclaim the just-spawned runtime by closing
-    // its transport (the adapter's subprocess/container exits with it) so a
-    // hung MCP server doesn't leak a runtime for the whole run. Best-effort —
-    // the original error is what the caller must see.
-    await spawnedIntegration.transport.close().catch(() => {});
-    throw err;
-  } finally {
-    if (timeoutId !== undefined) clearTimeout(timeoutId);
-  }
+  const base = await connecting.catch((err: unknown) => {
+    throw isRequestTimeout(err) ? new Error("MCP connect timeout (30s)", { cause: err }) : err;
+  });
   const connectMs = performance.now() - connectStart;
-  const base = wrapClient(client, spawnedIntegration.transport, toolTimeoutMsFromEnv());
   // A MITM-delivered runner's upstream requests are journaled by the listener, one row each; any
   // other runner's are invisible to the sidecar, so each `tools/call` it answers is one row.
   const journaled = params.journal && !mitmMounted ? journalToolCalls(base, params.journal) : base;
@@ -810,8 +767,8 @@ async function startLocalIntegration(params: {
 
 /**
  * Register a started local integration's client on the host. Returns the
- * namespace the host actually allocated (may be a disambiguated suffix) and
- * the number of tools the registration added.
+ * namespace the host actually allocated (may be a disambiguated suffix), the
+ * number of tools the registration added, and the host's registration.
  */
 async function registerLocalIntegration(
   host: McpHost,
@@ -840,18 +797,9 @@ async function registerLocalIntegration(
      */
     approvedToolFingerprints?: Readonly<Record<string, readonly string[]>>;
   },
-): Promise<{
-  allocatedNs: string;
-  toolCount: number;
-  unavailable: UnavailableTool[];
-  listed: readonly Tool[];
-}> {
+): Promise<{ allocatedNs: string; toolCount: number; registration: McpHostRegistration }> {
   const sizeBefore = host.routeCount();
-  const {
-    namespace: allocatedNs,
-    unavailable,
-    listed,
-  } = await host.register({
+  const registration = await host.register({
     integrationId: spec.integrationId,
     namespace: spec.namespace,
     client: wrapped,
@@ -861,7 +809,11 @@ async function registerLocalIntegration(
     blockedTools: filters.blockedTools,
     approvedToolFingerprints: filters.approvedToolFingerprints,
   });
-  return { allocatedNs, toolCount: host.routeCount() - sizeBefore, unavailable, listed };
+  return {
+    allocatedNs: registration.namespace,
+    toolCount: host.routeCount() - sizeBefore,
+    registration,
+  };
 }
 
 /** Every string of a JSON value, property names included, as the tool receives them. */
@@ -946,14 +898,10 @@ export function journalToolCalls(
 }
 
 function localToolCallFailureOutcome(err: unknown): string {
-  if (err instanceof McpError) {
-    if (err.code === ErrorCode.RequestTimeout) return "upstream_timeout";
-    if (err.code === ErrorCode.ConnectionClosed) return "upstream_unreachable";
-    return "200";
+  if (isRequestTimeout(err) || findCause(err, (e) => e.name === "TimeoutError") !== undefined) {
+    return "upstream_timeout";
   }
-  return findCause(err, (e) => e.name === "TimeoutError") !== undefined
-    ? "upstream_timeout"
-    : "upstream_unreachable";
+  return isMcpProtocolError(err) ? "200" : "upstream_unreachable";
 }
 
 /**
@@ -1010,39 +958,54 @@ function reportRejectedCredential(
  * Surface the shortfall as a `warn` breadcrumb so it reaches the boot report
  * and run logs instead of the LLM silently behaving as if the tool was never
  * authorised. Non-fatal by design: an optional tool that the upstream dropped
- * shouldn't abort an otherwise-healthy run.
+ * shouldn't abort an otherwise-healthy run. Tools `refused` under `"*"` are named too, not a loss.
  */
 export function pushUnavailableToolBreadcrumb(
   spec: IntegrationSpawnSpec,
-  unavailable: readonly UnavailableTool[],
+  unavailable: readonly HostUnavailableTool[],
   breadcrumbs: IntegrationBootBreadcrumb[],
+  refused: readonly HostUnavailableTool[] = [],
 ): void {
-  if (unavailable.length === 0) return;
+  if (unavailable.length + refused.length === 0) return;
   // The selection, plus any gated tool outside it: the denominator never falls below the shortfall.
   const requested = new Set([...(spec.toolAllowlist ?? []), ...unavailable.map(({ name }) => name)])
     .size;
+  const all = [...unavailable, ...refused];
   // Server-controlled names reach the run log: only plain tokens are quoted.
-  const quotable = unavailable.filter(({ name }) => isMcpToolName(name));
-  const shown = quotable.slice(0, UNAVAILABLE_TOOLS_NAMED_MAX);
-  const named = shown.map(({ name, reason }) => `${name} (${reason})`).join(", ");
+  const shown = all.filter(({ name }) => isMcpToolName(name)).slice(0, UNAVAILABLE_TOOLS_NAMED_MAX);
+  const named = shown
+    .map(({ name, reason, detail }) => `${name} (${reason}${detail ? `: ${detail}` : ""})`)
+    .join(", ");
   // Unquotable names are counted in the rest.
-  const rest = unavailable.length - shown.length;
+  const rest = all.length - shown.length;
+  const counts = [
+    ...(unavailable.length > 0
+      ? [`${unavailable.length}/${requested} selected tool(s) unavailable`]
+      : []),
+    ...(refused.length > 0 ? [`${refused.length} listed tool(s) not exposed`] : []),
+  ];
   breadcrumbs.push({
     message:
-      `${specTag(spec)}: ${unavailable.length}/${requested} selected tool(s) unavailable` +
+      `${specTag(spec)}: ${counts.join(", ")}` +
       (named ? `: ${named}${rest > 0 ? ` +${rest} more` : ""}` : ""),
-    level: "warn",
+    level: unavailable.length > 0 ? "warn" : "info",
     data: {
       integrationId: spec.integrationId,
       ...connectionLabelOf(spec),
       requested,
       missing: unavailable.length,
+      ...(refused.length > 0 ? { refused: refused.length } : {}),
     },
   });
 }
 
 /** Tools named in one breadcrumb; the rest are counted. */
 const UNAVAILABLE_TOOLS_NAMED_MAX = 20;
+
+/** The unavailable tools as the platform receives them: the host's `detail` stays in the run log. */
+function toWireUnavailable(unavailable: readonly HostUnavailableTool[]): UnavailableTool[] {
+  return unavailable.map(({ name, reason }) => ({ name, reason }));
+}
 
 /**
  * Refuse a spec this sidecar does not serve, for that integration alone: it runs local MCP
@@ -1096,8 +1059,8 @@ function zeroToolReason(spec: IntegrationSpawnSpec): string {
  * path a spawn/connect failure takes. No second failure mechanism.
  *
  * `unavailable` is the exception: a surface emptied because each selected tool is unavailable
- * (blocked or unapproved in the space, no longer listed) is a degraded run, reported as such,
- * not a misconfigured one — the run goes on without this integration's tools.
+ * (any {@link UnavailableTool} reason) is a degraded run, reported as such, not a misconfigured
+ * one — the run goes on without this integration's tools.
  */
 export function assertIntegrationExposesTools(
   spec: IntegrationSpawnSpec,
@@ -1161,12 +1124,7 @@ export async function bootIntegrations(
     );
   }
   const host = new McpHost({
-    onLog: (event) =>
-      logger.info("integration host event", {
-        source: event.source,
-        level: event.level,
-        data: event.data,
-      }),
+    onLog: ({ source, level, data }) => logger[level]("integration host event", { source, data }),
     ...(outputBudget ? { outputBudget } : {}),
     ...(bundleFetchOpts.givenNamespaces ? { givenNamespaces: true } : {}),
   });
@@ -1398,8 +1356,7 @@ export async function bootIntegrations(
       const {
         allocatedNs,
         toolCount: added,
-        unavailable,
-        listed: localListed,
+        registration,
       } = await registerLocalIntegration(
         host,
         spec,
@@ -1416,7 +1373,8 @@ export async function bootIntegrations(
           approvedToolFingerprints: spec.approvedToolFingerprints,
         },
       );
-      pushUnavailableToolBreadcrumb(spec, unavailable, breadcrumbs);
+      const { unavailable, refused, listed: localListed } = registration;
+      pushUnavailableToolBreadcrumb(spec, unavailable, breadcrumbs, refused);
 
       // ─── P2 — connect.tool `runAt: "run-start"` session acquisition ───
       // Only the login secret was stored at dashboard connect; mint the
@@ -1438,14 +1396,14 @@ export async function bootIntegrations(
         allocatedNs,
         host.exposedTools(allocatedNs),
         localListed,
-        unavailable,
+        toWireUnavailable(unavailable),
       );
       spawned.push({
         integrationId: spec.integrationId,
         namespace: allocatedNs,
         ...connectionLabelOf(spec),
         toolCount: added,
-        ...(unavailable.length > 0 ? { unavailableTools: unavailable } : {}),
+        ...(unavailable.length > 0 ? { unavailableTools: toWireUnavailable(unavailable) } : {}),
       });
       logger.info("integration registered", {
         integrationId: spec.integrationId,
@@ -1621,12 +1579,7 @@ export async function runConnectOnce(
   const adapterCtx = await adapter.prepare(runId);
 
   const host = new McpHost({
-    onLog: (event) =>
-      logger.info("connect-run host event", {
-        source: event.source,
-        level: event.level,
-        data: event.data,
-      }),
+    onLog: ({ source, level, data }) => logger[level]("connect-run host event", { source, data }),
   });
 
   const clients: AppstrateMcpClient[] = [];

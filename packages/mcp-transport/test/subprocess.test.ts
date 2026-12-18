@@ -18,8 +18,7 @@
 
 import { describe, it, expect } from "bun:test";
 import path from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SubprocessTransport } from "../src/index.ts";
+import { connectMcpClient, SubprocessTransport } from "../src/index.ts";
 
 const ECHO_FIXTURE = path.resolve(import.meta.dir, "fixtures/echo-server.ts");
 
@@ -42,9 +41,7 @@ function spawnTransport(opts: Partial<ConstructorParameters<typeof SubprocessTra
 
 describe("SubprocessTransport — happy path", () => {
   it("connects, lists tools, and calls echo end-to-end via the SDK Client", async () => {
-    const transport = spawnTransport();
-    const client = new Client({ name: "test", version: "0.0.0" });
-    await client.connect(transport);
+    const client = await connectMcpClient(spawnTransport());
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name)).toEqual(["echo"]);
@@ -142,8 +139,7 @@ describe("SubprocessTransport — failure surfaces", () => {
     const transport = spawnTransport({
       onStderrLine: (line) => stderrLines.push(line),
     });
-    const client = new Client({ name: "test", version: "0.0.0" });
-    await client.connect(transport);
+    const client = await connectMcpClient(transport);
     try {
       const result = await client.callTool({ name: "echo", arguments: { msg: "x" } });
       // Make sure normal flow works.
@@ -235,8 +231,7 @@ describe("SubprocessTransport — rate limits", () => {
     const transport = spawnTransport({
       onStderrLine: (line) => stderrLines.push(line),
     });
-    const client = new Client({ name: "test", version: "0.0.0" });
-    await client.connect(transport);
+    const client = await connectMcpClient(transport);
     try {
       // The fixture floods 1000 stderr lines; the transport's
       // rate-limiter will shed some. We just assert at least one was
@@ -288,12 +283,11 @@ for await (const line of console) {
           args: ["-e", server(idFirst)],
           maxLineBytes: 1024,
         });
-        const client = new Client({ name: "test", version: "0.0.0" });
-        await client.connect(transport);
+        const client = await connectMcpClient(transport);
         try {
           const started = Date.now();
           await expect(
-            client.callTool({ name: "big", arguments: { size } }, undefined, { timeout: 30_000 }),
+            client.callTool({ name: "big", arguments: { size } }, { timeoutMs: 30_000 }),
           ).rejects.toThrow("exceeds the 1024-byte message cap");
           expect(Date.now() - started).toBeLessThan(5_000);
           const small = await client.callTool({ name: "small", arguments: {} });

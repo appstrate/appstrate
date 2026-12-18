@@ -8,6 +8,7 @@ import {
   sanitiseTextField,
   sanitiseToolDescriptor,
   stripReservedResultMeta,
+  type AppstrateTool,
 } from "../src/index.ts";
 
 describe("sanitiseTextField", () => {
@@ -111,8 +112,7 @@ describe("sanitiseToolDescriptor", () => {
       },
     });
     expect(out.description).toBe("simple tool");
-    const props = (out.inputSchema as { properties: Record<string, { description: string }> })
-      .properties;
+    const props = out.inputSchema.properties as Record<string, { description: string }>;
     expect(props.a!.description).toBe("an arg");
   });
 
@@ -148,6 +148,21 @@ describe("sanitiseToolDescriptor", () => {
       inputSchema: { type: "object" },
     });
     expect("outputSchema" in out).toBe(false);
+  });
+
+  // SEP-2106: an outputSchema is any JSON Schema 2020-12; its root shape is never a reason to touch it.
+  it.each([
+    ["a nullable object", { type: ["null", "object"], properties: { id: { type: "string" } } }],
+    ["an array", { type: "array", items: { type: "object", required: ["n"] } }],
+    ["a bare oneOf", { oneOf: [{ type: "string" }, { $ref: "#/$defs/Ref" }], $defs: { Ref: {} } }],
+  ])("keeps an outputSchema whose root is %s untouched", (_label, outputSchema) => {
+    const { tool: out, reduced } = sanitiseToolDescriptor({
+      name: "typed",
+      inputSchema: { type: "object" },
+      outputSchema,
+    });
+    expect(out.outputSchema).toEqual(outputSchema);
+    expect(reduced).toEqual([]);
   });
 });
 
@@ -292,8 +307,8 @@ describe("sanitiseToolDescriptor — schema budget", () => {
       writeOnly: false,
       "x-google-annotation": { a: 1 },
     };
-    const inputSchema = {
-      type: "object" as const,
+    const inputSchema: AppstrateTool["inputSchema"] = {
+      type: "object",
       description: "the tool's arguments",
       required: ["description", "title"],
       properties: {

@@ -13,8 +13,11 @@
  * and the platform never offers it.
  */
 
-import { toolDefinitionFingerprint, type AppstrateToolDefinition } from "@appstrate/mcp-transport";
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import {
+  toolDefinitionFingerprint,
+  type AppstrateTool,
+  type AppstrateToolDefinition,
+} from "@appstrate/mcp-transport";
 import {
   OBSERVED_TOOLS_MAX_BYTES,
   OBSERVED_TOOLS_MAX_COUNT,
@@ -79,8 +82,8 @@ export class IntegrationReadiness {
   ready(
     index: number,
     namespace: string,
-    exposed: ReadonlyArray<{ descriptor: Tool; originalName: string }>,
-    listed: readonly Tool[],
+    exposed: ReadonlyArray<{ descriptor: AppstrateTool; originalName: string }>,
+    listed: readonly AppstrateTool[],
     unavailable: readonly UnavailableTool[],
   ): void {
     const byName = new Map(listed.map((tool) => [tool.name, tool]));

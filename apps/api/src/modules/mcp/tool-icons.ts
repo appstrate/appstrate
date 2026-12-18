@@ -5,7 +5,7 @@
  * client fetches nothing, one per theme. Shapes from Lucide (ISC licence, https://lucide.dev).
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@appstrate/mcp-transport";
 import { themedIcons } from "../../services/tool-presentation.ts";
 import type { McpToolName } from "./tools.ts";
 

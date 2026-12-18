@@ -6,12 +6,12 @@
  * tools.
  */
 
-import { assistantVisibleMcpResult } from "@appstrate/core/mcp-result";
+import { assistantVisibleMcpResult, mirrorStructuredContent } from "@appstrate/core/mcp-result";
 import {
   readToolIntegration,
   type AppstrateMcpClient,
+  type AppstrateTool,
   type CallToolResult,
-  type Tool,
 } from "@appstrate/mcp-transport";
 import { piToolResultOrThrow, type PiToolContent, type PiToolResult } from "./pi-tool-result.ts";
 import { unsafeSchema, type ExtensionFactory } from "./pi-sdk.ts";
@@ -135,7 +135,7 @@ type ForwardedCallTool = (
 export interface McpToolForwardOptions {
   mcp: { callTool: ForwardedCallTool } & Pick<AppstrateMcpClient, "readResource">;
   /** The descriptor the model sees; its host-stamped integration tool is recorded. */
-  tool: Tool;
+  tool: AppstrateTool;
   /** The name called on the server. Default: `tool.name`. */
   upstreamName?: string;
   runId: string;
@@ -185,7 +185,7 @@ export function mcpToolForwardFactory(opts: McpToolForwardOptions): ExtensionFac
               { name: opts.upstreamName ?? tool.name, arguments: call.args },
               { ...(signal ? { signal } : {}), onProgress: () => {}, toolCallId },
             );
-            return { call, result: assistantVisibleMcpResult(result) };
+            return { call, result: mirrorStructuredContent(assistantVisibleMcpResult(result)) };
           })().catch((err: unknown) => {
             completed(true);
             throw err;

@@ -7,7 +7,7 @@
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@appstrate/mcp-transport";
 import {
   CALL_JOURNAL_DRAIN_DEADLINE_MS,
   OBSERVED_TOOLS_MAX_BYTES,

@@ -129,7 +129,7 @@ describe("POST /mcp — protocol era", () => {
         id: 1,
         method: "initialize",
         params: {
-          protocolVersion: "2025-06-18",
+          protocolVersion: "2025-11-25",
           capabilities: {},
           clientInfo: { name: "test", version: "0" },
         },
@@ -138,7 +138,7 @@ describe("POST /mcp — protocol era", () => {
     expect(res.status).toBe(400);
     const body = (await res.json()) as { result?: unknown; error?: { code: number } };
     expect(body.result).toBeUndefined();
-    expect(body.error).toBeDefined();
+    expect(body.error?.code).toBe(-32022);
   });
 });
 

@@ -23,14 +23,18 @@ import {
   verify,
 } from "@appstrate/afps-runtime/events";
 import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
-import { forgetProtocolEras, legacyMcpHandler } from "@appstrate/mcp-transport/testing";
+import {
+  forgetProtocolEras,
+  legacyMcpHandler,
+  modernMcpHandler,
+} from "@appstrate/mcp-transport/testing";
 import { buildApiCallExtensionFactory, integrationOf } from "@appstrate/runner-pi";
 import { buildRemoteMcpExtensions } from "../src/commands/run/remote-mcp.ts";
 import { buildIntegrationResolver } from "../src/commands/run/resolver.ts";
 import {
   buildIntegrationTools,
   cliPromptInputs,
-  emitReducedTools,
+  emitToolReports,
   unavailableIntegrationLines,
 } from "../src/commands/run.ts";
 import {
@@ -250,7 +254,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
         };
         expect(extensions.reducedTools).toEqual([entry]);
         const lines: string[] = [];
-        await emitReducedTools(
+        await emitToolReports(
           createConsoleSink({
             json: true,
             writeStdout: (line) => {
@@ -258,7 +262,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
             },
           }),
           "run_test",
-          extensions.reducedTools,
+          extensions,
         );
         expect(lines).toHaveLength(1);
         expect(JSON.parse(lines[0]!)).toMatchObject({
@@ -282,6 +286,119 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
       }
     } finally {
       big.stop(true);
+    }
+  });
+
+  it("wires a 2026-07-28 tool with a non-object output, leaving out one whose outputSchema cannot compile", async () => {
+    const listOut: AppstrateToolDefinition = {
+      descriptor: {
+        name: "list",
+        inputSchema: { type: "object" },
+        outputSchema: { type: "array", items: { type: "number" } },
+      },
+      // Unmirrored: the model is handed the value as text all the same.
+      handler: async () => ({ content: [], structuredContent: [1, 2] }) as never,
+    };
+    const broken: AppstrateToolDefinition = {
+      ...echoTool("broken"),
+      descriptor: {
+        name: "broken",
+        inputSchema: { type: "object" },
+        outputSchema: { type: "object", properties: { a: { $ref: "#/$defs/Missing" } } },
+      },
+    };
+    const modern = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: modernMcpHandler({ tools: [echoTool("a"), listOut, broken] }),
+    });
+    try {
+      const { extensions, tools } = await wire(
+        makeBundle({
+          url: `http://127.0.0.1:${modern.port}/mcp`,
+          tools: "*",
+          integration: { allow_undeclared_tools: true },
+        }),
+      );
+      try {
+        expect(tools.map((t) => t.name)).toEqual(["acme_docs__a", "acme_docs__list"]);
+        const result = await tools[1]!.execute("call_list", {});
+        expect(result.content).toEqual([{ type: "text", text: "[1,2]" }]);
+        expect(extensions.excludedTools).toEqual([
+          {
+            namespace: "acme_docs",
+            originalName: "broken",
+            reason: "invalid_definition",
+            detail: expect.stringContaining("outputSchema does not compile"),
+            selected: false,
+          },
+        ]);
+      } finally {
+        await extensions.close();
+      }
+    } finally {
+      modern.stop(true);
+    }
+  });
+
+  it("reports a selected tool the server lists unusable, with what is wrong", async () => {
+    const endpoint = legacyMcpHandler({ tools: [echoTool("a")] });
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (req) => {
+        const listing = (await req.clone().text()).includes('"tools/list"');
+        const res = await endpoint(req);
+        if (!listing) return res;
+        const body = (await res.json()) as { result: { tools: unknown[] } };
+        body.result.tools.push({ name: "b", inputSchema: "nope" });
+        return Response.json(body, { status: res.status });
+      },
+    });
+    try {
+      const { extensions, tools } = await wire(
+        makeBundle({ url: `http://127.0.0.1:${server.port}/mcp`, tools: ["a", "b"] }),
+      );
+      try {
+        expect(tools.map((t) => t.name)).toEqual(["acme_docs__a"]);
+        const entry = {
+          namespace: "acme_docs",
+          originalName: "b",
+          reason: "invalid_definition" as const,
+          detail: "inputSchema: Invalid input: expected object, received string",
+        };
+        expect(extensions.excludedTools).toEqual([{ ...entry, selected: true }]);
+        const lines: string[] = [];
+        await emitToolReports(
+          createConsoleSink({ json: true, writeStdout: (line) => void lines.push(line) }),
+          "run_test",
+          extensions,
+        );
+        expect(lines.map((line) => JSON.parse(line))).toEqual([
+          expect.objectContaining({
+            type: "appstrate.transcript.entry",
+            runId: "run_test",
+            entry: {
+              kind: "step",
+              type: "warning",
+              level: "warn",
+              data: {
+                message:
+                  'Tool acme_docs: "b" not exposed (invalid_definition: inputSchema: Invalid input: expected object, received string)',
+                code: "tool_rejected",
+                namespace: entry.namespace,
+                original_name: entry.originalName,
+                reason: entry.reason,
+                detail: entry.detail,
+              },
+            },
+          }),
+        ]);
+      } finally {
+        await extensions.close();
+      }
+    } finally {
+      server.stop(true);
     }
   });
 
@@ -683,7 +800,8 @@ describe("run --local — integration bound to the runtime", () => {
 
   /** The run's MCP server: every request must carry a valid signature of its exact body. */
   beforeAll(() => {
-    const handler = legacyMcpHandler({ tools: [echoTool("a"), echoTool("b")] });
+    const tools = [echoTool("a"), echoTool("b")];
+    const handler = modernMcpHandler({ tools, legacy: legacyMcpHandler({ tools }) });
     runServer = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -748,10 +866,9 @@ describe("run --local — integration bound to the runtime", () => {
     );
     // A fresh message id per request.
     expect(new Set(posts.map((request) => request.msgId)).size).toBe(posts.length);
-    // The server is legacy by construction: no era probe spends a signed request.
+    // The instance serves both eras: the CLI speaks 2026-07-28 to it.
     expect(posts.map((request) => request.rpcMethod)).toEqual([
-      "initialize",
-      "notifications/initialized",
+      "server/discover",
       "tools/list",
       "tools/call",
     ]);
@@ -767,7 +884,7 @@ describe("run --local — integration bound to the runtime", () => {
       {
         id: DOCS,
         reason: UNAVAILABLE_INTEGRATION_REASONS.resolve_error,
-        detail: expect.stringContaining("invalid signature"),
+        detail: expect.stringContaining("HTTP 401"),
       },
     ]);
   });

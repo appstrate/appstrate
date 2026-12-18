@@ -11,6 +11,7 @@ import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { encrypt } from "@appstrate/connect";
+import { createMcpHttpClient } from "@appstrate/mcp-transport";
 import { sign } from "@appstrate/afps-runtime/events";
 import {
   notifications,
@@ -898,6 +899,26 @@ describe("run MCP server", () => {
       expect(res.status).toBe(400);
       const envelope = (await res.json()) as JsonRpcEnvelope;
       expect(envelope.error?.code).toBe(-32600);
+    });
+
+    it("serves a 2026-07-28 client", async () => {
+      const run = await seedRemoteRun();
+      const client = await createMcpHttpClient(`http://localhost${path(run.id)}`, {
+        fetch: (async (_input: URL | string, init?: RequestInit) => {
+          const body = typeof init?.body === "string" ? init.body : "";
+          const headers = new Headers(init?.headers);
+          for (const [name, value] of Object.entries(signed(SECRET)(body))) {
+            headers.set(name, value);
+          }
+          return app.request(path(run.id), { ...init, headers });
+        }) as typeof fetch,
+      });
+      try {
+        expect(client.getProtocol()?.era).toBe("modern");
+        expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("log");
+      } finally {
+        await client.close();
+      }
     });
 
     it("returns 401 without signature headers", async () => {

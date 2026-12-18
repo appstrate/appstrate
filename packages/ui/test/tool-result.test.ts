@@ -42,7 +42,7 @@ describe("extractErrorMessage", () => {
     expect(extractErrorMessage({ error: "boom" })).toBe("boom");
   });
 
-  it("falls back to McpError message", () => {
+  it("falls back to a ProtocolError message", () => {
     expect(extractErrorMessage({ code: -32602, message: "bad params" })).toBe("bad params");
   });
 

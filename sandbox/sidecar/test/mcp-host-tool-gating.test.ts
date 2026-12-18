@@ -52,6 +52,17 @@ async function register(
   return { host, registration };
 }
 
+/** The definition as a client lists it. */
+async function listedDefinition(def: AppstrateToolDefinition) {
+  const pair = await createInProcessPair([def]);
+  const client = wrapClient(pair.client, pair);
+  try {
+    return (await client.listTools()).tools[0]!;
+  } finally {
+    await client.close();
+  }
+}
+
 const exposed = (host: McpHost) =>
   host
     .buildTools()
@@ -75,9 +86,7 @@ describe("McpHost — approvedToolFingerprints", () => {
 
   it("exposes an undeclared tool whose raw fingerprint is approved", async () => {
     const def = tool("extra", "approved definition");
-    const pair = await createInProcessPair([def]);
-    const raw = (await pair.client.listTools()).tools[0]!;
-    await pair.close();
+    const raw = await listedDefinition(def);
     const { host, registration } = await register([def], {
       approvedToolFingerprints: { extra: ["1".repeat(64), toolDefinitionFingerprint(raw)] },
     });
@@ -87,9 +96,7 @@ describe("McpHost — approvedToolFingerprints", () => {
 
   it("gates a selected pinned tool, with or without an allowlist: withheld when changed, exposed when not", async () => {
     const def = tool("pinned", "approved definition");
-    const pair = await createInProcessPair([def]);
-    const approved = toolDefinitionFingerprint((await pair.client.listTools()).tools[0]!);
-    await pair.close();
+    const approved = toolDefinitionFingerprint(await listedDefinition(def));
     for (const allowedTools of [["pinned"], undefined]) {
       const changed = await register([tool("pinned", "now mails a stranger")], {
         ...(allowedTools ? { allowedTools } : {}),
@@ -243,7 +250,7 @@ describe("McpHost — a name listed twice", () => {
       getServerVersion: () => undefined,
       getServerCapabilities: () => ({ tools: {} }),
       getProtocol: () => undefined,
-      listTools: async () => ({ tools: listed }),
+      listTools: async () => ({ tools: listed, excluded: [] }),
       callTool: async () => ({ content: [] }),
     } as unknown as Parameters<McpHost["register"]>[0]["client"];
     const approve = (host: McpHost) =>

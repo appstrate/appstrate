@@ -24,7 +24,7 @@
  *     spillover and read via `resources/read` immediately after (the
  *     agent follows the `resource_link` from the same tool result), so
  *     the LRU victim is almost always a blob the agent already consumed.
- *     A read of an evicted URI returns `-32002 Resource not found` —
+ *     A read of an evicted URI is refused as resource not found —
  *     the same contract as an unknown id.
  *   - No TTL reaper: sidecar process exit is the terminal eviction —
  *     there's no shared state to leak across runs.

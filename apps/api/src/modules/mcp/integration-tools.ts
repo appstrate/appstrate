@@ -22,8 +22,12 @@
  */
 
 import { z } from "zod";
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { AppstrateRequestExtra, AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import type {
+  AppstrateRequestExtra,
+  AppstrateToolDefinition,
+  CallToolResult,
+  Tool,
+} from "@appstrate/mcp-transport";
 import { renderFieldPath } from "@appstrate/core/api-errors";
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { DispatchContext } from "./api-call-batch.ts";

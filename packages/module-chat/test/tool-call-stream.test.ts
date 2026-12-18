@@ -222,6 +222,8 @@ const OUTCOMES: Record<
     answer: Record<string, unknown>;
     failed: boolean;
     result: Record<string, unknown>;
+    /** The first text block the model reads, where it is not the server's own. */
+    text?: string;
     shown: { isError: boolean; error?: string; presentation?: Record<string, unknown> };
   }
 > = {
@@ -273,6 +275,14 @@ const OUTCOMES: Record<
     failed: true,
     result: { relayed: true, presentation: GITHUB_TOOL },
     shown: { isError: true, error: "401 Bad credentials", presentation: GITHUB_TOOL },
+  },
+  // A remote tool's answer whose only payload is its `structuredContent`: mirrored as text.
+  relayed_structured: {
+    answer: presented({ content: [], structuredContent: { id: 7 } }, GITHUB_TOOL, true),
+    failed: false,
+    result: { relayed: true },
+    text: '{"id":7}',
+    shown: { isError: false, presentation: GITHUB_TOOL },
   },
   // The integration has no usable connection here: refused before any exchange.
   missing_connection: {
@@ -326,6 +336,9 @@ describe("a call_integration_tool call's outcome", () => {
         const args = { tool: name, arguments: { requests: [{}, {}] } };
         const result = (await tool.execute(name, args)) as Record<string, unknown>;
         expect(result).toMatchObject(outcome.result);
+        if (outcome.text) {
+          expect((result.content as unknown[])[0]).toEqual({ type: "text", text: outcome.text });
+        }
         expect(result.isError).toBe(outcome.failed || undefined);
         planned.push({
           id: name,

@@ -15,9 +15,8 @@
  *   - We control spawn options (cgroup-friendly resource limits, env
  *     allowlist, ulimits) without monkey-patching the SDK.
  *
- * Spec compliance: this transport implements the SDK's {@link Transport}
- * interface verbatim — it can be passed to `client.connect(transport)`
- * exactly like `StdioClientTransport`.
+ * Spec compliance: implements the v2 client SDK's {@link Transport} verbatim,
+ * like `StdioClientTransport`; `connectMcpClient` drives it.
  *
  * Runtime: this implementation uses `Bun.spawn`, matching the
  * Bun-everywhere repo standard. Bun.spawn returns a Subprocess with
@@ -43,11 +42,7 @@
  * boring-but-correct part.
  */
 
-import type {
-  Transport,
-  TransportSendOptions,
-} from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import type { JSONRPCMessage, Transport, TransportSendOptions } from "@modelcontextprotocol/client";
 
 /** Per-line cap on stdout — 1MB matches the MCP request body cap. */
 const DEFAULT_MAX_LINE_BYTES = 1 * 1024 * 1024;

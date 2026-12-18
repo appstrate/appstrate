@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The space's settings, pages of the Work shell. Their entries are the Studio sidebar's « Espace
- * de travail » group (`NavOrg`), so no rail: the shared settings pane, in Work's column.
+ * The space's settings, pages of the Work shell. No rail: the shared settings pane, in Work's
+ * column, carries their entries itself, as a row of tabs under its title.
  */
 import { Navigate } from "react-router";
 import { SettingsSkeleton } from "../../components/loading-skeletons";
@@ -22,8 +22,8 @@ export function SpaceSettingsLayout() {
 }
 
 /**
- * The space's settings index: the first entry the sidebar's group lists for this caller, on every
- * width (a phone's sidebar sheet lists them).
+ * The space's settings index: the first entry this caller reaches, on every width (the page's row
+ * of tabs lists the others).
  */
 export function SpaceSettingsIndexRedirect() {
   const sections = useSettingsSections(SCOPES);

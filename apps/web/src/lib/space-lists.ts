@@ -14,6 +14,11 @@ export function isSpaceEnterable(space: { access: string }): boolean {
   return space.access === "member";
 }
 
+/** The order the switcher lists spaces in: the personal space first. */
+export function personalFirst(a: { personal?: boolean }, b: { personal?: boolean }): number {
+  return Number(Boolean(b.personal)) - Number(Boolean(a.personal));
+}
+
 /**
  * A space the answered listing does not show is answered (nothing granted), never a wait that
  * would hold a skeleton forever.

@@ -140,7 +140,7 @@ Import from workspace packages using their published subpaths. **Core has no bar
 - `@appstrate/env` -- `getEnv()` (Zod-validated, cached, fail-fast)
 - `@appstrate/connect` -- OAuth2/PKCE, credential encryption (v1 envelope + multi-key keyring)
 - `@appstrate/afps-runtime` -- portable bundle loader + signing + sinks + Pi runner
-- `@appstrate/mcp-transport` -- MCP SDK adapter (createMcpServer, createInProcessPair, createMcpHttpClient)
+- `@appstrate/mcp-transport` -- MCP SDK adapter (serveDualEraPost, serveModernPost, createInProcessPair, createMcpHttpClient)
 - `@appstrate/shared-types` -- Drizzle InferSelectModel re-exports
 - `@appstrate/emails` -- Email template rendering
 

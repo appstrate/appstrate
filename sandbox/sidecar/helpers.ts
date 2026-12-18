@@ -103,7 +103,7 @@ export const MAX_MCP_ENVELOPE_SIZE = readPositiveByteEnv(
  * already-copied prefix collectable, so the peak trends towards 1×.
  * `chunks` is consumed (emptied) — callers must not reuse it.
  */
-export function concatAndRelease(chunks: Uint8Array[], total: number): Uint8Array {
+export function concatAndRelease(chunks: Uint8Array[], total: number): Uint8Array<ArrayBuffer> {
   const merged = new Uint8Array(total);
   let offset = 0;
   // Reverse once so `pop()` yields the chunks in their original order while
@@ -128,7 +128,7 @@ export function concatAndRelease(chunks: Uint8Array[], total: number): Uint8Arra
 export async function readRequestBodyBounded(
   req: Pick<Request, "body">,
   maxBytes: number,
-): Promise<Uint8Array | "exceeded"> {
+): Promise<Uint8Array<ArrayBuffer> | "exceeded"> {
   if (!req.body) return new Uint8Array(0);
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];

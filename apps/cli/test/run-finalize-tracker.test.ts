@@ -30,7 +30,7 @@ import {
 import {
   _attachFinalizeTrackerForTesting as attach,
   _finalizeWithinForTesting as finalizeWithin,
-  emitReducedTools,
+  emitToolReports,
 } from "../src/commands/run.ts";
 
 const failedResult = (): TerminalRunResult => ({ ...emptyRunResult(), status: "failed" });
@@ -184,9 +184,17 @@ describe("attachFinalizeTracker", () => {
   it("reports the CLI's own events as transcript entries under runner protocol 2", async () => {
     const sink = newSink();
     await emitRuntimeReady(sink, "run_wire", { extensions: 1, bootDurationMs: 42.4 });
-    await emitReducedTools(sink, "run_wire", [
-      { namespace: "acme", originalName: "a", name: "acme__a", reduced: ["schema_documentation"] },
-    ]);
+    await emitToolReports(sink, "run_wire", {
+      reducedTools: [
+        {
+          namespace: "acme",
+          originalName: "a",
+          name: "acme__a",
+          reduced: ["schema_documentation"],
+        },
+      ],
+      excludedTools: [],
+    });
     await sink.handle({
       type: "appstrate.metric",
       timestamp: Date.now(),

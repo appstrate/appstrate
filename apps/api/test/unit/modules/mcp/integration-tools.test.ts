@@ -1111,7 +1111,9 @@ describe("call_integration_tool — result", () => {
       type: "resource",
       resource: { mimeType: "application/pdf", blob: btoa(bytes) },
     });
-    expect(result.structuredContent?.results).toMatchObject([{ etag: '"rev1"' }]);
+    expect((result.structuredContent as { results?: unknown }).results).toMatchObject([
+      { etag: '"rev1"' },
+    ]);
     expect(JSON.stringify(result)).not.toContain("signed.example");
     expect(JSON.stringify(result.structuredContent)).not.toContain(btoa(bytes));
   });
