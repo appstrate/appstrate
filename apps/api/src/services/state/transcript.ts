@@ -170,11 +170,17 @@ export type TranscriptWithheld = ReadonlySet<"system" | "user">;
 export const NOTHING_WITHHELD: TranscriptWithheld = new Set();
 
 /**
- * What a reader of `runId`'s transcript is not given, by the rule that guards `runs.input` and an
- * agent's prompt: the run's `system` message is the agent's prompt, and its `user` messages carry
- * the task with the input's editor-imposed values, so a reader without `agents:read` in the run's
- * space gets neither, and a `system` agent's prompt is nobody's. An inline run's packages are
- * caller-provided and stay visible, as `runs.input` does. A run with no row withholds both.
+ * What a reader of `runId`'s transcript is not given. A run records two messages that carry the
+ * agent's definition:
+ * - `system`: the platform's instructions (identity, environment, communication contract,
+ *   skills and integrations catalogs, deliverables, output format and schema);
+ * - `user` (the task): this run's data (the input with its editor-imposed values, files,
+ *   checkpoint, pinned slots, memory), then the agent's `prompt.md` template, last.
+ *
+ * Both are the agent's content, so they follow the rule that guards `runs.input` and the agent's
+ * prompt: a reader without `agents:read` in the run's space gets neither, and a `system` agent's
+ * content is shown to nobody, so a run of one withholds both from every reader. An inline run's
+ * package is caller-provided, so its caller keeps both. A run with no row withholds both.
  */
 export async function runTranscriptWithheld(
   scope: SpaceScope,
@@ -189,10 +195,8 @@ export async function runTranscriptWithheld(
     .limit(1);
   if (!row) return new Set(["system", "user"]);
   const caller = row.ephemeral === true || readsAgentContent(permissions);
-  const withheld = new Set<"system" | "user">();
-  if (!caller) withheld.add("user");
-  if (!caller || row.source === "system") withheld.add("system");
-  return withheld;
+  if (!caller || row.source === "system") return new Set(["system", "user"]);
+  return new Set();
 }
 
 /** The SQL filter dropping the withheld roles' messages; `undefined` when none is. */

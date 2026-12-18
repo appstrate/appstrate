@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Who is given which messages of a run's transcript. The `system` message holds the agent's
- * prompt and the `user` message the task with the input's editor-imposed values, so every read
- * path (the page, the live stream, the MCP follow) withholds them from a reader without
+ * Who is given which messages of a run's transcript. The `system` message holds the platform's
+ * instructions and the `user` message this run's data followed by the agent's prompt, so every
+ * read path (the page, the live stream, the MCP follow) withholds both from a reader without
  * `agents:read` in the run's space, as `runs.input` is; an inline run's package is caller-provided
- * and stays visible; a system agent's prompt is nobody's.
+ * and stays visible to its caller; a system agent's prompt is nobody's. The stored messages are
+ * rendered by the platform's own prompt renderer and the assertions read what is served.
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
@@ -24,23 +25,45 @@ import { collectSSEEvents } from "../../helpers/sse.ts";
 import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
 import { initRealtime } from "../../../src/services/realtime.ts";
 import { appendTranscriptEntries } from "../../../src/services/state/transcript.ts";
+import { renderPlatformPrompt } from "@appstrate/afps-runtime/bundle";
 import { followRunTranscript } from "../../../src/services/realtime-access.ts";
 
 const app = getTestApp();
 
-const PROMPT = "SECRET agent prompt";
-const TASK = "SECRET task with locked value";
+const PROMPT_MARKER = "MARKER-agent-prompt-7f3a";
+const INPUT_MARKER = "MARKER-input-value-91c2";
+const CHECKPOINT_MARKER = "MARKER-checkpoint-4be8";
+const MARKERS = [PROMPT_MARKER, INPUT_MARKER, CHECKPOINT_MARKER];
+
+const rendered = renderPlatformPrompt({
+  template: `You are the agent. ${PROMPT_MARKER}`,
+  context: {
+    runId: "run_transcript_access",
+    input: { topic: INPUT_MARKER },
+    checkpoint: { cursor: CHECKPOINT_MARKER },
+  },
+});
 
 const entries: TranscriptEntryBody[] = [
-  { kind: "message", role: "system", parts: [{ type: "text", content: PROMPT }] },
-  { kind: "message", role: "user", parts: [{ type: "text", content: TASK }] },
+  { kind: "message", role: "system", parts: [{ type: "text", content: rendered.systemPrompt }] },
+  { kind: "message", role: "user", parts: [{ type: "text", content: rendered.task }] },
   { kind: "message", role: "assistant", parts: [{ type: "text", content: "done" }] },
   { kind: "step", type: "log", level: "info", data: { message: "a step" } },
 ];
 
 type Roles = Array<"system" | "user" | "assistant" | "step">;
-const rolesOf = (served: Array<{ kind: string; role?: string }>): Roles =>
-  served.map((e) => (e.kind === "step" ? "step" : (e.role as "system" | "user" | "assistant")));
+type Served = { roles: Roles; json: string };
+const served = (list: PublicTranscriptEntry[]): Served => ({
+  roles: list.map((e) =>
+    e.kind === "step" ? "step" : (e.role as "system" | "user" | "assistant"),
+  ),
+  json: JSON.stringify(list),
+});
+
+/** The reader is given the markers of the stored prompt and task, all of them or none. */
+function expectMarkers(got: Served, present: boolean): void {
+  for (const marker of MARKERS) expect(got.json.includes(marker)).toBe(present);
+}
 
 describe("a run's transcript, by who reads it", () => {
   let ctx: TestContext;
@@ -76,15 +99,15 @@ describe("a run's transcript, by who reads it", () => {
     return run.id;
   }
 
-  async function page(reader: TestContext, runId: string): Promise<Roles> {
+  async function page(reader: TestContext, runId: string): Promise<Served> {
     const res = await app.request(`/api/runs/${runId}/transcript`, {
       headers: authHeaders(reader),
     });
     expect(res.status).toBe(200);
-    return rolesOf(((await res.json()) as { data: PublicTranscriptEntry[] }).data);
+    return served(((await res.json()) as { data: PublicTranscriptEntry[] }).data);
   }
 
-  async function streamed(reader: TestContext, runId: string): Promise<Roles> {
+  async function streamed(reader: TestContext, runId: string): Promise<Served> {
     const res = await app.request(
       `/api/realtime/transcript?runId=${runId}&orgId=${reader.orgId}&spaceId=${reader.defaultSpaceId}`,
       { headers: { Cookie: reader.cookie, Accept: "text/event-stream" } },
@@ -95,7 +118,7 @@ describe("a run's transcript, by who reads it", () => {
       until: (frame) => frame.event === "end",
     });
     expect(frames.at(-1)!.event).toBe("end");
-    return rolesOf(
+    return served(
       frames
         .filter((f) => f.event === "entry")
         .map((f) => JSON.parse(f.data) as PublicTranscriptEntry),
@@ -106,7 +129,7 @@ describe("a run's transcript, by who reads it", () => {
     reader: TestContext,
     permissions: string[],
     runId: string,
-  ): Promise<Roles> {
+  ): Promise<Served> {
     const seen: PublicTranscriptEntry[] = [];
     const stop = followRunTranscript(
       {
@@ -120,17 +143,34 @@ describe("a run's transcript, by who reads it", () => {
     );
     for (let i = 0; i < 100 && !seen.some((e) => e.kind === "step"); i++) await Bun.sleep(50);
     stop();
-    return rolesOf(seen);
+    return served(seen);
+  }
+
+  /** The three doors' answers for `reader`, each checked against the roles and the markers. */
+  async function expectServed(
+    doors: Served[],
+    roles: Roles,
+    markersPresent: boolean,
+  ): Promise<void> {
+    for (const door of doors) {
+      expect(door.roles).toEqual(roles);
+      expectMarkers(door, markersPresent);
+    }
   }
 
   it("withholds the prompt and the task from a runner, on every path", async () => {
     const pkg = await seedAgent({ orgId: ctx.orgId });
     const runId = await seedStoredRun(runner, pkg);
-    const given: Roles = ["assistant", "step"];
 
-    expect(await page(runner, runId)).toEqual(given);
-    expect(await streamed(runner, runId)).toEqual(given);
-    expect(await followed(runner, ["runs:read", "agents:run"], runId)).toEqual(given);
+    await expectServed(
+      [
+        await page(runner, runId),
+        await streamed(runner, runId),
+        await followed(runner, ["runs:read", "agents:run"], runId),
+      ],
+      ["assistant", "step"],
+      false,
+    );
   });
 
   it("pages a runner's transcript without losing the entries behind the withheld ones", async () => {
@@ -141,13 +181,13 @@ describe("a run's transcript, by who reads it", () => {
       headers: authHeaders(runner),
     });
     const body = (await first.json()) as { data: PublicTranscriptEntry[]; hasMore: boolean };
-    expect(rolesOf(body.data)).toEqual(["assistant"]);
+    expect(served(body.data).roles).toEqual(["assistant"]);
     expect(body.hasMore).toBe(true);
     const next = await app.request(
       `/api/runs/${runId}/transcript?limit=1&after=${body.data[0]!.id}`,
       { headers: authHeaders(runner) },
     );
-    expect(rolesOf(((await next.json()) as { data: PublicTranscriptEntry[] }).data)).toEqual([
+    expect(served(((await next.json()) as { data: PublicTranscriptEntry[] }).data).roles).toEqual([
       "step",
     ]);
   });
@@ -155,34 +195,57 @@ describe("a run's transcript, by who reads it", () => {
   it("gives a reader of the agent's content everything", async () => {
     const pkg = await seedAgent({ orgId: ctx.orgId });
     const runId = await seedStoredRun(operator, pkg);
-    const all: Roles = ["system", "user", "assistant", "step"];
 
-    expect(await page(operator, runId)).toEqual(all);
-    expect(await streamed(operator, runId)).toEqual(all);
-    expect(await followed(operator, ["runs:read", "agents:read"], runId)).toEqual(all);
+    await expectServed(
+      [
+        await page(operator, runId),
+        await streamed(operator, runId),
+        await followed(operator, ["runs:read", "agents:read"], runId),
+      ],
+      ["system", "user", "assistant", "step"],
+      true,
+    );
   });
 
-  it("gives nobody a system agent's prompt, and its task only to a reader of its content", async () => {
+  it("gives nobody a system agent's prompt or task, a reader of its content included", async () => {
     const pkg = await seedAgent({ id: "@system/agent-x", orgId: null, source: "system" });
     const mine = await seedStoredRun(operator, pkg);
 
-    const noPrompt: Roles = ["user", "assistant", "step"];
-    expect(await page(operator, mine)).toEqual(noPrompt);
-    expect(await streamed(operator, mine)).toEqual(noPrompt);
-    expect(await followed(operator, ["runs:read", "agents:read"], mine)).toEqual(noPrompt);
+    await expectServed(
+      [
+        await page(operator, mine),
+        await streamed(operator, mine),
+        await followed(operator, ["runs:read", "agents:read"], mine),
+      ],
+      ["assistant", "step"],
+      false,
+    );
 
     const theirs = await seedStoredRun(runner, pkg);
-    expect(await page(runner, theirs)).toEqual(["assistant", "step"]);
+    await expectServed(
+      [
+        await page(runner, theirs),
+        await streamed(runner, theirs),
+        await followed(runner, ["runs:read", "agents:run"], theirs),
+      ],
+      ["assistant", "step"],
+      false,
+    );
   });
 
   it("leaves an inline run's prompt and task to its caller, whatever its role", async () => {
     const pkg = await seedAgent({ orgId: ctx.orgId, ephemeral: true });
     const runId = await seedStoredRun(runner, pkg);
-    const all: Roles = ["system", "user", "assistant", "step"];
 
-    expect(await page(runner, runId)).toEqual(all);
-    expect(await streamed(runner, runId)).toEqual(all);
-    expect(await followed(runner, ["runs:read", "agents:run"], runId)).toEqual(all);
+    await expectServed(
+      [
+        await page(runner, runId),
+        await streamed(runner, runId),
+        await followed(runner, ["runs:read", "agents:run"], runId),
+      ],
+      ["system", "user", "assistant", "step"],
+      true,
+    );
   });
 
   it("withholds them from the live entries of a run still running", async () => {
@@ -200,12 +263,12 @@ describe("a run's transcript, by who reads it", () => {
     );
     const frames = collectSSEEvents(res.body!, 2, { ignoreEvents: ["ping"] });
     await Bun.sleep(200);
-    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId: run.id }, [entries[0]!]);
-    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId: run.id }, [entries[1]!]);
-    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId: run.id }, [entries[2]!]);
-    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId: run.id }, [entries[3]!]);
+    for (const entry of entries) {
+      await appendTranscriptEntries({ orgId: ctx.orgId }, { runId: run.id }, [entry]);
+    }
 
-    const received = (await frames).map((f) => JSON.parse(f.data) as PublicTranscriptEntry);
-    expect(rolesOf(received)).toEqual(["assistant", "step"]);
+    const received = served((await frames).map((f) => JSON.parse(f.data) as PublicTranscriptEntry));
+    expect(received.roles).toEqual(["assistant", "step"]);
+    expectMarkers(received, false);
   });
 });
