@@ -17,7 +17,7 @@
  */
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import type { Implementation, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { Implementation, ServerNotification } from "@modelcontextprotocol/server";
 import type {
   AppstrateRequestExtra,
   AppstrateToolDefinition,
@@ -82,17 +82,25 @@ export function notifyDetached(
     .catch(onError);
 }
 
-// Re-export the SDK error primitives so callers don't need a second
-// dependency line just to inspect error codes thrown by the server.
-export { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
-export { ResourceNotFoundError } from "@modelcontextprotocol/server";
+// The SDK's errors and types a provider or a host of this package throws and returns, so a
+// consumer needs no dependency line of its own on the SDK.
+export {
+  DEFAULT_REQUEST_TIMEOUT_MSEC,
+  ProtocolError,
+  ProtocolErrorCode,
+  ResourceNotFoundError,
+} from "@modelcontextprotocol/server";
 export type {
   CallToolResult,
   GetPromptResult,
+  Implementation,
+  Progress,
   Prompt,
   ReadResourceResult,
   Resource,
-} from "@modelcontextprotocol/sdk/types.js";
+  Tool,
+  ToolAnnotations,
+} from "@modelcontextprotocol/server";
 
 // MCP client factories, all on the v2 client SDK.
 export {

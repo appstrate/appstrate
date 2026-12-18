@@ -51,8 +51,8 @@ import {
   type AppstrateToolDefinition,
   type CallToolResult,
   type ExcludedTool,
+  type Progress,
 } from "@appstrate/mcp-transport";
-import type { Progress } from "@modelcontextprotocol/sdk/types.js";
 import { logger } from "./logger.ts";
 import {
   boundUpstreamError,

@@ -7,7 +7,6 @@
  * connection at all.
  */
 
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   createMcpHttpClient,
   isRequestTimeout,
@@ -16,6 +15,7 @@ import {
   toolDefinitionFingerprint,
   type AppstrateMcpClient,
   type AppstrateTool,
+  type CallToolResult,
   type ToolDescriptorReduction,
 } from "@appstrate/mcp-transport";
 import { createCache } from "@appstrate/core/cache";

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { DEFAULT_REQUEST_TIMEOUT_MSEC } from "@modelcontextprotocol/sdk/shared/protocol.js";
+import { DEFAULT_REQUEST_TIMEOUT_MSEC } from "@appstrate/mcp-transport";
 import { MAX_WAIT_SECONDS } from "../../src/lib/run-wait-limits.ts";
 
 describe("run-wait limits", () => {

@@ -229,15 +229,24 @@ unless `stateful`, JSON unless `sse`), `modernMcpHandler` (written from the
 2026-07-28 spec; `legacy` makes it dual-era, `refuseFirst` answers -32022
 first), both paginating by `pageSize`, `inProcessTransport`, `handlerFetch`,
 and `forgetProtocolEras()` to reset the per-endpoint era cache between tests.
+`modernMcpRequestInit(method, params, options)` is the 2026-07-28 request a
+test sends a server of its own (`_meta` and the mirrored headers), and
+`compileOutputSchema` the engine a served tool's `structuredContent` is
+checked with.
 
 ### Re-exports from the SDK
 
+The errors a provider throws and the types it returns, from the v2 SDK, so a
+consumer needs no dependency of its own on it:
+
 ```ts
-import { McpError, ErrorCode, ResourceNotFoundError } from "@appstrate/mcp-transport";
-import type { CallToolResult, ReadResourceResult } from "@appstrate/mcp-transport";
+import { ProtocolError, ProtocolErrorCode, ResourceNotFoundError } from "@appstrate/mcp-transport";
+import type { CallToolResult, ReadResourceResult, Tool } from "@appstrate/mcp-transport";
 ```
 
-For anything else, import from `@modelcontextprotocol/server` or
+A `ProtocolError` a handler throws reaches the client with its code, message
+and `data` on either era; any other error is an internal error (-32603). For
+anything else, import from `@modelcontextprotocol/server` or
 `@modelcontextprotocol/client` directly.
 
 ## Stability

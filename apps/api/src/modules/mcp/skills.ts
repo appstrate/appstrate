@@ -15,8 +15,13 @@
  * not-found.
  */
 
-import { ErrorCode, McpError, type ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
-import { ResourceNotFoundError, type AppstrateSkillProvider } from "@appstrate/mcp-transport";
+import {
+  ProtocolError,
+  ProtocolErrorCode,
+  ResourceNotFoundError,
+  type AppstrateSkillProvider,
+  type ReadResourceResult,
+} from "@appstrate/mcp-transport";
 import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
 import type { SkillDefinitionSelector } from "../../services/skill-read.ts";
 import {
@@ -30,8 +35,8 @@ import {
 function listedDefinition(meta: Record<string, unknown> | undefined): SkillDefinitionSelector {
   const definition = meta?.[SKILL_DEFINITION_META_KEY] ?? "published";
   if (definition !== "published" && definition !== "draft") {
-    throw new McpError(
-      ErrorCode.InvalidParams,
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
       `\`${SKILL_DEFINITION_META_KEY}\` must be "published" or "draft"`,
     );
   }
@@ -59,7 +64,7 @@ async function explained<T>(read: () => Promise<T>): Promise<T> {
     return await read();
   } catch (err) {
     if (isInjectedDraftChanged(err)) {
-      throw new McpError(ErrorCode.InvalidRequest, err.message, { code: err.code });
+      throw new ProtocolError(ProtocolErrorCode.InvalidRequest, err.message, { code: err.code });
     }
     throw err;
   }
@@ -73,7 +78,9 @@ export function buildSkillServer(ctx: ServedSkillsContext): SkillServer {
     get: async (uri) => {
       const found = await explained(() => served.entry(uri));
       if (!found) {
-        throw new McpError(ErrorCode.InvalidParams, `No skill readable at ${uri}`, { uri });
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `No skill readable at ${uri}`, {
+          uri,
+        });
       }
       return found;
     },

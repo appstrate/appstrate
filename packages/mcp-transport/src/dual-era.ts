@@ -10,17 +10,13 @@ import { z } from "zod";
 import {
   createMcpHandler,
   isLegacyRequest,
-  ProtocolError,
   Server,
   type CallToolResult,
+  type Implementation,
   type ServerCapabilities,
   type ServerContext,
-} from "@modelcontextprotocol/server";
-import {
-  McpError,
-  type Implementation,
   type ServerNotification,
-} from "@modelcontextprotocol/sdk/types.js";
+} from "@modelcontextprotocol/server";
 import type { Logger } from "@appstrate/core/logger";
 import { serveAuthenticatedPost, withBody, type McpPost } from "./streamable-post.ts";
 import {
@@ -42,14 +38,6 @@ function requestExtra(ctx: ServerContext): AppstrateRequestExtra {
   };
 }
 
-/** The providers throw the v1 `McpError` (message prefixed with its code), which the v2 SDK would answer as an internal error. */
-function wireError(err: unknown): unknown {
-  if (!(err instanceof McpError)) return err;
-  const prefix = `MCP error ${err.code}: `;
-  const message = err.message.startsWith(prefix) ? err.message.slice(prefix.length) : err.message;
-  return new ProtocolError(err.code, message, err.data);
-}
-
 /** Params of the `skills/*` extension methods, which the SDK has no schema for. */
 const SKILLS_PARAMS = {
   "skills/list": z.object({}),
@@ -67,16 +55,13 @@ export function createServer(
     instructions: surface.instructions,
   });
 
-  // The surface's v1 result shapes are the v2 wire shapes, and the SDK parsed each handler's params.
+  // The SDK parsed each handler's params; `methodEntries` erases their per-method types.
   const register = server.setRequestHandler.bind(server) as unknown as (
     method: string,
     ...rest: unknown[]
   ) => void;
   for (const [method, handler] of methodEntries(surface)) {
-    const serve = (params: unknown, ctx: ServerContext) =>
-      handler(params, requestExtra(ctx)).catch((err: unknown) => {
-        throw wireError(err);
-      });
+    const serve = (params: unknown, ctx: ServerContext) => handler(params, requestExtra(ctx));
     if (method === "skills/list" || method === "skills/get") {
       // Not the SDK's `SkillsExtension`, which serves skill files from a resource template of its
       // own. The SDK adds cache fields to spec results only; 2026-07-28 requires them of `skills/*`.

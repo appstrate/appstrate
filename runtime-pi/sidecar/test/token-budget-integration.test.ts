@@ -29,12 +29,12 @@ import { createTestApp } from "./helpers/authed-app.ts";
 import { mcpRpc as rpc } from "./helpers/mcp-request.ts";
 import { mountMcp } from "../mcp.ts";
 import { buildApiCallHost } from "./helpers/api-call-host.ts";
-import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import { BlobStore } from "../blob-store.ts";
 import { TokenBudget, estimateTokens } from "../token-budget.ts";
 import type { CredentialsResponse } from "../helpers.ts";
 import {
   createInProcessPair,
+  ProtocolError,
   wrapClient,
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
@@ -573,7 +573,7 @@ describe("token-aware spill — third-party MCP tool results", () => {
             inputSchema: { type: "object" },
           },
           handler: async () => {
-            throw new McpError(-32001, "E".repeat(100_000));
+            throw new ProtocolError(-32001, "E".repeat(100_000));
           },
         },
       ],

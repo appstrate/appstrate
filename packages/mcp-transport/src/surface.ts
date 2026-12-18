@@ -9,8 +9,8 @@
 
 import type { SkillEntry } from "@appstrate/core/skill-uri";
 import {
-  McpError,
-  ErrorCode,
+  ProtocolError,
+  ProtocolErrorCode,
   type CallToolResult,
   type GetPromptResult,
   type Prompt,
@@ -18,7 +18,7 @@ import {
   type Resource,
   type ServerNotification,
   type Tool,
-} from "@modelcontextprotocol/sdk/types.js";
+} from "@modelcontextprotocol/server";
 import { compileOutputSchema, type CompiledOutputSchema } from "./output-schema-compiler.ts";
 
 /** What a handler may read from the request it serves, mapped from the SDK's request context. */
@@ -97,8 +97,8 @@ function validateDescriptor(descriptor: AppstrateTool): void {
  *   typically return `[]` and rely on `resource_link` from tool results.
  * - `read(uri, extra)` is called for `resources/read`. Return one or
  *   more `contents` blocks — never silently empty. Throw a
- *   `ResourceNotFoundError` for an unknown resource and an `McpError` with
- *   `ErrorCode.InvalidParams` (-32602) for a malformed URI.
+ *   `ResourceNotFoundError` for an unknown resource and a `ProtocolError` with
+ *   `ProtocolErrorCode.InvalidParams` (-32602) for a malformed URI.
  */
 export interface AppstrateResourceProvider {
   list?: (extra: AppstrateRequestExtra) => Promise<Resource[]> | Resource[];
@@ -113,8 +113,8 @@ export interface AppstrateResourceProvider {
  * `prompts/get`.
  *
  * - `list(extra)` returns the prompts the caller may use right now.
- * - `get(name, args, extra)` renders one. Throw an `McpError` with
- *   `ErrorCode.InvalidParams` (-32602) for a name `list` would not return
+ * - `get(name, args, extra)` renders one. Throw a `ProtocolError` with
+ *   `ProtocolErrorCode.InvalidParams` (-32602) for a name `list` would not return
  *   (MCP 2025-11-25, "Invalid prompt name").
  */
 export interface AppstratePromptProvider {
@@ -136,7 +136,7 @@ const SKILLS_EXTENSION_ID = "io.modelcontextprotocol/skills";
  *
  * - `list(extra)` returns the skills the caller may read.
  * - `get(uri, extra)` returns the entry whose `SKILL.md` is `uri`, listed or
- *   not. Throw an `McpError` with `ErrorCode.InvalidParams` (-32602) for a URI
+ *   not. Throw a `ProtocolError` with `ProtocolErrorCode.InvalidParams` (-32602) for a URI
  *   that names no skill the caller may read.
  */
 export interface AppstrateSkillProvider {
@@ -184,21 +184,21 @@ function assertToolOutput(
   result: CallToolResult,
 ): void {
   if (!compiled.ok) {
-    throw new McpError(
-      ErrorCode.InternalError,
+    throw new ProtocolError(
+      ProtocolErrorCode.InternalError,
       `Tool ${name} declares an outputSchema that does not compile: ${compiled.error}`,
     );
   }
   if (result.structuredContent === undefined) {
-    throw new McpError(
-      ErrorCode.InternalError,
+    throw new ProtocolError(
+      ProtocolErrorCode.InternalError,
       `Tool ${name} declares an outputSchema but returned no structuredContent`,
     );
   }
   const verdict = compiled.validate(result.structuredContent);
   if (!verdict.valid) {
-    throw new McpError(
-      ErrorCode.InternalError,
+    throw new ProtocolError(
+      ProtocolErrorCode.InternalError,
       `Tool ${name} returned structuredContent outside its outputSchema: ${verdict.errorMessage}`,
     );
   }
@@ -301,7 +301,7 @@ export function createMcpSurface(
         // `Unknown tool: invalid_tool_name`. The method (`tools/call`)
         // itself exists; it is the `name` parameter that is invalid, so
         // MethodNotFound (-32601) would mislabel it.
-        throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${name}`);
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown tool: ${name}`);
       }
       const result = await reg.handler(args ?? {}, extra);
       const schema = reg.descriptor.outputSchema;
@@ -328,7 +328,7 @@ export function createMcpSurface(
     methods["skills/list"] = async (_params, extra) => ({ skills: await skills.list(extra) });
     methods["skills/get"] = async ({ uri }, extra) => {
       if (typeof uri !== "string" || uri === "") {
-        throw new McpError(ErrorCode.InvalidParams, "skills/get requires a `uri`");
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, "skills/get requires a `uri`");
       }
       return { skill: await skills.get(uri, extra) };
     };

@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@appstrate/mcp-transport";
 import { readResponse } from "../../tools.ts";
 import { ACTIVE_SPACES_META_KEY } from "@appstrate/core/mcp-spaces";
 

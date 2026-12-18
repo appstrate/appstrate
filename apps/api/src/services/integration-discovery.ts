@@ -10,9 +10,8 @@
  * or `guessed` (inferred), keyed by JSON pointer into the manifest.
  */
 
-import type { Implementation } from "@modelcontextprotocol/sdk/types.js";
 import { parse as parseHost } from "tldts";
-import { createMcpHttpClient, httpStatusOf } from "@appstrate/mcp-transport";
+import { createMcpHttpClient, httpStatusOf, type Implementation } from "@appstrate/mcp-transport";
 import { isRetryableHttpStatus } from "@appstrate/afps-shared/backoff";
 import { canonicalUrl } from "@appstrate/afps-shared/authorized-uris";
 import {

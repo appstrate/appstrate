@@ -8,7 +8,7 @@
  * (MCP icon rules: https, no change of scheme, a server icon on the server's origin).
  */
 
-import type { Implementation } from "@modelcontextprotocol/sdk/types.js";
+import type { Implementation } from "@appstrate/mcp-transport";
 import { fileTypeFromBuffer } from "file-type";
 import { parse } from "tldts";
 import { readBodyPrefix, readBodyUnder } from "../lib/capped-body.ts";

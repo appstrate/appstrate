@@ -2,7 +2,7 @@
 
 import { afterEach, describe, it, expect } from "bun:test";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
-import { ErrorCode, McpError, ResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import { ResultSchema } from "@modelcontextprotocol/core";
 import {
   createInProcessPair,
   createMcpHttpClient,
@@ -34,7 +34,7 @@ const skills = {
   list: () => [ENTRY],
   get: (uri: string) => {
     if (uri === ENTRY.uri) return ENTRY;
-    throw new McpError(ErrorCode.InvalidParams, `Unknown skill: ${uri}`);
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown skill: ${uri}`);
   },
 };
 

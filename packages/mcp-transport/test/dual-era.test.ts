@@ -6,9 +6,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   createMcpHttpClient,
-  ErrorCode,
-  McpError,
   parseMcpPost,
+  ProtocolError,
+  ProtocolErrorCode,
   ResourceNotFoundError,
   serveDualEraPost,
   type AppstratePromptProvider,
@@ -17,7 +17,13 @@ import {
   type AppstrateSkillProvider,
   type AppstrateToolDefinition,
 } from "../src/index.ts";
-import { forgetProtocolEras, handlerFetch, MODERN_PROTOCOL_VERSION } from "../src/testing.ts";
+import {
+  forgetProtocolEras,
+  handlerFetch,
+  MODERN_PROTOCOL_VERSION,
+  modernMcpRequestInit,
+  type ModernRequestOptions,
+} from "../src/testing.ts";
 
 const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 const URL_ = "http://mcp.test/mcp";
@@ -48,7 +54,7 @@ const skills: AppstrateSkillProvider = {
   list: () => [ENTRY],
   get: (uri) => {
     if (uri === ENTRY.uri) return ENTRY;
-    throw new McpError(ErrorCode.InvalidParams, `Unknown skill: ${uri}`);
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown skill: ${uri}`);
   },
 };
 
@@ -56,7 +62,7 @@ const prompts: AppstratePromptProvider = {
   list: () => [{ name: "greet", arguments: [{ name: "who", required: true }] }],
   get: (name, args) => {
     if (name !== "greet")
-      throw new McpError(ErrorCode.InvalidParams, `Invalid prompt name: ${name}`);
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Invalid prompt name: ${name}`);
     return { messages: [{ role: "user", content: { type: "text", text: `Hello ${args.who}` } }] };
   },
 };
@@ -129,42 +135,19 @@ async function endpointWith(
 
 const endpoint = (request: Request) => endpointWith(tools, request);
 
-const META_KEYS = {
-  "io.modelcontextprotocol/protocolVersion": MODERN_PROTOCOL_VERSION,
-  "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
-  "io.modelcontextprotocol/clientCapabilities": { extensions: { [SKILLS_EXTENSION]: {} } },
-};
-
-interface WireOptions {
-  version?: string;
-  headerMethod?: string;
-  name?: string;
-  meta?: Record<string, unknown>;
-  signal?: AbortSignal;
-}
-
-function modernRequest(method: string, params: Record<string, unknown> = {}, o: WireOptions = {}) {
-  const version = o.version ?? MODERN_PROTOCOL_VERSION;
-  const body = {
-    jsonrpc: "2.0",
-    id: 7,
-    method,
-    params: {
-      ...params,
-      _meta: { ...META_KEYS, "io.modelcontextprotocol/protocolVersion": version, ...o.meta },
-    },
-  };
+/** A 2026-07-28 request of a client declaring the Skills extension. */
+function modernRequest(
+  method: string,
+  params: Record<string, unknown> = {},
+  o: Pick<ModernRequestOptions, "version" | "headerMethod"> & { signal?: AbortSignal } = {},
+) {
+  const { signal, ...wire } = o;
   return new Request(URL_, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      "mcp-protocol-version": version,
-      "mcp-method": o.headerMethod ?? method,
-      ...(o.name ? { "mcp-name": o.name } : {}),
-    },
-    body: JSON.stringify(body),
-    ...(o.signal ? { signal: o.signal } : {}),
+    ...modernMcpRequestInit(method, params, {
+      ...wire,
+      clientCapabilities: { extensions: { [SKILLS_EXTENSION]: {} } },
+    }),
+    ...(signal ? { signal } : {}),
   });
 }
 
@@ -197,8 +180,11 @@ async function rpcMessages(response: Response): Promise<Record<string, any>[]> {
     .map((line) => JSON.parse(line.slice("data: ".length)));
 }
 
-const callModern = async (method: string, params?: Record<string, unknown>, o?: WireOptions) =>
-  rpc(await endpoint(modernRequest(method, params, o)));
+const callModern = async (
+  method: string,
+  params?: Record<string, unknown>,
+  o?: Parameters<typeof modernRequest>[2],
+) => rpc(await endpoint(modernRequest(method, params, o)));
 
 afterEach(() => {
   forgetProtocolEras();
@@ -289,8 +275,7 @@ describe("serveDualEraPost — modern wire", () => {
       ["skills/list", {}],
       ["skills/get", { uri: ENTRY.uri }],
     ] as const) {
-      const name = method === "resources/read" ? ENTRY.uri : undefined;
-      const { result } = await callModern(method, params, name ? { name } : {});
+      const { result } = await callModern(method, params);
       expect(result).toMatchObject({ resultType: "complete", ttlMs: 0, cacheScope: "private" });
     }
     expect((await callModern("skills/list")).result.skills).toEqual([ENTRY]);
@@ -332,7 +317,7 @@ describe("serveDualEraPost — modern wire", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list", params: {} }),
     });
     const { error } = await rpc(await endpoint(request));
-    expect(error.code).toBe(ErrorCode.InvalidParams);
+    expect(error.code).toBe(ProtocolErrorCode.InvalidParams);
   });
 
   it("refuses an Mcp-Method header that disagrees with the body with -32020", async () => {
@@ -345,16 +330,16 @@ describe("serveDualEraPost — modern wire", () => {
   it("answers an unknown method with HTTP 404 and -32601, an unknown tool with -32602", async () => {
     const unknownMethod = await endpoint(modernRequest("skills/nope"));
     expect(unknownMethod.status).toBe(404);
-    expect((await rpc(unknownMethod)).error.code).toBe(ErrorCode.MethodNotFound);
-    const unknownTool = await callModern("tools/call", { name: "nope" }, { name: "nope" });
+    expect((await rpc(unknownMethod)).error.code).toBe(ProtocolErrorCode.MethodNotFound);
+    const unknownTool = await callModern("tools/call", { name: "nope" });
     expect(unknownTool.error).toMatchObject({
-      code: ErrorCode.InvalidParams,
+      code: ProtocolErrorCode.InvalidParams,
       message: "Unknown tool: nope",
     });
   });
 
   it("refuses skills/get without a uri with -32602", async () => {
-    expect((await callModern("skills/get")).error.code).toBe(ErrorCode.InvalidParams);
+    expect((await callModern("skills/get")).error.code).toBe(ProtocolErrorCode.InvalidParams);
   });
 
   it("answers an unknown resource with -32602 carrying the data, on either era", async () => {
@@ -364,9 +349,9 @@ describe("serveDualEraPost — modern wire", () => {
         legacyRequest({ jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri } }),
       ),
     );
-    for (const { error } of [await callModern("resources/read", { uri }, { name: uri }), legacy]) {
+    for (const { error } of [await callModern("resources/read", { uri }), legacy]) {
       expect(error).toEqual({
-        code: ErrorCode.InvalidParams,
+        code: ProtocolErrorCode.InvalidParams,
         message: "Resource not found",
         data: { uri },
       });
@@ -374,18 +359,12 @@ describe("serveDualEraPost — modern wire", () => {
   });
 
   it("answers JSON without a progress token, SSE with the notification first with one", async () => {
-    const plain = await endpoint(
-      modernRequest("tools/call", { name: "progress" }, { name: "progress" }),
-    );
+    const plain = await endpoint(modernRequest("tools/call", { name: "progress" }));
     expect(plain.headers.get("content-type")).toStartWith("application/json");
     expect((await rpc(plain)).result.content).toEqual([{ type: "text", text: "done" }]);
 
     const streamed = await endpoint(
-      modernRequest(
-        "tools/call",
-        { name: "progress" },
-        { name: "progress", meta: { progressToken: "p" } },
-      ),
+      modernRequest("tools/call", { name: "progress", _meta: { progressToken: "p" } }),
     );
     expect(streamed.headers.get("content-type")).toStartWith("text/event-stream");
     const messages = await rpcMessages(streamed);
@@ -397,7 +376,7 @@ describe("serveDualEraPost — modern wire", () => {
   it("aborts the handler's signal when the client aborts the request", async () => {
     const controller = new AbortController();
     const pending = endpoint(
-      modernRequest("tools/call", { name: "held" }, { name: "held", signal: controller.signal }),
+      modernRequest("tools/call", { name: "held" }, { signal: controller.signal }),
     ).catch(() => undefined);
     while (!held.extra) await new Promise((r) => setTimeout(r, 5));
     expect(held.extra.signal.aborted).toBe(false);
@@ -498,8 +477,7 @@ describe("serveDualEraPost — 2026-07-28 tools (SEP-2106) on both eras", () => 
       inputSchema: { type: "object" },
       ...(outputSchema ? { outputSchema } : {}),
     },
-    // A relay hands back any JSON value here, whatever the v1 type of the result says.
-    handler: async (args) => ({ content: [], structuredContent: args.value }) as never,
+    handler: async (args) => ({ content: [], structuredContent: args.value }),
   });
   const relayed = [
     relay("list", LIST),
@@ -546,6 +524,8 @@ describe("serveDualEraPost — 2026-07-28 tools (SEP-2106) on both eras", () => 
     });
     expect(result.content).toEqual([{ type: "text", text: "[1,2]" }]);
 
+    // The 1.x TypeScript SDK's client, the one 2025 MCP clients in the field run: it validates
+    // `structuredContent` against the listed `outputSchema` itself.
     const client = new Client({ name: "v1", version: "1.0.0" });
     await client.connect(
       new StreamableHTTPClientTransport(new URL(URL_), { fetch: handlerFetch(serve) }),
@@ -577,17 +557,11 @@ describe("serveDualEraPost — 2026-07-28 tools (SEP-2106) on both eras", () => 
 
   it("refuses a value outside the tool's own schema on both eras", async () => {
     const legacy = await legacyRpc("tools/call", { name: "object", arguments: { value: [] } });
-    expect(legacy.error.code).toBe(ErrorCode.InternalError);
+    expect(legacy.error.code).toBe(ProtocolErrorCode.InternalError);
     const modern = await rpc(
-      await serve(
-        modernRequest(
-          "tools/call",
-          { name: "object", arguments: { value: [] } },
-          { name: "object" },
-        ),
-      ),
+      await serve(modernRequest("tools/call", { name: "object", arguments: { value: [] } })),
     );
-    expect(modern.error.code).toBe(ErrorCode.InternalError);
+    expect(modern.error.code).toBe(ProtocolErrorCode.InternalError);
   });
 
   it("answers a 2025 request carrying a progress token over SSE, the notification first", async () => {

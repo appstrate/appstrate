@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { ErrorCode, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { ProtocolErrorCode, type CallToolResult } from "@modelcontextprotocol/client";
 import { createInProcessPair, type AppstrateToolDefinition } from "../src/index.ts";
 
 const outputSchema = {
@@ -41,13 +41,13 @@ describe("createInProcessPair — declared outputSchema", () => {
 
   it("refuses a mismatching structuredContent as an internal error", async () => {
     const refused = call({ content: text, structuredContent: { done: "yes", extra: 1 } });
-    await expect(refused).rejects.toMatchObject({ code: ErrorCode.InternalError });
+    await expect(refused).rejects.toMatchObject({ code: ProtocolErrorCode.InternalError });
     await expect(refused).rejects.toThrow(/outside its outputSchema/);
   });
 
   it("refuses a success without structuredContent", async () => {
     await expect(call({ content: text })).rejects.toMatchObject({
-      code: ErrorCode.InternalError,
+      code: ProtocolErrorCode.InternalError,
     });
   });
 

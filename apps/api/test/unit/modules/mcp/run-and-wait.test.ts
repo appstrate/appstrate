@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, jest } from "bun:test";
-import { DEFAULT_REQUEST_TIMEOUT_MSEC } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import {
   Client as ModernClient,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { handlerFetch, modernMcpHandler } from "@appstrate/mcp-transport/testing";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { createInProcessPair, type AppstrateRequestExtra } from "@appstrate/mcp-transport";
+import {
+  createInProcessPair,
+  DEFAULT_REQUEST_TIMEOUT_MSEC,
+  type AppstrateRequestExtra,
+  type CallToolResult,
+} from "@appstrate/mcp-transport";
 import { OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
 import { INLINE_MANIFEST_RULE } from "@appstrate/core/run-and-wait-client";
 import type { RunLogEvent } from "@appstrate/shared-types";

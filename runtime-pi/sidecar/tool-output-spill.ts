@@ -11,8 +11,7 @@
  */
 
 import { getErrorMessage } from "@appstrate/core/errors";
-import { isMcpProtocolError, type CallToolResult } from "@appstrate/mcp-transport";
-import { McpError } from "@modelcontextprotocol/sdk/types.js";
+import { isMcpProtocolError, ProtocolError, type CallToolResult } from "@appstrate/mcp-transport";
 import type { BlobStore } from "./blob-store.ts";
 import { scrubSecretMaterial } from "./redact.ts";
 import { logger } from "./logger.ts";
@@ -179,10 +178,7 @@ export function boundUpstreamError(
         data = undefined;
       }
     }
-    const copy = new McpError(err.code, message, data);
-    // Both SDK generations prefix messages in their constructor; the source already includes it.
-    copy.message = message;
-    return copy;
+    return new ProtocolError(err.code, message, data);
   }
   return Object.assign(new Error(message), { name: err.name });
 }

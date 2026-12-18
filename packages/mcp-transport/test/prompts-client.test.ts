@@ -2,7 +2,6 @@
 
 import { afterEach, describe, it, expect } from "bun:test";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import {
   createInProcessPair,
   createMcpHttpClient,
@@ -21,7 +20,8 @@ const PROMPT = {
 const prompts: AppstratePromptProvider = {
   list: () => [PROMPT],
   get: (name, args) => {
-    if (name !== "run-demo") throw new McpError(ErrorCode.InvalidParams, "Unknown prompt");
+    if (name !== "run-demo")
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Unknown prompt");
     return {
       messages: [
         { role: "user" as const, content: { type: "text" as const, text: args.request ?? "" } },

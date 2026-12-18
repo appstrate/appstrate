@@ -18,27 +18,27 @@ import {
   SSEClientTransport,
   StreamableHTTPClientTransport,
   UnauthorizedError,
-  type Root,
-  type Transport,
-} from "@modelcontextprotocol/client";
-import { createCache } from "@appstrate/core/cache";
-import type { SkillEntry, SkillResource } from "@appstrate/core/skill-uri";
-import { z } from "zod";
-import { readToolListPage, type ExcludedTool, type ToolListPage } from "./tool-list.ts";
-import { sanitiseDetail } from "./sanitize.ts";
-import type { AppstrateTool } from "./surface.ts";
-import {
-  GetPromptResultSchema,
-  ListPromptsResultSchema,
-  ResultSchema,
   type CallToolResult,
   type GetPromptResult,
   type Implementation,
   type Progress,
   type Prompt,
   type ReadResourceResult,
+  type Root,
   type ServerCapabilities,
-} from "@modelcontextprotocol/sdk/types.js";
+  type Transport,
+} from "@modelcontextprotocol/client";
+import {
+  GetPromptResultSchema,
+  ListPromptsResultSchema,
+  ResultSchema,
+} from "@modelcontextprotocol/core";
+import { createCache } from "@appstrate/core/cache";
+import type { SkillEntry, SkillResource } from "@appstrate/core/skill-uri";
+import { z } from "zod";
+import { readToolListPage, type ExcludedTool, type ToolListPage } from "./tool-list.ts";
+import { sanitiseDetail } from "./sanitize.ts";
+import type { AppstrateTool } from "./surface.ts";
 
 /** Total cap on a progress call (its `timeout` is an idle one), far above `ssh_exec`'s 600 s. */
 const MCP_PROGRESS_CALL_MAX_TOTAL_MS = 60 * 60_000;

@@ -30,11 +30,11 @@
  * — the org comes from the URL/token, and the org-context middleware pins it.
  */
 
-import { DEFAULT_REQUEST_TIMEOUT_MSEC } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
+  DEFAULT_REQUEST_TIMEOUT_MSEC,
   notifyDetached,
+  ProtocolError,
+  ProtocolErrorCode,
   RESOURCE_BLOB_MAX_BYTES,
   RESOURCE_OVERSIZED_NOTE,
   RESOURCE_TEXT_MAX_BYTES,
@@ -43,7 +43,9 @@ import {
   type AppstrateResourceProvider,
   type AppstrateTool,
   type AppstrateToolDefinition,
+  type CallToolResult,
   type ReadResourceResult,
+  type Tool,
 } from "@appstrate/mcp-transport";
 import {
   enrichTerminalRunAndWaitStep,
@@ -2383,8 +2385,8 @@ async function readSkillResource(ctx: McpToolContext, uri: string): Promise<Read
   try {
     return await ctx.skills.read(uri);
   } catch (err) {
+    if (!(err instanceof ProtocolError)) throw err;
     const notFound = err instanceof ResourceNotFoundError;
-    if (!notFound && !(err instanceof McpError)) throw err;
     throw new ToolRefusal({
       code: notFound ? "not_found" : "invalid_argument",
       error: notFound ? `Skill file not found: ${uri}` : err.message,
@@ -2551,7 +2553,7 @@ export function buildFileResourceProvider(ctx: McpToolContext): AppstrateResourc
         if (!(err instanceof ToolRefusal)) throw err;
         const { code, error } = err.refusal;
         if (code === "not_found") throw new ResourceNotFoundError(uri, error);
-        throw new McpError(ErrorCode.InvalidParams, error, { uri });
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error, { uri });
       }),
   };
 }
@@ -2845,7 +2847,7 @@ function spaceIdProperty(
   spaces: OrgWideSpaces,
   kind: (typeof TOOL_SPACE_RULES)[McpToolName]["kind"],
   perOperation: boolean,
-): Record<string, unknown> {
+): { type: "string"; enum?: string[]; description: string } {
   const reached = describeSpaceList(spaces.reachable);
   let description: string;
   if (kind === "search")

@@ -19,6 +19,7 @@ import {
   API_CALL_TOOL_META_KEY,
   API_UPLOAD_TOOL_META_KEY,
   createInProcessPair,
+  ProtocolError,
   readToolIntegration,
   TOOL_INTEGRATION_META_KEY,
   wrapClient,
@@ -26,7 +27,6 @@ import {
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
 import { McpHost, normaliseNamespace } from "../mcp-host.ts";
-import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import { BlobStore } from "../blob-store.ts";
 import { TokenBudget } from "../token-budget.ts";
 import type { ToolOutputBudgetDeps } from "../tool-output-spill.ts";
@@ -2206,12 +2206,12 @@ describe("McpHost — tool output budget", () => {
     const huge = `${"E".repeat(5000)}END`;
     const err = await callFailing(
       async () => {
-        throw new McpError(-32001, huge, { blob: "d".repeat(5000) });
+        throw new ProtocolError(-32001, huge, { blob: "d".repeat(5000) });
       },
       { tokenBudget, blobStore: newStore() },
     );
-    expect(err).toBeInstanceOf(McpError);
-    const mcpErr = err as McpError;
+    expect(err).toBeInstanceOf(ProtocolError);
+    const mcpErr = err as ProtocolError;
     expect(mcpErr.code).toBe(-32001);
     expect(mcpErr.data).toBeUndefined();
     expect(mcpErr.message).toContain("characters removed (upstream error over the inline cap)");
@@ -2222,18 +2222,18 @@ describe("McpHost — tool output budget", () => {
 
   it("leaves a small JSON-RPC error and its data unchanged", async () => {
     const fail = async (): Promise<never> => {
-      throw new McpError(-32001, "not found", { id: 7 });
+      throw new ProtocolError(-32001, "not found", { id: 7 });
     };
     const bounded = (await callFailing(fail, {
       tokenBudget: newBudget(),
       blobStore: newStore(),
-    })) as McpError;
+    })) as ProtocolError;
     const plain = (await callFailing(
       fail,
       { tokenBudget: newBudget(), blobStore: newStore() },
       { trusted: true },
-    )) as McpError;
-    expect(bounded).toBeInstanceOf(McpError);
+    )) as ProtocolError;
+    expect(bounded).toBeInstanceOf(ProtocolError);
     expect(bounded.code).toBe(-32001);
     expect(bounded.message).toBe(plain.message);
     expect(bounded.data).toEqual({ id: 7 });
@@ -2260,12 +2260,12 @@ describe("McpHost — tool output budget", () => {
     const huge = "E".repeat(5000);
     const err = await callFailing(
       async () => {
-        throw new McpError(-32001, huge);
+        throw new ProtocolError(-32001, huge);
       },
       { tokenBudget, blobStore: newStore() },
       { trusted: true },
     );
-    expect((err as McpError).message).toContain(huge);
+    expect((err as ProtocolError).message).toContain(huge);
     expect(tokenBudget.consumedTokens()).toBe(0);
   });
 

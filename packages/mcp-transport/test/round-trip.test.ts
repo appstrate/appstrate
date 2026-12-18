@@ -2,7 +2,6 @@
 
 import { describe, it, expect } from "bun:test";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { createInProcessPair, type AppstrateToolDefinition } from "../src/index.ts";
 import { createMcpSurface } from "../src/surface.ts";
 
@@ -213,7 +212,8 @@ describe("createInProcessPair — prompts", () => {
   const prompts = {
     list: () => [{ name: "run-demo", description: "Demo", arguments: [{ name: "request" }] }],
     get: (name: string, args: Record<string, string>) => {
-      if (name !== "run-demo") throw new McpError(ErrorCode.InvalidParams, "Unknown prompt");
+      if (name !== "run-demo")
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Unknown prompt");
       return {
         messages: [
           { role: "user" as const, content: { type: "text" as const, text: args.request ?? "" } },

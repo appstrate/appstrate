@@ -8,9 +8,8 @@
 
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
-import { ResourceNotFoundError } from "@modelcontextprotocol/client";
-import { ResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { createInProcessPair } from "@appstrate/mcp-transport";
+import { z } from "zod";
+import { createInProcessPair, ResourceNotFoundError } from "@appstrate/mcp-transport";
 import {
   SKILL_DEFINITION_META_KEY,
   SKILL_LOCK_VERSION_META_KEY,
@@ -25,6 +24,8 @@ import type { ServedSkillsContext } from "../../../../src/services/served-skills
 import { buildSkillServer as createServer } from "../../../../src/modules/mcp/skills.ts";
 import type { SkillRead } from "../../../../src/services/skill-read.ts";
 
+/** The result schema the SDK client requires to send a method outside the spec (`skills/*`). */
+const ResultSchema = z.looseObject({});
 const encode = (text: string) => new TextEncoder().encode(text);
 const sha256 = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 const SPACE = "spc_1";

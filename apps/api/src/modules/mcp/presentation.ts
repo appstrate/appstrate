@@ -2,8 +2,11 @@
 
 /** The presentation stamped on the platform's MCP tool results (`@appstrate/core/mcp-presentation`). */
 
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import type { AppstrateTool, AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import type {
+  AppstrateTool,
+  AppstrateToolDefinition,
+  CallToolResult,
+} from "@appstrate/mcp-transport";
 import {
   TOOL_PRESENTATION_META_KEY,
   type PresentationSubject,

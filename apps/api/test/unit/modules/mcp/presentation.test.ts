@@ -3,8 +3,7 @@
 /** `presentTools`: the presentation a tool knows of its call, never over what its handler stamped. */
 
 import { describe, it, expect } from "bun:test";
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import type { AppstrateToolDefinition, CallToolResult, Tool } from "@appstrate/mcp-transport";
 import {
   readToolPresentation,
   type PresentationSubject,

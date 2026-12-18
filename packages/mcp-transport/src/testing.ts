@@ -9,17 +9,20 @@
  * `server/discover`), and a dual-era one answering both.
  *
  * The modern handler is written from the specification, not from the client SDK, so a test
- * against it checks the client's wire behaviour rather than the SDK agreeing with itself.
+ * against it checks the client's wire behaviour rather than the SDK agreeing with itself; so is
+ * {@link modernMcpRequestInit}, the request a test sends a server of its own on that revision.
  */
 
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import {
   WebStandardStreamableHTTPServerTransport,
+  type Implementation,
   type ListToolsResult,
 } from "@modelcontextprotocol/server";
-import type { Implementation } from "@modelcontextprotocol/sdk/types.js";
 import { MODERN_PROTOCOL_VERSION } from "./client.ts";
 export { forgetProtocolEras, MODERN_PROTOCOL_VERSION } from "./client.ts";
+/** The engine a served tool's `structuredContent` is checked with, for a test of a tool's `outputSchema`. */
+export { compileOutputSchema } from "./output-schema-compiler.ts";
 import { createServer } from "./dual-era.ts";
 import { parseMcpPost, serveStatelessPost, withBody } from "./streamable-post.ts";
 import type {
@@ -247,6 +250,56 @@ export function modernMcpHandler(opts: ModernServerOptions = {}): McpHandler {
       default:
         return rpcError(404, message.id, -32601, "Method not found");
     }
+  };
+}
+
+export interface ModernRequestOptions {
+  /** The JSON-RPC `id`; 1 when omitted. */
+  id?: number;
+  /** The revision in `_meta` and `MCP-Protocol-Version`; {@link MODERN_PROTOCOL_VERSION} when omitted. */
+  version?: string;
+  clientInfo?: Implementation;
+  clientCapabilities?: Record<string, unknown>;
+  /** The `Mcp-Method` header, when a test sends one that disagrees with the body. */
+  headerMethod?: string;
+}
+
+/**
+ * One JSON-RPC request of MCP 2026-07-28 as a client sends it: version, client identity and
+ * capabilities in `_meta` (merged over `params._meta`), mirrored by the `MCP-Protocol-Version`,
+ * `Mcp-Method` and, when the method names a target (`params.name`, a read's `params.uri`),
+ * `Mcp-Name` headers. The caller adds its own headers (auth, `Host`) and `signal`.
+ */
+export function modernMcpRequestInit(
+  method: string,
+  params: Record<string, unknown> = {},
+  o: ModernRequestOptions = {},
+): { method: "POST"; headers: Record<string, string>; body: string } {
+  const version = o.version ?? MODERN_PROTOCOL_VERSION;
+  const target = method === "resources/read" ? params.uri : params.name;
+  return {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "MCP-Protocol-Version": version,
+      "Mcp-Method": o.headerMethod ?? method,
+      ...(typeof target === "string" ? { "Mcp-Name": target } : {}),
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: o.id ?? 1,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          ...(params._meta as Record<string, unknown> | undefined),
+          [PROTOCOL_VERSION_KEY]: version,
+          "io.modelcontextprotocol/clientInfo": o.clientInfo ?? { name: "test", version: "1" },
+          "io.modelcontextprotocol/clientCapabilities": o.clientCapabilities ?? {},
+        },
+      },
+    }),
   };
 }
 

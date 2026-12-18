@@ -5,8 +5,7 @@
  * surface derived from the caller, read by both the tools and the instructions.
  */
 
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import type { AppstrateRequestExtra } from "@appstrate/mcp-transport";
+import type { AppstrateRequestExtra, CallToolResult } from "@appstrate/mcp-transport";
 import { buildServerInstructions, unionSurface } from "../../../../src/modules/mcp/router.ts";
 import type { McpSpace } from "../../../../src/modules/mcp/spaces.ts";
 import {

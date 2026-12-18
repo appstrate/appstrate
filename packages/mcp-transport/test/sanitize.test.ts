@@ -8,6 +8,7 @@ import {
   sanitiseTextField,
   sanitiseToolDescriptor,
   stripReservedResultMeta,
+  type AppstrateTool,
 } from "../src/index.ts";
 
 describe("sanitiseTextField", () => {
@@ -111,8 +112,7 @@ describe("sanitiseToolDescriptor", () => {
       },
     });
     expect(out.description).toBe("simple tool");
-    const props = (out.inputSchema as { properties: Record<string, { description: string }> })
-      .properties;
+    const props = out.inputSchema.properties as Record<string, { description: string }>;
     expect(props.a!.description).toBe("an arg");
   });
 
@@ -307,8 +307,8 @@ describe("sanitiseToolDescriptor — schema budget", () => {
       writeOnly: false,
       "x-google-annotation": { a: 1 },
     };
-    const inputSchema = {
-      type: "object" as const,
+    const inputSchema: AppstrateTool["inputSchema"] = {
+      type: "object",
       description: "the tool's arguments",
       required: ["description", "title"],
       properties: {

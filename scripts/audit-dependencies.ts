@@ -194,10 +194,9 @@ const ACCEPTED_ADVISORIES: AcceptedAdvisory[] = [
     id: 1130722,
     packageName: "ip-address",
     reason:
-      "Installed but the vulnerable path is not imported: sole consumer is express-rate-limit " +
-      "inside @modelcontextprotocol/sdk. This platform serves MCP over the SDK's Web-standard " +
-      "transport (apps/api/src/modules/mcp/router.ts) and rate-limits with " +
-      "rate-limiter-flexible — no Express middleware is loaded.",
+      "Dev tree only — sole consumer is express-rate-limit inside @modelcontextprotocol/sdk, a " +
+      "devDependency of packages/mcp-transport whose v1 client plays a real 2025 MCP client in " +
+      "test/dual-era.test.ts. No shipped code imports it.",
     expires: "2026-12-31",
   },
 

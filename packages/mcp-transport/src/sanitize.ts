@@ -39,7 +39,7 @@
  *     that's a registry-boundary concern, enforced at publish time.
  */
 
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 import type { AppstrateTool } from "./surface.ts";
 import {
   API_CALL_TOOL_META_KEY,
