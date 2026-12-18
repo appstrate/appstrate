@@ -44,7 +44,7 @@ export const CONTENT_TAB_RULE = "mb-6 shadow-[inset_0_-1px_0_0_var(--color-borde
  * Underlined tabs, `end` at the far right (a search, a filter): the tab list of `HeaderTabBar` and
  * of `ContentTabBar`. Needs a `<Tabs>` above.
  */
-export function UnderlineTabList<T extends string>({
+function UnderlineTabList<T extends string>({
   tabs,
   end,
   label,
