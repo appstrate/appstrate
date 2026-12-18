@@ -4,9 +4,10 @@
  * A local integration's tools for a run whose loop runs in this process: served by its runner in
  * the run's sandbox, reached through the sandbox sidecar's MCP surface, under the namespace the
  * platform allocated and handed to the sidecar. The tools announced come from the integration's
- * stored listing when there is one, else from the definitions its manifest declares; its real definitions are the sidecar's report
- * (`GET /integrations`), kept only under the spec's namespace and within the exposure the platform
- * applies to a stored listing: the sandbox is not trusted to apply it.
+ * stored listing when there is one, else from the definitions its manifest declares; its real
+ * definitions are the sidecar's report (`GET /integrations`), kept only under the spec's namespace
+ * and within the exposure the platform applies to a stored listing: the sandbox is not trusted to
+ * apply it.
  *
  * A call is sent once: a stream cut midway is the call's error, never a retry. Cancelling a call
  * closes its stream, and the sidecar cancels the runner's call.
@@ -195,6 +196,8 @@ export function localToolSource(input: {
     ...connectionOf(spec),
     announced: announcedBeforeStart ?? [],
     announcedBeforeStart,
+    // A call waits as long as the source may take to start.
+    readinessDeadlineMs: input.readinessDeadlineMs,
     ready,
     call: async (name, args, signal) => {
       const served = await ready;

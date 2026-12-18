@@ -1770,7 +1770,6 @@ describe("a local source announced from its manifest", () => {
       ],
       {
         ...options.overrides,
-        ...options.overrides,
         startSandbox: async (specs) => {
           session = await openSandboxSession({
             runId: host.id,
@@ -1880,6 +1879,21 @@ describe("a local source announced from its manifest", () => {
     try {
       expect(await local.sources.settleRequired()).toBeNull();
       expect(local.requiredFailures).toEqual([]);
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("makes a call wait for the sandbox as long as it may take to start, past the connect deadline", async () => {
+    const since = Date.now();
+    const local = await openDeclared({
+      declaredTools: declared,
+      isReady: () => Date.now() - since > 500,
+      overrides: { connectDeadlineMs: 150, sandboxReadinessMs: 5_000 },
+    });
+    try {
+      await local.tools.get("docs__search")!.execute("c1", { query: "x" });
+      expect(local.fake.calls.map((c) => c.name)).toEqual(["docs__search"]);
     } finally {
       await local.close();
     }

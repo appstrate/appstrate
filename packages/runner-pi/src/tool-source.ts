@@ -46,6 +46,11 @@ export interface ToolSource {
   readonly connection?: { label: string; accountId: string | null };
   /** The definitions announced to the model, known without starting anything. */
   readonly announced: readonly ToolSourceDefinition[];
+  /**
+   * How long a call waits for {@link ready} (and what its refusal states), in place of the host's
+   * {@link ToolSourceHostOptions.readinessDeadlineMs}: the longest the source may take to start.
+   */
+  readonly readinessDeadlineMs?: number;
   /** Started with the loop: the definitions the source really serves. */
   readonly ready: Promise<readonly ToolSourceDefinition[]>;
   /**
@@ -89,7 +94,7 @@ export interface ToolSourceHostOptions<R extends PiToolResult = PiToolResult> {
   loopId: string;
   /** Receives `integration_tool.called` and `.completed`. Absent: they are not emitted. */
   emit?: RuntimeEventEmitter;
-  /** How long a call waits for its source to be ready. */
+  /** How long a call waits for its source to be ready, unless the source states its own. */
   readinessDeadlineMs: number;
   /** Judges a real definition whose fingerprint differs from the announced one. */
   verdict: (source: ToolSource, definition: ToolSourceDefinition) => Promise<ToolDefinitionVerdict>;
@@ -263,6 +268,7 @@ function hostSource(
   >,
 ) {
   const { integrationId } = source;
+  const readinessDeadlineMs = source.readinessDeadlineMs ?? opts.readinessDeadlineMs;
   let readiness: Readiness = { state: "pending" };
   const settled = source.ready.then(
     (definitions) => {
@@ -301,7 +307,7 @@ function hostSource(
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       settled,
-      new Promise<void>((resolve) => (timer = setTimeout(resolve, opts.readinessDeadlineMs))),
+      new Promise<void>((resolve) => (timer = setTimeout(resolve, readinessDeadlineMs))),
     ]);
     clearTimeout(timer);
   };
@@ -316,7 +322,7 @@ function hostSource(
       if (state.state === "pending") {
         return (
           `Tool '${name}' is unavailable: integration '${integrationId}' did not start within ` +
-          `${opts.readinessDeadlineMs} ms.`
+          `${readinessDeadlineMs} ms.`
         );
       }
       if (state.state === "failed") {

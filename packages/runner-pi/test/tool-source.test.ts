@@ -33,7 +33,9 @@ function deferred<T>() {
 /** A source whose readiness the test settles, recording the calls it serves. */
 function fakeSource(
   announced: ToolSourceDefinition[],
-  overrides: Partial<Pick<ToolSource, "required" | "integrationId" | "connection">> = {},
+  overrides: Partial<
+    Pick<ToolSource, "required" | "integrationId" | "connection" | "readinessDeadlineMs">
+  > = {},
 ) {
   const ready = deferred<readonly ToolSourceDefinition[]>();
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
@@ -42,6 +44,9 @@ function fakeSource(
     integrationId: overrides.integrationId ?? "@acme/docs",
     required: overrides.required ?? false,
     ...(overrides.connection ? { connection: overrides.connection } : {}),
+    ...(overrides.readinessDeadlineMs !== undefined
+      ? { readinessDeadlineMs: overrides.readinessDeadlineMs }
+      : {}),
     announced,
     ready: ready.promise,
     call: async (name, args, _signal, toolCallId): Promise<CallToolResult> => {
@@ -130,6 +135,26 @@ describe("toolSourceFactories", () => {
       "did not start within 10 ms",
     );
     expect(calls).toEqual([]);
+  });
+
+  it("waits for a source as long as the source states, past the host's deadline", async () => {
+    const { source, ready, calls } = fakeSource([def("docs__search")], {
+      readinessDeadlineMs: 500,
+    });
+    const { tools } = host([source], { readinessDeadlineMs: 10 });
+    const pending = tools.get("docs__search")!.execute("c1", {});
+    await Bun.sleep(60);
+    expect(calls).toEqual([]);
+    ready.resolve([def("docs__search")]);
+    expect(textOf(await pending)).toBe("ran docs__search");
+  });
+
+  it("states the source's own deadline when it does not start in time", async () => {
+    const { source } = fakeSource([def("docs__search")], { readinessDeadlineMs: 20 });
+    const { tools } = host([source], { readinessDeadlineMs: 5_000 });
+    await expect(tools.get("docs__search")!.execute("c1", {})).rejects.toThrow(
+      "did not start within 20 ms",
+    );
   });
 
   it("refuses a tool absent from the real definitions as not_listed, logging the drift once", async () => {
