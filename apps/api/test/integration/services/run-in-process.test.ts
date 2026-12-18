@@ -848,6 +848,22 @@ describe("a subscription model", () => {
     return plan;
   }
 
+  it("stores one runtime_ready step before the first assistant message, with its launch timings", async () => {
+    const runId = await seedPendingRun();
+    model.turns.push({ text: "done" });
+    await launch(runId, buildPlan());
+
+    const entries = await runTranscript(runId);
+    const ready = entries.filter((e) => e.kind === "step" && e.type === "runtime_ready");
+    expect(ready).toHaveLength(1);
+    const data = (ready[0] as { data: Record<string, unknown> }).data;
+    expect(data.total_to_ready_ms).toBeGreaterThanOrEqual(0);
+    expect(data.tool_sources_ms).toBeGreaterThanOrEqual(0);
+    expect(Number(data.total_to_ready_ms)).toBeGreaterThanOrEqual(Number(data.tool_sources_ms));
+    const firstAssistant = entries.findIndex((e) => e.kind === "message" && e.role === "assistant");
+    expect(entries.indexOf(ready[0]!)).toBeLessThan(firstAssistant);
+  });
+
   it("asks for the container's model transport", async () => {
     const runId = await seedPendingRun({ inferenceRoute: "sidecar" });
     let options: PiRunnerOptions | undefined;

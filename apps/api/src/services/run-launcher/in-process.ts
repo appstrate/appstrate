@@ -448,6 +448,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       logger.info("run stopped before its flip to running — its loop does not start", { runId });
       return stopped;
     }
+    // The run's start, which its `runtime_ready` step counts from.
+    const launchedAt = Date.now();
     live = await openTranscriptLive({ runId }, runId);
     const opened = orderedRunSink(await openInProcessEventSink(runId), runId, {
       ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
@@ -525,6 +527,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         : null;
     if (workspace)
       publisher = workspacePublisher({ id: runId, orgId, spaceId }, workspace, loop.signal);
+    const sourcesStart = Date.now();
     const openedSources =
       host && specs.length > 0
         ? await openRunToolSources({
@@ -586,6 +589,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
               : {}),
           })
         : null;
+    const sourcesMs = Date.now() - sourcesStart;
     sources = openedSources ?? undefined;
     if (loopFailure) throw loopFailure;
 
@@ -634,6 +638,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         ...bound.extensions,
       ],
       modelRequests: bound.modelRequests,
+      launch: { startedAt: launchedAt, phases: { tool_sources_ms: sourcesMs } },
       ...(outputSchema ? { outputSchema } : {}),
       ...(plan.generationConfig?.temperature != null
         ? { temperature: plan.generationConfig.temperature }
