@@ -8,7 +8,8 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
 import { createNotifyTriggers } from "@appstrate/db/notify";
-import { chatSessions } from "@appstrate/db/schema";
+import { eq } from "drizzle-orm";
+import { chatSessions, runs } from "@appstrate/db/schema";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -21,8 +22,11 @@ import {
 import { seedAgent, seedEndUser, seedRun, seedSpace } from "../../helpers/seed.ts";
 import { collectSSEEvents } from "../../helpers/sse.ts";
 import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
-import { initRealtime } from "../../../src/services/realtime.ts";
-import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
+import { activeSubscriberCount, initRealtime } from "../../../src/services/realtime.ts";
+import {
+  appendTranscriptEntries,
+  appendTranscriptEntry,
+} from "../../../src/services/state/transcript.ts";
 import { openTranscriptLive } from "../../../src/services/transcript-live.ts";
 
 const app = getTestApp();
@@ -203,6 +207,89 @@ describe("GET /api/realtime/transcript", () => {
     });
   });
 
+  describe("the end of a run's transcript", () => {
+    const finish = (id = runId) =>
+      db.update(runs).set({ status: "success" }).where(eq(runs.id, id));
+    const contents = (frames: { event: string; data: string }[]) =>
+      frames
+        .filter((frame) => frame.event === "entry")
+        .map(
+          (frame) => (JSON.parse(frame.data) as { parts: [{ content: string }] }).parts[0].content,
+        );
+    /** Every frame up to the close of the stream; a stream that stays open fails the read. */
+    const untilClosed = (res: Response) =>
+      collectSSEEvents(res.body!, Infinity, { ignoreEvents: ["ping"], timeoutMs: 3000 });
+
+    it("sends a run already over its entries after the position, then `end`, and closes", async () => {
+      const first = await append(say("one"));
+      await append(say("two"));
+      await finish();
+
+      const res = await stream(`/api/realtime/transcript?runId=${runId}&after=${first}`, ctx);
+      const frames = await untilClosed(res);
+      expect(frames.map((frame) => frame.event)).toEqual(["entry", "end"]);
+      expect(contents(frames)).toEqual(["two"]);
+      expect(frames[1]!.data).toBe("");
+      expect(frames[1]!.id).toBeUndefined();
+    });
+
+    it("delivers the last entries of a run ending mid-stream, then `end`, closes, and releases its subscriber", async () => {
+      const before = activeSubscriberCount();
+      const res = await stream(`/api/realtime/transcript?runId=${runId}`, ctx);
+      const frames = untilClosed(res);
+      await wait();
+      expect(activeSubscriberCount()).toBe(before + 1);
+
+      // Committed right before the terminal status, as the finalize writes its last step.
+      await append(say("last"));
+      await db.transaction(async (tx) => {
+        await appendTranscriptEntry({ orgId: ctx.orgId }, { runId }, say("final step"), tx);
+        await tx.update(runs).set({ status: "failed" }).where(eq(runs.id, runId));
+      });
+
+      const received = await frames;
+      expect(received.map((frame) => frame.event)).toEqual(["entry", "entry", "end"]);
+      expect(contents(received)).toEqual(["last", "final step"]);
+      await wait(50);
+      expect(activeSubscriberCount()).toBe(before);
+    });
+
+    it("ends after every entry when the run ends while the stored ones are paged", async () => {
+      await appendTranscriptEntries(
+        { orgId: ctx.orgId },
+        { runId },
+        Array.from({ length: 450 }, (_, n) => say(String(n))),
+      );
+      const res = await stream(`/api/realtime/transcript?runId=${runId}`, ctx);
+      const frames = untilClosed(res);
+      await append(say("after"));
+      await finish();
+
+      const received = await frames;
+      expect(received.at(-1)!.event).toBe("end");
+      expect(contents(received)).toEqual([
+        ...Array.from({ length: 450 }, (_, n) => String(n)),
+        "after",
+      ]);
+    });
+
+    it("does not end for another run's terminal status", async () => {
+      const other = await seedRun({
+        packageId: agentId,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+      });
+      const res = await stream(`/api/realtime/transcript?runId=${runId}`, ctx);
+      const frames = collectSSEEvents(res.body!, 1, { ignoreEvents: ["ping"] });
+      await wait();
+      await finish(other.id);
+      await append(say("still open"));
+      const [frame] = await frames;
+      expect(frame!.event).toBe("entry");
+    });
+  });
+
   describe("access to a run's transcript", () => {
     it("answers 404 for a run of another organization", async () => {
       const other = await createTestContext({ orgSlug: "elsewhere" });
@@ -277,6 +364,13 @@ describe("GET /api/realtime/transcript", () => {
         { type: "reasoning", content: "hmm" },
         { type: "text", content: "in the conversation" },
       ]);
+    });
+
+    it("never ends: a conversation's stream stays open", async () => {
+      const res = await stream(`/api/realtime/transcript?chat_session_id=${sessionId}`, ctx);
+      await expect(
+        collectSSEEvents(res.body!, Infinity, { ignoreEvents: ["ping"], timeoutMs: 500 }),
+      ).rejects.toThrow("SSE timeout");
     });
 
     it("answers 404 to another member, and to an unknown conversation", async () => {

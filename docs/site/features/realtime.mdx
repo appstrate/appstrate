@@ -58,7 +58,10 @@ It starts after the position you give: the `Last-Event-ID` header a reconnecting
 | `partial` | The message in progress so far (`turn_id`, `message`, `seq`, `parts`), sent once when you subscribe while one is being written. |
 | `delta`   | One piece of the message in progress (`message`, `seq`, `type`, `index`, `delta`). Apply the ones above the `seq` you hold.     |
 | `settled` | The message `message` is stored: its `entry` was sent before this frame. Drop the message in progress.                          |
+| `end`     | A run's transcript only: the run is over and every entry was sent. The stream then closes. Empty data.                          |
 | `ping`    | Keep-alive.                                                                                                                     |
+
+A run's stream ends: once the run reaches a terminal status, it sends the entries stored since the last one sent, then `end`, then closes, and it closes at once after them when the run was already over. Do not reconnect after `end`: an `EventSource` reconnects a closed stream on its own, so close it on that frame. A conversation's stream never ends.
 
 Only `entry` frames carry an id. A reasoning part never carries the provider's signature. A run executed by `appstrate run` on another machine reports its entries once stored, without `partial` or `delta` frames.
 
@@ -165,6 +168,7 @@ src.addEventListener("run_metric", (e) => console.log("cost so far", JSON.parse(
 
 const transcript = new EventSource(`/api/realtime/transcript?runId=${runId}&token=${apiKey}`);
 transcript.addEventListener("entry", (e) => console.log(JSON.parse(e.data)));
+transcript.addEventListener("end", () => transcript.close());
 ```
 
 For a server-side wait on a single result, `GET /api/runs/{id}?wait=55` is simpler. See [Runs](/features/runs#waiting-for-the-result).

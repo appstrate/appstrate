@@ -589,7 +589,8 @@ const beginAuthorization: MiddlewareHandler<AppEnv> = async (c, next) => {
  * Open an SSE stream for a subscription, with ping keep-alive. It ends when a
  * signal names its `identity` (whose grants and credential it carries, services/realtime.ts), when
  * its credential expires, or when the client goes away; the client reconnects after the `retry:`
- * it was sent and is authorized again.
+ * it was sent and is authorized again. A run's transcript also ends once complete, after its `end`
+ * frame, which a client does not reconnect after.
  */
 function openRealtimeStream(
   c: Context<AppEnv>,
@@ -637,6 +638,8 @@ function openRealtimeStream(
         : new Promise<void>((resolve) => drainWaiters.push(resolve));
     /** Set once nothing more is sent: dropped for being unable to keep up, or ended by an authorization change. */
     let ended = false;
+    /** Set once the last frame is queued (a run's transcript `end`): the stream closes once it is written. */
+    let complete = false;
     const end = () => {
       ended = true;
       pending.length = 0;
@@ -656,7 +659,7 @@ function openRealtimeStream(
       : undefined;
 
     const enqueueFrame = (frame: { event: string; data: string; id?: string }) => {
-      if (ended) return;
+      if (ended || complete) return;
       // Backpressure policy — DROP THE SUBSCRIBER, don't grow the server.
       //
       // `pending` is filled synchronously from PG LISTEN callbacks and drained
@@ -688,12 +691,18 @@ function openRealtimeStream(
     };
     const send = (evt: RealtimeEvent) =>
       enqueueFrame({ event: evt.event, data: JSON.stringify(evt.data) });
-    const sendTranscript = (frame: TranscriptStreamFrame) =>
+    const sendTranscript = (frame: TranscriptStreamFrame) => {
+      if (frame.event === "end") {
+        enqueueFrame({ event: "end", data: "" });
+        complete = true;
+        return;
+      }
       enqueueFrame({
         event: frame.event,
         data: JSON.stringify(frame.data),
         ...(frame.event === "entry" ? { id: frame.data.id } : {}),
       });
+    };
 
     if (subscription.kind === "space") {
       addSubscriber({ id: subId, filter: subscription.filter, send });
@@ -849,7 +858,7 @@ function openRealtimeStream(
           lastWrite = Date.now();
         }
         releaseDrainWaiters();
-        if (ended) break;
+        if (ended || complete) break;
 
         // Wait for next event or ping timeout, whichever comes first
         const elapsed = Date.now() - lastWrite;

@@ -101,7 +101,7 @@ export async function mayReadRun(caller: RealtimeCaller, runId: string): Promise
 
 /**
  * Deliver `runId`'s transcript entries to `onEntry`, from its first, until the returned function is
- * called, as the API serves them (no reasoning signature): the transcript stream's own order
+ * called or the run ends (the stream stops itself after its last entry), as the API serves them (no reasoning signature): the transcript stream's own order
  * ({@link startTranscriptStream}), so no entry written before the follow started is missed. The
  * run's read rule ({@link mayReadRun}) is asked once, before anything is delivered; stopping
  * before it answered starts nothing. Every API instance LISTENs to the shared PostgreSQL, so the

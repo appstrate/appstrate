@@ -3,8 +3,9 @@
 /**
  * One transcript, as its reader shows it: the stored entries, read page by page, then the live
  * stream (`GET /api/realtime/transcript`) resuming after the last entry held, at every
- * reconnection too. The same hook serves a run and a conversation; the caller says where its pages
- * and its stream are ({@link TranscriptSource}).
+ * reconnection too, until it ends: a run's stream sends `end` once the run is over, and the
+ * transcript is then `complete`, with no connection left open. The same hook serves a run and a
+ * conversation; the caller says where its pages and its stream are ({@link TranscriptSource}).
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";

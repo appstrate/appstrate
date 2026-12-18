@@ -312,6 +312,9 @@ export function boundTranscriptEntry(
  * deltas never double. `settled` follows the stored `entry` of the message: the reader drops that
  * message's pieces. Deltas are never stored, and a runner that sends settled entries only (a CLI
  * run) produces none.
+ *
+ * A run's transcript ends: once the run is terminal, the stream sends its last entries, then `end`
+ * (no data), then closes, and a reader does not reconnect. A conversation's stream never ends.
  */
 
 const liveMessageShape = {
@@ -365,7 +368,7 @@ export const transcriptLiveFrameSchema = z.discriminatedUnion("event", [
 ]);
 export type TranscriptLiveFrame = z.infer<typeof transcriptLiveFrameSchema>;
 
-/** The `data` schema of each named frame of the transcript stream (`ping` carries none). */
+/** The `data` schema of each named frame of the transcript stream (`ping` and `end` carry none). */
 export const TRANSCRIPT_STREAM_EVENT_SCHEMAS = {
   entry: publicTranscriptEntrySchema,
   partial: transcriptPartialSchema,
@@ -373,11 +376,15 @@ export const TRANSCRIPT_STREAM_EVENT_SCHEMAS = {
   settled: transcriptSettledSchema,
 } as const;
 
-/** Every frame of the transcript stream; `ping` is the keep-alive, with empty data. */
+/**
+ * Every frame of the transcript stream; `ping` is the keep-alive and `end` the last frame of a
+ * run's transcript, both with empty data.
+ */
 export type TranscriptStreamFrame =
   | { event: "entry"; data: PublicTranscriptEntry }
   | TranscriptLiveFrame
-  | { event: "ping"; data: "" };
+  | { event: "ping"; data: "" }
+  | { event: "end"; data: "" };
 
 /**
  * `partial` with `delta` applied: the snapshot a late subscriber receives. A delta at or below the

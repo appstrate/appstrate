@@ -12,6 +12,13 @@
  * arrival order once the page is sent; an append is read by its position and skipped when that
  * position was sent already. A `settled` frame first reads what was stored since the last entry
  * sent, so the message's entry always precedes it.
+ *
+ * A run's transcript is finite: once the run is terminal, the stream sends what was stored since
+ * the last entry sent, then `end`, and stops. A run's entries are all stored before its terminal
+ * status commits (the ingestion CAS and the finalize CAS lock the same `runs` row; the finalize's
+ * own step is written in its transaction), so that last read misses none. The run's status is read
+ * once the subscriber is registered, so a run that ends while the stored entries are paged ends
+ * the stream after them either way. A conversation never ends.
  */
 
 import {
@@ -22,9 +29,11 @@ import {
   type TranscriptStreamFrame,
 } from "@appstrate/core/transcript";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import { logger } from "../lib/logger.ts";
 import type { OrgScope } from "../lib/scope.ts";
 import { addTranscriptSubscriber, removeSubscriber } from "./realtime.ts";
+import { readRunStatus } from "./state/runs.ts";
 import {
   listTranscriptEntries,
   readTranscriptEntry,
@@ -38,7 +47,10 @@ const PAGE_SIZE = 200;
 /** Deltas held for a message whose snapshot has not arrived yet; past it the oldest are dropped. */
 const MAX_HELD_DELTAS = 2_000;
 
-type LiveInput = { kind: "insert"; id: number } | { kind: "live"; frame: TranscriptLiveFrame };
+type LiveInput =
+  | { kind: "insert"; id: number }
+  | { kind: "live"; frame: TranscriptLiveFrame }
+  | { kind: "run_ended" };
 
 export interface TranscriptStreamParams {
   /** The subscriber id, unique per stream. */
@@ -52,7 +64,17 @@ export interface TranscriptStreamParams {
   drained: () => Promise<void>;
 }
 
-/** Start the stream; resolves with its stop once the stored entries are sent. */
+/** Is `owner` a run that reached a terminal status? */
+async function runEnded(scope: OrgScope, owner: TranscriptReadOwner): Promise<boolean> {
+  if (!("runId" in owner)) return false;
+  const status = await readRunStatus(scope, owner.runId);
+  return status !== null && TERMINAL_RUN_STATUSES.has(status);
+}
+
+/**
+ * Start the stream; resolves with its stop once the stored entries are sent. A run's stream stops
+ * itself after `end`; its stop may still be called, and does nothing more.
+ */
 export async function startTranscriptStream(
   params: TranscriptStreamParams,
 ): Promise<() => Promise<void>> {
@@ -149,6 +171,12 @@ export async function startTranscriptStream(
   const handle = async (input: LiveInput): Promise<void> => {
     if (stopped) return;
     if (input.kind === "live") return handleLive(input.frame);
+    if (input.kind === "run_ended") {
+      await catchUp();
+      if (stopped) return;
+      send({ event: "end", data: "" });
+      return stop();
+    }
     if (input.id <= floor || sent.has(input.id)) return;
     const entry = await readTranscriptEntry(scope, owner, input.id);
     if (entry && !stopped) sendEntry(entry);
@@ -175,16 +203,21 @@ export async function startTranscriptStream(
     orgId: scope.orgId,
     owner,
     onInsert: (entryId) => enqueue({ kind: "insert", id: entryId }),
+    ...("runId" in owner ? { onRunEnded: () => enqueue({ kind: "run_ended" }) } : {}),
   });
   let stopLive: (() => Promise<void>) | undefined;
-  const stop = async (): Promise<void> => {
+  let stopping: Promise<void> | undefined;
+  const stop = (): Promise<void> => {
     stopped = true;
     removeSubscriber(id);
-    await stopLive?.();
+    stopping ??= Promise.resolve(stopLive?.());
+    return stopping;
   };
   try {
     stopLive = await subscribeTranscriptLive(owner, (frame) => enqueue({ kind: "live", frame }));
-    await requestTranscriptSnapshot(owner);
+    // An ended run has no message in progress: its stream ends after the stored entries.
+    if (await runEnded(scope, owner)) enqueue({ kind: "run_ended" });
+    else await requestTranscriptSnapshot(owner);
     await catchUp();
   } catch (err) {
     await stop();

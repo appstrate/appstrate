@@ -5,6 +5,8 @@ import { listenClient, type ListenClient } from "@appstrate/db/client";
 import { logger } from "../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { TranscriptReadOwner } from "./state/transcript.ts";
+import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
+import type { RunStatus } from "@appstrate/core/run-status";
 import {
   runUpdateEventSchema,
   runMetricEventSchema,
@@ -200,8 +202,11 @@ function snakeToCamel(obj: Record<string, unknown>): Record<string, unknown> {
 
 function handleRunUpdate(payload: string): void {
   try {
-    if (!anyAccepts("run_update")) return;
+    const streamed = anyAccepts("run_update");
+    if (!streamed && transcriptSubscribers.size === 0) return;
     const raw = JSON.parse(payload) as Record<string, unknown>;
+    endRunTranscripts(raw);
+    if (!streamed) return;
     const parsed = runUpdateEventSchema.safeParse(snakeToCamel(raw));
     if (!parsed.success) {
       logger.error("run_update payload failed schema validation", {
@@ -370,9 +375,26 @@ interface TranscriptSubscriber {
   orgId: string;
   owner: TranscriptReadOwner;
   onInsert: (entryId: number) => void;
+  /** A run's follower: told once the run reaches a terminal status (a `run_update` NOTIFY). */
+  onRunEnded?: () => void;
 }
 
 const transcriptSubscribers = new Map<string, TranscriptSubscriber>();
+
+/**
+ * Tell the followers of a run's transcript that it ended, when `raw` (a `run_update` payload) is
+ * its terminal status. Delivered on the LISTEN connection that delivers the appends, in commit
+ * order: every append committed before the terminal status was announced before this.
+ */
+function endRunTranscripts(raw: Record<string, unknown>): void {
+  if (typeof raw.status !== "string" || !TERMINAL_RUN_STATUSES.has(raw.status as RunStatus)) {
+    return;
+  }
+  for (const sub of transcriptSubscribers.values()) {
+    if (sub.orgId !== raw.org_id || !("runId" in sub.owner)) continue;
+    if (sub.owner.runId === raw.id) sub.onRunEnded?.();
+  }
+}
 
 function handleTranscriptEntryInsert(payload: string): void {
   try {

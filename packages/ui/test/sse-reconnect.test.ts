@@ -172,6 +172,31 @@ describe("followSseStream", () => {
     expect(delays).toEqual([30_000, 2500]);
   });
 
+  it("stops at the `end` frame: delivered, nothing after it, no reconnection", async () => {
+    const controller = new AbortController();
+    let fetches = 0;
+    const frames: string[] = [];
+    let closes = 0;
+    await recordingWaits(() =>
+      followSseStream(
+        "/stream",
+        controller.signal,
+        { onFrame: ({ event }) => frames.push(event), onClose: () => closes++ },
+        async () => {
+          // A second fetch would be a reconnection: it ends the test instead of hanging it.
+          if (++fetches > 1) controller.abort();
+          return eventStream(
+            "event: entry\ndata: {}\n\nevent: end\ndata: \n\nevent: entry\ndata: {}\n\n",
+          );
+        },
+      ),
+    );
+    expect(fetches).toBe(1);
+    expect(frames).toEqual(["entry", "end"]);
+    expect(closes).toBe(1);
+    expect(controller.signal.aborted).toBe(false);
+  });
+
   it("retries a server failure and a dropped connection", async () => {
     const controller = new AbortController();
     let fetches = 0;

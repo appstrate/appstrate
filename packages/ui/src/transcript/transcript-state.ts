@@ -11,6 +11,8 @@
  *   first). A reconnection drops every message in progress: the stream sends the partial of each
  *   one still running right after the stored entries, and a message that settled while the
  *   connection was down is then already among them.
+ * - `end` (a run's transcript, once the run is over) completes it: every entry was sent, and a
+ *   message still in progress will never settle, so it is dropped.
  */
 
 import {
@@ -21,6 +23,7 @@ import {
   type TranscriptDelta,
   type TranscriptPartial,
 } from "@appstrate/core/transcript";
+import { SSE_END_EVENT } from "../sse-reconnect.ts";
 
 /** A message the model is writing: every piece up to `seq`. */
 export type LiveTranscriptMessage = TranscriptPartial;
@@ -34,6 +37,8 @@ export interface TranscriptState {
   lastId: string | null;
   /** Message keys already settled: a late piece of one starts nothing. */
   settled: ReadonlySet<string>;
+  /** The stream ended (`end`): every entry is held, nothing more comes. */
+  complete: boolean;
 }
 
 export const EMPTY_TRANSCRIPT: TranscriptState = {
@@ -41,6 +46,7 @@ export const EMPTY_TRANSCRIPT: TranscriptState = {
   live: [],
   lastId: null,
   settled: new Set(),
+  complete: false,
 };
 
 export type TranscriptAction =
@@ -49,7 +55,9 @@ export type TranscriptAction =
   | { type: "delta"; delta: TranscriptDelta }
   | { type: "settled"; message: string }
   /** The stream connected again: what it streams now is sent afresh. */
-  | { type: "reopened" };
+  | { type: "reopened" }
+  /** The stream ended: the transcript is complete. */
+  | { type: "ended" };
 
 function position(entry: { id: string }): number {
   return Number(entry.id);
@@ -123,6 +131,8 @@ export function transcriptReducer(
     }
     case "reopened":
       return state.live.length === 0 ? state : { ...state, live: [] };
+    case "ended":
+      return { ...state, live: [], complete: true };
   }
 }
 
@@ -139,6 +149,7 @@ export function transcriptFrameAction(frame: {
   event?: string | undefined;
   data: string;
 }): TranscriptAction | null {
+  if (frame.event === SSE_END_EVENT) return { type: "ended" };
   let json: unknown;
   try {
     json = JSON.parse(frame.data);

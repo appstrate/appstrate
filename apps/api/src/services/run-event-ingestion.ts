@@ -60,7 +60,6 @@ import {
   appendTranscriptEntry,
   eventRejectedStep,
   readLastOutputStep,
-  recordRunStep,
   warningStep,
 } from "./state/transcript.ts";
 import { recordRunFinished } from "./state/run-reads.ts";
@@ -640,6 +639,16 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
       // terminal status: the status change is what tells a client the run is
       // over, and a run-detail page marks the run read on that signal.
       await recordRunFinished(scope, run.id, tx);
+      // The run's last transcript entry commits with its terminal status: a run's transcript
+      // stream ends on that status (`services/transcript-stream.ts`) and reads nothing after it.
+      if (outputValidationErrors && errorMessage) {
+        await appendTranscriptEntry(
+          scope,
+          { runId: run.id },
+          warningStep("output_validation", errorMessage, { errors: outputValidationErrors }),
+          tx,
+        );
+      }
     }
     return closed;
   });
@@ -671,17 +680,6 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
   // SIGKILL (OOM, rolling deploy, eviction) between the commit and this line
   // used to lose the teardown outright — the run is terminal, so
   // `listOrphanRunIds()` never returns it and nothing ever replayed it.
-
-  // 7. Side effects — only the CAS winner reaches here, so the step is
-  //    written exactly once. Best-effort: the run is already terminal, and the
-  //    failure is also on `runs.error` (CAS update above).
-  if (outputValidationErrors && errorMessage) {
-    await recordRunStep(
-      scope,
-      run.id,
-      warningStep("output_validation", errorMessage, { errors: outputValidationErrors }),
-    );
-  }
 
   // 7. Status-change broadcast with the enriched params (including
   //    validation-failure errors).

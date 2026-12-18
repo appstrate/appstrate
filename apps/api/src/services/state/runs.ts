@@ -1594,6 +1594,15 @@ export async function getRunningRunCounts(
   return countsByPackage(rows);
 }
 
+/** The run's status now, in its organization; `null` when it has no row there. */
+export async function readRunStatus(scope: OrgScope, runId: string): Promise<RunStatus | null> {
+  const [row] = await db
+    .select({ status: runs.status })
+    .from(runs)
+    .where(and(eq(runs.id, runId), eq(runs.orgId, scope.orgId)));
+  return row?.status ?? null;
+}
+
 export async function getRun(scope: SpaceScope, id: string) {
   const conditions = [
     eq(runs.id, id),

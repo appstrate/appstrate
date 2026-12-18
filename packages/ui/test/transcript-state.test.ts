@@ -118,6 +118,15 @@ describe("transcriptReducer — the message in progress", () => {
     expect(state.live[0]).toMatchObject({ seq: 5, parts: [{ content: "Hello!" }] });
   });
 
+  it("completes on `end`, dropping a message that will never settle", () => {
+    let state = reduce([{ type: "entries", entries: [text("3", "x")] }, partial(1, "He")]);
+    expect(state.complete).toBe(false);
+    state = reduce([{ type: "ended" }], state);
+    expect(state.complete).toBe(true);
+    expect(state.live).toEqual([]);
+    expect(state.entries.map((e) => e.id)).toEqual(["3"]);
+  });
+
   it("settles a message whose settled frame was missed when its entry arrives after reconnecting", () => {
     let state = reduce([partial(1, "He")]);
     state = reduce(
@@ -153,6 +162,10 @@ describe("transcriptFrameAction", () => {
         }),
       }),
     ).toMatchObject({ type: "delta" });
+  });
+
+  it("reads `end`, which carries no data, as the transcript complete", () => {
+    expect(transcriptFrameAction({ event: "end", data: "" })).toEqual({ type: "ended" });
   });
 
   it("drops keep-alives, unknown events and frames that do not parse", () => {

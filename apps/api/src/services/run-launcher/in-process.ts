@@ -62,6 +62,7 @@ import { openInProcessEventSink } from "../run-loop/in-process-sink.ts";
 import { orderedRunSink } from "./transcript-order.ts";
 import { openTranscriptLive, type TranscriptLiveHost } from "../transcript-live.ts";
 import { recordRunStep, type TranscriptStep } from "../state/transcript.ts";
+import { readRunStatus } from "../state/runs.ts";
 import { openRunToolSources, type RunToolHost } from "../run-loop/tool-sources/index.ts";
 import {
   createRunResourceResolver,
@@ -352,15 +353,6 @@ function requiredIntegrationIds(plan: AppstrateRunPlan): Set<string> {
   );
 }
 
-/** The run's status now: a run queued at the gate may have been finalised meanwhile. */
-async function readRunStatus(runId: string, orgId: string): Promise<string | null> {
-  const [row] = await db
-    .select({ status: runs.status })
-    .from(runs)
-    .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)));
-  return row?.status ?? null;
-}
-
 /** The run's input files, opened from the run's storage when they are placed. */
 function runInputFiles(runId: string, plan: AppstrateRunPlan): RunInputFile[] {
   return (plan.files ?? []).map((file) => ({
@@ -417,7 +409,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     }
     // Whoever finalised the run while it waited (the watchdog of another replica, a cancel)
     // owns its terminal: the loop does not start.
-    const status = await readRunStatus(runId, orgId);
+    const status = await readRunStatus({ orgId }, runId);
     if (status !== "pending") {
       logger.info("run left pending while queued — its loop does not start", { runId, status });
       return stopped;
