@@ -62,6 +62,7 @@ import {
 } from "../../helpers/auth.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import {
+  seedPackage,
   seedAgent,
   seedOrgModel,
   seedOrgModelProviderKey,
@@ -80,6 +81,8 @@ import {
   seedProxyIntegration,
 } from "../../helpers/credential-proxy-fixtures.ts";
 import {
+  localIntegrationManifest,
+  httpHeaderDelivery,
   apiIntegrationManifest,
   remoteIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
@@ -1676,6 +1679,92 @@ describe("a run whose plan holds a local source", () => {
     expect(JSON.stringify(logs)).not.toContain(token);
     expect(JSON.stringify(await statusOf(runId))).not.toContain(token);
     expectReleased(runId);
+  });
+
+  it("delivers the last local call before the run is closed", async () => {
+    await seedPackage({
+      id: LOCAL,
+      orgId: ctx.orgId,
+      type: "integration",
+      source: "local",
+      draftManifest: localIntegrationManifest({
+        name: LOCAL,
+        version: "1.0.0",
+        auths: {
+          primary: {
+            type: "api_key",
+            authorizedUris: ["https://api.example.com/**"],
+            credentialFields: ["api_key"],
+            delivery: httpHeaderDelivery({
+              name: "Authorization",
+              prefix: "Bearer ",
+              field: "api_key",
+            }),
+          },
+        },
+        tools_policy: { exec: {} },
+      }),
+    });
+    model.turns.push({ toolCall: { name: "shell__exec", args: { cmd: "ls" } } }, { text: "done" });
+    const phases: string[] = [];
+    let drained = false;
+    const send = async (id: string) => {
+      const res = await getTestApp().request("/internal/integration-calls", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + signRunToken(id),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          calls: [
+            {
+              call_id: Bun.randomUUIDv7(),
+              called_at: new Date().toISOString(),
+              integration_id: LOCAL,
+              connection_id: null,
+              method: "POST",
+              host: null,
+              outcome: "200",
+              duration_ms: 4,
+            },
+          ],
+        }),
+      });
+      phases.push((await statusOf(id))?.status + ":" + String(res.status));
+    };
+    const { runId, done } = await launchLocal({
+      required: true,
+      tools: {
+        tools: {
+          [LOCAL]: [
+            {
+              name: "exec",
+              call: async () => {
+                await db
+                  .update(runs)
+                  .set({
+                    resolvedIntegrationVersions: { [LOCAL]: { source: "draft", version: null } },
+                  })
+                  .where(eq(runs.id, runId));
+                await send(runId);
+                return { content: [{ type: "text", text: "ok" }] };
+              },
+            },
+          ],
+        },
+        intercept: async (_req, url) => {
+          // The sidecar's drain sends what it holds, once: a later flush finds the queue empty.
+          if (url.pathname === "/calls/flush" && !drained) {
+            drained = true;
+            await send(runId);
+          }
+          return undefined;
+        },
+      },
+    });
+    await done;
+
+    expect(phases).toEqual(["running:204", "running:204"]);
   });
 
   it("records the selected tools its sandbox could not expose, from the sidecar's report alone, even when no tool is called", async () => {

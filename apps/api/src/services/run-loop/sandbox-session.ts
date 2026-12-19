@@ -228,7 +228,13 @@ export interface SandboxSession {
   readonly lost: Promise<SandboxStoppedError>;
   /** The error that ended the sandbox, once it was lost. */
   lostError(): SandboxStoppedError | null;
-  /** Stops the sandbox. Idempotent and bounded; never rejects. */
+  /**
+   * Asks the sidecar to send the calls it journaled to the platform, which takes them only while
+   * the run is `running`. Bounded; never rejects; does nothing for a lost sandbox. It may be
+   * called any number of times: a drain sends what is queued, so a second one sends nothing new.
+   */
+  flushCalls(): Promise<void>;
+  /** Stops the sandbox, after one last `flushCalls`. Idempotent and bounded; never rejects. */
   stop(): Promise<void>;
 }
 
@@ -618,6 +624,23 @@ function sandboxSession(o: {
     }));
 
   let stopped: Promise<void> | undefined;
+
+  // The calls the sidecar journaled reach the platform before it goes, when it still answers.
+  // A lost sandbox is not asked: the calls it journaled since its last flush are not recorded
+  // in the run's connection-call journal; the run's log and its error say the sandbox stopped
+  // answering ("The sandbox of run … stopped answering").
+  const flushCalls = async (): Promise<void> => {
+    if (lostError) return;
+    await bounded(
+      request("/calls/flush", {
+        method: "POST",
+        signal: AbortSignal.timeout(CALL_JOURNAL_FLUSH_TIMEOUT_MS),
+      }).then((res) => res.body?.cancel()),
+      // Outlasts the sidecar's own drain deadline, so the caller never cuts a drain short.
+      CALL_JOURNAL_FLUSH_TIMEOUT_MS,
+    ).catch(() => {});
+  };
+
   return {
     controlUrl,
     workspace: o.workspace ? gatewayWorkspacePort(runId, request, o.workspaceBusyRetryMs) : null,
@@ -659,24 +682,12 @@ function sandboxSession(o: {
     },
     lost,
     lostError: () => lostError,
+    flushCalls,
     stop: () =>
       (stopped ??= (async () => {
         clearInterval(watch);
         clearTimeout(recheck);
-        // Calls the sidecar journaled reach the platform before it goes, when it still answers.
-        // A lost sandbox is not asked: the calls it journaled since its last flush are not
-        // recorded in the run's connection-call journal; the run's log and its error say the
-        // sandbox stopped answering ("The sandbox of run … stopped answering").
-        if (!lostError) {
-          await bounded(
-            request("/calls/flush", {
-              method: "POST",
-              signal: AbortSignal.timeout(CALL_JOURNAL_FLUSH_TIMEOUT_MS),
-            }).then((res) => res.body?.cancel()),
-            // Outlasts the sidecar's own drain deadline, so the stop never cuts a drain short.
-            CALL_JOURNAL_FLUSH_TIMEOUT_MS,
-          ).catch(() => {});
-        }
+        await flushCalls();
         const opened = client;
         closed.abort();
         if (opened)
