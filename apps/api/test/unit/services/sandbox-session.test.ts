@@ -25,6 +25,7 @@ import {
   openSandboxSession,
   releaseSandbox,
   SandboxAnswerError,
+  SandboxNotReadyError,
   SIDECAR_LISTING_MAX_BYTES,
   SandboxRedirectError,
   SandboxStoppedError,
@@ -1030,6 +1031,52 @@ describe("the readiness wait of a local source", () => {
     const asked = fake.requests.filter((r) => r.path === "/integrations").length;
     expect(asked).toBeGreaterThan(1);
     expect(asked).toBeLessThanOrEqual(6);
+  });
+});
+
+describe("the readiness bound of a local source", () => {
+  /** A sidecar whose `/integrations` answer comes long after the test is over. */
+  const silent = async (_req: Request, url: URL) => {
+    if (url.pathname === "/integrations") await Bun.sleep(3_000);
+    return undefined;
+  };
+  const sourceOf = (opening: Promise<SandboxSession>, signal: AbortSignal, deadlineMs: number) =>
+    localToolSource({
+      spec: SPEC,
+      run: { id: RUN_ID, orgId: "org", runOrigin: "platform" },
+      required: false,
+      session: opening,
+      snapshot: null,
+      signal,
+      readinessDeadlineMs: deadlineMs,
+      onLost: () => {},
+    });
+  const outcome = (ready: Promise<unknown>) =>
+    Promise.race([
+      ready.then(
+        () => "ready" as unknown,
+        (e: unknown) => e,
+      ),
+      Bun.sleep(1_500).then(() => "still waiting" as unknown),
+    ]);
+
+  it("ends a poll whose answer never comes at the deadline", async () => {
+    const { opening } = open({ intercept: silent });
+    const source = sourceOf(opening, new AbortController().signal, 300);
+    const err = await outcome(source.ready);
+    expect(err).toBeInstanceOf(SandboxNotReadyError);
+    expect(String(err)).toContain("was not ready within 300 ms");
+  });
+
+  it("ends a poll with the reason of the source's own signal when it aborts", async () => {
+    const { opening } = open({ intercept: silent });
+    const abort = new AbortController();
+    const source = sourceOf(opening, abort.signal, 5_000);
+    const waiting = outcome(source.ready);
+    await Bun.sleep(100);
+    const reason = new Error("run stopped");
+    abort.abort(reason);
+    expect(await waiting).toBe(reason);
   });
 });
 

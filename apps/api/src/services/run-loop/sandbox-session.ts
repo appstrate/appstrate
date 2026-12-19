@@ -222,8 +222,11 @@ export interface SandboxSession {
     params: { name: string; arguments: Record<string, unknown> },
     signal: AbortSignal,
   ): Promise<CallToolResult>;
-  /** `GET /integrations`, waiting up to `waitMs` for a spec still starting. */
-  integrations(waitMs?: number): Promise<SidecarIntegrationsReport>;
+  /**
+   * `GET /integrations`, waiting up to `waitMs` for a spec still starting. `signal` ends the
+   * request and the reading of its answer, in place of the run's.
+   */
+  integrations(waitMs?: number, signal?: AbortSignal): Promise<SidecarIntegrationsReport>;
   /** Settles with the error that ended the sandbox, when its health check stops answering. */
   readonly lost: Promise<SandboxStoppedError>;
   /** The error that ended the sandbox, once it was lost. */
@@ -635,9 +638,9 @@ function sandboxSession(o: {
         throw exceeded.signal.aborted ? exceeded.signal.reason : err;
       }
     },
-    async integrations(waitMs = 0) {
+    async integrations(waitMs = 0, signal = o.signal) {
       const wait = Math.max(0, Math.min(Math.trunc(waitMs), SIDECAR_LONG_POLL_MAX_MS));
-      const res = await request(`/integrations?wait_ms=${wait}`, { signal: o.signal });
+      const res = await request(`/integrations?wait_ms=${wait}`, { signal });
       if (!res.ok) {
         const failure = await readSidecarAnswer(
           runId,
@@ -645,7 +648,7 @@ function sandboxSession(o: {
           integrationsFailureSchema,
           "its integrations' failure",
           SIDECAR_FAILURE_MAX_BYTES,
-          o.signal,
+          signal,
         ).catch(() => null);
         throw new Error(
           `The sandbox's integrations did not start: ${failure?.message ?? `status ${res.status}`}`,
@@ -657,7 +660,7 @@ function sandboxSession(o: {
         sidecarIntegrationsReportSchema,
         "its integrations' report",
         o.integrationsReportMaxBytes,
-        o.signal,
+        signal,
       );
     },
     lost,

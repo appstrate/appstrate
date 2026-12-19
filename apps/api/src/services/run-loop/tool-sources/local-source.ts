@@ -133,12 +133,24 @@ export function localToolSource(input: {
     const session = await input.session;
     if (input.required) void session.lost.then((error) => input.onLost(error));
     const deadline = Date.now() + input.readinessDeadlineMs;
+    // Each poll, its request and its answer alike, ends at the deadline: a sidecar answering
+    // late, or never, does not hold the source's readiness past its bound.
+    const bound = AbortSignal.timeout(input.readinessDeadlineMs);
+    const polling = AbortSignal.any([input.signal, bound]);
     let entry: SidecarIntegrationReport | undefined;
     for (;;) {
       input.signal.throwIfAborted();
       const asked = Date.now();
       const remaining = deadline - asked;
-      const report = await session.integrations(Math.min(remaining, SIDECAR_LONG_POLL_MAX_MS));
+      const report = await session
+        .integrations(Math.min(remaining, SIDECAR_LONG_POLL_MAX_MS), polling)
+        .catch((err: unknown) => {
+          if (input.signal.aborted) throw input.signal.reason;
+          if (bound.aborted) {
+            throw new SandboxNotReadyError(input.run.id, input.readinessDeadlineMs);
+          }
+          throw err;
+        });
       entry = report.integrations.find(
         (i) => i.namespace === spec.namespace && (i.connection_label ?? null) === label,
       );
