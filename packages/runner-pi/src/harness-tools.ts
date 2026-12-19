@@ -40,8 +40,14 @@ interface HarnessTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  /** Returns the event to emit and the reply text; throws to refuse the call. */
-  call: (args: Record<string, unknown>) => Promise<{ event: HarnessToolEvent; reply: string }>;
+  /**
+   * Returns the event to emit and the reply text; throws to refuse the call. `signal` is the
+   * call's own: it aborts when the session stops.
+   */
+  call: (
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) => Promise<{ event: HarnessToolEvent; reply: string }>;
 }
 
 function harnessToolExtension(tool: HarnessTool, emit: Emit): ExtensionFactory {
@@ -51,8 +57,8 @@ function harnessToolExtension(tool: HarnessTool, emit: Emit): ExtensionFactory {
       label: tool.name,
       description: tool.description,
       parameters: unsafeSchema<Record<string, unknown>>(tool.inputSchema),
-      async execute(_toolCallId, params): Promise<PiToolResult> {
-        const { event, reply } = await tool.call((params ?? {}) as Record<string, unknown>);
+      async execute(_toolCallId, params, signal): Promise<PiToolResult> {
+        const { event, reply } = await tool.call((params ?? {}) as Record<string, unknown>, signal);
         await emit(event);
         return { content: [{ type: "text", text: reply }], details: undefined };
       },
@@ -174,9 +180,14 @@ export function filePublishedEvent(file: PublishedFile): FilePublishedEvent {
 /**
  * Uploads a workspace file to the platform and returns its durable file
  * metadata. Injected into {@link buildPublishFileExtension} by the host (which
- * holds the run's HMAC sink signer).
+ * holds the run's HMAC sink signer). `signal` is the tool call's: once it
+ * aborts, the upload stops reading and storing.
  */
-export type FileUploader = (path: string, name?: string) => Promise<PublishedFile>;
+export type FileUploader = (
+  path: string,
+  name?: string,
+  signal?: AbortSignal,
+) => Promise<PublishedFile>;
 
 /**
  * Build the `publish_file` Pi extension around an injected
@@ -215,7 +226,7 @@ export function buildPublishFileExtension(uploader: FileUploader, emit: Emit): E
         },
       },
       // Only the declared arguments are read; any other key is ignored.
-      call: async ({ path, name }) => {
+      call: async ({ path, name }, signal) => {
         if (typeof path !== "string" || path.length === 0) {
           throw new Error("publish_file requires a non-empty `path`.");
         }
@@ -224,6 +235,7 @@ export function buildPublishFileExtension(uploader: FileUploader, emit: Emit): E
           file = await uploader(
             path,
             typeof name === "string" && name.length > 0 ? name : undefined,
+            signal,
           );
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);

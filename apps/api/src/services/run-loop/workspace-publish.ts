@@ -42,7 +42,10 @@ function uploadFailureCode(status: number): UploadFailureCode {
 const OUTPUTS_SWEEP_TIMEOUT_MS = 120_000;
 
 export interface WorkspacePublisher {
-  /** The `publish_file` tool's uploader. */
+  /**
+   * The `publish_file` tool's uploader. It stops reading and storing once the run's signal or
+   * the call's own aborts.
+   */
   uploader: FileUploader;
   /**
    * Publishes what `outputs/` holds that the run did not publish already, within
@@ -64,10 +67,12 @@ export function workspacePublisher(
   const maxFileBytes = getEnv().FILE_MAX_BYTES;
   const publishedKeys = new Set<string>();
   const publishedSourceHashes = new Map<string, string>();
-  const publish: PublishFileBytes = async (file) => {
+  const publish: PublishFileBytes = async (file, bound) => {
     const name = sanitizeFilename(file.name);
     try {
       const { packageId } = await assertRunPublishes(run.id);
+      // A run stopped while the read above was pending stores nothing.
+      bound?.throwIfAborted();
       const { file: stored } = await storeRunFile(run, packageId, {
         name,
         // Declared from the name; the store relabels it from the bytes it recognises.
@@ -93,7 +98,8 @@ export function workspacePublisher(
     maxFileBytes,
   });
   return {
-    uploader,
+    uploader: (path, name, call) =>
+      uploader(path, name, undefined, call ? AbortSignal.any([signal, call]) : signal),
     async sweep(emit, timeoutMs = OUTPUTS_SWEEP_TIMEOUT_MS) {
       const bound = AbortSignal.timeout(timeoutMs);
       const swept = AbortSignal.any([signal, bound]);

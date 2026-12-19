@@ -2108,6 +2108,79 @@ describe("the outputs sweep's time bound", () => {
   });
 });
 
+describe("the publish_file uploader's signals", () => {
+  /** A port holding `report.md`, whose read waits for its signal; `reading` settles once it began. */
+  const hangingPort = () => {
+    const reading = Promise.withResolvers<void>();
+    const port: WorkspacePort = {
+      async list() {
+        return { entries: [{ path: "report.md", type: "file", size: 1 }], truncated: false };
+      },
+      read: (_path, o) =>
+        new Promise<never>((_, reject) => {
+          reading.resolve();
+          if (o?.signal?.aborted) return reject(o.signal.reason);
+          o?.signal?.addEventListener("abort", () => reject(o.signal!.reason), { once: true });
+        }),
+      async write() {
+        throw new Error("not written by an upload");
+      },
+    };
+    return { port, reading: reading.promise };
+  };
+  let run: string;
+
+  beforeEach(async () => {
+    run = await seedPendingRun({ status: "running" });
+  });
+
+  const publisherOf = (port: WorkspacePort, signal: AbortSignal) =>
+    workspacePublisher({ id: run, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, port, signal);
+  const stored = () => db.select({ name: files.name }).from(files).where(eq(files.runId, run));
+
+  it("stops the read when the tool call is aborted, and stores nothing", async () => {
+    const { port, reading } = hangingPort();
+    const call = new AbortController();
+    const uploading = publisherOf(port, new AbortController().signal).uploader(
+      "report.md",
+      undefined,
+      call.signal,
+    );
+    await reading;
+    call.abort(new Error("session stopped"));
+
+    await expect(uploading).rejects.toThrow("session stopped");
+    expect(await stored()).toEqual([]);
+  });
+
+  it("stops the read when the run's own signal aborts, whatever the call's", async () => {
+    const { port, reading } = hangingPort();
+    const cancelled = new AbortController();
+    const uploading = publisherOf(port, cancelled.signal).uploader("report.md");
+    await reading;
+    cancelled.abort(new Error("run cancelled"));
+
+    await expect(uploading).rejects.toThrow("run cancelled");
+    expect(await stored()).toEqual([]);
+  });
+
+  it("stores nothing for a call aborted once the file was read", async () => {
+    const call = new AbortController();
+    const port: WorkspacePort = {
+      ...hangingPort().port,
+      async read() {
+        call.abort(new Error("session stopped"));
+        return new Response("a").body!;
+      },
+    };
+
+    await expect(
+      publisherOf(port, new AbortController().signal).uploader("report.md", undefined, call.signal),
+    ).rejects.toThrow("session stopped");
+    expect(await stored()).toEqual([]);
+  });
+});
+
 describe.skipIf(process.env.TEST_DOCKER !== "1")("a run in a real sandbox (Docker)", () => {
   const SANDBOX_ID = "@appstrate/sandbox";
   let restoreSystem: () => void;
