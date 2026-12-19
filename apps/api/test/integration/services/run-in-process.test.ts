@@ -67,6 +67,7 @@ import {
 } from "../../helpers/auth.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import {
+  seedPackage,
   seedAgent,
   seedOrgModel,
   seedOrgModelProviderKey,
@@ -85,6 +86,8 @@ import {
   seedProxyIntegration,
 } from "../../helpers/credential-proxy-fixtures.ts";
 import {
+  localIntegrationManifest,
+  httpHeaderDelivery,
   apiIntegrationManifest,
   remoteIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
@@ -1808,6 +1811,92 @@ describe("a run whose plan holds a local source", () => {
     expectReleased(runId);
   });
 
+  it("delivers the last local call before the run is closed", async () => {
+    await seedPackage({
+      id: LOCAL,
+      orgId: ctx.orgId,
+      type: "integration",
+      source: "local",
+      draftManifest: localIntegrationManifest({
+        name: LOCAL,
+        version: "1.0.0",
+        auths: {
+          primary: {
+            type: "api_key",
+            authorizedUris: ["https://api.example.com/**"],
+            credentialFields: ["api_key"],
+            delivery: httpHeaderDelivery({
+              name: "Authorization",
+              prefix: "Bearer ",
+              field: "api_key",
+            }),
+          },
+        },
+        tools_policy: { exec: {} },
+      }),
+    });
+    model.turns.push({ toolCall: { name: "shell__exec", args: { cmd: "ls" } } }, { text: "done" });
+    const phases: string[] = [];
+    let drained = false;
+    const send = async (id: string) => {
+      const res = await getTestApp().request("/internal/integration-calls", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + signRunToken(id),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          calls: [
+            {
+              call_id: Bun.randomUUIDv7(),
+              called_at: new Date().toISOString(),
+              integration_id: LOCAL,
+              connection_id: null,
+              method: "POST",
+              host: null,
+              outcome: "200",
+              duration_ms: 4,
+            },
+          ],
+        }),
+      });
+      phases.push((await statusOf(id))?.status + ":" + String(res.status));
+    };
+    const { runId, done } = await launchLocal({
+      required: true,
+      tools: {
+        tools: {
+          [LOCAL]: [
+            {
+              name: "exec",
+              call: async () => {
+                await db
+                  .update(runs)
+                  .set({
+                    resolvedIntegrationVersions: { [LOCAL]: { source: "draft", version: null } },
+                  })
+                  .where(eq(runs.id, runId));
+                await send(runId);
+                return { content: [{ type: "text", text: "ok" }] };
+              },
+            },
+          ],
+        },
+        intercept: async (_req, url) => {
+          // The sidecar's drain sends what it holds, once: a later flush finds the queue empty.
+          if (url.pathname === "/calls/flush" && !drained) {
+            drained = true;
+            await send(runId);
+          }
+          return undefined;
+        },
+      },
+    });
+    await done;
+
+    expect(phases).toEqual(["running:204", "running:204"]);
+  });
+
   it("records the selected tools its sandbox could not expose, from the sidecar's report alone, even when no tool is called", async () => {
     model.turns.push({ text: "done" });
     const { runId, done } = await launchLocal({
@@ -2236,6 +2325,79 @@ describe("the outputs sweep's time bound", () => {
       published: 0,
       failed: [{ name: "outputs/", code: "listing_truncated" }],
     });
+  });
+});
+
+describe("the publish_file uploader's signals", () => {
+  /** A port holding `report.md`, whose read waits for its signal; `reading` settles once it began. */
+  const hangingPort = () => {
+    const reading = Promise.withResolvers<void>();
+    const port: WorkspacePort = {
+      async list() {
+        return { entries: [{ path: "report.md", type: "file", size: 1 }], truncated: false };
+      },
+      read: (_path, o) =>
+        new Promise<never>((_, reject) => {
+          reading.resolve();
+          if (o?.signal?.aborted) return reject(o.signal.reason);
+          o?.signal?.addEventListener("abort", () => reject(o.signal!.reason), { once: true });
+        }),
+      async write() {
+        throw new Error("not written by an upload");
+      },
+    };
+    return { port, reading: reading.promise };
+  };
+  let run: string;
+
+  beforeEach(async () => {
+    run = await seedPendingRun({ status: "running" });
+  });
+
+  const publisherOf = (port: WorkspacePort, signal: AbortSignal) =>
+    workspacePublisher({ id: run, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, port, signal);
+  const stored = () => db.select({ name: files.name }).from(files).where(eq(files.runId, run));
+
+  it("stops the read when the tool call is aborted, and stores nothing", async () => {
+    const { port, reading } = hangingPort();
+    const call = new AbortController();
+    const uploading = publisherOf(port, new AbortController().signal).uploader(
+      "report.md",
+      undefined,
+      call.signal,
+    );
+    await reading;
+    call.abort(new Error("session stopped"));
+
+    await expect(uploading).rejects.toThrow("session stopped");
+    expect(await stored()).toEqual([]);
+  });
+
+  it("stops the read when the run's own signal aborts, whatever the call's", async () => {
+    const { port, reading } = hangingPort();
+    const cancelled = new AbortController();
+    const uploading = publisherOf(port, cancelled.signal).uploader("report.md");
+    await reading;
+    cancelled.abort(new Error("run cancelled"));
+
+    await expect(uploading).rejects.toThrow("run cancelled");
+    expect(await stored()).toEqual([]);
+  });
+
+  it("stores nothing for a call aborted once the file was read", async () => {
+    const call = new AbortController();
+    const port: WorkspacePort = {
+      ...hangingPort().port,
+      async read() {
+        call.abort(new Error("session stopped"));
+        return new Response("a").body!;
+      },
+    };
+
+    await expect(
+      publisherOf(port, new AbortController().signal).uploader("report.md", undefined, call.signal),
+    ).rejects.toThrow("session stopped");
+    expect(await stored()).toEqual([]);
   });
 });
 

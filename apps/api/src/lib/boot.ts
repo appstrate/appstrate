@@ -399,6 +399,12 @@ export async function bootRunCapacity(): Promise<void> {
   });
 
   await bootStep("run-capacity", "agent-runtime", () => initializeAgentRuntime(backend));
+  if (!backend) {
+    // `/health` reports this instance healthy: it runs every agent that needs no sandbox.
+    logger.warn(
+      "No sandbox backend is configured (SANDBOX_ADAPTER is unset): a run that needs a sandbox is refused at launch",
+    );
+  }
   markRunCapacityReady();
   logger.info("Run capacity ready", { runCapacityMs: Math.round(performance.now() - startedAt) });
 

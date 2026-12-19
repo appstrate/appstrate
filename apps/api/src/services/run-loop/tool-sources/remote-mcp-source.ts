@@ -13,9 +13,15 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Tool } from "@appstrate/mcp-transport";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { isMcpProtocolError, type AppstrateMcpClient } from "@appstrate/mcp-transport";
+import {
+  httpStatusOf,
+  isMcpProtocolError,
+  type AppstrateMcpClient,
+} from "@appstrate/mcp-transport";
 import { boundUpstreamError, TokenBudget } from "@appstrate/runner-pi/large-result";
 import type { ToolSource, ToolSourceDefinition } from "@appstrate/runner-pi";
+import { ApiError } from "../../../lib/errors.ts";
+import { logger } from "../../../lib/logger.ts";
 import { assertIntegrationActive } from "../../integration-connections.ts";
 import { platformRunSelection } from "../../credential-proxy/integration-resolver.ts";
 import {
@@ -27,6 +33,7 @@ import {
   type McpOperation,
   untilAborted,
 } from "../../credential-proxy/mcp-over-proxy.ts";
+import { ProxyCallError } from "../../credential-proxy/core.ts";
 import { openMcpClient } from "../../credential-proxy/remote-tools.ts";
 import { requireRunActor } from "../../integration-credentials-resolver.ts";
 import { recordRunObservedTools } from "../../run-observed-tools.ts";
@@ -42,6 +49,37 @@ import { exposeSpecTools, upstreamTool, type SpecExposure, type UpstreamTool } f
 
 /** The model's tool call an exchange belongs to: what a run it launches records as its origin. */
 const toolCallOfExchange = new AsyncLocalStorage<string | null>();
+
+/** Backoff between the attempts that open a run's session: full jitter, exponential, capped. */
+const RETRY_BASE_MS = 50;
+const RETRY_CAP_MS = 1_000;
+
+/** The proxy's typed transport faults: the server could not be resolved, reached or heard from. */
+const RETRYABLE_PROXY_CODES = new Set([
+  "upstream_unresolvable",
+  "upstream_unreachable",
+  "upstream_timeout",
+]);
+
+/** What makes an attempt worth repeating: a fault code, or the status the server answered. */
+type TransientFault = { code: string } | { status: number };
+
+/**
+ * Why `err` is a transient fault of the attempt, when it is: the server could not be resolved,
+ * reached or heard from (the fault both exchange paths type as a `ProxyCallError`), or it
+ * answered an HTTP 5xx, 408 or 429. A refusal of the platform, a 401, 403 or other 4xx, an MCP
+ * protocol error and anything of unknown shape are not.
+ */
+function transientFaultOf(err: unknown): TransientFault | undefined {
+  if (err instanceof ApiError || isMcpProtocolError(err)) return undefined;
+  if (err instanceof ProxyCallError) {
+    return RETRYABLE_PROXY_CODES.has(err.code) ? { code: err.code } : undefined;
+  }
+  const status = httpStatusOf(err);
+  return status !== undefined && (status >= 500 || status === 408 || status === 429)
+    ? { status }
+    : undefined;
+}
 
 interface RemoteMcpRun extends ApiCallRun {
   runOrigin: string;
@@ -146,14 +184,14 @@ export function remoteMcpToolSource(input: {
         });
     return { operation, abort };
   };
-  /** Aborts `session` once the connect deadline passes; the returned function disarms it. */
-  const armDeadline = (session: Session): (() => void) => {
+  /** Aborts `session` once `budgetMs` passes; the returned function disarms it. */
+  const armDeadline = (session: Session, budgetMs = input.connectDeadlineMs): (() => void) => {
     const timer = setTimeout(
       () =>
         session.abort.abort(
           new DOMException(`connect deadline of ${input.connectDeadlineMs} ms`, "TimeoutError"),
         ),
-      input.connectDeadlineMs,
+      budgetMs,
     );
     return () => clearTimeout(timer);
   };
@@ -203,6 +241,61 @@ export function remoteMcpToolSource(input: {
     return reopening;
   };
 
+  /** Resolves `true` after `ms`, `false` as soon as the run or the source stops. */
+  const pause = (ms: number): Promise<boolean> =>
+    new Promise((resolve) => {
+      const stopped = AbortSignal.any([input.signal, stop.signal]);
+      const finish = (completed: boolean) => {
+        clearTimeout(timer);
+        stopped.removeEventListener("abort", onStop);
+        resolve(completed);
+      };
+      const onStop = () => finish(false);
+      const timer = setTimeout(() => finish(true), ms);
+      if (stopped.aborted) return finish(false);
+      stopped.addEventListener("abort", onStop, { once: true });
+    });
+  /**
+   * Opens the session and lists its tools. An attempt failing for a transient reason is repeated
+   * with a new session, within the one `connectDeadlineMs` budget counted from the first attempt,
+   * after a full-jitter exponential backoff cut short by the run or the source stopping. The
+   * failure raised is the last attempt's.
+   */
+  const openWithRetry = async () => {
+    const startedAt = Date.now();
+    const remaining = () => input.connectDeadlineMs - (Date.now() - startedAt);
+    for (let attempt = 1; ; attempt++) {
+      const opening = newSession();
+      const disarm = armDeadline(opening, remaining());
+      try {
+        const client = await connect(opening);
+        const listing = await opening.operation.guard(
+          listToolPages(client, opening.operation.signal, integrationId),
+        );
+        return { opening, listing };
+      } catch (err) {
+        const refused = failure(opening.operation, err, false);
+        const fault = opening.abort.signal.aborted ? undefined : transientFaultOf(err);
+        disarm();
+        await end(opening);
+        if (!fault || input.signal.aborted || stop.signal.aborted) throw refused;
+        const expCap = Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** (attempt - 1));
+        const delayMs = Math.min(Math.floor(Math.random() * expCap), Math.max(0, remaining()));
+        if (remaining() <= 0) throw refused;
+        logger.warn("Remote MCP integration connect failed, retrying", {
+          runId: run.id,
+          integrationId,
+          attempt,
+          delayMs,
+          ...fault,
+        });
+        if (!(await pause(delayMs)) || remaining() <= 0) throw refused;
+      } finally {
+        disarm();
+      }
+    }
+  };
+
   let listed: SpecExposure | null = null;
   const ready = (async () => {
     await assertRunDeclaresIntegration(integrationId, run, run.id);
@@ -211,21 +304,7 @@ export function remoteMcpToolSource(input: {
       // A run with no actor reads no credential.
       requireRunActor(integrationId, run.actor);
     }
-    const opening = newSession();
-    const disarm = armDeadline(opening);
-    let listing;
-    try {
-      const client = await connect(opening);
-      listing = await opening.operation.guard(
-        listToolPages(client, opening.operation.signal, integrationId),
-      );
-    } catch (err) {
-      const refused = failure(opening.operation, err, false);
-      await end(opening);
-      throw refused;
-    } finally {
-      disarm();
-    }
+    const { opening, listing } = await openWithRetry();
     session = opening;
     listed = exposeSpecTools(spec, listing.tools.map(upstreamTool), {
       trusted: false,

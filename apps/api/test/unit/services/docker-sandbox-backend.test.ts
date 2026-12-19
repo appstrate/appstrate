@@ -9,7 +9,7 @@
  * `test/integration/services` runs the same backend against a real engine.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { hostname } from "node:os";
 import type { SandboxStartSpec } from "@appstrate/core/platform-types";
 import { _resetCacheForTesting, getEnv } from "@appstrate/env";
@@ -19,6 +19,7 @@ import {
   EMPTY_ROOTFS_IMAGE,
   _resetPlatformNetworkCacheForTesting,
 } from "../../../src/services/docker.ts";
+import { logger } from "../../../src/lib/logger.ts";
 
 interface CreatedContainer {
   name: string;
@@ -715,6 +716,31 @@ describe("DockerSandboxBackend — the engine must confine an archive to its des
     await expect(backend.startSandbox(spec())).rejects.toThrow(notReady);
     expect(engine.containers).toEqual([]);
     expect([...engine.volumes]).toEqual([]);
+  });
+
+  it("warns at initialize when it runs in a container whose network it did not detect", async () => {
+    const warn = spyOn(logger, "warn").mockImplementation(() => {});
+    const undetected = "The platform runs in a container whose Docker network was not detected";
+    const warned = () =>
+      warn.mock.calls.filter(([message]) => String(message).startsWith(undetected));
+    try {
+      // On the host: the loopback port the engine publishes is this process's own.
+      await initializedBackend({ inContainer: async () => false });
+      expect(warned()).toHaveLength(0);
+
+      // In a container sharing a network with its sandboxes.
+      _resetPlatformNetworkCacheForTesting();
+      engine.platformInContainer = true;
+      await initializedBackend({ inContainer: async () => true });
+      expect(warned()).toHaveLength(0);
+
+      _resetPlatformNetworkCacheForTesting();
+      engine.platformInContainer = false;
+      await initializedBackend({ inContainer: async () => true });
+      expect(warned()).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("refuses a start before any initialize, and touches nothing", async () => {
