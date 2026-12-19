@@ -176,6 +176,7 @@ function startRunMode(): ReturnType<typeof createApp> {
 
   const app = createApp({
     config,
+    ...(env.runId && { runId: env.runId }),
     blobStore: runtimeDeps.blobStore,
     mcpToolsProvider: () => integrationTools,
     flushCallJournal: () => callReporter.drain(),
