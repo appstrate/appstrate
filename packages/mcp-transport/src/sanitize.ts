@@ -16,8 +16,9 @@
  *
  * This module is the single defence applied to every third-party tool
  * before it reaches the agent's LLM. It is deliberately conservative:
- * we strip control characters, cap field lengths, and never trust
- * upstream content beyond the limits documented here.
+ * we strip control characters, cap field lengths, drop the keywords a
+ * validator would run as regular expressions, and never trust upstream
+ * content beyond the limits documented here.
  *
  * Limits:
  *   - Tool description ≤ 2048 bytes.
@@ -265,6 +266,48 @@ function stripSchemaDocumentation(schema: unknown, depth = 0): unknown {
   return out;
 }
 
+/**
+ * `schema` without `pattern` and `patternProperties`, at every schema position. A validator runs
+ * them as regular expressions on the value it checks, and the agent loop validates a tool call's
+ * arguments in the platform process, on the event loop every run shares: a third-party pattern
+ * that backtracks exponentially (`^(a+)+$`) would hold it for seconds on a 30-character argument.
+ * The server that declared them still enforces them.
+ *
+ * A dropped `pattern` is restated in its schema's `description`, for the model to follow.
+ * `additionalProperties` and `unevaluatedProperties` go with a dropped `patternProperties`: they
+ * would refuse the keys it admitted. Names under a {@link SCHEMA_MAP_KEYWORDS} keyword are not
+ * keywords (a property named `pattern` stays). Past {@link MAX_SCHEMA_DEPTH} a subtree becomes
+ * `{}`: no pattern reaches a validator unwalked.
+ */
+function withoutRegexKeywords(schema: unknown, depth = 0): unknown {
+  if (!isSchemaObject(schema)) return schema;
+  if (depth >= MAX_SCHEMA_DEPTH) return {};
+  const strip = (sub: unknown) => withoutRegexKeywords(sub, depth + 1);
+  const dropsKeyRules = "patternProperties" in schema;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === "pattern" || key === "patternProperties") continue;
+    if (dropsKeyRules && (key === "additionalProperties" || key === "unevaluatedProperties")) {
+      continue;
+    }
+    if (SCHEMA_MAP_KEYWORDS.has(key) && isSchemaObject(value)) {
+      out[key] = Object.fromEntries(Object.entries(value).map(([name, sub]) => [name, strip(sub)]));
+    } else if (SUBSCHEMA_KEYWORDS.has(key)) {
+      out[key] = Array.isArray(value) ? value.map(strip) : strip(value);
+    } else {
+      out[key] = value;
+    }
+  }
+  if (typeof schema.pattern === "string") {
+    const stated = `Pattern: ${schema.pattern}`;
+    out.description = sanitiseTextField(
+      typeof out.description === "string" ? `${out.description} ${stated}` : stated,
+      MAX_PARAMETER_DESCRIPTION_BYTES,
+    );
+  }
+  return out;
+}
+
 const encoder = new TextEncoder();
 
 /**
@@ -285,8 +328,9 @@ const INPUT_SCHEMA_WITHHELD_NOTE =
 
 /**
  * Sanitise a single MCP tool descriptor. Returns a fresh copy —
- * never mutates the input — with all known injection vectors stripped
- * and length caps enforced.
+ * never mutates the input — with all known injection vectors stripped,
+ * length caps enforced and no regular expression left in either schema
+ * ({@link withoutRegexKeywords}).
  *
  * The sanitised `inputSchema` and `outputSchema` share a budget of
  * {@link MAX_SCHEMA_SERIALISED_BYTES}. A descriptor over it is degraded, never
@@ -311,11 +355,13 @@ export function sanitiseToolDescriptor(tool: AppstrateTool): {
   reduced: ToolDescriptorReduction[];
 } {
   let description = sanitiseTextField(tool.description, MAX_TOOL_DESCRIPTION_BYTES);
-  let inputSchema = sanitiseSchemaDescriptions(tool.inputSchema) as AppstrateTool["inputSchema"];
+  const sanitiseSchema = (schema: unknown) =>
+    withoutRegexKeywords(sanitiseSchemaDescriptions(schema));
+  let inputSchema = sanitiseSchema(tool.inputSchema) as AppstrateTool["inputSchema"];
   let outputSchema =
     tool.outputSchema === undefined
       ? undefined
-      : (sanitiseSchemaDescriptions(tool.outputSchema) as AppstrateTool["outputSchema"]);
+      : (sanitiseSchema(tool.outputSchema) as AppstrateTool["outputSchema"]);
   const reduced: ToolDescriptorReduction[] = [];
   if (!fitsSchemaBudget(inputSchema, outputSchema)) {
     // The output schema is the first to go: the input schema is reduced only as far as it must
