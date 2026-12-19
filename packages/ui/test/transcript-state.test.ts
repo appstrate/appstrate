@@ -219,4 +219,48 @@ describe("transcriptReducer — the entry retires its message in progress", () =
     ]);
     expect(state.live.map((m) => m.message)).toEqual(["m1"]);
   });
+
+  const turnEnd = (id: string, turn: string): TranscriptAction => ({
+    type: "entries",
+    entries: [
+      {
+        kind: "step",
+        level: "info",
+        id,
+        turn_id: turn,
+        type: "turn_end",
+        data: { finish_reason: "cancelled" },
+      },
+    ],
+  });
+
+  it("retires an abandoned live message when its turn ends even if settled was lost", () => {
+    const finished = reduce([delta(1, "fragment A"), turnEnd("2", "trn_1")]);
+    expect(finished.live).toHaveLength(0);
+    expect(reduce([partial(2, "late fragment")], finished).live).toHaveLength(0);
+  });
+
+  it("keeps a live message of another turn when a turn ends", () => {
+    const other: TranscriptAction = {
+      type: "partial",
+      partial: {
+        turn_id: "trn_2",
+        message: "m2",
+        seq: 1,
+        parts: [{ index: 0, type: "text", content: "b" }],
+      },
+    };
+    const state = reduce([delta(1, "a"), other, turnEnd("3", "trn_1")]);
+    expect(state.live.map((m) => m.message)).toEqual(["m2"]);
+  });
+
+  it("ignores a late delta of an ended turn", () => {
+    const state = reduce([turnEnd("1", "trn_1")]);
+    expect(reduce([delta(1, "late")], state)).toBe(state);
+  });
+
+  it("returns the same state for a turn end already held", () => {
+    const state = reduce([turnEnd("1", "trn_1")]);
+    expect(reduce([turnEnd("1", "trn_1")], state)).toBe(state);
+  });
 });
