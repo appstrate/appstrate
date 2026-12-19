@@ -4,8 +4,8 @@
  * Who is given which messages of a run's transcript. The `system` message holds the platform's
  * instructions and the `user` message this run's data followed by the agent's prompt, so every
  * read path (the page, the live stream, the MCP follow) withholds both from a reader without
- * `agents:read` in the run's space, as `runs.input` is; an inline run's package is caller-provided
- * and stays visible to its caller; a system agent's prompt is nobody's. The stored messages are
+ * `agents:read` in the run's space, as `runs.input` is; an inline run's package is its launch's own
+ * request and is served to every reader of the run; a system agent's prompt is nobody's. The stored messages are
  * rendered by the platform's own prompt renderer and the assertions read what is served.
  */
 
@@ -18,6 +18,7 @@ import {
   authHeaders,
   createTestContext,
   memberContext,
+  memberHolding,
   type TestContext,
 } from "../../helpers/auth.ts";
 import { seedAgent, seedRun } from "../../helpers/seed.ts";
@@ -245,6 +246,38 @@ describe("a run's transcript, by who reads it", () => {
       ],
       ["system", "user", "assistant", "step"],
       true,
+    );
+  });
+
+  it("serves an inline run's prompt and task to a reader of the space's runs who did not launch it", async () => {
+    const pkg = await seedAgent({ orgId: ctx.orgId, ephemeral: true });
+    const theirs = await seedStoredRun(runner, pkg);
+    const supervisor = await memberHolding(ctx, ["runs:read", "runs:read-all"]);
+
+    await expectServed(
+      [
+        await page(supervisor, theirs),
+        await streamed(supervisor, theirs),
+        await followed(supervisor, ["runs:read", "runs:read-all"], theirs),
+      ],
+      ["system", "user", "assistant", "step"],
+      true,
+    );
+  });
+
+  it("withholds a registered agent's prompt and task from that same reader", async () => {
+    const pkg = await seedAgent({ orgId: ctx.orgId });
+    const theirs = await seedStoredRun(runner, pkg);
+    const supervisor = await memberHolding(ctx, ["runs:read", "runs:read-all"]);
+
+    await expectServed(
+      [
+        await page(supervisor, theirs),
+        await streamed(supervisor, theirs),
+        await followed(supervisor, ["runs:read", "runs:read-all"], theirs),
+      ],
+      ["assistant", "step"],
+      false,
     );
   });
 
