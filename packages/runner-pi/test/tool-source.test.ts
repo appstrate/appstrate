@@ -18,6 +18,42 @@ interface Registered {
   execute: (id: string, params: unknown, signal?: AbortSignal) => Promise<unknown>;
 }
 
+type ToolCallHandler = (
+  event: { toolName: string },
+  ctx: { signal: AbortSignal | undefined },
+) => Promise<{ block?: boolean; reason?: string } | undefined>;
+
+/**
+ * A fake Pi: what an extension registers lands in `tools`, `tool_call` handlers in `handlers`.
+ * `execute` goes through the handlers first and throws a blocked call's reason, as Pi answers it
+ * with an error tool result.
+ */
+function fakePi() {
+  const tools = new Map<string, Registered>();
+  const handlers: ToolCallHandler[] = [];
+  const callThroughHandlers = async (name: string, signal?: AbortSignal) => {
+    for (const handler of handlers) {
+      const verdict = await handler({ toolName: name }, { signal });
+      if (verdict?.block) throw new Error(verdict.reason);
+    }
+  };
+  const pi = {
+    // The tool object itself is kept: Pi's presentation registry is keyed by its identity.
+    registerTool: (tool: Registered) => {
+      const execute = tool.execute;
+      tool.execute = async (id, params, signal) => {
+        await callThroughHandlers(tool.name, signal);
+        return execute(id, params, signal);
+      };
+      tools.set(tool.name, tool);
+    },
+    on: (event: string, handler: ToolCallHandler) => {
+      if (event === "tool_call") handlers.push(handler);
+    },
+  };
+  return { pi, tools, handlers, callThroughHandlers };
+}
+
 const def = (name: string, fingerprint = `fp-${name}`): ToolSourceDefinition => ({
   descriptor: { name, inputSchema: { type: "object" } },
   fingerprint,
@@ -58,8 +94,8 @@ function host(sources: ToolSource[], opts: Partial<ToolSourceHostOptions> = {}) 
   const warnings: Array<{ message: string; data: Record<string, unknown> }> = [];
   const requiredFailures: Array<{ integrationId: string; error: unknown }> = [];
   const verdicts: string[] = [];
-  const tools = new Map<string, Registered>();
-  const factories = toolSourceFactories(sources, {
+  const { pi, tools, handlers, callThroughHandlers } = fakePi();
+  const { factories, required } = toolSourceFactories(sources, {
     loopId: "run_1",
     emit: () => {},
     verdict: async (_source, definition): Promise<ToolDefinitionVerdict> => {
@@ -78,10 +114,8 @@ function host(sources: ToolSource[], opts: Partial<ToolSourceHostOptions> = {}) 
     log: { warn: (message, data) => warnings.push({ message, data }) },
     ...opts,
   });
-  for (const factory of factories) {
-    void factory({ registerTool: (tool: Registered) => tools.set(tool.name, tool) } as never);
-  }
-  return { tools, warnings, requiredFailures, verdicts };
+  for (const factory of factories) void factory(pi as never);
+  return { tools, warnings, requiredFailures, verdicts, handlers, required, callThroughHandlers };
 }
 
 const textOf = (result: unknown) =>
@@ -188,13 +222,77 @@ describe("toolSourceFactories", () => {
     expect(requiredFailures.map((f) => f.integrationId)).toEqual(["@acme/shell"]);
   });
 
-  it("waits for no other source when none is required", async () => {
+  it("waits for no other source when none is required, and registers no handler", async () => {
     const first = fakeSource([def("mail__send")], { integrationId: "@acme/mail" });
     first.ready.resolve([def("mail__send")]);
     const second = fakeSource([def("docs__search")]);
-    const { tools } = host([first.source, second.source]);
+    const { tools, handlers, required } = host([first.source, second.source]);
+    expect(handlers).toHaveLength(0);
+    expect(await required).toBeNull();
     expect(textOf(await tools.get("mail__send")!.execute("c1", {}))).toBe("ran mail__send");
     expect(first.calls).toHaveLength(1);
+  });
+
+  it("holds a tool no source registered while a required one starts, then lets it through", async () => {
+    const required = fakeSource([def("shell__exec")], {
+      integrationId: "@acme/shell",
+      required: true,
+    });
+    const { handlers, callThroughHandlers } = host([required.source]);
+    expect(handlers).toHaveLength(1);
+    let settled = false;
+    const pending = callThroughHandlers("publish_file").then(() => (settled = true));
+    await Bun.sleep(30);
+    expect(settled).toBe(false);
+    required.ready.resolve([def("shell__exec")]);
+    await pending;
+    expect(settled).toBe(true);
+  });
+
+  it("blocks a tool no source registered, naming the integration, when a required one fails", async () => {
+    const required = fakeSource([def("shell__exec")], {
+      integrationId: "@acme/shell",
+      required: true,
+    });
+    const { callThroughHandlers, requiredFailures } = host([required.source]);
+    const pending = callThroughHandlers("publish_file");
+    await Bun.sleep(10);
+    required.ready.reject(new Error("binary not found"));
+    await expect(pending).rejects.toThrow(
+      "Tool 'publish_file' is unavailable: required integration '@acme/shell' failed to start (binary not found).",
+    );
+    expect(requiredFailures.map((f) => f.integrationId)).toEqual(["@acme/shell"]);
+  });
+
+  it("ends the handler's wait when the call's signal aborts", async () => {
+    const required = fakeSource([def("shell__exec")], {
+      integrationId: "@acme/shell",
+      required: true,
+    });
+    const { callThroughHandlers } = host([required.source]);
+    const abort = new AbortController();
+    const pending = callThroughHandlers("output", abort.signal);
+    await Bun.sleep(5);
+    abort.abort(new Error("call aborted"));
+    await expect(pending).rejects.toThrow("call aborted");
+  });
+
+  it("settles `required` with the first failure in source order, or null once all are ready", async () => {
+    const a = fakeSource([def("a__x")], { integrationId: "@acme/a", required: true });
+    const b = fakeSource([def("b__x")], { integrationId: "@acme/b", required: true });
+    const ok = host([a.source, b.source]);
+    a.ready.resolve([def("a__x")]);
+    b.ready.resolve([def("b__x")]);
+    expect(await ok.required).toBeNull();
+
+    const c = fakeSource([def("c__x")], { integrationId: "@acme/c", required: true });
+    const d = fakeSource([def("d__x")], { integrationId: "@acme/d", required: true });
+    const bad = host([c.source, d.source]);
+    d.ready.reject(new Error("late"));
+    c.ready.reject(new Error("first"));
+    const failure = await bad.required;
+    expect(failure?.integrationId).toBe("@acme/c");
+    expect(String(failure?.error)).toContain("first");
   });
 
   it("refuses a tool absent from the real definitions as not_listed, logging the drift once", async () => {
@@ -427,21 +525,22 @@ describe("a host with no run", () => {
   it("emits nothing without an emitter, and hands Pi the fields its finish adds", async () => {
     const { source, ready } = fakeSource([def("docs__search")]);
     ready.resolve([def("docs__search")]);
-    const tools = new Map<string, Registered>();
-    const factories = toolSourceFactories<PiToolResult & { actedSpaceIds: string[] }>([source], {
-      loopId: "turn_1",
-      verdict: async () => "approved",
-      finishResult: async () => ({
-        content: [{ type: "text", text: "ok" }],
-        details: undefined,
-        actedSpaceIds: ["spc_1"],
-      }),
-      onRequiredFailure: () => {},
-      log: { warn: () => {} },
-    });
-    for (const factory of factories) {
-      void factory({ registerTool: (tool: Registered) => tools.set(tool.name, tool) } as never);
-    }
+    const { pi, tools } = fakePi();
+    const { factories } = toolSourceFactories<PiToolResult & { actedSpaceIds: string[] }>(
+      [source],
+      {
+        loopId: "turn_1",
+        verdict: async () => "approved",
+        finishResult: async () => ({
+          content: [{ type: "text", text: "ok" }],
+          details: undefined,
+          actedSpaceIds: ["spc_1"],
+        }),
+        onRequiredFailure: () => {},
+        log: { warn: () => {} },
+      },
+    );
+    for (const factory of factories) void factory(pi as never);
     expect(await tools.get("docs__search")!.execute("c1", {})).toEqual({
       content: [{ type: "text", text: "ok" }],
       details: undefined,

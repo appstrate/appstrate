@@ -700,7 +700,7 @@ function platformToolFactories(
     opts.turnBudget.turn,
   );
   const schemas = new Map(source.announced.map((d) => [d.descriptor.name, d.descriptor]));
-  const factories = toolSourceFactories<PiToolResult>([source], {
+  const { factories } = toolSourceFactories<PiToolResult>([source], {
     loopId: opts.largeResults.id,
     // Never asked: the announced definitions are the served ones. Closed all the same.
     verdict: async () => "pending",

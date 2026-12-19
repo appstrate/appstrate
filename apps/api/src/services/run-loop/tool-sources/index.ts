@@ -20,6 +20,7 @@ import { runCallGate } from "@appstrate/runner-pi/large-result";
 import {
   toolSourceFactories,
   type ExtensionFactory,
+  type RequiredSourceFailure,
   type RuntimeEventEmitter,
   type ToolDefinitionVerdict,
   type ToolSource,
@@ -91,12 +92,6 @@ export interface OpenRunToolSourcesInput {
   servedWithoutConnection?: readonly ServedWithoutConnection[];
 }
 
-/** A required integration whose source did not become ready. */
-export interface RequiredSourceFailure {
-  integrationId: string;
-  error: unknown;
-}
-
 export interface RunToolSources {
   factories: ExtensionFactory[];
   /** The tool names announced to the model, fixed for the run. */
@@ -104,13 +99,14 @@ export interface RunToolSources {
   /** The definitions announced to the model, by the integration serving each. */
   announced: ReadonlyArray<{ integrationId: string; definition: ToolSourceDefinition }>;
   /**
-   * Resolves once every required source has settled: `null` when all became ready, else the first
-   * (in source order) that failed, with its own error. Needs no timer: a source's `ready` ends by
+   * The one promise every tool of the loop and the run's close wait on: it resolves once every
+   * required source has settled, `null` when all became ready, else the first (in source order)
+   * that failed, with its own error. Needs no timer: a source's `ready` ends by
    * itself, a local one at its readiness deadline (`SandboxNotReadyError`) or when its sandbox
    * fails to open, a remote one at its connect deadline, the others being ready already; the run's
    * own timeout aborts what is left. Never rejects.
    */
-  settleRequired(): Promise<RequiredSourceFailure | null>;
+  readonly required: Promise<RequiredSourceFailure | null>;
   /** Closes the remote sessions and releases the run's cookie jars. Idempotent. */
   close(): Promise<void>;
 }
@@ -312,7 +308,7 @@ async function openSources(
     string,
     (definition: ToolSourceDefinition) => Promise<ToolDefinitionVerdict>
   >();
-  const factories = toolSourceFactories(
+  const { factories, required } = toolSourceFactories(
     hosted.map((h) => h.source),
     {
       loopId: host.id,
@@ -341,23 +337,7 @@ async function openSources(
     announced: hosted.flatMap(({ source }) =>
       source.announced.map((definition) => ({ integrationId: source.integrationId, definition })),
     ),
-    settleRequired: async () => {
-      const outcomes = await Promise.all(
-        hosted
-          .map((h) => h.source)
-          .filter((source) => source.required)
-          .map((source) =>
-            source.ready.then(
-              (): null => null,
-              (error: unknown): RequiredSourceFailure => ({
-                integrationId: source.integrationId,
-                error,
-              }),
-            ),
-          ),
-      );
-      return outcomes.find((outcome) => outcome !== null) ?? null;
-    },
+    required,
     close: () =>
       (closed ??= Promise.all(remotes.map((r) => r.close())).then(() => cookies.clear())),
   };

@@ -2107,6 +2107,63 @@ describe("a run whose plan holds a local source", () => {
       }
     });
 
+    it("does not publish a file while a required integration is starting", async () => {
+      model.turns.push(
+        { toolCall: { name: "publish_file", args: { path: "inputs/example.txt" } } },
+        { text: "done" },
+      );
+      const started = Date.now();
+      const { runId, done } = await launchLocal({
+        required: true,
+        workspace: { "inputs/example.txt": "fixture" },
+        declaredTools,
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          definitions: listed,
+          state: () =>
+            Date.now() - started < 700
+              ? { state: "starting" }
+              : { state: "failed", error: "binary not found" },
+        },
+      });
+      await done;
+      const stored = await db
+        .select({ name: files.name })
+        .from(files)
+        .where(eq(files.runId, runId));
+      const published = (await runTranscript(runId)).filter(
+        (e) => e.kind === "step" && e.type === "file_published",
+      );
+
+      expect((await statusOf(runId))?.status).toBe("failed");
+      expect(stored).toHaveLength(0);
+      expect(published).toHaveLength(0);
+    });
+
+    it("refuses a delayed integration report arriving after the readiness deadline", async () => {
+      model.turns.push(
+        { toolCall: { name: "shell__exec", args: { cmd: "ls" } } },
+        { text: "done" },
+      );
+      const { runId, done } = await launchLocal({
+        required: true,
+        timeoutBootGraceMs: 100,
+        declaredTools,
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          definitions: listed,
+          intercept: async (_req, url) => {
+            if (url.pathname === "/integrations") await Bun.sleep(450);
+            return undefined;
+          },
+        },
+      });
+      await done;
+
+      expect((await statusOf(runId))?.status).toBe("failed");
+      expect(sandbox!.calls).toHaveLength(0);
+    });
+
     it("does not wait for an optional source", async () => {
       model.turns.push({ text: "done" });
       // The source stays `starting` for the whole run: only an optional source lets it end.
@@ -2409,7 +2466,8 @@ describe("a run whose plan holds a local source", () => {
     const { runId, done } = await launchLocal({
       required: true,
       timeout: 2,
-      timeoutBootGraceMs: 0,
+      // The source's readiness bound: the sidecar's report arrives well within it.
+      timeoutBootGraceMs: 500,
       tools: {
         tools: {
           [LOCAL]: [

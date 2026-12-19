@@ -233,9 +233,30 @@ async function open(
     ...overrides,
   });
   const tools = new Map<string, Registered>();
-  for (const factory of sources.factories) {
-    void factory({ registerTool: (tool: Registered) => tools.set(tool.name, tool) } as never);
-  }
+  // Pi runs every `tool_call` handler before a tool executes, and answers a blocked call with an error.
+  const handlers: Array<
+    (
+      event: { toolName: string },
+      ctx: { signal: AbortSignal | undefined },
+    ) => Promise<{ block?: boolean; reason?: string } | undefined>
+  > = [];
+  const pi = {
+    registerTool: (tool: Registered) => {
+      const execute = tool.execute;
+      tool.execute = async (id, params, signal) => {
+        for (const handler of handlers) {
+          const verdict = await handler({ toolName: tool.name }, { signal });
+          if (verdict?.block) throw new Error(verdict.reason);
+        }
+        return execute(id, params, signal);
+      };
+      tools.set(tool.name, tool);
+    },
+    on: (event: string, handler: (typeof handlers)[number]) => {
+      if (event === "tool_call") handlers.push(handler);
+    },
+  };
+  for (const factory of sources.factories) void factory(pi as never);
   return { sources, tools, requiredFailures, notStarted };
 }
 
@@ -1877,7 +1898,7 @@ describe("a local source announced from its manifest", () => {
       },
     });
     try {
-      expect(await local.sources.settleRequired()).toBeNull();
+      expect(await local.sources.required).toBeNull();
       expect(local.requiredFailures).toEqual([]);
     } finally {
       await local.close();
@@ -1910,7 +1931,7 @@ describe("a local source announced from its manifest", () => {
       },
     });
     try {
-      const failure = await local.sources.settleRequired();
+      const failure = await local.sources.required;
       expect(failure?.integrationId).toBe(ID);
       expect(String(failure?.error)).toContain("was not ready within 300 ms");
     } finally {

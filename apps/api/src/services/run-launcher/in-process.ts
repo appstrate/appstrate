@@ -417,7 +417,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   const owner: LargeResultOwner = { orgId, spaceId, kind: "run", id: runId };
   let slot: { release(): void } | undefined;
   let heartbeat: { stop(): void } | undefined;
-  let sources: Pick<RunToolSources, "settleRequired" | "close"> | undefined;
+  let sources: Pick<RunToolSources, "required" | "close"> | undefined;
   // The run's sandbox while it starts or runs: stopped before the run's release.
   let sandbox: { opening: Promise<SandboxSession>; backend: SandboxBackend } | undefined;
   // The run's published files, when its sandbox gives it a workspace.
@@ -477,10 +477,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           // source that did not become ready; then the runner's result. The abort is looked at
           // after each wait, the last time right before the terminal is written.
           if (result.status === "success" && sources) {
-            const unready = await Promise.race([
-              sources.settleRequired(),
-              abortedSignal(loop.signal),
-            ]);
+            const unready = await Promise.race([sources.required, abortedSignal(loop.signal)]);
             if (unready && !loop.signal.aborted) {
               // The run then ends as one a required source's failure aborts mid-loop: nothing is
               // finalized here, and the failure thrown below is the run's whole outcome.

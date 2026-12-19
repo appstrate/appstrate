@@ -7,8 +7,9 @@
  * which turns sources into Pi tools under rules that hold whatever the source is. The model is
  * given the tools announced before anything started, and that list never changes during the
  * loop; a call waits for the source's real definitions, and is refused when its tool is absent
- * from them or changed into a definition nobody approved. No tool of any source runs before every
- * required source has settled: a loop whose required source fails to start acted on nothing.
+ * from them or changed into a definition nobody approved. No tool of the loop runs before every
+ * required source has settled, the harness tools included: a loop whose required source fails to
+ * start acted on nothing.
  */
 
 import {
@@ -103,6 +104,22 @@ export interface ToolSourceHostOptions<R extends PiToolResult = PiToolResult> {
   log: ToolSourceLog;
 }
 
+/** The first required source (in source order) that failed to start, with its own error. */
+export interface RequiredSourceFailure {
+  integrationId: string;
+  error: unknown;
+}
+
+/** What {@link toolSourceFactories} returns. */
+interface ToolSourceFactories {
+  factories: ExtensionFactory[];
+  /**
+   * Settles with the first required source (in source order) that failed to start, or `null` once
+   * every required one is ready; `null` at once when none is required. Never rejects.
+   */
+  required: Promise<RequiredSourceFailure | null>;
+}
+
 /** How a source's start ended. */
 type Readiness =
   | { state: "ready"; real: ReadonlyMap<string, ToolSourceDefinition> }
@@ -134,7 +151,7 @@ interface Route {
 export function toolSourceFactories<R extends PiToolResult = PiToolResult>(
   sources: readonly ToolSource[],
   opts: ToolSourceHostOptions<R>,
-): ExtensionFactory[] {
+): ToolSourceFactories {
   const labels = new Map<string, Set<string>>();
   for (const { integrationId, connection } of sources) {
     if (!connection) continue;
@@ -146,7 +163,7 @@ export function toolSourceFactories<R extends PiToolResult = PiToolResult>(
     source.connection !== undefined && labels.get(source.integrationId)!.size > 1;
 
   const hosts = sources.map((source) => ({ source, host: hostSource(source, opts) }));
-  const gate = requiredGate(hosts);
+  const required = requiredGate(hosts);
 
   const tools = new Map<string, Route[]>();
   for (const { source, host } of hosts) {
@@ -174,11 +191,30 @@ export function toolSourceFactories<R extends PiToolResult = PiToolResult>(
       });
     }
   }
-  return [...tools.values()].map((routes) =>
-    multiplexed(routes[0]!.source)
-      ? selectorTool(routes, opts, gate)
-      : routeTool(routes[0]!, opts, gate),
+  const factories = [...tools.values()].map((routes) =>
+    multiplexed(routes[0]!.source) ? selectorTool(routes, opts) : routeTool(routes[0]!, opts),
   );
+  if (sources.some((source) => source.required)) factories.push(requiredGateExtension(required));
+  return { factories, required };
+}
+
+/**
+ * Holds every tool call of the loop, whichever extension registered the tool, until every required
+ * source is ready, and blocks it when one failed to start.
+ */
+function requiredGateExtension(required: Promise<RequiredSourceFailure | null>): ExtensionFactory {
+  return (pi) => {
+    pi.on("tool_call", async (event, ctx) => {
+      const unready = await untilAborted(required, ctx.signal);
+      if (!unready) return undefined;
+      return {
+        block: true,
+        reason:
+          `Tool '${event.toolName}' is unavailable: required integration ` +
+          `'${unready.integrationId}' failed to start (${getErrorMessage(unready.error)}).`,
+      };
+    });
+  };
 }
 
 /**
@@ -188,7 +224,7 @@ export function toolSourceFactories<R extends PiToolResult = PiToolResult>(
  */
 function requiredGate(
   hosts: ReadonlyArray<{ source: ToolSource; host: ReturnType<typeof hostSource> }>,
-): Promise<{ integrationId: string; error: unknown } | null> {
+): Promise<RequiredSourceFailure | null> {
   return Promise.all(
     hosts
       .filter(({ source }) => source.required)
@@ -201,15 +237,12 @@ function requiredGate(
   ).then((outcomes) => outcomes.find((outcome) => outcome !== null) ?? null);
 }
 
-type RequiredGate = ReturnType<typeof requiredGate>;
-
 /** The Pi tool of one source's definition. */
 function routeTool<R extends PiToolResult>(
   route: Route,
   opts: ToolSourceHostOptions<R>,
-  gate: RequiredGate,
 ): ExtensionFactory {
-  return forwardTool(route.definition.descriptor, opts, gate, {
+  return forwardTool(route.definition.descriptor, opts, {
     selector: false,
     call: (name, args, signal, toolCallId) => route.source.call(name, args, signal, toolCallId),
     route: () => route,
@@ -220,7 +253,6 @@ function routeTool<R extends PiToolResult>(
 function selectorTool<R extends PiToolResult>(
   routes: readonly Route[],
   opts: ToolSourceHostOptions<R>,
-  gate: RequiredGate,
 ): ExtensionFactory {
   const byLabel = new Map(routes.map((r) => [r.source.connection!.label, r]));
   const descriptor = withConnectionParam(
@@ -231,7 +263,7 @@ function selectorTool<R extends PiToolResult>(
     const selected = args[CONNECTION_PARAM];
     return typeof selected === "string" ? byLabel.get(selected) : undefined;
   };
-  return forwardTool(descriptor, opts, gate, {
+  return forwardTool(descriptor, opts, {
     selector: true,
     call: (name, args, signal, toolCallId) => {
       const { [CONNECTION_PARAM]: _selected, ...rest } = args;
@@ -251,7 +283,6 @@ function selectorTool<R extends PiToolResult>(
 function forwardTool<R extends PiToolResult>(
   descriptor: Tool,
   opts: ToolSourceHostOptions<R>,
-  gate: RequiredGate,
   dispatch: {
     /** The tool carries a `connection` selector. */
     selector: boolean;
@@ -280,15 +311,6 @@ function forwardTool<R extends PiToolResult>(
     plan: async (args, signal) => {
       const route = dispatch.route(args);
       if (typeof route === "string") return { error: route };
-      // Nothing acts before every required source is ready, whichever source the call is for.
-      const unready = await untilAborted(gate, signal);
-      if (unready) {
-        return {
-          error:
-            `Tool '${descriptor.name}' is unavailable: required integration ` +
-            `'${unready.integrationId}' failed to start (${getErrorMessage(unready.error)}).`,
-        };
-      }
       const refusal = await route.host.refusal(route.definition, dispatch.selector, signal);
       if (refusal !== null) return { error: refusal };
       return {

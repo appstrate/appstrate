@@ -205,7 +205,10 @@ describe("a run calling the platform's own MCP endpoint", () => {
     });
     const tools = new Map<string, Registered>();
     for (const factory of sources.factories) {
-      void factory({ registerTool: (tool: Registered) => tools.set(tool.name, tool) } as never);
+      void factory({
+        registerTool: (tool: Registered) => tools.set(tool.name, tool),
+        on: () => {},
+      } as never);
     }
     return { sources, tools, notStarted };
   }
