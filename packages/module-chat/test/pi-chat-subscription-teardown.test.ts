@@ -285,11 +285,13 @@ describe("pi chat turn teardown", () => {
         prompt: async () => {
           prompts += 1;
           if (prompts > 1) throw new Error("final step failed");
-          // The budget's model calls, then a tool batch past it: the cap fires.
+          // The budget's model calls, the last one asking for a tool again: the cap fires.
           for (let call = 0; call < CHAT_TOOL_STEP_BUDGET; call += 1) {
             listener({ type: "message_start", message: { role: "assistant" } });
           }
-          await session.agent.afterToolCall?.({});
+          await session.agent.finishTurn?.({
+            message: { stopReason: "toolUse", content: [{ type: "toolCall" }] },
+          });
         },
         subscribe: (fn: (event: unknown) => void) => {
           listener = fn;
