@@ -45,8 +45,14 @@ import {
 import { connectionOf, RUN_LOOP_AUTH_METHOD, type ApiCallRun } from "./api-source.ts";
 import { exposeSpecTools, upstreamTool, type SpecExposure, type UpstreamTool } from "./exposure.ts";
 
-/** Backoff between the attempts that open a run's session: full jitter, exponential, capped. */
-const RETRY_BASE_MS = 50;
+/**
+ * The attempts that open a run's session, and the backoff between them: full jitter, exponential,
+ * capped. Four attempts absorb a fault that passes (a reset connection, one `503` of a rolling
+ * restart) in about a second at most; a server that stays down fails the integration then, and
+ * does not hold the run for its whole connect deadline.
+ */
+const RETRY_MAX_ATTEMPTS = 4;
+const RETRY_BASE_MS = 200;
 const RETRY_CAP_MS = 1_000;
 
 /** The proxy's typed transport faults: the server could not be resolved, reached or heard from. */
@@ -248,9 +254,9 @@ export function remoteMcpToolSource(input: {
     });
   /**
    * Opens the session and lists its tools. An attempt failing for a transient reason is repeated
-   * with a new session, within the one `connectDeadlineMs` budget counted from the first attempt,
-   * after a full-jitter exponential backoff cut short by the run or the source stopping. The
-   * failure raised is the last attempt's.
+   * with a new session, `RETRY_MAX_ATTEMPTS` attempts in all, within the one `connectDeadlineMs`
+   * budget counted from the first, after a full-jitter exponential backoff cut short by the run
+   * or the source stopping. The failure raised is the last attempt's.
    */
   const openWithRetry = async () => {
     const startedAt = Date.now();
@@ -270,6 +276,7 @@ export function remoteMcpToolSource(input: {
         disarm();
         await end(opening);
         if (!fault || input.signal.aborted || stop.signal.aborted) throw refused;
+        if (attempt >= RETRY_MAX_ATTEMPTS) throw refused;
         const expCap = Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** (attempt - 1));
         const delayMs = Math.min(Math.floor(Math.random() * expCap), Math.max(0, remaining()));
         if (remaining() <= 0) throw refused;

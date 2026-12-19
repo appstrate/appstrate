@@ -829,15 +829,24 @@ describe("remote MCP tool source: a transient fault while connecting", () => {
     await sources.close();
   });
 
-  it("gives up once the connect deadline is spent, after more than one attempt", async () => {
+  it("gives up after four attempts on a server that stays down", async () => {
     answering = 503;
     const started = Date.now();
-    const { sources, notStarted } = await open([flakySpec()], { connectDeadlineMs: 1_500 });
+    const { sources, notStarted } = await open([flakySpec()], { connectDeadlineMs: 30_000 });
     expect(notStarted.map((f) => f.integrationId)).toEqual([FLAKY]);
-    expect(retries.length).toBeGreaterThanOrEqual(1);
-    expect(retries.map((r) => r.attempt)).toEqual(retries.map((_, i) => i + 1));
-    expect(Date.now() - started).toBeGreaterThanOrEqual(1_400);
-    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(retries.map((r) => r.attempt)).toEqual([1, 2, 3]);
+    expect(Date.now() - started).toBeLessThan(3_000);
+    const seen = hits;
+    await Bun.sleep(400);
+    expect(hits).toBe(seen);
+    await sources.close();
+  });
+
+  it("starts no further attempt once the connect deadline is spent", async () => {
+    answering = 503;
+    const { sources, notStarted } = await open([flakySpec()], { connectDeadlineMs: 1 });
+    expect(notStarted.map((f) => f.integrationId)).toEqual([FLAKY]);
+    expect(retries).toEqual([]);
     await sources.close();
   });
 
