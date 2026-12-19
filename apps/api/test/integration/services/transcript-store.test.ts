@@ -206,6 +206,31 @@ describe("transcript store", () => {
     expect(await idsOf()).toContain(String(userId));
   });
 
+  it("leaves out a compaction's summary with the task it restates", async () => {
+    const scope = { orgId: ctx.orgId };
+    const compaction: TranscriptEntryBody = {
+      kind: "step",
+      level: "info",
+      type: "compaction",
+      data: { summary: "The task was: audit the Q3 ledger." },
+    };
+    const [taskId, compactionId, logId] = await appendTranscriptEntries(scope, { runId }, [
+      { kind: "message", role: "user", parts: [{ type: "text", content: "task" }] },
+      compaction,
+      log("kept"),
+    ]);
+    const idsOf = async (withheld?: Set<"system" | "user">) =>
+      (await listTranscriptEntries(scope, { runId }, { limit: 10 }, withheld)).map((e) => e.id);
+
+    expect(await idsOf(new Set(["system", "user"]))).toEqual([String(logId)]);
+    expect(await idsOf(new Set(["user"]))).toEqual([String(logId)]);
+    // The instructions alone withheld: the task is served, and so is what restates it.
+    expect(await idsOf(new Set(["system"]))).toEqual(
+      [taskId, compactionId, logId].map((id) => String(id)),
+    );
+    expect(await idsOf()).toContain(String(compactionId));
+  });
+
   it("serves each entry with the turn it belongs to: a run's id, a conversation turn's id", async () => {
     const scope = { orgId: ctx.orgId };
     await appendTranscriptEntry(scope, { runId }, log("run"));
