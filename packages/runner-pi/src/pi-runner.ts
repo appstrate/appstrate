@@ -275,6 +275,12 @@ export interface PiRunnerOptions {
    */
   contextWindowAssumed?: true;
   /**
+   * How the host's launch went before the runner started: `startedAt` (epoch ms) is the instant
+   * the run began, and `phases` the durations (ms) of the host's own steps. They ride on the
+   * `runtime_ready` step, whose `total_to_ready_ms` then counts from `startedAt`.
+   */
+  launch?: { startedAt: number; phases: Readonly<Record<string, number>> };
+  /**
    * Per-tool-call byte cap on the transcript, applied to a call's arguments and
    * to its response, before each part's own `TRANSCRIPT_PART_BYTE_LIMIT`. Default `DEFAULT_TOOL_RESULT_BYTE_LIMIT`.
    */
@@ -823,6 +829,12 @@ export class PiRunner {
         parts: [{ type: "text", content: task }],
       });
       void driver.emitStep("runtime_ready", "info", {
+        ...(this.opts.launch
+          ? {
+              total_to_ready_ms: Math.max(0, Date.now() - this.opts.launch.startedAt),
+              ...this.opts.launch.phases,
+            }
+          : {}),
         session_setup_ms: Math.round(performance.now() - setupStart),
         model_runtime_ms: setupTimings.modelRuntimeMs,
         resource_loader_ms: setupTimings.resourceLoaderMs,

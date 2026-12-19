@@ -27,7 +27,7 @@ import { createWorkspaceHolder } from "../../../../apps/api/src/services/docker.
 
 export const SANDBOX_TOOLS = ["bash", "read", "write", "edit", "grep", "find", "ls"];
 
-const ARCHIVE = join(import.meta.dir, "../../../../system-packages/integration-sandbox-1.0.0.afps");
+const ARCHIVE = join(import.meta.dir, "../../../../system-packages/integration-sandbox-1.0.1.afps");
 
 export interface SandboxImages {
   sidecar: string;

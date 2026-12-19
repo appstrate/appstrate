@@ -63,7 +63,11 @@ import { orderedRunSink, type OrderedRunSink } from "./transcript-order.ts";
 import { openTranscriptLive, type TranscriptLiveHost } from "../transcript-live.ts";
 import { recordRunStep, type TranscriptStep } from "../state/transcript.ts";
 import { readRunStatus } from "../state/runs.ts";
-import { openRunToolSources, type RunToolHost } from "../run-loop/tool-sources/index.ts";
+import {
+  openRunToolSources,
+  type RunToolHost,
+  type RunToolSources,
+} from "../run-loop/tool-sources/index.ts";
 import {
   createRunResourceResolver,
   describeRunResources,
@@ -164,6 +168,21 @@ async function drainWithin(pending: Promise<void>, budgetMs: number): Promise<vo
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Resolves `null` once `signal` is aborted (at once when it already is). */
+function abortedSignal(signal: AbortSignal): Promise<null> {
+  return new Promise((resolve) => {
+    if (signal.aborted) resolve(null);
+    else signal.addEventListener("abort", () => resolve(null), { once: true });
+  });
+}
+
+/** What a required integration that did not start fails its run with. */
+function requiredFailure(integrationId: string, error: unknown): Error {
+  return error instanceof SandboxStoppedError
+    ? error
+    : new RequiredIntegrationUnavailableError(integrationId, error);
 }
 
 /** A required integration that did not start: the run stops, naming it. */
@@ -398,7 +417,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   const owner: LargeResultOwner = { orgId, spaceId, kind: "run", id: runId };
   let slot: { release(): void } | undefined;
   let heartbeat: { stop(): void } | undefined;
-  let sources: { close(): Promise<void> } | undefined;
+  let sources: Pick<RunToolSources, "settleRequired" | "close"> | undefined;
   // The run's sandbox while it starts or runs: stopped before the run's release.
   let sandbox: { opening: Promise<SandboxSession>; backend: SandboxBackend } | undefined;
   // The run's published files, when its sandbox gives it a workspace.
@@ -437,6 +456,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       logger.info("run stopped before its flip to running — its loop does not start", { runId });
       return stopped;
     }
+    // The run's start, which its `runtime_ready` step counts from.
+    const launchedAt = Date.now();
     live = await openTranscriptLive({ runId }, runId);
     const opened = orderedRunSink(await openInProcessEventSink(runId), runId, {
       ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
@@ -451,9 +472,27 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...opened,
       async finalize(result: TerminalRunResult) {
         try {
+          // One order, whatever the runner's result: an abort (a stop, the timeout, a required
+          // failure raised mid-loop) wins and its own path names the terminal; then a required
+          // source that did not become ready; then the runner's result. The abort is looked at
+          // after each wait, the last time right before the terminal is written.
+          if (result.status === "success" && sources) {
+            const unready = await Promise.race([
+              sources.settleRequired(),
+              abortedSignal(loop.signal),
+            ]);
+            if (unready && !loop.signal.aborted) {
+              // The run then ends as one a required source's failure aborts mid-loop: nothing is
+              // finalized here, and the failure thrown below is the run's whole outcome.
+              loopFailure ??= requiredFailure(unready.integrationId, unready.error);
+              return;
+            }
+          }
+          if (loop.signal.aborted) return;
           const artifacts = publisher
             ? await publisher.sweep((step) => opened.handle(transcriptEntryEvent(runId, step)))
             : null;
+          if (loop.signal.aborted) return;
           heartbeat?.stop();
           await opened.finalize(artifacts ? { ...result, artifacts } : result);
         } finally {
@@ -497,6 +536,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         : null;
     if (workspace)
       publisher = workspacePublisher({ id: runId, orgId, spaceId }, workspace, loop.signal);
+    const sourcesStart = Date.now();
     const openedSources =
       host && specs.length > 0
         ? await openRunToolSources({
@@ -516,12 +556,10 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             ),
             // A sandbox lost mid-run fails the run with its own error; anything else, as an
             // integration that did not start.
-            onRequiredFailure: (integrationId, error) =>
-              fail(
-                error instanceof SandboxStoppedError
-                  ? error
-                  : new RequiredIntegrationUnavailableError(integrationId, error),
-              ),
+            // A source ended by the loop's own abort (a stop, the timeout) did not fail.
+            onRequiredFailure: (integrationId, error) => {
+              if (!loop.signal.aborted) fail(requiredFailure(integrationId, error));
+            },
             workspace,
             ...(backend
               ? {
@@ -562,6 +600,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
               : {}),
           })
         : null;
+    const sourcesMs = Date.now() - sourcesStart;
     sources = openedSources ?? undefined;
     if (loopFailure) throw loopFailure;
 
@@ -610,6 +649,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         ...bound.extensions,
       ],
       modelRequests: bound.modelRequests,
+      launch: { startedAt: launchedAt, phases: { tool_sources_ms: sourcesMs } },
       ...(outputSchema ? { outputSchema } : {}),
       ...(plan.generationConfig?.temperature != null
         ? { temperature: plan.generationConfig.temperature }

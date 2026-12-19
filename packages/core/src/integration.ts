@@ -1093,19 +1093,102 @@ export function getLocalServerEnv(manifest: unknown): Record<string, string> {
   return out;
 }
 
+/** A tool of a local server's catalog: its name, and what it declares of its definition. */
+export interface LocalServerCatalogTool {
+  name: string;
+  description?: string;
+  /** The tool's JSON Schema for its arguments (MCP `inputSchema`), when the manifest declares it. */
+  input_schema?: Record<string, unknown>;
+}
+
+const isJsonObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 /**
- * The advisory tool catalog of a `local` integration (`source.server.tools`, AFPS §7.1);
- * `undefined` when the source is not local or the declaration carries no `tools`.
+ * The tool catalog of a `local` integration (`source.server.tools`, AFPS §7.1); `undefined` when
+ * the source is not local or the declaration carries no `tools`. An `input_schema` that is not a
+ * JSON object is left out of its entry (the write paths refuse it: {@link findInvalidLocalToolSchemas}).
  */
 export function getLocalServerTools(
   manifest: unknown,
-): ReadonlyArray<{ name: string; description?: string }> | undefined {
+): ReadonlyArray<LocalServerCatalogTool> | undefined {
   const tools = (getLocalServer(manifest) as { tools?: unknown } | null)?.tools;
   if (!Array.isArray(tools)) return undefined;
-  return tools.filter(
-    (t): t is { name: string; description?: string } =>
-      !!t && typeof t === "object" && typeof (t as { name?: unknown }).name === "string",
-  );
+  return tools
+    .filter(
+      (t): t is LocalServerCatalogTool =>
+        !!t && typeof t === "object" && typeof (t as { name?: unknown }).name === "string",
+    )
+    .map(({ input_schema, ...rest }) =>
+      isJsonObject(input_schema) ? { ...rest, input_schema } : rest,
+    );
+}
+
+/** A tool of a local server as an upstream MCP tool, the shape its `tools/list` answers. */
+export interface DeclaredLocalTool {
+  name: string;
+  description?: string;
+  inputSchema: Record<string, unknown>;
+}
+
+/**
+ * The definitions a `local` integration's manifest declares for its server's tools, or `null`
+ * unless the catalog is not empty and EVERY entry declares an `input_schema`: a partly declared
+ * catalog says nothing about the tools it leaves out.
+ */
+export function getDeclaredLocalToolDefinitions(manifest: unknown): DeclaredLocalTool[] | null {
+  const tools = getLocalServerTools(manifest);
+  if (!tools || tools.length === 0) return null;
+  const definitions: DeclaredLocalTool[] = [];
+  for (const tool of tools) {
+    if (!tool.input_schema) return null;
+    definitions.push({
+      name: tool.name,
+      ...(typeof tool.description === "string" ? { description: tool.description } : {}),
+      inputSchema: tool.input_schema,
+    });
+  }
+  return definitions;
+}
+
+/**
+ * Build rule for a system package: its `source.server.tools` entries all declare an
+ * `input_schema` or none does (a partly declared catalog announces nothing, silently).
+ */
+export function findPartlyDeclaredToolSchemas(manifest: unknown): {
+  path: IssuePath;
+  message: string;
+}[] {
+  const tools = getLocalServerTools(manifest);
+  if (!tools) return [];
+  const missing = tools.filter((tool) => !tool.input_schema).map((tool) => tool.name);
+  if (missing.length === 0 || missing.length === tools.length) return [];
+  return [
+    {
+      path: ["source", "server", "tools"],
+      message: `input_schema is declared on some tools but not on ${missing.join(", ")}: declare it on every tool or on none`,
+    },
+  ];
+}
+
+/** Build rule: a `source.server.tools` entry's `input_schema` must be a JSON object. */
+export function findInvalidLocalToolSchemas(manifest: unknown): {
+  path: IssuePath;
+  message: string;
+}[] {
+  const tools = (getLocalServer(manifest) as { tools?: unknown } | null)?.tools;
+  if (!Array.isArray(tools)) return [];
+  return tools.flatMap((tool: unknown, index) => {
+    const schema = (tool as { input_schema?: unknown } | null)?.input_schema;
+    return schema === undefined || isJsonObject(schema)
+      ? []
+      : [
+          {
+            path: ["source", "server", "tools", index, "input_schema"],
+            message: "input_schema must be a JSON Schema object",
+          },
+        ];
+  });
 }
 
 export function getIntegrationSourceKind(

@@ -62,7 +62,6 @@ function host(sources: ToolSource[], opts: Partial<ToolSourceHostOptions> = {}) 
   const factories = toolSourceFactories(sources, {
     loopId: "run_1",
     emit: () => {},
-    readinessDeadlineMs: 1_000,
     verdict: async (_source, definition): Promise<ToolDefinitionVerdict> => {
       verdicts.push(definition.fingerprint);
       return "approved";
@@ -123,13 +122,79 @@ describe("toolSourceFactories", () => {
     expect(calls).toEqual([{ name: "docs__search", args: { q: "x" } }]);
   });
 
-  it("refuses a call whose source is not ready by the deadline", async () => {
-    const { source, calls } = fakeSource([def("docs__search")]);
-    const { tools } = host([source], { readinessDeadlineMs: 10 });
-    await expect(tools.get("docs__search")!.execute("c1", {})).rejects.toThrow(
-      "did not start within 10 ms",
-    );
+  it("waits for a source still starting, however long it takes, then goes through", async () => {
+    const { source, ready, calls } = fakeSource([def("docs__search")]);
+    const { tools } = host([source]);
+    const pending = tools.get("docs__search")!.execute("c1", {});
+    await Bun.sleep(60);
     expect(calls).toEqual([]);
+    ready.resolve([def("docs__search")]);
+    expect(textOf(await pending)).toBe("ran docs__search");
+    expect(calls).toEqual([{ name: "docs__search", args: {} }]);
+  });
+
+  it("refuses a call with the source's own error when its start fails late", async () => {
+    const { source, ready, calls } = fakeSource([def("docs__search")]);
+    const { tools } = host([source]);
+    const pending = tools.get("docs__search")!.execute("c1", {});
+    await Bun.sleep(20);
+    ready.reject(new Error("did not answer within 20 ms"));
+    await expect(pending).rejects.toThrow("failed to start (did not answer within 20 ms)");
+    expect(calls).toEqual([]);
+  });
+
+  it("stops waiting for a source still starting once the call is aborted", async () => {
+    const { source, calls } = fakeSource([def("docs__search")]);
+    const { tools } = host([source]);
+    const abort = new AbortController();
+    const pending = tools.get("docs__search")!.execute("c1", {}, abort.signal);
+    await Bun.sleep(10);
+    abort.abort(new Error("call aborted"));
+    await expect(pending).rejects.toThrow("call aborted");
+    expect(calls).toEqual([]);
+  });
+
+  it("holds the call of a ready optional source while a required one is starting, then runs it", async () => {
+    const optional = fakeSource([def("mail__send")], { integrationId: "@acme/mail" });
+    optional.ready.resolve([def("mail__send")]);
+    const required = fakeSource([def("shell__exec")], {
+      integrationId: "@acme/shell",
+      required: true,
+    });
+    const { tools } = host([optional.source, required.source]);
+    const pending = tools.get("mail__send")!.execute("c1", {});
+    await Bun.sleep(30);
+    expect(optional.calls).toEqual([]);
+    required.ready.resolve([def("shell__exec")]);
+    expect(textOf(await pending)).toBe("ran mail__send");
+    expect(optional.calls).toHaveLength(1);
+  });
+
+  it("never runs a ready optional source's call when a required one fails to start", async () => {
+    const optional = fakeSource([def("mail__send")], { integrationId: "@acme/mail" });
+    optional.ready.resolve([def("mail__send")]);
+    const required = fakeSource([def("shell__exec")], {
+      integrationId: "@acme/shell",
+      required: true,
+    });
+    const { tools, requiredFailures } = host([optional.source, required.source]);
+    const pending = tools.get("mail__send")!.execute("c1", {});
+    await Bun.sleep(10);
+    required.ready.reject(new Error("sandbox did not open"));
+    await expect(pending).rejects.toThrow(
+      "required integration '@acme/shell' failed to start (sandbox did not open)",
+    );
+    expect(optional.calls).toEqual([]);
+    expect(requiredFailures.map((f) => f.integrationId)).toEqual(["@acme/shell"]);
+  });
+
+  it("waits for no other source when none is required", async () => {
+    const first = fakeSource([def("mail__send")], { integrationId: "@acme/mail" });
+    first.ready.resolve([def("mail__send")]);
+    const second = fakeSource([def("docs__search")]);
+    const { tools } = host([first.source, second.source]);
+    expect(textOf(await tools.get("mail__send")!.execute("c1", {}))).toBe("ran mail__send");
+    expect(first.calls).toHaveLength(1);
   });
 
   it("refuses a tool absent from the real definitions as not_listed, logging the drift once", async () => {
@@ -365,7 +430,6 @@ describe("a host with no run", () => {
     const tools = new Map<string, Registered>();
     const factories = toolSourceFactories<PiToolResult & { actedSpaceIds: string[] }>([source], {
       loopId: "turn_1",
-      readinessDeadlineMs: 1_000,
       verdict: async () => "approved",
       finishResult: async () => ({
         content: [{ type: "text", text: "ok" }],
