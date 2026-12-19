@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
+import { CHAT_MESSAGE_MAX_BYTES } from "../src/chat-message.ts";
 import {
   boundTranscriptEntry,
   publicTranscriptEntrySchema,
   runLaunchedStepDataSchema,
   toPublicTranscriptEntry,
   TRANSCRIPT_PART_BYTE_LIMIT,
+  TRANSCRIPT_USER_TEXT_BUDGET_FACTOR,
   transcriptEntryBodySchema,
   type TranscriptEntry,
   type TranscriptEntryBody,
@@ -317,7 +319,7 @@ describe("boundTranscriptEntry", () => {
   it("cuts a text over the part budget that only ends like a cut", () => {
     const content = `${"u".repeat(70_000)}…(truncated, 99999 bytes)`;
     const bounded = boundTranscriptEntry(
-      { kind: "message", role: "user", parts: [{ type: "text", content }] },
+      { kind: "message", role: "assistant", parts: [{ type: "text", content }] },
       TRANSCRIPT_PART_BYTE_LIMIT,
     );
     expect(bounded).toMatchObject({
@@ -327,5 +329,80 @@ describe("boundTranscriptEntry", () => {
         },
       ],
     });
+  });
+});
+
+describe("boundTranscriptEntry, what a person wrote", () => {
+  const userText = (content: string): TranscriptEntryBody => ({
+    kind: "message",
+    role: "user",
+    parts: [{ type: "text", content }],
+  });
+  const contentOf = (entry: TranscriptEntryBody): string => {
+    if (entry.kind !== "message") throw new Error("shape");
+    return (entry.parts[0] as { content?: string; response?: string; instructions?: string })
+      .content!;
+  };
+
+  it("keeps a user text of 150 000 bytes whole at the part budget", () => {
+    const entry = userText("u".repeat(150_000));
+    expect(boundTranscriptEntry(entry, TRANSCRIPT_PART_BYTE_LIMIT)).toEqual(entry);
+  });
+
+  it("keeps a user text of the size a message is accepted at, and cuts one past it", () => {
+    const whole = userText("u".repeat(CHAT_MESSAGE_MAX_BYTES));
+    expect(boundTranscriptEntry(whole, TRANSCRIPT_PART_BYTE_LIMIT)).toEqual(whole);
+    const over = userText("u".repeat(CHAT_MESSAGE_MAX_BYTES + 1));
+    const cut = contentOf(boundTranscriptEntry(over, TRANSCRIPT_PART_BYTE_LIMIT));
+    expect(cut).toEndWith(`…(truncated, ${CHAT_MESSAGE_MAX_BYTES + 1} bytes)`);
+    expect(Buffer.byteLength(cut)).toBeLessThan(CHAT_MESSAGE_MAX_BYTES + 100);
+  });
+
+  it("still cuts an assistant text, a tool response and launch instructions at the part budget", () => {
+    const assistantCut = boundTranscriptEntry(
+      {
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "text", content: "a".repeat(150_000) }],
+      },
+      TRANSCRIPT_PART_BYTE_LIMIT,
+    );
+    expect(contentOf(assistantCut)).toEndWith("…(truncated, 150000 bytes)");
+    expect(Buffer.byteLength(contentOf(assistantCut))).toBeLessThan(
+      TRANSCRIPT_PART_BYTE_LIMIT + 100,
+    );
+
+    const tool = boundTranscriptEntry(
+      {
+        ...toolResponse,
+        parts: [
+          { type: "tool_call_response", id: "c", response: "r".repeat(150_000), is_error: false },
+        ],
+      },
+      TRANSCRIPT_PART_BYTE_LIMIT,
+    );
+    if (tool.kind !== "message" || tool.role !== "tool") throw new Error("shape");
+    expect(tool.parts[0]!.response as string).toEndWith("…(truncated, 150000 bytes)");
+
+    const launch = boundTranscriptEntry(
+      {
+        kind: "message",
+        role: "user",
+        parts: [
+          { type: "agent_launch", name: "run", title: "Run", instructions: "i".repeat(150_000) },
+        ],
+      },
+      TRANSCRIPT_PART_BYTE_LIMIT,
+    );
+    if (launch.kind !== "message" || launch.role !== "user") throw new Error("shape");
+    const instructions = (launch.parts[0] as { instructions: string }).instructions;
+    expect(instructions).toEndWith("…(truncated, 150000 bytes)");
+    expect(Buffer.byteLength(instructions)).toBeLessThan(TRANSCRIPT_PART_BYTE_LIMIT + 100);
+  });
+
+  it("is tied to the size a chat message is accepted at", () => {
+    expect(TRANSCRIPT_PART_BYTE_LIMIT * TRANSCRIPT_USER_TEXT_BUDGET_FACTOR).toBe(
+      CHAT_MESSAGE_MAX_BYTES,
+    );
   });
 });

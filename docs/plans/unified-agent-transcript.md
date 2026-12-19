@@ -251,8 +251,8 @@ until it has run.
   conversation and the user message, and each entry keeps its message's date. The
   `chat_sessions` pointers (`lastAssistantSeq`, `lastReadSeq`) are rewritten to
   entry ids. A part the live chat would not write is dropped, and a part over
-  64 KiB or an entry over 512 KiB is bounded as the store bounds it, all counted
-  per conversation in the script's report.
+  64 KiB (256 KiB for a person's message text) or an entry over 512 KiB is bounded
+  as the store bounds it, all counted per conversation in the script's report.
 - **One release, one operator step.** Runs and the chat switch in the same
   release, with one script and one boot-guard entry. The script works in bounded
   batches (one transaction each); the run is rehearsed on a restored production

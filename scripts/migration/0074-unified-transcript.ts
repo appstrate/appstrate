@@ -24,9 +24,10 @@
  * converts with a loss the report counts, per conversation:
  *   - a part or a message the live chat would not write (an unknown or malformed part, a role
  *     other than user and assistant) is dropped;
- *   - a part over the transcript's 64 KiB part limit is bounded to its marker, as the chat bounds
- *     it, and an entry still over the store's 512 KiB entry limit has its parts bounded again until
- *     it fits, as the store bounds it: both permanent once `chat_messages` is dropped;
+ *   - a part over the transcript's 64 KiB part limit (256 KiB for a person's message text) is
+ *     bounded to its marker, as the chat bounds it, and an entry still over the store's 512 KiB
+ *     entry limit has its parts bounded again until it fits, as the store bounds it: both
+ *     permanent once `chat_messages` is dropped;
  *   - a conversation whose messages hold no part converts to nothing, its read pointers are
  *     cleared and its `chat_messages` rows, which hold nothing, are deleted so the boot guard stops
  *     counting it. One that yields no entry from parts (dropped, inert or empty) is unconvertible

@@ -41,6 +41,12 @@ import { tokenUsageSchema } from "./token-usage.ts";
 /** Byte budget of one part of an entry as its producer bounds it (`boundTranscriptEntry`). */
 export const TRANSCRIPT_PART_BYTE_LIMIT = 64 * 1024;
 
+/**
+ * Multiple of the part budget a `user` entry's text parts get: what a person wrote is kept as
+ * sent, and the send bounds it (`CHAT_MESSAGE_MAX_BYTES`).
+ */
+export const TRANSCRIPT_USER_TEXT_BUDGET_FACTOR = 4;
+
 /** Byte budget of one stored entry: the store's backstop, past which it bounds again, never drops. */
 export const TRANSCRIPT_ENTRY_BYTE_LIMIT = 512 * 1024;
 
@@ -288,7 +294,9 @@ export function withoutReasoningSignatures(entry: TranscriptEntryBody): Transcri
  * `entry` with each part within `partBudgetBytes`, by the rule of `@appstrate/core/bounded-content`:
  * text and reasoning content, tool arguments, tool responses and each value of a step's `data`.
  * Its structure is kept: same entry, same parts, same keys. A reasoning part whose content is cut
- * loses its `signature`, which only proves the whole text.
+ * loses its `signature`, which only proves the whole text. The exception is a `user` entry's `text`
+ * parts, what a person wrote: they get {@link TRANSCRIPT_USER_TEXT_BUDGET_FACTOR} times the budget
+ * (256 KiB at {@link TRANSCRIPT_PART_BYTE_LIMIT}, the size a chat message is accepted at).
  */
 export function boundTranscriptEntry(
   entry: TranscriptEntryBody,
@@ -319,7 +327,11 @@ export function boundTranscriptEntry(
         ...entry,
         parts: entry.parts.map((part) => {
           if (part.type === "text") {
-            return { ...part, content: boundText(part.content, partBudgetBytes) };
+            const content = boundText(
+              part.content,
+              partBudgetBytes * TRANSCRIPT_USER_TEXT_BUDGET_FACTOR,
+            );
+            return { ...part, content };
           }
           if (part.type === "agent_launch") {
             return { ...part, instructions: boundText(part.instructions, partBudgetBytes) };
