@@ -709,6 +709,162 @@ describe("remote MCP tool source: a credential refused mid-run", () => {
   });
 });
 
+describe("remote MCP tool source: a transient fault while connecting", () => {
+  const FLAKY = "@acme/flaky";
+  let backend: FakeMcpServer;
+  let relay: ReturnType<typeof Bun.serve> | undefined;
+  let port = 0;
+  /** What the relay answers instead of forwarding: a status, or `null` to forward. */
+  let answering: number | null = null;
+  let hits = 0;
+  let retries: Record<string, unknown>[] = [];
+  let onRetry: () => void = () => {};
+  let warn: ReturnType<typeof spyOn<typeof logger, "warn">>;
+
+  const startRelay = () =>
+    Bun.serve({
+      hostname: "127.0.0.1",
+      port,
+      async fetch(req) {
+        hits++;
+        if (answering !== null) return new Response("fault", { status: answering });
+        const body = await req.text();
+        const headers = new Headers(req.headers);
+        headers.delete("host");
+        headers.delete("content-length");
+        return fetch(new URL(new URL(req.url).pathname, backend.origin), {
+          method: req.method,
+          headers,
+          ...(body ? { body } : {}),
+        });
+      },
+    });
+  const relayUrl = () => `http://127.0.0.1:${port}/mcp`;
+  const initializes = () => backend.requests.filter((r) => r.body.includes('"initialize"')).length;
+
+  const flakySpec = () =>
+    remoteSpec({
+      integrationId: FLAKY,
+      namespace: "flaky",
+      connection: undefined,
+      manifest: { name: FLAKY, version: "1.0.0", server: { url: relayUrl() } },
+      toolAllowlist: ["search"],
+      hiddenTools: [],
+      blockedTools: [],
+    });
+
+  beforeEach(async () => {
+    backend = startFakeMcpServer({ tools: ["search"] });
+    relay = startRelay();
+    port = relay.port!;
+    answering = null;
+    hits = 0;
+    retries = [];
+    onRetry = () => {};
+    warn = spyOn(logger, "warn").mockImplementation((...args: unknown[]) => {
+      if (String(args[0]).includes("retrying")) {
+        retries.push(args[1] as Record<string, unknown>);
+        onRetry();
+      }
+    });
+    await seedProxyIntegration(
+      ctx,
+      remoteIntegrationManifest({ name: FLAKY, url: relayUrl(), tools_policy: { search: {} } }),
+    );
+    await seedRunFor([FLAKY], "platform", {}, false);
+  });
+
+  afterEach(() => {
+    warn.mockRestore();
+    relay?.stop(true);
+    backend.stop();
+  });
+
+  it("retries a 502 answered to the first attempt, then serves the tools", async () => {
+    answering = 502;
+    onRetry = () => (answering = null);
+    const { sources, tools, notStarted } = await open([flakySpec()]);
+    expect(notStarted).toEqual([]);
+    expect(retries).toHaveLength(1);
+    expect(retries[0]).toMatchObject({
+      runId: host.id,
+      integrationId: FLAKY,
+      attempt: 1,
+      status: 502,
+    });
+    expect(initializes()).toBe(1);
+    expect([...sources.toolNames]).toEqual(["flaky__search"]);
+    await tools.get("flaky__search")!.execute("c1", { q: "a" });
+    await sources.close();
+  });
+
+  it("retries a refused connection, then serves the tools", async () => {
+    relay!.stop(true);
+    onRetry = () => {
+      relay = startRelay();
+    };
+    const { sources, notStarted } = await open([flakySpec()]);
+    expect(notStarted).toEqual([]);
+    expect(retries).toHaveLength(1);
+    expect(retries[0]).toMatchObject({ integrationId: FLAKY, attempt: 1 });
+    expect(retries[0]).toHaveProperty("code");
+    expect([...sources.toolNames]).toEqual(["flaky__search"]);
+    await sources.close();
+  });
+
+  it.each([401, 403])("does not retry a %d", async (status) => {
+    answering = status;
+    const { sources, notStarted } = await open([flakySpec()]);
+    expect(notStarted.map((f) => f.integrationId)).toEqual([FLAKY]);
+    expect(retries).toEqual([]);
+    expect(initializes()).toBe(0);
+    await sources.close();
+  });
+
+  it("does not retry a 404", async () => {
+    answering = 404;
+    const { sources, notStarted } = await open([flakySpec()]);
+    expect(notStarted.map((f) => f.integrationId)).toEqual([FLAKY]);
+    expect(retries).toEqual([]);
+    await sources.close();
+  });
+
+  it("gives up once the connect deadline is spent, after more than one attempt", async () => {
+    answering = 503;
+    const started = Date.now();
+    const { sources, notStarted } = await open([flakySpec()], { connectDeadlineMs: 1_500 });
+    expect(notStarted.map((f) => f.integrationId)).toEqual([FLAKY]);
+    expect(retries.length).toBeGreaterThanOrEqual(1);
+    expect(retries.map((r) => r.attempt)).toEqual(retries.map((_, i) => i + 1));
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1_400);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    await sources.close();
+  });
+
+  it("stops at once when the run's signal aborts during the backoff, starting no attempt", async () => {
+    answering = 503;
+    const run = new AbortController();
+    let aborted = 0;
+    onRetry = () => {
+      aborted = Date.now();
+      run.abort();
+    };
+    const opening = open([flakySpec()], { signal: run.signal, connectDeadlineMs: 30_000 }).then(
+      (opened) => opened,
+      (err: unknown) => err,
+    );
+    const settled = await opening;
+    expect(Date.now() - aborted).toBeLessThan(1_500);
+    expect(retries).toHaveLength(1);
+    const seen = hits;
+    await Bun.sleep(400);
+    expect(hits).toBe(seen);
+    if (settled && typeof settled === "object" && "sources" in settled) {
+      await (settled as Awaited<ReturnType<typeof open>>).sources.close();
+    }
+  });
+});
+
 describe("api_call tool source", () => {
   const REST = "@acme/rest";
   let upstream: ReturnType<typeof Bun.serve>;
