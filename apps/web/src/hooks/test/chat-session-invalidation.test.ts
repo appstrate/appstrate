@@ -2,14 +2,24 @@
 
 /**
  * `matchesChatSessionQuery` — the scoping rule behind the `chat_session_update`
- * invalidation. A turn emits ≥5 frames: each refetches the list, and only the
- * detail and the file list of its own conversation, never a run's file tab,
- * the gallery or another conversation's sidebar.
+ * invalidation: a frame refetches the list, and only the detail and the file
+ * list of its own conversation, never a run's file tab, the gallery or another
+ * conversation's sidebar.
+ *
+ * `createChatSessionInvalidator` — how many invalidations a turn's frames cost.
+ * A turn emits one frame per write, in bursts (≥5 within ~25 ms when it
+ * settles); each used to invalidate, restarting the reads in flight. The first
+ * frame of a conversation still invalidates at once, the rest of the burst
+ * shares one invalidation.
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
-import { matchesChatSessionQuery } from "../use-global-run-sync.ts";
+import {
+  createChatSessionInvalidator,
+  matchesChatSessionQuery,
+  parseChatSessionId,
+} from "../use-global-run-sync.ts";
 
 const HEADER = { "X-Org-Id": "org_1" };
 const SESSIONS_LIST_KEY = ["chat", "sessions"];
@@ -107,5 +117,132 @@ describe("matchesChatSessionQuery", () => {
     expect(invalidated(filesForSessionKey("chs_b"))).toBe(false);
     expect(invalidated(FILES_FOR_RUN_KEY)).toBe(false);
     expect(invalidated(RUNS_KEY)).toBe(false);
+  });
+});
+
+describe("createChatSessionInvalidator", () => {
+  const WINDOW_MS = 500;
+  const frame = (sessionId: string) =>
+    JSON.stringify({ sessionId, orgId: "org_1", userId: "usr_1" });
+  const CACHED = [SESSIONS_LIST_KEY, detailKey("chs_a"), detailKey("chs_b"), RUNS_KEY];
+  const FOR_A = [SESSIONS_LIST_KEY, detailKey("chs_a")];
+  const FOR_B = [SESSIONS_LIST_KEY, detailKey("chs_b")];
+
+  /** Feeds raw frames like the stream does; records, per invalidation, the cached keys it reaches. */
+  function stream() {
+    const invalidations: unknown[][] = [];
+    const qc = {
+      invalidateQueries: ({
+        predicate,
+      }: {
+        predicate: (q: { queryKey: unknown[] }) => boolean;
+      }) => (
+        invalidations.push(CACHED.filter((queryKey) => predicate({ queryKey }))),
+        Promise.resolve()
+      ),
+    } as unknown as QueryClient;
+    const invalidator = createChatSessionInvalidator(() => qc, WINDOW_MS);
+    return {
+      invalidations,
+      receive: (raw: string) => invalidator.schedule(parseChatSessionId(raw)),
+      dispose: invalidator.dispose,
+    };
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("invalidates at once on the first frame, then once for the rest of the burst", () => {
+    const { invalidations, receive, dispose } = stream();
+
+    receive(frame("chs_a"));
+    // Leading: the spinner and the unread badge do not wait for the window.
+    expect(invalidations).toEqual([FOR_A]);
+
+    // The settling turn's other writes, ~5 ms apart.
+    for (let i = 0; i < 5; i++) {
+      jest.advanceTimersByTime(5);
+      receive(frame("chs_a"));
+    }
+    expect(invalidations).toEqual([FOR_A]);
+
+    // Trailing: the burst's last write is read, once.
+    jest.advanceTimersByTime(WINDOW_MS);
+    expect(invalidations).toEqual([FOR_A, FOR_A]);
+
+    jest.advanceTimersByTime(WINDOW_MS * 4);
+    expect(invalidations).toEqual([FOR_A, FOR_A]);
+    dispose();
+  });
+
+  it("costs a lone frame one invalidation, and the next quiet frame leads again", () => {
+    const { invalidations, receive, dispose } = stream();
+
+    receive(frame("chs_a"));
+    jest.advanceTimersByTime(WINDOW_MS);
+    expect(invalidations).toEqual([FOR_A]);
+
+    // The title of a first turn lands seconds after the turn settled.
+    jest.advanceTimersByTime(3000);
+    receive(frame("chs_a"));
+    expect(invalidations).toEqual([FOR_A, FOR_A]);
+    dispose();
+  });
+
+  it("does not swallow another conversation's frame inside the window", () => {
+    const { invalidations, receive, dispose } = stream();
+
+    receive(frame("chs_a"));
+    jest.advanceTimersByTime(10);
+    receive(frame("chs_b"));
+    expect(invalidations).toEqual([FOR_A, FOR_B]);
+
+    jest.advanceTimersByTime(10);
+    receive(frame("chs_a"));
+    receive(frame("chs_b"));
+    // Each conversation ends its own window, with its own scope.
+    jest.advanceTimersByTime(WINDOW_MS);
+    expect(invalidations).toEqual([FOR_A, FOR_B, FOR_A, FOR_B]);
+    dispose();
+  });
+
+  it("holds a steady stream of frames to one invalidation per window", () => {
+    const { invalidations, receive, dispose } = stream();
+
+    // 2 s of frames at 10 Hz: the leading one, then one as each window ends.
+    for (let i = 0; i < 20; i++) {
+      receive(frame("chs_a"));
+      jest.advanceTimersByTime(100);
+    }
+    expect(invalidations.length).toBe(1 + 2000 / WINDOW_MS);
+
+    jest.advanceTimersByTime(WINDOW_MS * 4);
+    expect(invalidations.length).toBe(1 + 2000 / WINDOW_MS);
+    dispose();
+  });
+
+  it("refetches every conversation on a frame it cannot read", () => {
+    const { invalidations, receive, dispose } = stream();
+
+    receive("not json");
+    receive(JSON.stringify({ orgId: "org_1" }));
+    expect(invalidations).toEqual([[SESSIONS_LIST_KEY, detailKey("chs_a"), detailKey("chs_b")]]);
+    dispose();
+  });
+
+  it("cancels the owed invalidation on dispose (unmount, organization change)", () => {
+    const { invalidations, receive, dispose } = stream();
+
+    receive(frame("chs_a"));
+    receive(frame("chs_a"));
+    dispose();
+    jest.advanceTimersByTime(WINDOW_MS * 2);
+
+    expect(invalidations).toEqual([FOR_A]);
   });
 });
