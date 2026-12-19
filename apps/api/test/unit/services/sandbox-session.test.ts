@@ -489,6 +489,20 @@ describe("what the platform reads of a sidecar's answer", () => {
     expect((await deferred.list("outputs")).truncated).toBe(true);
   });
 
+  it("ends an operation on a sandbox still starting when the operation is aborted", async () => {
+    // A sandbox that never opens: only the operation's own signal ends the wait.
+    const deferred = deferredWorkspacePort(() => new Promise<never>(() => {}));
+    const abort = new AbortController();
+    const listing = deferred.list("outputs", { signal: abort.signal }).then(
+      () => "listed",
+      (error: unknown) => (error as Error).message,
+    );
+    abort.abort(new Error("run stopped"));
+    expect(await Promise.race([listing, Bun.sleep(500).then(() => "still waiting")])).toBe(
+      "run stopped",
+    );
+  });
+
   it("bounds each answer by what it holds: a write's answer past 1 KiB, a failure past 32 KiB", async () => {
     const pad = (body: unknown, bytes: number) =>
       new Response(JSON.stringify(body) + " ".repeat(bytes), {

@@ -1978,6 +1978,135 @@ describe("a run whose plan holds a local source", () => {
       expectReleased(runId);
     });
 
+    /** A runner that tells when its loop has ended and the run's closing has begun. */
+    function closingRunner() {
+      let finalizing = false;
+      class Closing extends PiRunner {
+        override run(...[ctx]: Parameters<PiRunner["run"]>) {
+          return super.run({
+            ...ctx,
+            eventSink: {
+              ...ctx.eventSink,
+              finalize: (result) => {
+                finalizing = true;
+                return ctx.eventSink.finalize(result);
+              },
+            },
+          });
+        }
+      }
+      return {
+        createRunner: (options: PiRunnerOptions) => new Closing(options),
+        reached: () => finalizing,
+      };
+    }
+
+    it("ends cancelled when the stop lands while the optional workspace is still opening at the output sweep", async () => {
+      model.turns.push({ text: "done" });
+      const closing = closingRunner();
+      let releaseStart!: () => void;
+      const holdStart = new Promise<void>((resolve) => {
+        releaseStart = resolve;
+      });
+      const { runId, done } = await launchLocal({
+        required: false,
+        workspace: {},
+        declaredTools,
+        tools: { tools: { [LOCAL]: [{ name: "exec" }] }, definitions: listed, holdStart },
+        deps: { createRunner: closing.createRunner },
+      });
+      try {
+        await seen(closing.reached, "the runner's finalize");
+        // The sweep is waiting for the workspace of a sandbox that has not opened.
+        await Bun.sleep(75);
+        expect((await statusOf(runId))?.status).toBe("running");
+        // The cancel answers once the loop has stopped.
+        const cancel = Promise.resolve(
+          getTestApp().request(`/api/runs/${runId}/cancel`, {
+            method: "POST",
+            headers: authHeaders(ctx),
+          }),
+        );
+        await Bun.sleep(25);
+        releaseStart();
+        const response = await cancel;
+        await done;
+
+        expect(response.status).toBe(200);
+        expect((await statusOf(runId))?.status).toBe("cancelled");
+      } finally {
+        releaseStart();
+        await done;
+      }
+    });
+
+    it("ends timeout when the deadline lands while the optional workspace is still opening at the output sweep", async () => {
+      model.turns.push({ text: "done" });
+      const closing = closingRunner();
+      let releaseStart!: () => void;
+      const holdStart = new Promise<void>((resolve) => {
+        releaseStart = resolve;
+      });
+      const { runId, done } = await launchLocal({
+        required: false,
+        workspace: {},
+        timeout: 1,
+        timeoutBootGraceMs: 0,
+        declaredTools,
+        tools: { tools: { [LOCAL]: [{ name: "exec" }] }, definitions: listed, holdStart },
+        deps: { createRunner: closing.createRunner },
+      });
+      try {
+        await seen(closing.reached, "the runner's finalize");
+        await Bun.sleep(1_200);
+        releaseStart();
+        await done;
+
+        expect((await statusOf(runId))?.status).toBe("timeout");
+      } finally {
+        releaseStart();
+        await done;
+      }
+    });
+
+    it("waits for a source still starting when the call is made, within the source's own readiness window", async () => {
+      model.turns.push(
+        { toolCall: { name: "shell__exec", args: { cmd: "ls" } } },
+        { text: "done" },
+      );
+      let releaseStart!: () => void;
+      const holdStart = new Promise<void>((resolve) => {
+        releaseStart = resolve;
+      });
+      let openedAt = 0;
+      const { runId, done } = await launchLocal({
+        required: true,
+        timeoutBootGraceMs: 600,
+        declaredTools,
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          definitions: listed,
+          holdStart,
+          // Starting for 370 ms after the session opened.
+          state: () => (Date.now() - openedAt < 370 ? { state: "starting" } : { state: "ready" }),
+        },
+      });
+      try {
+        await seen(() => model.requests.length > 0, "the model's first request");
+        // The call has been waiting longer than the readiness window when the sandbox opens.
+        await Bun.sleep(430);
+        openedAt = Date.now();
+        releaseStart();
+        await done;
+
+        expect((await statusOf(runId))?.status).toBe("success");
+        expect(sandbox!.calls).toHaveLength(1);
+      } finally {
+        releaseStart();
+        await done;
+      }
+    });
+
     it("does not wait for an optional source", async () => {
       model.turns.push({ text: "done" });
       // The source stays `starting` for the whole run: only an optional source lets it end.

@@ -1030,22 +1030,24 @@ function byteCap(max: number, path: string): TransformStream<Uint8Array, Uint8Ar
 export type GatewayWorkspacePort = WorkspacePort & Required<Pick<WorkspacePort, "stat">>;
 
 /**
- * The workspace of a sandbox still starting: each operation waits for the session, then goes
- * through its gateway. A sandbox that failed to start fails the operation with its error.
+ * The workspace of a sandbox still starting: each operation waits for the session, or for its own
+ * `signal`, whichever comes first, then goes through the session's gateway. A sandbox that failed
+ * to start fails the operation with its error.
  */
 export function deferredWorkspacePort(
   session: () => Promise<SandboxSession>,
 ): GatewayWorkspacePort {
-  const port = async (): Promise<GatewayWorkspacePort> => {
-    const opened = await session();
+  const port = async (signal?: AbortSignal): Promise<GatewayWorkspacePort> => {
+    const opening = session();
+    const opened = await (signal ? untilAborted(opening, signal) : opening);
     if (!opened.workspace) throw new Error("The run's sandbox has no workspace");
     return opened.workspace;
   };
   return {
-    read: async (path, o) => (await port()).read(path, o),
-    write: async (path, body, o) => (await port()).write(path, body, o),
-    list: async (path, o) => (await port()).list(path, o),
-    stat: async (path, o) => (await port()).stat(path, o),
+    read: async (path, o) => (await port(o?.signal)).read(path, o),
+    write: async (path, body, o) => (await port(o?.signal)).write(path, body, o),
+    list: async (path, o) => (await port(o?.signal)).list(path, o),
+    stat: async (path, o) => (await port(o?.signal)).stat(path, o),
   };
 }
 

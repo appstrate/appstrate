@@ -472,26 +472,27 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...opened,
       async finalize(result: TerminalRunResult) {
         try {
-          // A success is declared only once every required source has become ready: a loop that
-          // ended before its sandbox reported is judged by the sandbox's outcome.
+          // One order, whatever the runner's result: an abort (a stop, the timeout, a required
+          // failure raised mid-loop) wins and its own path names the terminal; then a required
+          // source that did not become ready; then the runner's result. The abort is looked at
+          // after each wait, the last time right before the terminal is written.
           if (result.status === "success" && sources) {
             const unready = await Promise.race([
               sources.settleRequired(),
               abortedSignal(loop.signal),
             ]);
-            // A stop or the run's timeout ended the wait: the abort's own path names the
-            // terminal, as it does for a loop aborted anywhere else.
-            if (loop.signal.aborted) return;
-            if (unready) {
+            if (unready && !loop.signal.aborted) {
               // The run then ends as one a required source's failure aborts mid-loop: nothing is
               // finalized here, and the failure thrown below is the run's whole outcome.
               loopFailure ??= requiredFailure(unready.integrationId, unready.error);
               return;
             }
           }
+          if (loop.signal.aborted) return;
           const artifacts = publisher
             ? await publisher.sweep((step) => opened.handle(transcriptEntryEvent(runId, step)))
             : null;
+          if (loop.signal.aborted) return;
           heartbeat?.stop();
           await opened.finalize(artifacts ? { ...result, artifacts } : result);
         } finally {
