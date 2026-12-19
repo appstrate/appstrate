@@ -95,7 +95,10 @@ export function localToolSource(input: {
   /** The connection's stored listing, the integration's for a run binding none. */
   snapshot: ToolSnapshot | null;
   signal: AbortSignal;
-  /** Bounds the wait for the sidecar to report this integration started or failed. */
+  /**
+   * The source's own bound on its start: the sidecar reports this integration started or failed
+   * within it, counted from the session's opening.
+   */
   readinessDeadlineMs: number;
   /** A required source whose sandbox stopped answering mid-run: the caller stops the run. */
   onLost: (error: Error) => void;
@@ -196,8 +199,6 @@ export function localToolSource(input: {
     ...connectionOf(spec),
     announced: announcedBeforeStart ?? [],
     announcedBeforeStart,
-    // A call waits as long as the source may take to start.
-    readinessDeadlineMs: input.readinessDeadlineMs,
     ready,
     call: async (name, args, signal) => {
       const served = await ready;

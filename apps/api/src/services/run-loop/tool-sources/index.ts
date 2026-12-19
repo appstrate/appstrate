@@ -317,7 +317,6 @@ async function openSources(
     {
       loopId: host.id,
       emit: input.emit,
-      readinessDeadlineMs: input.connectDeadlineMs,
       verdict: (source, definition) => {
         let judge = verdicts.get(source.integrationId);
         if (!judge) {
