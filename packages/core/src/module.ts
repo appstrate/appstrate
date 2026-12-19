@@ -27,9 +27,10 @@ import type {
   ResolvedChatAttachment,
   ChatModelResolution,
 } from "./chat-contract.ts";
-import type { OrchestratorRegistration } from "./platform-types.ts";
+import type { SandboxBackendRegistration } from "./platform-types.ts";
 import type { RunIntegrationUnbound } from "./integration.ts";
 import type { TerminalRunStatus } from "./run-status.ts";
+import type { TranscriptDelta, TranscriptEntry, TranscriptEntryBody } from "./transcript.ts";
 
 // ---------------------------------------------------------------------------
 // Module contract
@@ -340,32 +341,26 @@ export interface AppstrateModule {
   modelProviders?(): readonly ModelProviderDefinition[];
 
   /**
-   * Execution backends (run orchestrators) contributed by this module,
-   * keyed by `RUN_ADAPTER` value.
+   * Sandbox backends contributed by this module, keyed by backend id: each
+   * starts and stops the sandbox of a run that executes something locally
+   * (its sidecar, runners and workspace).
    *
-   * Collected once at load time, before any orchestrator is instantiated.
-   * Two modules (or a module and core) declaring the same id is a fatal
-   * boot error — the second registration would silently shadow the first
-   * at `RUN_ADAPTER` resolution time.
-   *
-   * Security note: the registration's `isolatesWorkloads` capability is
-   * trusted as declared. A module listed in `MODULES` is operator-installed
-   * code running in the API process — the declaration carries the same
-   * trust as the platform's own backends. Unknown/unregistered ids always
-   * degrade to "no capability" (fail-closed).
+   * Collected once at load time, before any backend is instantiated. Two
+   * modules (or a module and core) declaring the same id is a fatal boot
+   * error. The registration's capabilities carry the trust of operator-installed
+   * code; an instance selecting an id no module registers fails to boot.
    *
    * @example
    * ```ts
-   * orchestrators: () => ({
+   * sandboxBackends: () => ({
    *   firecracker: {
-   *     isolatesWorkloads: true,
-   *     supportsSidecarOnly: false,
-   *     create: () => new FirecrackerOrchestrator(),
+   *     resources: { semantics: "sizing" },
+   *     create: () => new FirecrackerSandboxBackend(),
    *   },
    * })
    * ```
    */
-  orchestrators?(): Record<string, OrchestratorRegistration>;
+  sandboxBackends?(): Record<string, SandboxBackendRegistration>;
 
   /** Called during graceful shutdown (reverse init order). */
   shutdown?(): Promise<void>;
@@ -481,6 +476,23 @@ export interface FirstMatchHooks {
    * database.
    */
   beforeUsage: (params: BeforeUsageParams) => Promise<UsageRejection | null>;
+  /**
+   * May a user read a conversation (a `chat_sessions` row)? Asked before the platform serves a
+   * conversation's transcript (`GET /api/realtime/transcript?chat_session_id=`), answered by the
+   * module that owns conversations: one rule, the module's own, for its routes and the platform's.
+   * With no module providing it, no conversation is readable.
+   */
+  conversationAccess: (params: ConversationAccessParams) => Promise<boolean>;
+}
+
+/** What {@link FirstMatchHooks.conversationAccess} is asked about. */
+export interface ConversationAccessParams {
+  orgId: string;
+  /** The user reading (a dashboard session; under a role preview, the person previewing). */
+  userId: string;
+  chatSessionId: string;
+  /** The caller's reach in `orgId`, as {@link PlatformServices.reachableSpaces} answers it. */
+  reach: ReachedSpaces;
 }
 
 /**
@@ -753,20 +765,6 @@ export interface ModelProviderHooks {
    * raw claim names.
    */
   extractTokenIdentity?: (accessToken: string) => ModelProviderIdentity | null;
-
-  /**
-   * Build the `apiKey` placeholder that lands in the agent container's
-   * `MODEL_API_KEY` env var, when the in-container LLM client expects a
-   * structurally meaningful value (e.g. a JWT it will decode to read a
-   * routing claim). Returns `null` to fall back to the platform's generic
-   * placeholder.
-   *
-   * The real upstream credential never leaves the platform/sidecar
-   * boundary — the placeholder is what the agent container sees. Modules
-   * whose in-container shape only needs an opaque token should not
-   * implement this hook.
-   */
-  buildApiKeyPlaceholder?: (accessToken: string) => string | null;
 
   /**
    * Validate a credential OFFLINE — with NO network call. Subscription
@@ -1145,7 +1143,8 @@ export type BeforeUsageParams =
        * Whose compute runs the work.
        *
        * - `"platform"` — the run executes on infrastructure the platform
-       *   operates and is responsible for (a sandboxed container or microVM).
+       *   operates and is responsible for (its own process, and the run's
+       *   sandbox when it has one).
        * - `"remote"` — the caller supplies the host. The platform orchestrates
        *   and records the run but contributes no compute of its own.
        *
@@ -1368,7 +1367,7 @@ export interface ModuleInitContext {
 // as dead surface, exactly like an `AppstrateModule` member would. Each member's
 // own JSDoc states why the consumer cannot obtain the capability any other way.
 // A member exists here only when a consumer needs it: no speculative API
-// (orchestrator, pubsub, realtime, packages, models, spaces, run CRUD).
+// (sandbox backend, pubsub, realtime, packages, models, spaces, run CRUD).
 // ---------------------------------------------------------------------------
 
 /**
@@ -1468,6 +1467,38 @@ export interface ReachedSpaces {
    * space's set minus this half is what the caller's role grants in that space.
    */
   orgPermissions: string[];
+}
+
+/**
+ * What launched a run through an in-process dispatch: a chat conversation's tool call (in the
+ * turn `turnId`), or a run's. Stored on the runs it creates (`runs.origin_*`); a run launched by a
+ * tool call is also recorded in the launcher's transcript, in that turn (a `run_launched` step,
+ * `@appstrate/core/transcript`). It travels beside the request, never in it, so no HTTP caller can
+ * claim one.
+ */
+export type LaunchOrigin =
+  | { chatSessionId: string; turnId: string; toolCallId: string | null }
+  | { runId: string; toolCallId: string | null };
+
+/** Server-side context of one {@link PlatformServices.inProcess} dispatch. */
+export interface InProcessDispatchOptions {
+  /** Recorded on every run the dispatched request, or a request it dispatches in turn, creates. */
+  origin?: LaunchOrigin;
+}
+
+/** The live side of one conversation turn (`PlatformServices.transcript.openLive`). */
+export interface ConversationLiveHost {
+  /** A piece of the message in progress; the first one starts a message. */
+  delta(delta: Pick<TranscriptDelta, "type" | "index" | "delta" | "id" | "name">): void;
+  /**
+   * The message in progress is handed to the store: its key, none when nothing streamed. The
+   * caller stamps the key on the stored entry (`message`), which retires the message in progress.
+   */
+  endMessage(): string | undefined;
+  /** The message `key` is over, once the store answered: stored, or abandoned (the write failed). */
+  settled(key: string): void;
+  /** The turn is over. */
+  close(): Promise<void>;
 }
 
 export interface PlatformServices {
@@ -1573,7 +1604,7 @@ export interface PlatformServices {
    * headers on the `Request` exactly as they would for the loopback fetch.
    */
   inProcess: {
-    dispatch(request: Request): Promise<Response>;
+    dispatch(request: Request, options?: InProcessDispatchOptions): Promise<Response>;
   };
   /**
    * Resolve the chosen chat model row to its real upstream binding for one chat
@@ -1679,6 +1710,28 @@ export interface PlatformServices {
    * must not serve a credential confined to spaces to refuse it itself.
    */
   reachableSpaces(c: Context, orgId: string): Promise<ReachedSpaces>;
+  /**
+   * A conversation's transcript (`@appstrate/core/transcript`): the one store and live channel the
+   * runs use, for the owner `chat_session_id`. Entries are appended in order (positions ascend);
+   * the live host streams the message in progress to `GET /api/realtime/transcript`. Injected
+   * because the store and its live channel are the platform's: `transcript_entries` is written by
+   * one writer, and the live frames ride its pub/sub, which a module cannot reach.
+   */
+  transcript: {
+    /** `tx`: a transaction of the platform's database the append joins. */
+    append(
+      orgId: string,
+      owner: { chatSessionId: string; turnId: string },
+      entries: readonly TranscriptEntryBody[],
+      tx?: unknown,
+    ): Promise<number[]>;
+    list(
+      orgId: string,
+      chatSessionId: string,
+      page: { afterId?: number; limit: number },
+    ): Promise<TranscriptEntry[]>;
+    openLive(chatSessionId: string, turnId: string): Promise<ConversationLiveHost>;
+  };
   /**
    * Append one `audit_events` row for a module route's state change; org, space,
    * actor and request metadata come from `c`. `action` e.g. `billing.plan_changed`;

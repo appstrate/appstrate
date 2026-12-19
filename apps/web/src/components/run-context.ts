@@ -10,7 +10,7 @@
  */
 
 import { fractionOfWindow } from "@appstrate/ui/context-window";
-import type { RunTurnRow } from "./log-utils";
+import type { RunTurnRow } from "../lib/run-transcript-facts";
 
 /** Returned only when there is BOTH a numerator and a denominator, never a zeroed reading. */
 interface RunContextReading {

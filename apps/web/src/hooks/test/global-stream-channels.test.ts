@@ -27,10 +27,6 @@ describe("globalStreamChannels", () => {
     // Nothing to stream: connections reach the cache through the change feed.
     expect(globalStreamChannels({ readsRuns: false, readsChat: false })).toBe("");
   });
-
-  it("never asks for the run_log firehose", () => {
-    expect(globalStreamChannels({ readsRuns: true, readsChat: true })).not.toContain("run_log");
-  });
 });
 
 describe("readsRunsInSomeSpace", () => {

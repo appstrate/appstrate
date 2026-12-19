@@ -28,9 +28,10 @@ import {
 } from "../../../apps/api/test/helpers/auth.ts";
 import { registerTestPlatformApp } from "../../../apps/api/test/helpers/platform-app.ts";
 import { orgPermissions, presetPermissions } from "../../../apps/api/src/lib/permissions.ts";
-import { mintMcpLoopbackToken } from "../src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { platformMcpUrl } from "../src/platform-mcp.ts";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
+import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { platformMcpSurfaceKey } from "../src/pi-chat/mcp-surface-cache.ts";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -98,13 +99,13 @@ async function handshake(caller: Caller, permissions: readonly string[]) {
     ...(caller.injectedSkills ? { injectedSkills: caller.injectedSkills } : {}),
   });
   const built = await buildPlatformMcpTools({
+    largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
     url,
     headers: {
       Authorization: `Bearer ${token}`,
       "x-org-id": caller.ctx.orgId,
     },
     organization: inertTurnSpaces(caller.spaces),
-    writeChunk: () => {},
     fileDelivery: { image: false, pdf: false },
     signal: new AbortController().signal,
     turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0 },

@@ -42,6 +42,11 @@ major.
   Updating the API's view alone would list a model three other processes cannot
   format. That is the real obstacle, and step 1 removes it.
 
+- Since #2646 the agent container and the sidecar's model backend are gone: the
+  agent loop runs in the API process and the sidecar makes no model call. Two
+  processes remain, the API and the CLI (`runtime-pi/env.ts` and
+  `pi-messages-backend.ts` no longer exist).
+
 ## Step 1: the dialect rides the wire
 
 The API resolves the record once and hands every consumer what it needs. No
@@ -56,23 +61,14 @@ The resolved values (`reasoning`, `input`, `cost`, `contextWindow`,
 - `PiModelSpec` takes `dialect` in place of `registryModelId`; `buildPiModel`
   stops calling `getPiModel`. The record's limit fallbacks move to the API
   resolver, which already computes them.
-- **Container:** `buildRuntimePiEnv` emits `MODEL_DIALECT` (JSON), for a
-  non-aliased run only. `runtime-pi/env.ts` parses it.
-  `alias-env-allowlist.test.ts` keeps pinning the aliased env as an exact set.
-- **Sidecar:** `ModelSwap.backing` gains `dialect` (`@appstrate/core/sidecar-types`,
-  a published type: additive, next core minor). It stays on the private
-  `PI_MODEL_SWAP_JSON` channel.
 - **Chat and CLI:** `GET /api/models` gains `pi_dialect`, opaque, `null` for a
   gateway and withheld from an alias like `pi_provider`. The chat binding and
   `run/model.ts` build from it.
 - Absent dialect means "no record", which is already a gateway's case. No
   fallback to a local lookup.
-- `runtime-pi/sidecar/pi-sdk.ts` keeps `builtinProviders()`: that is code (the
-  provider stream implementations), not catalog data.
 
 No behaviour change. The proof is the existing byte-identity suites, unchanged
 in what they assert: `apps/api/test/unit/pi-model-parity.test.ts`,
-`runtime-pi/sidecar/test/pi-messages-backend.test.ts`,
 `llm-proxy-adapters.test.ts`.
 
 This step is worth merging alone: one resolver instead of four.

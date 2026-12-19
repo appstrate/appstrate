@@ -66,7 +66,7 @@ import { CHAT_LOOPBACK_AUTH_METHOD, OPERATION_INDEX_HEADING } from "@appstrate/c
 import { RUN_AND_WAIT_RESUME_INSTRUCTION } from "@appstrate/core/run-and-wait-client";
 import { requireModulePermission } from "@appstrate/core/permissions";
 import { forbidden, invalidRequest, methodNotAllowed, notFound } from "../../lib/errors.ts";
-import { getActor } from "../../lib/actor.ts";
+import { getActor, issuingChatSessionId } from "../../lib/actor.ts";
 import { bearerCaller, isBearerOnlyCaller } from "../../lib/bearer-only.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import { enterSpaceById } from "../../middleware/space-context.ts";
@@ -78,9 +78,10 @@ import { registerProtectedResourceFamily } from "../../lib/protected-resources.t
 import { recordAuditFromContext, trackAudit } from "../../services/audit.ts";
 import type { AppEnv } from "../../types/index.ts";
 import { dispatchInProcess } from "../../lib/platform-app.ts";
+import { dispatchOrigin, type DispatchPin } from "../../lib/internal-dispatch.ts";
 import { ceilingAllows } from "../../lib/permissions.ts";
-import { followRunLogs } from "../../services/realtime-access.ts";
-import type { RunLogEvent } from "@appstrate/shared-types";
+import { followRunTranscript } from "../../services/realtime-access.ts";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
   MCP_RESOURCE_PREFIX,
   deriveMcpResourceUri,
@@ -106,6 +107,7 @@ import {
 import { SERVED_WITHOUT_CONNECTION_DISTINCTION } from "./agent-prompt-render.ts";
 import { buildOperationIndex, buildOrgWideOperationIndex, operationIdGranted } from "./catalog.ts";
 import { buildSkillServer } from "./skills.ts";
+import { chatCallerKey } from "./result-bounds.ts";
 import { servedSkillsContext } from "../../services/served-skills.ts";
 import { SKILL_URI_PREFIX } from "@appstrate/core/skill-address";
 import { SPACE_LIST_INLINE_MAX } from "@appstrate/core/mcp-spaces";
@@ -231,7 +233,7 @@ export function buildServerInstructions(
   // Authoring a package means an inline run writing it; without that grant only the
   // validation half of the bullet is true, and without validation there is no bullet.
   const packageFiles = inline
-    ? "Local MCP integration authoring — call `get_runtime_capabilities` first, have one inline run create the integration manifest + server files, package them from the package root with the available shell tools (for example `python3 -m zipfile -c package.afps manifest.json <entry-point> ...`), then publish that archive with `publish_file` and pass the returned `appfile://` URI to `validate_package_file`."
+    ? "Local MCP integration authoring — call `get_runtime_capabilities` first, have one inline run, whose manifest declares `@appstrate/sandbox` for its workspace and shell, create the integration manifest + server files, package them from the package root with that shell (for example `python3 -m zipfile -c package.afps manifest.json <entry-point> ...`), then publish that archive with `publish_file` and pass the returned `appfile://` URI to `validate_package_file`."
     : validatesPackages
       ? "MCP package files — to check an existing archive, pass its `appfile://` URI to `validate_package_file`."
       : null;
@@ -305,7 +307,7 @@ export function buildServerInstructions(
     : `; a warning here never carries a \`connect_url\`). Report the result as lacking that integration and offer to connect it when the warning carries a connect target — ${connects ? "when the caller asks, start it with `initiateIntegrationConnect` from the warning's `auth_key` and `required_scopes`, as for an error item below" : "connecting it is for the user to do"}`;
   const connectBullets = runs
     ? `
-- Connecting or reconnecting an integration before a run — an integration may be unconnected, expired, needs-reconnection, under-scoped, or otherwise unusable. Do NOT pre-validate just to launch a "do it now" ${inline ? "inline run" : "run"}: \`run_and_wait\` already runs the same readiness preflight and returns a 409 \`missing_integration_connection\` without consuming credits when the ${inline ? "manifest" : "agent"} cannot run. A declared integration blocks the launch only when the ${inline ? "manifest" : "agent"} marks it \`required\` or what is bound is broken or ambiguous: an optional one with no usable connection, bound to none on purpose (\`[]\`), or inactive in the space lets the run start without it, and the result's \`warnings\` names it with the code that state would raise as an error (${WARNING_CODES_PHRASE}; \`integration_unbound\` alone: a pin or override chose \`[]\`; ${SERVED_WITHOUT_CONNECTION_DISTINCTION}), same \`field\` and fields as an error item; \`auth_key\` and \`required_scopes\` only when connecting would help${warningConnect}; do not start a connect flow or re-run unless the caller asks. A \`must_choose_connection\` warning is answered by a re-run naming a candidate in \`connection_overrides\` (the exception below), an \`integration_not_active\` one by activating the integration, never by connecting. When the request names a connection (its label or account), resolve its id from \`get_me\` (each integration entry lists its \`connections\`; \`active: false\` on the entry means the integration is off in that space, a configuration refusal to repair) and pass \`connection_overrides\` BEFORE launching${inline ? "; declare every integration the request relies on `required: true` so that a missing or ambiguous binding is a 409 `must_choose_connection` listing the candidates, never a run that starts without it" : ""} — never launch without the integration the user asked for. A schedule write answers \`warnings: null\` when it judged nothing (disabled, no resolution-affecting change, or written for another member, whose connections it never reveals) and \`[]\` only when it judged and found nothing to report. If \`run_and_wait\` fails with field errors whose \`field\` is \`integrations.<id>\`, read each item’s \`code\` before choosing a remedy. On \`integration_not_active\`, offer activation and wait for the user’s choice. Never start a connection for this code, even without a \`connect_url\`. For a connection error, proceed by looking ${connects ? "FIRST " : ""}for a \`connect_url\` on the item.${missingConnectionChoice} When it HAS one, reuse that offer; do not start another connect flow. ${connectDelivery}${connectFlow}${insufficientScopes} On a later turn, call \`run_and_wait\` again; when readiness passes, proceed with the run.
+- Connecting or reconnecting an integration before a run — an integration may be unconnected, expired, needs-reconnection, under-scoped, or otherwise unusable. Do NOT pre-validate just to launch a "do it now" ${inline ? "inline run" : "run"}: \`run_and_wait\` already runs the same readiness preflight and returns a 409 \`missing_integration_connection\` without consuming credits when the ${inline ? "manifest" : "agent"} cannot run. A declared integration blocks the launch only when the ${inline ? "manifest" : "agent"} marks it \`required\` or what is bound is broken or ambiguous: an optional one with no usable connection, bound to none on purpose (\`[]\`), or inactive in the space lets the run start without it, and the result's \`warnings\` names it with the code that state would raise as an error (${WARNING_CODES_PHRASE}; \`integration_unbound\` alone: a pin or override chose \`[]\`; ${SERVED_WITHOUT_CONNECTION_DISTINCTION}), same \`field\` and fields as an error item; \`auth_key\` and \`required_scopes\` only when connecting would help${warningConnect}; do not start a connect flow or re-run unless the caller asks. One \`warnings\` item is about the run, not an integration: \`skill_scripts_need_sandbox\` on \`field: skills.<id>\`, a skill of the ${inline ? "manifest" : "agent"} ships scripts and no declared integration gives the run a workspace to execute them in; the run starts without them, and declaring \`@appstrate/sandbox\` gives it one on an instance with a sandbox backend (without one, that declaration makes the launch refuse with \`sandbox_backend_missing\`) — change the ${inline ? "manifest" : "agent"} only if the caller asks. A \`must_choose_connection\` warning is answered by a re-run naming a candidate in \`connection_overrides\` (the exception below), an \`integration_not_active\` one by activating the integration, never by connecting. When the request names a connection (its label or account), resolve its id from \`get_me\` (each integration entry lists its \`connections\`; \`active: false\` on the entry means the integration is off in that space, a configuration refusal to repair) and pass \`connection_overrides\` BEFORE launching${inline ? "; declare every integration the request relies on `required: true` so that a missing or ambiguous binding is a 409 `must_choose_connection` listing the candidates, never a run that starts without it" : ""} — never launch without the integration the user asked for. A schedule write answers \`warnings: null\` when it judged nothing (disabled, no resolution-affecting change, or written for another member, whose connections it never reveals) and \`[]\` only when it judged and found nothing to report. If \`run_and_wait\` fails with field errors whose \`field\` is \`integrations.<id>\`, read each item’s \`code\` before choosing a remedy. On \`integration_not_active\`, offer activation and wait for the user’s choice. Never start a connection for this code, even without a \`connect_url\`. For a connection error, proceed by looking ${connects ? "FIRST " : ""}for a \`connect_url\` on the item.${missingConnectionChoice} When it HAS one, reuse that offer; do not start another connect flow. ${connectDelivery}${connectFlow}${insufficientScopes} On a later turn, call \`run_and_wait\` again; when readiness passes, proceed with the run.
 - The exception — code \`must_choose_connection\` on \`integrations.<id>\` is NOT a connect problem: the platform will not pick the connection itself — the user holds several, or only connections other members share, which are never used without an explicit choice — and needs you to say which one to use. Do NOT start a connect flow for it (another connection makes the ambiguity worse). Retry the SAME \`run_and_wait\` call with the top-level \`connection_overrides\` argument, mapping that integration id to the candidates' \`id\`s: \`connection_overrides: { "<id>": ["<candidate_connection_id>", ...] }\`. Always an ARRAY — a bare id is refused before the launch. The key is the integration id itself — not the error's \`field\` path. The error's \`candidate_connections\` carry a \`label\`, an \`account_id\`, \`owned_by_actor\`, \`needs_reconnection\`, \`scopes_granted\` and \`missing_scopes\`: read those to choose — if the user named an account, match it there rather than listing connections in a separate call. Never pick a candidate whose \`needs_reconnection\` is true (the run fails on it); if it is the one the task needs, its owner can renew an identified account. For an unidentified account, ask for another available connection or a replacement for that binding. Prefer a candidate whose \`missing_scopes\` is empty, the one granting least among them: one with missing scopes answers \`insufficient_scopes\`. A candidate with \`owned_by_actor: false\` is another member's shared account, so that choice visibly matters: use it only when the user named it, otherwise ask. Name several only when the task genuinely needs them all (the run's tools then take a required \`connection\` argument); otherwise pick one candidate yourself when nothing distinguishes them, and ask the user only if the choice visibly matters. An enabled schedule write answers this code for the user's one connection too: name the candidate in the schedule's own \`connection_overrides\`.${pinChoice}
 - Code \`auth_serves_no_selected_tool\` on \`integrations.<id>\` is not a connect problem either: the connection its \`connection_id\` names was explicitly bound (your \`connection_overrides\`, or a pin or default) and was made on an auth that exposes none of the agent's selected tools, so reconnecting it changes nothing. When you passed \`connection_overrides\`, retry without that id; when a pin or default binds it, tell the user which connection to take out of the set.
 - Codes \`auth_key_serves_no_selected_tool\` and \`auth_key_on_unauthenticated_integration\` on \`integrations.<id>\` are not connection problems at all: the agent's own \`auth_key\` (its \`required_auth_key\`) names an auth that exposes none of the agent's selected tools, or one of an integration that declares no auth method, so no connection, pick or override can clear it. Do not start a connect flow. ${inline ? "For an inline run you wrote that configuration: fix `auth_key` or `tools` for that integration in your manifest and retry; for a stored agent, do not retry — tell" : "Do not retry — tell"} the user the agent's configuration must change (its \`auth_key\` for that integration, or its tool selection).
@@ -702,10 +704,14 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     // space per request, `callerReachableSpaces`), the org-path routes included.
     authHeaders.set("x-space-id", scope.spaceId);
     const spansSpaces = orgSpaces !== undefined && c.get("credentialSpaceIds") === undefined;
+    // An in-process caller's launch origin (a chat tool call) reaches every route a tool re-enters.
+    const launchOrigin = dispatchOrigin(c);
+    const send = (request: Request, pin?: DispatchPin) =>
+      dispatchInProcess(request, { pin, origin: launchOrigin });
     const dispatch: Dispatch = spansSpaces
-      ? dispatchInProcess
+      ? (request) => send(request)
       : (request) =>
-          dispatchInProcess(request, {
+          send(request, {
             spaceId: scope.spaceId,
             ...(orgSpaces === undefined ? { endpoint: { orgId: org } } : {}),
           });
@@ -791,8 +797,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       placeRootAs: (packageId: string, record?: (ids: readonly string[]) => Promise<boolean>) =>
         heldPlacementAuthority(c, packageId, scope.spaceId, record),
       requestId: c.get("requestId"),
-      followRunLogs: (runId: string, onLog: (log: RunLogEvent) => void) =>
-        followRunLogs(
+      followRunTranscript: (runId: string, onEntry: (entry: PublicTranscriptEntry) => void) =>
+        followRunTranscript(
           {
             scope,
             actor,
@@ -800,7 +806,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
             ceilingAllows: (permission) => ceilingAllows(c, permission),
           },
           runId,
-          onLog,
+          onEntry,
         ),
       origin,
       permissions,
@@ -813,10 +819,16 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       fileAccess: () => requestFileAccess(c),
       orgSpaces: orgSpaces && {
         ...orgSpaces,
-        dispatchIn: spaceDispatcher(orgSpaces, dispatchInProcess, !spansSpaces),
+        dispatchIn: spaceDispatcher(orgSpaces, send, !spansSpaces),
       },
       // `search`, `describe` and `read` reach skills through the Skills extension's own reader.
       skills,
+      // The authenticated method, a bearer only this process mints; never `renders_cards`, which
+      // any client may send. Its large calls are counted per conversation (a claim the bearer
+      // signs), else per user.
+      ...(c.get("authMethod") === CHAT_LOOPBACK_AUTH_METHOD
+        ? { chatCaller: chatCallerKey(issuingChatSessionId(c), actor) }
+        : {}),
     };
     const surface = orgSpaces
       ? unionSurface(orgSpaces.reachable)

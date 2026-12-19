@@ -31,9 +31,9 @@ const row: SessionSummary = {
 };
 const detail: SessionHistory = {
   ...row,
-  messages: [],
   skills: { skillDiscovery: true, pins: [] },
   createdAt: "",
+  usage: { input_tokens: 0, output_tokens: 0 },
 };
 const list = (rows: SessionSummary[]): SessionsCache => ({
   pages: [{ data: rows, hasMore: false }],

@@ -2,7 +2,7 @@
 
 /** Pure, React-free helpers for the files surfaces (run page, Fichiers page). */
 
-import { isFileProducedByRun, PUBLISHED_FILE_LOG_EVENT } from "@appstrate/core/file-uri";
+import { isFileProducedByRun } from "@appstrate/core/file-uri";
 import { isImageMime, localPreviewKind } from "@appstrate/core/mime";
 import type { ViewableFile } from "../components/file-viewer";
 import { runRest, studioPath, type StudioScope } from "./addresses";
@@ -41,11 +41,6 @@ export function featuredRunFile<T extends Pick<FileLike, "purpose" | "runId">>(
 ): T | undefined {
   const produced = producedRunFiles(files, runId);
   return produced.length === 1 ? produced[0] : undefined;
-}
-
-/** Whether a run-log `event` tag announces a published file; the one tag (`@appstrate/core/file-uri`) is shared with the chat's run line, and a miss means a list that silently never refreshes. */
-export function isPublishedFileLogEvent(event: string | null | undefined): boolean {
-  return event === PUBLISHED_FILE_LOG_EVENT;
 }
 
 /** Markdown detection: the preview route relabels markdown as `text/plain` (against md→HTML sniffing), so it is decided client-side from the mime/name pair. */

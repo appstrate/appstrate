@@ -1,65 +1,307 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigationType } from "react-router";
+import {
+  ArrowDown,
+  Check,
+  Copy,
+  Download,
+  PanelRightOpen,
+  ScrollText,
+  SearchX,
+} from "lucide-react";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
-import { LogEntryInspector, LogViewer } from "../log-viewer";
-import type { JournalOverviewFilter } from "../log-viewer";
-import type { ExecutionEntry } from "../log-utils";
+import { Button } from "@appstrate/ui/components/button";
+import { CopyButton } from "@appstrate/ui/components/copy-button";
+import { DropdownMenuCheckboxItem, DropdownMenuItem } from "@appstrate/ui/components/dropdown-menu";
+import { Sheet, SheetContent, SheetTitle } from "@appstrate/ui/components/sheet";
+import { JsonView } from "@appstrate/ui/transcript/json-view";
+import {
+  filterTranscriptItems,
+  transcriptAsText,
+  transcriptBlocks,
+  transcriptItems,
+  TRANSCRIPT_FILTERS,
+  type TranscriptFilter,
+  type TranscriptItem,
+} from "@appstrate/ui/transcript/rows";
+import { TranscriptView } from "@appstrate/ui/transcript/transcript-view";
+import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
+import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
+import { OpenRunScope } from "@appstrate/ui/transcript/nested-run";
+import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
+import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useUrlModal } from "../../hooks/use-url-modal";
-import { useJournalIntegrations } from "./journal-integrations";
+import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
+import { useFillHeight } from "../../hooks/use-fill-height";
+import { triggerBlobDownload } from "../../lib/blob-download";
+import {
+  ENTRY_PARAM,
+  entryLink,
+  journalAnchor,
+  transcriptExport,
+  transcriptIsWhole,
+} from "../../lib/run-journal";
+import { ListToolbar, type FilterSpec } from "../list-toolbar";
+import { JournalRowsSkeleton } from "../loading-skeletons";
+import { PageActionsMenu } from "../page-actions-menu";
+import { EmptyState } from "../page-states";
+import { TranscriptReadError } from "../transcript-read-error";
 
-/** The search parameter naming the open journal entry: a link or a reload reopens it. */
-const ENTRY_PARAM = "entry";
+/**
+ * Around a run's transcript (its Journal, its detail in the chat's panel): the words it is drawn
+ * with, where the runs it names are read (in its own space), and the run marked open so a run
+ * naming it does not open it again inside itself.
+ */
+export function RunTranscriptScope({
+  run,
+  children,
+}: {
+  run: { id: string; spaceId: string };
+  children: ReactNode;
+}) {
+  const words = useTranscriptWords();
+  const host = useNestedRunHost(run.spaceId);
+  return (
+    <TranscriptTextContext value={words}>
+      <NestedRunHostContext value={host}>
+        <OpenRunScope runId={run.id}>{children}</OpenRunScope>
+      </NestedRunHostContext>
+    </TranscriptTextContext>
+  );
+}
 
+/**
+ * The run's Journal: its transcript ({@link TranscriptView}) under a toolbar that filters it by
+ * kind and searches it, with its tools (copy, JSON export, follow the tail); a line's entry opens
+ * in a sheet as the API stores it, and its link (`?entry=`) scrolls to it when followed.
+ */
 export function RunExecutionView({
   run,
-  logs,
-  logsLoading = false,
+  transcript,
   headerActions,
   initialFilter,
 }: {
   run: EnrichedRun;
-  logs: ExecutionEntry[];
-  /** The journal is still being read: the viewer draws rows on their way, not "no log". */
-  logsLoading?: boolean;
+  transcript: TranscriptReading;
   headerActions?: ReactNode;
-  initialFilter?: JournalOverviewFilter;
+  initialFilter?: TranscriptFilter | undefined;
 }) {
+  const { t, i18n } = useTranslation(["agents", "common"]);
+  const text = useTranscriptWords();
+  const running = (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status);
   const entryParam = useUrlModal(ENTRY_PARAM);
-  // The id, not the entry: a live tool row settles in place, and the inspector
-  // must show the row as it is now. An id naming no entry opens nothing.
-  const selectedEntry = entryParam.value
-    ? (logs.find((entry) => entry.id === entryParam.value) ?? null)
+  const navigation = useNavigationType();
+  // The entry whose detail the list itself opened: no reason to move the list.
+  const [openedFromList, setOpenedFromList] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<string[]>(initialFilter ? [initialFilter] : []);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  // A link to an entry reads from that entry, not from the end.
+  const [followTail, setFollowTail] = useState(running && !entryParam.value);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const fillHeight = useFillHeight(cardRef);
+  const { copied, copy } = useCopyToClipboard();
+
+  const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language);
+  const items = useMemo(
+    () => transcriptItems(transcript.entries, transcript.live, { running }),
+    [transcript.entries, transcript.live, running],
+  );
+  const shown = useMemo(
+    () =>
+      filterTranscriptItems(items, {
+        filters: filters as TranscriptFilter[],
+        query: normalizedQuery,
+        locale: i18n.language,
+        t: text.t,
+      }),
+    [items, filters, normalizedQuery, i18n.language, text],
+  );
+  const narrowed = filters.length > 0 || normalizedQuery.length > 0;
+  const blocks = useMemo(() => transcriptBlocks(shown, { fold: !narrowed }), [shown, narrowed]);
+
+  const selected: PublicTranscriptEntry | null = entryParam.value
+    ? (transcript.entries.find((entry) => entry.id === entryParam.value) ?? null)
     : null;
-  // Read here once, for the list and the inspector alike.
-  const integrations = useJournalIntegrations(logs);
 
-  const selectEntry = (entryId: string | null) =>
-    entryId === null ? entryParam.close() : entryParam.open(entryId);
+  const filterSpecs: FilterSpec[] = [
+    {
+      id: "kind",
+      label: t("log.filterType"),
+      values: filters,
+      options: TRANSCRIPT_FILTERS.map((value) => ({ value, label: t(`log.kind.${value}`) })),
+      onChange: setFilters,
+    },
+  ];
+  const reset = () => {
+    setQuery("");
+    setFilters([]);
+  };
+  const exportJson = () => {
+    const { filename, json } = transcriptExport(run.id, transcript.entries);
+    triggerBlobDownload(json, filename);
+  };
+  const itemActions = ({ entryId }: TranscriptItem) =>
+    entryId ? (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={t("log.details")}
+        onClick={() => {
+          setOpenedFromList(entryId);
+          entryParam.open(entryId);
+        }}
+      >
+        <PanelRightOpen />
+      </Button>
+    ) : null;
 
-  // Laid on the page like every list tab: the viewer draws its toolbar, then its own card
-  // holding the event list; the open row's inspector opens in a sheet.
+  const failed = transcript.status === "error";
+  const whole = transcriptIsWhole(transcript.status);
+  const loading = transcript.status === "loading" && transcript.entries.length === 0;
+  let body: ReactNode;
+  if (loading) body = <JournalRowsSkeleton />;
+  else if (failed && transcript.entries.length === 0) {
+    body = (
+      <TranscriptReadError
+        error={transcript.error}
+        onRetry={transcript.retry}
+        retrying={transcript.retrying}
+        partial={false}
+      />
+    );
+  } else if (items.length === 0) {
+    body = (
+      <div className="flex h-full items-center justify-center py-10">
+        <EmptyState compact icon={ScrollText} message={t("log.empty")} />
+      </div>
+    );
+  } else if (shown.length === 0) {
+    body = (
+      <div className="flex h-full items-center justify-center py-10">
+        <EmptyState
+          compact
+          icon={SearchX}
+          message={t("log.noMatches")}
+          hint={t("log.noMatchesHint")}
+        >
+          <Button variant="ghost" size="sm" onClick={reset}>
+            {t("common:toolbar.clearAll")}
+          </Button>
+        </EmptyState>
+      </div>
+    );
+  } else {
+    body = (
+      <TranscriptView
+        blocks={blocks}
+        open={open}
+        onOpenChange={(id, next) => setOpen((prev) => ({ ...prev, [id]: next }))}
+        running={running}
+        focusEntryId={entryParam.value}
+        anchorEntryId={journalAnchor({ entry: entryParam.value, navigation, openedFromList })}
+        followTail={followTail}
+        onFollowTailChange={setFollowTail}
+        itemActions={itemActions}
+        aria-label={t("log.listLabel")}
+        className="flex-1 py-2"
+      />
+    );
+  }
+
   return (
-    <LogViewer
-      key={initialFilter ?? "all"}
-      entries={logs}
-      integrations={integrations}
-      isLoading={logsLoading}
-      focusError={run.status === "failed"}
-      live={(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status)}
-      headerActions={headerActions}
-      selectedEntryId={selectedEntry?.id ?? null}
-      onSelectEntry={selectEntry}
-      initialFocus={initialFilter}
-      inspector={
-        selectedEntry && (
-          <LogEntryInspector
-            entry={selectedEntry}
-            integrations={integrations}
-            onClose={entryParam.close}
-          />
-        )
-      }
-    />
+    <RunTranscriptScope run={run}>
+      <div className="min-w-0">
+        <ListToolbar
+          search={{ value: query, onChange: setQuery, placeholder: t("log.search") }}
+          filters={filterSpecs}
+          onReset={reset}
+          actions={
+            <div className="flex items-center gap-2">
+              {headerActions}
+              <PageActionsMenu>
+                <DropdownMenuItem
+                  disabled={!whole}
+                  onClick={() => void copy(transcriptAsText(shown, text.t))}
+                >
+                  {copied ? <Check /> : <Copy />}
+                  {copied ? t("common:btn.copied") : t("log.copyTranscript")}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={!whole} onClick={exportJson}>
+                  <Download />
+                  {t("log.exportJson")}
+                </DropdownMenuItem>
+                <DropdownMenuCheckboxItem
+                  closeOnClick
+                  checked={followTail}
+                  onCheckedChange={(checked) => setFollowTail(checked)}
+                >
+                  {t("log.autoScroll")}
+                </DropdownMenuCheckboxItem>
+              </PageActionsMenu>
+            </div>
+          }
+        />
+
+        {/* The Journal's own card: it ends where the page does, and its list scrolls inside it. */}
+        <div
+          ref={cardRef}
+          className="bg-card relative flex min-w-0 flex-col overflow-hidden rounded-lg border"
+          style={{ height: fillHeight }}
+        >
+          {failed && transcript.entries.length > 0 ? (
+            <TranscriptReadError
+              error={transcript.error}
+              onRetry={transcript.retry}
+              retrying={transcript.retrying}
+              partial
+            />
+          ) : null}
+          {body}
+          {running && !followTail && shown.length > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="absolute right-3 bottom-3 shadow-md"
+              onClick={() => setFollowTail(true)}
+            >
+              <ArrowDown />
+              {t("log.jumpToLatest")}
+            </Button>
+          )}
+        </div>
+
+        <Sheet open={!!selected} onOpenChange={(next) => !next && entryParam.close()}>
+          <SheetContent
+            side="right"
+            aria-describedby={undefined}
+            className="flex w-[min(92vw,36rem)] flex-col gap-3 overflow-y-auto p-4 sm:max-w-none"
+          >
+            <SheetTitle>{t("log.inspectorTitle")}</SheetTitle>
+            {selected && (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <CopyButton
+                    variant="text"
+                    label={t("log.copyEntry")}
+                    value={JSON.stringify(selected, null, 2)}
+                  />
+                  <CopyButton
+                    variant="text"
+                    label={t("log.copyLink")}
+                    getValue={() => entryLink(window.location.href, selected.id)}
+                  />
+                </div>
+                <JsonView value={selected} />
+              </>
+            )}
+          </SheetContent>
+        </Sheet>
+      </div>
+    </RunTranscriptScope>
   );
 }

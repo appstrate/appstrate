@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import type { ReactElement, ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import { ChatConversationList, ChatTransportProvider } from "@appstrate/module-chat/ui";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
@@ -14,17 +13,57 @@ import {
   ChatHostProvider,
   type ChatHost,
   type ChatTransport,
-  type ThreadItem,
 } from "../../../../../packages/module-chat/src/ui/runtime-context.ts";
 import { FileAttachment } from "../../../../../packages/module-chat/src/ui/file-attachment.tsx";
-import { ThreadRunLine } from "../../../../../packages/module-chat/src/ui/thread-run-line.tsx";
+import { ChatRunBlock } from "../../../../../packages/module-chat/src/ui/chat-run.tsx";
+import { runCallOf } from "@appstrate/ui/transcript/run-call";
+import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { render } from "../../test/render.tsx";
 import { ALL_SPACES, parseStudioSpace, runRest, studioPath } from "../../lib/addresses.ts";
 import { ConversationUsage } from "../../modules/chat/conversation-info.tsx";
 import { conversationStats } from "@appstrate/module-chat/conversation-stats";
-import { mergeTurnMetadata } from "@appstrate/core/chat-turn-metadata";
+import { createChatThread } from "@appstrate/module-chat/chat-thread";
 import chatFr from "../../locales/fr/chat.json";
 import i18n, { i18nReady } from "../../i18n.ts";
+
+/** A run the conversation launched, as the thread draws it: its call answered with `response`. */
+function runBlock(
+  response: unknown,
+  extra: Record<string, unknown> = {},
+  agent: { scope: string; name: string } = { scope: "@acme", name: "bot" },
+  aroundRunning = false,
+) {
+  const item: ToolCallItem = {
+    kind: "tool",
+    id: "tool:call_1",
+    entryId: "e_call",
+    responseEntryId: response === undefined ? null : "e_response",
+    callId: "call_1",
+    name: "run_and_wait",
+    arguments: agent,
+    lookup: false,
+    ...(response === undefined
+      ? {}
+      : {
+          response: {
+            type: "tool_call_response" as const,
+            id: "call_1",
+            response,
+            is_error: false,
+            ...extra,
+          },
+        }),
+    state: response === undefined ? "running" : "success",
+    live: false,
+  };
+  const call = runCallOf(item)!;
+  return (
+    <ChatRunBlock
+      props={{ item, call, open: false, aroundRunning, onOpenChange: () => {} }}
+      waitedOn={false}
+    />
+  );
+}
 
 function conversation(id: string, title: string, unread: boolean): SessionSummary {
   return {
@@ -179,14 +218,12 @@ describe("chat surfaces held to the caller's grants", () => {
     const card = (granted: string[]) =>
       render(
         <ChatHostProvider value={hostWith(granted)}>
-          <ThreadRunLine
-            toolCallId="call_1"
-            runId="run_1"
-            initialStatus="running"
-            initialPackageId="@acme/bot"
-            spaceId="spc_b"
-            phase="success"
-          />
+          {runBlock(
+            { id: "run_1", status: "running", packageId: "@acme/bot" },
+            { acted_space_ids: ["spc_b"] },
+            undefined,
+            true,
+          )}
         </ChatHostProvider>,
       );
 
@@ -194,14 +231,13 @@ describe("chat surfaces held to the caller's grants", () => {
     expect(denied).toContain("run.noAccess");
     expect(denied).not.toContain("shimmer-text");
     expect(denied).not.toContain('title="run.openPage"');
-    // A run out of reach has nothing to show in the panel either: its name is no button.
+    // A run out of reach has nothing to unfold either: its name is no button.
     expect(denied).not.toContain("<button");
 
     const granted = card(["runs:read"]);
     expect(granted).toContain("shimmer-text");
     expect(granted).toContain('title="run.openPage"');
     expect(granted).toContain('href="/o/acme/s/spc_b/agents/@acme/bot/runs/run_1"');
-    expect(granted).toContain("<button");
   });
 });
 
@@ -220,7 +256,8 @@ describe("chat run line", () => {
     ],
   };
   /** The line under a commands cache holding `agents`, keyed as `useChatCommands` reads it outside a transport. */
-  const card = (packageId: string | undefined) => {
+  const card = (packageId: `@${string}/${string}`) => {
+    const [scope, name] = packageId.split("/") as [string, string];
     const qc = new QueryClient();
     qc.setQueryData(["packages", "chat-commands", undefined, null], {
       skills: [],
@@ -228,114 +265,71 @@ describe("chat run line", () => {
     });
     return render(
       <ChatHostProvider value={hostWith(["runs:read"])}>
-        <ThreadRunLine
-          runId={undefined}
-          agentLabel="@acme/bot"
-          initialPackageId={packageId}
-          spaceId={agent.spaceId}
-          phase="running"
-        />
+        {runBlock(undefined, {}, { scope, name })}
       </ChatHostProvider>,
       { queryClient: qc },
     );
   };
 
-  it("stacks the agent's glyph after its name, its integrations left to the context panel", () => {
+  it("leads with the agent's glyph, its integrations left to the context panel", () => {
     const html = card("@acme/bot");
-    // The app's one stack, ringed in the card's colour.
-    expect(html).toContain('class="flex shrink-0 [--tile-ring:var(--card)]"');
-    expect(html).toContain("flex-row-reverse");
-    expect(html).toContain("bg-identity-pink-tile");
+    expect(html).toContain("bg-identity-");
     expect(html).not.toContain('data-testid="integration-logo-stack"');
   });
 
-  it("stacks the bot icon, and no logos, for an agent the commands do not hold", () => {
+  it("leads with the bot icon, and no logos, for an agent the commands do not hold", () => {
     const html = card("@inline/shadow");
     expect(html).toContain("lucide-bot");
     expect(html).not.toContain('data-testid="integration-logo-stack"');
   });
-
-  /** The first element under `node`, through every prop, whose props satisfy `match`. */
-  function findElement(
-    node: ReactNode,
-    match: (props: Record<string, unknown>) => boolean,
-  ): ReactElement<Record<string, unknown>> | undefined {
-    if (!node || typeof node !== "object") return undefined;
-    if (Array.isArray(node)) {
-      for (const child of node) {
-        const hit = findElement(child, match);
-        if (hit) return hit;
-      }
-      return undefined;
-    }
-    const el = node as ReactElement<Record<string, unknown>>;
-    if (!el.props) return undefined;
-    if (match(el.props)) return el;
-    // Through every prop, not only `children`: a line's control is one of its props.
-    for (const value of Object.values(el.props)) {
-      const hit = findElement(value as ReactNode, match);
-      if (hit) return hit;
-    }
-    return undefined;
-  }
-
-  it("opens its run in the host's panel on a click", () => {
-    const opened: ThreadItem[] = [];
-    function Probe() {
-      const tree = ThreadRunLine({
-        runId: "run_1",
-        initialStatus: "success",
-        agentLabel: "@acme/bot",
-        initialPackageId: "@acme/bot",
-        phase: "success",
-      });
-      const button = findElement(tree, (props) => typeof props.onClick === "function");
-      (button!.props.onClick as () => void)();
-      return null;
-    }
-    render(
-      <ChatHostProvider
-        value={{ ...hostWith(["runs:read"]), openThreadItem: (item) => opened.push(item) }}
-      >
-        <Probe />
-      </ChatHostProvider>,
-    );
-    expect(opened).toEqual([{ kind: "run", id: "run_1" }]);
-  });
 });
 
 describe("conversation sidebar usage", () => {
-  const session = (windowAssumed: boolean) =>
-    ({
-      messages: [
+  const session = { usage: {} } as unknown as Parameters<typeof ConversationUsage>[0]["session"];
+  /** One answered turn, measured against a window the model declared or not. */
+  const messages = (windowAssumed: boolean) =>
+    createChatThread()({
+      entries: [
         {
-          id: "a1",
+          id: "1",
+          turn_id: "trn_1",
+          kind: "message",
+          role: "user",
+          parts: [{ type: "text", content: "salut" }],
+        },
+        {
+          id: "2",
+          turn_id: "trn_1",
+          kind: "message",
           role: "assistant",
-          parts: [{ type: "text", text: "ok" }],
-          metadata: mergeTurnMetadata(undefined, {
-            finishReason: "stop",
-            stepCount: 1,
-            maxSteps: 16,
-            maxStepsReached: false,
-            modelId: "mdl_a",
-            modelLabel: "Model A",
+          parts: [{ type: "text", content: "ok" }],
+        },
+        {
+          id: "3",
+          turn_id: "trn_1",
+          kind: "step",
+          type: "turn_end",
+          level: "info",
+          data: {
+            finish_reason: "stop",
+            model_id: "mdl_a",
+            model_label: "Model A",
             context: {
               tokens: 64_000,
               window: 128_000,
-              compactAt: 100_000,
-              ...(windowAssumed ? { windowAssumed: true as const } : {}),
+              compact_at: 100_000,
+              ...(windowAssumed ? { window_assumed: true } : {}),
             },
-          }),
+          },
         },
       ],
-      usage: {},
-    }) as unknown as Parameters<typeof ConversationUsage>[0]["session"];
-  const usage = (assumed: boolean) => {
-    const conversation = session(assumed);
-    return (
-      <ConversationUsage session={conversation} stats={conversationStats(conversation.messages)} />
-    );
-  };
+      live: [],
+      pending: [],
+      running: false,
+    });
+  const usage = (assumed: boolean) => (
+    <ConversationUsage session={session} stats={conversationStats(messages(assumed))} />
+  );
 
   it("marks an assumed window with ≈ and says why", async () => {
     await i18nReady;

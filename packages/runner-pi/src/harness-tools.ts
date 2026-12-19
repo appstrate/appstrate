@@ -8,12 +8,12 @@
  * ({@link buildPublishFileExtension}), registered around an injected HTTP
  * uploader.
  *
- * Event delivery: the runner passes each extension an `emit` function that
- * stamps the event's `runId` and `timestamp` and writes it to the run's event
- * sink; a successful call awaits it before returning, so the event is settled
- * before the run can finalize. A refused call throws (Pi's tool-error signal,
- * see `pi-tool-result.ts`) and emits nothing, so the `output` early stop
- * never fires on it.
+ * Delivery: the runner passes each extension an `emit` function that records
+ * the call's step (`output`, `file_published`) in the run's transcript; a
+ * successful call awaits it before returning, so the step is settled before
+ * the run can finalize. A refused call throws (Pi's tool-error signal, see
+ * `pi-tool-result.ts`) and emits nothing, so the `output` early stop never
+ * fires on it.
  */
 
 import { asJSONSchemaObject } from "@appstrate/core/form";
@@ -21,27 +21,21 @@ import { compileCached } from "@appstrate/core/schema-validation";
 import type { RunAndWaitFile } from "@appstrate/core/run-and-wait-client";
 import { unsafeSchema, type ExtensionAPI, type ExtensionFactory } from "./pi-sdk.ts";
 import type { PiToolResult } from "./pi-tool-result.ts";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
+import type { TranscriptStepEntry } from "./transcript/driver.ts";
 
 /** Name of the `output` tool. */
 export const OUTPUT_TOOL_NAME = "output";
 
-/**
- * A canonical run event produced by a harness tool call: `output.emitted`
- * (`output`) or `file.published` (`publish_file`).
- */
-export interface HarnessToolEvent {
-  type: "output.emitted" | "file.published";
-  [k: string]: unknown;
-}
-
-type Emit = (event: HarnessToolEvent) => Promise<void>;
+/** Records the step of a successful harness tool call. */
+type Emit = (step: TranscriptStepEntry) => Promise<void>;
 
 interface HarnessTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  /** Returns the event to emit and the reply text; throws to refuse the call. */
-  call: (args: Record<string, unknown>) => Promise<{ event: HarnessToolEvent; reply: string }>;
+  /** Returns the step to record and the reply text; throws to refuse the call. */
+  call: (args: Record<string, unknown>) => Promise<{ step: TranscriptStepEntry; reply: string }>;
 }
 
 function harnessToolExtension(tool: HarnessTool, emit: Emit): ExtensionFactory {
@@ -52,8 +46,8 @@ function harnessToolExtension(tool: HarnessTool, emit: Emit): ExtensionFactory {
       description: tool.description,
       parameters: unsafeSchema<Record<string, unknown>>(tool.inputSchema),
       async execute(_toolCallId, params): Promise<PiToolResult> {
-        const { event, reply } = await tool.call((params ?? {}) as Record<string, unknown>);
-        await emit(event);
+        const { step, reply } = await tool.call((params ?? {}) as Record<string, unknown>);
+        await emit(step);
         return { content: [{ type: "text", text: reply }], details: undefined };
       },
     });
@@ -63,8 +57,8 @@ function harnessToolExtension(tool: HarnessTool, emit: Emit): ExtensionFactory {
 /**
  * Build the `output` Pi extension for an agent that declares `outputSchema`:
  * the schema becomes the `data` argument schema (the model sees it in the tool
- * definition), every call is validated against it, and a valid call emits the
- * `output.emitted` run event. The agent must call it exactly once.
+ * definition), every call is validated against it, and a valid call records
+ * the `output` step `{ output }`. The agent must call it exactly once.
  */
 export function buildOutputExtension(
   outputSchema: Record<string, unknown>,
@@ -124,7 +118,7 @@ export function buildOutputExtension(
           );
         }
         return {
-          event: { type: "output.emitted", data },
+          step: transcriptStep("output", "info", { output: data }),
           reply: "Output recorded",
         };
       },
@@ -142,33 +136,20 @@ export interface PublishedFile extends RunAndWaitFile {
   sha256: string;
 }
 
-/** The canonical `file.published` run event for a stored file. */
-interface FilePublishedEvent extends HarnessToolEvent {
-  type: "file.published";
-  fileId: string;
-  uri: string;
-  name: string;
-  mime: string;
-  size: number;
-  sha256: string;
-}
-
 /**
- * Build the canonical `file.published` run event from an uploaded file's
- * metadata. Single builder shared by every producer — the `publish_file` tool
- * ({@link buildPublishFileExtension}) and the runtime's end-of-run `outputs/`
- * sweep — so the event's field set is defined once.
+ * The `file_published` step of a stored file. Single builder shared by every
+ * producer — the `publish_file` tool ({@link buildPublishFileExtension}) and the
+ * end-of-run `outputs/` sweep — so the step's keys are defined once.
  */
-export function filePublishedEvent(file: PublishedFile): FilePublishedEvent {
-  return {
-    type: "file.published",
-    fileId: file.id,
+export function filePublishedStep(file: PublishedFile): TranscriptStepEntry {
+  return transcriptStep("file_published", "info", {
+    file_id: file.id,
     uri: file.uri,
     name: file.name,
     mime: file.mime,
     size: file.size,
     sha256: file.sha256,
-  };
+  });
 }
 
 /**
@@ -180,8 +161,8 @@ export type FileUploader = (path: string, name?: string) => Promise<PublishedFil
 
 /**
  * Build the `publish_file` Pi extension around an injected
- * {@link FileUploader}: the call performs the upload, then emits the canonical
- * `file.published` event so ingestion persists a run_log. An upload failure
+ * {@link FileUploader}: the call performs the upload, then records its
+ * `file_published` step. An upload failure
  * (cap / quota / HTTP) refuses the call with a clear message the agent can
  * react to.
  */
@@ -229,7 +210,7 @@ export function buildPublishFileExtension(uploader: FileUploader, emit: Emit): E
           const message = err instanceof Error ? err.message : String(err);
           throw new Error(`Failed to publish '${path}': ${message}`, { cause: err });
         }
-        return { event: filePublishedEvent(file), reply: `Published ${file.name} → ${file.uri}` };
+        return { step: filePublishedStep(file), reply: `Published ${file.name} → ${file.uri}` };
       },
     },
     emit,

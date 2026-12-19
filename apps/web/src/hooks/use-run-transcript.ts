@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  useRunTranscript,
+  type RunTranscriptPageReader,
+} from "@appstrate/ui/transcript/run-transcript";
+import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
+import type { TranscriptText } from "@appstrate/ui/transcript/transcript-text";
+import { usePublishedFiles } from "@appstrate/ui/transcript/published-files";
+import type { NestedRunHost } from "@appstrate/ui/transcript/nested-run-host";
+import { client } from "../api/client";
+import { ApiError } from "../api/errors";
+import { invalidateOrgDetail, invalidatePaths, runKeys } from "../lib/query-keys";
+import { scopeHeader } from "../lib/scoping-headers";
+import { useViewAsHeader } from "../stores/view-as-store";
+import { runRest } from "../lib/addresses";
+import { endPreviewIfRefused } from "../lib/view-as-refusal";
+import { useReachableSpaceLink } from "./use-can-reach";
+import { useCurrentOrgId, useStudioPath } from "./use-scope";
+
+/** The words a transcript is drawn with: the `chat` namespace its keys name, in the reader's language. */
+export function useTranscriptWords(): TranscriptText {
+  const { t, i18n } = useTranslation("chat");
+  return useMemo(
+    () => ({
+      t: (key: string, params?: Record<string, string | number>) => t(key, params ?? {}),
+      locale: i18n.language,
+    }),
+    [t, i18n.language],
+  );
+}
+
+/** A page of a run's transcript through the typed client; a run the reader cannot see is `null`. */
+export const readRunTranscriptPage: RunTranscriptPageReader = async (runId, query, scope) => {
+  try {
+    const { data } = await client.GET("/api/runs/{id}/transcript", {
+      params: {
+        path: { id: runId },
+        query: { ...(query.after ? { after: query.after } : {}), limit: query.limit },
+        header: scopeHeader(scope),
+      },
+    });
+    return data ?? null;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+};
+
+/** Run `runId`'s transcript, read in `spaceId` (the run's own space), live while mounted. */
+export function useRunTranscriptIn(
+  runId: string | null | undefined,
+  spaceId: string | null | undefined,
+): TranscriptReading {
+  const orgId = useCurrentOrgId();
+  const viewAs = useViewAsHeader();
+  return useRunTranscript(orgId && spaceId && runId ? runId : null, {
+    orgId: orgId ?? "",
+    spaceId: spaceId ?? "",
+    viewAs,
+    readPage: readRunTranscriptPage,
+    onStreamRejected: endPreviewIfRefused,
+  });
+}
+
+/**
+ * Where the runs a transcript names are read, a run in `spaceId` (the transcript's own space) by
+ * default, and their pages; `null` outside an organization.
+ */
+export function useNestedRunHost(spaceId: string | null | undefined): NestedRunHost | null {
+  const orgId = useCurrentOrgId();
+  const viewAs = useViewAsHeader();
+  const linkInSpace = useReachableSpaceLink();
+  const studio = useStudioPath();
+  return useMemo(
+    () =>
+      orgId && spaceId
+        ? {
+            orgId,
+            spaceId,
+            viewAs,
+            readPage: readRunTranscriptPage,
+            onStreamRejected: endPreviewIfRefused,
+            runHref: ({ runId, spaceId: runSpace, packageId }) =>
+              (packageId && linkInSpace(studio(runRest(packageId, runId)), runSpace)) || undefined,
+          }
+        : null,
+    [orgId, spaceId, viewAs, linkInSpace, studio],
+  );
+}
+
+/**
+ * Re-reads what a published file moves (the file lists, the run's file counts, the organization's
+ * storage use) each time the transcript gains a `file_published` step after it was first read.
+ */
+export function useRefreshOnPublishedFiles(
+  transcript: TranscriptReading,
+  runId: string | undefined,
+  spaceId: string | null | undefined,
+) {
+  const qc = useQueryClient();
+  const orgId = useCurrentOrgId();
+  usePublishedFiles(transcript, () => {
+    void invalidatePaths(qc, ["/api/files"]);
+    void qc.invalidateQueries({ queryKey: runKeys.detail(orgId, spaceId, runId) });
+    void invalidateOrgDetail(qc);
+  });
+}

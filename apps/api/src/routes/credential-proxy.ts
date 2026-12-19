@@ -7,8 +7,8 @@
  * Appstrate, on one of two paths. A remote runner executing a run (the CLI's
  * `RemoteAppstrateIntegrationResolver`, a GitHub Action, a third-party agent)
  * names it with `X-Run-Id`; a script, a CLI command or a code agent calling
- * outside any run names none. In-container runs reach the same credential-proxy
- * core via the sidecar's MCP `{ns}__api_call` tools instead.
+ * outside any run names none. A run the platform executes reaches the same
+ * credential-proxy core in-process, through its `{ns}__api_call` tools.
  *
  * `GET /api/credential-proxy/connections` lists what the caller reaches outside
  * a run. `GET /api/credential-proxy/tools` lists every tool the caller may call

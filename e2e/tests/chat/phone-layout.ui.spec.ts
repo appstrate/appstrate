@@ -2,6 +2,12 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
+import {
+  assistantText,
+  mockTranscript,
+  turnEnd,
+  userEntry,
+} from "../../helpers/chat-transcript.ts";
 
 test.use({ hasTouch: true });
 
@@ -18,21 +24,11 @@ test("chat fields stay legible in both orientations and the search sheet fits th
   expect(other.status()).toBe(201);
   const destination = await other.json();
   // Exercise the real Markdown renderer with a saved answer, without a model call.
-  await page.route(`**/api${sessions}/${id}`, async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({
-      response,
-      json: {
-        ...(await response.json()),
-        messages: [
-          {
-            id: "answer",
-            content: { role: "assistant", parts: [{ type: "text", text: "```ts\n42\n```" }] },
-          },
-        ],
-      },
-    });
-  });
+  await mockTranscript(page, browserCtx.org.orgId, id, [
+    userEntry(1, "Montre le code"),
+    assistantText(2, "```ts\n42\n```"),
+    turnEnd(3),
+  ]);
   await page.setViewportSize({ width: 844, height: 390 });
   const a = addressesOf(browserCtx.org);
   await page.goto(a.chat(ALL_SPACES, id));

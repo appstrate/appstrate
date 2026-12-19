@@ -22,7 +22,7 @@ import { encryptCredentialEnvelope } from "@appstrate/connect";
 import type { ResolvedConnectionMap } from "@appstrate/core/integration";
 
 import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
-import { buildPlatformSystemPrompt } from "../../../src/services/run-launcher/prompt-builder.ts";
+import { buildPlatformPrompt } from "../../../src/services/run-launcher/prompt-builder.ts";
 import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
@@ -185,7 +185,9 @@ describe("resolveIntegrationSpawns — one spec per bound connection", () => {
       integrations: specs,
     } as Partial<AppstrateRunPlan> as AppstrateRunPlan;
 
-    const prompt = buildPlatformSystemPrompt({ runId: "run_test", input: {} }, plan);
+    const { systemPrompt: prompt } = buildPlatformPrompt({ runId: "run_test", input: {} }, plan, {
+      sandboxReadTool: "sandbox__read",
+    });
     expect(prompt.split(`<name>${INTEG}</name>`)).toHaveLength(2);
     expect(prompt).not.toContain("## Unavailable Integrations");
   });

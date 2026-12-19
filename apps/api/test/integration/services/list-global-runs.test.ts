@@ -162,7 +162,7 @@ describe("listGlobalRuns", () => {
       userId: ctx.user.id,
     });
     const linked = await seedPackageRun();
-    await db.update(runs).set({ chatSessionId: ownSessionId }).where(eq(runs.id, linked.id));
+    await db.update(runs).set({ originChatSessionId: ownSessionId }).where(eq(runs.id, linked.id));
     await seedPackageRun();
 
     const result = await listSpaceRuns(

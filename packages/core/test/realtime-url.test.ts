@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { realtimeOrgUrl, realtimeRunsUrl } from "../src/realtime-url.ts";
+import { realtimeOrgUrl, realtimeRunsUrl, realtimeTranscriptUrl } from "../src/realtime-url.ts";
 
 describe("realtimeRunsUrl", () => {
   it("builds the space stream with only the channels asked for", () => {
@@ -16,12 +16,9 @@ describe("realtimeRunsUrl", () => {
         orgId: "org_1",
         spaceId: "spc_1",
         runId: "run/1",
-        verbose: true,
-        channels: ["run_update", "run_log"],
+        channels: ["run_update", "run_metric"],
       }),
-    ).toBe(
-      "/api/realtime/runs/run%2F1?orgId=org_1&spaceId=spc_1&verbose=true&channels=run_update%2Crun_log",
-    );
+    ).toBe("/api/realtime/runs/run%2F1?orgId=org_1&spaceId=spc_1&channels=run_update%2Crun_metric");
   });
 
   it("carries a role preview as view_as and nothing when there is none", () => {
@@ -50,5 +47,19 @@ describe("realtimeOrgUrl", () => {
 
   it("encodes the organization id and sends no query when there is nothing to send", () => {
     expect(realtimeOrgUrl({ orgId: "org/1", viewAs: null })).toBe("/api/orgs/org%2F1/realtime");
+  });
+});
+
+describe("realtimeTranscriptUrl", () => {
+  it("names a run with the space it is read in, and resumes after the entry held", () => {
+    expect(
+      realtimeTranscriptUrl({ runId: "run_1", orgId: "org_1", spaceId: "spc_1", after: "42" }),
+    ).toBe("/api/realtime/transcript?runId=run_1&orgId=org_1&spaceId=spc_1&after=42");
+  });
+
+  it("names a conversation by chat_session_id, from the first entry when none is held", () => {
+    expect(
+      realtimeTranscriptUrl({ chatSessionId: "chs_1", orgId: "org_1", after: null, viewAs: "x" }),
+    ).toBe("/api/realtime/transcript?chat_session_id=chs_1&orgId=org_1&view_as=x");
   });
 });

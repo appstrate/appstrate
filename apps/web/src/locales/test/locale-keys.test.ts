@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, relative } from "node:path";
 import { CREDENTIAL_DEATH_CAUSES } from "@appstrate/core/sidecar-types";
 import type { ScheduleWireDto } from "@appstrate/shared-types";
+import { ARTIFACT_FAILURE_CODES, artifactFailureCodeKey } from "../../components/run-artifacts.ts";
 
 /**
  * These three guards read every source file of three workspaces on each run.
@@ -266,9 +267,11 @@ const DYNAMIC_KEY_PREFIXES = [
   "apiError.", // lib/mutation-error.ts — refusalMessage(), one key per server refusal code
   "chat:skills.load.live.", // packages/module-chat/src/ui/skill-load.tsx — one live line per load state
   "chat:skills.state.refused.", // packages/module-chat/src/ui/skills-picker.tsx — one per refusal
-  "chat:tool.name.", // packages/module-chat/src/ui/tool-presentation.ts — showCall(), one per MCP tool
-  "chat:tool.tag.", // packages/module-chat/src/ui/tool-presentation.ts — showCall(), one per OpenAPI tag (tied to the catalog by apps/api mcp presentation.test.ts)
-  "chat:tool.verb.", // packages/module-chat/src/ui/tool-presentation.ts — showCall(), one per HTTP method
+  "chat:tool.name.", // packages/ui/src/transcript/tool-presentation.ts — showCall(), one per MCP tool
+  "chat:tool.tag.", // packages/ui/src/transcript/tool-presentation.ts — showCall(), one per OpenAPI tag (tied to the catalog by apps/api mcp presentation.test.ts)
+  "chat:tool.verb.", // packages/ui/src/transcript/tool-presentation.ts — showCall(), one per HTTP method
+  "chat:transcript.error_category.", // packages/ui/src/transcript/transcript-rows.ts — stepText(), one per model error category
+  "chat:transcript.role.", // packages/ui/src/transcript/message-block.tsx — t(`transcript.role.${role}`)
   "common:status.", // components/status-badge.tsx — t(`status.${status}`)
   "settings:creation.chat.draft.", // lib/creation-handoff.ts — buildChatCreationDraft(), one per package type
   "settings:creation.title.", // components/creation-handoff-modal.tsx — one per package type
@@ -284,8 +287,7 @@ const DYNAMIC_KEY_PREFIXES = [
   "integration.connect.handoff.", // components/integration-connect/handoff-steps.tsx — stepLabel()/stepNote()
   "integration.structure.type.", // components/package-detail/integration-structure.tsx
   "integrations.source.", // components/integration-source-label.tsx — one per source_kind
-  "log.level.", // components/log-viewer.tsx — t(`log.level.${value}`)
-  "log.type.", // components/log-viewer.tsx — t(`log.type.${value}`)
+  "log.kind.", // components/run-detail/run-execution-view.tsx — t(`log.kind.${value}`), one per TRANSCRIPT_FILTERS
   "models.generation.levels.", // packages/ui — model-generation-labels.ts buildGenerationLabels()
   "notifications.credentialCause.", // lib/notification-row.ts — one per credential_needs_reconnection cause
   "oauthClients.scopeLabels.", // modules/oidc/components/oauth-client-form-modal.tsx
@@ -444,6 +446,17 @@ describe("credential death causes", () => {
       const common = bundle.get("common")!;
       for (const cause of CREDENTIAL_DEATH_CAUSES) {
         expect(common[`notifications.credentialCause.${cause}`]).toBeTruthy();
+      }
+    }
+  });
+});
+
+describe("artifact failure codes", () => {
+  it("each have a sentence in en and fr", () => {
+    for (const bundle of [en, fr]) {
+      const agents = bundle.get("agents")!;
+      for (const code of ARTIFACT_FAILURE_CODES) {
+        expect(agents[artifactFailureCodeKey(code)]).toBeTruthy();
       }
     }
   });

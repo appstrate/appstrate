@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "bun:test";
+import {
+  chatSourceOf,
+  convertChatMessage,
+  createChatThread,
+  replyItems,
+  turnEndOf,
+  type AssistantThreadMessage,
+  type ChatThreadMessage,
+} from "../src/ui/chat-thread.ts";
+import { EMPTY_TRANSCRIPT, transcriptReducer } from "@appstrate/ui/transcript/state";
+import {
+  assistantEntry,
+  stepEntry,
+  threadOf,
+  toolCallPart,
+  toolEntry,
+  toolResponsePart,
+  turnEndEntry,
+  userEntry,
+} from "./thread-fixture.tsx";
+
+const reply = (messages: readonly ChatThreadMessage[], index: number) =>
+  messages[index] as AssistantThreadMessage;
+
+/** The converted content of the reply at `index`. */
+function contentOf(messages: readonly ChatThreadMessage[], index: number) {
+  const converted = convertChatMessage(messages[index]!);
+  return typeof converted.content === "string" ? [] : converted.content;
+}
+
+describe("createChatThread", () => {
+  it("groups a turn's entries into the reply its turn_end closes", () => {
+    const messages = threadOf([
+      userEntry("1", "bonjour"),
+      assistantEntry("2", [toolCallPart("c1", "search")]),
+      toolEntry("3", [toolResponsePart("c1", { hits: 1 })]),
+      assistantEntry("4", "voilà"),
+      turnEndEntry("5", { model_id: "mdl_a" }),
+      userEntry("6", "merci"),
+    ]);
+    expect(messages.map(({ id, role }) => [id, role])).toEqual([
+      ["1", "user"],
+      ["reply:1", "assistant"],
+      ["6", "user"],
+    ]);
+    expect(reply(messages, 1).entries.map(({ id }) => id)).toEqual(["2", "3", "4", "5"]);
+    expect(turnEndOf(messages[1])?.modelId).toBe("mdl_a");
+    expect(turnEndOf(messages[0])).toBeNull();
+  });
+
+  it("makes a reply of its own of entries no user message precedes (a run's notice)", () => {
+    const messages = threadOf([assistantEntry("1", "le run est fini"), turnEndEntry("2")]);
+    expect(messages.map(({ id }) => id)).toEqual(["reply:start"]);
+  });
+
+  it("returns a message equal to the one built before as that same object", () => {
+    const build = createChatThread();
+    const entries = [userEntry("1", "a"), assistantEntry("2", "b"), turnEndEntry("3")];
+    const first = build({ entries, live: [], pending: [], running: false });
+    const second = build({
+      entries: [...entries, userEntry("4", "c")],
+      live: [],
+      pending: [],
+      running: true,
+    });
+    expect(second[0]).toBe(first[0]!);
+    expect(second[1]).toBe(first[1]!);
+    expect(second).toHaveLength(4);
+  });
+
+  it("shows a sent message until its stored entry arrives, then the entry alone", () => {
+    const pending = [
+      { localId: "local_1", parts: [{ type: "text" as const, content: "x" }], userEntryId: "7" },
+    ];
+    expect(threadOf([], { pending }).map(({ id }) => id)).toEqual(["local_1"]);
+    expect(threadOf([userEntry("7", "x")], { pending }).map(({ id }) => id)).toEqual(["7"]);
+  });
+
+  it("answers a refused send with a reply that carries its refusal and runs no more", () => {
+    const refusal = { status: 429, code: "rate_limited" };
+    const messages = threadOf([], {
+      pending: [
+        { localId: "l1", parts: [{ type: "text", content: "x" }], userEntryId: null, refusal },
+      ],
+      running: true,
+    });
+    expect(messages.map(({ id }) => id)).toEqual(["l1", "reply:l1"]);
+    expect(convertChatMessage(messages[1]!).status).toEqual({
+      type: "incomplete",
+      reason: "error",
+      error: refusal as never,
+    });
+  });
+
+  it("draws the reply in flight running, its live message after what it stored", () => {
+    const live = [
+      {
+        key: "k1",
+        seq: 1,
+        parts: [
+          { index: 1, type: "tool_call" as const, content: '{"q":', id: "c2", name: "search" },
+          { index: 0, type: "text" as const, content: "je cherche" },
+        ],
+      },
+    ];
+    const messages = threadOf([userEntry("1", "cherche"), assistantEntry("2", "d'abord")], {
+      live: live as never,
+      running: true,
+    });
+    expect(reply(messages, 1).running).toBe(true);
+    expect(convertChatMessage(messages[1]!).status).toEqual({ type: "running" });
+    expect(contentOf(messages, 1)).toEqual([
+      { type: "text", text: "d'abord" },
+      { type: "text", text: "je cherche" },
+      { type: "data-item", data: { id: "tool:c2" } },
+    ]);
+  });
+
+  it("draws a running reply with nothing stored yet under the id its first entry keeps", () => {
+    const messages = threadOf([userEntry("1", "salut")], { running: true });
+    expect(messages.map(({ id }) => id)).toEqual(["1", "reply:1"]);
+    expect(threadOf([userEntry("1", "salut"), assistantEntry("2", "…")]).at(-1)?.id).toBe(
+      "reply:1",
+    );
+  });
+});
+
+describe("convertChatMessage", () => {
+  it("converts a user message: text, agent launch, files as attachments", () => {
+    const [message] = threadOf([
+      userEntry("1", [
+        { type: "text", content: "lance-le" },
+        { type: "agent_launch", name: "report", title: "Rapport", instructions: "…" },
+        {
+          type: "file",
+          uri: "appfile://file_abcd1234",
+          mime_type: "image/png",
+          name: "a.png",
+          spaceId: "spc_me",
+        },
+        { type: "integration_resumed", packageId: "@acme/gmail" },
+      ]),
+    ]);
+    const converted = convertChatMessage(message!);
+    expect(converted.content).toEqual([
+      { type: "text", text: "lance-le" },
+      { type: "data-agent-prompt", data: { name: "report", title: "Rapport" } },
+    ]);
+    expect(converted.attachments as unknown).toEqual([
+      {
+        id: "1:2",
+        type: "image",
+        name: "a.png",
+        contentType: "image/png",
+        status: { type: "complete" },
+        content: [
+          {
+            type: "file",
+            data: "appfile://file_abcd1234",
+            mimeType: "image/png",
+            filename: "a.png",
+            spaceId: "spc_me",
+          },
+        ],
+      },
+    ]);
+    // The resume is read off the source message.
+    expect(chatSourceOf(message)).toBe(message!);
+  });
+
+  it("converts a reply to one part per item, in order: a text as its text", () => {
+    const call = toolCallPart(
+      "c1",
+      "invoke_operation",
+      { operation_id: "listRuns" },
+      { lookup: true },
+    );
+    const response = toolResponsePart("c1", { ok: true }, { duration_ms: 12 });
+    const messages = threadOf([
+      userEntry("1", "liste"),
+      assistantEntry("2", [{ type: "reasoning", content: "hmm" }, call]),
+      toolEntry("3", [response]),
+      assistantEntry("4", "fait"),
+      turnEndEntry("5"),
+    ]);
+    const items = replyItems(reply(messages, 1));
+    expect(items.map((item) => item.kind)).toEqual(["reasoning", "tool", "message"]);
+    expect(contentOf(messages, 1)).toEqual([
+      { type: "data-item", data: { id: "2:0" } },
+      { type: "data-item", data: { id: "tool:c1" } },
+      { type: "text", text: "fait" },
+    ]);
+    const tool = items[1];
+    expect(tool?.kind === "tool" && tool.lookup && tool.response?.duration_ms).toBe(12);
+    expect(convertChatMessage(messages[1]!).status).toEqual({ type: "complete", reason: "stop" });
+  });
+
+  it("keeps a blank text's place, which assistant-ui would drop", () => {
+    const messages = threadOf([
+      userEntry("1", "go"),
+      assistantEntry("2", [{ type: "text", content: " \n" }]),
+      assistantEntry("3", "fin"),
+      turnEndEntry("4"),
+    ]);
+    expect(contentOf(messages, 1)).toEqual([
+      { type: "data-item", data: { id: "2:0" } },
+      { type: "text", text: "fin" },
+    ]);
+  });
+
+  it("builds a reply's items once per message", () => {
+    const messages = threadOf([userEntry("1", "go"), assistantEntry("2", "ok"), turnEndEntry("3")]);
+    expect(replyItems(reply(messages, 1))).toBe(replyItems(reply(messages, 1)));
+  });
+
+  it("keeps a call without response running while the turn runs", () => {
+    const messages = threadOf(
+      [userEntry("1", "lance"), assistantEntry("2", [toolCallPart("c1", "run_and_wait", "raw")])],
+      { running: true },
+    );
+    const [item] = replyItems(reply(messages, 1));
+    expect(item).toMatchObject({ kind: "tool", callId: "c1", state: "running" });
+    expect(convertChatMessage(messages[1]!).status).toEqual({ type: "running" });
+  });
+
+  it("draws every step where it happened, the turn's own end left out", () => {
+    const messages = threadOf([
+      userEntry("1", "go"),
+      stepEntry("2", "compaction", { summary: "…", tokens_before: 9000 }),
+      stepEntry("3", "warning", {}, "warn"),
+      stepEntry("4", "log", { message: "bookkeeping" }),
+      stepEntry("5", "error", { error_category: "rate_limited", retryable: true }, "error"),
+      turnEndEntry("6"),
+    ]);
+    expect(replyItems(reply(messages, 1)).map((item) => item.id)).toEqual(["2", "3", "4", "5"]);
+  });
+
+  it("leaves a failed turn's own error to the message's error, never a step", () => {
+    const messages = threadOf([
+      userEntry("1", "go"),
+      stepEntry("2", "error", { error_category: "rate_limited", retryable: true }, "error"),
+      turnEndEntry("3", { finish_reason: "error", error_category: "rate_limited" }),
+    ]);
+    expect(contentOf(messages, 1)).toEqual([]);
+    expect(convertChatMessage(messages[1]!).status).toEqual({
+      type: "incomplete",
+      reason: "error",
+    });
+  });
+
+  it("says a stopped turn was stopped in its status", () => {
+    const messages = threadOf([
+      userEntry("1", "go"),
+      assistantEntry("2", "début"),
+      turnEndEntry("3", { finish_reason: "cancelled" }),
+    ]);
+    expect(contentOf(messages, 1)).toEqual([{ type: "text", text: "début" }]);
+    expect(convertChatMessage(messages[1]!).status).toEqual({
+      type: "incomplete",
+      reason: "cancelled",
+    });
+  });
+});
+
+describe("a reply whose settled frame was lost", () => {
+  it("is not running once its stored entry arrived and the server says idle", () => {
+    const state = [
+      {
+        type: "partial" as const,
+        partial: {
+          turn_id: "trn_1",
+          message: "m1",
+          seq: 1,
+          parts: [{ index: 0, type: "text" as const, content: "Sal" }],
+        },
+      },
+      {
+        type: "entries" as const,
+        entries: [
+          userEntry("1", "salut"),
+          assistantEntry("2", "Salut", { message: "m1" }),
+          turnEndEntry("3"),
+        ],
+      },
+    ].reduce(transcriptReducer, EMPTY_TRANSCRIPT);
+    expect(state.live).toEqual([]);
+    const messages = createChatThread()({
+      entries: state.entries,
+      live: state.live,
+      pending: [],
+      running: false,
+    });
+    expect(reply(messages, 1).running).toBe(false);
+    expect(messages).toHaveLength(2);
+  });
+});

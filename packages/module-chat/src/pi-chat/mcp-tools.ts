@@ -8,16 +8,17 @@
  * the platform with the caller's own permissions, through the one door every
  * MCP client uses.
  *
- * Unlike the runtime container (which forwards a FIXED descriptor set), the chat
- * discovers the server's tools dynamically via `listTools()` and registers one
- * forwarding Pi tool per advertised tool. `run_and_wait` gets a bespoke
- * extension that streams a LIVE preliminary run card into the UI stream (the
- * run id appears the moment the run is launched, then the card updates as the
- * run progresses) while the tool result stays blocked on completion — the same
- * behaviour the live run card needs. `read_resource` reads a resource of the
- * platform server (a skill's files, by `skill://` URI) through `resources/read`.
+ * The chat discovers the server's tools via `listTools()` (or its cached surface) and hands them
+ * to the wrapper every loop's tools go through (`toolSourceFactories`), as one tool source: one
+ * forwarding Pi tool per advertised tool, its result finished by the chat (spaces, connect
+ * offers, the turn's large results, images). `run_and_wait` gets a bespoke
+ * extension bounded by the turn's deadline, its result blocked on the run's completion (the
+ * platform records the run in the turn's transcript at launch). `read_resource` reads a large result the turn kept by
+ * range or pattern, and any other resource of the platform server (a skill's files, by
+ * `skill://` URI) through `resources/read`.
  */
 
+import { withChatToolCall, type ChatTurnRef } from "../launch-origin.ts";
 import type { InlineRunModel } from "@appstrate/core/run-and-wait-client";
 import {
   ACTIVE_SPACES_META_KEY,
@@ -28,15 +29,21 @@ import {
   type NamedSpace,
 } from "@appstrate/core/mcp-spaces";
 import { canComposeInline, canRunAgents } from "@appstrate/core/permissions";
-import { assistantVisibleMcpResult, mirrorStructuredContent } from "@appstrate/core/mcp-result";
+import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
+import {
+  CHAT_TURN_DEADLINE_MS,
+  formatTurnBudgetNote,
+  turnBudgetNoteBlock,
+} from "@appstrate/core/chat-turn-metadata";
 import {
   isLookupTool,
   readToolPresentation,
   TOOL_PRESENTATION_META_KEY,
   type ToolPresentation,
 } from "@appstrate/core/mcp-presentation";
-import { formatTurnBudgetNote, turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { parseSkillUri, SKILL_URI_PREFIX } from "@appstrate/core/skill-address";
+import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
+import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import {
   createMcpHttpClient,
   RESOURCE_BLOB_MAX_BYTES,
@@ -44,11 +51,24 @@ import {
   RESOURCE_TEXT_MAX_BYTES,
   isRelayedResult,
   type AppstrateMcpClient,
+  type CallToolResult,
+  type Tool,
 } from "@appstrate/mcp-transport";
-import { unsafeSchema, type ExtensionAPI, type ExtensionFactory } from "@appstrate/runner-pi";
-import type { UIMessageChunk } from "ai";
+import {
+  mcpContentToPi,
+  toolSourceFactories,
+  unsafeSchema,
+  type ExtensionAPI,
+  type ExtensionFactory,
+  type ToolSource,
+  type ToolSourceFinishContext,
+} from "@appstrate/runner-pi";
+import {
+  READ_RESOURCE_TOOL,
+  readResourceToolFactory,
+} from "@appstrate/runner-pi/read-resource-tool";
 import { fileTypeFromBuffer } from "file-type";
-import { dispatchSpace, stripMcpToolPrefix } from "./ui-stream-mapper.ts";
+import { dispatchSpace, stripMcpToolPrefix } from "./tool-response.ts";
 import {
   mergeConnectOffers,
   offerScopeOf,
@@ -63,9 +83,14 @@ import { isRasterImageMime, normalizeMime } from "@appstrate/core/mime";
 import type { FileDelivery } from "../file-input.ts";
 import type { TurnPdfInput } from "./native-pdf.ts";
 import { platformMcpSurfaceCache, type PlatformMcpSurface } from "./mcp-surface-cache.ts";
+import type { TurnLargeResults } from "./large-results.ts";
+import {
+  LINKED_SUMMARY_FIELD,
+  linkedResultSummary,
+  type LinkedResultSummary,
+} from "@appstrate/ui/transcript/tool-result";
 
 const RUN_AND_WAIT_TOOL = "run_and_wait";
-const READ_RESOURCE_TOOL = "read_resource";
 
 /** Pi `AgentToolResult`-shaped payload (text content + structured details). */
 interface PiToolResult {
@@ -101,6 +126,11 @@ interface PiToolResult {
   relayed?: true;
   /** The platform's `readToolPresentation`: the UI stream's metadata, never the model's. */
   presentation?: ToolPresentation;
+  /**
+   * What the UI reads of the outcome of a result whose text the turn kept behind a link, read
+   * before the link: its status and failure. Persisted with the output; never the model's.
+   */
+  [LINKED_SUMMARY_FIELD]?: LinkedResultSummary;
 }
 
 /**
@@ -109,7 +139,7 @@ interface PiToolResult {
  * the MODEL, so connect links are redacted there; the connect URLs surface
  * ONLY through the typed `connectOffers` field the connect cards read.
  * `details` (Pi's in-memory UI channel; stripped before persistence by
- * `ui-stream-mapper.ts`) carries the redacted payload — the live URLs live in
+ * `tool-response.ts`) carries the redacted payload — the live URLs live in
  * exactly one place.
  */
 export function toPiToolResult(payload: unknown, scope: OfferScope): PiToolResult {
@@ -135,62 +165,86 @@ export function mcpResultToPi(
   },
   scope: OfferScope,
 ): PiToolResult {
+  const redacted = redactMcpResult(result as RemoteToolResult, scope);
+  return projectedToPi(redacted, redacted.result, piContentOf(redacted.result.content));
+}
+
+type RemoteToolResult = Awaited<ReturnType<AppstrateMcpClient["callTool"]>>;
+
+/** A tool result with its connect links taken out of the model's channel ({@link redactMcpResult}). */
+interface RedactedMcpResult {
+  /** The result, connect links scrubbed from every block the model reads. */
+  result: RemoteToolResult;
+  /** The scrubbed links, as the typed offers the connect cards read. */
+  offers: ConnectOffer[];
+  /** `structuredContent`, redacted, when the result has one: the UI channel's payload. */
+  structured?: { redacted: unknown };
+}
+
+/**
+ * Take the connect links out of a result before anything else reads it: the model, the
+ * large-result store, a chunked read of it later. A text block's JSON is redacted and
+ * re-stringified only when something changed (non-JSON text passes through byte-identical); any
+ * other block but an image is redacted as an object. The scrubbed URLs become the typed offers.
+ */
+function redactMcpResult(result: RemoteToolResult, scope: OfferScope): RedactedMcpResult {
   // One list per text block, merged below — a result may split a readiness
   // error across blocks, and each block's connect links must all reach the UI.
   const blockOffers: ConnectOffer[][] = [];
-  const content = result.content.map((c) => {
-    // MODEL-visible channel — scrub connect links from JSON text (valid JSON is
-    // redacted and re-stringified only when something changed; non-JSON text
-    // passes through byte-identical). The scrubbed URLs are captured as the
-    // typed offers instead.
-    if (c.type === "text") {
-      const split = splitJsonText(String(c.text ?? ""), scope);
+  const content = result.content.map((block): RemoteToolResult["content"][number] => {
+    if (block.type === "text") {
+      const split = splitJsonText(String(block.text ?? ""), scope);
       blockOffers.push(split.offers);
-      return { type: "text" as const, text: split.text };
+      return split.text === block.text ? block : { ...block, text: split.text };
     }
-    // Pi tool results the LLM reads are text/image; render anything else as a
-    // text pointer so the model still sees it (parity with the runtime forwarder).
-    if (c.type === "image") {
-      return { type: "text" as const, text: `[image ${String(c.mimeType ?? "")}]` };
-    }
-    if (
-      c.type === "resource" &&
-      c.resource &&
-      typeof c.resource === "object" &&
-      "blob" in c.resource
-    ) {
-      return { type: "text" as const, text: "[binary resource omitted]" };
-    }
-    return { type: "text" as const, text: JSON.stringify(scope(c).redacted) };
+    if (block.type === "image") return block;
+    return scope(block).redacted as typeof block;
   });
   let offers = mergeConnectOffers(blockOffers);
-  // `details` is Pi's in-memory UI channel (never serialized to the model,
-  // stripped before persistence) — redacted all the same, so the live URLs
-  // exist only in the typed `connectOffers` field the connect cards read.
-  let details: unknown;
-  if (result.structuredContent !== undefined) {
-    const sc = scope(result.structuredContent);
-    // structuredContent is the canonical payload — its offers replace the
-    // text-derived ones wholesale, rather than merging with a text block that
-    // may be a partial rendering of the same thing.
-    if (sc.offers.length > 0) offers = sc.offers;
-    details = sc.redacted;
-  } else {
-    details = { ...result, content };
-  }
+  if (result.structuredContent === undefined) return { result: { ...result, content }, offers };
+  const sc = scope(result.structuredContent);
+  // structuredContent is the canonical payload — its offers replace the
+  // text-derived ones wholesale, rather than merging with a text block that
+  // may be a partial rendering of the same thing.
+  if (sc.offers.length > 0) offers = sc.offers;
+  return { result: { ...result, content }, offers, structured: { redacted: sc.redacted } };
+}
+
+/**
+ * Pi tool results the LLM reads are text/image; the chat renders every other block as text so
+ * the model still sees it, and an image as a pointer.
+ */
+function piContentOf(content: RemoteToolResult["content"]): PiToolResult["content"] {
+  return mcpContentToPi(content, { images: "pointer", resources: "payload" });
+}
+
+/**
+ * The Pi result of a redacted tool result whose `delivered` form (`redacted.result`, or what the
+ * budget step made of it) the model reads as `content`. `linkedSummary`: the outcome of a linked
+ * text ({@link Delivery}).
+ */
+function projectedToPi(
+  redacted: RedactedMcpResult,
+  delivered: RemoteToolResult,
+  content: PiToolResult["content"],
+  linkedSummary?: LinkedResultSummary,
+): PiToolResult {
+  const { result, offers, structured } = redacted;
   const presentation = readToolPresentation(result._meta);
   return {
     content,
-    details,
+    // `details` is Pi's in-memory UI channel (never serialized to the model,
+    // stripped before persistence) — redacted all the same, so the live URLs
+    // exist only in the typed `connectOffers` field the connect cards read.
+    details: structured ? structured.redacted : { ...delivered, content },
     // Pi keeps a returned `isError` with the rest of the result (`executePreparedToolCall`).
     ...(result.isError === true ? { isError: true as const } : {}),
     ...(offers.length > 0 ? { connectOffers: offers } : {}),
     ...(isRelayedResult(result) ? { relayed: true as const } : {}),
     ...(presentation && { presentation }),
+    ...(linkedSummary && { [LINKED_SUMMARY_FIELD]: linkedSummary }),
   };
 }
-
-type RemoteToolResult = Awaited<ReturnType<AppstrateMcpClient["callTool"]>>;
 
 async function liveRelayedImage(
   block: Extract<RemoteToolResult["content"][number], { type: "image" }>,
@@ -215,14 +269,17 @@ async function liveRelayedImage(
   return { type: "image", mimeType, data: block.data };
 }
 
-/** Only the inline image data reaches the model. A remote URI never triggers a read. */
+/**
+ * A relayed result as delivered (`delivered`: after the budget step): only the inline image data
+ * reaches the model. A remote URI never triggers a read.
+ */
 async function relayedToolResult(
-  result: RemoteToolResult,
-  scope: OfferScope,
+  redacted: RedactedMcpResult,
+  { delivered, linkedSummary }: Delivery,
   sendsImages: boolean,
 ): Promise<PiToolResult> {
-  const blocks = result.content;
-  const projected = mcpResultToPi(result, scope);
+  const blocks = delivered.content;
+  const projected = projectedToPi(redacted, delivered, piContentOf(blocks), linkedSummary);
   if (!blocks.some((block) => block.type === "image")) return projected;
   const content = [...projected.content];
   for (const [index, block] of blocks.entries()) {
@@ -258,15 +315,13 @@ interface PlatformMcpTools {
 export interface PiTurnBudget {
   /** Absolute instant this turn ends. */
   deadlineAt: number;
-  /** Model calls completed so far in the turn (`PiChatUiStreamMapper.stepCount`). */
+  /** Model calls started so far in the turn (`TranscriptDriver.modelCalls`). */
   stepCount: () => number;
   /**
-   * Trace attribution, and the link stamped on every run this turn launches so
-   * an orphaned run can still report back (C3). Null on an ephemeral turn.
+   * Trace attribution, and the origin of every run this turn launches, so an orphaned run can
+   * still report back (C3) and the turn's transcript learns each run its calls launch.
    */
-  chatSessionId?: string | null;
-  /** Owning organization — scopes the orphan-run link write. */
-  orgId?: string;
+  turn?: ChatTurnRef;
   /** Clock seam (tests inject a fixed now). */
   now?: () => number;
 }
@@ -301,8 +356,6 @@ type BuildPlatformMcpToolsOptions = {
   organization: TurnSpaces;
   /** Auth + org headers (short-lived MCP loopback bearer + org id). */
   headers: Record<string, string>;
-  /** Emits a UI chunk into the live turn stream (used for run_and_wait cards). */
-  writeChunk: (chunk: UIMessageChunk) => void;
   /** Cancellation for tool calls + the run_and_wait poll loop. */
   signal: AbortSignal;
   /** Turn deadline + step counter — bounds run_and_wait and feeds the budget note. */
@@ -328,6 +381,11 @@ type BuildPlatformMcpToolsOptions = {
   inlineRunModel?: InlineRunModel;
   fileDelivery: FileDelivery;
   pdfInput?: TurnPdfInput;
+  /**
+   * Where a result too large for the model's context is kept for this turn, and what
+   * `read_resource` reads those links from. Owned by the caller, which releases it.
+   */
+  largeResults: TurnLargeResults;
 };
 
 /**
@@ -436,23 +494,28 @@ export async function buildPlatformMcpTools(
 
   const runOrigin = new URL(opts.url).origin;
   const { organization } = opts;
-  const toolFactories = surface.tools.map((tool) =>
-    tool.name === RUN_AND_WAIT_TOOL
-      ? makeRunAndWaitExtension(tool, {
-          origin: runOrigin,
-          headers: opts.headers,
-          organization,
-          // Same seam as the handshake above, and this is the tool that needs
-          // it most: every `run_and_wait` is a launch POST plus a poll loop.
-          fetch: opts.fetch ?? fetch,
-          writeChunk: opts.writeChunk,
-          signal: opts.signal,
-          turnBudget: opts.turnBudget,
-          ...(opts.inlineRunModel ? { inlineRunModel: opts.inlineRunModel } : {}),
-        })
-      : makeForwardExtension(tool, getClient, opts),
-  );
-  const extensionFactories = [...toolFactories, makeReadResourceExtension(getClient, opts)];
+  const forwarded = surface.tools.filter((tool) => tool.name !== RUN_AND_WAIT_TOOL);
+  // One Pi tool per forwarded tool, in the order the source announces them.
+  const forwarders = platformToolFactories(forwarded, getClient, opts);
+  // The server's order, `run_and_wait` in its place: the model reads the same tool list.
+  const extensionFactories = [
+    ...surface.tools.map((tool) =>
+      tool.name === RUN_AND_WAIT_TOOL
+        ? makeRunAndWaitExtension(tool, {
+            origin: runOrigin,
+            headers: opts.headers,
+            organization,
+            // Same seam as the handshake above, and this is the tool that needs
+            // it most: every `run_and_wait` is a launch POST plus a poll loop.
+            fetch: opts.fetch ?? fetch,
+            signal: opts.signal,
+            turnBudget: opts.turnBudget,
+            ...(opts.inlineRunModel ? { inlineRunModel: opts.inlineRunModel } : {}),
+          })
+        : forwarders.shift()!,
+    ),
+    makeReadResourceExtension(getClient, opts),
+  ];
 
   const close = async () => {
     if (closed) return;
@@ -574,190 +637,343 @@ function keepsSkillText(uri: unknown, resources: readonly object[]): boolean {
   );
 }
 
-/** Generic forwarding Pi tool: verbatim `tools/call` → adapted Pi result. */
-function makeForwardExtension(
-  tool: { name: string; description?: string; inputSchema: unknown },
+/**
+ * The platform's meta-tools of one turn as one tool source, served by the platform MCP client
+ * under their unprefixed names. What the turn announces is what its server serves: the cached
+ * surface, or the one listed for this turn, so readiness waits on nothing and judges no drift.
+ *
+ * `received` hands back each call's result as the server sent it, once, by the call's arguments
+ * object (the one the wrapper hands back to `finishResult`). The wrapper finishes the result
+ * projected for the model (`assistantVisibleMcpResult`), which drops a structured payload beside an
+ * audience-private block; what the turn records of a result (the spaces it read) is read from what
+ * the server sent.
+ */
+function platformToolSource(
+  tools: readonly Tool[],
   getClient: () => Promise<AppstrateMcpClient>,
-  opts: BuildPlatformMcpToolsOptions,
-): ExtensionFactory {
-  const { signal, turnBudget, organization } = opts;
-  const toolName = stripMcpToolPrefix(tool.name);
-  return (pi: ExtensionAPI) => {
-    pi.registerTool({
-      name: toolName,
-      label: toolName,
-      description: tool.description ?? toolName,
-      parameters: unsafeSchema<Record<string, unknown>>(
-        (tool.inputSchema as Record<string, unknown>) ?? { type: "object" },
-      ),
-      async execute(toolCallId: string, params: unknown, execSignal?: AbortSignal) {
-        const callSignal = execSignal ?? signal;
-        const args = (params as Record<string, unknown>) ?? {};
-        const spaceId = dispatchSpace(args);
+  turnSignal: AbortSignal,
+  turn: ChatTurnRef | undefined,
+): { source: ToolSource; received: (args: object) => CallToolResult | undefined } {
+  const upstream = new Map(tools.map((tool) => [stripMcpToolPrefix(tool.name), tool]));
+  const announced = [...upstream].map(([name, tool]) => ({
+    descriptor: { ...tool, name, description: tool.description ?? name },
+    fingerprint: JSON.stringify(tool),
+  }));
+  const receivedByCall = new WeakMap<object, CallToolResult>();
+  return {
+    source: {
+      integrationId: PLATFORM_INTEGRATION_ID,
+      required: false,
+      announced,
+      ready: Promise.resolve(announced),
+      async call(name, args, signal, toolCallId) {
+        const callSignal = signal ?? turnSignal;
         const client = await untilAborted(getClient(), callSignal);
-        const received = await client.callTool(
-          { name: tool.name, arguments: args },
-          { signal: callSignal },
+        // A run the call launches records it as its origin.
+        const result = await withChatToolCall(turn, toolCallId, () =>
+          client.callTool(
+            { name: upstream.get(name)!.name, arguments: args },
+            { signal: callSignal },
+          ),
         );
-        const scope = offerScopeOf(toolName, {
-          arguments: params,
-          relayed: isRelayedResult(received),
-        });
-        // The platform records each operation's resolved execution space before dispatch,
-        // through the signed bearer's beforeMcpSpaceAct callback. Other disclosed spaces (a
-        // search, or the alternatives on a refusal) can only be known from the result.
-        const serverSpaces = received._meta?.[OPERATION_SPACES_META_KEY];
-        const actedSpaceIds =
-          Array.isArray(serverSpaces) &&
-          serverSpaces.every(
-            (id): id is string =>
-              typeof id === "string" && organization.spaces.some((space) => space.id === id),
-          )
-            ? serverSpaces
-            : undefined;
-        if (serverSpaces !== undefined && !actedSpaceIds) {
-          return refusalToolResult(
-            {
-              code: "spaces_not_recorded",
-              error: "The operation returned a space outside this conversation.",
-            },
-            received,
-            scope,
-            turnBudget,
-          );
-        }
-        const readSpaces =
-          toolName === "invoke_operation" && received.isError
-            ? received._meta?.[ACTIVE_SPACES_META_KEY]
-            : spaceId === undefined && omitsOptionalSpace(tool.inputSchema, args)
-              ? (received.structuredContent as { searched_spaces?: unknown } | undefined)
-                  ?.searched_spaces
-              : undefined;
-        const unrecorded = await recordResultSpaces(organization, readSpaces);
-        if (unrecorded) return refusalToolResult(unrecorded, received, scope, turnBudget);
-        const result = mirrorStructuredContent(assistantVisibleMcpResult(received));
-        if (toolName === "call_integration_tool" && isRelayedResult(result)) {
-          return withTurnBudgetNote(
-            {
-              ...(await relayedToolResult(result, scope, opts.fileDelivery.image)),
-              ...(actedSpaceIds && { actedSpaceIds }),
-            },
-            turnBudget,
-          );
-        }
-        // Only platform file reads may interpret embedded resources as governed files.
-        const arg = args.arguments;
-        if (
-          toolName === "read" ||
-          (toolName === "call_integration_tool" &&
-            arg &&
-            typeof arg === "object" &&
-            "read_as_file" in arg &&
-            arg.read_as_file === true)
-        ) {
-          const resources = result.content.flatMap((block) =>
-            block.type === "resource" ? [block.resource] : [],
-          );
-          if (resources.length) {
-            const meta = mcpResultToPi(
-              { ...result, content: result.content.filter((block) => block.type !== "resource") },
-              scope,
-            );
-            const file = await liveResources(resources, opts, toolCallId);
-            return withTurnBudgetNote(
-              {
-                ...meta,
-                ...(actedSpaceIds && { actedSpaceIds }),
-                content: [...meta.content, ...file.content],
-                ...(keepsSkillText(args.uri, resources)
-                  ? {}
-                  : {
-                      persistedContent: [
-                        ...meta.content.flatMap((block) => (block.type === "text" ? [block] : [])),
-                        ...file.receipts,
-                      ],
-                    }),
-              },
-              turnBudget,
-            );
-          }
-        }
-        return withTurnBudgetNote(
-          { ...mcpResultToPi(result, scope), ...(actedSpaceIds && { actedSpaceIds }) },
-          turnBudget,
-        );
+        receivedByCall.set(args, result);
+        return result;
       },
-    });
+    },
+    received: (args) => {
+      const result = receivedByCall.get(args);
+      receivedByCall.delete(args);
+      return result;
+    },
   };
 }
 
 /**
- * `read_resource` Pi tool: `resources/read` on the platform MCP server, the
- * only server it reaches — how the model reads a skill's `SKILL.md` or one of
- * its files by its `skill://` URI. The same live projection serves embedded resources
- * from `read` and governed connector reads.
+ * The Pi tools of the platform's forwarded meta-tools, one per tool in `tools`' order, through
+ * the wrapper every loop's tools go through.
+ */
+function platformToolFactories(
+  tools: readonly Tool[],
+  getClient: () => Promise<AppstrateMcpClient>,
+  opts: BuildPlatformMcpToolsOptions,
+): ExtensionFactory[] {
+  const { source, received } = platformToolSource(
+    tools,
+    getClient,
+    opts.signal,
+    opts.turnBudget.turn,
+  );
+  const schemas = new Map(source.announced.map((d) => [d.descriptor.name, d.descriptor]));
+  const factories = toolSourceFactories<PiToolResult>([source], {
+    loopId: opts.largeResults.id,
+    // Never waited on: the source is ready before the turn's first call.
+    readinessDeadlineMs: CHAT_TURN_DEADLINE_MS,
+    // Never asked: the announced definitions are the served ones. Closed all the same.
+    verdict: async () => "pending",
+    finishResult: (visible, ctx) =>
+      finishPlatformResult(
+        { visible, received: received(ctx.args) ?? visible },
+        ctx,
+        schemas.get(ctx.toolName)?.inputSchema,
+        opts,
+      ),
+    // Never called: the source is not required, and its readiness cannot fail.
+    onRequiredFailure: () => {},
+    log: logger,
+  });
+  // The server's order is kept by position: one tool per announced definition, in order.
+  if (factories.length !== tools.length) {
+    throw new Error(`platform tools: ${factories.length} Pi tools for ${tools.length} definitions`);
+  }
+  return factories;
+}
+
+/**
+ * Finish a platform tool result for the model, in this order: the spaces it names or read are
+ * checked and recorded (a refusal withholds it); its connect links become typed offers; then the
+ * budget step keeps what does not fit in the turn's store, so neither the model nor a later
+ * chunked read ever sees a link the redaction took out; then the chat's image and file policy.
+ * A failed result is RETURNED (`isError`), never thrown, so its offers and details survive.
+ *
+ * `visible` is the result as the model may read it, `received` as the server sent it: the spaces
+ * and the platform's own `_meta` are read from `received`, everything the model reads from
+ * `visible`.
+ */
+async function finishPlatformResult(
+  { visible, received }: { visible: CallToolResult; received: CallToolResult },
+  { toolName, args, toolCallId }: ToolSourceFinishContext,
+  inputSchema: unknown,
+  opts: BuildPlatformMcpToolsOptions,
+): Promise<PiToolResult> {
+  const { turnBudget, organization, largeResults } = opts;
+  const spaceId = dispatchSpace(args);
+  const scope = offerScopeOf(toolName, { arguments: args, relayed: isRelayedResult(received) });
+  // The platform records each operation's resolved execution space before dispatch,
+  // through the signed bearer's beforeMcpSpaceAct callback. Other disclosed spaces (a
+  // search, or the alternatives on a refusal) can only be known from the result.
+  const serverSpaces = received._meta?.[OPERATION_SPACES_META_KEY];
+  const actedSpaceIds =
+    Array.isArray(serverSpaces) &&
+    serverSpaces.every(
+      (id): id is string =>
+        typeof id === "string" && organization.spaces.some((space) => space.id === id),
+    )
+      ? serverSpaces
+      : undefined;
+  if (serverSpaces !== undefined && !actedSpaceIds) {
+    return refusalToolResult(
+      {
+        code: "spaces_not_recorded",
+        error: "The operation returned a space outside this conversation.",
+      },
+      received,
+      scope,
+      turnBudget,
+    );
+  }
+  const readSpaces =
+    toolName === "invoke_operation" && received.isError
+      ? received._meta?.[ACTIVE_SPACES_META_KEY]
+      : spaceId === undefined && omitsOptionalSpace(inputSchema, args)
+        ? (received.structuredContent as { searched_spaces?: unknown } | undefined)?.searched_spaces
+        : undefined;
+  const unrecorded = await recordResultSpaces(organization, readSpaces);
+  if (unrecorded) return refusalToolResult(unrecorded, received, scope, turnBudget);
+  const acted = actedSpaceIds && { actedSpaceIds };
+  const link = (result: CallToolResult) =>
+    linkedDelivery(redactMcpResult(result, scope), received, largeResults, {
+      toolName,
+      args,
+    });
+  if (toolName === "call_integration_tool" && isRelayedResult(received)) {
+    const { redacted, delivery } = link(visible);
+    return withTurnBudgetNote(
+      {
+        ...(await relayedToolResult(redacted, delivery, opts.fileDelivery.image)),
+        ...acted,
+      },
+      turnBudget,
+    );
+  }
+  // Only platform file reads may interpret embedded resources as governed files.
+  const arg = args.arguments;
+  const resources =
+    toolName === "read" ||
+    (toolName === "call_integration_tool" &&
+      arg &&
+      typeof arg === "object" &&
+      "read_as_file" in arg &&
+      arg.read_as_file === true)
+      ? visible.content.flatMap((block) => (block.type === "resource" ? [block.resource] : []))
+      : [];
+  if (resources.length) {
+    const meta = linkedToPi(
+      link({ ...visible, content: visible.content.filter((block) => block.type !== "resource") }),
+    );
+    const file = await liveResources(resources, opts, toolCallId);
+    return withTurnBudgetNote(
+      {
+        ...meta,
+        ...acted,
+        content: [...meta.content, ...file.content],
+        ...(keepsSkillText(args.uri, resources)
+          ? {}
+          : {
+              persistedContent: [
+                ...meta.content.flatMap((block) => (block.type === "text" ? [block] : [])),
+                ...file.receipts,
+              ],
+            }),
+      },
+      turnBudget,
+    );
+  }
+  return withTurnBudgetNote({ ...linkedToPi(link(visible)), ...acted }, turnBudget);
+}
+
+/** A redacted result as the model reads it, after the turn's budget step. */
+function linkedToPi({ redacted, delivery }: ReturnType<typeof linkedDelivery>): PiToolResult {
+  const { delivered, linkedSummary } = delivery;
+  return projectedToPi(redacted, delivered, piContentOf(delivered.content), linkedSummary);
+}
+
+/** What the budget step delivers of a result. */
+interface Delivery {
+  /** The result the model reads. */
+  delivered: RemoteToolResult;
+  /** What the UI reads of the outcome in place of a text kept behind a link. */
+  linkedSummary?: LinkedResultSummary;
+}
+
+/** The longest {@link RESULT_NOTE_META_KEY} sentence the model is shown, in UTF-16 units. */
+const RESULT_NOTE_MAX_CHARS = 500;
+
+/**
+ * The platform's sentence on what a result's text left out, bounded; `undefined` without one.
+ * Honoured only on a result the platform authored, never on a relayed one (`isRelayedResult`):
+ * the sentence is shown to the model beside the link notice, outside the text a remote server
+ * wrote, so a remote server's `_meta` must never be able to speak there as the platform.
+ */
+function resultNoteOf(received: CallToolResult): string | undefined {
+  if (isRelayedResult(received)) return undefined;
+  const note = received._meta?.[RESULT_NOTE_META_KEY];
+  if (typeof note !== "string" || note.trim() === "") return undefined;
+  if (note.length <= RESULT_NOTE_MAX_CHARS) return note;
+  const cut = note.slice(0, RESULT_NOTE_MAX_CHARS);
+  // Never end on the high half of a surrogate pair.
+  return `${/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut}…`;
+}
+
+/**
+ * A redacted result through the turn's budget step. When the step kept text behind a link, the
+ * model reads the link notice in its place: the platform's sentence on what that text left out
+ * (`received`'s {@link RESULT_NOTE_META_KEY}, already in the text when it stays inline) follows
+ * the notice, and the outcome the UI reads of it is summarized from the text first. A
+ * `call_integration_tool` result is kept under the integration tool's name, for the store's logs.
+ */
+function linkedDelivery(
+  redacted: RedactedMcpResult,
+  received: CallToolResult,
+  largeResults: TurnLargeResults,
+  call: { toolName: string; args: Record<string, unknown> },
+): { redacted: RedactedMcpResult; delivery: Delivery } {
+  const source =
+    call.toolName === "call_integration_tool" && typeof call.args.tool === "string"
+      ? call.args.tool
+      : call.toolName;
+  const { result, links } = largeResults.link(redacted.result, source);
+  if (links.length === 0) return { redacted, delivery: { delivered: result } };
+  const note = resultNoteOf(received);
+  const at = result.content.findIndex(
+    (block) => block.type === "text" && links.some((uri) => block.text.includes(uri)),
+  );
+  const content =
+    note === undefined || at < 0
+      ? result.content
+      : [
+          ...result.content.slice(0, at + 1),
+          { type: "text" as const, text: note },
+          ...result.content.slice(at + 1),
+        ];
+  const linkedSummary = linkedResultSummary(unwrapMcpResult(redacted.result));
+  return {
+    redacted,
+    delivery: { delivered: { ...result, content }, ...(linkedSummary && { linkedSummary }) },
+  };
+}
+
+/**
+ * `read_resource` Pi tool. A large tool result this turn kept (`appstrate://tool-output/…`) is
+ * read by range or by pattern from the turn's own store, the only owner its resolver names.
+ * Anything else is `resources/read` on the platform MCP server, the only server it reaches —
+ * how the model reads a skill's `SKILL.md` or one of its files by its `skill://` URI — read
+ * whole. The same live projection serves embedded resources from `read` and governed connector
+ * reads. Every result, a chunk of a kept result included, ends with the turn-budget note.
  */
 function makeReadResourceExtension(
   getClient: () => Promise<AppstrateMcpClient>,
   opts: BuildPlatformMcpToolsOptions,
 ): ExtensionFactory {
-  const { signal, turnBudget, organization } = opts;
-  return (pi: ExtensionAPI) => {
-    pi.registerTool({
-      name: READ_RESOURCE_TOOL,
-      label: READ_RESOURCE_TOOL,
-      description:
-        "Read a resource of the Appstrate platform by its URI, such as a skill's SKILL.md or one of its files (`skill://…`). Returns bounded text, images or PDFs for the current model. Other formats return a description.",
-      parameters: unsafeSchema<{ uri: string }>({
-        type: "object",
-        properties: {
-          uri: {
-            type: "string",
-            description:
-              "The resource URI. A skill's file sits next to its SKILL.md: replace `SKILL.md` in the skill's URI with the file's path.",
-          },
+  const { signal, turnBudget, organization, largeResults } = opts;
+  const readResource = readResourceToolFactory({
+    description:
+      "Read a resource of the Appstrate platform by its URI, such as a skill's SKILL.md or one of its files (`skill://…`). Returns bounded text, images or PDFs for the current model. Other formats return a description. A tool result too large to show inline (`appstrate://tool-output/…`) is read by range (`offset`, `limit`) or by literal `pattern`, during the turn that produced it.",
+    uriDescription:
+      "The resource URI. A skill's file sits next to its SKILL.md: replace `SKILL.md` in the skill's URI with the file's path.",
+    resolve: async (uri) => largeResults.resolve(uri),
+    async render(uri, toolCallId, execSignal) {
+      const callSignal = execSignal ?? signal;
+      const skillSpace = parseSkillUri(uri)?.spaceId;
+      if (skillSpace) {
+        const refusal = await enterNamedSpace(organization, skillSpace);
+        if (refusal) {
+          return toPiToolResult(refusal, offerScopeOf(READ_RESOURCE_TOOL, { arguments: { uri } }));
+        }
+      }
+      // The file's space is read before the read: a file deleted in between would otherwise be
+      // served with its space unrecorded. The platform reads it in its own space when the
+      // bearer may enter it and refuses any other as missing, so only a read it served records
+      // that space, before its content leaves; a refused one records, and reveals, nothing.
+      const fileSpace = isFileUri(uri) ? await organization.fileSpace(uri) : undefined;
+      const client = await untilAborted(getClient(), callSignal);
+      const result = await client.readResource({ uri }, { signal: callSignal });
+      if (fileSpace && organization.spaces.some((space) => space.id === fileSpace)) {
+        await organization.touch(fileSpace);
+      }
+      const { content, receipts } = await liveResources(result.contents, opts, toolCallId);
+      return {
+        content,
+        details: { uri },
+        ...(keepsSkillText(uri, result.contents) ? {} : { persistedContent: receipts }),
+      };
+    },
+  });
+  return withTurnBudgetNotes(readResource, turnBudget);
+}
+
+/**
+ * `factory` with every result of the tools it registers ending with the turn-budget note
+ * ({@link withTurnBudgetNote}): a factory of runner-pi builds results the chat does not assemble.
+ */
+function withTurnBudgetNotes(factory: ExtensionFactory, budget: PiTurnBudget): ExtensionFactory {
+  type Registered = Parameters<ExtensionAPI["registerTool"]>[0];
+  return (pi) =>
+    factory(
+      Object.create(pi, {
+        registerTool: {
+          value: (tool: Registered) =>
+            pi.registerTool({
+              ...tool,
+              async execute(...call: Parameters<Registered["execute"]>) {
+                const result = (await tool.execute(...call)) as PiToolResult;
+                return withTurnBudgetNote(result, budget) as Awaited<
+                  ReturnType<Registered["execute"]>
+                >;
+              },
+            }),
         },
-        required: ["uri"],
-        additionalProperties: false,
-      }),
-      async execute(toolCallId: string, params: unknown, execSignal?: AbortSignal) {
-        const callSignal = execSignal ?? signal;
-        const uri = (params as { uri?: unknown } | null)?.uri;
-        if (typeof uri !== "string" || uri === "") {
-          throw new Error("`uri` must be a non-empty string");
-        }
-        const skillSpace = parseSkillUri(uri)?.spaceId;
-        if (skillSpace) {
-          const refusal = await enterNamedSpace(organization, skillSpace);
-          if (refusal) {
-            return withTurnBudgetNote(
-              toPiToolResult(refusal, offerScopeOf(READ_RESOURCE_TOOL, { arguments: params })),
-              turnBudget,
-            );
-          }
-        }
-        // The file's space is read before the read: a file deleted in between would otherwise be
-        // served with its space unrecorded. The platform reads it in its own space when the
-        // bearer may enter it and refuses any other as missing, so only a read it served records
-        // that space, before its content leaves; a refused one records, and reveals, nothing.
-        const fileSpace = isFileUri(uri) ? await organization.fileSpace(uri) : undefined;
-        const client = await untilAborted(getClient(), callSignal);
-        const result = await client.readResource({ uri }, { signal: callSignal });
-        if (fileSpace && organization.spaces.some((space) => space.id === fileSpace)) {
-          await organization.touch(fileSpace);
-        }
-        const { content, receipts } = await liveResources(result.contents, opts, toolCallId);
-        return withTurnBudgetNote(
-          {
-            content,
-            details: { uri },
-            ...(keepsSkillText(uri, result.contents) ? {} : { persistedContent: receipts }),
-          },
-          turnBudget,
-        );
-      },
-    });
-  };
+      }) as ExtensionAPI,
+    );
 }
 
 /** One projection for both MCP resource reads and embedded resources from governed tool calls. */
@@ -815,10 +1031,10 @@ function withoutWaitArgument(inputSchema: unknown): Record<string, unknown> {
 }
 
 /**
- * `run_and_wait` Pi tool: launch a run, stream the preliminary + progress cards
- * live into the UI stream, and return the FINAL run payload as the tool result.
- * The intermediate cards and the final tool output share the tool call id, so
- * the client renders one card that updates from launch → running → terminal.
+ * `run_and_wait` Pi tool: launch a run, wait for it, and return the FINAL run payload as the tool
+ * result. While it waits, the call has no response: the platform records the run in the turn's
+ * transcript when it creates it (a `run_launched` step naming this call), and a reader follows
+ * the run's own transcript.
  */
 function makeRunAndWaitExtension(
   tool: { name: string; description?: string; inputSchema: unknown },
@@ -830,7 +1046,6 @@ function makeRunAndWaitExtension(
     organization: TurnSpaces;
     /** Transport for the launch POST and the poll loop — see the option above. */
     fetch: typeof fetch;
-    writeChunk: (chunk: UIMessageChunk) => void;
     signal: AbortSignal;
     turnBudget: PiTurnBudget;
     inlineRunModel?: InlineRunModel;
@@ -906,7 +1121,11 @@ function makeRunAndWaitExtension(
         for await (const step of runAndWaitStepsWithinTurnBudget(args, {
           origin: ctx.origin,
           headers: { ...ctx.headers, "x-space-id": target.id },
-          fetch: ctx.fetch,
+          // The launch records this call as the run's origin.
+          fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
+            withChatToolCall(ctx.turnBudget.turn, toolCallId, () =>
+              ctx.fetch(input, init),
+            )) as typeof fetch,
           signal: execSignal ?? ctx.signal,
           // The chat holds the connect capability itself — the link goes to a
           // card, never to the model. See `RUN_CONNECT_OFFERS_HEADER` in
@@ -915,15 +1134,14 @@ function makeRunAndWaitExtension(
           ...(ctx.inlineRunModel ? { inlineRunModel: ctx.inlineRunModel } : {}),
           budget: {
             turnDeadlineAt: ctx.turnBudget.deadlineAt,
-            chatSessionId: ctx.turnBudget.chatSessionId,
-            ...(ctx.turnBudget.orgId ? { orgId: ctx.turnBudget.orgId } : {}),
+            chatSessionId: ctx.turnBudget.turn?.chatSessionId,
             ...(ctx.turnBudget.now ? { now: ctx.turnBudget.now } : {}),
           },
         })) {
           finalPayload = step.payload;
           if (step.isError) {
             // This tool launches over REST. Restrict its alternatives to the same tool and
-            // record them before any preliminary card, tool result or history can reveal them.
+            // record them before any tool result or history can reveal them.
             const projected = projectActiveInSpaces(step.payload.body, eligible);
             if (projected) {
               const unrecorded = await recordResultSpaces(ctx.organization, projected.ids);
@@ -936,23 +1154,8 @@ function makeRunAndWaitExtension(
               finalPayload = { ...step.payload, body: projected.body };
             }
           }
-          // Live card: push each step's payload under this tool call id so the
-          // UI reflects launch → progress → terminal before execute resolves.
-          // `preliminary` (AI SDK): the call is not settled until the result below.
-          ctx.writeChunk({
-            type: "tool-output-available",
-            toolCallId,
-            output: {
-              ...toPiToolResult(finalPayload, runAndWaitScope),
-              actedSpaceIds: [target.id],
-            },
-            preliminary: true,
-          });
         }
-        // The final step is ALSO delivered as the tool result (tool_execution_end
-        // re-emits it under the same id — an idempotent update to the same card).
-        // That last write is the one the card keeps, and it carries the budget
-        // note appended to `content` — the very channel the card parses.
+        // The final step is the call's response, the budget note appended to its `content`.
         return withTurnBudgetNote(
           { ...toPiToolResult(finalPayload, runAndWaitScope), actedSpaceIds: [target.id] },
           ctx.turnBudget,

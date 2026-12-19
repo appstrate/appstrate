@@ -16,6 +16,14 @@ import {
   type TraceContext,
 } from "../transport/trace-context.ts";
 
+/**
+ * How a sink delivers one event: the attempts (initial + 3 retries) and the backoff between
+ * them. Shared with the platform's in-process sink, so a hosted loop's event is retried exactly
+ * as a remote runner's is.
+ */
+export const SINK_EVENT_MAX_ATTEMPTS = 4;
+export const SINK_EVENT_BACKOFF = { baseMs: 500, capMs: 30_000, jitterRatio: 0.25 } as const;
+
 export interface HttpSinkOptions {
   /**
    * Target URL. Receives one POST per event plus one POST per
@@ -104,9 +112,9 @@ export class HttpSink implements EventSink {
     this.runSecret = opts.runSecret;
     this.generateId = opts.generateId ?? randomUUID;
     this.now = opts.now ?? Date.now;
-    this.maxAttempts = opts.maxAttempts ?? 4;
-    this.initialBackoffMs = opts.initialBackoffMs ?? 500;
-    this.maxBackoffMs = opts.maxBackoffMs ?? 30_000;
+    this.maxAttempts = opts.maxAttempts ?? SINK_EVENT_MAX_ATTEMPTS;
+    this.initialBackoffMs = opts.initialBackoffMs ?? SINK_EVENT_BACKOFF.baseMs;
+    this.maxBackoffMs = opts.maxBackoffMs ?? SINK_EVENT_BACKOFF.capMs;
     this.fetchImpl = opts.fetch ?? fetch;
     // Inherit the parent trace if a valid traceparent was supplied,
     // otherwise root a fresh trace. nextTraceContext only generates a
@@ -206,7 +214,7 @@ export class HttpSink implements EventSink {
     return computeBackoffDelayMs(attempt, {
       baseMs: this.initialBackoffMs,
       capMs: this.maxBackoffMs,
-      jitterRatio: 0.25,
+      jitterRatio: SINK_EVENT_BACKOFF.jitterRatio,
     });
   }
 
@@ -248,7 +256,7 @@ export function appendUrlPath(base: string, segment: string): string {
 /** Older platforms send only the events URL; their images and independent CLI derive the service links. */
 export function runServiceUrl(
   sink: string,
-  endpoint: "mcp" | "heartbeat" | "workspace" | "files",
+  endpoint: "mcp" | "heartbeat",
   explicit?: string,
 ): string {
   const link =

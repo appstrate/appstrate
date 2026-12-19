@@ -27,8 +27,7 @@ const withBoth = {
 
 /** A fake `pi` that records the handlers, and drives the events of one step. */
 function harness(api = "anthropic-messages") {
-  let replays = 0;
-  const refusal = createFileRefusal(api, () => replays++);
+  const refusal = createFileRefusal(api);
   const handlers = new Map<string, (event: unknown) => unknown>();
   refusal.extension({
     on(event: string, handler: (event: unknown) => unknown) {
@@ -73,7 +72,7 @@ function harness(api = "anthropic-messages") {
     end("error", error, provider);
     return settle() !== undefined;
   };
-  return { refusal, send, respond, frame, end, settle, fail, replays: () => replays };
+  return { refusal, send, respond, frame, end, settle, fail };
 }
 
 const REPLAY = {
@@ -230,9 +229,8 @@ describe("which failures are replayed", () => {
 
 describe("the replay", () => {
   it("withholds the refused kind for the rest of the turn and names it on success", () => {
-    const { refusal, send, end, fail, replays } = harness();
+    const { refusal, send, end, fail } = harness();
     expect(fail(withImage, "400 Could not process image")).toBe(true);
-    expect(replays()).toBe(1);
     expect(send(withImage)).toEqual({
       messages: [{ role: "user", content: [text, { type: "text", text: IMAGE_POINTER }] }],
     });
@@ -341,8 +339,8 @@ describe("a request carrying an image and a PDF", () => {
   });
 
   it("then withholds both when the PDF-less replay is refused too, at most twice", () => {
-    const { refusal, send, end, settle, fail, replays } = harness();
-    fail(withBoth, "400 Could not process image");
+    const { refusal, send, end, settle, fail } = harness();
+    expect(fail(withBoth, "400 Could not process image")).toBe(true);
     send(withBoth);
     end("error", "400 Could not process image");
     expect(settle()).toEqual(REPLAY);
@@ -351,7 +349,6 @@ describe("a request carrying an image and a PDF", () => {
     expect(replayed).not.toContain("BBBB");
     end("stop");
     expect(refusal.withheldKinds().sort()).toEqual(["image", "pdf"]);
-    expect(replays()).toBe(2);
   });
 
   it("stops after the second replay and keeps the first error", () => {

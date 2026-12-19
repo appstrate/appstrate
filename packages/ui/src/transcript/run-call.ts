@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A tool call that launched a run, read off the call, the platform's record of the launch and the
+ * call's response: pure. A call launching a run by its name and arguments (`run_and_wait`,
+ * `invoke_operation` of `runAgent` / `runInline`) is a run from its first chunk; any call the platform recorded launching one
+ * (`ToolCallItem.launched`, a `run_launched` step) is one too. A call that only reads a run is an
+ * ordinary call. The renderer draws such a call as that run (`nested-run.tsx`).
+ */
+
+import { terminalRunStatusValues, type TerminalRunStatus } from "@appstrate/core/run-status";
+import { asRecordOrNull } from "@appstrate/core/safe-json";
+import { unwrapMcpResult } from "@appstrate/core/mcp-result";
+import type { ToolCallItem } from "./transcript-rows.ts";
+import type { TranscriptTranslate } from "./transcript-text.ts";
+
+const RUN_LAUNCH_OPERATIONS: ReadonlySet<string> = new Set(["runAgent", "runInline"]);
+const TERMINAL: ReadonlySet<string> = new Set(terminalRunStatusValues);
+
+/**
+ * The call launches a run, known from its name and arguments before any response. Only the
+ * platform's own tools, which carry no namespace: an integration's tool is `<ns>__<tool>`, and a
+ * third party's `x__run_and_wait` is none of ours (the platform's record of a launch,
+ * `ToolCallItem.launched`, covers a launch reached any other way).
+ */
+export function isRunLaunchCall(name: string, args: unknown): boolean {
+  if (name === "run_and_wait") return true;
+  if (name !== "invoke_operation") return false;
+  const operation = asRecordOrNull(args)?.operation_id;
+  return typeof operation === "string" && RUN_LAUNCH_OPERATIONS.has(operation);
+}
+
+/**
+ * The run resource a response carries: the invoke envelope's `body`, else the response itself
+ * (`run_and_wait`). Only a `run_`-prefixed id names a run.
+ */
+function runResource(response: unknown): Record<string, unknown> | null {
+  const unwrapped = asRecordOrNull(unwrapMcpResult(response));
+  if (!unwrapped) return null;
+  const body = asRecordOrNull(unwrapped.body);
+  if (typeof body?.id === "string" && body.id.startsWith("run_")) return body;
+  return typeof unwrapped.id === "string" && unwrapped.id.startsWith("run_") ? unwrapped : null;
+}
+
+export function isTerminalRunStatus(
+  status: string | null | undefined,
+): status is TerminalRunStatus {
+  return typeof status === "string" && TERMINAL.has(status);
+}
+
+export interface RunCall {
+  /** `null` while the run is being launched (not created yet). */
+  runId: string | null;
+  /** The status the response states (a launch's `pending`, a wait's terminal one). */
+  status?: string;
+  /** The space the run ran in, as the response says it. */
+  spaceId?: string;
+  /** The agent's package, when the response names it. */
+  packageId?: string;
+  /** The launch failed before any run existed. */
+  launchFailed: boolean;
+}
+
+/**
+ * The run `item` launched, or `null` for a call that launched none. The response, once there, is
+ * what the call says of its run; before it, the platform's record of the launch names the run.
+ */
+export function runCallOf(item: ToolCallItem): RunCall | null {
+  const launch = isRunLaunchCall(item.name, item.arguments);
+  const { response, launched } = item;
+  if (!launch && !launched) return null;
+  // A run resource names the run of a launch only: a read returning one is not that run.
+  const resource = launch && response && !response.is_error ? runResource(response.response) : null;
+  const runId = (typeof resource?.id === "string" ? resource.id : null) ?? launched?.runId ?? null;
+  if (!runId) {
+    if (!response) return { runId: null, launchFailed: false };
+    return item.state !== "success" ? { runId: null, launchFailed: true } : null;
+  }
+  if (!response) {
+    // Only the launch's record names the run yet.
+    return {
+      runId,
+      spaceId: launched?.spaceId,
+      packageId: launched?.packageId,
+      launchFailed: false,
+    };
+  }
+  const fromResource = resource?.id === runId;
+  const status = fromResource && typeof resource.status === "string" ? resource.status : undefined;
+  const spaceId =
+    response.acted_space_ids?.[response.acted_space_ids.length - 1] ??
+    (fromResource && typeof resource.spaceId === "string" ? resource.spaceId : launched?.spaceId);
+  const packageId =
+    fromResource && typeof resource.packageId === "string"
+      ? resource.packageId
+      : launched?.packageId;
+  return {
+    runId,
+    ...(status ? { status } : {}),
+    ...(spaceId ? { spaceId } : {}),
+    ...(packageId ? { packageId } : {}),
+    launchFailed: false,
+  };
+}
+
+/** The call is drawn as a run: never a step of an activity. */
+export function isRunCall(item: ToolCallItem): boolean {
+  return runCallOf(item) !== null;
+}
+
+/**
+ * What a run's header says of it: « en cours · 12 étapes » while it is known to go, its outcome
+ * once over (`ended`: its own transcript ended, whatever the outcome the call states).
+ * `steps` is counted only once its transcript was read (the run was opened).
+ */
+export function runSummary(
+  t: TranscriptTranslate,
+  {
+    status,
+    launching,
+    running,
+    ended,
+    steps,
+  }: { status?: string; launching: boolean; running: boolean; ended: boolean; steps?: number },
+): string {
+  // Neither a terminal status nor a run known to go: what is known is left unsaid.
+  const head = launching
+    ? t("run.starting")
+    : isTerminalRunStatus(status)
+      ? t(`run.status.${status}`)
+      : running
+        ? t("transcript.run.running")
+        : ended
+          ? t("transcript.run.ended")
+          : null;
+  const count = steps === undefined ? null : t("transcript.run.steps", { count: steps });
+  return [head, count].filter((part) => part !== null).join(" · ");
+}
+
+function nonEmpty(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/**
+ * The run a launch names, from its arguments: the agent's `@scope/name` (`invoke_operation`'s
+ * `path_params`, `run_and_wait`'s `scope` / `name`), an inline run's manifest name; `undefined`
+ * when they name neither.
+ */
+export function runCallLabel(args: unknown): string | undefined {
+  const record = asRecordOrNull(args);
+  if (!record) return undefined;
+  const path = asRecordOrNull(record.path_params);
+  const scope = nonEmpty(path?.scope) ?? nonEmpty(record.scope);
+  const name = nonEmpty(path?.name) ?? nonEmpty(record.name);
+  if (scope && name) return `${scope}/${name}`;
+  const manifest = asRecordOrNull(record.manifest);
+  return nonEmpty(manifest?.display_name) ?? nonEmpty(manifest?.name);
+}

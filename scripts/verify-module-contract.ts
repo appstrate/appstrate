@@ -155,7 +155,7 @@ const LEDGER: Record<ContractMember, LedgerEntry> = {
   },
   hooks: {
     kind: "extension",
-    owners: ["oidc", "module-billing", "module-codex", "module-claude-code"],
+    owners: ["oidc", "module-billing", "module-chat", "module-codex", "module-claude-code"],
   },
   events: { kind: "extension", owners: ["webhooks", "mcp", "module-billing", "module-chat"] },
   features: {
@@ -208,12 +208,12 @@ const LEDGER: Record<ContractMember, LedgerEntry> = {
     justification:
       "Structured (non-boolean) injection into core buildAppConfig(); features holds booleans only.",
   },
-  orchestrators: {
+  sandboxBackends: {
     kind: "seam",
     owners: ["firecracker"],
     justification:
-      "Execution backends beyond core docker/process plug into the orchestrator registry — " +
-      "firecracker is the reference (and only) contributor; core stays free of KVM/Linux code.",
+      "Sandbox backends beyond core docker plug into the sandbox backend registry, so core " +
+      "stays free of KVM/Linux code — firecracker is the reference (and only) contributor.",
   },
   principalPermissions: {
     kind: "seam",
@@ -241,6 +241,7 @@ const LEDGER: Record<ContractMember, LedgerEntry> = {
  */
 const HOOK_LEDGER: Record<HookMember, NamedLedgerEntry> = {
   beforeUsage: { owners: ["module-billing"] },
+  conversationAccess: { owners: ["module-chat"] },
   beforeSignup: { owners: ["oidc"] },
   afterSignup: { owners: ["oidc"] },
 };
@@ -278,6 +279,7 @@ const SERVICE_LEDGER: Record<ServiceMember, NamedLedgerEntry> = {
   cleanupSessionFiles: { owners: ["module-chat"] },
   checkUsageAllowed: { owners: ["module-chat"] },
   reachableSpaces: { owners: ["module-chat"] },
+  transcript: { owners: ["module-chat"] },
   setFileStorageLimit: { owners: ["module-billing"] },
   audit: { owners: ["module-billing"] },
 };

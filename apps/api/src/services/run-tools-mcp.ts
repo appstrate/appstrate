@@ -4,14 +4,11 @@
  * The run MCP server — the tools of the `@appstrate/platform` system
  * integration, served over stateless Streamable HTTP on both MCP eras for ONE running run.
  *
- * One server, two mounts, one auth each (the routes own the auth, this module
- * owns nothing but the run it is handed):
- *
- *   - `POST /internal/mcp` — the sidecar of a platform run, authenticated by
- *     the run token;
- *   - `POST /api/runs/{id}/mcp` — the host executing a remote run,
- *     authenticated by the run's sink signature, like the run's other
- *     callback routes.
+ * Mounted at `POST /api/runs/{id}/mcp` for the host executing a remote run,
+ * authenticated by the run's sink signature like the run's other callback
+ * routes (the route owns the auth, this module nothing but the run it is
+ * handed). A loop the platform hosts calls the same tools in process
+ * (`services/run-loop/tool-sources/platform-source.ts`, over {@link buildRunTools}).
  *
  * Every tool writes through the state services directly, at call time: a
  * `note`, `pin` or `notify` is durable the moment the call returns, whether or
@@ -36,13 +33,14 @@ import { ApiError } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import { actorFromIds } from "../lib/actor.ts";
 import {
-  appendRunLog,
   getRecentRuns,
   RUN_HISTORY_FIELDS,
   RUN_HISTORY_LIMIT_DEFAULT,
   RUN_HISTORY_LIMIT_MAX,
   setRunCheckpoint,
 } from "./state/runs.ts";
+import { appendTranscriptEntry } from "./state/transcript.ts";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
 import {
   addMemory,
   CHECKPOINT_KEY,
@@ -67,7 +65,7 @@ import type { RunSinkContext } from "../types/run-sink.ts";
 const RUN_TOOLS_SERVER_INFO = { name: "appstrate-platform", version: "1.0.0" } as const;
 
 /** The running run the tools act for, resolved and authorised by the mount. */
-type RunToolsRun = Pick<
+export type RunToolsRun = Pick<
   RunSinkContext,
   "id" | "orgId" | "spaceId" | "packageId" | "userId" | "endUserId"
 >;
@@ -158,19 +156,22 @@ function defineTool<S extends z.ZodObject>(spec: {
 const scopeArg = (description: string) =>
   z.enum(["actor", "shared"]).optional().describe(description);
 
-/**
- * Bound of a `log` message, in characters; a longer one is refused. The live
- * frame of a run log carries 2 000 bytes of it (`notify_run_log_insert`,
- * `@appstrate/db/notify`), so a multi-byte message near the bound is shown cut
- * while the run is watched, and stored in full.
- */
+/** Bound of a `log` message, in characters; a longer one is refused. */
 const LOG_MESSAGE_MAX = 2000;
 
 /** Bounds of a `notify` message: one bell row, a title line and a short body. */
 const NOTIFY_TITLE_MAX = 100;
 const NOTIFY_MESSAGE_MAX = 500;
 
-const RUN_TOOLS: RunTool[] = [
+/**
+ * The run tools, built on first use: their specs read bindings of `state/runs.ts` and its
+ * neighbours, which an import cycle through the run launcher may not have initialised yet when
+ * this module loads.
+ */
+const runTools = (): RunTool[] => (builtRunTools ??= defineRunTools());
+let builtRunTools: RunTool[] | undefined;
+
+const defineRunTools = (): RunTool[] => [
   defineTool({
     name: "log",
     title: "Log progress",
@@ -186,9 +187,11 @@ const RUN_TOOLS: RunTool[] = [
         .describe(`Message for the user (max ${LOG_MESSAGE_MAX} characters)`),
     }),
     run: async ({ level, message }, { run }) => {
-      // `event='log'` marks rows from the agent's explicit `log` tool; the chat
-      // run card shows only these.
-      await appendRunLog({ orgId: run.orgId }, run.id, "progress", "log", message, null, level);
+      await appendTranscriptEntry(
+        { orgId: run.orgId },
+        { runId: run.id },
+        transcriptStep("log", level, { message }),
+      );
       return textResult(`Logged [${level}]: ${message}`);
     },
   }),
@@ -400,9 +403,11 @@ const RUN_TOOLS: RunTool[] = [
   }),
 ];
 
-const RUN_TOOL_DESCRIPTIONS = new Map(
-  RUN_TOOLS.map(({ descriptor }) => [descriptor.name, descriptor.description]),
-);
+let runToolDescriptions: Map<string, string | undefined> | undefined;
+const runToolDescription = (name: string): string | undefined =>
+  (runToolDescriptions ??= new Map(
+    runTools().map(({ descriptor }) => [descriptor.name, descriptor.description]),
+  )).get(name);
 
 /**
  * An integration resource with each tool of the runtime-bound integration described: its server
@@ -416,20 +421,20 @@ export function withRunToolDescriptions<
     ...detail,
     tool_catalog: detail.tool_catalog.map((entry) => ({
       ...entry,
-      description: RUN_TOOL_DESCRIPTIONS.get(entry.name) ?? entry.description,
+      description: runToolDescription(entry.name) ?? entry.description,
     })),
   };
 }
 
 /** The tools bound to `run`. The run's actor decides the default persistence scope. */
-function buildRunTools(run: RunToolsRun): AppstrateToolDefinition[] {
+export function buildRunTools(run: RunToolsRun): AppstrateToolDefinition[] {
   const actorScope = scopeFromActor(actorFromIds(run.userId, run.endUserId));
   const ctx: ToolContext = {
     run,
     actorScope,
     scopeFor: (scope) => (scope === "shared" ? { type: "shared" } : actorScope),
   };
-  return RUN_TOOLS.map((tool) => tool.bind(ctx));
+  return runTools().map((tool) => tool.bind(ctx));
 }
 
 /**

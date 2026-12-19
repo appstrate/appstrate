@@ -120,9 +120,10 @@ stay where they always were.
   conventions: `trace_id` / `span_id` / `trace_flags` on every line).
 - **Reuses the existing traceparent seam**: inbound W3C `traceparent` headers are
   parsed with the same `parseTraceparent` the request-id middleware and the
-  runtime event sink already use. The container is handed the active span as its
-  parent (`apps/api/src/services/run-launcher/pi.ts`), so the whole
-  **API → run → container** path is one trace. The trust gate
+  runtime event sink already use. The run executes in this process under the
+  `appstrate.run.execute` span, parented from the launching trace
+  (`apps/api/src/services/run-launcher/execute-background.ts`), so the whole
+  **API → run** path is one trace. The trust gate
   (`OTEL_TRUST_INCOMING_TRACE`, default off — §C3) is applied at **both** the
   SERVER span **and** the run-execution tree: routes seed the run trace via
   `runTraceparent(c)`, which adopts the inbound header only when trusted and
@@ -137,12 +138,11 @@ stay where they always were.
 
 ### Spans
 
-| Span                      | Where                                                                           | Notes                                                                                                                                                                       |
-| ------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<METHOD> <route>`        | module `httpMiddleware` (HTTP `SERVER`), delegated by `middleware/telemetry.ts` | Named with the matched route template (`http.route`), resolved AFTER the chain runs. Parented from inbound `traceparent` only when `OTEL_TRUST_INCOMING_TRACE` is on (§C3). |
-| `appstrate.run.execute`   | `run-launcher/execute-background.ts`                                            | Run pipeline; parented from the launching trace.                                                                                                                            |
-| `appstrate.run.container` | `run-launcher/pi.ts`                                                            | Container boundary/sidecar/agent/wait lifecycle. Forwards itself as the container's parent.                                                                                 |
-| `appstrate.run.finalize`  | `run-event-ingestion.ts` (`finalizeRun`)                                        | CAS-guarded terminal convergence.                                                                                                                                           |
+| Span                     | Where                                                                           | Notes                                                                                                                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<METHOD> <route>`       | module `httpMiddleware` (HTTP `SERVER`), delegated by `middleware/telemetry.ts` | Named with the matched route template (`http.route`), resolved AFTER the chain runs. Parented from inbound `traceparent` only when `OTEL_TRUST_INCOMING_TRACE` is on (§C3). |
+| `appstrate.run.execute`  | `run-launcher/execute-background.ts`                                            | Run pipeline; parented from the launching trace.                                                                                                                            |
+| `appstrate.run.finalize` | `run-event-ingestion.ts` (`finalizeRun`)                                        | CAS-guarded terminal convergence.                                                                                                                                           |
 
 SERVER spans carry the OTel HTTP semconv request attributes:
 `http.request.method`, `url.path`, `url.scheme` (required), `server.address`
@@ -180,14 +180,14 @@ sub-second-aware boundaries via the OTel `advice.explicitBucketBoundaries` hint
 | Histogram                       | Boundaries (s)                                   | Range targeted    |
 | ------------------------------- | ------------------------------------------------ | ----------------- |
 | `appstrate.run.duration`        | SDK default `[0, 5, 10, 25, …, 10000]`           | seconds → minutes |
-| `appstrate.run.container_spawn` | `[0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30]` | ~0.1–2s provision |
+| `appstrate.run.container_spawn` | `[0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30]` | sandbox start     |
 | `appstrate.llm.latency`         | `[0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60]`    | ~0.3–5s upstream  |
 
 | Metric                            | Type             | Tags                                                             | Source                                     |
 | --------------------------------- | ---------------- | ---------------------------------------------------------------- | ------------------------------------------ |
 | `appstrate.run.duration`          | histogram (s)    | `status`                                                         | `finalizeRun` (CAS winner, exactly once)   |
 | `appstrate.run.terminal`          | counter          | `status`, `error_code`                                           | `finalizeRun` — failure-rate source        |
-| `appstrate.run.container_spawn`   | histogram (s)    | `error.type` (failure)                                           | `runPlatformContainer` provisioning time   |
+| `appstrate.run.container_spawn`   | histogram (s)    | `error.type` (failure)                                           | `openSandboxSession`: sandbox start        |
 | `appstrate.scheduler.queue_depth` | observable gauge | —                                                                | BullMQ / local queue `count()`             |
 | `appstrate.llm.latency`           | histogram (s)    | `api_shape`, `http.response.status_code`, `error.type` (failure) | platform LLM proxy (`routes/llm-proxy.ts`) |
 
@@ -196,13 +196,15 @@ allowlist so a runner-controlled string can never explode metric cardinality:
 `timeout`, `manifest_invalid`, `provider_unauthorized` — any other code maps to
 `other`, and an absent code maps to `none`.
 
-`appstrate.run.container_spawn` covers both outcomes from one histogram (OTel
+`appstrate.run.container_spawn` times a run's sandbox from the backend's start
+until its sidecar answers `GET /health` (`openSandboxSession`,
+`apps/api/src/services/run-loop/sandbox-session.ts`); a run without a sandbox
+records none. It covers both outcomes from one histogram (OTel
 [Recording errors](https://opentelemetry.io/docs/specs/semconv/general/recording-errors/)):
-a successful provision carries **no** `error.type` (so clean cold-start latency
-is filterable), while a failed one is tagged with the phase that failed —
-`boundary` (isolation-boundary create) or `workload` (sidecar/agent spawn),
-clamped to that allowlist (`other` otherwise). A `waitForWorkload` failure is an
-**execution** failure, not a spawn failure, and emits no spawn data point.
+a started sandbox carries **no** `error.type`, while a failed one is tagged with
+the phase that failed — `boundary` (the backend did not start the sandbox) or
+`workload` (its sidecar never answered) — clamped to that allowlist (`other`
+otherwise).
 
 `appstrate.llm.latency` follows the same Recording-errors pattern with OTel HTTP
 semconv attribute names: `http.response.status_code` carries the upstream status
@@ -219,21 +221,19 @@ them.)
 - **Run latency** — `appstrate.run.duration` (p50/p95/p99 by status).
 - **Run failure rate** — `appstrate.run.terminal` filtered by
   `status="failed"|"timeout"` over total.
-- **Container cold-start** — `appstrate.run.container_spawn`.
+- **Sandbox start** — `appstrate.run.container_spawn`.
 - **Scheduler backlog** — `appstrate.scheduler.queue_depth`.
 - **LLM proxy latency** — `appstrate.llm.latency`.
 - **DB health latency** — already surfaced by `GET /health` (`checks.database.latency_ms`).
 
 ## Limitations / follow-ups
 
-- **Sidecar-side LLM latency.** The LLM-latency histogram is recorded at the
+- **Subscription-run LLM latency.** The LLM-latency histogram is recorded at the
   in-process platform proxy seam (`/api/llm-proxy`, and `/internal/llm-proxy`
-  for every API-key run). An OAuth-subscription run's inference leaves through
-  its credential-isolating **sidecar**, which runs in a separate per-run
-  container on an isolated network and would need its own OTel bootstrap plus collector reachability to export from
-  there — tracked as a follow-up. The container's outbound HTTP already carries
-  the forwarded `traceparent`, so a future sidecar exporter would slot into the
-  same trace.
+  for every API-key run). An OAuth-subscription run's loop calls the provider
+  directly from the platform process (`transport.provider`,
+  `apps/api/src/services/run-launcher/run-transport.ts`), outside that seam, so
+  its calls are not in the histogram — tracked as a follow-up.
 - **No auto-instrumentation.** Under Bun the Node auto-instrumentation
   module-patching is unreliable, so instrumentation is explicit at the
   orchestration seams (thin `runWithSpan` wrappers + metric recorders). This is
@@ -262,10 +262,10 @@ them.)
   observability cosmetics, not propagation, and is unchanged.)
 
   The gate covers the **run-execution trace tree too**, not just the SERVER
-  span. A run path (`runs.ts` → pipeline → `executeAgentInBackground` → container)
+  span. A run path (`runs.ts` → pipeline → `executeAgentInBackground`)
   seeded from the raw inbound header (`c.get("traceparent")`) would be a
   **cross-process** link that bypasses the trust check, letting an attacker
-  splice the run + container spans into a chosen `trace_id`. The run routes
+  splice the run spans into a chosen `trace_id`. The run routes
   resolve the seed via `runTraceparent(c)`: inbound header when trusted,
   otherwise the in-process SERVER span via `currentTraceparent()` (or a fresh
   root when telemetry is off). With trust off the run trace is genuinely

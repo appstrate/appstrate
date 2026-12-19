@@ -13,7 +13,6 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import type { UIMessage } from "ai";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type { SkillSettingsPatch, PinnedSkill } from "../skills.ts";
 import type { StoredSkills } from "./chat-skills.ts";
@@ -84,15 +83,6 @@ export function sessionsSearchQueryKey(
  */
 export function sessionQueryKey(orgId: string | undefined, id: string | null): readonly unknown[] {
   return ["get", "/api/orgs/{orgId}/chat/sessions/{id}", { params: { path: { orgId, id } } }];
-}
-
-/**
- * The history a conversation's runtime is seeded with, read once per mount. Its own key, which no
- * session signal matches: the runtime takes the first answer only, so a refetch would cost the
- * whole history for nothing.
- */
-export function historyQueryKey(orgId: string | undefined, id: string): readonly unknown[] {
-  return ["chat", "history", orgId, id];
 }
 
 export interface SessionsPage {
@@ -240,26 +230,15 @@ export async function updateSessionSkills(
   return storedSkillsOf((await res.json()) as { skill_discovery: boolean; pins: PinnedSkill[] });
 }
 
-/** A stored message node as returned by `GET /sessions/:id`. */
-interface StoredMessage {
-  id: string;
-  content: Record<string, unknown>;
-}
-
-/** A conversation as the detail route serves it: its row, history, skill selection and usage. */
+/** A conversation as the detail route serves it: its row, skill selection and usage. */
 export interface SessionHistory extends SessionSummary {
-  messages: UIMessage[];
   skills: StoredSkills;
   createdAt: string;
   /** Tokens of every model call metered for the conversation's turns. */
   usage: TokenUsage;
 }
 
-/**
- * Stored `content` is the ai-sdk/v6 UIMessage minus its id (the id rides in the
- * row), so we reconstruct `{ id, ...content }`. `null` when the caller has no
- * such conversation (the route's 404).
- */
+/** `null` when the caller has no such conversation (the route's 404). */
 export async function loadHistory(
   transport: ChatTransport,
   id: string,
@@ -271,19 +250,13 @@ export async function loadHistory(
     if (errorStatus(error) === 404) return null;
     throw error;
   }
-  const { messages, skill_discovery, pins, ...row } = (await res.json()) as SessionSummary & {
-    messages?: StoredMessage[];
+  const { skill_discovery, pins, ...row } = (await res.json()) as SessionSummary & {
     skill_discovery: boolean;
     pins: PinnedSkill[];
     createdAt: string;
     usage: TokenUsage;
   };
-  return {
-    ...row,
-    // Row `id` LAST: a stray `id` inside a stored `content` must not win.
-    messages: (messages ?? []).map((e) => ({ ...e.content, id: e.id }) as UIMessage),
-    skills: storedSkillsOf({ skill_discovery, pins }),
-  };
+  return { ...row, skills: storedSkillsOf({ skill_discovery, pins }) };
 }
 
 /**
@@ -296,33 +269,6 @@ export function sessionQuery(transport: ChatTransport | null | undefined, id: st
     queryFn: transport && id ? () => loadHistory(transport, id) : skipToken,
     staleTime: Infinity,
     // Read again on every mount: nothing else refreshes a conversation no one was watching.
-    gcTime: 0,
-  });
-}
-
-/** What seeds a conversation's runtime: its stored messages. */
-export type SessionSeed = Pick<SessionHistory, "messages">;
-
-/**
- * The seed of conversation `id` (`null`: no such conversation), read through the conversation's
- * own entry so a read the host holds or has in flight serves both. Read on every mount, never again:
- * the row's live fields (limit, unread, `generating`) come from the session row, not from here.
- */
-export function sessionSeedQuery(
-  queryClient: QueryClient,
-  transport: ChatTransport | null | undefined,
-  id: string,
-) {
-  return queryOptions({
-    queryKey: historyQueryKey(transport?.orgId, id),
-    queryFn: transport
-      ? async (): Promise<SessionSeed | null> => {
-          // A cached entry has an observer, which the session signal keeps fresh.
-          const history = await queryClient.fetchQuery(sessionQuery(transport, id));
-          return history && { messages: history.messages };
-        }
-      : skipToken,
-    staleTime: Infinity,
     gcTime: 0,
   });
 }

@@ -5,7 +5,7 @@
  *
  * The chat owns no LLM key. It lists the org's configured models
  * (`GET /api/models`) and picks the row the turn binds to; the binding itself
- * is built by `pi-chat/model-binding.ts`. For an API-key model that binding
+ * is built by `@appstrate/runner-pi/model-binding`. For an API-key model that binding
  * points the engine at the platform **llm-proxy** (real provider key injected
  * server-side); for an OAuth subscription it points at the provider's own base
  * URL with the access token held in memory. Usage is metered server-side on
@@ -34,6 +34,8 @@ export interface OrgModel {
   /** The Pi dialect of the registry's record; `null` when it keeps none. */
   pi_dialect: PiModelDialect | null;
   label?: string;
+  /** A model alias: `modelId` is its backing's, which never reaches a reader. */
+  aliased?: boolean;
   enabled?: boolean;
   /** snake_case to match the `/api/models` wire field — camelCase silently never matches. */
   is_default?: boolean;

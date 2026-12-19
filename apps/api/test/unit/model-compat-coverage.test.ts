@@ -154,15 +154,12 @@ describe("platform model compat coverage", () => {
   const builders = SCANNED_FILES.flatMap(buildersOf);
 
   it("finds every model builder — an empty scan is a failure, not a pass", () => {
-    // One construction site, and the two typed builders that delegate to it,
-    // by file. A missing file means the regex stopped matching a shape that
-    // still exists, which would make every assertion below vacuous.
+    // One construction site, by file, and no typed builder delegating to it. A
+    // missing file means the regex stopped matching a shape that still exists,
+    // which would make every assertion below vacuous.
     const sites = builders.filter((b) => !(b.key in EXEMPT) && !delegates(b));
     expect(sites.map(fileOf)).toEqual(["packages/runner-pi/src/pi-model.ts"]);
-    expect(builders.filter(delegates).map(fileOf)).toEqual([
-      "runtime-pi/env.ts",
-      "runtime-pi/sidecar/pi-messages-backend.ts",
-    ]);
+    expect(builders.filter(delegates).map(fileOf)).toEqual([]);
   });
 
   it("the constant still refuses long cache retention", () => {

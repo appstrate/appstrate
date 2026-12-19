@@ -49,8 +49,8 @@ column chat_session_spaces.space_id text not null
 column chat_sessions.active_stream_id text
 column chat_sessions.created_at timestamp with time zone not null default now()
 column chat_sessions.id text not null
-column chat_sessions.last_assistant_seq bigint
-column chat_sessions.last_read_seq bigint
+column chat_sessions.last_answer_entry_id bigint
+column chat_sessions.last_read_entry_id bigint
 column chat_sessions.org_id uuid not null
 column chat_sessions.pinned_skills text[] not null default '{}'::text[]
 column chat_sessions.restricted boolean not null default false
@@ -631,7 +631,6 @@ column runs.agent_scope text
 column runs.api_key_id text
 column runs.artifacts jsonb
 column runs.boot_deadline_at timestamp with time zone
-column runs.chat_session_id text
 column runs.checkpoint jsonb
 column runs.completed_at timestamp with time zone
 column runs.connection_overrides jsonb
@@ -661,6 +660,9 @@ column runs.model_id text
 column runs.model_label text
 column runs.model_source credential_source
 column runs.org_id uuid not null
+column runs.origin_chat_session_id text
+column runs.origin_run_id text
+column runs.origin_tool_call_id text
 column runs.package_id text
 column runs.payer_user_id text
 column runs.proxy_label text
@@ -770,6 +772,14 @@ column storage_deletion_jobs.last_error text
 column storage_deletion_jobs.next_attempt_at timestamp with time zone not null default now()
 column storage_deletion_jobs.reason text not null
 column storage_deletion_jobs.storage_key text not null
+column transcript_entries.chat_session_id text
+column transcript_entries.created_at timestamp with time zone not null default now()
+column transcript_entries.entry jsonb not null
+column transcript_entries.id bigint not null default nextval('transcript_entries_id_seq'::regclass)
+column transcript_entries.kind text not null
+column transcript_entries.org_id uuid not null
+column transcript_entries.run_id text
+column transcript_entries.turn_id text not null
 column uploads.consumed_at timestamp with time zone
 column uploads.created_at timestamp with time zone not null default now()
 column uploads.created_by text
@@ -1112,7 +1122,7 @@ constraint run_reads run_reads_run_id_runs_id_fk FOREIGN KEY (run_id) REFERENCES
 constraint run_reads run_reads_space_org_fk FOREIGN KEY (space_id, org_id) REFERENCES spaces(id, org_id) ON DELETE CASCADE
 constraint runs runs_api_key_id_api_keys_id_fk FOREIGN KEY (api_key_id) REFERENCES api_keys(id) ON DELETE SET NULL
 constraint runs runs_at_most_one_actor CHECK ((NOT ((user_id IS NOT NULL) AND (end_user_id IS NOT NULL))))
-constraint runs runs_chat_session_id_org_id_fk FOREIGN KEY (chat_session_id, org_id) REFERENCES chat_sessions(id, org_id) ON DELETE SET NULL (chat_session_id)
+constraint runs runs_at_most_one_origin CHECK (((origin_run_id IS NULL) OR (origin_chat_session_id IS NULL)))
 constraint runs runs_cost_non_negative CHECK ((cost >= (0)::double precision))
 constraint runs runs_cost_pricing_status_valid CHECK ((cost_pricing_status = ANY (ARRAY['priced'::text, 'partial'::text, 'unpriced'::text])))
 constraint runs runs_end_user_id_end_users_id_fk FOREIGN KEY (end_user_id) REFERENCES end_users(id) ON DELETE SET NULL
@@ -1122,6 +1132,8 @@ constraint runs runs_model_error_detail_has_category CHECK (((model_error_catego
 constraint runs runs_model_error_status_http CHECK (((model_error_status >= 100) AND (model_error_status <= 599)))
 constraint runs runs_open_sink_has_secret CHECK (((sink_expires_at IS NULL) OR (sink_secret_encrypted IS NOT NULL)))
 constraint runs runs_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint runs runs_origin_chat_session_id_org_id_fk FOREIGN KEY (origin_chat_session_id, org_id) REFERENCES chat_sessions(id, org_id) ON DELETE SET NULL (origin_chat_session_id)
+constraint runs runs_origin_run_id_org_id_fk FOREIGN KEY (origin_run_id, org_id) REFERENCES runs(id, org_id) ON DELETE SET NULL (origin_run_id)
 constraint runs runs_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE SET NULL
 constraint runs runs_payer_iff_user_source CHECK (((NOT ((model_source)::text IS DISTINCT FROM 'user'::text)) = (payer_user_id IS NOT NULL)))
 constraint runs runs_pkey PRIMARY KEY (id)
@@ -1173,6 +1185,13 @@ constraint spaces spaces_personal_not_default CHECK (((owner_user_id IS NULL) OR
 constraint spaces spaces_pkey PRIMARY KEY (id)
 constraint spaces spaces_visibility_valid CHECK ((visibility = ANY (ARRAY['open'::text, 'closed'::text, 'private'::text])))
 constraint storage_deletion_jobs storage_deletion_jobs_pkey PRIMARY KEY (id)
+constraint transcript_entries transcript_entries_chat_session_id_org_id_fk FOREIGN KEY (chat_session_id, org_id) REFERENCES chat_sessions(id, org_id) ON DELETE CASCADE
+constraint transcript_entries transcript_entries_kind_matches_entry CHECK ((NOT (kind IS DISTINCT FROM (entry ->> 'kind'::text))))
+constraint transcript_entries transcript_entries_kind_valid CHECK ((kind = ANY (ARRAY['message'::text, 'step'::text])))
+constraint transcript_entries transcript_entries_one_owner CHECK (((run_id IS NULL) <> (chat_session_id IS NULL)))
+constraint transcript_entries transcript_entries_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint transcript_entries transcript_entries_pkey PRIMARY KEY (id)
+constraint transcript_entries transcript_entries_run_id_org_id_fk FOREIGN KEY (run_id, org_id) REFERENCES runs(id, org_id) ON DELETE CASCADE
 constraint uploads uploads_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint uploads uploads_end_user_id_end_users_id_fk FOREIGN KEY (end_user_id) REFERENCES end_users(id) ON DELETE CASCADE
 constraint uploads uploads_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
@@ -1329,10 +1348,11 @@ index CREATE INDEX idx_run_reads_space ON public.run_reads USING btree (space_id
 index CREATE INDEX idx_run_reads_unread ON public.run_reads USING btree (org_id, space_id, recipient_type, recipient_id) WHERE (read_at IS NULL)
 index CREATE INDEX idx_runs_api_key_id ON public.runs USING btree (api_key_id) WHERE (api_key_id IS NOT NULL)
 index CREATE INDEX idx_runs_boot_deadline_sweep ON public.runs USING btree (boot_deadline_at) WHERE ((boot_deadline_at IS NOT NULL) AND (sink_closed_at IS NULL) AND (last_event_sequence = 0))
-index CREATE INDEX idx_runs_chat_session_started ON public.runs USING btree (chat_session_id, started_at) WHERE (chat_session_id IS NOT NULL)
 index CREATE INDEX idx_runs_end_user_id ON public.runs USING btree (end_user_id)
 index CREATE INDEX idx_runs_model_credential_id ON public.runs USING btree (model_credential_id) WHERE (model_credential_id IS NOT NULL)
 index CREATE INDEX idx_runs_org_id ON public.runs USING btree (org_id)
+index CREATE INDEX idx_runs_origin_chat_session_started ON public.runs USING btree (origin_chat_session_id, started_at) WHERE (origin_chat_session_id IS NOT NULL)
+index CREATE INDEX idx_runs_origin_run_started ON public.runs USING btree (origin_run_id, started_at) WHERE (origin_run_id IS NOT NULL)
 index CREATE INDEX idx_runs_package_run_number ON public.runs USING btree (package_id, run_number)
 index CREATE INDEX idx_runs_package_started ON public.runs USING btree (package_id, started_at)
 index CREATE INDEX idx_runs_schedule_id ON public.runs USING btree (schedule_id) WHERE (schedule_id IS NOT NULL)
@@ -1354,6 +1374,10 @@ index CREATE INDEX idx_space_packages_shared_by ON public.space_packages USING b
 index CREATE INDEX idx_space_roles_created_by ON public.space_roles USING btree (created_by)
 index CREATE INDEX idx_spaces_org_id ON public.spaces USING btree (org_id)
 index CREATE INDEX idx_storage_deletion_jobs_due ON public.storage_deletion_jobs USING btree (next_attempt_at) WHERE (completed_at IS NULL)
+index CREATE INDEX idx_transcript_entries_chat_session ON public.transcript_entries USING btree (chat_session_id, id) WHERE (chat_session_id IS NOT NULL)
+index CREATE INDEX idx_transcript_entries_org_id ON public.transcript_entries USING btree (org_id)
+index CREATE INDEX idx_transcript_entries_run ON public.transcript_entries USING btree (run_id, id) WHERE (run_id IS NOT NULL)
+index CREATE INDEX idx_transcript_entries_run_output ON public.transcript_entries USING btree (run_id, id) WHERE ((run_id IS NOT NULL) AND (kind = 'step'::text) AND ((entry ->> 'type'::text) = 'output'::text))
 index CREATE INDEX idx_uploads_created_by ON public.uploads USING btree (created_by) WHERE (created_by IS NOT NULL)
 index CREATE INDEX idx_uploads_end_user ON public.uploads USING btree (end_user_id) WHERE (end_user_id IS NOT NULL)
 index CREATE INDEX idx_uploads_expires_unconsumed ON public.uploads USING btree (expires_at) WHERE (consumed_at IS NULL)
@@ -1462,6 +1486,7 @@ index CREATE UNIQUE INDEX space_smtp_configs_pkey ON public.space_smtp_configs U
 index CREATE UNIQUE INDEX space_social_providers_space_id_provider_pk ON public.space_social_providers USING btree (space_id, provider)
 index CREATE UNIQUE INDEX spaces_pkey ON public.spaces USING btree (id)
 index CREATE UNIQUE INDEX storage_deletion_jobs_pkey ON public.storage_deletion_jobs USING btree (id)
+index CREATE UNIQUE INDEX transcript_entries_pkey ON public.transcript_entries USING btree (id)
 index CREATE UNIQUE INDEX uploads_pkey ON public.uploads USING btree (id)
 index CREATE UNIQUE INDEX uq_chat_messages_session_message ON public.chat_messages USING btree (session_id, message_id)
 index CREATE UNIQUE INDEX uq_chat_sessions_id_org_id ON public.chat_sessions USING btree (id, org_id)

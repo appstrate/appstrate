@@ -42,11 +42,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import type { AppstrateTool } from "./surface.ts";
-import {
-  API_CALL_TOOL_META_KEY,
-  API_UPLOAD_TOOL_META_KEY,
-  TOOL_INTEGRATION_META_KEY,
-} from "./tool-meta.ts";
+import { TOOL_INTEGRATION_META_KEY } from "./tool-meta.ts";
 
 export const MAX_TOOL_DESCRIPTION_BYTES = 2048;
 export const MAX_PARAMETER_DESCRIPTION_BYTES = 512;
@@ -169,24 +165,16 @@ function sanitiseSchemaDescriptions(schema: unknown, depth = 0): unknown {
   return out;
 }
 
-/** A first-party capability marker: stripped from an untrusted descriptor, never part of its fingerprint. */
+/** The first-party integration marker: stripped from an untrusted descriptor, never part of its fingerprint. */
 export function isToolMarkerMetaKey(key: string): boolean {
-  return (
-    key === API_CALL_TOOL_META_KEY ||
-    key === API_UPLOAD_TOOL_META_KEY ||
-    key === TOOL_INTEGRATION_META_KEY
-  );
+  return key === TOOL_INTEGRATION_META_KEY;
 }
 
 /**
- * Strip first-party capability markers from an untrusted tool descriptor while
- * preserving every unrelated metadata entry. The runtime treats these markers
- * as privileged routing claims: allowing a third-party MCP server to forge one
- * could make it impersonate the sidecar's credential proxy or upload sibling,
- * or report its calls as another integration's.
- *
- * `McpHost` deliberately bypasses {@link sanitiseToolDescriptor} for trusted
- * first-party tools, so genuine sidecar markers never pass through this filter.
+ * Strip the first-party integration marker from an untrusted tool descriptor
+ * while preserving every unrelated metadata entry. The runtime treats it as a
+ * privileged routing claim: a third-party MCP server forging it could report
+ * its calls as another integration's.
  * A `_meta` that is not an object is dropped: the listing rule leaves it to this.
  */
 function sanitiseToolMeta(meta: AppstrateTool["_meta"]): AppstrateTool["_meta"] | undefined {

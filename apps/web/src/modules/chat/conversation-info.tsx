@@ -18,6 +18,7 @@ import { Waiting } from "../../components/loading-skeletons";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { formatDateField, formatRelativeTime } from "../../lib/format-date";
 import { ChatAccessSummary } from "./chat-access-summary";
+import { useConversationMessages } from "./use-conversation-tools";
 
 /** A titled section of the Info tab, headed as the summary's activity groups are. */
 function InfoSection({ title, children }: { title: string; children: ReactNode }) {
@@ -176,6 +177,7 @@ export function ConversationInfo({
 }) {
   const { t } = useTranslation("chat");
   const query = useSessionDetail(conversationId, { enabled: active });
+  const { messages } = useConversationMessages(conversationId, active);
 
   if (!conversationId) {
     return (
@@ -195,7 +197,7 @@ export function ConversationInfo({
   return (
     <div className="divide-y">
       <InfoSection title={t("context.summary.usageTitle")}>
-        <ConversationUsage session={session} stats={conversationStats(session.messages)} />
+        <ConversationUsage session={session} stats={conversationStats(messages ?? [])} />
       </InfoSection>
       {/* The access judges the conversation's own scope. */}
       <InfoSection title={t("context.summary.access")}>

@@ -21,7 +21,7 @@
  * skipped rather than aborting the run — the agent still spins up without
  * the missing integration's tools. That degradation is never silent: every
  * skip is returned to the caller as a {@link DroppedIntegration} so the run
- * pipeline can persist a `run_logs` marker the operator (and the API) can
+ * pipeline can persist a `warning` step the operator (and the API) can
  * read back. The sidecar surfaces the same gap via its own `failed[]` log
  * line, which gives the operator two-sided diagnosis.
  */
@@ -76,6 +76,7 @@ import {
   EncryptionKeyUnavailableError,
 } from "../lib/stored-credential.ts";
 import type { Actor } from "../lib/actor.ts";
+import { cascadeVerdict } from "./integration-connection-resolver.ts";
 import { isIntegrationActive, loadAccessibleConnectionById } from "./integration-connections.ts";
 import type { ConnectionVariables } from "./connect/connection-variables.ts";
 import {
@@ -94,6 +95,7 @@ import {
   DEFAULT_DELIVERY_FILE_MODE,
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
+import { runnerGrants } from "./runner-grants.ts";
 
 interface ResolveIntegrationsInput {
   orgId: string;
@@ -130,7 +132,7 @@ interface ResolveIntegrationsInput {
 /**
  * Machine-readable reason a declared integration did NOT make it into the
  * run's spawn set. One value per drop site in {@link resolveOne} — the run
- * marker persists it verbatim, so an operator reading `run_logs` gets the
+ * marker persists it verbatim, so an operator reading the transcript gets the
  * same discrimination the server-side log has instead of a prose blob. The
  * keys of the agent-facing table, so a reason cannot lack its text, nor a text its reason.
  */
@@ -166,7 +168,7 @@ export interface UnavailableSelectedTool {
 interface ResolveIntegrationSpawnsResult {
   readonly specs: IntegrationSpawnSpec[];
   readonly dropped: DroppedIntegration[];
-  /** Selected `api_call`/`api_upload` tools the space blocks: removed here, so no sidecar reports them. */
+  /** Selected `api_call`/`api_upload` tools the space blocks: removed here, so no run serves them. */
   readonly unavailable: UnavailableSelectedTool[];
 }
 
@@ -367,15 +369,16 @@ async function resolveOne(
   // (including `[]` "zero tools" and `"*"` wildcard); only an unspecified
   // selection (`undefined`) falls back to the integration's declared
   // `default_tools` (AFPS §4.4). Computed once here and used for both the
-  // api_call filter (below) and the sidecar `toolAllowlist` so the
+  // api_call filter (below) and the spec's `toolAllowlist` so the
   // default is honoured identically on both paths.
   const effectiveSelection = resolveEffectiveToolSelection(agentToolSelection, manifest);
   const wildcardSelection = isToolsWildcard(effectiveSelection);
   const exposesTools = wildcardSelection || !!effectiveSelection?.length;
+  const verdict = cascadeVerdict(boundConnections, exposesTools);
 
   // Inert (no verdict from the cascade, no tool): nothing would start, switched on or off. A marked
   // absence — a run told to call one of its tools would otherwise look like one that never tried.
-  if (!boundConnections && !exposesTools) return drop("no_tools_selected");
+  if (verdict === "inert") return drop("no_tools_selected");
 
   // (b) Active in the space
   if (!(await isIntegrationActive(integrationId, spaceId))) {
@@ -386,7 +389,7 @@ async function resolveOne(
     return drop("not_active");
   }
   // `[]`: the cascade bound none on purpose — the run starts without it, tools or none.
-  if (boundConnections?.length === 0) return drop("unbound");
+  if (verdict === "unbound") return drop("unbound");
 
   // (c) Resolve connections + build spawnEnv from delivery.env mappings
   // AND httpDeliveryAuths from delivery.http.
@@ -486,7 +489,7 @@ async function resolveOne(
       });
       return drop("remote_source_invalid");
     }
-    // P0-2 — SSRF floor on the remote MCP URL: the sidecar opens a credential-bearing client
+    // P0-2 — SSRF floor on the remote MCP URL: the run opens a credential-bearing client
     // against it, so it is checked here, before it reaches the wire (see `remoteUrlRefusal`).
     // A URL template (AFPS §7.12) names a different upstream per connection: it is rendered and
     // checked per connection below, where a refusal drops that connection only.
@@ -497,14 +500,11 @@ async function resolveOne(
       if (refusal !== null) throw new Error(refusal);
     }
     // AFPS §7.1 — `transport` is `"streamable-http" | "sse"`, forwarded
-    // verbatim so the sidecar can pick the right MCP client transport.
-    // There is nothing to narrow and nothing to default: `getRemoteSource`
-    // returns the union or null, and null already skipped this integration
-    // above. Anything else here would be a rewrite of what the manifest
-    // said, and would send a malformed transport to the sidecar
-    // wearing a valid one's name.
+    // verbatim. There is nothing to narrow and nothing to default:
+    // `getRemoteSource` returns the union or null, and null already skipped
+    // this integration above.
     //
-    // `server.type` is intentionally omitted — the sidecar dispatches on
+    // `server.type` is intentionally omitted — a remote spec is recognised by
     // `spec.sourceKind === "remote"`. Carrying `"http"` here would collide
     // with the AFPS `mcpServerTypeEnum` (`node|python|binary|uv`).
     serverSpec = {
@@ -551,6 +551,8 @@ async function resolveOne(
     specSourceKind === "local" ? resolveWorkspaceMount(integrationId, manifest) : {};
   // Literal `source.server.mcp_config.env`, merged under each connection's `delivery.env`.
   const serverEnv = specSourceKind === "local" ? getLocalServerEnv(manifest) : {};
+  // The run's size and the proxy network, granted to a system package only.
+  const grants = runnerGrants(integrationId, manifest);
 
   // What every spec of this integration shares; `server` differs per connection with a templated URL.
   const specBase = (server: typeof serverSpec) => ({
@@ -563,6 +565,8 @@ async function resolveOne(
       ...(server ? { server: serverWire(server) } : {}),
     },
     ...workspaceMount,
+    ...(specSourceKind === "local" && grants.proxyNetwork ? { network: "proxy" as const } : {}),
+    ...(specSourceKind === "local" && grants.sized ? { sized: true as const } : {}),
   });
   const approvedByTool = approvedFingerprintsByTool(policy);
   const declaredNames = new Set(declaredToolNames(manifest));

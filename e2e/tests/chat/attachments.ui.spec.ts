@@ -3,6 +3,7 @@
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { addressesOf } from "../../helpers/addresses.ts";
 import { pickModel, withLocalChatModel } from "../../helpers/chat-model.ts";
+import { readTranscript } from "../../helpers/chat-transcript.ts";
 
 test("sends image pixels and the PDF to the configured provider and reloads the attached files by reference", async ({
   authedPage: page,
@@ -69,11 +70,9 @@ test("sends image pixels and the PDF to the configured provider and reloads the 
       );
 
       const sessionId = new URL(page.url()).pathname.split("/").at(-1);
-      const session = await apiClient.get(
-        `/orgs/${browserCtx.org.orgId}/chat/sessions/${sessionId}`,
+      const history = JSON.stringify(
+        await readTranscript(apiClient, browserCtx.org.orgId, sessionId!),
       );
-      expect(session.status()).toBe(200);
-      const history = await session.text();
       expect(history).toContain("appfile://");
       expect(history).not.toContain("data:image/");
       expect(history).not.toContain(png.toString("base64"));

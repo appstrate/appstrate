@@ -9,7 +9,7 @@
  * image's locked-down default (`nobody:nobody`, no socket) — granting the
  * socket unconditionally would hand every run a host-escape primitive.
  *
- * `DockerOrchestrator.createSidecar` builds these overrides through the
+ * `DockerSandboxBackend.startSandbox` builds these overrides through the
  * pure `sidecarSocketOverrides` helper and merges them into the
  * `createContainer` options. We assert the helper directly: the actual
  * container-create body is only observable against a live Docker daemon
@@ -20,7 +20,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { sidecarSocketOverrides } from "../../../src/services/orchestrator/docker-orchestrator.ts";
+import { sidecarSocketOverrides } from "../../../src/services/orchestrator/docker-run-resources.ts";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 
 function fakeIntegration(id: string): IntegrationSpawnSpec {

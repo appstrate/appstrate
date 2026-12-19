@@ -66,7 +66,7 @@ describe("finalizeThrownFailure", () => {
     expect(h.finalized).toBeUndefined();
   });
 
-  it("emits appstrate.error, drains, then finalizes a failed result", async () => {
+  it("records an error step, drains, then finalizes a failed result", async () => {
     const h = harness();
     await finalizeThrownFailure({
       output: { output: null },
@@ -81,11 +81,11 @@ describe("finalizeThrownFailure", () => {
     });
 
     expect(h.emitted).toHaveLength(1);
-    expect(h.emitted[0]).toMatchObject({
-      type: "appstrate.error",
+    expect(h.emitted[0]).toEqual({
+      type: "appstrate.transcript.entry",
       timestamp: 4242,
       runId: "run_2",
-      message: "kaboom",
+      entry: { kind: "step", type: "error", level: "error", data: { message: "kaboom" } },
     });
     expect(h.drainCount).toBe(1);
 
@@ -175,18 +175,32 @@ describe("finalizeThrownFailure", () => {
       eventSink: h.eventSink,
       usage: USAGE,
       terminalStatus: "timeout",
-      buildError: () => ({ code: "timeout", message: "Run timed out after 5s" }),
+      buildError: () => ({
+        code: "timeout",
+        message: "Run timed out after 5s",
+        context: { error_category: "rate_limited" },
+      }),
       stamp: (result) => {
         result.durationMs = 5000;
       },
     });
 
     expect(h.finalized?.status).toBe("timeout");
-    expect(h.finalized?.error).toEqual({ code: "timeout", message: "Run timed out after 5s" });
+    expect(h.finalized?.error).toMatchObject({
+      code: "timeout",
+      message: "Run timed out after 5s",
+    });
     expect(h.finalized?.durationMs).toBe(5000);
     expect(h.emitted[0]).toMatchObject({
-      type: "appstrate.error",
-      message: "Run timed out after 5s",
+      type: "appstrate.transcript.entry",
+      entry: {
+        type: "error",
+        data: {
+          message: "Run timed out after 5s",
+          code: "timeout",
+          error_category: "rate_limited",
+        },
+      },
     });
   });
 

@@ -6,7 +6,7 @@
 [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg)](CODE_OF_CONDUCT.md)
 [![Discord](https://img.shields.io/discord/1492939551495426169?logo=discord&logoColor=white&label=community&color=5865F2)](https://discord.gg/5Js2CKWNnh)
 
-An open-source platform for running autonomous AI agents in sandboxed Docker containers. Each agent receives its full context (prompt, input, credentials) and runs to completion without human interaction — then returns structured results. Connect OAuth/API key services, click "Run" or schedule via cron, and let the AI handle the rest.
+An open-source platform for running autonomous AI agents, with a sandboxed workspace (Docker containers or a Firecracker microVM) for the ones that execute code. Each agent receives its full context (prompt, input, credentials) and runs to completion without human interaction — then returns structured results. Connect OAuth/API key services, click "Run" or schedule via cron, and let the AI handle the rest.
 
 ![Appstrate](.github/assets/screenshot.png)
 
@@ -17,7 +17,7 @@ Appstrate uses the [AFPS](https://github.com/appstrate/afps-spec) (Agent Format 
 ```
                 ┌───────────────────────────────┐
   Goal          │  Agent                        │  "What should the AI accomplish?"
-                │  prompt.md + manifest.json    │  Runs autonomously in a container.
+                │  prompt.md + manifest.json    │  Runs autonomously to a result.
                 ├───────────────────────────────┤
   Capability    │  Skill       (declarative)    │  Reusable instructions (SKILL.md).
                 ├───────────────────────────────┤
@@ -27,19 +27,19 @@ Appstrate uses the [AFPS](https://github.com/appstrate/afps-spec) (Agent Format 
                 └───────────────────────────────┘
 ```
 
-- An **agent** is the primary unit. It declares a goal (`prompt.md`), its dependencies (skills, integrations), and its input/output schemas. There is no separate `config` schema: migration `0040_config_into_input` folded that second parameter namespace into `input`, leaving one. Each run creates a fresh Docker container, injects the prompt and credentials via a sidecar proxy, and produces a structured result.
+- An **agent** is the primary unit. It declares a goal (`prompt.md`), its dependencies (skills, integrations), and its input/output schemas. There is no separate `config` schema: migration `0040_config_into_input` folded that second parameter namespace into `input`, leaving one. Each run executes its loop in the platform, calls its integrations without the model ever seeing a credential, and produces a structured result; an agent that declares a terminal and files (`@appstrate/sandbox`) or another local integration also gets a fresh sandbox for that run.
 - A **skill** adds knowledge — reusable instructions the agent follows during a run (`SKILL.md` + the [Anthropic Agent Skills](https://agentskills.io/) format).
 - An **integration** adds authenticated access to an external service. Declares a `source` (local MCP server shipped inside the integration archive, remote MCP endpoint, or HTTP API), one or more `auths` methods, and `delivery` for credential injection. Supports OAuth 2.0 (with RFC 8414 discovery + RFC 8707 resource indicators + PKCE), API key, basic auth, mTLS, and custom credential flows.
 
-Agents are **prompt-driven**: the AI coding agent inside the container interprets the goal and writes its own execution code. Change the prompt, change the behavior — no node graphs, no pre-scripted steps.
+Agents are **prompt-driven**: the AI agent interprets the goal and, given a sandbox, writes and runs its own code. Change the prompt, change the behavior — no node graphs, no pre-scripted steps.
 
 ## Features
 
-- **Autonomous AI agents** — Each run executes in an isolated Docker container with a Pi Coding Agent
+- **Autonomous AI agents** — Each run drives a Pi Coding Agent loop in the platform, with only the tools of the integrations it declares
 - **Flexible authentication** — Connect external services with OAuth 2.0 (RFC 8414 discovery + RFC 8707 resource indicators + PKCE), API key, basic auth, mTLS, and custom credential flows
-- **Sandboxed runs** — Containers are created, run, and destroyed per run
-- **Hardware-isolated execution** (opt-in) — Run each agent in a dedicated [Firecracker](https://firecracker-microvm.github.io/) microVM for a KVM hardware boundary around the whole run, instead of a shared-kernel container. A workload escape compromises a throwaway guest kernel, not the host. See [Firecracker architecture](./docs/architecture/FIRECRACKER.md)
-- **Sidecar isolation** — Credential injection via a sidecar proxy (agent never sees raw credentials)
+- **Sandboxed runs** — A run that needs a terminal, files or a local MCP server gets a sandbox (Docker containers or a Firecracker microVM), created and destroyed with the run
+- **Hardware-isolated execution** (opt-in) — Run each sandbox in a dedicated [Firecracker](https://firecracker-microvm.github.io/) microVM for a KVM hardware boundary around the code a run executes, instead of shared-kernel containers. A workload escape compromises a throwaway guest kernel, not the host. See [Firecracker architecture](./docs/architecture/FIRECRACKER.md)
+- **Credential isolation** — Credentials are injected by the platform, or by the sandbox's sidecar for a local integration; the agent never sees a raw credential
 - **Cron scheduling** — Schedule agents with cron expressions, distributed lock prevents duplicates
 - **Package import** — Import agents, skills, and integrations from ZIP/AFPS files
 - **Skills & local MCP servers** — Extend agent capabilities with SKILL.md instructions and local integrations that carry their MCP server inline (`server.type ∈ node | python | binary | uv`)
@@ -128,18 +128,18 @@ After signup, the onboarding flow guides you to create your first organization. 
 
 Appstrate adapts to your infrastructure. Start minimal and add services as you grow — each tier works both as a development setup and a deployment target for small to medium workloads.
 
-| Tier  | Name            | Prerequisites | Database                | Storage    | Queue     | Execution         | RAM (idle) | RAM per run |
-| ----- | --------------- | ------------- | ----------------------- | ---------- | --------- | ----------------- | ---------- | ----------- |
-| **0** | **Embedded**    | Bun           | PGlite (embedded)       | Filesystem | In-memory | Bun subprocess    | ~300 MB    | +50-100 MB  |
-| **1** | **Lightweight** | Bun + Docker  | PostgreSQL              | Filesystem | In-memory | Bun subprocess    | ~600 MB    | +50-100 MB  |
-| **2** | **Persistent**  | Bun + Docker  | PostgreSQL + Redis      | Filesystem | BullMQ    | Bun subprocess    | ~700 MB    | +50-100 MB  |
-| **3** | **Full**        | Bun + Docker  | PostgreSQL + Redis + S3 | S3         | BullMQ    | Docker containers | ~1.5 GB    | +200-300 MB |
+| Tier  | Name            | Prerequisites | Database                | Storage    | Queue     | Sandbox backend (`SANDBOX_ADAPTER`) | RAM (idle) |
+| ----- | --------------- | ------------- | ----------------------- | ---------- | --------- | ----------------------------------- | ---------- |
+| **0** | **Embedded**    | Bun           | PGlite (embedded)       | Filesystem | In-memory | None (unset)                        | ~300 MB    |
+| **1** | **Lightweight** | Bun + Docker  | PostgreSQL              | Filesystem | In-memory | `docker`                            | ~600 MB    |
+| **2** | **Persistent**  | Bun + Docker  | PostgreSQL + Redis      | Filesystem | BullMQ    | `docker`                            | ~700 MB    |
+| **3** | **Full**        | Bun + Docker  | PostgreSQL + Redis + S3 | S3         | BullMQ    | `docker`                            | ~1.5 GB    |
 
-Tiers 0-2 run agents as Bun subprocesses — each concurrent run adds ~50-100 MB. On constrained hardware, limit parallel runs accordingly.
+Every tier runs the agent loop in the platform process. A run gets a sandbox (a sidecar, one runner per local integration, and a workspace) only when its agent carries a local-source integration, `@appstrate/sandbox` (a terminal and files) among them, and only on an instance with a sandbox backend: without `SANDBOX_ADAPTER`, such a run is refused at launch (`409 sandbox_backend_missing`) and every other agent still runs. The installer writes `SANDBOX_ADAPTER=docker` on tiers 1-3, and on tier 0 only when you pass `--sandbox-adapter docker`.
 
-**Tier 0** is ideal for personal use, small devices (Raspberry Pi 4+, NAS), or getting started with zero dependencies. **Tiers 1-2** suit small teams and constrained servers. **Tier 3** is for production with full container isolation.
+**Tier 0** is ideal for personal use, small devices (Raspberry Pi 4+, NAS), or getting started with zero dependencies. **Tiers 1-2** suit small teams and constrained servers. **Tier 3** is for production.
 
-> **Stronger isolation for untrusted workloads?** The execution backend is pluggable. Beyond the built-in Bun-subprocess and Docker-container backends, an opt-in **Firecracker** backend (`RUN_ADAPTER=firecracker`) runs each agent in a dedicated microVM behind a KVM hardware boundary — the standard control-plane / host-daemon split used by AWS, Fly.io, and E2B. It ships as a built-in module (not in the default `MODULES` set, zero footprint when absent) and requires a KVM host running the `appstrate-runner` daemon. See [Firecracker architecture](./docs/architecture/FIRECRACKER.md).
+> **Stronger isolation for untrusted workloads?** The sandbox backend is pluggable. Beyond the built-in Docker backend, an opt-in **Firecracker** backend (`SANDBOX_ADAPTER=firecracker`) runs each sandbox in a dedicated microVM behind a KVM hardware boundary — the standard control-plane / host-daemon split used by AWS, Fly.io, and E2B. It ships as a built-in module (not in the default `MODULES` set, zero footprint when absent) and requires a KVM host running the `appstrate-runner` daemon. See [Firecracker architecture](./docs/architecture/FIRECRACKER.md).
 
 > **Raspberry Pi**: Bun supports ARM64 natively. A Raspberry Pi 4 (4 GB) handles Tiers 0-1 with 2-3 concurrent runs. A Pi 5 (8 GB) can run Tier 2 comfortably or Tier 3 with sequential runs.
 
@@ -195,8 +195,8 @@ appstrate/
 │   ├── afps-shared/          # @appstrate/afps-shared — zero-internal-dep leaf consumed by core (published on npm)
 │   ├── ui/                   # @appstrate/ui — React components (schema-form, widgets)
 │   ├── afps-runtime/         # @appstrate/afps-runtime — portable AFPS bundle runner + signing + conformance
-│   ├── runner-pi/            # @appstrate/runner-pi — Pi run driver + container/sidecar env construction
-│   ├── mcp-transport/        # @appstrate/mcp-transport — MCP SDK adapter (sidecar tools surface)
+│   ├── runner-pi/            # @appstrate/runner-pi — Pi run driver + the sidecar's operator env keys
+│   ├── mcp-transport/        # @appstrate/mcp-transport — MCP SDK adapter (platform tool sources, sidecar, CLI)
 │   ├── db/                   # @appstrate/db — Drizzle ORM + Better Auth (all tables, incl. module-read ones)
 │   ├── emails/               # @appstrate/emails — email template registry + module overrides
 │   ├── env/                  # @appstrate/env — Zod env validation
@@ -206,10 +206,9 @@ appstrate/
 │
 ├── system-packages/           # System package `.afps` archives — integrations (a local integration carries its MCP server), loaded at boot
 │
-├── runtime-pi/               # Docker image: Pi Coding Agent SDK
-│   ├── entrypoint.ts         # SDK session → HMAC-signed CloudEvents to platform sink
-│   ├── runners/              # Per-runtime MCP runner images (node, bun, python, uv, binary)
-│   └── sidecar/server.ts     # Credential-isolating MCP server — every tool of the run's integrations as {ns}__{tool}, incl. per-integration {ns}__api_call (+ optional {ns}__api_upload)
+├── sandbox/                  # What runs in a run's sandbox
+│   ├── runners/              # Per-runtime MCP runner images (node, bun, python, uv, binary, pi)
+│   └── sidecar/server.ts     # Sandbox gateway — starts the local runners, delivers their credentials, filters their egress, serves their tools on /mcp and the workspace bytes
 │
 └── scripts/verify-openapi.ts # OpenAPI validation (coverage + structure + lint + Zod ↔ spec + Code ⊆ Spec)
 ```
@@ -251,17 +250,18 @@ The API is organized into 30+ route domains. The live endpoint count is whatever
 | **OAuth Clients**       | OIDC module — instance/end-user OAuth 2.1 client management                                                                     |
 | **Access grants**       | OIDC module — list and end CLI sessions and MCP client grants, per user and per org (`access-grants` RBAC resource)             |
 
-### Agent runtime — MCP-only
+### Agent runtime — tool sources and the sandbox
 
-Agents inside the sandboxed container interact with the platform exclusively through MCP (Model Context Protocol). The sidecar exposes `/mcp` as a Streamable HTTP server; the agent never sees raw credentials, the platform API URL, or HTTP routes. Every tool of the run's integrations is exposed as `{ns}__{tool}`:
+Every run's agent loop (the Pi SDK) runs in the platform process. Its tools come from the integrations bound to the run, each exposed as `{ns}__{tool}`; the model never sees a raw credential:
 
 - The `@appstrate/platform` system integration serves the platform's own tools from the platform's run MCP server, exposed as `appstrate_platform__<tool>` to an agent that declares it; its tools and `default_tools` are in its manifest (`scripts/system-packages/integration-platform-1.0.0/manifest.json`).
-- Per spawned integration the sidecar exposes `{ns}__api_call({ method, target, headers?, body?, responseMode? })` — credentials injected server-side; URLs validated against the integration's `auths.{key}.authorized_uris`. Optional `{ns}__api_upload` when an auth declares `_meta["dev.appstrate/api"].auths.{key}.upload_protocols`.
-- Integrations backed by an MCP server (`source.kind = local` or `remote`) additionally surface their own tools under the same `{ns}__{tool}` prefix.
+- Per bound integration auth, `{ns}__api_call({ method, target, headers?, body?, responseMode? })` — served by the platform, credentials injected server-side; URLs validated against the integration's `auths.{key}.authorized_uris`. Optional `{ns}__api_upload` when an auth declares `_meta["dev.appstrate/api"].auths.{key}.upload_protocols` and the run has a workspace.
+- A remote MCP server (`source.kind = remote`) is called by the platform, through the same credential injection.
+- A local MCP server (`source.kind = local`) runs in the run's sandbox, one runner per integration, reached through the sandbox's sidecar (`/mcp`). `@appstrate/sandbox` is one: it gives the agent a terminal and files on a workspace. A run that carries none starts no container.
 
 The runner itself registers the harness tools: `output` when the agent declares an `output.schema`, and `publish_file` on every platform run.
 
-The agent's primary completions are served by the sidecar's `/llm/*` HTTP passthrough route the Pi SDK calls natively; sub-agent flows are handled by spawning a separate run via the platform API. See `packages/mcp-transport/README.md` and `runtime-pi/sidecar/README.md`.
+The model is called from the platform: an API-key model through the platform's LLM proxy, a subscription model with a token kept in the platform process. See `docs/architecture/SIDECAR.md` and `sandbox/sidecar/README.md`.
 
 ### API Documentation
 
@@ -279,16 +279,19 @@ Browser (React SPA)              Platform (Bun + Hono :3000)
     |                                |-- Validate → Create run → Fire-and-forget
     |<-- SSE (realtime) ------------|-- LISTEN/NOTIFY → SSE stream
     |                                |
-    |   Docker network (isolated):   |
-    |   ┌─────────────────────┐      |
-    |   │  Sidecar Container  │      │-- Credential injection proxy
-    |   │  Agent Container    │      │-- Pi SDK → JSON lines stdout
-    |   └─────────────────────┘      |
+    |                                |-- Pi loop in the platform process
+    |                                |     (api_call, remote MCP: credential injection)
+    |   Sandbox, only for a run with a local integration (SANDBOX_ADAPTER):
+    |   ┌──────────────────────────┐ |
+    |   │  Sidecar Container       │◀|-- /mcp, workspace gateway
+    |   │  Runner containers (one  │ |
+    |   │  per local integration)  │ |
+    |   └──────────────────────────┘ |
 ```
 
-- **Image pre-pull**: runtime images are pulled at orchestrator init so the first run doesn't pay the cold pull
-- **Parallel setup**: Sidecar + agent creation run concurrently
-- **Credential isolation**: Agent calls sidecar proxy; never sees raw credentials
+- **Image pre-pull**: the Docker sandbox backend pulls the sidecar and `pi` runner images at init so the first sandbox doesn't pay the cold pull
+- **No container when none is needed**: a run that carries no local integration starts no container
+- **Credential isolation**: the model never sees a raw credential; the platform injects them for `api_call` and remote MCP servers, the sidecar for a local runner
 - **Output validation**: Native LLM schema enforcement + AJV post-validation against output schema
 
 Deeper design notes — the [Firecracker microVM backend](./docs/architecture/FIRECRACKER.md), [sidecar protocol](./docs/architecture/SIDECAR.md), integrations runtime, run-cost tracking, and more — live in [`docs/architecture/`](./docs/architecture/README.md).
@@ -333,8 +336,8 @@ bun test                 # All tests — requires Docker
 bun run db:generate      # Generate Drizzle migrations from schema changes
 bun run db:migrate       # Apply migrations manually (boot applies them automatically)
 bun run build            # Build everything (turbo)
-bun run build-runtime    # Rebuild the runtime image PAIR — appstrate-pi + appstrate-sidecar
-                         # (only if you modify runtime-pi/; the two are a version contract
+bun run build-runtime    # Rebuild the runtime image PAIR — appstrate-sidecar + appstrate-mcp-runner-pi
+                         # (only if you modify sandbox/; the two are a version contract
                          #  and are never built one at a time)
 ```
 
@@ -344,7 +347,7 @@ bun run build-runtime    # Rebuild the runtime image PAIR — appstrate-pi + app
 bun test                          # All tests, all packages — requires Docker
 bun test apps/api/test/unit/      # API unit tests only (fast, no DB)
 bun test apps/api/test/           # API unit + integration
-bun test runtime-pi/              # Runtime + sidecar tests
+bun test sandbox/              # Runtime + sidecar tests
 ```
 
 Test infrastructure (PostgreSQL, Redis, MinIO, DinD) is started automatically by the preload script on first run. Framework: `bun:test`. See `AGENTS.md` Testing section for conventions and patterns.
@@ -373,7 +376,7 @@ Yes. Run `curl -fsSL https://get.appstrate.dev | bash` to install with automatic
 Any provider compatible with the Pi Coding Agent SDK. Configure via `SYSTEM_PROVIDER_KEYS` or the org-level model settings UI.
 
 **How is this different from workflow automation tools?**
-Appstrate runs autonomous AI agents in isolated containers, not predefined step-by-step workflows. Each agent is prompt-driven — the agent decides how to process data.
+Appstrate runs autonomous AI agents, not predefined step-by-step workflows. Each agent is prompt-driven — the agent decides how to process data.
 
 **Is this production-ready?**
 The platform is actively used in production. See [SECURITY.md](./SECURITY.md) for the threat model and defense layers, and [CHANGELOG.md](./CHANGELOG.md) for release history.

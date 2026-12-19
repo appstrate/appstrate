@@ -9,8 +9,8 @@
  * cert generator, returns the {@link CaBundle} (PEMs + tmpfs paths) the
  * sidecar mounts into the integration's filesystem. Actual X.509
  * encoding is delegated to the injected {@link CertGenerator} so this
- * module stays runtime-agnostic — `runtime-pi` ships the real
- * `Bun.spawn("openssl", …)` or `node-forge` implementation.
+ * module stays runtime-agnostic — the sidecar ships the real one
+ * (`createOpensslCertGenerator`, `sandbox/sidecar/ca-cert-openssl.ts`).
  *
  * Why this lives in connect: the CA bundle is the same object the
  * credential-proxy + integration-runtime + dashboard preview ("what
@@ -55,7 +55,7 @@ export interface CaGenerationRequest {
   notAfterSeconds: number;
 }
 
-/** Pluggable encoder. Tests inject a stub; runtime-pi wires openssl/forge. */
+/** Pluggable encoder. Tests inject a stub; the sidecar wires openssl. */
 export type CertGenerator = (req: CaGenerationRequest) => Promise<CaGenerationOutput>;
 
 /** Final bundle handed to the sidecar mount layer. */

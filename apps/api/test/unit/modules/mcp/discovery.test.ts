@@ -146,7 +146,7 @@ function makeTools(
     authorizeBundle: async () => {},
     placeRootAs: async () => null,
     requestId: "req_test",
-    followRunLogs: () => () => {},
+    followRunTranscript: () => () => {},
   });
   const byName = new Map(tools.map((t) => [t.descriptor.name, t]));
   const call = async (name: string, args: Record<string, unknown>) =>

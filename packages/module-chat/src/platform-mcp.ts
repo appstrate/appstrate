@@ -2,7 +2,8 @@
 
 import type { Context } from "hono";
 import type { AppstrateMcpClient } from "@appstrate/mcp-transport";
-import { mintMcpLoopbackToken } from "./loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
+import { currentLaunchOrigin } from "./launch-origin.ts";
 import { connectPlatformMcp } from "./pi-chat/mcp-tools.ts";
 import type { ChatEnv } from "./prompt.ts";
 import { selfOrigin } from "./self.ts";
@@ -37,8 +38,10 @@ export function platformMcpUrl(origin: string, orgId: string): string {
  * RBAC running on each.
  */
 export function dispatchFetch(deps: Pick<ChatPlatformDeps, "dispatch">): typeof fetch {
-  return ((input: RequestInfo | URL, init?: RequestInit) =>
-    deps.dispatch(new Request(input, init))) as typeof fetch;
+  return ((input: RequestInfo | URL, init?: RequestInit) => {
+    const origin = currentLaunchOrigin();
+    return deps.dispatch(new Request(input, init), origin ? { origin } : undefined);
+  }) as typeof fetch;
 }
 
 /** The role the caller acts with: the persona's while a preview is on, else the real one. */

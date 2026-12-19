@@ -22,6 +22,7 @@ import { join } from "node:path";
 import {
   findMaterialisableBareNames,
   findPassThroughGaps,
+  findSandboxAdapterFallbacks,
   findTableGaps,
   ORCHESTRATED_COMPOSE_FILES,
   readSchemaDefaults,
@@ -277,6 +278,67 @@ describe("verify-compose-defaults as a process", () => {
       expect(output).not.toContain("no duplicated env defaults");
     } finally {
       writeFileSync(COMPOSE, original);
+    }
+  });
+
+  it("fails when a compose file gives SANDBOX_ADAPTER a fallback, saying why", () => {
+    const original = readFileSync(COMPOSE, "utf-8");
+    const passthrough = "- SANDBOX_ADAPTER=${SANDBOX_ADAPTER}";
+    expect(original).toContain(passthrough);
+    try {
+      writeFileSync(
+        COMPOSE,
+        original.replace(passthrough, "- SANDBOX_ADAPTER=${SANDBOX_ADAPTER:-docker}"),
+      );
+      const { code, output } = runGate();
+      expect(code).not.toBe(0);
+      expect(output).toContain('SANDBOX_ADAPTER falls back to "docker"');
+      expect(output).toContain(
+        "an\ninstance must never fall back to a backend its operator did not name",
+      );
+    } finally {
+      writeFileSync(COMPOSE, original);
+    }
+  });
+});
+
+describe("findSandboxAdapterFallbacks", () => {
+  it("flags both compose fallback forms, wherever the interpolation sits", () => {
+    const content = [
+      "services:",
+      "  appstrate:",
+      "    environment:",
+      "      - SANDBOX_ADAPTER=${SANDBOX_ADAPTER:-docker}",
+      "      SANDBOX_ADAPTER: ${SANDBOX_ADAPTER-firecracker}",
+    ].join("\n");
+    expect(findSandboxAdapterFallbacks(content)).toEqual([
+      { line: 4, fallback: "docker" },
+      { line: 5, fallback: "firecracker" },
+    ]);
+  });
+
+  it("accepts the bare passthrough, an empty fallback and a named value", () => {
+    const content = [
+      "      - SANDBOX_ADAPTER=${SANDBOX_ADAPTER}",
+      "      - SANDBOX_ADAPTER=${SANDBOX_ADAPTER:-}",
+      "      SANDBOX_ADAPTER: docker",
+      "      - OTHER=${OTHER:-docker}",
+    ].join("\n");
+    expect(findSandboxAdapterFallbacks(content)).toEqual([]);
+  });
+
+  it("finds none in the tracked compose files", () => {
+    const root = join(import.meta.dir, "..", "..");
+    const files = [
+      "docker-compose.yml",
+      "deploy/docker-compose.yml",
+      "examples/self-hosting/docker-compose.yml",
+      "examples/self-hosting/docker-compose.tier1.yml",
+      "examples/self-hosting/docker-compose.tier2.yml",
+      "examples/self-hosting/docker-compose.tier3.yml",
+    ];
+    for (const file of files) {
+      expect(findSandboxAdapterFallbacks(readFileSync(join(root, file), "utf-8"))).toEqual([]);
     }
   });
 });

@@ -3,17 +3,18 @@
 import { describe, expect, it } from "bun:test";
 import {
   classifyClientTurnError,
-  clientTurnErrorFromMarker,
-  clientTurnErrorMarker,
+  clientTurnErrorFromRateLimit,
+  problemRequestId,
   refusalCode,
   turnErrorLogIds,
+  turnRefusalOf,
 } from "../src/turn-error.ts";
 
 /**
  * The RULES moved to `@appstrate/core/model-error` (tested there, case for
  * case). What is left here is the chat-specific wrapper: unwrapping the error
- * object, handing the engine's own retry verdict to the shared classifier, and
- * the marker round-trip that keeps raw provider text server-side.
+ * object and handing the engine's own retry verdict to the shared classifier, so
+ * only the category crosses to the transcript, never raw provider text.
  */
 describe("classifyClientTurnError", () => {
   it("turns an aliased 402 into actionable provider-neutral metadata", () => {
@@ -66,18 +67,6 @@ describe("classifyClientTurnError", () => {
     });
   });
 
-  it("round-trips only the stable category through transient stream markers", () => {
-    const classified = classifyClientTurnError("private opaque backend details");
-    const marker = clientTurnErrorMarker(classified);
-    expect(marker).not.toContain("private opaque backend details");
-    // Pinned as a literal, because `toEqual(classified)` alone passes trivially
-    // for any input that produces no `requestId`.
-    expect(clientTurnErrorFromMarker(marker)).toEqual({ category: "unknown", retryable: true });
-    // The two paths must still agree: the UI reads a failed turn through
-    // whichever arrived first.
-    expect(clientTurnErrorFromMarker(marker)).toEqual(classified);
-  });
-
   it("reports a failure that named no request id under the turn's own", () => {
     expect(classifyClientTurnError("private opaque backend details", "req_turn1")).toEqual({
       category: "unknown",
@@ -88,17 +77,6 @@ describe("classifyClientTurnError", () => {
     expect(
       classifyClientTurnError("Upstream model error (status 503, req_upstream9)", "req_turn1"),
     ).toMatchObject({ requestId: "req_upstream9" });
-  });
-
-  it("carries the request id through the marker, and nothing else", () => {
-    const classified = classifyClientTurnError("invalid api key sk-secret", "req_turn1");
-    const marker = clientTurnErrorMarker(classified);
-    expect(marker).toBe("appstrate:chat-turn-error:credential_unavailable:req_turn1");
-    expect(clientTurnErrorFromMarker(marker)).toEqual(classified);
-    // Whatever follows the category is shown to the user: only an id's shape passes.
-    expect(clientTurnErrorFromMarker("appstrate:chat-turn-error:unknown:<b>not an id</b>")).toEqual(
-      { category: "unknown", retryable: true },
-    );
   });
 });
 
@@ -121,48 +99,71 @@ describe("turnErrorLogIds", () => {
   });
 });
 
-describe("refusalCode", () => {
-  const problem = (body: Record<string, unknown>) => JSON.stringify(body);
+/**
+ * A send refused before any turn started: the error the host's request throws, read
+ * structurally (the module does not know the host's error class).
+ */
+const refused = (fields: Record<string, unknown>) =>
+  Object.assign(new Error("Usage not allowed"), fields);
 
-  it("recovers the code from the body the transport throws verbatim", () => {
+describe("turnRefusalOf", () => {
+  it("reads the status, the code and the request id off the thrown error", () => {
     expect(
-      refusalCode(
-        new Error(
-          problem({
-            type: "https://docs.appstrate.dev/errors/usage-not-allowed",
-            title: "Usage not allowed",
-            status: 402,
-            detail: "Credit quota exceeded for org ef820ed9-1db0-4f3c-a4bd-d6941e3b2160",
-            code: "quota_exceeded",
-          }),
-        ),
-      ),
-    ).toBe("quota_exceeded");
+      turnRefusalOf(refused({ status: 402, code: "quota_exceeded", requestId: "req_abc123" })),
+    ).toEqual({ status: 402, code: "quota_exceeded", requestId: "req_abc123" });
   });
 
-  it("reads the same file off a bare string error", () => {
-    expect(refusalCode(problem({ status: 409, code: "needs_reconnection" }))).toBe(
-      "needs_reconnection",
-    );
+  it("keeps only a request id's shape, and no empty code", () => {
+    expect(
+      turnRefusalOf(refused({ status: 500, code: "", requestId: "<b>not an id</b>" })),
+    ).toEqual({ status: 500 });
+  });
+
+  it("is undefined for an error that carries no status", () => {
+    expect(turnRefusalOf(new TypeError("Failed to fetch"))).toBeUndefined();
+    expect(turnRefusalOf({ status: "402", code: "quota_exceeded" })).toBeUndefined();
+    expect(turnRefusalOf("402")).toBeUndefined();
+    expect(turnRefusalOf(undefined)).toBeUndefined();
+  });
+});
+
+describe("a refused send's 429", () => {
+  it("reads as rate limiting, retryable, whatever its code", () => {
+    for (const code of ["rate_limited", "chat_capacity", undefined]) {
+      expect(clientTurnErrorFromRateLimit(refused({ status: 429, code }))).toEqual({
+        category: "rate_limited",
+        retryable: true,
+      });
+    }
+    expect(clientTurnErrorFromRateLimit(refused({ status: 402 }))).toBeUndefined();
+  });
+
+  it("names the request id the refusal carries", () => {
+    expect(problemRequestId(refused({ status: 429, requestId: "req_429" }))).toBe("req_429");
+    expect(problemRequestId(refused({ status: 429 }))).toBeUndefined();
+  });
+});
+
+describe("refusalCode", () => {
+  it("recovers the code of a refusal", () => {
+    expect(refusalCode(refused({ status: 402, code: "quota_exceeded" }))).toBe("quota_exceeded");
+    expect(refusalCode({ status: 409, code: "needs_reconnection" })).toBe("needs_reconnection");
+    for (const status of [401, 403]) {
+      expect(refusalCode({ status, code: "x" })).toBe("x");
+    }
   });
 
   it("withholds a non-refusal code, which no user action can clear", () => {
     // `beforeUsage` failing closed rejects with 500 — an internal fault, not
     // something to hand the user a sentence about.
-    expect(refusalCode(problem({ status: 500, code: "unexpected" }))).toBeUndefined();
+    expect(refusalCode(refused({ status: 500, code: "unexpected" }))).toBeUndefined();
+    expect(refusalCode(refused({ status: 429, code: "rate_limited" }))).toBeUndefined();
   });
 
-  it("declines anything that is not a problem document", () => {
+  it("declines anything that is not a refusal", () => {
     expect(refusalCode("Upstream model error (status 503)")).toBeUndefined();
-    expect(refusalCode("{not json")).toBeUndefined();
     expect(refusalCode(undefined)).toBeUndefined();
-    // Valid JSON that is not an object, or an object without the two fields
-    // that make a refusal: the status guard is what rejects these, which is
-    // why sniffing the string for a leading brace bought nothing.
-    expect(refusalCode("503")).toBeUndefined();
-    expect(refusalCode("null")).toBeUndefined();
-    expect(refusalCode("[402]")).toBeUndefined();
-    expect(refusalCode(problem({ status: 402 }))).toBeUndefined();
-    expect(refusalCode(problem({ code: "quota_exceeded" }))).toBeUndefined();
+    expect(refusalCode(refused({ status: 402 }))).toBeUndefined();
+    expect(refusalCode(refused({ code: "quota_exceeded" }))).toBeUndefined();
   });
 });

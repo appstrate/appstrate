@@ -294,19 +294,23 @@ function MemoryTabBlocks() {
 }
 
 /**
- * A run journal's rows on their way, shaped like its rows: the leading icon, the event's line,
- * the trailing metadata.
+ * A run transcript's lines on their way, shaped like `TranscriptView`'s (`activity-line.tsx`): its
+ * padding, then per line the 16px lead and the label. `className` is the box the transcript is
+ * drawn in.
  */
-export function JournalRowsSkeleton() {
+export function JournalRowsSkeleton({
+  rows = 8,
+  className = "py-2",
+}: {
+  rows?: number;
+  className?: string;
+}) {
   return (
-    <Waiting>
-      {Array.from({ length: 8 }, (_, i) => (
-        <div key={i} className="flex h-10 items-center gap-3 px-4">
+    <Waiting className={className}>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="desktop-pointer:h-8 flex h-10 items-center gap-2 px-3">
           <Skeleton className="size-4 shrink-0" />
-          <div className="min-w-0 flex-1">
-            <Skeleton className={cn("h-3.5", LINE_WIDTHS[i % 5])} />
-          </div>
-          <Skeleton className="h-3 w-10 shrink-0" />
+          <Skeleton className={cn("h-3.5", LINE_WIDTHS[i % 5])} />
         </div>
       ))}
     </Waiting>

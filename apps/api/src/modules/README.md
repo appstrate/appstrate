@@ -320,25 +320,23 @@ Modules contribute model providers (the LLM backends Appstrate knows how to auth
 Provider hooks (`ModelProviderHooks`):
 
 - **`extractTokenIdentity(accessToken) → ModelProviderIdentity | null`** — runs once at credential import + after every refresh. Maps the provider's claim vocabulary (e.g. a JWT payload) into the platform's well-known abstract slots: `{ accountId?, email? }`. The platform persists the result and never re-decodes.
-- **`buildApiKeyPlaceholder(accessToken) → string | null`** — builds the `MODEL_API_KEY` value an OAuth-subscription run's agent container sees, when the in-container LLM client expects a structurally meaningful shape (e.g. a JWT it will decode). Return `null` to fall back to the platform's generic dash-stripped placeholder; a value equal to the token fails the launch. An API-key run's container gets a constant instead. The real upstream credential never leaves the platform/sidecar boundary.
 - **`validateCredential(ctx) → CredentialValidationResult`** — validates a credential **offline** (no network), used by the connection test (`POST /api/models/test`). Offline validation is inferred from the **presence of this hook** — there is no flag on the provider definition to set. When it is present the platform runs this local check instead of issuing any API call (subscription providers decode the token to confirm it is well-formed + unexpired). Return `{ ok: true }` for a valid credential or `{ ok: false, error, message }` otherwise. API-key providers omit it and fall back to the generic `GET ${baseUrl}/models` probe — or, when the definition declares `publicModelListing` (a listing that answers any key), one minimal chat completion. (Model _discovery_ without live probing is the separate, orthogonal `modelDiscovery: { mode: "static" }` field.)
 
 Declarative gate: `requiredIdentityClaims: readonly (keyof ModelProviderIdentity)[]` on the provider definition makes the platform refuse to import a credential whose mandatory slots can't be resolved — fail-loud at import time instead of silently persisting a dead credential.
 
-Reference module: `core-providers` (openai/anthropic/openai-compatible — API keys only, no hooks needed). Workspace OAuth modules under `packages/module-*/` show how to implement the three hooks together with `requiredIdentityClaims`. External operator-installed providers extend the catalog the same way.
+Reference module: `core-providers` (openai/anthropic/openai-compatible — API keys only, no hooks needed). Workspace OAuth modules under `packages/module-*/` show how to implement the two hooks together with `requiredIdentityClaims`. External operator-installed providers extend the catalog the same way.
 
-## Orchestrators (execution backends)
+## Sandbox backends
 
-Modules contribute execution backends via `orchestrators(): Record<string, OrchestratorRegistration>` — keys are `RUN_ADAPTER` values, registered by the loader at load time (before any orchestrator is instantiated). Core ships `docker` and `process`; the built-in `firecracker` module (opt-in, not in the default `MODULES`) is the reference contribution — it registers a single backend, `firecracker`, an HTTP client (`RemoteFirecrackerOrchestrator`) that proxies to an `appstrate-runner` host daemon (the daemon embeds the in-process `FirecrackerOrchestrator` as its engine; see `modules/firecracker/README.md`).
+Every run's Pi loop runs in the API process; a run that executes something locally (the `@appstrate/sandbox` terminal and files, or another local-source integration) also gets a sandbox: its sidecar, one runner per local integration, and the workspace. Modules contribute the backends that start and stop it via `sandboxBackends(): Record<string, SandboxBackendRegistration>` — keys are `SANDBOX_ADAPTER` values, registered by the loader at load time (before any backend is instantiated). Core ships `docker`; the built-in `firecracker` module (opt-in, not in the default `MODULES`) is the reference contribution — it registers a single backend, `firecracker`, an HTTP client (`RemoteFirecrackerSandboxBackend`) of an `appstrate-runner` host daemon (the daemon embeds the Firecracker engine; see `modules/firecracker/README.md`).
 
-Each `OrchestratorRegistration` (`@appstrate/core/platform-types`) declares:
+Each `SandboxBackendRegistration` (`@appstrate/core/platform-types`) declares:
 
-- **`isolatesWorkloads`** — security-sensitive: whether each run gets a real isolation boundary (container, microVM) keeping run credentials out of the host API process. The subscription-run policy refuses OAuth-subscription runs on any backend that does not declare it. The declaration is trusted (a module in `MODULES` is operator-installed code), but unknown/unregistered ids always degrade fail-closed to "no capability".
-- **`supportsSidecarOnly`** — whether the backend can run a sidecar-only workload (connect-runs). Backends whose lifecycle is driven by the agent (one-shot microVM boot) declare `false`; connect fails fast.
-- **`agentResources`** — optional resource contract: `semantics` is `limits` or `sizing`, `maxAgentCpu` optionally caps agent CPU, and `writableRootTmpfsPercent` optionally reports the guest-RAM percentage capping the writable root (including the workspace). The registry validates numeric fields at registration (`maxAgentCpu` must convert safely to nanoCPU; the tmpfs percentage is an integer from 1 to 100). Absence and unknown backends fail closed to no resource semantics.
-- **`create()`** — builds the `RunOrchestrator` instance (singleton, created lazily at first `getOrchestrator()`).
+- **`resources`** — optional resource contract: `semantics` is `limits` or `sizing`, `maxCpu` optionally caps the sized runner's CPU, and `writableRootTmpfsPercent` optionally reports the guest-RAM percentage capping the writable root (including the workspace). The registry validates numeric fields at registration (`maxCpu` must convert safely to nanoCPU; the tmpfs percentage is an integer from 1 to 100). Absence, and an instance with no backend, fail closed to no resource semantics.
+- **`appliesWorkspaceTmpfsCap`** — whether the backend sizes the workspace from `WORKSPACE_TMPFS_SIZE_MB`; only then does the prompt state the cap. Absence fails closed.
+- **`create()`** — builds the `SandboxBackend` instance (once per process, at first `getSandboxBackend()`).
 
-A duplicate id across modules/core is a fatal boot error (never silently shadowed). `RUN_ADAPTER` is an open string in the env schema — the registry validates it at first resolution; an unknown id is fatal with the registered list and a `MODULES` hint. Heavy prerequisite checks (binaries, kernels, /dev/kvm) belong in the orchestrator's `initialize()`, NOT in module `init()`: a loaded module whose backend is not the selected `RUN_ADAPTER` must not fail boot.
+A duplicate id across modules/core is a fatal boot error (never silently shadowed). `SANDBOX_ADAPTER` has no default: unset, the instance has no backend, and a launch that needs a sandbox is refused `409 sandbox_backend_missing`. A value naming no registered backend is a fatal boot error, raised once the modules have loaded, with the registered list and a `MODULES` hint (`apps/api/src/services/orchestrator/sandbox-backends.ts`). Heavy prerequisite checks (binaries, kernels, /dev/kvm, a daemon's reachability) belong in the backend's `initialize()`, NOT in module `init()`: a loaded module whose backend is not the selected `SANDBOX_ADAPTER` must not fail boot.
 
 ## Telemetry provider
 
@@ -365,10 +363,15 @@ property of the call site. `packages/core/src/module.ts` splits the map in two
 (`FirstMatchHooks` / `BroadcastHooks`); the platform's two dispatchers are typed
 to accept only their own half, so the wrong-mode call does not compile.
 
-- **First-match-wins hooks** (`callHook`, `FirstMatchHooks`): `beforeUsage`.
-  Only the first module providing it is called; its answer is authoritative.
-  `beforeUsage` gates metered LLM usage on a surface — a discriminated union
-  over `run` (agent run) and `chat` (chat turn). One verdict is wanted, so a
+- **First-match-wins hooks** (`callHook`, `FirstMatchHooks`): `beforeUsage`,
+  `conversationAccess`. Only the first module providing one is called; its
+  answer is authoritative. `beforeUsage` gates metered LLM usage on a surface —
+  a discriminated union over `run` (agent run) and `chat` (chat turn).
+  `conversationAccess` answers whether a user may read a conversation (its
+  `orgId`, `userId`, `chatSessionId` and the caller's `reach`), for the
+  platform's transcript stream (`GET /api/realtime/transcript?chat_session_id=`);
+  the module that owns conversations provides it (`@appstrate/module-chat`), and
+  with none no conversation's transcript is served. One verdict is wanted, so a
   second implementer would need a merge rule the contract does not define.
 - **Broadcast hooks** (`callAllHooks`, `BroadcastHooks`): `beforeSignup`,
   `afterSignup`. **Every** module providing them is called, in load order, and
@@ -510,7 +513,7 @@ The return type is `unknown[]` at the core contract level (to keep Better Auth t
 
 ## End-user run visibility
 
-Core enforces a single hard rule: when an end-user is in the request context (via `Appstrate-User` impersonation or via a module auth strategy setting `endUser` on `AuthResolution`), the runs endpoints (`list/get/logs` in `apps/api/src/routes/runs.ts`) filter strictly to `endUser.id`. There is no core knob, hook, or role vocabulary to widen this. Core has no opinion on RBAC.
+Core enforces a single hard rule: when an end-user is in the request context (via `Appstrate-User` impersonation or via a module auth strategy setting `endUser` on `AuthResolution`), the runs endpoints (`list/get/transcript` in `apps/api/src/routes/runs.ts`) filter strictly to `endUser.id`. There is no core knob, hook, or role vocabulary to widen this. Core has no opinion on RBAC.
 
 A module that needs a different visibility model (team-wide, org-admin end-users, etc.) expresses it out-of-band — typically by exposing its own routes under its own prefix (e.g. `/api/<mod>/runs`) that call the `listPackageRuns` service directly with whatever filters the module decides. Core stays strict and predictable; modules compose alternative UX on top.
 

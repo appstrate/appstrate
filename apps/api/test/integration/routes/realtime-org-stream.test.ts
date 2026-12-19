@@ -347,7 +347,11 @@ describe("GET /api/orgs/{orgId}/realtime", () => {
           403,
           "view_as_forbidden",
         ],
-        ["channels never carried", () => orgStream(member, "&channels=run_log,run_metric"), 403],
+        [
+          "channels never carried",
+          () => orgStream(member, "&channels=run_metric,connection_update"),
+          403,
+        ],
       ];
       for (const [what, request, status, code] of refusals) {
         const res = await request();
@@ -356,10 +360,9 @@ describe("GET /api/orgs/{orgId}/realtime", () => {
       }
     });
 
-    it("never carries run_log or run_metric, even requested", async () => {
-      const res = await openFor(member, "&channels=run_update,run_log,run_metric");
+    it("never carries run_metric, even requested", async () => {
+      const res = await openFor(member, "&channels=run_update,run_metric");
       const own = { org_id: ctx.orgId, space_id: ctx.defaultSpaceId, user_id: member.user.id };
-      await pgNotify("run_log_insert", { ...own, run_id: "r-log", level: "info", message: "x" });
       await pgNotify("run_metric", { ...own, run_id: "r-log", package_id: agentId });
       const stop = await sentinel(member);
       const frames = await readFrames(res, (f) => f.data.id === stop);

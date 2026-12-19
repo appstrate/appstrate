@@ -22,7 +22,6 @@ import {
   unstable_useComposerInput,
 } from "@assistant-ui/react";
 import {
-  AlertTriangleIcon,
   ArrowDownIcon,
   CheckIcon,
   CopyIcon,
@@ -34,26 +33,12 @@ import {
   UploadIcon,
   XIcon,
 } from "lucide-react";
-import { turnLimitReached } from "@appstrate/core/chat-turn-metadata";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
-import { MarkdownText, ReasoningText } from "./markdown-text.tsx";
-import { LoadingLine, ReasoningStep } from "./reasoning.tsx";
-import { useActivityMode } from "./activity-mode.ts";
-import { ActivityGroup } from "./activity-group.tsx";
-import { activityGroupOf } from "./conversation-tools.ts";
-import { useStoredResults } from "./use-call-presentation.ts";
-import {
-  ImportPackageBreakout,
-  InvokeOperationBreakout,
-  RunAndWaitTool,
-  ToolStep,
-  type ToolPartProps,
-} from "./tool-uis.tsx";
-import { SkillReadBreakout } from "./skill-load.tsx";
+import { ChatReply } from "./chat-reply.tsx";
 import { parseResume, rawResumeOf } from "./resume-metadata.ts";
-import { ActivityLabel, ActivityLine } from "./activity-line.tsx";
+import { ActivityLabel, ActivityLine } from "@appstrate/ui/transcript/activity-line";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import {
   getSelectedModelSendsImages,
@@ -69,7 +54,7 @@ import {
 import { actsIn, useChatHost, useChatTransport } from "./runtime-context.ts";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
 import { sentenceWithName } from "./sentence-with-name.tsx";
-import { providedByMembers, sourceMessage, turnErrorState } from "./turn-error-state.ts";
+import { providedByMembers, turnErrorState } from "./turn-error-state.ts";
 import { ContextIndicator } from "./context-gauge.tsx";
 import { ComposerPanelProvider } from "./composer-panel.ts";
 import { draftCrossesThreshold, estimateDraftTokens } from "./model-fit.ts";
@@ -872,18 +857,6 @@ function TurnModelBadge() {
   );
 }
 
-function TurnLimitNotice() {
-  const { t } = useChatHost();
-  const reached = useAuiState((s) => turnLimitReached(sourceMessage(s.message)));
-  if (!reached) return null;
-  return (
-    <div className="text-muted-foreground mt-3 flex items-center gap-2 text-xs" role="status">
-      <AlertTriangleIcon className="size-3.5 shrink-0" />
-      <span>{t("turn.stepLimitReached")}</span>
-    </div>
-  );
-}
-
 /**
  * THE failure display for a turn — one component, one visual, live or
  * reloaded. The persisted provider-neutral category is localized here and
@@ -959,81 +932,11 @@ export function MessageError() {
   );
 }
 
-/**
- * Memoized: GroupedParts renders every part on each chunk, while a settled part's state, and so
- * its props, keep their identity.
- */
-const Step = React.memo(ToolStep);
-const RunAndWaitLine = React.memo(RunAndWaitTool);
-const SkillBreakout = React.memo(SkillReadBreakout);
-/** What a call keeps in view under its group's line, by tool name; most calls keep nothing. */
-const BREAKOUTS: Partial<Record<string, React.ComponentType<ToolPartProps>>> = {
-  invoke_operation: React.memo(InvokeOperationBreakout),
-  import_package_file: React.memo(ImportPackageBreakout),
-  read_resource: SkillBreakout,
-  read: SkillBreakout,
-};
-
-/** A tool call: a step of its activity group and what it keeps in view, or a block of its own. */
-function ToolPart(props: ToolPartProps) {
-  const activity = useActivityMode();
-  if (activity?.mode === "breakout") {
-    const Breakout = BREAKOUTS[props.toolName];
-    return Breakout ? <Breakout {...props} /> : null;
-  }
-  if (activity === null && props.toolName === "run_and_wait") return <RunAndWaitLine {...props} />;
-  return <Step {...props} />;
-}
-
-/** A run of reasoning: a step of its activity group. */
-function ReasoningPart({
-  indices,
-  children,
-}: {
-  indices: readonly number[];
-  children: React.ReactNode;
-}) {
-  if (useActivityMode()?.mode === "breakout") return null;
-  return <ReasoningStep indices={indices}>{children}</ReasoningStep>;
-}
-
-function AssistantParts() {
-  const stored = useStoredResults();
-  return (
-    <MessagePrimitive.GroupedParts groupBy={activityGroupOf}>
-      {({ part, children }) => {
-        switch (part.type) {
-          case "group-activity":
-            return (
-              <ActivityGroup indices={part.indices} stored={stored}>
-                {children}
-              </ActivityGroup>
-            );
-          case "group-reasoning":
-            return <ReasoningPart indices={part.indices}>{children}</ReasoningPart>;
-          case "text":
-            return <MarkdownText />;
-          case "reasoning":
-            return <ReasoningText />;
-          case "tool-call":
-            return <ToolPart {...part} stored={stored.get(part.toolCallId)} />;
-          // While the message runs and its last part is neither text nor reasoning.
-          case "indicator":
-            return <LoadingLine />;
-          default:
-            return null;
-        }
-      }}
-    </MessagePrimitive.GroupedParts>
-  );
-}
-
 function AssistantMessage() {
   return (
     <MessagePrimitive.Root className="group flex w-full max-w-(--thread-max-width) flex-col py-2">
       <div className={ASSISTANT_MESSAGE_CLASS}>
-        <AssistantParts />
-        <TurnLimitNotice />
+        <ChatReply />
         <MessageError />
       </div>
       <div className={ACTION_ROW_CLASS}>

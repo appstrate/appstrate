@@ -2,13 +2,12 @@
 
 /**
  * Provider-neutral chat-turn error contract for the chat's inference engine.
- * Raw provider messages stay server-side; only this stable classification may
- * cross the stream/persistence boundary.
+ * Raw provider messages stay server-side; only this stable classification is
+ * written to the transcript.
  */
 
 import {
   classifyModelError,
-  MODEL_ERROR_REASONS,
   MODEL_ERROR_RETRYABLE_BY_CATEGORY,
   type ModelErrorReason,
 } from "@appstrate/core/model-error";
@@ -22,7 +21,6 @@ export interface ClientTurnError {
   reason?: ModelErrorReason;
 }
 
-const ERROR_MARKER_PREFIX = "appstrate:chat-turn-error:";
 /** The shape `classifyModelError` extracts from prose (`@appstrate/core/model-error`). */
 const REQUEST_ID = /^req_[A-Za-z0-9_-]+$/;
 
@@ -48,7 +46,7 @@ function statusFromError(error: unknown): number | undefined {
   return undefined;
 }
 
-export function clientTurnErrorForCategory(category: ChatTurnErrorCategory): ClientTurnError {
+function clientTurnErrorForCategory(category: ChatTurnErrorCategory): ClientTurnError {
   return { category, retryable: MODEL_ERROR_RETRYABLE_BY_CATEGORY[category] };
 }
 
@@ -61,13 +59,8 @@ export function clientTurnErrorForCategory(category: ChatTurnErrorCategory): Cli
  * server-side (only the category, the retry flag and the structured reason
  * cross the boundary).
  *
- * It must stay verdict-identical to {@link clientTurnErrorFromMarker}: the UI
- * reads a failed turn through whichever of the two arrived first (persisted
- * metadata, or the transient stream marker), and only the category, the reason
- * and the request id survive the marker. Anything this path knew that those do not
- * would make one failed turn offer a retry on one render and refuse it on the
- * next. `turnRequestId` (the chat request's `Request-Id`) is the id reported
- * when the upstream envelope named none.
+ * `turnRequestId` (the chat request's `Request-Id`) is the id reported when the upstream
+ * envelope named none.
  */
 export function classifyClientTurnError(error: unknown, turnRequestId?: string): ClientTurnError {
   const message = messageFromError(error).trim();
@@ -97,84 +90,52 @@ export function turnErrorLogIds(
 }
 
 /**
- * Safe string carried by transient AI-SDK error chunks:
- * `<prefix><category>[+<reason>][:<request id>]`.
+ * Why a send was refused before any turn started: the RFC 9457 answer of `POST /chat`, read off
+ * the error the host's request threw (`status`, `code`, `requestId`, structurally: the module
+ * does not know the host's error class). `undefined` for an error that carries no status.
  */
-export function clientTurnErrorMarker(error: ClientTurnError): string {
-  return `${ERROR_MARKER_PREFIX}${error.category}${error.reason ? `+${error.reason}` : ""}${error.requestId ? `:${error.requestId}` : ""}`;
+export interface TurnRefusal {
+  status: number;
+  code?: string;
+  requestId?: string;
 }
 
-function isModelErrorReason(value: string | undefined): value is ModelErrorReason {
-  return (MODEL_ERROR_REASONS as readonly (string | undefined)[]).includes(value);
-}
-
-/** Recover the safe category, reason and request id from a transient stream marker. */
-export function clientTurnErrorFromMarker(value: unknown): ClientTurnError | undefined {
-  const marker = messageFromError(value);
-  if (!marker.startsWith(ERROR_MARKER_PREFIX)) return undefined;
-  const [classification, requestId] = marker.slice(ERROR_MARKER_PREFIX.length).split(":", 2) as [
-    string,
-    string | undefined,
-  ];
-  const [category, reason] = classification.split("+", 2) as [
-    ChatTurnErrorCategory,
-    string | undefined,
-  ];
-  if (!Object.prototype.hasOwnProperty.call(MODEL_ERROR_RETRYABLE_BY_CATEGORY, category)) {
-    return undefined;
-  }
+export function turnRefusalOf(error: unknown): TurnRefusal | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const { status, code, requestId } = error as Record<string, unknown>;
+  if (typeof status !== "number") return undefined;
   return {
-    ...clientTurnErrorForCategory(category),
-    ...(isModelErrorReason(reason) ? { reason } : {}),
-    ...(requestId && REQUEST_ID.test(requestId) ? { requestId } : {}),
+    status,
+    ...(typeof code === "string" && code ? { code } : {}),
+    ...(typeof requestId === "string" && REQUEST_ID.test(requestId) ? { requestId } : {}),
   };
 }
 
-function problemFromError(value: unknown): Record<string, unknown> | undefined {
-  try {
-    const doc: unknown = JSON.parse(messageFromError(value));
-    return doc && typeof doc === "object" ? (doc as Record<string, unknown>) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** A pre-stream 429 (route rate limit, chat capacity), whatever its code: retryable. */
+/** A refused send's 429 (route rate limit, chat capacity), whatever its code: retryable. */
 export function clientTurnErrorFromRateLimit(value: unknown): ClientTurnError | undefined {
-  return problemFromError(value)?.status === 429
+  return turnRefusalOf(value)?.status === 429
     ? clientTurnErrorForCategory("rate_limited")
     : undefined;
 }
 
-/** The `request_id` of a problem document. */
+/** The request id of a refused send. */
 export function problemRequestId(value: unknown): string | undefined {
-  const requestId = problemFromError(value)?.request_id;
-  return typeof requestId === "string" && REQUEST_ID.test(requestId) ? requestId : undefined;
+  return turnRefusalOf(value)?.requestId;
 }
 
 /**
- * The refusal code a PRE-STREAM failure carries, if it is one.
+ * The refusal code a refused send carries, if it is one. Its `code` is the stable,
+ * machine-readable half of the contract; its `detail` is English prose for API consumers and is
+ * never shown in a localized UI, so the caller picks its own sentence.
  *
- * A turn refused by the admission gate or by a dead subscription credential
- * never enters the stream, so no `appstrate:chat-turn-error:` marker is ever
- * emitted. Instead the AI SDK puts the raw HTTP body in an Error's message and
- * throws it (`APICallError`, `ai/src/ui/create-ui-api-call-error.ts`) on both
- * `sendMessages` and `reconnectToStream`, so the resumed path lands here too.
- * That body is the `application/problem+json` our refusals answer with
- * (`chat-stream.ts`), so parsing the message back into a problem document
- * recovers what the transport discarded. Its `code` is the
- * stable machine-readable half of the contract; its `detail` is English prose
- * for API consumers (as everywhere else in this API) and must NOT be shown in
- * a localized UI. Return the code so the caller can pick its own sentence.
- *
- * Only a REFUSAL carries a code worth displaying: 401/402/403/409 mean "you
- * must act". Any other status (a module failing closed with a 500) describes an
- * internal fault the user can do nothing about.
+ * Only a REFUSAL carries a code worth displaying: 401/402/403/409 mean "you must act". Any other
+ * status (a module failing closed with a 500) describes an internal fault the user can do nothing
+ * about.
  */
 export function refusalCode(value: unknown): string | undefined {
-  const doc = problemFromError(value);
-  if (!doc) return undefined;
-  const { status, code } = doc;
+  const refusal = turnRefusalOf(value);
+  if (!refusal) return undefined;
+  const { status, code } = refusal;
   if (status !== 401 && status !== 402 && status !== 403 && status !== 409) return undefined;
-  return typeof code === "string" && code ? code : undefined;
+  return code;
 }

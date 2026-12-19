@@ -2,14 +2,21 @@
 
 /**
  * Unit tests for the `emitRuntimeReady` helper — the single-shot
- * progress signal that runtime-pi emits after the bundle is loaded
+ * `runtime_ready` step that `appstrate run` emits after the bundle is loaded
  * but before PiRunner's loop starts.
  */
 
 import { describe, it, expect } from "bun:test";
 import type { EventSink } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
-import { emitRuntimeReady, emitBootProgress } from "../src/runtime-ready.ts";
+import { readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
+import { emitRuntimeReady } from "../src/runtime-ready.ts";
+
+/** The step an event carries. */
+function stepOf(event: RunEvent): unknown {
+  const read = readTranscriptEntryEvent(event);
+  return read?.ok ? read.entry : undefined;
+}
 
 function collectingSink(): { sink: EventSink; events: RunEvent[] } {
   const events: RunEvent[] = [];
@@ -23,7 +30,7 @@ function collectingSink(): { sink: EventSink; events: RunEvent[] } {
 }
 
 describe("emitRuntimeReady", () => {
-  it("emits a single appstrate.progress event carrying the readiness marker", async () => {
+  it("emits a single runtime_ready step", async () => {
     const { sink, events } = collectingSink();
     await emitRuntimeReady(
       sink,
@@ -34,19 +41,18 @@ describe("emitRuntimeReady", () => {
 
     expect(events).toHaveLength(1);
     const evt = events[0]!;
-    expect(evt.type).toBe("appstrate.progress");
+    expect(evt.type).toBe("appstrate.transcript.entry");
     expect(evt.runId).toBe("run_abc");
     expect(evt.timestamp).toBe(1_700_000_000_000);
-    const raw = evt as unknown as Record<string, unknown>;
-    expect(raw.message).toBe("runtime ready in 1234ms");
-    expect(raw.level).toBe("info");
-    expect(raw.data).toEqual({
-      extensions: 4,
-      totalToReadyMs: 1234,
+    expect(stepOf(evt)).toEqual({
+      kind: "step",
+      type: "runtime_ready",
+      level: "info",
+      data: { extensions: 4, total_to_ready_ms: 1234 },
     });
   });
 
-  it("merges caller-supplied phase timings into the readiness data", async () => {
+  it("merges caller-supplied phase timings into the step data", async () => {
     const { sink, events } = collectingSink();
     await emitRuntimeReady(
       sink,
@@ -58,42 +64,18 @@ describe("emitRuntimeReady", () => {
       },
       () => 1_700_000_000_000,
     );
-    const raw = events[0]! as unknown as { data: Record<string, unknown> };
-    expect(raw.data).toEqual({
-      extensions: 2,
-      totalToReadyMs: 500,
-      provisioningMs: 120,
-      sdkImportMs: 200,
+    expect(stepOf(events[0]!)).toMatchObject({
+      data: { extensions: 2, total_to_ready_ms: 500, provisioningMs: 120, sdkImportMs: 200 },
     });
   });
 
-  it("rounds fractional boot durations so the message stays integer-millisecond", async () => {
+  it("rounds fractional boot durations to integer milliseconds", async () => {
     const { sink, events } = collectingSink();
-    await emitRuntimeReady(sink, "run_y", {
-      extensions: 0,
-      bootDurationMs: 12.7,
-    });
-
-    const raw = events[0]! as unknown as Record<string, unknown>;
-    expect(raw.message).toBe("runtime ready in 13ms");
+    await emitRuntimeReady(sink, "run_y", { extensions: 0, bootDurationMs: 12.7 });
+    expect(stepOf(events[0]!)).toMatchObject({ data: { total_to_ready_ms: 13 } });
   });
 
-  it("is NOT a run.started event — the webhook + openapi contracts stay untouched", async () => {
-    const { sink, events } = collectingSink();
-    await emitRuntimeReady(sink, "run_x", {
-      extensions: 0,
-      bootDurationMs: 0,
-    });
-
-    // `run.started` is a reserved public event type (Standard Webhooks
-    // catalogue, openapi spec, onRunStatusChange consumers). Using
-    // appstrate.progress keeps the readiness signal internal to the
-    // log stream without polluting downstream contracts.
-    expect(events[0]!.type).not.toBe("run.started");
-    expect(events[0]!.type).toBe("appstrate.progress");
-  });
-
-  it("propagates sink errors so the entrypoint's bootstrap-error path can escalate", async () => {
+  it("propagates sink errors so the caller's bootstrap-error path can escalate", async () => {
     const failingSink: EventSink = {
       async handle() {
         throw new Error("HttpSink: retryable 500");
@@ -105,46 +87,6 @@ describe("emitRuntimeReady", () => {
         extensions: 0,
         bootDurationMs: 0,
       }),
-    ).rejects.toThrow(/retryable 500/);
-  });
-});
-
-describe("emitBootProgress", () => {
-  it("emits an appstrate.progress breadcrumb with the message + default info level", async () => {
-    const { sink, events } = collectingSink();
-    await emitBootProgress(sink, "run_abc", "MCP connected", { now: () => 1_700_000_000_000 });
-
-    expect(events).toHaveLength(1);
-    const raw = events[0]! as unknown as Record<string, unknown>;
-    expect(raw.type).toBe("appstrate.progress");
-    expect(raw.runId).toBe("run_abc");
-    expect(raw.timestamp).toBe(1_700_000_000_000);
-    expect(raw.message).toBe("MCP connected");
-    expect(raw.level).toBe("info");
-    expect(raw.data).toBeUndefined();
-  });
-
-  it("carries the caller-supplied level + structured data", async () => {
-    const { sink, events } = collectingSink();
-    await emitBootProgress(sink, "run_x", "@scope/x: failed after 12ms — boom", {
-      level: "error",
-      data: { integrationId: "@scope/x", durationMs: 12, error: "boom" },
-    });
-
-    const raw = events[0]! as unknown as Record<string, unknown>;
-    expect(raw.level).toBe("error");
-    expect(raw.data).toEqual({ integrationId: "@scope/x", durationMs: 12, error: "boom" });
-  });
-
-  it("propagates sink errors so the boot path can escalate", async () => {
-    const failingSink: EventSink = {
-      async handle() {
-        throw new Error("HttpSink: retryable 500");
-      },
-      async finalize() {},
-    };
-    await expect(
-      emitBootProgress(failingSink, "run_x", "runtime adapter: process"),
     ).rejects.toThrow(/retryable 500/);
   });
 });

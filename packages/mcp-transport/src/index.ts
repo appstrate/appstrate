@@ -106,12 +106,10 @@ export type {
 export {
   connectMcpClient,
   createMcpHttpClient,
-  createMcpSseClient,
   httpStatusOf,
   invalidResultOf,
   isMcpProtocolError,
   isRequestTimeout,
-  isTransportFault,
   jsonRpcErrorOf,
   wrapClient,
   type AppstrateMcpClient,
@@ -153,6 +151,18 @@ export {
 // the sidecar's McpHost and the CLI.
 export { exposeTool, toolExclusion, withToolIntegration } from "./tool-exposure.ts";
 
+// Credential material scrubbed from upstream-controlled text.
+export { scrubSecretMaterial, truncateForScrub } from "./scrub-secrets.ts";
+
+// Several connections of one integration: one tool per upstream tool, a `connection` selector.
+export {
+  CONNECTION_PARAM,
+  connectionLabels,
+  connectionSelectionMessage,
+  declaresConnectionParam,
+  withConnectionParam,
+} from "./connection-param.ts";
+
 // Identity of a listed tool definition (what an approval binds to).
 export { toolDefinitionFingerprint } from "./tool-fingerprint.ts";
 
@@ -160,36 +170,22 @@ export { toolDefinitionFingerprint } from "./tool-fingerprint.ts";
 export { isMcpOperationExchange, mcpFetch } from "./mcp-fetch.ts";
 
 // Upstream-response metadata wire format — `_meta` key, header
-// allowlist, and `UpstreamMeta` type shared by the sidecar serializer
-// and the runtime-pi parser. Hosted here so both sides agree without
+// allowlist, and `UpstreamMeta` type shared by the platform's `api_call`
+// serializer and the runner's parser (`readUpstreamMeta`, `@appstrate/runner-pi`). Hosted here so both sides agree without
 // duplicating constants.
 export {
-  API_CALL_ERROR_META_KEY,
   apiCallStatusLine,
   isRelayedResult,
   markRelayedResult,
   UPSTREAM_META_KEY,
   UPSTREAM_HEADER_ALLOWLIST,
-  type ApiCallErrorMeta,
   type UpstreamMeta,
 } from "./upstream-meta.ts";
 
-// Tool-descriptor `_meta` capability markers — let the agent runtime route
-// the api_call / api_upload tools by an explicit marker rather than the
-// tool name. Shared so the sidecar (stamps them) and runtime-pi (reads
-// them) agree on the key strings.
-export {
-  API_CALL_TOOL_META_KEY,
-  API_UPLOAD_TOOL_META_KEY,
-  isApiCallTool,
-  isApiUploadTool,
-  readApiCallToolKey,
-  readApiUploadSiblingKey,
-  readToolIntegration,
-  TOOL_INTEGRATION_META_KEY,
-  type ApiCallToolMeta,
-  type ApiUploadToolMeta,
-} from "./tool-meta.ts";
+// Tool-descriptor `_meta` first-party keys — stripped from every untrusted
+// descriptor (`sanitiseToolDescriptor`); `readToolIntegration` reads the
+// integration tool an exposed descriptor serves.
+export { readToolIntegration, TOOL_INTEGRATION_META_KEY } from "./tool-meta.ts";
 
 // Agent launch prompt `_meta` — the agent's package id, space, icon, colour and integrations on `prompts/list`.
 export {

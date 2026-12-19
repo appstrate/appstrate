@@ -11,7 +11,8 @@
  *
  * Platform-specific divergences (by design):
  *   - `platformName`: "Appstrate" / "Appstrate CLI" / caller-defined
- *   - `## Files` section: only the platform has DB-backed uploads
+ *   - `## Files` section: only the platform has DB-backed uploads, and
+ *     they are the task's: the system prompts match outright
  *
  * Anything else that diverges is a regression. A new contributor who
  * adds a section to `renderPlatformPrompt` without threading it through
@@ -20,7 +21,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { buildPlatformPromptInputs } from "../../src/bundle/platform-prompt-inputs.ts";
-import { renderPlatformPrompt } from "../../src/bundle/platform-prompt.ts";
+import { renderPlatformPrompt, type PlatformPrompt } from "../../src/bundle/platform-prompt.ts";
 import type { Bundle, BundlePackage, PackageIdentity } from "../../src/bundle/types.ts";
 import type { ExecutionContext } from "../../src/types/execution-context.ts";
 
@@ -125,15 +126,14 @@ function canonicalize(prompt: string): string {
       .replace(/running on the [^\n]* platform\./g, "running on the <PLATFORM> platform.")
       // strip the `## Files` section (platform-only, DB-backed)
       .replace(/## Files\n[\s\S]*?(?=\n## |\n---|$)/g, "")
-      // strip the uploads-related sentence in the Workspace bullet
-      // (platform-only when uploads are wired; CLI paths omit it)
-      .replace(
-        /Input files are available under `\.\/files\/` \(relative to cwd\) and listed in the `## Files` section below\. /g,
-        "",
-      )
       // collapse repeated blank lines left by section removal
       .replace(/\n{3,}/g, "\n\n")
   );
+}
+
+/** A run's whole model input: its system prompt, then its task. */
+function whole(prompt: PlatformPrompt): string {
+  return `${prompt.systemPrompt}\n${prompt.task}`;
 }
 
 describe("cross-path prompt parity", () => {
@@ -142,7 +142,7 @@ describe("cross-path prompt parity", () => {
   // Every host passes the ids it started (platform: spawned, CLI: wired).
   const availableIntegrationIds = new Set(["@fixture/crm"]);
 
-  const platformPrompt = renderPlatformPrompt(
+  const platformPromptParts = renderPlatformPrompt(
     buildPlatformPromptInputs(bundle, context, {
       platformName: "Appstrate",
       availableIntegrationIds,
@@ -153,19 +153,23 @@ describe("cross-path prompt parity", () => {
     }),
   );
 
-  const externalRunPrompt = renderPlatformPrompt(
+  const externalRunPromptParts = renderPlatformPrompt(
     buildPlatformPromptInputs(bundle, context, {
       platformName: "External Runner",
       availableIntegrationIds,
     }),
   );
 
-  const appstrateRunPrompt = renderPlatformPrompt(
+  const appstrateRunPromptParts = renderPlatformPrompt(
     buildPlatformPromptInputs(bundle, context, {
       platformName: "Appstrate CLI",
       availableIntegrationIds,
     }),
   );
+
+  const platformPrompt = whole(platformPromptParts);
+  const externalRunPrompt = whole(externalRunPromptParts);
+  const appstrateRunPrompt = whole(appstrateRunPromptParts);
 
   it("all three paths render every bundle-derived section", () => {
     for (const prompt of [platformPrompt, externalRunPrompt, appstrateRunPrompt]) {
@@ -211,6 +215,12 @@ describe("cross-path prompt parity", () => {
     // platform-only section so the residue must match the CLI render
     // byte-for-byte.
     expect(canonicalize(platformPrompt)).toEqual(canonicalize(externalRunPrompt));
+  });
+
+  it("platform and CLI system prompts match outright modulo platformName", () => {
+    expect(canonicalize(platformPromptParts.systemPrompt)).toEqual(
+      canonicalize(externalRunPromptParts.systemPrompt),
+    );
   });
 
   it("no prompt path emits a Connected Providers section", () => {

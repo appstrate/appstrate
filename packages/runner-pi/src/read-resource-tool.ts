@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Appstrate
+
+/**
+ * `read_resource`, the one read tool of a loop with no file system, and the form
+ * a large tool result takes in a loop outside its workspace: a link read with
+ * `read_resource` when there is no workspace, a file of the workspace otherwise. The caller plugs what a URI
+ * resolves to (`skill://`, an integration's docs, `appfile://`, a large-result
+ * link); the tool serves the text by range or by pattern through the shared
+ * reader (`./large-result/reader.ts`).
+ */
+
+import type { CallToolResult } from "@appstrate/mcp-transport";
+import {
+  CHUNK_REQUEST_PROPERTIES,
+  ChunkRequestError,
+  chunkSummary,
+  isChunkRequested,
+  parseChunkRequest,
+  readChunk,
+  type ResourceText,
+} from "./large-result/reader.ts";
+import { parseBlobUri } from "./large-result/blob-store.ts";
+import {
+  budgetMcpToolResult,
+  spillTextIfOverBudget,
+  type ToolOutputBudgetDeps,
+} from "./large-result/tool-output-spill.ts";
+import { callToolResultToPi } from "./mcp-forward.ts";
+import { spillResourcesToWorkspace } from "./resource-spill.ts";
+import type { RuntimeEventEmitter } from "./runtime-event.ts";
+import type { WorkspacePort } from "./workspace-port.ts";
+import { unsafeSchema, type ExtensionAPI, type ExtensionFactory } from "./pi-sdk.ts";
+import type { PiToolResult } from "./pi-tool-result.ts";
+
+export const READ_RESOURCE_TOOL = "read_resource";
+
+/** The text behind `uri`, or `null` when no source of this loop serves it. */
+type ResourceResolver = (uri: string, signal?: AbortSignal) => Promise<ResourceText | null>;
+
+type ToolDefinition = Parameters<ExtensionAPI["registerTool"]>[0];
+type ToolExecuteResult = Awaited<ReturnType<ToolDefinition["execute"]>>;
+
+/** A whole read whose result the caller renders itself. */
+type ResourceRenderer = (
+  uri: string,
+  toolCallId: string,
+  signal?: AbortSignal,
+) => Promise<ToolExecuteResult>;
+
+/**
+ * What the tool reads, in three modes: `resolve` alone (text, by range and by pattern), `render`
+ * alone (a whole read, no range), or both: `resolve` first, and `render` for a URI it does not
+ * serve, which is read whole (a range or a pattern on it is refused).
+ */
+export type ReadResourceToolOptions =
+  | {
+      /** What the loop's resolver serves, and only that: the model reads no other URI. */
+      description: string;
+      uriDescription?: string;
+      /** Text sources, served by range and by pattern. */
+      resolve: ResourceResolver;
+    }
+  | {
+      description: string;
+      uriDescription: string;
+      render: ResourceRenderer;
+    }
+  | {
+      description: string;
+      uriDescription: string;
+      resolve: ResourceResolver;
+      render: ResourceRenderer;
+    };
+
+export function readResourceToolFactory(options: ReadResourceToolOptions): ExtensionFactory {
+  const chunked = "resolve" in options;
+  return (pi: ExtensionAPI) => {
+    pi.registerTool({
+      name: READ_RESOURCE_TOOL,
+      label: READ_RESOURCE_TOOL,
+      description: options.description,
+      parameters: unsafeSchema<{ uri: string; offset?: number; limit?: number; pattern?: string }>({
+        type: "object",
+        properties: {
+          uri: {
+            type: "string",
+            description: options.uriDescription ?? "The resource URI, verbatim as it was given.",
+          },
+          ...(chunked && CHUNK_REQUEST_PROPERTIES),
+        },
+        required: ["uri"],
+        additionalProperties: false,
+      }),
+      async execute(toolCallId: string, params: unknown, signal?: AbortSignal) {
+        const args = (params ?? {}) as Record<string, unknown>;
+        const uri = args.uri;
+        if (typeof uri !== "string" || uri === "") {
+          throw new Error("`uri` must be a non-empty string");
+        }
+        if (!("resolve" in options)) return options.render(uri, toolCallId, signal);
+        const request = parseChunkRequest(args);
+        const source = await options.resolve(uri, signal);
+        if (!source) {
+          if (!("render" in options)) throw new Error(`Resource not found: ${uri}`);
+          if (isChunkRequested(request)) {
+            throw new ChunkRequestError(
+              `${uri} is read whole: \`offset\`, \`limit\` and \`pattern\` do not apply to it. ` +
+                `Call ${READ_RESOURCE_TOOL} again with its \`uri\` alone.`,
+            );
+          }
+          return options.render(uri, toolCallId, signal);
+        }
+        const chunk = readChunk(source, request);
+        const summary = chunkSummary(uri, chunk);
+        return {
+          content: [
+            { type: "text" as const, text: JSON.stringify(summary) },
+            { type: "text" as const, text: chunk.text },
+          ],
+          details: summary,
+        };
+      },
+    });
+  };
+}
+
+/** What finishes a tool call's MCP result into the Pi result the model reads. */
+export type LargeResultFinish = (
+  result: CallToolResult,
+  ctx: { toolCallId: string; integrationId: string },
+) => Promise<PiToolResult>;
+
+/** The workspace a loop reaches through a port, as {@link largeResultFinisher} writes to it. */
+interface FinisherWorkspace {
+  port: WorkspacePort;
+  runId: string;
+  /** Receives `resource.spilled` for each file written. */
+  emit: RuntimeEventEmitter;
+}
+
+/**
+ * Finish a tool result for a loop outside its workspace. Text over the budget
+ * is kept in `budget`'s store first; then
+ *
+ * - with a `workspace`, everything kept and every embedded resource or image is
+ *   copied into the workspace under `resources/<file>` and the model is given
+ *   its path (`spillResourcesToWorkspace`);
+ * - without one, {@link linkLargeToolResult}.
+ *
+ * Images keep the inline-image policy.
+ */
+export function largeResultFinisher(
+  budget: ToolOutputBudgetDeps,
+  opts: { workspace?: FinisherWorkspace } = {},
+): LargeResultFinish {
+  const { workspace } = opts;
+  return async (result, { toolCallId, integrationId }) => {
+    if (!workspace) return callToolResultToPi(linkLargeToolResult(result, budget, integrationId));
+    const budgeted = budgetMcpToolResult(result, budget, integrationId);
+    const spilled = await spillResourcesToWorkspace(budgeted, {
+      workspace: workspace.port,
+      toolCallId,
+      runId: workspace.runId,
+      emit: workspace.emit,
+      readResource: async (uri) => {
+        const kept = budget.blobStore.read(uri);
+        if (!kept) throw new Error(`${uri} is not kept by this loop`);
+        return {
+          contents: [
+            { uri, mimeType: kept.mimeType, blob: Buffer.from(kept.bytes).toString("base64") },
+          ],
+        };
+      },
+    });
+    return callToolResultToPi(spilled);
+  };
+}
+
+/**
+ * The budget step of a tool result in a loop with no workspace, still an MCP result: text over
+ * `budget` is kept in its store and replaced by a link notice naming {@link READ_RESOURCE_TOOL},
+ * embedded text resources are budgeted like text, an embedded binary one is named, never shown,
+ * and an error result is never kept (the model must read its failure), only cut. `source` names
+ * what produced the result in the store and its logs. The caller turns it into a Pi result with
+ * its own image and resource policy.
+ */
+export function linkLargeToolResult(
+  result: CallToolResult,
+  budget: ToolOutputBudgetDeps,
+  source: string,
+): CallToolResult {
+  const budgeted = budgetMcpToolResult(result, budget, source);
+  const content = budgeted.content.map((block) => {
+    if (block.type === "resource" && "blob" in block.resource) return binaryNotice(block.resource);
+    if (
+      !budgeted.isError &&
+      block.type === "resource" &&
+      "text" in block.resource &&
+      typeof block.resource.text === "string"
+    ) {
+      const replacement = spillTextIfOverBudget(block.resource.text, budget, {
+        mimeType: block.resource.mimeType ?? "text/plain",
+        source,
+      });
+      if (replacement) return linkNotice(replacement);
+    }
+    return linkNotice(block);
+  });
+  return { ...budgeted, content };
+}
+
+type ContentBlock = CallToolResult["content"][number];
+
+/**
+ * An embedded binary resource, named by its media type and size: this loop has no workspace to keep
+ * the bytes, and base64 in the model's context would cost megabytes of tokens for nothing.
+ */
+function binaryNotice(resource: { blob: string; mimeType?: string }): ContentBlock {
+  const padding = resource.blob.endsWith("==") ? 2 : resource.blob.endsWith("=") ? 1 : 0;
+  const bytes = Math.floor((resource.blob.length * 3) / 4) - padding;
+  return {
+    type: "text",
+    text:
+      `[Binary content (${resource.mimeType ?? "application/octet-stream"}, ${bytes} bytes) not ` +
+      `shown, as there is no workspace here to keep it; ask for a text format if the source ` +
+      `has one.]`,
+  };
+}
+
+/** A link to this loop's large-result store, as a text naming the tool that reads it. */
+function linkNotice(block: ContentBlock): ContentBlock {
+  if (block.type !== "resource_link" || !parseBlobUri(block.uri)) return block;
+  return {
+    type: "text",
+    text:
+      `[Result too large to show inline, kept at ${block.uri}. Read it with ${READ_RESOURCE_TOOL}: ` +
+      `by range ({"uri": "${block.uri}", "offset": 0}) or by literal pattern ` +
+      `({"uri": "${block.uri}", "pattern": "…"}).]`,
+  };
+}

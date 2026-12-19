@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Run-event write-through — persists `run_logs`, snapshots token usage onto the
- * run row, and upserts the run's `llm_usage` runner row.
+ * Run-event write-through — appends the run's transcript entries, snapshots token usage onto
+ * the run row, and upserts the run's `llm_usage` runner row.
  *
  * A runner row's `cost_usd` is computed HERE, server-side, from the run's
  * kickoff rate snapshot (`runs.model_cost`) and the token counts the runner
@@ -14,8 +14,7 @@
  */
 
 import type { RunEvent } from "@appstrate/afps-runtime/types";
-import { readRunDiagnostic } from "@appstrate/afps-runtime/events";
-import { fileUri, PUBLISHED_FILE_LOG_EVENT } from "@appstrate/core/file-uri";
+import { readRunMetric, readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
 import type { Db } from "@appstrate/db/client";
 import { modelCostSchema, type ModelCost } from "@appstrate/core/module";
 import type { TokenPricingStatus } from "@appstrate/afps-runtime/runner";
@@ -24,20 +23,20 @@ import { recordLlmUsageReliably } from "../llm-usage-retry.ts";
 import { resolvePricingStatus } from "../pricing-provenance.ts";
 import { cumulativeCostUsd } from "../token-cost.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
-import { appendRunLog, isServedByLlmProxy, updateRun } from "../state/runs.ts";
+import { isServedByLlmProxy, updateRun } from "../state/runs.ts";
+import { appendTranscriptEntry, eventRejectedStep } from "../state/transcript.ts";
 import type { InferenceRoute } from "@appstrate/db/schema";
 import { logger } from "../../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { TokenUsage } from "./types.ts";
 import { scheduleRunMetricBroadcast } from "../run-metric-broadcaster.ts";
 
-const FILE_PUBLISHED_EVENT_TYPE = "file.published";
-
 /**
- * Dispatch one {@link RunEvent} through the platform write-through table.
- * Returns the `appstrate.error.message` when this event was one, else null.
- * `executor` is a parameter so the ingestion path can pass its transaction: the
- * `runs.last_event_sequence` CAS and the `run_logs` INSERT must commit together.
+ * Dispatch one {@link RunEvent} through the platform write-through table: a transcript entry is
+ * appended (an invalid one is replaced by an `event_rejected` warning step), a metric feeds the
+ * run's usage and ledger, any other event writes nothing. `executor` is a parameter so the
+ * ingestion path can pass its transaction: the `runs.last_event_sequence` CAS and the write
+ * commit together.
  */
 export async function persistRunEvent(
   executor: Db,
@@ -54,109 +53,71 @@ export async function persistRunEvent(
         inferenceRoute: InferenceRoute | null;
         modelCost?: ModelCost | null;
       } = {},
-): Promise<string | null> {
-  switch (event.type) {
-    case "output.emitted": {
-      await appendRunLog(
-        scope,
-        runId,
-        "result",
-        "output",
-        null,
-        (event.data as Record<string, unknown> | null | undefined) ?? null,
-        "info",
-        executor,
-      );
-      return null;
+): Promise<void> {
+  const transcript = readTranscriptEntryEvent(event);
+  if (transcript) {
+    // A `run_launched` step is the platform's record of a launch (`createRun`): a runner's is forged.
+    const error = !transcript.ok
+      ? transcript.error
+      : transcript.entry.kind === "step" && transcript.entry.type === "run_launched"
+        ? "a run_launched step is recorded by the platform, never by a runner"
+        : null;
+    if (transcript.ok && error === null) {
+      await appendTranscriptEntry(scope, { runId }, transcript.entry, executor);
+      return;
     }
-
-    case FILE_PUBLISHED_EVENT_TYPE: {
-      // The `files` row already exists (POST /api/runs/:id/files); this event
-      // only persists a run_log so the file streams over the run_log SSE. The
-      // tag comes from `PUBLISHED_FILE_LOG_EVENT` (`@appstrate/core/file-uri`),
-      // which is also what the readers' membership set is built from — writing
-      // the literal here is what let a "shared" list have an unshared writer.
-      // The set carries no retired spelling: none survives the rename.
-      const fileId = typeof event.fileId === "string" ? event.fileId : null;
-      if (fileId) {
-        await appendRunLog(
-          scope,
-          runId,
-          "result",
-          PUBLISHED_FILE_LOG_EVENT,
-          null,
-          {
-            file_id: fileId,
-            uri: typeof event.uri === "string" ? event.uri : fileUri(fileId),
-            name: typeof event.name === "string" ? event.name : null,
-            mime: typeof event.mime === "string" ? event.mime : null,
-            size: typeof event.size === "number" ? event.size : null,
-            sha256: typeof event.sha256 === "string" ? event.sha256 : null,
-          },
-          "info",
-          executor,
-        );
-      }
-      return null;
-    }
+    logger.warn("run event rejected: invalid transcript entry", {
+      runId,
+      eventType: event.type,
+      error,
+    });
+    await appendTranscriptEntry(
+      scope,
+      { runId },
+      eventRejectedStep(event.type, `Event "${event.type}" was rejected: ${error}`),
+      executor,
+    );
+    return;
   }
-  const diagnostic = readRunDiagnostic(event);
-  switch (diagnostic?.type) {
-    case "appstrate.progress": {
-      const { message, data, level } = diagnostic;
-      await appendRunLog(scope, runId, "progress", "progress", message, data, level, executor);
-      return null;
-    }
-    case "appstrate.error": {
-      const { message, data } = diagnostic;
-      await appendRunLog(scope, runId, "system", "adapter_error", message, data, "error", executor);
-      return message;
-    }
-    case "appstrate.metric": {
-      const { usage, cost } = diagnostic;
-      if (diagnostic.invalidUsage)
-        logger.warn("appstrate.metric: malformed usage dropped", { runId });
-      if (diagnostic.tiersDropped)
-        logger.warn("usage: malformed tier bands dropped", { runId, seam: "metric" });
 
-      // Token usage is a running-total snapshot on the run row.
-      if (usage) {
-        await updateRun(
-          scope,
-          runId,
-          { tokenUsage: usage as unknown as Record<string, unknown> },
-          executor,
-        );
-      }
-      // Ledger row — only the ingestion path opts in. A runner write is never
-      // retried asynchronously (a replay past settlement is refused): it throws
-      // and aborts the ingestion transaction, so the sequence never advances
-      // and the runner's next cumulative snapshot replaces this one.
-      if (opts.writeLedger) {
-        await writeRunnerLedgerRow(
-          scope,
-          runId,
-          {
-            cost,
-            usage,
-            modelSource: opts.modelSource,
-            payerUserId: opts.payerUserId,
-            modelCredentialId: opts.modelCredentialId,
-            inferenceRoute: opts.inferenceRoute,
-            modelCost: opts.modelCost,
-          },
-          { executor },
-        );
-        // Best-effort live broadcast, throttled per run — never blocks the
-        // ingestion hot path nor fails it.
-        scheduleRunMetricBroadcast(runId);
-      }
-      return null;
-    }
+  const metric = readRunMetric(event);
+  if (!metric) return;
+  const { usage, cost } = metric;
+  if (metric.invalidUsage) logger.warn("appstrate.metric: malformed usage dropped", { runId });
+  if (metric.tiersDropped)
+    logger.warn("usage: malformed tier bands dropped", { runId, seam: "metric" });
 
-    default:
-      // Third-party — no run_logs row.
-      return null;
+  // Token usage is a running-total snapshot on the run row.
+  if (usage) {
+    await updateRun(
+      scope,
+      runId,
+      { tokenUsage: usage as unknown as Record<string, unknown> },
+      executor,
+    );
+  }
+  // Ledger row — only the ingestion path opts in. A runner write is never
+  // retried asynchronously (a replay past settlement is refused): it throws
+  // and aborts the ingestion transaction, so the sequence never advances
+  // and the runner's next cumulative snapshot replaces this one.
+  if (opts.writeLedger) {
+    await writeRunnerLedgerRow(
+      scope,
+      runId,
+      {
+        cost,
+        usage,
+        modelSource: opts.modelSource,
+        payerUserId: opts.payerUserId,
+        modelCredentialId: opts.modelCredentialId,
+        inferenceRoute: opts.inferenceRoute,
+        modelCost: opts.modelCost,
+      },
+      { executor },
+    );
+    // Best-effort live broadcast, throttled per run — never blocks the
+    // ingestion hot path nor fails it.
+    scheduleRunMetricBroadcast(runId);
   }
 }
 
@@ -260,13 +221,11 @@ interface RunnerCostVerdict {
 /**
  * Price a runner row SERVER-SIDE, and classify what that price is worth.
  *
- * The `cost` on an `appstrate.metric` event is produced inside the agent
- * container and is advisory: the platform holds both factors itself — the
- * kickoff snapshot `runs.model_cost` and the reported counts — and prices
- * them with Pi's `calculateCost`, as the LLM-proxy meter does. Summed counters
- * carry their tier bands, each priced at its tier (RUN_COST.md). That also lets
- * `MODEL_COST` be withheld from a container running an aliased model without
- * changing what the run is billed.
+ * The `cost` on an `appstrate.metric` event is computed by the runner and is
+ * advisory: the platform holds both factors itself — the kickoff snapshot
+ * `runs.model_cost` and the reported counts — and prices them with Pi's
+ * `calculateCost`, as the LLM-proxy meter does. Summed counters carry their
+ * tier bands, each priced at its tier (RUN_COST.md).
  *
  * A run that dies without terminal usage (watchdog kill, crash, timeout,
  * cancel) is priced from the cumulative snapshot finalize preserved
@@ -323,10 +282,10 @@ const REPORTED_COST_DIVERGENCE_USD = 1e-6;
  * that the two disagreed. The reported `cost` field itself is permanent: a
  * remote-origin run (NULL `model_source`) is billed from it verbatim.
  *
- * Population: server-priced runs whose container reported a cost — in practice
+ * Population: server-priced runs whose runner reported a cost — in practice
  * OAuth-subscription runs, the one platform route the LLM proxy does not serve
- * (a proxy-served run writes no runner row); an aliased run gets no
- * `MODEL_COST` and reports no cost. Both sides price each request at its tier.
+ * (a proxy-served run, an aliased one included, writes no runner row). Both
+ * sides price each request at its tier.
  *
  * It is the only live check that `@appstrate/runner-pi` (also the CLI's remote
  * runner) prices as the server does. `runner-cost-parity.test.ts` pins the two

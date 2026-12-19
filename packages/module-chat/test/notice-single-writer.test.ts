@@ -4,48 +4,54 @@
  * Chat persistence has two writers, and a turn owns its conversation for its
  * whole life. The second writer (`persistNotice`, driving the orphaned-run
  * reconciliation) must therefore refuse while `chat_sessions.active_stream_id`
- * is set — and refuse ATOMICALLY.
+ * is set — and refuse ATOMICALLY: a notice chained onto a turn's user entry would mark unread a
+ * session its owner is watching.
  *
- * It used to be a read-then-write across two statements: `reconcileChatRun`
- * read the column, decided the session was idle, then called `persistNotice`,
- * which wrote unconditionally. `setActiveStream` starting a turn between those
- * two chained the notice onto the in-flight user message, bumped
- * `lastAssistantSeq` and marked a session unread that its owner was watching.
- *
- * Two tests, because the guard has two halves:
- *   - it exists at all (any tier);
- *   - it is the SAME statement as the write, so nothing fits in the gap. That
- *     one needs two real connections and is gated on external PostgreSQL —
- *     the tier-0 default is PGlite, one in-process backend, where two
- *     transactions cannot be scheduled against each other at all.
+ * The guard has two halves: it exists at all (here), and it is the SAME statement as the write,
+ * so nothing fits in the gap (`run-reconcile.test.ts`, on external PostgreSQL: two transactions
+ * need two real connections).
  *
  * A guard that cannot be raced is only half of the invariant, though: it still
  * answers whatever the session row says, and the TURN is what has to make that
  * row say the truth. `claimTurn` is the other half — it marks the session as
- * claimed BEFORE `persistClaimedUserMessage` writes the user message, so the window in which
+ * claimed BEFORE `storeUserEntry` writes the user entry, so the window in which
  * `active_stream_id IS NULL` is true of a turn already under way does not
  * exist. Asserting that needs no second connection, only a look at the row as
  * the message lands; see `installClaimProbe`.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import type { UIMessage } from "ai";
-import { asc, eq, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db, listenClient, toRows } from "@appstrate/db/client";
-import { chatMessages, chatSessions, files } from "@appstrate/db/schema";
+import { chatSessions, transcriptEntries } from "@appstrate/db/schema";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
-import { seedPackage, seedRun } from "../../../apps/api/test/helpers/seed.ts";
-import { describeRequiresPostgres } from "../../../apps/api/test/helpers/tier.ts";
-import { persistNotice, persistUserMessage } from "../src/persistence.ts";
-import { claimTurn, persistClaimedUserMessage } from "../src/chat-stream.ts";
-import { reconcileChatRun, runNoticeMessageId } from "../src/run-reconcile.ts";
-import { setActiveStream, STALE_MARKER_MIN_AGE_MS, type TurnScope } from "../src/resumable.ts";
+import { persistNotice, recordAnswer, storeUserEntry } from "../src/persistence.ts";
+import type { UserEntryBody } from "../src/user-entry.ts";
+import { claimTurn } from "../src/chat-stream.ts";
+import { setActiveStream, STALE_MARKER_MIN_AGE_MS, type TurnScope } from "../src/turn-claim.ts";
+import { transcriptService } from "./transcript-service.ts";
 
 import { NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
 
 let ctx: TestContext;
-let packageId: string;
+
+const noticeOf = (sessionId: string, turnId: string, orgId = ctx.orgId) =>
+  persistNotice({ transcript: transcriptService, sessionId, orgId, turnId, text: "notice" });
+
+const userEntry = (text: string): UserEntryBody => ({
+  kind: "message",
+  role: "user",
+  parts: [{ type: "text", content: text }],
+});
+
+const storeUser = (sessionId: string, turnId: string, text: string) =>
+  storeUserEntry(transcriptService, {
+    orgId: ctx.orgId,
+    sessionId,
+    turnId,
+    entry: userEntry(text),
+  });
 
 async function createSession(): Promise<string> {
   const id = `chs_${crypto.randomUUID().replace(/-/g, "")}`;
@@ -59,42 +65,15 @@ async function createSession(): Promise<string> {
   return id;
 }
 
-async function createRunWithFile(chatSessionId: string): Promise<string> {
-  const run = await seedRun({
-    packageId,
-    orgId: ctx.orgId,
-    spaceId: ctx.defaultSpaceId,
-    userId: ctx.user.id,
-    status: "success",
-    chatSessionId,
-  });
-  const id = `file_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
-  await db.insert(files).values({
-    id,
-    orgId: ctx.orgId,
-    spaceId: ctx.defaultSpaceId,
-    purpose: "agent_output",
-    runId: run.id,
-    packageId,
-    userId: ctx.user.id,
-    storageKey: `files/${ctx.defaultSpaceId}/${id}/report.html`,
-    name: "report.html",
-    mime: "text/html",
-    size: 22_846,
-    sha256: "deadbeef",
-  });
-  return run.id;
-}
-
 /**
- * Record, for every row that lands in `chat_messages`, exactly what
+ * Record, for every row that lands in `transcript_entries`, exactly what
  * `persistNotice`'s guard would have read at that instant.
  *
  * A BEFORE INSERT trigger is the only vantage point that sees the middle of a
  * turn's claim: the two writes are separate autocommit statements, so from
  * outside the only observable states are "neither happened" and "both did".
  * The recorded value IS the guard's input — `active_stream_id` on the session
- * the message belongs to — so a NULL here is not a proxy for the defect, it is
+ * the entry belongs to — so a NULL here is not a proxy for the defect, it is
  * the defect: a notice arriving at that moment would have been let through.
  */
 async function installClaimProbe(): Promise<void> {
@@ -105,35 +84,18 @@ async function installClaimProbe(): Promise<void> {
     CREATE OR REPLACE FUNCTION claim_probe_fn() RETURNS trigger AS $$
     BEGIN
       INSERT INTO claim_probe (active_stream_id)
-      SELECT active_stream_id FROM chat_sessions WHERE id = NEW.session_id;
+      SELECT active_stream_id FROM chat_sessions WHERE id = NEW.chat_session_id;
       RETURN NEW;
     END $$ LANGUAGE plpgsql`);
-  await db.execute(sql`DROP TRIGGER IF EXISTS claim_probe_trg ON chat_messages`);
+  await db.execute(sql`DROP TRIGGER IF EXISTS claim_probe_trg ON transcript_entries`);
   await db.execute(sql`
-    CREATE TRIGGER claim_probe_trg BEFORE INSERT ON chat_messages
+    CREATE TRIGGER claim_probe_trg BEFORE INSERT ON transcript_entries
     FOR EACH ROW EXECUTE FUNCTION claim_probe_fn()`);
 }
 
-/**
- * Same trigger slot, opposite job: make every `chat_messages` INSERT fail, so
- * the turn's claim is taken and the write it was taken for then dies. Removed
- * by {@link removeClaimProbe} like the recording variant.
- */
-async function failEveryMessageInsert(): Promise<void> {
-  await db.execute(sql`
-    CREATE OR REPLACE FUNCTION claim_probe_fn() RETURNS trigger AS $$
-    BEGIN
-      RAISE EXCEPTION 'claim probe: message insert refused';
-    END $$ LANGUAGE plpgsql`);
-  await db.execute(sql`DROP TRIGGER IF EXISTS claim_probe_trg ON chat_messages`);
-  await db.execute(sql`
-    CREATE TRIGGER claim_probe_trg BEFORE INSERT ON chat_messages
-    FOR EACH ROW EXECUTE FUNCTION claim_probe_fn()`);
-}
-
-/** Everything the two installers created — this DB outlives the test file. */
+/** Everything the installer created — this DB outlives the test file. */
 async function removeClaimProbe(): Promise<void> {
-  await db.execute(sql`DROP TRIGGER IF EXISTS claim_probe_trg ON chat_messages`);
+  await db.execute(sql`DROP TRIGGER IF EXISTS claim_probe_trg ON transcript_entries`);
   await db.execute(sql`DROP FUNCTION IF EXISTS claim_probe_fn()`);
   await db.execute(sql`DROP TABLE IF EXISTS claim_probe`);
 }
@@ -168,24 +130,18 @@ async function expectSignals(seen: () => number, atLeast: number): Promise<void>
   expect(seen()).toBeGreaterThanOrEqual(atLeast);
 }
 
-function userMessage(id: string, text: string): UIMessage {
-  return { id, role: "user", parts: [{ type: "text", text }] };
-}
-
-async function messageIds(sessionId: string): Promise<string[]> {
+async function turnIds(sessionId: string): Promise<string[]> {
   const rows = await db
-    .select({ messageId: chatMessages.messageId })
-    .from(chatMessages)
-    .where(eq(chatMessages.sessionId, sessionId))
-    .orderBy(asc(chatMessages.seq));
-  return rows.map((r) => r.messageId);
+    .select({ turnId: transcriptEntries.turnId })
+    .from(transcriptEntries)
+    .where(eq(transcriptEntries.chatSessionId, sessionId))
+    .orderBy(transcriptEntries.id);
+  return rows.map((r) => r.turnId);
 }
 
 beforeEach(async () => {
   await truncateAll();
   ctx = await createTestContext({ orgSlug: "noticeorg" });
-  const pkg = await seedPackage({ orgId: ctx.orgId, id: "@noticeorg/writer" });
-  packageId = pkg.id;
 });
 
 async function activeStreamId(sessionId: string): Promise<string | null | undefined> {
@@ -201,73 +157,89 @@ describe("persistNotice single-writer guard", () => {
   it("writes into an idle session", async () => {
     // Control: the guard must not be a blanket refusal. Passes before and after.
     const sessionId = await createSession();
-    const posted = await persistNotice({
-      sessionId,
-      orgId: ctx.orgId,
-      messageId: "notice_idle",
-      text: "idle",
-    });
+    const posted = await noticeOf(sessionId, "run_notice_idle");
     expect(posted).toBe(true);
-    expect(await messageIds(sessionId)).toEqual(["notice_idle"]);
+    expect(await turnIds(sessionId)).toEqual(["run_notice_idle", "run_notice_idle"]);
+  });
+
+  it("closes the notice's turn, so no reader takes the conversation for open", async () => {
+    const sessionId = await createSession();
+    expect(await noticeOf(sessionId, "run_notice_closed")).toBe(true);
+    expect(await noticeOf(sessionId, "run_notice_closed_next")).toBe(true);
+    const entries = await transcriptService.list(ctx.orgId, sessionId, { limit: 100 });
+    expect(entries.map((e) => (e.kind === "step" ? e.type : e.role))).toEqual([
+      "assistant",
+      "turn_end",
+      "assistant",
+      "turn_end",
+    ]);
+    expect(entries[1]).toMatchObject({ data: { finish_reason: "stop" } });
+    expect(await turnIds(sessionId)).toEqual([
+      "run_notice_closed",
+      "run_notice_closed",
+      "run_notice_closed_next",
+      "run_notice_closed_next",
+    ]);
+  });
+
+  describe("a marker whose process is gone", () => {
+    const staleMarker = async (sessionId: string) => {
+      await db
+        .update(chatSessions)
+        .set({
+          activeStreamId: "strm_dead",
+          updatedAt: new Date(Date.now() - STALE_MARKER_MIN_AGE_MS - 1_000),
+        })
+        .where(eq(chatSessions.id, sessionId));
+    };
+
+    it("is cleared by the notice that lands over it", async () => {
+      const sessionId = await createSession();
+      await staleMarker(sessionId);
+      expect(await noticeOf(sessionId, "run_notice_stale")).toBe(true);
+      expect(await activeStreamId(sessionId)).toBeNull();
+    });
+
+    it("is cleared by an answer write, and a live marker is kept", async () => {
+      const sessionId = await createSession();
+      await staleMarker(sessionId);
+      await recordAnswer(sessionId, 1);
+      expect(await activeStreamId(sessionId)).toBeNull();
+
+      await claimTurn(sessionId, "strm_live", UNLIMITED_SCOPE, NO_SKILL_STATUS);
+      await recordAnswer(sessionId, 2);
+      expect(await activeStreamId(sessionId)).toBe("strm_live");
+    });
   });
 
   it("refuses while a turn owns the session", async () => {
     const sessionId = await createSession();
     await setActiveStream(sessionId, "strm_live", UNLIMITED_SCOPE, NO_SKILL_STATUS);
 
-    const posted = await persistNotice({
-      sessionId,
-      orgId: ctx.orgId,
-      messageId: "notice_live",
-      text: "should never be written",
-    });
+    const posted = await noticeOf(sessionId, "run_notice_live");
 
     expect(posted).toBe(false);
-    expect(await messageIds(sessionId)).toEqual([]);
+    expect(await turnIds(sessionId)).toEqual([]);
   });
 
-  it("a turn claims the session BEFORE its user message exists", async () => {
+  it("a turn claims the session BEFORE its user entry exists", async () => {
     // The window the guard cannot see. `persistNotice` is atomic against a turn
     // that has ALREADY claimed the session; it is powerless against a turn that
-    // has written its user message and not claimed yet, because at that instant
+    // has stored its user entry and not claimed yet, because at that instant
     // the column truthfully says NULL. Closing that is the turn's job.
     const sessionId = await createSession();
     await installClaimProbe();
     try {
       await claimTurn(sessionId, "strm_claim", UNLIMITED_SCOPE, NO_SKILL_STATUS);
-      await persistClaimedUserMessage(sessionId, "strm_claim", userMessage("u1", "bonjour"));
-      // Exactly one message landed, and the session was already claimed when it
+      await storeUser(sessionId, "strm_claim", "bonjour");
+      // Exactly one entry landed, and the session was already claimed when it
       // did. With the write ordered first this reads `[null]`: a notice
-      // committing in that gap takes the seq between the user message and the
+      // committing in that gap lands between the user entry and the
       // assistant answer, and marks unread a session its owner is watching.
       expect(await probedStreamIds()).toEqual(["strm_claim"]);
     } finally {
       await removeClaimProbe();
     }
-  });
-
-  it("releases the claim when the user message cannot be written", async () => {
-    // The other side of claiming first: the marker must not outlive a turn that
-    // never started, or the session is stuck "generating" for good — the resume
-    // GET answering 204 and `persistNotice` refusing forever.
-    const sessionId = await createSession();
-    await claimTurn(sessionId, "strm_failed", UNLIMITED_SCOPE, NO_SKILL_STATUS);
-    await failEveryMessageInsert();
-    try {
-      await expect(
-        persistClaimedUserMessage(sessionId, "strm_failed", userMessage("u1", "bonjour")),
-      ).rejects.toThrow();
-    } finally {
-      await removeClaimProbe();
-    }
-
-    const [row] = await db
-      .select({ activeStreamId: chatSessions.activeStreamId })
-      .from(chatSessions)
-      .where(eq(chatSessions.id, sessionId))
-      .limit(1);
-    expect(row?.activeStreamId).toBeNull();
-    expect(await messageIds(sessionId)).toEqual([]);
   });
 
   it("refuses the claim when the conversation's scope moved since the turn read it", async () => {
@@ -292,7 +264,7 @@ describe("persistNotice single-writer guard", () => {
       .from(chatSessions)
       .where(eq(chatSessions.id, sessionId));
     expect(row?.activeStreamId).toBeNull();
-    expect(await messageIds(sessionId)).toEqual([]);
+    expect(await turnIds(sessionId)).toEqual([]);
 
     // The scope as stored: claimed.
     await claim({ spaceId: ctx.defaultSpaceId, restricted: true });
@@ -313,20 +285,6 @@ describe("persistNotice single-writer guard", () => {
       code: "chat_turn_scope_changed",
     });
     expect(await activeStreamId(sessionId)).toBeNull();
-  });
-
-  it("refuses a second turn while one is live, and leaves the first one's marker", async () => {
-    // One turn at a time: a second claim must not take the marker, or the first turn's
-    // teardown would not find it and the limit PATCH would pass while it still acts.
-    const sessionId = await createSession();
-    await claimTurn(sessionId, "strm_first", UNLIMITED_SCOPE, NO_SKILL_STATUS);
-    await expect(
-      claimTurn(sessionId, "strm_second", UNLIMITED_SCOPE, NO_SKILL_STATUS),
-    ).rejects.toMatchObject({
-      status: 409,
-      code: "chat_turn_in_flight",
-    });
-    expect(await activeStreamId(sessionId)).toBe("strm_first");
   });
 
   it("claims though the skill settings moved since the turn read them, writing no verdict for a dropped pin", async () => {
@@ -359,105 +317,26 @@ describe("persistNotice single-writer guard", () => {
   });
 
   it("still signals the owner after a write commits", async () => {
-    // The change signal moved OUT of `touchSession` and onto its callers, so
-    // that `persistNotice` can raise it after `db.transaction` returns rather
-    // than from inside it (the `pg_notify` rides the pooled `db`, a different
-    // connection, and used to autocommit before the notice row did — the SSE
-    // fan-out fired and the client refetched a transcript without the notice).
-    // The ordering itself needs two real backends to observe; what this pins is
-    // that both moved call sites still fire at all.
+    // `persistNotice` raises the signal after its transaction returns, not from
+    // inside it (the `pg_notify` rides the pooled `db`, a different connection,
+    // so raised inside it would autocommit before the notice row: the SSE fan-out
+    // would fire and the client refetch a transcript without the notice). The ordering itself
+    // needs two real backends to observe; what this pins is that both writers
+    // fire at all.
     const sessionId = await createSession();
     const seen = await watchSessionSignals(sessionId);
 
-    await persistUserMessage(sessionId, userMessage("u1", "bonjour"));
+    await storeUser(sessionId, "strm_signal", "bonjour");
     await expectSignals(seen, 1);
 
-    expect(
-      await persistNotice({ sessionId, orgId: ctx.orgId, messageId: "notice_signal", text: "hi" }),
-    ).toBe(true);
+    expect(await noticeOf(sessionId, "run_notice_signal")).toBe(true);
     await expectSignals(seen, 2);
   });
 
   it("refuses to write into another tenant's session", async () => {
     const sessionId = await createSession();
-    const posted = await persistNotice({
-      sessionId,
-      orgId: crypto.randomUUID(),
-      messageId: "notice_foreign",
-      text: "should never be written",
-    });
+    const posted = await noticeOf(sessionId, "run_notice_foreign", crypto.randomUUID());
     expect(posted).toBe(false);
-    expect(await messageIds(sessionId)).toEqual([]);
-  });
-});
-
-describeRequiresPostgres("persistNotice vs a turn starting in the gap", () => {
-  /**
-   * The interleaving itself, driven from a second connection.
-   *
-   * The test transaction takes the session row's lock — standing in for the
-   * turn that is about to claim it — and only THEN starts the reconciliation,
-   * which runs its whole read phase unobstructed (a plain `SELECT` does not
-   * wait on a row lock) and blocks on the write path. The turn then starts
-   * inside that window and commits.
-   *
-   * With the guard in the same statement as the write, Postgres re-checks the
-   * predicate against the row the turn just wrote and the notice is refused.
-   * With the old read-then-write, the read already happened, the INSERT does
-   * not touch `chat_sessions` at all, and the notice lands beside a live turn.
-   */
-  it("cannot interleave a notice with a turn that starts mid-write", async () => {
-    const sessionId = await createSession();
-    const runId = await createRunWithFile(sessionId);
-
-    let reconcile: Promise<boolean> | undefined;
-    await db.transaction(async (tx) => {
-      await tx
-        .select({ id: chatSessions.id })
-        .from(chatSessions)
-        .where(eq(chatSessions.id, sessionId))
-        .limit(1)
-        .for("update");
-
-      reconcile = reconcileChatRun({ runId, orgId: ctx.orgId });
-      // Swallow here so a rejection during the window is not an unhandled
-      // rejection; the assertion below still sees it.
-      void reconcile.catch(() => {});
-      // Let the reconciliation reach the write path and block on the lock.
-      await Bun.sleep(250);
-
-      // The turn starts IN THE GAP — this is the whole point of the test.
-      await tx
-        .update(chatSessions)
-        .set({ activeStreamId: "strm_live" })
-        .where(eq(chatSessions.id, sessionId));
-    });
-
-    expect(await reconcile).toBe(false);
-    expect(await messageIds(sessionId)).not.toContain(runNoticeMessageId(runId));
-    expect(await messageIds(sessionId)).toEqual([]);
-  });
-
-  it("posts when no turn claims the session in the window", async () => {
-    // Control for the same harness: identical interleaving, minus the turn.
-    // Passes before and after.
-    const sessionId = await createSession();
-    const runId = await createRunWithFile(sessionId);
-
-    let reconcile: Promise<boolean> | undefined;
-    await db.transaction(async (tx) => {
-      await tx
-        .select({ id: chatSessions.id })
-        .from(chatSessions)
-        .where(eq(chatSessions.id, sessionId))
-        .limit(1)
-        .for("update");
-      reconcile = reconcileChatRun({ runId, orgId: ctx.orgId });
-      void reconcile.catch(() => {});
-      await Bun.sleep(250);
-    });
-
-    expect(await reconcile).toBe(true);
-    expect(await messageIds(sessionId)).toEqual([runNoticeMessageId(runId)]);
+    expect(await turnIds(sessionId)).toEqual([]);
   });
 });

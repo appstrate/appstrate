@@ -33,8 +33,8 @@ import {
   printBootstrapFollowup,
   postInstallBrowserUrl,
   resolveRunBackend,
-  readRawRunAdapter,
-  assertRunAdapterCompatibleWithTier,
+  readRawSandboxAdapter,
+  assertSandboxAdapterCompatibleWithTier,
   buildRunnerInstallArgs,
   firecrackerFollowupNote,
   resolveCliInvocation,
@@ -1051,23 +1051,23 @@ describe("resolveRunBackend — adapter selection", () => {
     expect(cfg).toEqual({ adapter: "docker" });
   });
 
-  it("honors --run-adapter docker explicitly (zero firecracker config)", async () => {
+  it("honors --sandbox-adapter docker explicitly (zero firecracker config)", async () => {
     const cfg = await resolveRunBackend(
-      { runAdapter: "docker", appPort: 3000, nonInteractive: true },
+      { sandboxAdapter: "docker", appPort: 3000, nonInteractive: true },
       {},
     );
     expect(cfg).toEqual({ adapter: "docker" });
   });
 
-  it("rejects an invalid --run-adapter value", async () => {
+  it("rejects an invalid --sandbox-adapter value", async () => {
     await expect(
-      resolveRunBackend({ runAdapter: "podman", appPort: 3000, nonInteractive: true }, {}),
-    ).rejects.toThrow(/Invalid --run-adapter/);
+      resolveRunBackend({ sandboxAdapter: "podman", appPort: 3000, nonInteractive: true }, {}),
+    ).rejects.toThrow(/Invalid --sandbox-adapter/);
   });
 
-  it("reads APPSTRATE_RUN_ADAPTER as a fallback", async () => {
-    const prev = process.env.APPSTRATE_RUN_ADAPTER;
-    process.env.APPSTRATE_RUN_ADAPTER = "firecracker";
+  it("reads APPSTRATE_SANDBOX_ADAPTER as a fallback", async () => {
+    const prev = process.env.APPSTRATE_SANDBOX_ADAPTER;
+    process.env.APPSTRATE_SANDBOX_ADAPTER = "firecracker";
     try {
       const cfg = await resolveRunBackend(
         { hostIp: "10.0.0.5", appPort: 3000, nonInteractive: true },
@@ -1075,55 +1075,74 @@ describe("resolveRunBackend — adapter selection", () => {
       );
       expect(cfg.adapter).toBe("firecracker");
     } finally {
-      if (prev === undefined) delete process.env.APPSTRATE_RUN_ADAPTER;
-      else process.env.APPSTRATE_RUN_ADAPTER = prev;
+      if (prev === undefined) delete process.env.APPSTRATE_SANDBOX_ADAPTER;
+      else process.env.APPSTRATE_SANDBOX_ADAPTER = prev;
     }
   });
 });
 
-describe("assertRunAdapterCompatibleWithTier (tier 0 × firecracker conflict)", () => {
+describe("assertSandboxAdapterCompatibleWithTier (tier 0 × backend conflict)", () => {
   it("rejects an explicit firecracker request on tier 0", () => {
-    expect(() => assertRunAdapterCompatibleWithTier(0, "firecracker")).toThrow(
-      /--run-adapter firecracker requires a Docker tier \(1-3\); tier 0 runs agents in-process\./,
+    expect(() => assertSandboxAdapterCompatibleWithTier(0, "firecracker")).toThrow(
+      /--sandbox-adapter firecracker requires a Docker tier \(1-3\); tier 0 names no firecracker runner\./,
     );
   });
 
-  it("stays silent on tier 0 when no adapter was requested (default behavior)", () => {
-    expect(() => assertRunAdapterCompatibleWithTier(0, undefined)).not.toThrow();
+  it("accepts an explicit docker request on tier 0", () => {
+    expect(() => assertSandboxAdapterCompatibleWithTier(0, "docker")).not.toThrow();
   });
 
-  it("allows docker on tier 0 and firecracker on Docker tiers", () => {
-    expect(() => assertRunAdapterCompatibleWithTier(0, "docker")).not.toThrow();
-    expect(() => assertRunAdapterCompatibleWithTier(1, "firecracker")).not.toThrow();
-    expect(() => assertRunAdapterCompatibleWithTier(2, "firecracker")).not.toThrow();
-    expect(() => assertRunAdapterCompatibleWithTier(3, "firecracker")).not.toThrow();
+  it("stays silent on tier 0 when no backend was requested (default behavior)", () => {
+    expect(() => assertSandboxAdapterCompatibleWithTier(0, undefined)).not.toThrow();
   });
 
-  it("fires on an env-only APPSTRATE_RUN_ADAPTER=firecracker request via readRawRunAdapter", () => {
-    const prev = process.env.APPSTRATE_RUN_ADAPTER;
-    process.env.APPSTRATE_RUN_ADAPTER = "firecracker";
-    try {
-      expect(() => assertRunAdapterCompatibleWithTier(0, readRawRunAdapter(undefined))).toThrow(
-        /requires a Docker tier/,
-      );
-    } finally {
-      if (prev === undefined) delete process.env.APPSTRATE_RUN_ADAPTER;
-      else process.env.APPSTRATE_RUN_ADAPTER = prev;
+  it("allows both backends on Docker tiers", () => {
+    for (const tier of [1, 2, 3] as const) {
+      expect(() => assertSandboxAdapterCompatibleWithTier(tier, "docker")).not.toThrow();
+      expect(() => assertSandboxAdapterCompatibleWithTier(tier, "firecracker")).not.toThrow();
     }
   });
 
-  it("readRawRunAdapter: flag wins over env, blank/whitespace normalizes to undefined", () => {
-    const prev = process.env.APPSTRATE_RUN_ADAPTER;
+  it("fires on an env-only APPSTRATE_SANDBOX_ADAPTER=firecracker request via readRawSandboxAdapter", () => {
+    const prev = process.env.APPSTRATE_SANDBOX_ADAPTER;
+    process.env.APPSTRATE_SANDBOX_ADAPTER = "firecracker";
+    try {
+      expect(() =>
+        assertSandboxAdapterCompatibleWithTier(0, readRawSandboxAdapter(undefined)),
+      ).toThrow(/requires a Docker tier/);
+    } finally {
+      if (prev === undefined) delete process.env.APPSTRATE_SANDBOX_ADAPTER;
+      else process.env.APPSTRATE_SANDBOX_ADAPTER = prev;
+    }
+  });
+
+  it("readRawSandboxAdapter does not read the retired APPSTRATE_RUN_ADAPTER", () => {
+    const prevNew = process.env.APPSTRATE_SANDBOX_ADAPTER;
+    const prevOld = process.env.APPSTRATE_RUN_ADAPTER;
+    delete process.env.APPSTRATE_SANDBOX_ADAPTER;
     process.env.APPSTRATE_RUN_ADAPTER = "firecracker";
     try {
-      expect(readRawRunAdapter("docker")).toBe("docker");
-      expect(readRawRunAdapter(undefined)).toBe("firecracker");
-      process.env.APPSTRATE_RUN_ADAPTER = "  ";
-      expect(readRawRunAdapter(undefined)).toBeUndefined();
-      expect(readRawRunAdapter("")).toBeUndefined();
+      expect(readRawSandboxAdapter(undefined)).toBeUndefined();
     } finally {
-      if (prev === undefined) delete process.env.APPSTRATE_RUN_ADAPTER;
-      else process.env.APPSTRATE_RUN_ADAPTER = prev;
+      if (prevNew === undefined) delete process.env.APPSTRATE_SANDBOX_ADAPTER;
+      else process.env.APPSTRATE_SANDBOX_ADAPTER = prevNew;
+      if (prevOld === undefined) delete process.env.APPSTRATE_RUN_ADAPTER;
+      else process.env.APPSTRATE_RUN_ADAPTER = prevOld;
+    }
+  });
+
+  it("readRawSandboxAdapter: flag wins over env, blank/whitespace normalizes to undefined", () => {
+    const prev = process.env.APPSTRATE_SANDBOX_ADAPTER;
+    process.env.APPSTRATE_SANDBOX_ADAPTER = "firecracker";
+    try {
+      expect(readRawSandboxAdapter("docker")).toBe("docker");
+      expect(readRawSandboxAdapter(undefined)).toBe("firecracker");
+      process.env.APPSTRATE_SANDBOX_ADAPTER = "  ";
+      expect(readRawSandboxAdapter(undefined)).toBeUndefined();
+      expect(readRawSandboxAdapter("")).toBeUndefined();
+    } finally {
+      if (prev === undefined) delete process.env.APPSTRATE_SANDBOX_ADAPTER;
+      else process.env.APPSTRATE_SANDBOX_ADAPTER = prev;
     }
   });
 });
@@ -1131,7 +1150,7 @@ describe("assertRunAdapterCompatibleWithTier (tier 0 × firecracker conflict)", 
 describe("resolveRunBackend — non-interactive firecracker validation matrix", () => {
   it("throws when neither --runner-url nor --host-ip is provided", async () => {
     await expect(
-      resolveRunBackend({ runAdapter: "firecracker", appPort: 3000, nonInteractive: true }, {}),
+      resolveRunBackend({ sandboxAdapter: "firecracker", appPort: 3000, nonInteractive: true }, {}),
     ).rejects.toThrow(/requires either/);
   });
 
@@ -1139,7 +1158,7 @@ describe("resolveRunBackend — non-interactive firecracker validation matrix", 
     await expect(
       resolveRunBackend(
         {
-          runAdapter: "firecracker",
+          sandboxAdapter: "firecracker",
           runnerUrl: "http://10.0.0.9:3100",
           appPort: 3000,
           nonInteractive: true,
@@ -1153,7 +1172,7 @@ describe("resolveRunBackend — non-interactive firecracker validation matrix", 
     await expect(
       resolveRunBackend(
         {
-          runAdapter: "firecracker",
+          sandboxAdapter: "firecracker",
           hostIp: "10.0.0.5",
           runnerToken: "short",
           appPort: 3000,
@@ -1168,7 +1187,7 @@ describe("resolveRunBackend — non-interactive firecracker validation matrix", 
     await expect(
       resolveRunBackend(
         {
-          runAdapter: "firecracker",
+          sandboxAdapter: "firecracker",
           hostIp: "my-host.local",
           appPort: 3000,
           nonInteractive: true,
@@ -1185,7 +1204,7 @@ describe("resolveRunBackend — non-interactive firecracker validation matrix", 
     const warnings: string[] = [];
     const cfg = await resolveRunBackend(
       {
-        runAdapter: "firecracker",
+        sandboxAdapter: "firecracker",
         runnerUrl: "https://runner.example.com:3100",
         runnerToken: "x".repeat(16),
         appPort: 3000,
@@ -1206,7 +1225,7 @@ describe("resolveRunBackend — non-interactive firecracker validation matrix", 
     const warnings: string[] = [];
     const cfg = await resolveRunBackend(
       {
-        runAdapter: "firecracker",
+        sandboxAdapter: "firecracker",
         runnerUrl: "http://10.0.0.9:3100",
         runnerToken: "x".repeat(16),
         appPort: 3000,
@@ -1225,7 +1244,7 @@ describe("resolveRunBackend — non-interactive firecracker validation matrix", 
     const warnings: string[] = [];
     const cfg = await resolveRunBackend(
       {
-        runAdapter: "firecracker",
+        sandboxAdapter: "firecracker",
         runnerUrl: "http://127.0.0.1:3100",
         runnerToken: "x".repeat(16),
         appPort: 3000,
@@ -1244,7 +1263,7 @@ describe("resolveRunBackend — non-interactive firecracker validation matrix", 
       await expect(
         resolveRunBackend(
           {
-            runAdapter: "firecracker",
+            sandboxAdapter: "firecracker",
             runnerUrl,
             runnerToken: "x".repeat(16),
             appPort: 3000,
@@ -1260,7 +1279,7 @@ describe("resolveRunBackend — non-interactive firecracker validation matrix", 
     await expect(
       resolveRunBackend(
         {
-          runAdapter: "firecracker",
+          sandboxAdapter: "firecracker",
           runnerUrl: "ftp://runner.example.com:3100",
           runnerToken: "x".repeat(16),
           appPort: 3000,
@@ -1275,7 +1294,7 @@ describe("resolveRunBackend — non-interactive firecracker validation matrix", 
 describe("resolveRunBackend — firecracker same-host", () => {
   it("uses the unix-socket runner URL and still builds the LAN platform URL from --host-ip", async () => {
     const cfg = await resolveRunBackend(
-      { runAdapter: "firecracker", hostIp: "10.0.0.5", appPort: 8080, nonInteractive: true },
+      { sandboxAdapter: "firecracker", hostIp: "10.0.0.5", appPort: 8080, nonInteractive: true },
       { generateToken: () => "generated-token-abcdef1234" },
     );
     expect(cfg).toEqual({
@@ -1297,7 +1316,7 @@ describe("resolveRunBackend — firecracker same-host", () => {
   it("honors an explicit --runner-token (>=16 chars)", async () => {
     const cfg = await resolveRunBackend(
       {
-        runAdapter: "firecracker",
+        sandboxAdapter: "firecracker",
         hostIp: "10.0.0.5",
         runnerToken: "y".repeat(20),
         appPort: 3000,
@@ -1315,7 +1334,7 @@ describe("resolveRunBackend — firecracker remote", () => {
   it("uses --runner-url (trailing slash stripped) + this-host detected IP for platform-url", async () => {
     const cfg = await resolveRunBackend(
       {
-        runAdapter: "firecracker",
+        sandboxAdapter: "firecracker",
         runnerUrl: "http://10.0.0.9:3100/",
         runnerToken: "remote-token-abcdef1234",
         appPort: 3000,
@@ -1334,7 +1353,7 @@ describe("resolveRunBackend — firecracker remote", () => {
   it("falls back to a <this-host-ip> placeholder when LAN detection fails", async () => {
     const cfg = await resolveRunBackend(
       {
-        runAdapter: "firecracker",
+        sandboxAdapter: "firecracker",
         runnerUrl: "http://10.0.0.9:3100",
         runnerToken: "remote-token-abcdef1234",
         appPort: 3000,
@@ -1778,7 +1797,7 @@ describe("installCommand tier inheritance", () => {
   const ENV_KEYS = [
     "APPSTRATE_PORT",
     "APPSTRATE_APP_URL",
-    "APPSTRATE_RUN_ADAPTER",
+    "APPSTRATE_SANDBOX_ADAPTER",
     "APPSTRATE_BOOTSTRAP_OWNER_EMAIL",
   ] as const;
   const savedEnv = new Map<string, string | undefined>();
@@ -1825,17 +1844,21 @@ describe("installCommand tier inheritance", () => {
     const captured = {
       dockerTier: undefined as 1 | 2 | 3 | undefined,
       tier0Installed: false,
+      tier0RunBackend: undefined as unknown,
+      keepInstalledBackend: undefined as boolean | undefined,
       infos: [] as string[],
       probeCalls: 0,
     };
     await installCommand(
       { dir, autoConfirm: true, ...opts },
       {
-        installTier0: async () => {
+        installTier0: async (_dir, _port, _appUrl, tier0Opts) => {
           captured.tier0Installed = true;
+          captured.tier0RunBackend = tier0Opts.runBackend;
         },
-        installDockerTier: async (_dir, tier) => {
+        installDockerTier: async (_dir, tier, _port, _appUrl, dockerOpts) => {
           captured.dockerTier = tier;
+          captured.keepInstalledBackend = dockerOpts.keepInstalledBackend;
         },
         isDockerAvailable: async () => {
           captured.probeCalls += 1;
@@ -1883,6 +1906,40 @@ describe("installCommand tier inheritance", () => {
     expect(c.tier0Installed).toBe(true);
     expect(c.dockerTier).toBeUndefined();
     expect(c.infos.join("\n")).toMatch(/keeping Tier 0/i);
+  });
+
+  it("an upgrade that names no backend keeps the installed one; a named one, or a fresh install, does not", async () => {
+    const upgrade = await runInstall(
+      makeInstall({ "docker-compose.yml": COMPOSE.tier3, ".env": DOCKER_ENV }),
+    );
+    expect(upgrade.dockerTier).toBe(3);
+    expect(upgrade.keepInstalledBackend).toBe(true);
+
+    const named = await runInstall(
+      makeInstall({ "docker-compose.yml": COMPOSE.tier3, ".env": DOCKER_ENV }),
+      { sandboxAdapter: "docker" },
+    );
+    expect(named.keepInstalledBackend).toBe(false);
+
+    const fresh = await runInstall(makeInstall({}), { tier: "3" });
+    expect(fresh.dockerTier).toBe(3);
+    expect(fresh.keepInstalledBackend).toBe(false);
+  });
+
+  it("an upgrade of a tier-0 install names no backend", async () => {
+    const c = await runInstall(makeInstall({ ".env": TIER0_ENV }));
+    expect(c.tier0Installed).toBe(true);
+    expect(c.tier0RunBackend).toBeUndefined();
+  });
+
+  it("names Docker on tier 0 only when the operator passes --sandbox-adapter docker", async () => {
+    const named = await runInstall(makeInstall({}), { tier: "0", sandboxAdapter: "docker" });
+    expect(named.tier0Installed).toBe(true);
+    expect(named.tier0RunBackend).toEqual({ adapter: "docker" });
+
+    const unnamed = await runInstall(makeInstall({}), { tier: "0" });
+    expect(unnamed.tier0Installed).toBe(true);
+    expect(unnamed.tier0RunBackend).toBeUndefined();
   });
 
   it("lets an explicit --tier win, with no inheritance notice", async () => {

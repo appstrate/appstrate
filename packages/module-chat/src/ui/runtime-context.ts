@@ -64,6 +64,8 @@ export interface ChatTransport {
   request: ChatRequest;
   orgId: string;
   spaceId: string | null;
+  /** Every response a stream request got that was not a stream (the host's: a refused persona). */
+  onStreamRejected?: (res: Response) => unknown;
 }
 
 /**
@@ -196,8 +198,7 @@ export type UploadFile = (file: File, spaceId: string, signal?: AbortSignal) => 
  * passes `settings:models.generation.*`, shared with the web settings page).
  *
  * The migration is INCOMPLETE: roughly two dozen literal French strings remain
- * in `index.tsx`, `thread.tsx`, `thread-list.tsx`, `oauth-connect-card.tsx` and
- * `tool-uis.tsx`. New user-facing text goes through `t`; the leftovers are a
+ * in `index.tsx`, `thread.tsx`, `thread-list.tsx` and `oauth-connect-card.tsx`. New user-facing text goes through `t`; the leftovers are a
  * known debt, not a design.
  */
 export type ChatTranslate = (key: string, params?: Record<string, string | number>) => string;

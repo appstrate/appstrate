@@ -4,8 +4,8 @@
  * Unit tests for `runRemote` — the polling-based remote execution path.
  *
  * The runner is exercised end-to-end with an injected `fetch` so each
- * test can script the platform's responses (trigger → log polls → run-
- * record polls → terminal). Polling cadence is set to 1ms so the
+ * test can script the platform's responses (trigger → run-record
+ * polls → terminal). Polling cadence is set to 1ms so the
  * iteration count drives the timing rather than wall-clock waits.
  */
 
@@ -16,7 +16,6 @@ import {
   type RunRemoteOptions,
   type RemoteRunOutcome,
   type RemoteRunRecord,
-  type RemoteRunLog,
 } from "../src/commands/run/remote-runner.ts";
 import { runIsolated } from "./helpers/isolated-process.ts";
 
@@ -33,6 +32,7 @@ interface FetchCall {
 
 interface FetchResponseSpec {
   status?: number;
+  headers?: Record<string, string>;
   contentType?: string;
   body: unknown;
 }
@@ -70,6 +70,10 @@ function makeFetchImpl(
     // Match by `<METHOD> <pathPattern>` keys. The patterns are URL-suffix
     // checks so query strings and origins can vary without breaking matches.
     const key = matchRoute(method, urlStr, queues);
+    if (!key && isTranscriptUrl(urlStr)) {
+      // A run whose script names no transcript has stored none.
+      return Response.json({ object: "list", data: [], hasMore: false });
+    }
     if (!key) {
       throw new Error(`unrouted fetch: ${method} ${urlStr}`);
     }
@@ -83,7 +87,7 @@ function makeFetchImpl(
 
     return new Response(responseBody, {
       status: spec.status ?? 200,
-      headers: { "Content-Type": spec.contentType ?? "application/json" },
+      headers: { "Content-Type": spec.contentType ?? "application/json", ...spec.headers },
     });
   };
   // Bun's `typeof fetch` carries a `preconnect` static method we don't
@@ -101,9 +105,15 @@ function matchRoute(
     const [m, ...rest] = key.split(" ");
     const pattern = rest.join(" ");
     if (m !== method) continue;
+    // The run record's key is a prefix of its transcript's: each matches its own.
+    if (isTranscriptUrl(url) !== isTranscriptUrl(pattern)) continue;
     if (url.includes(pattern)) return key;
   }
   return null;
+}
+
+function isTranscriptUrl(url: string): boolean {
+  return new URL(url, "https://app.example.com").pathname.endsWith("/transcript");
 }
 
 interface CapturedWriters {
@@ -128,6 +138,7 @@ function buildBaseOpts(over: Partial<RunRemoteOptions> = {}): RunRemoteOptions {
     json: false,
     bundleLabel: "@system/hello-world",
     pollIntervalMs: 1,
+    transcriptIntervalMs: 0,
     // Keep the production schedule's LENGTH (2 retries) so the retry-budget
     // assertions stay meaningful, but drop the real 500/1500 ms backoffs.
     transientRetryDelaysMs: [1, 1],
@@ -210,10 +221,6 @@ describe("runRemote — URL encoding (regression #355)", () => {
           status: 201,
           body: { id: "run_url" },
         },
-        "GET /api/runs/run_url/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_url": {
           status: 200,
           body: recordSummary({ id: "run_url", status: "success" }),
@@ -239,6 +246,353 @@ describe("runRemote — URL encoding (regression #355)", () => {
   });
 });
 
+describe("runRemote — transcript tail", () => {
+  const prompt = {
+    id: "1",
+    turn_id: "run_test_1",
+    kind: "message",
+    role: "user",
+    parts: [{ type: "text", content: "go" }],
+  };
+  const answer = {
+    id: "2",
+    turn_id: "run_test_1",
+    kind: "message",
+    role: "assistant",
+    parts: [
+      { type: "reasoning", content: "thinking it over" },
+      { type: "text", content: "Working on it." },
+    ],
+    message: "msg_streamed",
+  };
+  const output = {
+    id: "5",
+    turn_id: "run_test_1",
+    kind: "step",
+    type: "output",
+    level: "info",
+    data: { output: { n: 1 } },
+  };
+
+  function tailScript(calls: FetchCall[]) {
+    return makeFetchImpl(
+      {
+        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_test_1" } },
+        "GET /api/runs/run_test_1/transcript": [
+          // Tick 1: a full page, followed at once by the rest.
+          { body: { object: "list", data: [prompt], hasMore: true } },
+          { body: { object: "list", data: [answer], hasMore: false } },
+          // Tick 2: nothing new while the run is still running.
+          { body: { object: "list", data: [], hasMore: false } },
+          // The drain after the terminal status: the run's last entry.
+          { body: { object: "list", data: [output], hasMore: false } },
+        ],
+        "GET /api/runs/run_test_1": [
+          { status: 200, body: recordSummary({ status: "running" }) },
+          { status: 200, body: recordSummary({ status: "success" }) },
+        ],
+      },
+      calls,
+    );
+  }
+
+  it("renders each entry through the local sink, the output line before the finalize", async () => {
+    const calls: FetchCall[] = [];
+    const opts = withCapturedWriters(buildBaseOpts({ fetchImpl: tailScript(calls) }));
+    await runToTerminal(opts, new AbortController().signal);
+
+    const stdout = writers.stdout.join("");
+    expect(stdout).toContain("Working on it.");
+    // Collapsed at the default verbosity, as a local run renders it.
+    expect(stdout).not.toContain("thinking it over");
+    expect(stdout).not.toContain("go\n");
+    const outputAt = stdout.indexOf('✓ output: {"n":1}');
+    expect(outputAt).toBeGreaterThan(stdout.indexOf("Working on it."));
+    expect(stdout.indexOf("[run complete]")).toBeGreaterThan(outputAt);
+
+    // Each page starts after the last entry rendered.
+    const pages = calls.filter((c) => c.url.includes("/transcript")).map((c) => new URL(c.url));
+    expect(pages.map((url) => url.searchParams.get("after"))).toEqual([null, "1", "2", "2"]);
+    expect(pages.every((url) => url.searchParams.get("limit") === "200")).toBe(true);
+  });
+
+  it("writes each entry as the same JSONL event a local run writes, without its id, its turn or its message key", async () => {
+    const calls: FetchCall[] = [];
+    const opts = withCapturedWriters(buildBaseOpts({ fetchImpl: tailScript(calls), json: true }));
+    await runToTerminal(opts, new AbortController().signal);
+
+    const events = writers.stdout
+      .join("")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { type: string; entry?: unknown });
+    const entries = events.filter((e) => e.type === "appstrate.transcript.entry");
+    expect(entries.map((e) => e.entry)).toEqual(
+      [prompt, answer, output].map(
+        ({ id: _id, turn_id: _turn, message: _key, ...entry }: Record<string, unknown>) => entry,
+      ),
+    );
+    expect(events.at(-1)!.type).toBe("appstrate.finalize");
+  });
+
+  it("retries a failed page on the next tick, rendering every entry once", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = makeFetchImpl(
+      {
+        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_test_1" } },
+        "GET /api/runs/run_test_1/transcript": [
+          { status: 503, body: { detail: "unavailable" } },
+          { body: { object: "list", data: [answer], hasMore: false } },
+          { body: { object: "list", data: [], hasMore: false } },
+        ],
+        "GET /api/runs/run_test_1": [
+          { status: 200, body: recordSummary({ status: "running" }) },
+          { status: 200, body: recordSummary({ status: "success" }) },
+        ],
+      },
+      calls,
+    );
+    const opts = withCapturedWriters(buildBaseOpts({ fetchImpl }));
+    await runToTerminal(opts, new AbortController().signal);
+
+    expect(writers.stderr.join("")).toContain("warn: transcript refresh failed (will retry)");
+    expect(writers.stdout.join("").split("Working on it.")).toHaveLength(2);
+  });
+});
+
+describe("runRemote — transcript tail resilience", () => {
+  const answer = {
+    id: "2",
+    turn_id: "run_test_1",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "text", content: "Working on it." }],
+  };
+  const running = { status: 200, body: recordSummary({ status: "running" }) };
+  const done = { status: 200, body: recordSummary({ status: "success" }) };
+  const trigger = {
+    "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_test_1" } },
+  };
+
+  it("waits out a 429's Retry-After before reading the transcript again", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1/transcript": [
+          { status: 429, headers: { "Retry-After": "0.2" }, body: { detail: "slow down" } },
+          { body: { object: "list", data: [answer], hasMore: false } },
+        ],
+        "GET /api/runs/run_test_1": done,
+      },
+      calls,
+    );
+    const startedAt = Date.now();
+    const outcome = await runToTerminal(
+      withCapturedWriters(buildBaseOpts({ fetchImpl })),
+      new AbortController().signal,
+    );
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(190);
+    expect(outcome.exitCode).toBe(0);
+    expect(writers.stdout.join("")).toContain("Working on it.");
+  });
+
+  it("does not read the transcript on every tick", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1": [running, running, running, running, running, done],
+      },
+      calls,
+    );
+    await runToTerminal(
+      withCapturedWriters(
+        buildBaseOpts({ fetchImpl, pollIntervalMs: 20, transcriptIntervalMs: 1_000 }),
+      ),
+      new AbortController().signal,
+    );
+    // One read on the first tick, one for the final drain.
+    expect(calls.filter((c) => c.url.includes("/transcript"))).toHaveLength(2);
+  });
+
+  it("retries the final drain, and exits non-zero when the transcript stays unreadable", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1/transcript": { status: 503, body: { detail: "down" } },
+        "GET /api/runs/run_test_1": done,
+      },
+      calls,
+    );
+    const outcome = await runToTerminal(
+      withCapturedWriters(buildBaseOpts({ fetchImpl })),
+      new AbortController().signal,
+    );
+    expect(outcome.status).toBe("success");
+    expect(outcome.exitCode).toBe(1);
+    expect(writers.stderr.join("")).toContain("transcript is incomplete");
+    // The tick's attempt, then every attempt of the drain.
+    expect(calls.filter((c) => c.url.includes("/transcript")).length).toBeGreaterThan(2);
+  });
+
+  for (const status of [404, 405]) {
+    it(`stops tailing on an instance whose transcript route answers ${status}, exiting on the run's status`, async () => {
+      const calls: FetchCall[] = [];
+      const fetchImpl = makeFetchImpl(
+        {
+          ...trigger,
+          "GET /api/runs/run_test_1/transcript": { status, body: { detail: "Not Found" } },
+          "GET /api/runs/run_test_1": [running, running, running, done],
+        },
+        calls,
+      );
+      const outcome = await runToTerminal(
+        withCapturedWriters(buildBaseOpts({ fetchImpl })),
+        new AbortController().signal,
+      );
+      expect(outcome.exitCode).toBe(0);
+      expect(writers.stderr.join("").split("serves no run transcript")).toHaveLength(2);
+      expect(writers.stderr.join("")).not.toContain("transcript is incomplete");
+      expect(calls.filter((c) => c.url.includes("/transcript"))).toHaveLength(1);
+    });
+  }
+
+  it("fails on a 404 once the transcript route has served a page", async () => {
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1/transcript": [
+          { body: { object: "list", data: [answer], hasMore: false } },
+          { status: 404, body: { detail: "Not Found" } },
+        ],
+        "GET /api/runs/run_test_1": [running, done],
+      },
+      [],
+    );
+    const outcome = await runToTerminal(
+      withCapturedWriters(buildBaseOpts({ fetchImpl })),
+      new AbortController().signal,
+    );
+    expect(outcome.exitCode).toBe(1);
+    expect(writers.stderr.join("")).toContain("transcript is incomplete");
+    expect(writers.stderr.join("")).not.toContain("serves no run transcript");
+  });
+
+  it("caps the final drain's wait, whatever Retry-After names", async () => {
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1/transcript": [
+          { status: 429, headers: { "Retry-After": "3600" }, body: { detail: "slow down" } },
+          { body: { object: "list", data: [answer], hasMore: false } },
+        ],
+        "GET /api/runs/run_test_1": done,
+      },
+      [],
+    );
+    const startedAt = Date.now();
+    const outcome = await runToTerminal(
+      withCapturedWriters(buildBaseOpts({ fetchImpl, maxDrainWaitMs: 50 })),
+      new AbortController().signal,
+    );
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+    expect(outcome.exitCode).toBe(0);
+    expect(writers.stdout.join("")).toContain("Working on it.");
+  });
+
+  it("ends the final drain's wait on the run's signal, the transcript incomplete", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1/transcript": {
+          status: 429,
+          headers: { "Retry-After": "3600" },
+          body: { detail: "slow down" },
+        },
+        "GET /api/runs/run_test_1": done,
+        "POST /api/runs/run_test_1/cancel": { status: 200, body: {} },
+      },
+      calls,
+    );
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 100);
+    const startedAt = Date.now();
+    const outcome = await runToTerminal(
+      withCapturedWriters(buildBaseOpts({ fetchImpl })),
+      controller.signal,
+    );
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+    expect(outcome.exitCode).toBe(1);
+    expect(writers.stderr.join("")).toContain("transcript is incomplete");
+    // The tick's read, then one drain attempt: none is retried once the signal has fired.
+    expect(calls.filter((c) => c.url.includes("/transcript"))).toHaveLength(2);
+  });
+
+  it("skips an entry it cannot read with one warning, and goes on after it", async () => {
+    const calls: FetchCall[] = [];
+    const future = {
+      id: "3",
+      turn_id: "run_test_1",
+      kind: "step",
+      type: "from_the_future",
+      level: "info",
+      data: {},
+    };
+    const later = { ...answer, id: "4" };
+    const fetchImpl = makeFetchImpl(
+      {
+        ...trigger,
+        "GET /api/runs/run_test_1/transcript": [
+          { body: { object: "list", data: [answer, future], hasMore: true } },
+          { body: { object: "list", data: [future, later], hasMore: false } },
+          { body: { object: "list", data: [], hasMore: false } },
+        ],
+        "GET /api/runs/run_test_1": [running, done],
+      },
+      calls,
+    );
+    const outcome = await runToTerminal(
+      withCapturedWriters(buildBaseOpts({ fetchImpl })),
+      new AbortController().signal,
+    );
+    expect(outcome.exitCode).toBe(0);
+    expect(writers.stdout.join("").split("Working on it.")).toHaveLength(3);
+    expect(writers.stderr.join("").split("cannot read")).toHaveLength(2);
+    const afters = calls
+      .filter((c) => c.url.includes("/transcript"))
+      .map((c) => new URL(c.url).searchParams.get("after"));
+    expect(afters[1]).toBe("3");
+  });
+});
+
+describe("runRemote — record-poll failure budget", () => {
+  it("gives up once the record poll has failed for the whole budget, not before", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = makeFetchImpl(
+      {
+        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_test_1" } },
+        "GET /api/runs/run_test_1": { status: 503, body: { detail: "down" } },
+      },
+      calls,
+    );
+    const startedAt = Date.now();
+    await expect(
+      runRemote(
+        withCapturedWriters(
+          buildBaseOpts({ fetchImpl, pollIntervalMs: 5, recordFailureBudgetMs: 150 }),
+        ),
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/Gave up tailing run/);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(140);
+    // Far more than the 20 attempts the old count allowed in the same time at this cadence.
+    expect(calls.filter((c) => c.url.endsWith("/api/runs/run_test_1")).length).toBeGreaterThan(5);
+  });
+});
+
 describe("runRemote — happy path", () => {
   it("triggers, polls to terminal success, returns exit code 0", async () => {
     const calls: FetchCall[] = [];
@@ -248,43 +602,6 @@ describe("runRemote — happy path", () => {
           status: 201,
           body: { id: "run_test_1" },
         },
-        "GET /api/runs/run_test_1/logs": [
-          {
-            status: 200,
-            // Current platforms return the standard list envelope.
-            body: {
-              object: "list",
-              data: [
-                {
-                  id: 1,
-                  runId: "run_test_1",
-                  type: "progress",
-                  event: "progress",
-                  message: "runtime ready in 39ms",
-                  level: "info",
-                },
-              ] satisfies RemoteRunLog[],
-              hasMore: false,
-            },
-          },
-          {
-            status: 200,
-            body: {
-              object: "list",
-              data: [
-                {
-                  id: 2,
-                  runId: "run_test_1",
-                  type: "progress",
-                  event: "progress",
-                  message: "thinking",
-                  level: "info",
-                },
-              ] satisfies RemoteRunLog[],
-              hasMore: false,
-            },
-          },
-        ],
         "GET /api/runs/run_test_1": [
           { status: 200, body: recordSummary({ status: "running" }) },
           {
@@ -305,8 +622,6 @@ describe("runRemote — happy path", () => {
     expect(outcome.runId).toBe("run_test_1");
     expect(outcome.status).toBe("success");
     expect(outcome.exitCode).toBe(0);
-    expect(outcome.logs).toHaveLength(2);
-    expect(outcome.logs.map((l) => l.id)).toEqual([1, 2]);
     expect(outcome.record.cost).toBe(0.0123);
 
     // Trigger headers carry the bearer + X-Space-Id + X-Org-Id
@@ -319,56 +634,11 @@ describe("runRemote — happy path", () => {
     // Stderr carries the "→ running" preamble (parity with local mode).
     expect(writers.stderr.join("")).toContain("→ running @system/hello-world (reporting to");
 
-    // Stdout carries the events: progress messages, the metric line,
-    // and the `[run complete]` finalize line — same surface the local
-    // human sink emits.
+    // Stdout carries the metric line and the `[run complete]` finalize
+    // line — same surface the local human sink emits.
     const stdout = writers.stdout.join("");
-    expect(stdout).toContain("→ runtime ready in 39ms");
-    expect(stdout).toContain("→ thinking");
     expect(stdout).toContain("[run complete]");
     expect(stdout).toMatch(/∑ tokens in=100 out=200 +\$0\.0123/);
-  });
-
-  it("drains multi-page log bursts by following the hasMore cursor", async () => {
-    // The server caps each logs page at 1000 rows; a terminal burst larger
-    // than one page must be fully drained, not silently truncated.
-    const calls: FetchCall[] = [];
-    const mkLog = (id: number): RemoteRunLog => ({
-      id,
-      runId: "run_pg",
-      type: "progress",
-      event: "progress",
-      message: `m${id}`,
-      level: "info",
-    });
-    const fetchImpl = makeFetchImpl(
-      {
-        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_pg" } },
-        "GET /api/runs/run_pg/logs": [
-          // Poll tick 0, page 1 — server signals more rows follow.
-          { status: 200, body: { object: "list", data: [mkLog(1), mkLog(2)], hasMore: true } },
-          // Poll tick 0, page 2 — cursor-advanced follow-up, final.
-          { status: 200, body: { object: "list", data: [mkLog(3)], hasMore: false } },
-          // Final post-terminal fetch — nothing new.
-          { status: 200, body: { object: "list", data: [], hasMore: false } },
-        ],
-        "GET /api/runs/run_pg": {
-          status: 200,
-          body: recordSummary({ id: "run_pg", status: "success" }),
-        },
-      },
-      calls,
-    );
-
-    const opts = withCapturedWriters(buildBaseOpts({ fetchImpl }));
-    const outcome = await runToTerminal(opts, new AbortController().signal);
-
-    expect(outcome.status).toBe("success");
-    expect(outcome.logs.map((l) => l.id)).toEqual([1, 2, 3]);
-    // The page-2 request carried the cursor of page 1's last row.
-    const logCalls = calls.filter((c) => c.url.includes("/logs"));
-    expect(logCalls.length).toBeGreaterThanOrEqual(2);
-    expect(logCalls[1]!.url).toContain("since=2");
   });
 
   it("forwards modelId, proxyId, and version override to the trigger", async () => {
@@ -376,10 +646,6 @@ describe("runRemote — happy path", () => {
     const fetchImpl = makeFetchImpl(
       {
         "POST /api/agents/@scope/agent/run": { status: 201, body: { id: "run_2" } },
-        "GET /api/runs/run_2/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_2": {
           status: 200,
           body: recordSummary({ id: "run_2", status: "success" }),
@@ -414,10 +680,6 @@ describe("runRemote — happy path", () => {
     const fetchImpl = makeFetchImpl(
       {
         "POST /api/agents/@scope/agent/run": { status: 201, body: { id: "run_co" } },
-        "GET /api/runs/run_co/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_co": {
           status: 200,
           body: recordSummary({ id: "run_co", status: "success" }),
@@ -443,10 +705,6 @@ describe("runRemote — happy path", () => {
     const fetchImpl = makeFetchImpl(
       {
         "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_3" } },
-        "GET /api/runs/run_3/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_3": {
           status: 200,
           body: recordSummary({ id: "run_3", status: "success" }),
@@ -467,10 +725,6 @@ describe("runRemote — happy path", () => {
     const fetchImpl = makeFetchImpl(
       {
         "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_4" } },
-        "GET /api/runs/run_4/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_4": {
           status: 200,
           body: recordSummary({
@@ -507,10 +761,6 @@ describe("runRemote — happy path", () => {
     const fetchImpl = makeFetchImpl(
       {
         "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_4e" } },
-        "GET /api/runs/run_4e/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_4e": {
           status: 200,
           body: recordSummary({
@@ -539,7 +789,7 @@ describe("runRemote — happy path", () => {
     expect(parsed.output).toBeNull();
   });
 
-  it("emits canonical RunEvents on stdout in --json mode (parity with local)", async () => {
+  it("emits the metric and finalize envelopes on stdout in --json mode (parity with local)", async () => {
     const USAGE = {
       input_tokens: 150_000,
       output_tokens: 20,
@@ -549,32 +799,6 @@ describe("runRemote — happy path", () => {
     const fetchImpl = makeFetchImpl(
       {
         "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_5" } },
-        "GET /api/runs/run_5/logs": {
-          status: 200,
-          body: {
-            object: "list",
-            data: [
-              {
-                id: 1,
-                runId: "run_5",
-                type: "progress",
-                event: "progress",
-                message: "runtime ready in 12ms",
-                level: "info",
-              },
-              {
-                id: 2,
-                runId: "run_5",
-                type: "result",
-                event: "output",
-                message: null,
-                data: { greeting: "hi" },
-                level: "info",
-              },
-            ] satisfies RemoteRunLog[],
-            hasMore: false,
-          },
-        },
         "GET /api/runs/run_5": {
           status: 200,
           body: recordSummary({
@@ -594,16 +818,10 @@ describe("runRemote — happy path", () => {
     const lines = writers.stdout.join("").split("\n").filter(Boolean);
     const types = lines.map((l) => JSON.parse(l).type);
 
-    // The remote runner emits the same canonical event vocabulary as
-    // the local path — `appstrate.progress`, `output.emitted`,
-    // `appstrate.metric`, `appstrate.finalize` — plus its own
-    // `appstrate.remote.triggered` envelope as the very first line so
-    // jq pipelines can pick the run id without parsing logs.
-    expect(types[0]).toBe("appstrate.remote.triggered");
-    expect(types).toContain("appstrate.progress");
-    expect(types).toContain("output.emitted");
-    expect(types).toContain("appstrate.metric");
-    expect(types).toContain("appstrate.finalize");
+    // Its own `appstrate.remote.triggered` envelope first, so jq pipelines
+    // can pick the run id, then the metric and finalize envelopes the local
+    // path ends with. No transcript entry: the run's transcript is not tailed.
+    expect(types).toEqual(["appstrate.remote.triggered", "appstrate.metric", "appstrate.finalize"]);
 
     // Sanity-check the metric shape — usage + cost flow through.
     const metric = lines.map((l) => JSON.parse(l)).find((e) => e.type === "appstrate.metric");
@@ -631,10 +849,6 @@ describe("runRemote — launch warnings", () => {
         "POST /api/agents/@system/hello-world/run": {
           status: 201,
           body: { id: "run_test_1", warnings: [WARNING] },
-        },
-        "GET /api/runs/run_test_1/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
         },
         "GET /api/runs/run_test_1": { status: 200, body: recordSummary() },
       },
@@ -673,10 +887,6 @@ describe("runRemote — scope headers", () => {
     const fetchImpl = makeFetchImpl(
       {
         "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_k" } },
-        "GET /api/runs/run_k/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_k": { status: 200, body: recordSummary({ id: "run_k" }) },
       },
       calls,
@@ -702,10 +912,6 @@ describe("runRemote — non-success terminals", () => {
     const fetchImpl = makeFetchImpl(
       {
         "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_f" } },
-        "GET /api/runs/run_f/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_f": {
           status: 200,
           body: recordSummary({ id: "run_f", status: "failed", error: "boom" }),
@@ -728,10 +934,6 @@ describe("runRemote — non-success terminals", () => {
     const fetchImpl = makeFetchImpl(
       {
         "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_t" } },
-        "GET /api/runs/run_t/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_t": {
           status: 200,
           body: recordSummary({ id: "run_t", status: "timeout" }),
@@ -756,10 +958,6 @@ describe("runRemote — cancellation", () => {
     const fetchImpl = makeFetchImpl(
       {
         "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_c" } },
-        "GET /api/runs/run_c/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_c": [
           { status: 200, body: recordSummary({ id: "run_c", status: "running" }) },
           { status: 200, body: recordSummary({ id: "run_c", status: "running" }) },
@@ -808,10 +1006,6 @@ describe("runRemote — cancellation", () => {
     const fetchImpl = makeFetchImpl(
       {
         "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_dc" } },
-        "GET /api/runs/run_dc/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_dc": {
           status: 200,
           body: recordSummary({ id: "run_dc", status: "cancelled" }),
@@ -840,10 +1034,6 @@ describe("runRemote — detach on signal (issue #1020)", () => {
     return makeFetchImpl(
       {
         [`POST /api/agents/@system/hello-world/run`]: { status: 201, body: { id: runId } },
-        [`GET /api/runs/${runId}/logs`]: {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         [`GET /api/runs/${runId}`]: {
           status: 200,
           body: recordSummary({ id: runId, status: "running" }),
@@ -962,7 +1152,7 @@ describe("runRemote — detach on signal (issue #1020)", () => {
 
     expect(outcome.kind).toBe("detached");
     expect(calls.filter((c) => c.method === "POST" && c.url.endsWith("/cancel"))).toHaveLength(0);
-    expect(calls.filter((c) => c.url.includes("/logs"))).toHaveLength(0);
+    expect(calls.filter((c) => c.url.endsWith("/api/runs/run_da"))).toHaveLength(0);
   });
 });
 
@@ -1065,17 +1255,19 @@ describe("runRemote — error paths", () => {
       runRemote(withCapturedWriters(buildBaseOpts({ fetchImpl })), new AbortController().signal),
     ).rejects.toMatchObject({ name: "RemoteRunError" });
   });
+});
 
-  it("treats logs endpoint failures as non-fatal (keeps polling the run record)", async () => {
+describe("runRemote — record-poll cadence", () => {
+  it("fetches the run record once per tick and stops at the terminal one", async () => {
     const calls: FetchCall[] = [];
     const fetchImpl = makeFetchImpl(
       {
-        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_ll" } },
-        "GET /api/runs/run_ll/logs": { status: 500, body: { error: "transient" } },
-        "GET /api/runs/run_ll": {
-          status: 200,
-          body: recordSummary({ id: "run_ll", status: "success" }),
-        },
+        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_quiet" } },
+        "GET /api/runs/run_quiet": [
+          { status: 200, body: recordSummary({ id: "run_quiet", status: "running" }) },
+          { status: 200, body: recordSummary({ id: "run_quiet", status: "running" }) },
+          { status: 200, body: recordSummary({ id: "run_quiet", status: "success" }) },
+        ],
       },
       calls,
     );
@@ -1084,202 +1276,13 @@ describe("runRemote — error paths", () => {
       withCapturedWriters(buildBaseOpts({ fetchImpl })),
       new AbortController().signal,
     );
+
     expect(outcome.status).toBe("success");
-    expect(outcome.logs).toHaveLength(0);
-  });
-});
-
-describe("runRemote — log dedup", () => {
-  it("does not double-render logs across polls", async () => {
-    const calls: FetchCall[] = [];
-    const log = (id: number, msg: string): RemoteRunLog => ({
-      id,
-      runId: "run_dd",
-      type: "progress",
-      event: "progress",
-      message: msg,
-      level: "info",
-    });
-    // Fixture returns full lists every poll — even with the `?since=`
-    // cursor wired in, `seenLogIds` defense-in-depth dedup must still
-    // catch a server that fails to honor the cursor.
-    const fetchImpl = makeFetchImpl(
-      {
-        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_dd" } },
-        "GET /api/runs/run_dd/logs": [
-          { status: 200, body: { object: "list", data: [log(1, "a")], hasMore: false } },
-          {
-            status: 200,
-            body: { object: "list", data: [log(1, "a"), log(2, "b")], hasMore: false },
-          },
-          {
-            status: 200,
-            body: { object: "list", data: [log(1, "a"), log(2, "b"), log(3, "c")], hasMore: false },
-          },
-        ],
-        "GET /api/runs/run_dd": [
-          { status: 200, body: recordSummary({ id: "run_dd", status: "running" }) },
-          { status: 200, body: recordSummary({ id: "run_dd", status: "running" }) },
-          { status: 200, body: recordSummary({ id: "run_dd", status: "success" }) },
-        ],
-      },
-      calls,
-    );
-
-    const outcome = await runToTerminal(
-      withCapturedWriters(buildBaseOpts({ fetchImpl, recordPollEveryNTicks: 1 })),
-      new AbortController().signal,
-    );
-
-    expect(outcome.logs.map((l) => l.id)).toEqual([1, 2, 3]);
-    // Each progress message should appear exactly once on stdout — the
-    // sink renders `appstrate.progress` events with a `→ ` prefix.
-    const stdout = writers.stdout.join("");
-    expect((stdout.match(/→ a$/gm) ?? []).length).toBe(1);
-    expect((stdout.match(/→ b$/gm) ?? []).length).toBe(1);
-    expect((stdout.match(/→ c$/gm) ?? []).length).toBe(1);
-  });
-});
-
-describe("runRemote — log cursor (?since=)", () => {
-  it("first poll omits ?since=, subsequent polls send the highest seen id", async () => {
-    const calls: FetchCall[] = [];
-    const log = (id: number): RemoteRunLog => ({
-      id,
-      runId: "run_cursor",
-      type: "progress",
-      event: "progress",
-      message: `m${id}`,
-      level: "info",
-    });
-    const fetchImpl = makeFetchImpl(
-      {
-        "POST /api/agents/@system/hello-world/run": {
-          status: 201,
-          body: { id: "run_cursor" },
-        },
-        "GET /api/runs/run_cursor/logs": [
-          { status: 200, body: { object: "list", data: [log(1), log(2)], hasMore: false } },
-          { status: 200, body: { object: "list", data: [log(3)], hasMore: false } },
-          { status: 200, body: { object: "list", data: [], hasMore: false } },
-        ],
-        "GET /api/runs/run_cursor": [
-          { status: 200, body: recordSummary({ id: "run_cursor", status: "running" }) },
-          { status: 200, body: recordSummary({ id: "run_cursor", status: "running" }) },
-          { status: 200, body: recordSummary({ id: "run_cursor", status: "success" }) },
-        ],
-      },
-      calls,
-    );
-
-    const outcome = await runToTerminal(
-      withCapturedWriters(buildBaseOpts({ fetchImpl, recordPollEveryNTicks: 1 })),
-      new AbortController().signal,
-    );
-
-    expect(outcome.logs.map((l) => l.id)).toEqual([1, 2, 3]);
-
-    // Inspect the sequence of /logs requests: first must be cursor-less,
-    // subsequent ones must carry `?since=<lastSeenId>`.
-    const logCalls = calls.filter(
-      (c) => c.method === "GET" && c.url.includes("/api/runs/run_cursor/logs"),
-    );
-    expect(logCalls.length).toBeGreaterThanOrEqual(2);
-    expect(logCalls[0]!.url).not.toContain("since=");
-    expect(logCalls[1]!.url).toContain("since=2");
-    if (logCalls.length >= 3) {
-      expect(logCalls[2]!.url).toContain("since=3");
-    }
-  });
-
-  it("cursor advances across the final tail fetch (post-terminal)", async () => {
-    const calls: FetchCall[] = [];
-    const log = (id: number): RemoteRunLog => ({
-      id,
-      runId: "run_tail",
-      type: "progress",
-      event: "progress",
-      message: `m${id}`,
-      level: "info",
-    });
-    const fetchImpl = makeFetchImpl(
-      {
-        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_tail" } },
-        "GET /api/runs/run_tail/logs": [
-          { status: 200, body: { object: "list", data: [log(1)], hasMore: false } },
-          // After terminal, the post-terminal "tail" fetch picks up a
-          // straggler log id=2 committed in the same transaction as the
-          // status flip.
-          { status: 200, body: { object: "list", data: [log(2)], hasMore: false } },
-        ],
-        "GET /api/runs/run_tail": {
-          status: 200,
-          body: recordSummary({ id: "run_tail", status: "success" }),
-        },
-      },
-      calls,
-    );
-
-    const outcome = await runToTerminal(
-      withCapturedWriters(buildBaseOpts({ fetchImpl, recordPollEveryNTicks: 1 })),
-      new AbortController().signal,
-    );
-
-    expect(outcome.logs.map((l) => l.id)).toEqual([1, 2]);
-    // Two log calls: the loop poll (no since) and the post-terminal tail
-    // (since=1, the highest id rendered before the terminal record).
-    const logCalls = calls.filter(
-      (c) => c.method === "GET" && c.url.includes("/api/runs/run_tail/logs"),
-    );
-    expect(logCalls).toHaveLength(2);
-    expect(logCalls[0]!.url).not.toContain("since=");
-    expect(logCalls[1]!.url).toContain("since=1");
-  });
-});
-
-describe("runRemote — record-poll cadence", () => {
-  it("does not refetch the run record every tick on a quiet run", async () => {
-    const calls: FetchCall[] = [];
-    // Long-idle run: no logs ever. With recordPollEveryNTicks=3, the
-    // loop fetches the record on tick 0 (running) and tick 3 (success →
-    // break). The post-loop final fetch in step 4 is the third call.
-    // Without the cadence throttle, an every-tick fetch would land 4+
-    // record polls here; the assertion guards against regressing back
-    // to log-activity-driven refresh.
-    const fetchImpl = makeFetchImpl(
-      {
-        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_quiet" } },
-        "GET /api/runs/run_quiet/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
-        "GET /api/runs/run_quiet": [
-          { status: 200, body: recordSummary({ id: "run_quiet", status: "running" }) },
-          { status: 200, body: recordSummary({ id: "run_quiet", status: "success" }) },
-        ],
-      },
-      calls,
-    );
-
-    await runRemote(
-      withCapturedWriters(buildBaseOpts({ fetchImpl, recordPollEveryNTicks: 3 })),
-      new AbortController().signal,
-    );
-
+    // The terminal record is the final one: no refetch after the loop.
     const recordCalls = calls.filter(
       (c) => c.method === "GET" && c.url.endsWith("/api/runs/run_quiet"),
     );
-    // Loop: tick 0 (running) + tick 3 (success → break) = 2.
-    // Plus the post-loop final fetch = 3 total.
-    expect(recordCalls.length).toBe(3);
-
-    // Logs are polled every tick — over 4 ticks (0..3) we expect 4 log
-    // calls in the loop + 1 final fetch = 5. This proves the record
-    // fetches stayed throttled while the log poll ran each tick.
-    const logCalls = calls.filter(
-      (c) => c.method === "GET" && c.url.includes("/api/runs/run_quiet/logs"),
-    );
-    expect(logCalls.length).toBeGreaterThanOrEqual(4);
+    expect(recordCalls).toHaveLength(3);
   });
 });
 
@@ -1374,10 +1377,6 @@ describe("runRemote — trigger retry on transient 5xx", () => {
           { status: 503, body: { error: "service unavailable" } },
           { status: 201, body: { id: "run_retry_1" } },
         ],
-        "GET /api/runs/run_retry_1/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_retry_1": {
           status: 200,
           body: recordSummary({ id: "run_retry_1", status: "success" }),
@@ -1406,10 +1405,6 @@ describe("runRemote — trigger retry on transient 5xx", () => {
           { status: 504, body: { error: "gateway timeout" } },
           { status: 201, body: { id: "run_retry_2" } },
         ],
-        "GET /api/runs/run_retry_2/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_retry_2": {
           status: 200,
           body: recordSummary({ id: "run_retry_2", status: "success" }),
@@ -1472,19 +1467,14 @@ describe("runRemote — trigger retry on transient 5xx", () => {
 
 describe("runRemote — record-poll resilience", () => {
   // A transient 5xx on the run-record refresh used to crash the whole
-  // runner — losing the user's already-printed log tail and any in-flight
-  // cancellation. Symmetric with `fetchLogs`'s soft-fail, the runner now
-  // warns and retries on the next cadence, so a momentary network blip
-  // never aborts an otherwise-successful run.
+  // runner — losing any in-flight cancellation. The runner warns and
+  // retries on the next tick, so a momentary network blip never aborts an
+  // otherwise-successful run.
   it("ignores a transient 500 on the record poll and reaches terminal on retry", async () => {
     const calls: FetchCall[] = [];
     const fetchImpl = makeFetchImpl(
       {
         "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_rec_5xx" } },
-        "GET /api/runs/run_rec_5xx/logs": {
-          status: 200,
-          body: { object: "list", data: [], hasMore: false },
-        },
         "GET /api/runs/run_rec_5xx": [
           // First poll fails — the runner must NOT crash.
           { status: 500, body: { error: "transient" } },
@@ -1496,14 +1486,7 @@ describe("runRemote — record-poll resilience", () => {
     );
 
     const outcome = await runToTerminal(
-      withCapturedWriters(
-        buildBaseOpts({
-          fetchImpl,
-          // Force a record fetch every tick so the test exercises the
-          // retry path within a small number of iterations.
-          recordPollEveryNTicks: 1,
-        }),
-      ),
+      withCapturedWriters(buildBaseOpts({ fetchImpl })),
       new AbortController().signal,
     );
     expect(outcome.status).toBe("success");
@@ -1512,119 +1495,26 @@ describe("runRemote — record-poll resilience", () => {
     const stderr = writers.stderr.join("");
     expect(stderr).toMatch(/run record refresh failed/);
   });
-
-  it("still propagates a hard failure on the FINAL post-loop record fetch", async () => {
-    // The soft-fail policy applies inside the polling loop only; the
-    // final fetch (after a terminal status was observed) is the runner's
-    // last chance to read authoritative state, so a failure there must
-    // bubble up rather than silently render an incomplete result.
-    const calls: FetchCall[] = [];
-    let recordCallCount = 0;
-    const fetchImpl: typeof fetch = (async (
-      input: string | URL | Request,
-      init?: RequestInit,
-    ): Promise<Response> => {
-      const url =
-        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      const method = (init?.method ?? "GET").toUpperCase();
-      calls.push({ url, method, headers: {}, body: undefined });
-      if (url.endsWith("/run") && method === "POST") {
-        return new Response(JSON.stringify({ id: "run_final_5xx" }), {
-          status: 201,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      if (url.includes("/logs")) {
-        return new Response("[]", {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      // First record fetch: terminal success → loop exits.
-      // Second record fetch (the post-loop "final" one): hard failure.
-      recordCallCount++;
-      if (recordCallCount === 1) {
-        return new Response(
-          JSON.stringify(recordSummary({ id: "run_final_5xx", status: "success" })),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      return new Response(JSON.stringify({ error: "post-loop blew up" }), {
-        status: 500,
-        headers: { "Content-Type": "application/json" },
-      });
-    }) as unknown as typeof fetch;
-
-    await expect(
-      runRemote(
-        withCapturedWriters(buildBaseOpts({ fetchImpl, recordPollEveryNTicks: 1 })),
-        new AbortController().signal,
-      ),
-    ).rejects.toMatchObject({ name: "RemoteRunError", status: 500 });
-  });
 });
 
 // ---------------------------------------------------------------------------
 // writeStderr injection (issue #1180)
 // ---------------------------------------------------------------------------
 //
-// `runRemote` resolves `opts.writeStderr` for its own status lines, but the
-// console sink it builds also owns one stderr line: the `⚠` advisory rendered
-// for `appstrate.error`. Until this pair of tests existed no fixture emitted
-// that event, so the sink could be — and was — constructed with `writeStdout`
-// only, leaving the advisory on the sink's `process.stderr.write` default
-// while the caller believed it had captured every stream.
+// `runRemote` resolves `opts.writeStderr` for its own status lines and hands
+// it to the console sink it builds, whose `error` / `warning` steps go to
+// stderr. Nothing may fall back to the global `process.stderr.write`.
 
-/** A `system/adapter_error` log row is what `runLogToRunEvent` maps to `appstrate.error`. */
-const ADAPTER_ERROR_LOG = {
-  id: 1,
-  runId: "run_adv",
-  type: "system",
-  event: "adapter_error",
-  message: "adapter blew up",
-  level: "error",
-} satisfies RemoteRunLog;
-
-describe("runRemote — appstrate.error advisory routing", () => {
-  it("routes the ⚠ advisory through the injected writeStderr, not stdout", async () => {
-    const calls: FetchCall[] = [];
-    const fetchImpl = makeFetchImpl(
-      {
-        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_adv" } },
-        "GET /api/runs/run_adv/logs": {
-          status: 200,
-          body: { object: "list", data: [ADAPTER_ERROR_LOG], hasMore: false },
-        },
-        "GET /api/runs/run_adv": {
-          status: 200,
-          body: recordSummary({ id: "run_adv", status: "success" }),
-        },
-      },
-      calls,
-    );
-
-    await runToTerminal(
-      withCapturedWriters(buildBaseOpts({ fetchImpl })),
-      new AbortController().signal,
-    );
-
-    expect(writers.stderr.join("")).toContain("adapter blew up");
-    // Pins the neighbouring channel: the advisory must not leak into the
-    // stdout stream, which carries the `--json` JSONL contract.
-    expect(writers.stdout.join("")).not.toContain("adapter blew up");
-  });
-
+describe("runRemote — writeStderr injection", () => {
   it("writes nothing to the real stderr when writeStderr is injected", async () => {
-    // In-process assertions can only show the advisory reached the injected
-    // writer; they cannot show it did NOT also reach the global stream —
+    // In-process assertions can only show the lines reached the injected
+    // writer; they cannot show they did NOT also reach the global stream —
     // observing that would mean reassigning `process.stderr.write`, the exact
     // pattern issue #1180 retires. A child process owns a stderr no other
-    // suite writes to, so an empty one is real evidence. The `⚠ ` marker
-    // echoed back on stdout is the positive control: without it an empty
-    // child stderr would also be what a fixture that never emitted the event
-    // produced.
+    // suite writes to, so an empty one is real evidence. The preamble echoed
+    // back on stdout is the positive control: without it an empty child
+    // stderr would also be what a run that wrote nothing produced.
     const runner = JSON.stringify(`${import.meta.dir}/../src/commands/run/remote-runner.ts`);
-    const log = JSON.stringify(ADAPTER_ERROR_LOG);
     const record = JSON.stringify(recordSummary({ id: "run_adv", status: "success" }));
     const child = await runIsolated(`
       const { runRemote } = await import(${runner});
@@ -1646,11 +1536,8 @@ describe("runRemote — appstrate.error advisory routing", () => {
           json: false,
           bundleLabel: "@system/hello-world",
           pollIntervalMs: 1,
-          fetchImpl: (input, init) => {
-            const url = String(input);
+          fetchImpl: (_input, init) => {
             if ((init?.method ?? "GET").toUpperCase() === "POST") return json({ id: "run_adv" }, 201);
-            if (url.includes("/logs"))
-              return json({ object: "list", data: [${log}], hasMore: false }, 200);
             return json(${record}, 200);
           },
           writeStdout: () => {},
@@ -1663,46 +1550,7 @@ describe("runRemote — appstrate.error advisory routing", () => {
 
     expect(child.exitCode).toBe(0);
     expect(child.stdout).toContain("CAPTURED:");
-    expect(child.stdout).toContain("adapter blew up");
+    expect(child.stdout).toContain("→ running @system/hello-world");
     expect(child.stderr).toBe("");
-  });
-});
-
-describe("runRemote — messages of the `log` tool", () => {
-  it("prints a progress/log row's message", async () => {
-    const fetchImpl = makeFetchImpl(
-      {
-        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_log" } },
-        "GET /api/runs/run_log/logs": {
-          status: 200,
-          body: {
-            object: "list",
-            data: [
-              {
-                id: 1,
-                runId: "run_log",
-                type: "progress",
-                event: "log",
-                message: "3 invoices filed",
-                level: "info",
-              },
-            ] satisfies RemoteRunLog[],
-            hasMore: false,
-          },
-        },
-        "GET /api/runs/run_log": {
-          status: 200,
-          body: recordSummary({ id: "run_log", status: "success" }),
-        },
-      },
-      [],
-    );
-
-    await runToTerminal(
-      withCapturedWriters(buildBaseOpts({ fetchImpl })),
-      new AbortController().signal,
-    );
-
-    expect(writers.stdout.join("")).toContain("→ 3 invoices filed\n");
   });
 });

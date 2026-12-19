@@ -2,6 +2,12 @@
 
 import { expect, test } from "../../fixtures/browser.fixture.ts";
 import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
+import {
+  assistantText,
+  mockTranscript,
+  turnEnd,
+  userEntry,
+} from "../../helpers/chat-transcript.ts";
 
 test.describe("chat actions on a touchscreen", () => {
   test.use({ hasTouch: true });
@@ -20,25 +26,11 @@ test.describe("chat actions on a touchscreen", () => {
     expect(created.status()).toBe(201);
     const { id } = await created.json();
     // A saved answer exercises the real Copy action without a model call.
-    await page.route(
-      `**/api${sessions}/${id}`,
-      async (route) => {
-        const response = await route.fetch();
-        await route.fulfill({
-          response,
-          json: {
-            ...(await response.json()),
-            messages: [
-              {
-                id: "answer",
-                content: { role: "assistant", parts: [{ type: "text", text: "Budget vérifié." }] },
-              },
-            ],
-          },
-        });
-      },
-      { times: 1 },
-    );
+    await mockTranscript(page, browserCtx.org.orgId, id, [
+      userEntry(1, "Où en est le budget ?"),
+      assistantText(2, "Budget vérifié."),
+      turnEnd(3),
+    ]);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.setViewportSize({ width: 844, height: 390 });
     await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
@@ -53,7 +45,8 @@ test.describe("chat actions on a touchscreen", () => {
       );
     });
     expect(hit).toBe(true);
-    const copy = page.getByRole("button", { name: "Copier", exact: true });
+    // The answer's copy: the question above it has its own.
+    const copy = page.getByRole("button", { name: "Copier", exact: true }).last();
     await expect(copy).toHaveCSS("width", "44px");
     await expect(copy.locator("..")).toHaveCSS("opacity", "1");
     await copy.tap();

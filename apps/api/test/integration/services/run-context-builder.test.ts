@@ -8,8 +8,8 @@
  */
 
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { and, eq } from "drizzle-orm";
-import { runLogs } from "@appstrate/db/schema";
+import { warningSteps } from "../../helpers/transcript.ts";
+import { recordRunStep } from "../../../src/services/state/transcript.ts";
 import {
   ModelGenerationError,
   type ModelGenerationSettings,
@@ -20,14 +20,14 @@ import {
   ModelNotConfiguredError,
   ModelCredentialMissingError,
   modelCredentialIsPresent,
-  recordDroppedGenerationSettings,
+  droppedGenerationSettingSteps,
   type DroppedGenerationSetting,
 } from "../../../src/services/run-context-builder.ts";
 import { getPackage } from "../../../src/services/package-catalog.ts";
 import { resolveModelCascade } from "../../../src/services/org-models.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
+import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import {
   seedOrgModel,
@@ -358,7 +358,7 @@ describe("buildRunContext generation settings", () => {
   });
 });
 
-describe("recordDroppedGenerationSettings — run_logs marker", () => {
+describe("droppedGenerationSettingSteps — warning step", () => {
   let ctx: TestContext;
   const agentId = "@droporg/agent";
 
@@ -374,11 +374,10 @@ describe("recordDroppedGenerationSettings — run_logs marker", () => {
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
     });
-    await recordDroppedGenerationSettings({ orgId: ctx.orgId }, run.id, "DeepSeek Flash", dropped);
-    return db
-      .select()
-      .from(runLogs)
-      .where(and(eq(runLogs.runId, run.id), eq(runLogs.event, GENERATION_SETTING_DROPPED_EVENT)));
+    for (const step of droppedGenerationSettingSteps("DeepSeek Flash", dropped)) {
+      await recordRunStep({ orgId: ctx.orgId }, run.id, step);
+    }
+    return warningSteps(run.id, GENERATION_SETTING_DROPPED_EVENT);
   }
 
   it("writes ONE warn row per dropped setting, naming the setting, its value and the model", async () => {
@@ -387,10 +386,9 @@ describe("recordDroppedGenerationSettings — run_logs marker", () => {
       { setting: "temperature", value: 0.3 },
     ]);
     expect(rows).toHaveLength(2);
-    const row = rows.find((r) => r.data?.setting === "reasoning_level");
-    expect(row).toMatchObject({ level: "warn", type: "system" });
+    const row = rows.find((r) => r.data.setting === "reasoning_level");
+    expect(row).toMatchObject({ level: "warn" });
     expect(row!.data).toMatchObject({
-      platform: true,
       value: "high",
       model: "DeepSeek Flash",
       reason: "refused_by_model",
@@ -398,7 +396,7 @@ describe("recordDroppedGenerationSettings — run_logs marker", () => {
     expect(row!.message).toBe(
       "generation setting 'reasoning_level' = 'high' is not accepted by model 'DeepSeek Flash' — ignored for this run",
     );
-    const temperature = rows.find((r) => r.data?.setting === "temperature");
+    const temperature = rows.find((r) => r.data.setting === "temperature");
     expect(temperature!.data).toMatchObject({ value: 0.3, reason: "refused_by_model" });
     expect(temperature!.message).toContain("'temperature' = 0.3 ");
   });

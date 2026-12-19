@@ -33,17 +33,6 @@
 export const FILE_URI_PREFIX = "appfile://";
 
 /**
- * The `run_logs.event` tag that announces a published file
- * (`type='result' event='file'`).
- *
- * The single agreement point between the sink that WRITES the tag and the two
- * readers that filter on it (the web shell's run page, the chat module's run
- * card), so the literal is spelled once and none of the three can drift from
- * the others.
- */
-export const PUBLISHED_FILE_LOG_EVENT = "file";
-
-/**
  * `files.purpose` of a file an agent published from a run. The other purposes
  * (`user_upload`, …) mark a file that came from somewhere else.
  *
@@ -85,8 +74,7 @@ export const AGENT_OUTPUT_FILE_PURPOSE = "agent_output";
  *   (`apps/api/src/services/files.ts`), so matching the id alone would call the
  *   run's own input an output.
  *
- * Lives here, beside {@link PUBLISHED_FILE_LOG_EVENT}, for the same reason:
- * three independent readers — the web shell's run page, the chat module's run
+ * Lives in core because three independent readers — the web shell's run page, the chat module's run
  * card, and the server-side `run_and_wait` payload — must answer this question
  * identically, and a package may not import from `apps/web`. Values are read
  * as `unknown` so a raw JSON row can be tested without being narrowed first.

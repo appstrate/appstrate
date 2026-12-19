@@ -5,6 +5,7 @@ import { legacyMcpHandler } from "@appstrate/mcp-transport/testing";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { addressesOf } from "../../helpers/addresses.ts";
 import { pickModel, withLocalChatModel } from "../../helpers/chat-model.ts";
+import { readTranscript } from "../../helpers/chat-transcript.ts";
 
 for (const [scenario, title] of [
   ["success", "reads a remote tool image for the current turn and reloads only its receipt"],
@@ -174,33 +175,33 @@ for (const [scenario, title] of [
           await pickModel(page, modelId);
           const message = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
           await message.fill("Lis une image du connecteur.");
-          const streamResponse = page.waitForResponse(
-            (r) =>
-              r.request().method() === "POST" &&
-              r.headers()["content-type"]?.includes("text/event-stream") === true,
+          const turnResponse = page.waitForResponse(
+            (r) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/chat"),
           );
           await page.getByRole("button", { name: "Envoyer", exact: true }).click();
           const outcome = page.getByText(answer, { exact: true });
           await expect(outcome).toBeVisible();
           // The answer has rendered, so a failed turn would already show its alert: read once.
           expect(await page.getByRole("alert").count()).toBe(0);
-          const response = await streamResponse;
-          expect(response.ok()).toBe(true);
-          const stream = await response.text();
-          expect(stream).toContain(receipt);
-          expect(stream).not.toContain(data);
-          expect(stream).not.toContain(privateImage);
-          expect(stream).not.toContain(rawRefusal);
-          if (scenario === "diagnostic") expect(stream).toContain("tool-output-error");
-          const sessionId = new URL(page.url()).pathname.split("/").at(-1);
-          const session = await apiClient.get(`/orgs/${orgId}/chat/sessions/${sessionId}`);
-          expect(session.status()).toBe(200);
-          const history = await session.text();
+          expect((await turnResponse).status()).toBe(202);
+          const sessionId = new URL(page.url()).pathname.split("/").at(-1)!;
+          const entries = await readTranscript(apiClient, orgId, sessionId);
+          const history = JSON.stringify(entries);
+          // A failed tool call is kept as an error result, whose text is the diagnostic.
+          if (scenario === "diagnostic") expect(history).toContain('"is_error":true');
           expect(history).toContain(receipt);
           expect(history).not.toContain(data);
           expect(history).not.toContain(privateImage);
           expect(history).not.toContain(rawRefusal);
-          expect(history).not.toContain("invalid_request");
+          // The refused attempt stays as an errored message and its classified `error` step, never
+          // its raw text; the turn the replay answered ends as a stop.
+          const failures = entries.filter((e) => e.kind === "step" && e.type === "error");
+          expect(failures.map((step) => step.data?.error_category)).toEqual(
+            scenario === "corrupt" ? ["invalid_request"] : [],
+          );
+          expect(entries.findLast((entry) => entry.type === "turn_end")?.data).toMatchObject({
+            finish_reason: "stop",
+          });
           await page.reload();
           await expect(outcome).toBeVisible();
           await message.fill("Relis le reçu de cette image.");

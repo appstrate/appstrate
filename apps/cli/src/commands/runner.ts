@@ -641,7 +641,7 @@ function printPostInstall(config: RunnerConfig, source: TokenSource, healthy: bo
   note(
     [
       `Platform config (set on the containerized platform):`,
-      `  RUN_ADAPTER=firecracker`,
+      `  SANDBOX_ADAPTER=firecracker`,
       ...transportLines,
       ``,
       `Guest egress uses the host's own TAP/nft path (set up by the daemon) —`,

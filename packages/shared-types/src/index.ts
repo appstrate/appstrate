@@ -208,6 +208,15 @@ export interface RunWireDto {
    * means the run is NOT reproducible from its `version_ref` alone.
    */
   dependency_overrides: unknown;
+  /**
+   * What launched the run through the platform, at most one of the two: a run's call to the
+   * Appstrate MCP server, or a chat conversation's tool call. Null for a launch from REST, the
+   * CLI, a schedule or an external MCP client.
+   */
+  origin_run_id: string | null;
+  origin_chat_session_id: string | null;
+  /** The tool call of that origin that launched the run. */
+  origin_tool_call_id: string | null;
 }
 
 /**
@@ -306,9 +315,8 @@ export interface AppConfigFeatures {
    */
   bootstrapTokenPending: boolean;
   /**
-   * The run adapter can isolate a runner process (`RUN_ADAPTER` is not `process`), so an
-   * integration whose source is a local MCP server can actually run. The SPA flags those as
-   * unavailable here when false.
+   * The instance has a sandbox backend (`SANDBOX_ADAPTER`), so an integration whose source is a
+   * local MCP server can actually run. The SPA flags those as unavailable here when false.
    */
   localIntegrations: boolean;
   [key: string]: boolean;
@@ -1619,7 +1627,6 @@ export type { SocialProviderId, SmtpConfigView, SocialProviderView } from "./oid
 // (apps/api/src/services/realtime.ts) and on receipt (apps/web realtime hooks).
 export {
   runUpdateEventSchema,
-  runLogEventSchema,
   runMetricEventSchema,
   connectionUpdateEventSchema,
   chatSessionUpdateEventSchema,
@@ -1630,7 +1637,6 @@ export {
   runUpdateToRunPatch,
 } from "./realtime-events.ts";
 export type {
-  RunLogEvent,
   RunMetricEvent,
   RunUpdateEvent,
   RealtimeEvent,

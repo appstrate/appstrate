@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { dispatchOrigin } from "../lib/internal-dispatch.ts";
 import { z } from "zod";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -10,8 +11,6 @@ import {
   deletePackageRuns,
   listPackageRuns,
   listGlobalRuns,
-  listRunLogs,
-  RUN_LOG_LEVELS,
 } from "../services/state/runs.ts";
 import { resolveAgentRunVersion, versionRefOf } from "../services/agent-version-resolver.ts";
 import { parseRequestInput, type ParsedInput } from "../services/input-parser.ts";
@@ -28,10 +27,11 @@ import {
   assertRunVisible,
   requireRunsRead,
 } from "../lib/run-visibility.ts";
-import { callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
+import { callerPermissions, callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { parseStrictQuery } from "../lib/list-query.ts";
-import { listResponse, parseListLimit } from "@appstrate/core/list-query";
-import { setCursorLinkHeader, setSinceLinkHeader } from "../lib/pagination-link.ts";
+import { parseListLimit } from "@appstrate/core/list-query";
+import { setCursorLinkHeader } from "../lib/pagination-link.ts";
+import { getPublicAppOrigin } from "../lib/public-url.ts";
 import {
   assertConnectionOverridesAllowed,
   connectionOverridesSchema,
@@ -79,6 +79,8 @@ import { parseWaitQuery, waitForRunTerminal } from "../services/run-wait.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
+import { respondTranscriptPage } from "@appstrate/core/transcript-page";
+import { listTranscriptEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
 
 /**
  * Wire-shape guard for the agent-run body (`POST /agents/{scope}/{name}/run`).
@@ -489,6 +491,7 @@ export function createRunsRouter() {
           dependencyOverrides: dependencyOverrides ?? null,
           spaceId: c.get("spaceId"),
           apiKeyId: c.get("apiKeyId") ?? undefined,
+          launchOrigin: dispatchOrigin(c),
           launchOverrides,
           traceparent: runTraceparent(c),
           runnerName: runner.name,
@@ -571,73 +574,20 @@ export function createRunsRouter() {
     respondRun(c, getSpaceScope(c).orgId, [callerSpaceGrant(c)]),
   );
 
-  // GET /api/runs/:id/logs — get run logs
-  //
-  // Optional `?since=<bigint>` cursor returns rows with `id > since`. The
-  // CLI's `runRemote` polling loop tracks the last id it rendered and
-  // passes it back so each poll's payload is bounded by what's new since
-  // the previous tick — without the cursor, the server returns the full
-  // history on every poll and per-tick wire cost grows linearly with run
-  // length. Invalid values (non-numeric, negative) are silently ignored
-  // rather than 400'd: a stale or malformed cursor on a re-fetch must
-  // never break the tail.
-  //
-  // Optional `?level=<debug|info|warn|error>` filters by MINIMUM severity
-  // (`level=info` skips debug breadcrumbs). Optional `?limit=<1..1000>`
-  // caps the page size — DEFAULT 1000 when omitted, so the endpoint is
-  // never unbounded (a long run used to ship its entire history in one
-  // response); when more rows follow, an RFC 5988
-  // `Link: <…?since=<lastId>>; rel="next"` header points at the next page
-  // — `since` doubles as both the polling-tail cursor and the pagination
-  // cursor, so the two contracts cannot drift. All three params follow
-  // the endpoint's lenient posture: malformed values fall back to the
-  // default (for `limit`: 1000) rather than 400, because a stale cursor
-  // or a typo'd filter on a re-fetch must never break the tail.
-  //
-  // Rate limited at 120/min per identity (same budget as the inbound MCP
-  // server) — the log history can be large and the CLI tail polls it in a
-  // loop, so an unmetered caller could turn this read into a DB hammer.
-  router.get("/runs/:id/logs", requireRunsRead, rateLimit(120), async (c) => {
+  // GET /api/runs/:id/transcript — one page of the run's transcript, as the API serves entries
+  // (no reasoning signature). `after` is the last entry id the caller holds; the CLI's remote tail
+  // polls with it.
+  router.get("/runs/:id/transcript", requireRunsRead, rateLimit(120), async (c) => {
     const runId = c.req.param("id")!;
     const scope = getSpaceScope(c);
     const exec = await getRun(scope, runId);
-    if (!exec) {
-      throw notFound("Run not found");
-    }
+    if (!exec) throw notFound("Run not found");
     assertRunVisible(c, exec);
 
-    const sinceParam = c.req.query("since");
-    let sinceId: number | undefined;
-    if (sinceParam !== undefined && sinceParam !== "") {
-      const parsed = Number(sinceParam);
-      // Safe-integer bound keeps the value inside int8, so a huge cursor falls back instead of a 500.
-      if (Number.isSafeInteger(parsed) && parsed >= 0) sinceId = parsed;
-    }
-
-    const minLevel = z.enum(RUN_LOG_LEVELS).optional().catch(undefined).parse(c.req.query("level"));
-
-    // Log pages are limit-only (`since` is the cursor), so the helper's `offset` is unused.
-    const limit = parseListLimit(c, { defaultLimit: 1000, maxLimit: 1000 });
-
-    // Visibility was just verified via `assertRunVisible` above — we can hand
-    // off to the org-scoped log reader safely. Over-fetch by one row so
-    // `hasMore` is known without a COUNT round-trip.
-    const rows = await listRunLogs({
-      runId,
-      orgId: scope.orgId,
-      ...(sinceId !== undefined ? { sinceId } : {}),
-      ...(minLevel !== undefined ? { minLevel } : {}),
-      limit: limit + 1,
-    });
-
-    const hasMore = rows.length > limit;
-    const logs = hasMore ? rows.slice(0, limit) : rows;
-    setSinceLinkHeader({ c, hasMore, lastId: logs.at(-1)?.id });
-
-    // Standard list envelope (`{ object: "list", data, hasMore }`) — same
-    // wire shape as every other list endpoint. The RFC 5988 `Link` header
-    // and the `since` cursor semantics are unchanged.
-    return c.json(listResponse(logs, { hasMore }));
+    const withheld = await runTranscriptWithheld(scope, runId, callerPermissions(c));
+    return respondTranscriptPage(c, getPublicAppOrigin(), (page) =>
+      listTranscriptEntries({ orgId: scope.orgId }, { runId }, page, withheld),
+    );
   });
 
   // POST /api/runs/:id/cancel — cancel a running/pending run
@@ -645,7 +595,7 @@ export function createRunsRouter() {
   // Funnels through `synthesiseFinalize` so the cancellation traverses the
   // exact same terminal-state pipeline as success/timeout/fail: cost is
   // aggregated from `llm_usage`, the runner ledger row settles, and the
-  // `run_completed` log row + `onRunStatusChange` broadcast happen exactly
+  // `onRunStatusChange` broadcast happens exactly
   // once. Pre-fix, this route wrote `status='cancelled'` and closed the sink
   // directly — no terminal broadcast fired and a billing module never debited
   // credits for cancelled runs that had already burned LLM tokens.
@@ -801,6 +751,7 @@ export function createRunsRouter() {
           preflight: effectivePreflight,
           parsed,
           apiKeyId: c.get("apiKeyId") ?? undefined,
+          launchOrigin: dispatchOrigin(c),
           traceparent: runTraceparent(c),
         });
         // Pipeline launched — the run now owns its workspace teardown.

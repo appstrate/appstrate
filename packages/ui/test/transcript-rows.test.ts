@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "bun:test";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import {
+  activityCounts,
+  activityFacts,
+  filterTranscriptItems,
+  itemAsText,
+  nestedRunItems,
+  openBlocks,
+  stepText,
+  transcriptAsText,
+  transcriptBlocks,
+  transcriptCounts,
+  transcriptItems,
+  type ActivityBlock,
+  type StepItem,
+  type ToolCallItem,
+} from "../src/transcript/transcript-rows.ts";
+
+const t = (key: string, params?: Record<string, string | number>) =>
+  params?.count === undefined ? key : `${key}:${params.count}`;
+
+const user = (id: string, content: string): PublicTranscriptEntry => ({
+  id,
+  turn_id: "trn_1",
+  kind: "message",
+  role: "user",
+  parts: [{ type: "text", content }],
+});
+
+const step = (
+  id: string,
+  type: Extract<PublicTranscriptEntry, { kind: "step" }>["type"],
+  level: "debug" | "info" | "warn" | "error",
+  data: Record<string, unknown> = {},
+): PublicTranscriptEntry => ({ id, turn_id: "trn_1", kind: "step", type, level, data });
+
+const call = (id: string, callId: string, name: string, lookup = false): PublicTranscriptEntry => ({
+  id,
+  turn_id: "trn_1",
+  kind: "message",
+  role: "assistant",
+  parts: [
+    {
+      type: "tool_call",
+      id: callId,
+      name,
+      arguments: { q: callId },
+      ...(lookup ? { lookup } : {}),
+    },
+  ],
+});
+
+const response = (
+  id: string,
+  callId: string,
+  is_error = false,
+  extra: Record<string, unknown> = {},
+): PublicTranscriptEntry => ({
+  id,
+  turn_id: "trn_1",
+  kind: "message",
+  role: "tool",
+  parts: [
+    {
+      type: "tool_call_response",
+      id: callId,
+      response: is_error ? "boom" : { content: [{ type: "text", text: "ok" }] },
+      is_error,
+      ...extra,
+    },
+  ],
+});
+
+const assistant = (
+  id: string,
+  parts: Extract<PublicTranscriptEntry, { role: "assistant" }>["parts"],
+): PublicTranscriptEntry => ({ id, turn_id: "trn_1", kind: "message", role: "assistant", parts });
+
+describe("transcriptItems", () => {
+  it("draws a call with its response, and a call left unanswered as running or interrupted", () => {
+    const entries = [
+      user("1", "go"),
+      call("2", "c1", "list_agents"),
+      response("3", "c1", false, { duration_ms: 1200 }),
+      call("4", "c2", "search"),
+    ];
+    const running = transcriptItems(entries, [], { running: true });
+    expect(running.map((item) => item.kind)).toEqual(["message", "tool", "tool"]);
+    const [, answered, open] = running as [unknown, ToolCallItem, ToolCallItem];
+    expect(answered).toMatchObject({ state: "success", entryId: "2", responseEntryId: "3" });
+    expect(answered.response?.duration_ms).toBe(1200);
+    expect(open.state).toBe("running");
+    const settled = transcriptItems(entries, [], { running: false });
+    expect((settled[2] as ToolCallItem).state).toBe("interrupted");
+  });
+
+  it("marks a failed response an error", () => {
+    const [item] = transcriptItems([call("1", "c", "x"), response("2", "c", true)], [], {
+      running: false,
+    }) as [ToolCallItem];
+    expect(item.state).toBe("error");
+  });
+
+  it("keeps a response whose call it does not hold, and hides a turn's end", () => {
+    const items = transcriptItems(
+      [response("1", "lost"), step("2", "turn_end", "info", { input_tokens: 3 })],
+      [],
+      { running: false },
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: "tool", callId: "lost", entryId: "1" });
+  });
+
+  it("joins consecutive text parts and leaves out empty ones", () => {
+    const items = transcriptItems(
+      [
+        assistant("1", [
+          { type: "text", content: "a" },
+          { type: "text", content: "b" },
+          { type: "reasoning", content: "" },
+          { type: "text", content: "" },
+        ]),
+      ],
+      [],
+      { running: false },
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: "message", role: "assistant", id: "1:0" });
+    expect(items[0]!.kind === "message" && items[0]!.parts).toHaveLength(2);
+  });
+
+  it("appends what the model is writing, once per call", () => {
+    const items = transcriptItems(
+      [call("1", "c1", "x")],
+      [
+        {
+          turn_id: "t",
+          message: "m",
+          seq: 1,
+          parts: [
+            { index: 0, type: "reasoning", content: "Thinking" },
+            { index: 1, type: "tool_call", id: "c1", name: "x", content: "{}" },
+            { index: 2, type: "tool_call", id: "c2", name: "y", content: '{"a":1' },
+            { index: 3, type: "text", content: "Hello" },
+          ],
+        },
+      ],
+      { running: true },
+    );
+    expect(items.map((item) => `${item.kind}:${item.id}`)).toEqual([
+      "tool:tool:c1",
+      "reasoning:live:m:0",
+      "tool:tool:c2",
+      "message:live:m:3",
+    ]);
+    expect((items[2] as ToolCallItem).arguments).toBe('{"a":1');
+    expect(items.every((item, index) => index === 0 || item.live)).toBe(true);
+  });
+});
+
+describe("a run's system instructions", () => {
+  const system: PublicTranscriptEntry = {
+    id: "0",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "system",
+    parts: [{ type: "text", content: "## System\nYou run on the platform." }],
+  };
+  const items = transcriptItems([system, user("1", "Do it.")], [], { running: false });
+
+  it("are a message item of their own, never folded with what follows", () => {
+    expect(items[0]).toMatchObject({ kind: "message", id: "0", role: "system" });
+    expect(transcriptBlocks(items, { fold: true }).map((block) => block.id)).toEqual(["0", "1"]);
+  });
+
+  it("are a message for the filters, found by their text, copied in full", () => {
+    const keep = (filters: Parameters<typeof filterTranscriptItems>[1]["filters"], query = "") =>
+      filterTranscriptItems(items, { filters, query, locale: "en", t }).map((item) => item.id);
+    expect(keep(["messages"])).toEqual(["0", "1"]);
+    expect(keep(["steps"])).toEqual([]);
+    expect(keep([], "platform")).toEqual(["0"]);
+    expect(transcriptCounts(items).messages).toBe(2);
+    expect(itemAsText(items[0]!, t)).toBe("[system] ## System\nYou run on the platform.");
+  });
+
+  it("are not drawn by a run nested in a transcript", () => {
+    expect(nestedRunItems([system, user("1", "Do it.")], [], { running: false })).toEqual([]);
+  });
+});
+
+describe("transcriptBlocks", () => {
+  const items = transcriptItems(
+    [
+      user("1", "go"),
+      assistant("2", [
+        { type: "reasoning", content: "Plan" },
+        { type: "tool_call", id: "a", name: "search", arguments: {}, lookup: true },
+        { type: "tool_call", id: "b", name: "run_and_wait", arguments: {} },
+        { type: "tool_call", id: "c", name: "write", arguments: {} },
+      ]),
+      response("3", "a"),
+      response("4", "c", true),
+      step("5", "runtime_ready", "info"),
+      step("6", "log", "info", { message: "one" }),
+      step("7", "warning", "warn", { message: "careful" }),
+      step("8", "log", "debug", { message: "lone" }),
+      assistant("9", [{ type: "text", content: "done" }]),
+    ],
+    [],
+    { running: false },
+  );
+
+  it("folds activities around a standalone call and info steps into groups", () => {
+    const blocks = transcriptBlocks(items, { fold: true });
+    expect(blocks.map((block) => block.kind)).toEqual([
+      "message",
+      "activity",
+      "tool",
+      "activity",
+      "steps",
+      "step",
+      "step",
+      "message",
+    ]);
+    const steps = blocks[4] as { items: StepItem[] };
+    expect(steps.items.map((item) => item.step.type)).toEqual(["runtime_ready", "log"]);
+  });
+
+  it("folds nothing when asked not to", () => {
+    expect(transcriptBlocks(items, { fold: false })).toHaveLength(items.length);
+  });
+
+  it("opens what the reader opened, the tail of a growing transcript, and the linked entry", () => {
+    const blocks = transcriptBlocks(items, { fold: true });
+    const activity = blocks[1]!.id;
+    const steps = blocks[4]!.id;
+    expect([...openBlocks(blocks, { open: {}, running: false })]).toEqual([]);
+    expect([...openBlocks(blocks, { open: { [activity]: true }, running: false })]).toEqual([
+      activity,
+    ]);
+    expect([...openBlocks(blocks, { open: {}, running: false, focusEntryId: "6" })]).toEqual([
+      steps,
+    ]);
+    // The response's entry names its call's activity.
+    expect([...openBlocks(blocks, { open: {}, running: false, focusEntryId: "3" })]).toEqual([
+      activity,
+    ]);
+    const growing = transcriptBlocks(items.slice(0, 2), { fold: true });
+    expect(openBlocks(growing, { open: {}, running: true }).has(growing[1]!.id)).toBe(true);
+    expect(openBlocks(growing, { open: { [growing[1]!.id]: false }, running: true }).size).toBe(0);
+  });
+
+  it("reads an activity's facts: lookups, actions, failures, reasoning runs", () => {
+    const activity = transcriptBlocks(items, { fold: true })[1] as ActivityBlock;
+    const facts = activityFacts(activity.items);
+    expect(facts).toMatchObject({ calls: 1, lookups: 1, actions: 0, failed: 0, reasoningRuns: 1 });
+    const second = transcriptBlocks(items, { fold: true })[3] as ActivityBlock;
+    expect(activityFacts(second.items)).toMatchObject({ calls: 1, actions: 1, failed: 1 });
+    expect(activityCounts(t, { lookups: 3, actions: 1 })).toBe(
+      "tool.reads.done:3 · tool.actions.done:1",
+    );
+    expect(activityCounts(t, { lookups: 0, actions: 0 })).toBe("");
+  });
+
+  it("titles an activity of reasoning alone", () => {
+    const [only] = transcriptBlocks(
+      transcriptItems([assistant("1", [{ type: "reasoning", content: "**Plan**\n\nmore" }])], [], {
+        running: false,
+      }),
+      { fold: true },
+    ) as [ActivityBlock];
+    expect(activityFacts(only.items)).toMatchObject({ title: "Plan", saysMore: true });
+  });
+});
+
+describe("filters, search, counts, text", () => {
+  const items = transcriptItems(
+    [
+      user("1", "Find the invoice"),
+      call("2", "c1", "search"),
+      response("3", "c1", true),
+      step("4", "warning", "warn", { message: "slow", code: "model_fallback" }),
+      step("5", "error", "error", { message: "quota", error_category: "rate_limited" }),
+      step("6", "file_published", "info", { name: "report.pdf" }),
+      // The platform's record of a launch is no line: no filter, search, count or copy finds it.
+      step("7", "run_launched", "info", {
+        tool_call_id: "c9",
+        runId: "run_launched9",
+        spaceId: "spc_1",
+        packageId: "@acme/digest",
+      }),
+    ],
+    [],
+    { running: false },
+  );
+
+  it("keeps the items of a kind, any of several, and every item without a filter", () => {
+    const keep = (filters: Parameters<typeof filterTranscriptItems>[1]["filters"], query = "") =>
+      filterTranscriptItems(items, { filters, query, locale: "en", t }).map((item) => item.id);
+    expect(keep([])).toHaveLength(items.length);
+    expect(keep(["messages"])).toEqual(["1"]);
+    expect(keep(["tools"])).toEqual(["tool:c1"]);
+    expect(keep(["errors"])).toEqual(["tool:c1", "5"]);
+    expect(keep(["warnings", "steps"])).toEqual(["4", "5", "6"]);
+    expect(keep([], "invoice")).toEqual(["1"]);
+    expect(keep([], "report.pdf")).toEqual(["6"]);
+    expect(keep([], "model_fallback")).toEqual(["4"]);
+    expect(keep(["steps"], "quota")).toEqual(["5"]);
+    expect(keep([], "run_launched")).toEqual([]);
+  });
+
+  it("counts each filter", () => {
+    expect(transcriptCounts(items)).toEqual({
+      messages: 1,
+      tools: 1,
+      steps: 3,
+      warnings: 1,
+      errors: 2,
+    });
+  });
+
+  it("says a step as the run stored it", () => {
+    const [, , warning, error, file] = items as StepItem[];
+    expect(stepText(warning!.step, t)).toEqual({
+      label: "transcript.step.warning",
+      detail: "slow",
+    });
+    expect(stepText(error!.step, t)).toEqual({
+      label: "transcript.step.error",
+      detail: "transcript.error_category.rate_limited · quota",
+    });
+    expect(stepText(file!.step, t)).toEqual({
+      label: "transcript.step.file_published",
+      detail: "report.pdf",
+    });
+    expect(
+      stepText(
+        {
+          id: "9",
+          turn_id: "trn_1",
+          kind: "step",
+          type: "compaction",
+          level: "info",
+          data: { summary: "x" },
+        },
+        t,
+      ),
+    ).toEqual({ label: "transcript.step.compaction" });
+  });
+
+  it("keeps an error code it has no sentence for, and tells a deadline's nudge from its cut", () => {
+    const step = (type: string, data: Record<string, unknown>, level = "warn") =>
+      ({ id: "9", turn_id: "trn_1", kind: "step", type, level, data }) as never;
+    expect(stepText(step("error", { code: "weird_code", message: "m" }, "error"), t).detail).toBe(
+      "weird_code · m",
+    );
+    expect(stepText(step("deadline", { message: "m", fraction: 0.5 }), t).label).toBe(
+      "transcript.step.deadline",
+    );
+    expect(stepText(step("deadline", { message: "m", deadline_ms: 600000 }), t).label).toBe(
+      "transcript.step.deadline_cut",
+    );
+  });
+
+  it("copies the transcript as text, one paragraph per item", () => {
+    const text = transcriptAsText(items, t);
+    expect(text.split("\n\n")).toHaveLength(items.length);
+    expect(itemAsText(items[0]!, t)).toBe("[user] Find the invoice");
+    expect(itemAsText(items[1]!, t)).toContain("[tool:error]");
+    expect(itemAsText(items[1]!, t)).toContain("→ boom");
+  });
+});

@@ -12,18 +12,26 @@
 
 import { describe, expect, it } from "bun:test";
 
-import { renderConnectCard, textMessage, type ThreadMessage } from "./connect-card-render.tsx";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+
+import { renderConnectCard } from "./connect-card-render.tsx";
+import { userEntry } from "./thread-fixture.tsx";
 import { OAuthConnectCard } from "../src/ui/oauth-connect-card.tsx";
 
 const GMAIL = "@appstrate/gmail";
 
-const resume = (packageId: string): ThreadMessage => ({
-  ...textMessage(`resume_${packageId}`, "user", "connected"),
-  metadata: { appstrate: { resume: { packageId } } },
-});
+/** The user entry a connect card sends once its connection lands. */
+const resume = (packageId: string): PublicTranscriptEntry =>
+  userEntry(`resume_${packageId}`, [
+    { type: "text", content: "connected" },
+    { type: "integration_resumed", packageId },
+  ]);
 
 /** The card of the turn's assistant message, with `after` following it in the thread. */
-const render = ({ expiresAt, after }: { expiresAt?: string; after?: ThreadMessage[] } = {}) =>
+const render = ({
+  expiresAt,
+  after,
+}: { expiresAt?: string; after?: PublicTranscriptEntry[] } = {}) =>
   renderConnectCard(
     <OAuthConnectCard
       authUrl="https://app/api/integrations/connect/start?token=t"

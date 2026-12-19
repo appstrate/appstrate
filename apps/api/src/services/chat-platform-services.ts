@@ -36,7 +36,7 @@ import {
 } from "./org-models.ts";
 import { loadCredentialBinding } from "./model-providers/credentials.ts";
 import { getModelProvider } from "./model-providers/registry.ts";
-import { resolveOAuthTokenForSidecar } from "./model-providers/token-resolver.ts";
+import { resolveOAuthModelProviderToken } from "./model-providers/token-resolver.ts";
 import { isOrgDeletionReserved, orgDeletingError } from "./state/runs.ts";
 import { callHook, hasHook } from "../lib/modules/module-loader.ts";
 import { ApiError } from "../lib/errors.ts";
@@ -113,9 +113,9 @@ export async function resolveChatModel(
     return { subscription: true, needsReconnection: true };
   }
 
-  let token: Awaited<ReturnType<typeof resolveOAuthTokenForSidecar>>;
+  let token: Awaited<ReturnType<typeof resolveOAuthModelProviderToken>>;
   try {
-    token = await resolveOAuthTokenForSidecar(credentialId, orgId);
+    token = await resolveOAuthModelProviderToken(credentialId, orgId);
   } catch (err) {
     // `gone()` (HTTP 410) is a refresh-time revocation — surface as reconnect.
     if (err instanceof ApiError && err.status === 410) {

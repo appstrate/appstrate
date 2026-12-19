@@ -34,12 +34,10 @@ import {
   seedApiKey,
   seedSpacePackage,
   seedPackageShare,
-  seedRun,
   seedSpace,
   seedSpaceMember,
   seedSpaceRole,
 } from "../../helpers/seed.ts";
-import { collectSSEEvents, pgNotify } from "../../helpers/sse.ts";
 import { initRealtime } from "../../../src/services/realtime.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { collectModulePermissions } from "../../../src/lib/modules/module-loader.ts";
@@ -49,7 +47,7 @@ import { getDiscoveredModules } from "../../helpers/test-modules.ts";
 // minting secret is process-local to that file. Importing it by path gets the
 // SAME module instance the discovered chat module registered its strategy from,
 // so the token this test mints is one the running app actually verifies.
-import { mintMcpLoopbackToken } from "../../../../../packages/module-chat/src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -68,11 +66,6 @@ declare module "@appstrate/core/permissions" {
 
 const ACTIVE = "X-View-As-Active";
 const SSE_ACCEPT = { Accept: "text/event-stream" };
-
-/** Let PG LISTEN dispatch to SSE subscribers. */
-function wait(ms = 150): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 interface ListedSpace {
   id: string;
@@ -721,43 +714,6 @@ describe("view as role", () => {
       const asOwner = await expectOpened(await stream());
       expect(asOwner.headers.get(ACTIVE)).toBeNull();
       await expectOpened(await stream({ spaceId: privateSpace.id }));
-    });
-
-    it("opens for a previewed viewer but withholds the debug frames the role cannot see", async () => {
-      const agentPkg = await seedAgent({ orgId: owner.orgId });
-      const run = await seedRun({
-        packageId: agentPkg.id,
-        orgId: owner.orgId,
-        spaceId: owner.defaultSpaceId,
-        // A previewed `viewer` holds `runs:read` and not `read-all`, so the
-        // frames it may see at all are the previewer's own runs.
-        userId: owner.user.id,
-      });
-
-      const response = await stream({ view: persona("member", "preset:viewer") });
-      expect(response.status).toBe(200);
-      expect(response.headers.get(ACTIVE)).toBe("1");
-
-      // `runs:delete` is what gates debug-level frames, and a viewer has none.
-      const log = (level: string, message: string) =>
-        pgNotify("run_log_insert", {
-          org_id: owner.orgId,
-          space_id: owner.defaultSpaceId,
-          run_id: run.id,
-          user_id: owner.user.id,
-          level,
-          message,
-        });
-      await wait();
-      await log("debug", "debug-secret");
-      await wait();
-      await log("info", "info-visible");
-      const events = await collectSSEEvents(response.body!, 1, {
-        timeoutMs: 3000,
-        ignoreEvents: ["ping"],
-      });
-      expect(events).toHaveLength(1);
-      expect(JSON.parse(events[0]!.data).message).toBe("info-visible");
     });
 
     it("refuses the persona as a header, pointing at the query parameter", async () => {

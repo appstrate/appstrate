@@ -1,458 +1,393 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Unit tests for the `appstrate-runner` HTTP surface (runner/server.ts)
- * — pure wire-level coverage with a fake orchestrator: bearer auth,
- * body validation, error mapping, the exit long-poll, and NDJSON log
- * streaming. No network, no KVM, no Linux: the app is driven entirely
- * through `app.request()`.
+ * The `appstrate-runner` HTTP surface (runner/server.ts) against a fake
+ * engine: bearer auth on every route, body validation, error mapping, and
+ * the control relay — one sandbox, its guest's control port only. Most
+ * cases go through `app.request()`; the ones about what a raw HTTP request
+ * line can carry (absolute-form targets, encoded slashes, CONNECT,
+ * smuggling) go through a real loopback server and a raw socket.
  */
 
-import { describe, it, expect } from "bun:test";
-import type {
-  CleanupReport,
-  IsolationBoundary,
-  StopResult,
-  WorkloadHandle,
-} from "@appstrate/core/platform-types";
-import { createRunnerApp, type RunnerOrchestrator } from "../../runner/server.ts";
+import { afterEach, describe, it, expect } from "bun:test";
+import { connect } from "node:net";
+import type { SandboxStartSpec } from "@appstrate/core/platform-types";
+import { createRunnerApp, type SandboxEngine } from "../../runner/server.ts";
 import {
-  BoundaryExistsError,
-  CONSOLE_MAX_TAIL_BYTES,
   RUNNER_PROTOCOL_VERSION,
   RUNNER_ROUTES,
+  SandboxExistsError,
   healthResponseSchema,
-  workloadConsolePath,
+  listSandboxesResponseSchema,
 } from "../../runner/protocol.ts";
+import type { RelayFetch } from "../../runner/relay.ts";
 
-const TOKEN = "unit-test-token-0123456789";
+const TOKEN = "unit-test-daemon-token-0123456789";
+const AUTH = { authorization: `Bearer ${TOKEN}` };
+const GUEST_A = "http://10.231.0.2:8080";
+const GUEST_B = "http://10.231.0.6:8080";
 
-interface RecordedCall {
-  method: string;
-  args: unknown[];
-}
-
-const BOUNDARY: IsolationBoundary = {
-  id: "b-1",
-  name: "appstrate-run-1",
-  workspace: { kind: "directory", path: "/workspace" },
-  sidecarEndpoints: {
-    sidecarUrl: "http://127.0.0.1:8080",
-    llmProxyUrl: "http://127.0.0.1:8080/llm",
-    forwardProxyUrl: "http://127.0.0.1:8081",
-    noProxy: "127.0.0.1",
-  },
+const SPEC: SandboxStartSpec = {
+  id: "run_a",
+  sidecar: { runToken: "run-token-value" },
+  workspace: true,
+  resources: { memoryBytes: 1_073_741_824, nanoCpus: 1_000_000_000 },
+  maxLifetimeSeconds: 600,
 };
 
-const AGENT_HANDLE: WorkloadHandle = { id: "wl-1", runId: "run-1", role: "agent" };
+interface Upstream {
+  url: string;
+  init: RequestInit;
+}
 
-const CLEANUP: CleanupReport = { workloads: 1, isolationBoundaries: 2, workspaces: 3 };
-
-/**
- * Plain-object RunOrchestrator: every method records its arguments and
- * returns a canned value. Individual tests override the method under
- * test (throwing, never resolving, custom generator).
- */
-function fakeOrchestrator(overrides: Partial<RunnerOrchestrator> = {}): {
-  orchestrator: RunnerOrchestrator;
-  calls: RecordedCall[];
-} {
-  const calls: RecordedCall[] = [];
-  const record =
-    <T>(method: string, value: T) =>
-    (...args: unknown[]): Promise<T> => {
-      calls.push({ method, args });
-      return Promise.resolve(value);
-    };
-  const orchestrator: RunnerOrchestrator = {
-    initialize: record("initialize", undefined),
-    shutdown: record("shutdown", undefined),
-    cleanupOrphans: record("cleanupOrphans", CLEANUP),
-    ensureImages: record("ensureImages", undefined),
-    createIsolationBoundary: record("createIsolationBoundary", BOUNDARY),
-    removeIsolationBoundary: record("removeIsolationBoundary", undefined),
-    createSidecar: record("createSidecar", { ...AGENT_HANDLE, role: "sidecar" }),
-    createWorkload: record("createWorkload", AGENT_HANDLE),
-    startWorkload: record("startWorkload", undefined),
-    stopWorkload: record("stopWorkload", undefined),
-    removeWorkload: record("removeWorkload", undefined),
-    waitForExit: record("waitForExit", 0),
-    streamLogs: async function* (): AsyncGenerator<string> {
-      calls.push({ method: "streamLogs", args: [] });
-      yield* [] as string[];
+function fakeEngine(overrides: Partial<SandboxEngine> = {}) {
+  const calls: { method: string; arg?: unknown }[] = [];
+  const engine: SandboxEngine = {
+    startSandbox: async (spec) => {
+      calls.push({ method: "startSandbox", arg: spec });
     },
-    stopByRunId: record<StopResult>("stopByRunId", "stopped"),
-    resolvePlatformApiUrl: record("resolvePlatformApiUrl", "http://10.0.0.1:3000"),
-    workloadStatus: (handle) => {
-      calls.push({ method: "workloadStatus", args: [handle] });
-      return { running: true };
+    stopSandbox: async (id) => {
+      calls.push({ method: "stopSandbox", arg: id });
     },
-    readConsole: (id, tailBytes) => {
-      calls.push({ method: "readConsole", args: [id, tailBytes] });
-      return Promise.resolve(null);
+    listSandboxes: async () => {
+      calls.push({ method: "listSandboxes" });
+      return ["run_a", "run_b"];
+    },
+    reapExited: async () => 3,
+    controlUpstream: (id) => {
+      const origin = id === "run_a" ? GUEST_A : id === "run_b" ? GUEST_B : null;
+      return origin ? { origin, signal: new AbortController().signal } : null;
     },
     ...overrides,
   };
-  return { orchestrator, calls };
+  return { engine, calls };
 }
 
-function makeApp(overrides: Partial<RunnerOrchestrator> = {}, exitLongPollMs?: number) {
-  const { orchestrator, calls } = fakeOrchestrator(overrides);
+function makeApp(overrides: Partial<SandboxEngine> = {}, relayResponse = () => new Response("ok")) {
+  const { engine, calls } = fakeEngine(overrides);
+  const upstream: Upstream[] = [];
+  const relayFetch: RelayFetch = async (url, init) => {
+    upstream.push({ url, init });
+    return relayResponse();
+  };
   const app = createRunnerApp({
-    orchestrator,
+    engine,
     token: TOKEN,
-    ...(exitLongPollMs !== undefined ? { exitLongPollMs } : {}),
+    health: { platformReachable: true, guestPathVerified: true },
+    artifactsVersion: "1.2.3",
+    relayFetch,
   });
-  return { app, calls };
+  return { app, calls, upstream };
 }
 
-function post(app: ReturnType<typeof makeApp>["app"], path: string, body: unknown) {
-  return app.request(path, {
-    method: "POST",
-    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
+const post = (body: unknown, headers: Record<string, string> = AUTH) => ({
+  method: "POST",
+  headers: { ...headers, "content-type": "application/json" },
+  body: JSON.stringify(body),
+});
 
-describe("runner server auth", () => {
-  it("rejects requests without a token", async () => {
-    const { app } = makeApp();
-    const res = await app.request(RUNNER_ROUTES.health);
-    expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: "unauthorized" });
-  });
-
-  it("rejects requests with a wrong token (same length included)", async () => {
-    const { app } = makeApp();
-    for (const bad of ["nope", "x".repeat(TOKEN.length)]) {
-      const res = await app.request(RUNNER_ROUTES.health, {
-        headers: { authorization: `Bearer ${bad}` },
-      });
+describe("bearer auth", () => {
+  it("refuses every route — the relay included — without the daemon token, and never echoes a token", async () => {
+    const { app, calls, upstream } = makeApp();
+    const requests: [string, RequestInit][] = [
+      [RUNNER_ROUTES.health, {}],
+      [RUNNER_ROUTES.startSandbox, post(SPEC, {})],
+      [RUNNER_ROUTES.listSandboxes, {}],
+      [RUNNER_ROUTES.stopSandbox, post({ id: "run_a" }, {})],
+      [RUNNER_ROUTES.reapSandboxes, { method: "POST" }],
+      ["/v1/sandboxes/run_a/control/health", {}],
+      [
+        "/v1/sandboxes/run_a/control/mcp",
+        { method: "POST", headers: { "x-appstrate-sidecar-auth": "sidecar-token-value" } },
+      ],
+      ["/v1/sandboxes/run_a/control/health", { headers: { authorization: "Bearer wrong-token" } }],
+    ];
+    for (const [path, init] of requests) {
+      const res = await app.request(path, init);
       expect(res.status).toBe(401);
+      const text = await res.text();
+      expect(text).not.toContain("token-value");
+      expect(text).not.toContain("wrong-token");
     }
-  });
-
-  it("accepts the shared token", async () => {
-    const { app } = makeApp();
-    const res = await app.request(RUNNER_ROUTES.health, {
-      headers: { authorization: `Bearer ${TOKEN}` },
-    });
-    expect(res.status).toBe(200);
-  });
-
-  // RFC 9110 §11.4: `auth-scheme` is a case-insensitive token followed by
-  // `1*SP`. The token compare stays byte-exact and constant-time.
-  it("accepts a non-canonical bearer scheme", async () => {
-    const { app } = makeApp();
-    for (const header of [`bearer ${TOKEN}`, `BEARER ${TOKEN}`, `Bearer   ${TOKEN}`]) {
-      const res = await app.request(RUNNER_ROUTES.health, { headers: { authorization: header } });
-      expect(res.status).toBe(200);
-    }
+    expect(calls).toEqual([]);
+    expect(upstream).toEqual([]);
   });
 });
 
-describe("runner server routes", () => {
-  it("answers health with the protocol version", async () => {
+describe("health", () => {
+  it("reports the protocol, the probe facts and the artifacts release", async () => {
     const { app } = makeApp();
-    const res = await app.request(RUNNER_ROUTES.health, {
-      headers: { authorization: `Bearer ${TOKEN}` },
-    });
-    // The probe fields are always present — defaulted when no health snapshot
-    // is passed. platformUrl comes from the orchestrator's resolvePlatformApiUrl.
-    expect(await res.json()).toEqual({
+    const body = healthResponseSchema.parse(
+      await (await app.request(RUNNER_ROUTES.health, { headers: AUTH })).json(),
+    );
+    expect(body).toEqual({
       ok: true,
       adapter: "firecracker",
       protocol: RUNNER_PROTOCOL_VERSION,
       initialized: true,
-      platformUrl: "http://10.0.0.1:3000",
-      platformReachable: false,
-      guestPathVerified: null,
-      artifactsVersion: null,
-    });
-  });
-
-  it("includes the boot-time guest-path probe snapshot on health when provided", async () => {
-    const { orchestrator } = fakeOrchestrator();
-    const app = createRunnerApp({
-      orchestrator,
-      token: TOKEN,
-      health: { platformReachable: true, guestPathVerified: false },
-    });
-    const res = await app.request(RUNNER_ROUTES.health, {
-      headers: { authorization: `Bearer ${TOKEN}` },
-    });
-    expect(await res.json()).toEqual({
-      ok: true,
-      adapter: "firecracker",
-      protocol: RUNNER_PROTOCOL_VERSION,
-      initialized: true,
-      platformUrl: "http://10.0.0.1:3000",
       platformReachable: true,
-      guestPathVerified: false,
-      artifactsVersion: null,
+      guestPathVerified: true,
+      artifactsVersion: "1.2.3",
     });
-  });
-
-  it("carries a null guestPathVerified (degraded probe) through the payload", async () => {
-    const { orchestrator } = fakeOrchestrator();
-    const app = createRunnerApp({
-      orchestrator,
-      token: TOKEN,
-      health: { platformReachable: true, guestPathVerified: null },
-    });
-    const res = await app.request(RUNNER_ROUTES.health, {
-      headers: { authorization: `Bearer ${TOKEN}` },
-    });
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(body.guestPathVerified).toBeNull();
-    expect(body.platformReachable).toBe(true);
-  });
-
-  it("reports the installed guest-artifacts release on health", async () => {
-    const { orchestrator } = fakeOrchestrator();
-    const app = createRunnerApp({ orchestrator, token: TOKEN, artifactsVersion: "v1.0.0-beta.67" });
-    const res = await app.request(RUNNER_ROUTES.health, {
-      headers: { authorization: `Bearer ${TOKEN}` },
-    });
-    const body = healthResponseSchema.parse(await res.json());
-    expect(body.artifactsVersion).toBe("v1.0.0-beta.67");
-  });
-
-  it("creates a boundary and forwards the runId", async () => {
-    const { app, calls } = makeApp();
-    const res = await post(app, RUNNER_ROUTES.createBoundary, { runId: "run-1" });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual(BOUNDARY as unknown as Record<string, unknown>);
-    expect(calls).toEqual([{ method: "createIsolationBoundary", args: ["run-1"] }]);
-  });
-
-  it("refuses a boundary body with an unknown field (400, strict body)", async () => {
-    const { app, calls } = makeApp();
-    const res = await post(app, RUNNER_ROUTES.createBoundary, { runId: "run-1", extra: true });
-    expect(res.status).toBe(400);
-    expect(calls).toEqual([]);
-  });
-
-  it("returns 400 with a message summary on an invalid body", async () => {
-    const { app, calls } = makeApp();
-    const res = await post(app, RUNNER_ROUTES.createBoundary, { runId: 42 });
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toContain("runId");
-    // The orchestrator must never see an unvalidated payload.
-    expect(calls).toEqual([]);
-  });
-
-  it("rejects a runId with unsafe filesystem characters (400, before the orchestrator)", async () => {
-    const { app, calls } = makeApp();
-    const res = await post(app, RUNNER_ROUTES.createBoundary, { runId: "../../etc/passwd" });
-    expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: string }).error).toContain("runId");
-    expect(calls).toEqual([]);
-  });
-
-  it("rejects a boundary missing id/name with 400 (before removeIsolationBoundary)", async () => {
-    // The engine dereferences boundary.id (→ guarded rm) and boundary.name
-    // (→ runId) the moment it runs — a body without them must be a clean 400,
-    // never a TypeError 500 deeper in. Loose passthrough still allows extra
-    // fields; only the consumed identity is pinned.
-    const { app, calls } = makeApp();
-    const res = await post(app, RUNNER_ROUTES.removeBoundary, {
-      boundary: { workspace: { kind: "directory" }, sidecarEndpoints: {} },
-    });
-    expect(res.status).toBe(400);
-    expect(calls).toEqual([]);
-  });
-
-  it("rejects a workload spec missing runId/role with 400 (before createWorkload)", async () => {
-    const { app, calls } = makeApp();
-    const res = await post(app, RUNNER_ROUTES.createWorkload, {
-      spec: { resources: { memoryBytes: 1, nanoCpus: 1 } },
-      boundary: BOUNDARY,
-    });
-    expect(res.status).toBe(400);
-    expect(calls).toEqual([]);
-  });
-
-  it("rejects a workload spec whose resources omit memoryBytes/nanoCpus (400, VM sizing key)", async () => {
-    const { app, calls } = makeApp();
-    const res = await post(app, RUNNER_ROUTES.createWorkload, {
-      spec: { runId: "run-1", role: "agent", resources: {} },
-      boundary: BOUNDARY,
-    });
-    expect(res.status).toBe(400);
-    expect(calls).toEqual([]);
-  });
-
-  it("rejects a request body over the size cap with 413 (after auth, before the orchestrator)", async () => {
-    const { app, calls } = makeApp();
-    // A valid-shaped createBoundary body padded past the 4 MiB cap.
-    const res = await post(app, RUNNER_ROUTES.createBoundary, {
-      runId: "run-1",
-      pad: "x".repeat(5 * 1024 * 1024),
-    });
-    expect(res.status).toBe(413);
-    expect(((await res.json()) as { error: string }).error).toContain("too large");
-    expect(calls).toEqual([]);
-  });
-
-  it("maps a replayed boundary creation to 409, not a second allocation", async () => {
-    // Engine contract (see FirecrackerOrchestrator.createIsolationBoundary):
-    // a runId that already owns a boundary throws BoundaryExistsError. The
-    // wire mapping under test: first create 200, replay 409 — never a 200
-    // that would hide the duplicate from the caller.
-    const seen = new Set<string>();
-    const { app } = makeApp({
-      createIsolationBoundary: (runId: string) => {
-        if (seen.has(runId)) return Promise.reject(new BoundaryExistsError(runId));
-        seen.add(runId);
-        return Promise.resolve(BOUNDARY);
-      },
-    });
-    const first = await post(app, RUNNER_ROUTES.createBoundary, { runId: "run-1" });
-    expect(first.status).toBe(200);
-    expect(await first.json()).toEqual(BOUNDARY as unknown as Record<string, unknown>);
-
-    const replay = await post(app, RUNNER_ROUTES.createBoundary, { runId: "run-1" });
-    expect(replay.status).toBe(409);
-    expect(((await replay.json()) as { error: string }).error).toContain("run-1");
-    // Only the first request allocated.
-    expect(seen.size).toBe(1);
-  });
-
-  it("maps an orchestrator error to 500 with the message only", async () => {
-    const { app } = makeApp({
-      createIsolationBoundary: () => Promise.reject(new Error("tap allocation failed")),
-    });
-    const res = await post(app, RUNNER_ROUTES.createBoundary, { runId: "run-1" });
-    expect(res.status).toBe(500);
-    // Exactly the message — no stack, no error class name.
-    expect(await res.json()).toEqual({ error: "tap allocation failed" });
-  });
-
-  it("forwards the sidecar spec verbatim, extra fields included", async () => {
-    const { app, calls } = makeApp();
-    const spec = {
-      runToken: "tok-1",
-      llmProxy: { baseUrl: "https://api.anthropic.com" },
-      futureField: { nested: [1, 2, 3] },
-    };
-    const res = await post(app, RUNNER_ROUTES.createSidecar, {
-      runId: "run-1",
-      boundary: BOUNDARY,
-      spec,
-    });
-    expect(res.status).toBe(200);
-    expect(calls).toEqual([{ method: "createSidecar", args: ["run-1", BOUNDARY, spec] }]);
-  });
-
-  it("long-polls exit: immediate exit answers { done: true, code }", async () => {
-    const { app } = makeApp({ waitForExit: () => Promise.resolve(7) });
-    const res = await post(app, RUNNER_ROUTES.waitForExit, { handle: AGENT_HANDLE });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ done: true, code: 7 });
-  });
-
-  it("long-polls exit: a still-running workload answers { done: false }", async () => {
-    // Never-resolving waitForExit + a 50ms injected window keeps the
-    // test fast without touching the production 45s constant.
-    const { app } = makeApp({ waitForExit: () => new Promise<number>(() => {}) }, 50);
-    const res = await post(app, RUNNER_ROUTES.waitForExit, { handle: AGENT_HANDLE });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ done: false });
-  });
-
-  it("streams logs as NDJSON and honors skip", async () => {
-    const lines = ["l1", "l2", "l3", "l4", "l5"];
-    const { app } = makeApp({
-      streamLogs: async function* (): AsyncGenerator<string> {
-        yield* lines;
-      },
-    });
-    const res = await post(app, RUNNER_ROUTES.streamLogs, { handle: AGENT_HANDLE, skip: 3 });
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toBe("application/x-ndjson");
-    const received = (await res.text())
-      .split("\n")
-      .filter((l) => l.length > 0)
-      .map((l) => (JSON.parse(l) as { line: string }).line);
-    expect(received).toEqual(["l4", "l5"]);
-  });
-
-  it("passes the stop-run result through", async () => {
-    const { app, calls } = makeApp();
-    const res = await post(app, RUNNER_ROUTES.stopRun, { runId: "run-1" });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ result: "stopped" });
-    expect(calls).toEqual([{ method: "stopByRunId", args: ["run-1"] }]);
-  });
-
-  it("reports workload liveness", async () => {
-    const { app, calls } = makeApp();
-    const res = await post(app, RUNNER_ROUTES.workloadStatus, { handle: AGENT_HANDLE });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ running: true });
-    expect(calls).toEqual([{ method: "workloadStatus", args: [AGENT_HANDLE] }]);
   });
 });
 
-const authGet = (app: ReturnType<typeof makeApp>["app"], path: string) =>
-  app.request(path, { headers: { authorization: `Bearer ${TOKEN}` } });
-
-describe("runner server console route", () => {
-  it("serves the console tail with the requested (clamped) byte budget", async () => {
-    let seen: [string, number] | undefined;
-    const { app } = makeApp({
-      readConsole: (id, tailBytes) => {
-        seen = [id, tailBytes];
-        return Promise.resolve(`console for ${id}`);
-      },
-    });
-    const res = await authGet(app, `${workloadConsolePath("run-1")}?tailBytes=999999999`);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/plain");
-    expect(await res.text()).toBe("console for run-1");
-    // Over-cap request is clamped down to the max, never rejected.
-    expect(seen).toEqual(["run-1", CONSOLE_MAX_TAIL_BYTES]);
+describe("POST /v1/sandboxes", () => {
+  it("hands the start spec to the engine verbatim", async () => {
+    const { app, calls } = makeApp();
+    const res = await app.request(RUNNER_ROUTES.startSandbox, post(SPEC));
+    expect(res.status).toBe(204);
+    expect(calls).toEqual([{ method: "startSandbox", arg: SPEC }]);
   });
 
-  it("defaults tailBytes when the query is absent", async () => {
-    let seen: [string, number] | undefined;
-    const { app } = makeApp({
-      readConsole: (id, tailBytes) => {
-        seen = [id, tailBytes];
-        return Promise.resolve("live");
-      },
-    });
-    const res = await authGet(app, workloadConsolePath("run-1"));
-    expect(res.status).toBe(200);
-    expect(seen?.[1]).toBe(64 * 1024);
+  it("refuses an unsafe id, an unknown key or a non-positive lifetime — naming the field, never a value", async () => {
+    const { app, calls } = makeApp();
+    for (const body of [
+      { ...SPEC, id: "../etc" },
+      { ...SPEC, id: "a%2Fb" },
+      { ...SPEC, extra: 1 },
+      { ...SPEC, maxLifetimeSeconds: 0 },
+      { ...SPEC, resources: { memoryBytes: 1.5, nanoCpus: 1 } },
+      { ...SPEC, sidecar: {} },
+    ]) {
+      const res = await app.request(RUNNER_ROUTES.startSandbox, post(body));
+      expect(res.status).toBe(400);
+      expect(await res.text()).not.toContain("run-token-value");
+    }
+    expect(calls).toEqual([]);
   });
 
-  it("404s when neither live nor archived console exists", async () => {
-    const { app } = makeApp({ readConsole: () => Promise.resolve(null) });
-    const res = await authGet(app, workloadConsolePath("run-1"));
+  it("maps a duplicate start to 409", async () => {
+    const { app } = makeApp({
+      startSandbox: async (spec) => {
+        throw new SandboxExistsError(spec.id);
+      },
+    });
+    expect((await app.request(RUNNER_ROUTES.startSandbox, post(SPEC))).status).toBe(409);
+  });
+
+  it("maps a start failure to 500 with a stable code, never the engine's message", async () => {
+    const { app } = makeApp({
+      startSandbox: async () => {
+        throw new Error(
+          "Host command failed (1): mkfs.ext4 /var/lib/appstrate-runner/run_a/config.img",
+        );
+      },
+    });
+    const res = await app.request(RUNNER_ROUTES.startSandbox, post(SPEC));
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { error: string; code: string };
+    expect(body.code).toBe("sandbox_start_failed");
+    expect(body.error).not.toContain("/var/lib");
+    expect(body.error).not.toContain("mkfs");
+  });
+
+  it("maps any other route failure to 500 with a stable code, never the engine's message", async () => {
+    const { app } = makeApp({
+      stopSandbox: async () => {
+        throw new Error("ip link del afc3: /sys/class/net busy");
+      },
+    });
+    const res = await app.request(RUNNER_ROUTES.stopSandbox, post({ id: "run_a" }));
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { error: string; code: string };
+    expect(body.code).toBe("runner_failed");
+    expect(JSON.stringify(body)).not.toContain("/sys/class");
+  });
+
+  it("caps the JSON body", async () => {
+    const { app } = makeApp();
+    const huge = { ...SPEC, sidecar: { runToken: "x".repeat(5 * 1024 * 1024) } };
+    expect((await app.request(RUNNER_ROUTES.startSandbox, post(huge))).status).toBe(413);
+  });
+});
+
+describe("GET /v1/sandboxes", () => {
+  it("answers the ids the engine holds", async () => {
+    const { app, calls } = makeApp();
+    const res = await app.request(RUNNER_ROUTES.listSandboxes, { headers: AUTH });
+    expect(res.status).toBe(200);
+    expect(listSandboxesResponseSchema.parse(await res.json())).toEqual({
+      sandboxes: ["run_a", "run_b"],
+    });
+    expect(calls).toEqual([{ method: "listSandboxes" }]);
+  });
+
+  it("answers a failure, never an empty list, when the engine cannot list", async () => {
+    const { app } = makeApp({
+      listSandboxes: async () => {
+        throw new Error("state dir /var/lib/appstrate-runner unreadable");
+      },
+    });
+    const res = await app.request(RUNNER_ROUTES.listSandboxes, { headers: AUTH });
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.code).toBe("runner_failed");
+    expect(body).not.toHaveProperty("sandboxes");
+    expect(JSON.stringify(body)).not.toContain("/var/lib");
+  });
+});
+
+describe("POST /v1/sandboxes/stop and /reap", () => {
+  it("stops by id — an unknown id is a 204 like a live one", async () => {
+    const { app, calls } = makeApp();
+    expect((await app.request(RUNNER_ROUTES.stopSandbox, post({ id: "run_a" }))).status).toBe(204);
+    expect((await app.request(RUNNER_ROUTES.stopSandbox, post({ id: "never" }))).status).toBe(204);
+    expect(calls).toEqual([
+      { method: "stopSandbox", arg: "run_a" },
+      { method: "stopSandbox", arg: "never" },
+    ]);
+  });
+
+  it("reports how many exited sandboxes it reaped", async () => {
+    const { app } = makeApp();
+    const res = await app.request(RUNNER_ROUTES.reapSandboxes, { method: "POST", headers: AUTH });
+    expect(await res.json()).toEqual({ sandboxes: 3 });
+  });
+});
+
+describe("control relay", () => {
+  it("relays to that sandbox's guest control port only, with the sidecar token and without the daemon token", async () => {
+    const { app, upstream } = makeApp();
+    const res = await app.request("/v1/sandboxes/run_a/control/mcp?x=1", {
+      method: "POST",
+      headers: {
+        ...AUTH,
+        "x-appstrate-sidecar-auth": "sidecar-token-value",
+        host: "10.231.0.6:22",
+        "content-type": "application/json",
+      },
+      body: "{}",
+    });
+    expect(res.status).toBe(200);
+    expect(upstream).toHaveLength(1);
+    expect(upstream[0]!.url).toBe(`${GUEST_A}/mcp?x=1`);
+    const headers = new Headers(upstream[0]!.init.headers);
+    expect(headers.get("x-appstrate-sidecar-auth")).toBe("sidecar-token-value");
+    expect(headers.has("authorization")).toBe(false);
+    expect(headers.has("host")).toBe(false);
+  });
+
+  it("answers 404 for a sandbox the engine does not run, without any upstream request", async () => {
+    const { app, upstream } = makeApp();
+    const res = await app.request("/v1/sandboxes/run_zzz/control/health", { headers: AUTH });
     expect(res.status).toBe(404);
-    expect(((await res.json()) as { error: string }).error).toContain("run-1");
+    expect(upstream).toEqual([]);
   });
 
-  it("rejects a path-traversing id before touching the orchestrator", async () => {
-    let called = false;
-    const { app } = makeApp({
-      readConsole: () => {
-        called = true;
-        return Promise.resolve("nope");
-      },
+  it("opens a fresh guest connection for every relayed request, reusing none", async () => {
+    const { app, upstream } = makeApp();
+    await app.request("/v1/sandboxes/run_a/control/health", { headers: AUTH });
+    await app.request("/v1/sandboxes/run_a/control/health", { headers: AUTH });
+    expect(upstream).toHaveLength(2);
+    for (const call of upstream) {
+      expect((call.init as { keepalive?: boolean }).keepalive).toBe(false);
+    }
+  });
+
+  it("keeps each sandbox on its own guest", async () => {
+    const { app, upstream } = makeApp();
+    await app.request("/v1/sandboxes/run_b/control/health", { headers: AUTH });
+    expect(upstream[0]!.url).toBe(`${GUEST_B}/health`);
+  });
+
+  it("refuses an upgrade and the unrelayed methods", async () => {
+    const { app, upstream } = makeApp();
+    const upgrade = await app.request("/v1/sandboxes/run_a/control/mcp", {
+      headers: { ...AUTH, connection: "Upgrade", upgrade: "websocket" },
     });
-    // `..%2f..` decodes to a traversal attempt — the charset guard rejects it.
-    const res = await authGet(app, "/v1/workloads/..%2f..%2fetc/console");
-    expect(res.status).toBe(400);
-    expect(called).toBe(false);
+    expect(upgrade.status).toBe(400);
+    const trace = await app.request("/v1/sandboxes/run_a/control/mcp", {
+      method: "TRACE",
+      headers: AUTH,
+    });
+    expect(trace.status).toBe(405);
+    expect(upstream).toEqual([]);
   });
 
-  it("requires the bearer token like every other route", async () => {
-    const { app } = makeApp({ readConsole: () => Promise.resolve("secret") });
-    const res = await app.request(workloadConsolePath("run-1"));
-    expect(res.status).toBe(401);
+  it("hands a redirect back instead of following it", async () => {
+    const { app } = makeApp(
+      {},
+      () => new Response(null, { status: 307, headers: { location: "http://10.231.0.6:22/" } }),
+    );
+    const res = await app.request("/v1/sandboxes/run_a/control/health", { headers: AUTH });
+    expect(res.status).toBe(307);
+  });
+});
+
+describe("control relay — raw HTTP request lines", () => {
+  const servers: { stop: (force?: boolean) => unknown }[] = [];
+  afterEach(() => {
+    for (const server of servers.splice(0)) server.stop(true);
+  });
+
+  function serve() {
+    const made = makeApp();
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: made.app.fetch });
+    servers.push(server);
+    return { ...made, port: server.port as number };
+  }
+
+  /** Send raw bytes, return the status line of the first response. */
+  function raw(port: number, bytes: string): Promise<string> {
+    return new Promise((resolve) => {
+      const socket = connect(port, "127.0.0.1", () => socket.write(bytes));
+      let out = "";
+      socket.on("data", (chunk) => {
+        out += chunk.toString();
+      });
+      socket.on("end", () => resolve(out.split("\r\n")[0] ?? ""));
+      socket.on("error", () => resolve(out.split("\r\n")[0] ?? ""));
+      setTimeout(() => socket.end(), 500);
+    });
+  }
+
+  const head = (line: string, extra = "") =>
+    `${line}\r\nHost: guest\r\nAuthorization: Bearer ${TOKEN}\r\n${extra}Connection: close\r\n\r\n`;
+
+  it("ignores the authority of an absolute-form target: the guest is the engine's, not the request's", async () => {
+    const { port, upstream } = serve();
+    await raw(
+      port,
+      head("GET http://169.254.169.254:80/v1/sandboxes/run_a/control/health HTTP/1.1"),
+    );
+    expect(upstream.map((u) => u.url)).toEqual([`${GUEST_A}/health`]);
+  });
+
+  it("refuses an encoded slash or backslash in the sidecar path", async () => {
+    const { port, upstream } = serve();
+    expect(
+      await raw(port, head("GET /v1/sandboxes/run_a/control/a%2F..%2F..%2Fstop HTTP/1.1")),
+    ).toContain("400");
+    expect(await raw(port, head("GET /v1/sandboxes/run_a/control/a%5Cb HTTP/1.1"))).toContain(
+      "400",
+    );
+    expect(upstream).toEqual([]);
+  });
+
+  it("refuses CONNECT", async () => {
+    const { port, upstream } = serve();
+    expect(await raw(port, head("CONNECT 10.231.0.2:22 HTTP/1.1"))).not.toContain("200");
+    expect(upstream).toEqual([]);
+  });
+
+  it("relays one request per request, never a second one smuggled in a chunked body", async () => {
+    const { port, upstream } = serve();
+    const smuggled = "GET /v1/sandboxes/run_b/control/health HTTP/1.1\r\nHost: guest\r\n\r\n";
+    const chunk = `0\r\n\r\n${smuggled}`;
+    await raw(
+      port,
+      `POST /v1/sandboxes/run_a/control/mcp HTTP/1.1\r\nHost: guest\r\nAuthorization: Bearer ${TOKEN}\r\n` +
+        `Content-Length: ${chunk.length}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n${chunk}`,
+    );
+    // Either the server refuses the ambiguous framing, or it relays exactly
+    // the one request — the smuggled one (no daemon token) never reaches a guest.
+    expect(upstream.length).toBeLessThanOrEqual(1);
+    expect(upstream.every((u) => u.url === `${GUEST_A}/mcp`)).toBe(true);
+    for (const u of upstream) {
+      const headers = new Headers(u.init.headers);
+      expect(headers.has("transfer-encoding")).toBe(false);
+      expect(headers.has("content-length")).toBe(false);
+    }
   });
 });

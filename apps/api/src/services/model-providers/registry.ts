@@ -121,8 +121,8 @@ function assertApiKeyShapeProxied(def: ModelProviderDefinition): void {
 }
 
 /**
- * `pi-messages` is what an aliased run's container speaks to its sidecar, never
- * a vendor protocol, whatever the auth mode.
+ * `pi-messages` is pi-ai's vendor-neutral dialect (`ALIAS_CLIENT_API_SHAPE`), never a
+ * vendor protocol: no provider declares it, whatever the auth mode.
  */
 function assertNotAliasClientShape(def: ModelProviderDefinition): void {
   if (isAliasClientShape(def.apiShape)) {

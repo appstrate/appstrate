@@ -195,7 +195,7 @@ interface AgentPackageResult {
  *
  * The returned ZIP is the canonical bundle format (bundle.json root +
  * per-package dirs under `packages/@scope/name/version/`). The
- * container-side loader (`readBundleFromFile` in runtime-pi) parses
+ * loader (`readBundleFromBuffer`, `@appstrate/afps-runtime/bundle`) parses
  * it directly into a {@link Bundle} the PiRunner + resolvers consume.
  * Members are the agent, its skills (`SKILL.md`) and its integrations
  * (`INTEGRATION.md`); see {@link assembleAgentBundle}.

@@ -30,6 +30,8 @@ export type FakeMcpTool =
       description?: string;
       annotations?: ToolAnnotations;
       outputSchema?: Tool["outputSchema"];
+      /** `{ type: "object", properties: {} }` when omitted. */
+      inputSchema?: Tool["inputSchema"];
       result?: CallToolResult;
     };
 
@@ -62,6 +64,13 @@ export interface FakeMcpServerOptions {
   delayedMethod?: string;
   /** Answers requests as `text/event-stream` (legacy era only). */
   sse?: boolean;
+  /** Answers every `tools/call` with this JSON-RPC error instead of calling the tool. */
+  callError?: { code: number; message: string };
+  /**
+   * Holds each request of `method` until `until` settles, calling `arrived` as it is received:
+   * a test orders exchanges by what the server saw, never by a clock.
+   */
+  hold?: { method: string; arrived?: () => void; until: Promise<unknown> };
 }
 
 export interface FakeMcpServer {
@@ -84,7 +93,10 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
     const { result, ...descriptor } =
       typeof tool === "string" ? { name: tool, description: `Tool ${tool}` } : tool;
     return {
-      descriptor: { ...descriptor, inputSchema: { type: "object" as const, properties: {} } },
+      descriptor: {
+        ...descriptor,
+        inputSchema: descriptor.inputSchema ?? { type: "object" as const, properties: {} },
+      },
       handler: async (args: unknown): Promise<CallToolResult> =>
         result ?? { content: [{ type: "text", text: JSON.stringify(args ?? {}) }] },
     };
@@ -114,6 +126,11 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
       authorizations.push(req.headers.get("authorization"));
       methods.push(req.method);
       requests.push({ headers: req.headers, body });
+      const hold = opts.hold;
+      if (hold && body.includes(`"${hold.method}"`)) {
+        hold.arrived?.();
+        await hold.until.catch(() => {});
+      }
       if (opts.delayMs && (!opts.delayedMethod || body.includes(`"${opts.delayedMethod}"`))) {
         await Bun.sleep(opts.delayMs);
       }
@@ -123,6 +140,10 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
           status: opts.rejectStatus ?? 401,
           ...(opts.challenge ? { headers: { "WWW-Authenticate": opts.challenge } } : {}),
         });
+      }
+      const call = body ? (JSON.parse(body) as { id?: unknown; method?: string }) : {};
+      if (opts.callError && call.method === "tools/call") {
+        return Response.json({ jsonrpc: "2.0", id: call.id, error: opts.callError });
       }
       const res = await handle(
         new Request(req.url, {

@@ -16,7 +16,6 @@
 
 import { z } from "zod";
 import { withByteCap } from "@appstrate/core/safe-json";
-import { truncateToolResult } from "@appstrate/afps-runtime/runner";
 
 const KB = 1024;
 
@@ -75,53 +74,6 @@ export const runResultSchema = z
     output: jsonValueSchema.optional(),
   })
   .superRefine(withByteCap(512 * KB));
-
-/** Byte cap of one `run_logs.data` payload. */
-const RUN_LOG_DATA_MAX_BYTES = 32 * KB;
-
-/** `run_logs.data` — per-event payload (progress, result, system events). */
-export const runLogDataSchema = z
-  .record(z.string(), jsonValueSchema)
-  .superRefine(withByteCap(RUN_LOG_DATA_MAX_BYTES));
-
-function jsonBytes(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
-}
-
-/**
- * Fit a `run_logs.data` payload under {@link runLogDataSchema}'s cap instead of
- * losing it. A row over the cap keeps every key; its largest values are cut, in
- * turn, by the runner's own tool-result rule (`truncateToolResult`: a string
- * keeps its head and a `…(truncated, N bytes)` suffix, anything else becomes the
- * `{ __truncated, reason, bytes, limit, preview }` marker) until the row fits.
- * Keeping the keys keeps what a reader pairs and labels rows by (`tool`,
- * `toolCallId`, `isError`, `event`). Only a row that still cannot fit — thousands
- * of keys — becomes a single marker of the whole payload.
- *
- * Truncation, not refusal: this runs inside event ingestion, after the event's
- * sequence is claimed, where refusing would fail an otherwise valid event.
- *
- * Returns `data` itself when it fits. Throws what `JSON.stringify` throws (a
- * cycle, a bigint).
- */
-export function boundRunLogData(data: Record<string, unknown>): Record<string, unknown> {
-  // Replacing one value changes the serialised object by exactly that value's
-  // difference, so the running total stays the payload's true size.
-  let total = jsonBytes(data);
-  if (total <= RUN_LOG_DATA_MAX_BYTES) return data;
-  const bounded: Record<string, unknown> = { ...data };
-  const bySize = Object.keys(bounded)
-    .map((key) => ({ key, bytes: jsonBytes(bounded[key]) }))
-    .sort((a, b) => b.bytes - a.bytes);
-  for (const entry of bySize) {
-    if (total <= RUN_LOG_DATA_MAX_BYTES) return bounded;
-    const cut = truncateToolResult(bounded[entry.key]);
-    total -= entry.bytes - jsonBytes(cut);
-    bounded[entry.key] = cut;
-  }
-  if (total <= RUN_LOG_DATA_MAX_BYTES) return bounded;
-  return truncateToolResult(data, RUN_LOG_DATA_MAX_BYTES) as Record<string, unknown>;
-}
 
 /**
  * `package_persistence.content` — checkpoint / pinned-slot / memory

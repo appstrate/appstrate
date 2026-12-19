@@ -1,0 +1,1723 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The tool sources of a run the platform executes in-process: a remote integration's MCP server
+ * on loopback reached through the credential proxy's core with the run's bound connection, the
+ * platform's own run tools, and the run's access rule.
+ */
+
+import { readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
+import type { RunEvent } from "@appstrate/afps-runtime/types";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { and, eq } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
+import {
+  connectionCalls,
+  integrationToolSnapshots,
+  orgPackageSettings,
+  runs,
+} from "@appstrate/db/schema";
+import type { ResolvedConnectionMap } from "@appstrate/core/integration";
+import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
+import {
+  API_CALLS_IN_FLIGHT_PER_RUN,
+  createLargeResultStore,
+  largeBodyStats,
+} from "@appstrate/runner-pi/large-result";
+import { largeResultFinisher } from "@appstrate/runner-pi/read-resource-tool";
+import { localWorkspacePort, type WorkspacePort } from "@appstrate/runner-pi";
+import { actorFromIds } from "../../../src/lib/actor.ts";
+import { ApiError } from "../../../src/lib/errors.ts";
+import { logger } from "../../../src/lib/logger.ts";
+import { drainAudits } from "../../../src/services/audit.ts";
+import { recordToolSnapshot } from "../../../src/services/integration-tool-snapshots.ts";
+import {
+  openRunToolSources,
+  type OpenRunToolSourcesInput,
+  type RunToolHost,
+} from "../../../src/services/run-loop/tool-sources/index.ts";
+import {
+  assertRunDeclaresIntegration,
+  requireRunBoundConnection,
+} from "../../../src/services/run-integration-access.ts";
+import { activatePackage } from "../../../src/services/space-packages.ts";
+import {
+  openSandboxSession,
+  type SandboxSession,
+} from "../../../src/services/run-loop/sandbox-session.ts";
+import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
+import { startFakeSandbox } from "../../helpers/fake-sandbox.ts";
+import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
+import { getTestApp } from "../../helpers/app.ts";
+import { truncateAll } from "../../helpers/db.ts";
+import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { seedAgent, seedRun } from "../../helpers/seed.ts";
+import {
+  bearerApiKeyAuth,
+  seedProxyConnection,
+  seedProxyIntegration,
+} from "../../helpers/credential-proxy-fixtures.ts";
+import {
+  apiIntegrationManifest,
+  remoteIntegrationManifest,
+} from "../../helpers/integration-manifests.ts";
+import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-server.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
+import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
+import {
+  startFakeMcpServer,
+  type FakeMcpServer,
+  type FakeMcpServerOptions,
+} from "../../helpers/fake-mcp-server.ts";
+
+const TOKEN = "tok-run-loop-SECRET-42";
+const ID = "@acme/docs";
+const AGENT = "@acme/agent";
+
+// Boots what the proxy reads at run time (its limits) as the platform does.
+getTestApp();
+
+let server: FakeMcpServer;
+let restoreEgress: () => void;
+
+// Mutable: the bearer the server accepts can change mid-test.
+const serverOptions: FakeMcpServerOptions = {
+  tools: [
+    "search",
+    "create",
+    "delete",
+    "other",
+    // Declares the argument a `connection` selector reserves.
+    {
+      name: "scoped",
+      inputSchema: { type: "object", properties: { connection: { type: "string" } } },
+    },
+  ],
+  bearer: TOKEN,
+};
+
+beforeAll(() => {
+  restoreEgress = allowLoopbackOAuthEgress();
+  server = startFakeMcpServer(serverOptions);
+});
+
+afterAll(() => {
+  server.stop();
+  restoreEgress();
+});
+
+interface Registered {
+  name: string;
+  execute: (id: string, params: unknown, signal?: AbortSignal) => Promise<unknown>;
+}
+
+let ctx: TestContext;
+let host: RunToolHost;
+let connectionId: string;
+
+async function seedRunFor(
+  declared: string[],
+  origin: "platform" | "remote" = "platform",
+  bindings: Record<string, string> = { [ID]: connectionId },
+  /** `false`: the run's user is deleted since (`user_id` and `end_user_id` NULL). */
+  withActor = true,
+) {
+  await seedAgent({
+    id: AGENT,
+    homeSpaceId: ctx.defaultSpaceId,
+    orgId: ctx.orgId,
+    createdBy: ctx.user.id,
+    draftManifest: {
+      name: AGENT,
+      version: "1.0.0",
+      type: "agent",
+      schema_version: "0.1",
+      display_name: "Run loop agent",
+      dependencies: { integrations: Object.fromEntries(declared.map((id) => [id, "^1.0.0"])) },
+    },
+  });
+  await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, AGENT);
+  const resolvedConnections: ResolvedConnectionMap = Object.fromEntries(
+    Object.entries(bindings).map(([id, bound]) => [
+      id,
+      [
+        {
+          connectionId: bound,
+          source: "member_pin" as const,
+          label: "acct-1",
+          accountId: "acct-1",
+        },
+      ],
+    ]),
+  );
+  const run = await seedRun({
+    packageId: AGENT,
+    orgId: ctx.orgId,
+    spaceId: ctx.defaultSpaceId,
+    ...(withActor ? { userId: ctx.user.id } : {}),
+    status: "running",
+    runOrigin: origin,
+    resolvedConnections,
+  });
+  host = {
+    id: run.id,
+    orgId: ctx.orgId,
+    spaceId: ctx.defaultSpaceId,
+    packageId: AGENT,
+    versionRef: null,
+    userId: withActor ? ctx.user.id : null,
+    endUserId: null,
+    runOrigin: origin,
+    actor: withActor ? actorFromIds(ctx.user.id, null) : null,
+    apiKeyId: null,
+    resolvedConnections,
+    resolvedIntegrationVersions: null,
+  };
+}
+
+const remoteSpec = (overrides: Partial<IntegrationSpawnSpec> = {}): IntegrationSpawnSpec => ({
+  integrationId: ID,
+  namespace: "docs",
+  connection: { id: connectionId, label: "acct-1", accountId: "acct-1" },
+  sourceKind: "remote",
+  manifest: { name: ID, version: "1.0.0", server: { url: server.url } },
+  spawnEnv: {},
+  toolAllowlist: ["search", "create", "delete", "missing"],
+  hiddenTools: ["delete"],
+  blockedTools: ["create"],
+  ...overrides,
+});
+
+/** Opens the sources and registers their tools; returns them with what the caller was told. */
+async function open(
+  specs: IntegrationSpawnSpec[],
+  overrides: Partial<OpenRunToolSourcesInput> = {},
+) {
+  const requiredFailures: Array<{ integrationId: string; error: unknown }> = [];
+  /** Every integration that did not start, required (its error) or not (the run's warning). */
+  const notStarted: Array<{ integrationId: string; error: string }> = [];
+  const sources = await openRunToolSources({
+    host,
+    specs,
+    requiredIntegrationIds: new Set(),
+    signal: new AbortController().signal,
+    emit: (event) => {
+      const read = readTranscriptEntryEvent(event as RunEvent);
+      if (
+        read?.ok &&
+        read.entry.kind === "step" &&
+        read.entry.data.code === "integration_unavailable"
+      ) {
+        notStarted.push({
+          integrationId: String(read.entry.data.integration_id),
+          error: String(read.entry.data.message),
+        });
+      }
+    },
+    connectDeadlineMs: 5_000,
+    finishResult: async (result) => ({
+      content: result.content.map((c) => ({
+        type: "text" as const,
+        text: (c as { text?: string }).text ?? "",
+      })),
+      details: undefined,
+    }),
+    onRequiredFailure: (integrationId, error) => {
+      requiredFailures.push({ integrationId, error });
+      notStarted.push({ integrationId, error: String(error) });
+    },
+    ...overrides,
+  });
+  const tools = new Map<string, Registered>();
+  for (const factory of sources.factories) {
+    void factory({ registerTool: (tool: Registered) => tools.set(tool.name, tool) } as never);
+  }
+  return { sources, tools, requiredFailures, notStarted };
+}
+
+/** The JSON-RPC methods the server received, in order. */
+const rpc = () =>
+  server.requests.map((r) => (JSON.parse(r.body || "{}") as { method?: string }).method);
+
+/** Waits until the server received `method`. */
+async function received(method: string): Promise<void> {
+  for (let i = 0; i < 2_000 && !rpc().includes(method); i++) await Bun.sleep(5);
+  expect(rpc()).toContain(method);
+}
+
+let releaseHold: () => void = () => {};
+/**
+ * Holds the server's answers to `method` until the returned `release` (or `arrivals` of them,
+ * when given) — exchanges ordered by what the server saw, never by a clock.
+ */
+function holdAnswers(method: string, arrivals = Infinity) {
+  let release!: () => void;
+  const until = new Promise<void>((resolve) => (release = resolve));
+  let count = 0;
+  serverOptions.hold = {
+    method,
+    arrived: () => {
+      if (++count >= arrivals) release();
+    },
+    until,
+  };
+  releaseHold = release;
+  return { release, count: () => count };
+}
+
+afterEach(() => {
+  releaseHold();
+  delete serverOptions.hold;
+});
+
+/** The handshake was cut after `initialize`: nothing more went out with the credential. */
+const handshakeCut = () => {
+  expect(rpc()).toContain("initialize");
+  expect(rpc()).not.toContain("notifications/initialized");
+  expect(rpc()).not.toContain("tools/list");
+};
+
+const unavailableOf = async (runId: string) => {
+  const [row] = await db.select({ metadata: runs.metadata }).from(runs).where(eq(runs.id, runId));
+  return (row?.metadata as { unavailable_tools?: unknown[] } | null)?.unavailable_tools ?? [];
+};
+
+beforeEach(async () => {
+  await truncateAll();
+  forgetProtocolEras();
+  serverOptions.bearer = TOKEN;
+  delete serverOptions.callError;
+  server.requests.length = 0;
+  ctx = await createTestContext({ orgSlug: "runloop" });
+  await seedProxyIntegration(
+    ctx,
+    remoteIntegrationManifest({
+      name: ID,
+      url: server.url,
+      tools_policy: { search: {}, create: {}, delete: {}, scoped: {} },
+      auths: { api_key: bearerApiKeyAuth([`${server.origin}/**`]) },
+      hiddenTools: ["delete"],
+    }),
+  );
+  connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+});
+
+describe("remote MCP tool source", () => {
+  it("lists first without a snapshot, applies the selection, and keeps one client for the run", async () => {
+    await seedRunFor([ID]);
+    const { sources, tools } = await open([remoteSpec()]);
+    expect([...sources.toolNames]).toEqual(["docs__search"]);
+    expect(await unavailableOf(host.id)).toEqual([
+      { integration_id: ID, name: "create", reason: "blocked_in_space" },
+      { integration_id: ID, name: "delete", reason: "hidden_tools" },
+      { integration_id: ID, name: "missing", reason: "not_listed" },
+    ]);
+    const search = tools.get("docs__search")!;
+    await search.execute("c1", { q: "a" });
+    await search.execute("c2", { q: "b" });
+    expect(rpc().filter((m) => m === "initialize")).toHaveLength(1);
+    expect(rpc().filter((m) => m === "tools/call")).toHaveLength(2);
+
+    await drainAudits(5_000);
+    const journaled = await db
+      .select({ outcome: connectionCalls.outcome, runId: connectionCalls.runId })
+      .from(connectionCalls)
+      .where(eq(connectionCalls.connectionId, connectionId));
+    // The listing page and the two calls, each the run's.
+    expect(journaled).toHaveLength(3);
+    expect(journaled.every((row) => row.runId === host.id && row.outcome === "200")).toBe(true);
+
+    expect(await unavailableOf(host.id)).toHaveLength(3);
+    const snapshots = await db
+      .select({ tools: integrationToolSnapshots.tools })
+      .from(integrationToolSnapshots)
+      .where(
+        and(
+          eq(integrationToolSnapshots.packageId, ID),
+          eq(integrationToolSnapshots.connectionId, connectionId),
+        ),
+      );
+    expect(snapshots[0]!.tools.map((t) => t.name).sort()).toEqual([
+      "create",
+      "delete",
+      "other",
+      "scoped",
+      "search",
+    ]);
+
+    await sources.close();
+    await expect(search.execute("c3", {})).rejects.toThrow();
+  });
+
+  it("asks the server for none of the selected api_call names: the platform serves them", async () => {
+    await seedRunFor([ID]);
+    const { sources } = await open([
+      remoteSpec({
+        toolAllowlist: ["search", "api_call"],
+        apiCalls: [
+          { authKey: "api_key", toolName: "api_call", authorizedUris: [`${server.url}/**`] },
+        ],
+      }),
+    ]);
+    expect([...sources.toolNames].sort()).toEqual(["docs__api_call", "docs__search"]);
+    // The server lists no `api_call`: it is not reported as a selected tool it does not list.
+    expect(await unavailableOf(host.id)).toEqual([]);
+    await sources.close();
+  });
+
+  it("writes no snapshot for a remote-origin run", async () => {
+    await seedRunFor([ID], "remote");
+    const { sources } = await open([remoteSpec()]);
+    expect([...sources.toolNames]).toEqual(["docs__search"]);
+    expect(await db.select().from(integrationToolSnapshots)).toEqual([]);
+    await sources.close();
+  });
+
+  it("withholds a changed definition the organization has not reviewed", async () => {
+    await seedRunFor([ID]);
+    await recordToolSnapshot({
+      orgId: ctx.orgId,
+      packageId: ID,
+      connectionId,
+      tools: [{ name: "search", description: "An older search", inputSchema: { type: "object" } }],
+      truncated: false,
+    });
+    const { sources, tools } = await open([remoteSpec()]);
+    const search = tools.get("docs__search")!;
+    // The older definition was approved as the declared tool's first; the one listed now waits.
+    await expect(search.execute("c1", {})).rejects.toThrow("(definition_not_approved)");
+    expect(rpc().filter((m) => m === "tools/call")).toHaveLength(0);
+    await sources.close();
+  });
+
+  it("announces the stored snapshot, then returns an approved changed definition once", async () => {
+    await seedRunFor([ID]);
+    // `auto`: the organization approves a changed definition as soon as a listing shows it.
+    await db.insert(orgPackageSettings).values({
+      orgId: ctx.orgId,
+      packageId: ID,
+      toolAdmission: "auto",
+    });
+    await recordToolSnapshot({
+      orgId: ctx.orgId,
+      packageId: ID,
+      connectionId,
+      tools: [{ name: "search", description: "An older search", inputSchema: { type: "object" } }],
+      truncated: false,
+    });
+    const { sources, tools } = await open([remoteSpec()]);
+    expect([...sources.toolNames]).toEqual(["docs__search"]);
+    const search = tools.get("docs__search")!;
+    await expect(search.execute("c1", {})).rejects.toThrow("changed since it was announced");
+    expect(rpc().filter((m) => m === "tools/call")).toHaveLength(0);
+    await search.execute("c2", {});
+    expect(rpc().filter((m) => m === "tools/call")).toHaveLength(1);
+    await sources.close();
+  });
+
+  it("reports a required server that refuses the credential without naming the credential", async () => {
+    await seedRunFor([ID]);
+    const wrong = await seedProxyConnection(
+      ctx,
+      ID,
+      "api_key",
+      { token: "tok-WRONG-SECRET" },
+      "acct-2",
+    );
+    host.resolvedConnections = {
+      [ID]: [{ connectionId: wrong, source: "member_pin", label: "acct-2", accountId: "acct-2" }],
+    };
+    await db
+      .update(runs)
+      .set({ resolvedConnections: host.resolvedConnections })
+      .where(eq(runs.id, host.id));
+    const { sources, requiredFailures } = await open(
+      [remoteSpec({ connection: { id: wrong, label: "acct-2", accountId: "acct-2" } })],
+      { requiredIntegrationIds: new Set([ID]) },
+    );
+    expect(requiredFailures.map((f) => f.integrationId)).toEqual([ID]);
+    const error = String(requiredFailures[0]!.error);
+    expect(error).not.toContain("tok-WRONG-SECRET");
+    expect(error).not.toContain(TOKEN);
+    await sources.close();
+  });
+});
+
+describe("remote MCP tool source: start-up, deadline and close", () => {
+  const journalOf = async (connection: string) => {
+    await drainAudits(5_000);
+    return db
+      .select({ outcome: connectionCalls.outcome })
+      .from(connectionCalls)
+      .where(eq(connectionCalls.connectionId, connection));
+  };
+
+  it("journals a handshake the server refuses at start", async () => {
+    await seedRunFor([ID]);
+    serverOptions.bearer = "only-another-token";
+    const { sources, notStarted } = await open([remoteSpec()]);
+    expect(notStarted.map((f) => f.integrationId)).toEqual([ID]);
+    expect(await journalOf(connectionId)).toEqual([{ outcome: "401" }]);
+    await sources.close();
+  });
+
+  it("stops a handshake past the connect deadline: nothing more goes out with the credential", async () => {
+    await seedRunFor([ID]);
+    const held = holdAnswers("initialize");
+    const { sources, notStarted } = await open([remoteSpec()], { connectDeadlineMs: 2_000 });
+    expect(notStarted.map((f) => f.integrationId)).toEqual([ID]);
+    expect(held.count()).toBe(1);
+    // The server answers only now, after the deadline: the client must send nothing more.
+    held.release();
+    await Bun.sleep(200);
+    handshakeCut();
+    await sources.close();
+  });
+
+  it("stops a handshake in flight when the sources close", async () => {
+    await seedRunFor([ID]);
+    await recordToolSnapshot({
+      orgId: ctx.orgId,
+      packageId: ID,
+      connectionId,
+      tools: [{ name: "search", description: "Tool search", inputSchema: { type: "object" } }],
+      truncated: false,
+    });
+    const held = holdAnswers("initialize");
+    const { sources } = await open([remoteSpec()]);
+    await received("initialize");
+    await sources.close();
+    held.release();
+    await Bun.sleep(200);
+    handshakeCut();
+  });
+
+  it("closes the sessions already opened when the open fails partway", async () => {
+    await seedRunFor([ID]);
+    await recordToolSnapshot({
+      orgId: ctx.orgId,
+      packageId: ID,
+      connectionId,
+      tools: [{ name: "search", description: "Tool search", inputSchema: { type: "object" } }],
+      truncated: false,
+    });
+    const held = holdAnswers("initialize");
+    const undeclared = remoteSpec({
+      integrationId: "@acme/undeclared",
+      namespace: "undeclared",
+      connection: undefined,
+    });
+    const failed = await open([remoteSpec(), undeclared], {
+      requiredIntegrationIds: new Set(["@acme/undeclared"]),
+      onRequiredFailure: () => {
+        throw new Error("required integration failed");
+      },
+    }).catch((e: unknown) => e);
+    expect((failed as Error).message).toBe("required integration failed");
+    held.release();
+    await Bun.sleep(200);
+    expect(rpc()).not.toContain("notifications/initialized");
+    expect(rpc()).not.toContain("tools/list");
+  });
+
+  it("connects the servers listed first concurrently", async () => {
+    const second = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN }, "acct-2");
+    await seedRunFor([ID]);
+    host.resolvedConnections = {
+      [ID]: [
+        { connectionId, source: "member_pin", label: "acct-1", accountId: "acct-1" },
+        { connectionId: second, source: "member_pin", label: "acct-2", accountId: "acct-2" },
+      ],
+    };
+    await db
+      .update(runs)
+      .set({ resolvedConnections: host.resolvedConnections })
+      .where(eq(runs.id, host.id));
+    // Neither handshake is answered before both arrived: a sequential opener meets the deadline
+    // on the first, a concurrent one passes at any machine speed.
+    holdAnswers("initialize", 2);
+    const { sources, notStarted } = await open(
+      [
+        remoteSpec(),
+        remoteSpec({ connection: { id: second, label: "acct-2", accountId: "acct-2" } }),
+      ],
+      { connectDeadlineMs: 3_000 },
+    );
+    expect(notStarted).toEqual([]);
+    expect([...sources.toolNames]).toEqual(["docs__search"]);
+    await sources.close();
+  });
+
+  it("refuses a tool whose real listing declares `connection` under a selector, never calling it", async () => {
+    const second = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN }, "acct-2");
+    await seedRunFor([ID]);
+    host.resolvedConnections = {
+      [ID]: [
+        { connectionId, source: "member_pin", label: "acct-1", accountId: "acct-1" },
+        { connectionId: second, source: "member_pin", label: "acct-2", accountId: "acct-2" },
+      ],
+    };
+    await db
+      .update(runs)
+      .set({ resolvedConnections: host.resolvedConnections })
+      .where(eq(runs.id, host.id));
+    for (const id of [connectionId, second]) {
+      await recordToolSnapshot({
+        orgId: ctx.orgId,
+        packageId: ID,
+        connectionId: id,
+        tools: [{ name: "scoped", description: "Tool scoped", inputSchema: { type: "object" } }],
+        truncated: false,
+      });
+    }
+    const spec = { toolAllowlist: ["scoped"], hiddenTools: [], blockedTools: [] };
+    const { sources, tools } = await open([
+      remoteSpec(spec),
+      remoteSpec({ ...spec, connection: { id: second, label: "acct-2", accountId: "acct-2" } }),
+    ]);
+    const scoped = tools.get("docs__scoped")!;
+    for (const id of ["c1", "c2"]) {
+      await expect(scoped.execute(id, { connection: "acct-1" })).rejects.toThrow(
+        "connection_param_conflict",
+      );
+    }
+    expect(rpc()).not.toContain("tools/call");
+    await sources.close();
+  });
+
+  it("relays the server's own JSON-RPC error text, scrubbed, on a failed call", async () => {
+    await seedRunFor([ID]);
+    const { sources, tools } = await open([remoteSpec()]);
+    serverOptions.callError = {
+      code: -32001,
+      message: "quota exceeded for key sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    };
+    const failed = (await tools
+      .get("docs__search")!
+      .execute("c1", {})
+      .catch((e: unknown) => e)) as Error;
+    expect(failed.message).toContain("quota exceeded for key");
+    expect(failed.message).not.toContain("sk-ant-api03-AAAA");
+    expect(failed.message).not.toContain(TOKEN);
+    await sources.close();
+  });
+});
+
+describe("a run with no actor (its user deleted since)", () => {
+  // The sidecar's credential route refuses such a run every credential, with this message.
+  const NO_ACTOR = "has no actor-scoped connection for this run";
+
+  const journalRows = async () => {
+    await drainAudits(5_000);
+    return db.select().from(connectionCalls);
+  };
+
+  it("refuses a connection's MCP server at start, before any exchange, and journals nothing", async () => {
+    await seedRunFor([ID], "platform", { [ID]: connectionId }, false);
+    const { sources, requiredFailures, notStarted } = await open([remoteSpec()], {
+      requiredIntegrationIds: new Set([ID]),
+    });
+    expect(notStarted.map((f) => [f.integrationId, f.error])).toEqual([
+      [ID, expect.stringContaining(NO_ACTOR)],
+    ]);
+    expect(requiredFailures.map((f) => f.integrationId)).toEqual([ID]);
+    expect(server.requests).toEqual([]);
+    expect(await journalRows()).toEqual([]);
+    await sources.close();
+  });
+
+  it("calls an MCP server that authenticates nothing, journaling no row", async () => {
+    const OPEN = "@acme/open";
+    const open_ = startFakeMcpServer({ tools: ["search"] });
+    try {
+      await seedProxyIntegration(
+        ctx,
+        remoteIntegrationManifest({ name: OPEN, url: open_.url, tools_policy: { search: {} } }),
+      );
+      await seedRunFor([OPEN], "platform", {}, false);
+      const { sources, tools, notStarted } = await open([
+        remoteSpec({
+          integrationId: OPEN,
+          namespace: "open",
+          connection: undefined,
+          manifest: { name: OPEN, version: "1.0.0", server: { url: open_.url } },
+          toolAllowlist: ["search"],
+          hiddenTools: [],
+          blockedTools: [],
+        }),
+      ]);
+      expect(notStarted).toEqual([]);
+      const result = await tools.get("open__search")!.execute("c1", { q: "a" });
+      expect(JSON.stringify(result)).toContain('\\"q\\":\\"a\\"');
+      await sources.close();
+      expect(await journalRows()).toEqual([]);
+    } finally {
+      open_.stop();
+    }
+  });
+});
+
+describe("a run no longer in flight", () => {
+  it("reaches neither a remote server nor a platform tool once finalised", async () => {
+    await seedRunFor([ID]);
+    const { sources, tools } = await open([
+      remoteSpec(),
+      {
+        integrationId: "@appstrate/platform",
+        namespace: "platform",
+        sourceKind: "remote",
+        manifest: {
+          name: "@appstrate/platform",
+          version: "1.0.0",
+          server: { platformEndpoint: true },
+        },
+        spawnEnv: {},
+        toolAllowlist: ["recall_memory"],
+      },
+    ]);
+    await tools.get("docs__search")!.execute("c1", {});
+    await db
+      .update(runs)
+      .set({ status: "failed", sinkClosedAt: new Date() })
+      .where(eq(runs.id, host.id));
+    server.requests.length = 0;
+    await expect(tools.get("docs__search")!.execute("c2", {})).rejects.toThrow("no longer active");
+    expect(rpc()).not.toContain("tools/call");
+    await expect(tools.get("platform__recall_memory")!.execute("c3", {})).rejects.toThrow(
+      "no longer active",
+    );
+    await sources.close();
+  });
+});
+
+describe("remote MCP tool source: a credential refused mid-run", () => {
+  it("fails that call only; the next one opens a new client with the credential as it stands", async () => {
+    await seedRunFor([ID]);
+    const { sources, tools } = await open([remoteSpec()]);
+    const search = tools.get("docs__search")!;
+    await search.execute("c1", {});
+
+    serverOptions.bearer = "rotated-upstream";
+    const refused = await search.execute("c2", {}).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(Error);
+    expect((refused as Error).message).toContain("401");
+    expect((refused as Error).message).not.toContain(TOKEN);
+
+    serverOptions.bearer = TOKEN;
+    await search.execute("c3", {});
+    expect(rpc().filter((m) => m === "initialize")).toHaveLength(2);
+    expect(rpc().filter((m) => m === "tools/call")).toHaveLength(3);
+    await sources.close();
+  });
+});
+
+describe("api_call tool source", () => {
+  const REST = "@acme/rest";
+  let upstream: ReturnType<typeof Bun.serve>;
+  const received: { authorization: string | null; body: string }[] = [];
+  /** The Cookie header of each call to `/items`, `null` when none. */
+  const cookiesSent: (string | null)[] = [];
+  let inFlight = 0;
+  let peakInFlight = 0;
+  let releaseUpstream: () => void = () => {};
+  let holdUpstream: Promise<void> = Promise.resolve();
+  afterEach(() => releaseUpstream());
+
+  beforeAll(() => {
+    upstream = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (req) => {
+        received.push({ authorization: req.headers.get("authorization"), body: await req.text() });
+        const url = new URL(req.url);
+        if (url.pathname === "/login") {
+          // A session cookie, as an upstream that authenticates a session would set it.
+          return Response.json(
+            { logged_in: true },
+            { headers: { "set-cookie": `sid=${url.searchParams.get("sid")}; Path=/` } },
+          );
+        }
+        if (url.pathname === "/items") cookiesSent.push(req.headers.get("cookie"));
+        if (new URL(req.url).pathname === "/broken") {
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                // The headers and a first chunk go out; the body then breaks off.
+                controller.enqueue(new TextEncoder().encode("partial"));
+                setTimeout(() => controller.error(new Error("connection reset")), 50);
+              },
+            }),
+            { headers: { "content-type": "text/plain" } },
+          );
+        }
+        if (new URL(req.url).pathname === "/hold") {
+          inFlight += 1;
+          peakInFlight = Math.max(peakInFlight, inFlight);
+          await holdUpstream;
+          inFlight -= 1;
+          return Response.json({ held: true });
+        }
+        if (new URL(req.url).pathname === "/large-then-hang") {
+          // Over the inline cap, then the body stays open: the call holds a large-body slot.
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array(2 * 1024 * 1024));
+              },
+            }),
+            { headers: { "content-type": "application/octet-stream" } },
+          );
+        }
+        if (new URL(req.url).pathname === "/binary") {
+          return new Response(new Uint8Array(2 * 1024 * 1024).fill(7), {
+            headers: { "content-type": "application/octet-stream" },
+          });
+        }
+        return Response.json({ echoed: true });
+      },
+    });
+  });
+  afterAll(() => upstream.stop(true));
+
+  async function seedRest(): Promise<{ spec: IntegrationSpawnSpec }> {
+    const origin = `http://127.0.0.1:${upstream.port}`;
+    await seedProxyIntegration(
+      ctx,
+      apiIntegrationManifest({
+        name: REST,
+        apiCall: { authKey: "api_key" },
+        auths: { api_key: bearerApiKeyAuth([`${origin}/**`]) },
+      }),
+    );
+    const restConnection = await seedProxyConnection(ctx, REST, "api_key", { token: TOKEN });
+    received.length = 0;
+    return {
+      spec: {
+        integrationId: REST,
+        namespace: "rest",
+        connection: { id: restConnection, label: "acct-1", accountId: "acct-1" },
+        sourceKind: "none",
+        manifest: { name: REST, version: "1.0.0" },
+        spawnEnv: {},
+        apiCalls: [{ authKey: "api_key", toolName: "api_call", authorizedUris: [`${origin}/**`] }],
+      },
+    };
+  }
+
+  it("injects the bound connection's credential, journals the call, and shows no credential", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const { sources, tools } = await open([spec]);
+    expect([...sources.toolNames]).toEqual(["rest__api_call"]);
+    const result = await tools.get("rest__api_call")!.execute("c1", {
+      target: `http://127.0.0.1:${upstream.port}/items`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: '{"a":1}',
+    });
+    expect(JSON.stringify(result)).toContain("echoed");
+    expect(JSON.stringify(result)).not.toContain(TOKEN);
+    expect(received).toEqual([{ authorization: `Bearer ${TOKEN}`, body: '{"a":1}' }]);
+    await drainAudits(5_000);
+    const journaled = await db
+      .select({ runId: connectionCalls.runId, outcome: connectionCalls.outcome })
+      .from(connectionCalls)
+      .where(eq(connectionCalls.connectionId, spec.connection!.id));
+    expect(journaled).toEqual([{ runId: host.id, outcome: "200" }]);
+  });
+
+  it("refuses a finalised run's call before the credential goes out", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const { tools } = await open([spec]);
+    await db
+      .update(runs)
+      .set({ status: "failed", sinkClosedAt: new Date() })
+      .where(eq(runs.id, host.id));
+    await expect(
+      tools
+        .get("rest__api_call")!
+        .execute("c1", { method: "GET", target: `http://127.0.0.1:${upstream.port}/x` }),
+    ).rejects.toThrow("no longer active");
+    expect(received).toEqual([]);
+  });
+
+  it("refuses a body the schema does not admit, non-canonical base64, or one over the cap", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const { tools } = await open([spec]);
+    const call = tools.get("rest__api_call")!;
+    const target = `http://127.0.0.1:${upstream.port}/x`;
+    await expect(call.execute("c1", { target, method: "POST", body: { a: 1 } })).rejects.toThrow(
+      "Invalid api_call arguments",
+    );
+    await expect(
+      call.execute("c2", {
+        target,
+        method: "POST",
+        body: { fromBytes: "AB==", encoding: "base64" },
+      }),
+    ).rejects.toThrow("not standard base64");
+    await expect(
+      call.execute("c3", { target, method: "POST", body: "a".repeat(10 * 1024 * 1024 + 1) }),
+    ).rejects.toThrow("max_request_bytes");
+    expect(received).toEqual([]);
+    await call.execute("c4", {
+      target,
+      method: "POST",
+      body: { fromBytes: "aGk=", encoding: "base64" },
+    });
+    expect(received.map((r) => r.body)).toEqual(["hi"]);
+  });
+
+  it("sends a multipart body of text fields and inline bytes, and refuses one with substituteBody", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const { tools } = await open([spec]);
+    const call = tools.get("rest__api_call")!;
+    const target = `http://127.0.0.1:${upstream.port}/x`;
+    const multipart = [
+      { name: "title", value: "hello" },
+      { name: "file", fromBytes: "aGk=", encoding: "base64", filename: "a.txt" },
+    ];
+    await expect(
+      call.execute("c1", { target, method: "POST", body: { multipart }, substituteBody: true }),
+    ).rejects.toThrow("substituteBody requires a text body");
+    expect(received).toEqual([]);
+    await call.execute("c2", {
+      target,
+      method: "POST",
+      // A caller's multipart Content-Type has no boundary: the serialized body's replaces it.
+      headers: { "Content-Type": "multipart/form-data" },
+      body: { multipart },
+    });
+    expect(received).toHaveLength(1);
+    const sent = received[0]!.body;
+    expect(sent).toContain('Content-Disposition: form-data; name="title"\r\n\r\nhello');
+    expect(sent).toContain('Content-Disposition: form-data; name="file"; filename="a.txt"');
+    expect(sent).toContain("\r\n\r\nhi\r\n");
+  });
+
+  it("journals a response body the upstream breaks off, naming no credential", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const { tools } = await open([spec]);
+    const failed = (await tools
+      .get("rest__api_call")!
+      .execute("c1", { method: "GET", target: `http://127.0.0.1:${upstream.port}/broken` })
+      .catch((e: unknown) => e)) as Error;
+    expect(failed).toBeInstanceOf(Error);
+    expect(failed.message).toContain("upstream_");
+    expect(failed.message).not.toContain(TOKEN);
+    await drainAudits(5_000);
+    const journaled = await db
+      .select({ outcome: connectionCalls.outcome })
+      .from(connectionCalls)
+      .where(eq(connectionCalls.connectionId, spec.connection!.id));
+    expect(journaled.map((row) => row.outcome)).toEqual([failed.message.split(":")[0]!]);
+  });
+
+  it("refuses a run with no actor its call, as a tool error, before the credential goes out", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id }, false);
+    const { tools } = await open([spec]);
+    await expect(
+      tools
+        .get("rest__api_call")!
+        .execute("c1", { method: "GET", target: `http://127.0.0.1:${upstream.port}/x` }),
+    ).rejects.toThrow(`Integration '${REST}' has no actor-scoped connection for this run`);
+    expect(received).toEqual([]);
+    await drainAudits(5_000);
+    expect(await db.select().from(connectionCalls)).toEqual([]);
+  });
+
+  it("routes each call to the connection its `connection` argument names", async () => {
+    const { spec } = await seedRest();
+    const other = await seedProxyConnection(
+      ctx,
+      REST,
+      "api_key",
+      { token: "tok-second-SECRET" },
+      "acct-2",
+    );
+    const first = spec.connection!.id;
+    await seedRunFor([REST], "platform", { [REST]: first });
+    host.resolvedConnections = {
+      [REST]: [
+        { connectionId: first, source: "member_pin", label: "acct-1", accountId: "acct-1" },
+        { connectionId: other, source: "member_pin", label: "acct-2", accountId: "acct-2" },
+      ],
+    };
+    await db
+      .update(runs)
+      .set({ resolvedConnections: host.resolvedConnections })
+      .where(eq(runs.id, host.id));
+    const { sources, tools } = await open([
+      spec,
+      { ...spec, connection: { id: other, label: "acct-2", accountId: "acct-2" } },
+    ]);
+    expect([...sources.toolNames]).toEqual(["rest__api_call"]);
+    const call = tools.get("rest__api_call")!;
+    const target = `http://127.0.0.1:${upstream.port}/items`;
+    await call.execute("c1", { method: "GET", target, connection: "acct-2" });
+    await call.execute("c2", { method: "GET", target, connection: "acct-1" });
+    expect(received.map((r) => r.authorization)).toEqual([
+      "Bearer tok-second-SECRET",
+      `Bearer ${TOKEN}`,
+    ]);
+    await expect(call.execute("c3", { method: "GET", target })).rejects.toThrow(
+      'requires "connection"',
+    );
+    expect(received).toHaveLength(2);
+
+    await drainAudits(5_000);
+    const journaled = await db
+      .select({ connectionId: connectionCalls.connectionId, runId: connectionCalls.runId })
+      .from(connectionCalls)
+      .orderBy(connectionCalls.calledAt);
+    expect(journaled).toEqual([
+      { connectionId: other, runId: host.id },
+      { connectionId: first, runId: host.id },
+    ]);
+  });
+
+  it("names a 2 MB binary response by media type and size, never its bytes", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
+    const { tools } = await open([spec], {
+      finishResult: largeResultFinisher(
+        store.open({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, kind: "run", id: host.id }),
+      ),
+    });
+    const result = (await tools.get("rest__api_call")!.execute("c1", {
+      method: "GET",
+      target: `http://127.0.0.1:${upstream.port}/binary`,
+    })) as { content: unknown[] };
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text:
+          "[Binary content (application/octet-stream, 2097152 bytes) not shown, as there is no " +
+          "workspace here to keep it; ask for a text format if the source has one.]",
+      },
+    ]);
+  });
+
+  it("keeps a run's calls in flight under its ceiling; the others queue and all complete", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const { tools } = await open([spec]);
+    inFlight = 0;
+    peakInFlight = 0;
+    holdUpstream = new Promise((resolve) => (releaseUpstream = resolve));
+    const call = tools.get("rest__api_call")!;
+    const target = `http://127.0.0.1:${upstream.port}/hold`;
+    const calls = Array.from({ length: API_CALLS_IN_FLIGHT_PER_RUN * 2 }, (_, i) =>
+      call.execute(`c${i}`, { method: "GET", target }),
+    );
+    const cancel = new AbortController();
+    const queued = call.execute("queued", { method: "GET", target }, cancel.signal);
+    while (inFlight < API_CALLS_IN_FLIGHT_PER_RUN) await Bun.sleep(5);
+    // The ceiling's worth reached the upstream; the rest wait their turn without being sent.
+    expect(received).toHaveLength(API_CALLS_IN_FLIGHT_PER_RUN);
+    // A waiter whose signal aborts leaves the queue at once, while the ceiling is still held.
+    cancel.abort(new Error("call cancelled"));
+    await expect(queued).rejects.toThrow("call cancelled");
+    releaseUpstream();
+    await Promise.all(calls);
+    expect(received).toHaveLength(API_CALLS_IN_FLIGHT_PER_RUN * 2);
+    expect(peakInFlight).toBe(API_CALLS_IN_FLIGHT_PER_RUN);
+  });
+
+  it("an aborted run frees its queued calls and its large-body slots; nothing more is sent", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const run = new AbortController();
+    const { tools } = await open([spec], { signal: run.signal });
+    inFlight = 0;
+    holdUpstream = new Promise((resolve) => (releaseUpstream = resolve));
+    const call = tools.get("rest__api_call")!;
+    const origin = `http://127.0.0.1:${upstream.port}`;
+    const calls = [
+      call.execute("large", { method: "GET", target: `${origin}/large-then-hang` }),
+      ...Array.from({ length: API_CALLS_IN_FLIGHT_PER_RUN + 1 }, (_, i) =>
+        call.execute(`c${i}`, { method: "GET", target: `${origin}/hold` }),
+      ),
+    ].map((p) =>
+      p.then(
+        () => "settled",
+        (e: unknown) => (e as Error).message,
+      ),
+    );
+    while (largeBodyStats().active === 0 || inFlight < API_CALLS_IN_FLIGHT_PER_RUN - 1) {
+      await Bun.sleep(5);
+    }
+    expect(received).toHaveLength(API_CALLS_IN_FLIGHT_PER_RUN);
+    run.abort(new Error("run stopped"));
+    const outcomes = await Promise.all(calls);
+    expect(outcomes.every((o) => o !== "settled")).toBe(true);
+    expect(largeBodyStats().active).toBe(0);
+    releaseUpstream();
+    await Bun.sleep(50);
+    expect(received).toHaveLength(API_CALLS_IN_FLIGHT_PER_RUN);
+  });
+
+  describe("the run's sticky cookies", () => {
+    const login = (call: Registered, sid: string, extra: Record<string, unknown> = {}) =>
+      call.execute("login", {
+        method: "POST",
+        target: `http://127.0.0.1:${upstream.port}/login?sid=${sid}`,
+        ...extra,
+      });
+    const items = (call: Registered, extra: Record<string, unknown> = {}) =>
+      call.execute("items", {
+        method: "GET",
+        target: `http://127.0.0.1:${upstream.port}/items`,
+        ...extra,
+      });
+
+    it("sends back on the next call of the run, through the same connection, a cookie the upstream set", async () => {
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const { tools } = await open([spec]);
+      cookiesSent.length = 0;
+      const call = tools.get("rest__api_call")!;
+      await login(call, "first-session");
+      await items(call);
+      await items(call);
+      expect(cookiesSent).toEqual(["sid=first-session", "sid=first-session"]);
+    });
+
+    it("never sends one connection's cookie through another connection of the integration", async () => {
+      const { spec } = await seedRest();
+      const other = await seedProxyConnection(
+        ctx,
+        REST,
+        "api_key",
+        { token: "tok-second-SECRET" },
+        "acct-2",
+      );
+      const first = spec.connection!.id;
+      await seedRunFor([REST], "platform", { [REST]: first });
+      host.resolvedConnections = {
+        [REST]: [
+          { connectionId: first, source: "member_pin", label: "acct-1", accountId: "acct-1" },
+          { connectionId: other, source: "member_pin", label: "acct-2", accountId: "acct-2" },
+        ],
+      };
+      await db
+        .update(runs)
+        .set({ resolvedConnections: host.resolvedConnections })
+        .where(eq(runs.id, host.id));
+      const { tools } = await open([
+        spec,
+        { ...spec, connection: { id: other, label: "acct-2", accountId: "acct-2" } },
+      ]);
+      cookiesSent.length = 0;
+      const call = tools.get("rest__api_call")!;
+      await login(call, "acct-1-session", { connection: "acct-1" });
+      await items(call, { connection: "acct-2" });
+      await items(call, { connection: "acct-1" });
+      expect(cookiesSent).toEqual([null, "sid=acct-1-session"]);
+    });
+
+    it("keeps each run's cookies to that run, and releases them when its sources close", async () => {
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const firstRun = host;
+      const second = await seedRun({
+        packageId: AGENT,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        status: "running",
+        runOrigin: "platform",
+        resolvedConnections: firstRun.resolvedConnections,
+      });
+      const a = await open([spec], { host: firstRun });
+      const b = await open([spec], { host: { ...firstRun, id: second.id } });
+      cookiesSent.length = 0;
+      await login(a.tools.get("rest__api_call")!, "run-a-session");
+      await items(b.tools.get("rest__api_call")!);
+      await items(a.tools.get("rest__api_call")!);
+      await a.sources.close();
+      await items(a.tools.get("rest__api_call")!);
+      expect(cookiesSent).toEqual([null, "sid=run-a-session", null]);
+    });
+  });
+
+  describe("through the run's outbound proxy", () => {
+    const PROXY_SECRET = "pr0xy-PASS-77";
+    let proxy: ReturnType<typeof Bun.serve>;
+    const proxied: { url: string; proxyAuthorization: string | null }[] = [];
+
+    beforeAll(() => {
+      // An HTTP forward proxy: absolute-form request line, relayed to the target.
+      proxy = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: async (req) => {
+          proxied.push({
+            url: req.url,
+            proxyAuthorization: req.headers.get("proxy-authorization"),
+          });
+          const headers = new Headers(req.headers);
+          headers.delete("proxy-authorization");
+          const relayed = await fetch(req.url, {
+            method: req.method,
+            headers,
+            body: req.method === "GET" ? undefined : await req.arrayBuffer(),
+          });
+          return new Response(await relayed.arrayBuffer(), {
+            status: relayed.status,
+            headers: { "content-type": relayed.headers.get("content-type") ?? "text/plain" },
+          });
+        },
+      });
+    });
+    afterAll(() => proxy.stop(true));
+    beforeEach(() => {
+      proxied.length = 0;
+    });
+
+    const proxyUrl = () => `http://user:${PROXY_SECRET}@127.0.0.1:${proxy.port}`;
+
+    /** Every log line the API wrote while `run` ran. */
+    async function logsDuring(run: () => Promise<void>): Promise<string> {
+      const lines: unknown[] = [];
+      const spies = (["debug", "info", "warn", "error"] as const).map((level) =>
+        spyOn(logger, level).mockImplementation((...args: unknown[]) => {
+          lines.push(args);
+        }),
+      );
+      try {
+        await run();
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+      return JSON.stringify(lines);
+    }
+
+    it("sends api_call through the proxy, its credentials on the proxy hop only", async () => {
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const { sources, tools } = await open([spec], { proxyUrl: proxyUrl() });
+      const target = `http://127.0.0.1:${upstream.port}/items`;
+      let result: unknown;
+      const logs = await logsDuring(async () => {
+        result = await tools.get("rest__api_call")!.execute("c1", { method: "GET", target });
+      });
+      expect(proxied).toEqual([
+        { url: target, proxyAuthorization: `Basic ${btoa(`user:${PROXY_SECRET}`)}` },
+      ]);
+      // The upstream got the call from the proxy, with the connection's credential.
+      expect(received).toEqual([{ authorization: `Bearer ${TOKEN}`, body: "" }]);
+      expect(JSON.stringify(result)).toContain("echoed");
+      expect(JSON.stringify(result)).not.toContain(PROXY_SECRET);
+      expect(logs).not.toContain(PROXY_SECRET);
+      await sources.close();
+    });
+
+    it("names the proxy nowhere when it cannot be reached", async () => {
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const dead = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+      const deadPort = dead.port;
+      dead.stop(true);
+      const { tools } = await open([spec], {
+        proxyUrl: `http://user:${PROXY_SECRET}@127.0.0.1:${deadPort}`,
+      });
+      let failed: unknown;
+      const logs = await logsDuring(async () => {
+        failed = await tools
+          .get("rest__api_call")!
+          .execute("c1", { method: "GET", target: `http://127.0.0.1:${upstream.port}/x` })
+          .catch((e: unknown) => e);
+      });
+      expect(failed).toBeInstanceOf(Error);
+      expect(
+        JSON.stringify({ message: (failed as Error).message, stack: (failed as Error).stack }),
+      ).not.toContain(PROXY_SECRET);
+      expect(logs).not.toContain(PROXY_SECRET);
+      expect(received).toEqual([]);
+      await drainAudits(5_000);
+      expect(JSON.stringify(await db.select().from(connectionCalls))).not.toContain(PROXY_SECRET);
+    });
+
+    it("reaches a remote MCP server directly, not through the run's proxy", async () => {
+      await seedRunFor([ID]);
+      const { sources, tools } = await open([remoteSpec()], { proxyUrl: proxyUrl() });
+      await tools.get("docs__search")!.execute("c1", { q: "a" });
+      expect(rpc()).toContain("tools/call");
+      expect(proxied).toEqual([]);
+      await sources.close();
+    });
+
+    it("leaves every call direct without a proxy", async () => {
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const { tools } = await open([spec], { proxyUrl: null });
+      await tools
+        .get("rest__api_call")!
+        .execute("c1", { method: "GET", target: `http://127.0.0.1:${upstream.port}/x` });
+      expect(received).toHaveLength(1);
+      expect(proxied).toEqual([]);
+    });
+  });
+
+  it("refuses a call for an integration the running agent does not declare", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([], "platform", { [REST]: spec.connection!.id });
+    const { tools } = await open([spec]);
+    await expect(
+      tools
+        .get("rest__api_call")!
+        .execute("c1", { method: "GET", target: `http://127.0.0.1:${upstream.port}/x` }),
+    ).rejects.toThrow("is not a dependency of the running agent");
+    expect(received).toEqual([]);
+  });
+});
+
+describe("platform tool source", () => {
+  it("serves the run tools in-process, the selection applied", async () => {
+    await seedRunFor([ID]);
+    const { sources } = await open([
+      {
+        integrationId: "@appstrate/platform",
+        namespace: "platform",
+        sourceKind: "remote",
+        manifest: {
+          name: "@appstrate/platform",
+          version: "1.0.0",
+          server: { platformEndpoint: true },
+        },
+        spawnEnv: {},
+        toolAllowlist: ["recall_memory", "nope"],
+      },
+    ]);
+    expect([...sources.toolNames]).toEqual(["platform__recall_memory"]);
+    expect(await unavailableOf(host.id)).toEqual([
+      { integration_id: "@appstrate/platform", name: "nope", reason: "not_listed" },
+    ]);
+    expect(server.requests).toEqual([]);
+  });
+});
+
+describe("run integration access", () => {
+  it("refuses an integration the running agent does not declare", async () => {
+    await seedRunFor([]);
+    const refused = await assertRunDeclaresIntegration(ID, host, host.id).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(ApiError);
+    expect((refused as ApiError).status).toBe(404);
+  });
+
+  it("refuses a connection the run did not bind", async () => {
+    await seedRunFor([ID]);
+    let refused: unknown;
+    try {
+      requireRunBoundConnection(ID, host, host.id, crypto.randomUUID(), "connection");
+    } catch (err) {
+      refused = err;
+    }
+    expect((refused as ApiError).code).toBe("connection_not_in_run");
+  });
+});
+
+describe("exposed tool names", () => {
+  // Real `@scope/name` ids, normalised: none of them is a valid prefix as is.
+  const API = "@recette-r3/api-amont";
+  const NOTES = "@recette-r3/notes-mcp";
+  const PLATFORM = "@appstrate/platform";
+  const PLATFORM_SELECTION = ["log", "note", "pin", "recall_memory", "run_history"];
+  // Two ids whose normalised forms are cut to the same 20 characters.
+  const COLLIDE_ONE = "@recette-r3/collide-alpha-one";
+  const COLLIDE_TWO = "@recette-r3/collide-alpha-two";
+  const PROVIDER_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
+  const NOTES_TOKEN = "tok-notes-SECRET";
+
+  let notes: FakeMcpServer;
+  let restoreSystem: () => void = () => {};
+
+  beforeAll(() => {
+    notes = startFakeMcpServer({ tools: ["search", "gros"], bearer: NOTES_TOKEN });
+  });
+  afterAll(() => notes.stop());
+  afterEach(() => restoreSystem());
+
+  const apiManifest = (name: string) =>
+    apiIntegrationManifest({
+      name,
+      apiCall: { authKey: "api_key" },
+      auths: { api_key: bearerApiKeyAuth(["https://api.example.test/**"]) },
+    });
+
+  /** Seeds the integrations and their connections; returns the run's specs from the real resolver. */
+  async function resolvedSpecs(opts: { apis: string[]; extraApiConnection?: boolean }) {
+    restoreSystem = await installRuntimeBoundSystemPackages();
+    const bindings: ResolvedConnectionMap = {};
+    const bind = (id: string, connection: string, label: string) => {
+      (bindings[id] ??= []).push({
+        connectionId: connection,
+        source: "member_pin",
+        label,
+        accountId: label,
+      });
+    };
+    for (const id of opts.apis) {
+      await seedProxyIntegration(ctx, apiManifest(id));
+      bind(id, await seedProxyConnection(ctx, id, "api_key", { token: TOKEN }), "acct-1");
+    }
+    if (opts.extraApiConnection) {
+      const id = opts.apis[0]!;
+      bind(id, await seedProxyConnection(ctx, id, "api_key", { token: TOKEN }, "acct-2"), "acct-2");
+    }
+    await seedProxyIntegration(
+      ctx,
+      remoteIntegrationManifest({
+        name: NOTES,
+        url: notes.url,
+        tools_policy: { search: {}, gros: {} },
+        auths: { api_key: bearerApiKeyAuth([`${notes.origin}/**`]) },
+      }),
+    );
+    bind(NOTES, await seedProxyConnection(ctx, NOTES, "api_key", { token: NOTES_TOKEN }), "acct-1");
+
+    const declared = [...opts.apis, NOTES, PLATFORM];
+    const { specs, dropped } = await resolveIntegrationSpawns({
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      agentManifest: {
+        schema_version: "0.2",
+        type: "agent",
+        name: AGENT,
+        version: "1.0.0",
+        display_name: "Agent",
+        dependencies: { integrations: Object.fromEntries(declared.map((id) => [id, "^1.0.0"])) },
+        integrations_configuration: {
+          ...Object.fromEntries(opts.apis.map((id) => [id, { tools: ["api_call"] }])),
+          [NOTES]: { tools: ["search", "gros"] },
+          [PLATFORM]: { tools: PLATFORM_SELECTION },
+        },
+      },
+      resolvedConnections: bindings,
+    });
+    expect(dropped).toEqual([]);
+    await seedRunFor(declared);
+    host.resolvedConnections = bindings;
+    await db.update(runs).set({ resolvedConnections: bindings }).where(eq(runs.id, host.id));
+    return specs;
+  }
+
+  const exposed = async (specs: IntegrationSpawnSpec[]) => {
+    const { sources, notStarted } = await open(specs);
+    expect(notStarted).toEqual([]);
+    await sources.close();
+    return [...sources.toolNames].sort();
+  };
+
+  it("exposes api_call, platform and remote MCP tools under their normalised namespaces", async () => {
+    const specs = await resolvedSpecs({ apis: [API] });
+    // The resolver hands the raw package id as the namespace: nothing is normalised before.
+    expect(specs.map((s) => s.namespace).sort()).toEqual([API, PLATFORM, NOTES].sort());
+    const names = await exposed(specs);
+    expect(names.every((name) => PROVIDER_NAME.test(name))).toBe(true);
+    expect(names).toEqual([
+      "appstrate_platform__log",
+      "appstrate_platform__note",
+      "appstrate_platform__pin",
+      "appstrate_platform__recall_memory",
+      "appstrate_platform__run_history",
+      "recette_r3_api_amont__api_call",
+      "recette_r3_notes_mcp__gros",
+      "recette_r3_notes_mcp__search",
+    ]);
+  });
+
+  it("gives two ids that normalise alike distinct namespaces, stable across opens", async () => {
+    const specs = await resolvedSpecs({ apis: [COLLIDE_ONE, COLLIDE_TWO] });
+    const names = await exposed(specs);
+    const apiCalls = names.filter((name) => name.endsWith("__api_call"));
+    expect(new Set(apiCalls).size).toBe(2);
+    expect(names.every((name) => PROVIDER_NAME.test(name))).toBe(true);
+    expect(names).toEqual([
+      "appstrate_platform__log",
+      "appstrate_platform__note",
+      "appstrate_platform__pin",
+      "appstrate_platform__recall_memory",
+      "appstrate_platform__run_history",
+      "recette_r3_collide_a_2__api_call",
+      "recette_r3_collide_a__api_call",
+      "recette_r3_notes_mcp__gros",
+      "recette_r3_notes_mcp__search",
+    ]);
+    // The same plan gets the same names on every open.
+    expect(await exposed(specs)).toEqual(names);
+  });
+
+  it("exposes one name per tool for an integration bound through several connections", async () => {
+    const specs = await resolvedSpecs({ apis: [API], extraApiConnection: true });
+    expect(specs.filter((s) => s.integrationId === API)).toHaveLength(2);
+    const names = await exposed(specs);
+    expect(names.every((name) => PROVIDER_NAME.test(name))).toBe(true);
+    expect(names).toEqual([
+      "appstrate_platform__log",
+      "appstrate_platform__note",
+      "appstrate_platform__pin",
+      "appstrate_platform__recall_memory",
+      "appstrate_platform__run_history",
+      "recette_r3_api_amont__api_call",
+      "recette_r3_notes_mcp__gros",
+      "recette_r3_notes_mcp__search",
+    ]);
+  });
+});
+
+describe("api_upload tool source", () => {
+  const FILES = "@acme/files";
+  const FILE_BYTES = new Uint8Array(300 * 1024).map((_, i) => i % 251);
+  let upstream: ReturnType<typeof Bun.serve>;
+  let dir: string;
+  let workspace: WorkspacePort;
+  const seen: { method: string; authorization: string | null; size: number }[] = [];
+  let stored = 0;
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "appstrate-api-upload-"));
+    workspace = localWorkspacePort(dir);
+    await workspace.write("out/report.bin", FILE_BYTES);
+    // A tus server: a POST opens the session, each PATCH appends its chunk.
+    upstream = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (req) => {
+        const body = new Uint8Array(await req.arrayBuffer());
+        seen.push({
+          method: req.method,
+          authorization: req.headers.get("authorization"),
+          size: body.byteLength,
+        });
+        if (req.method === "POST") {
+          stored = 0;
+          return new Response(null, { status: 201, headers: { location: "/files/1" } });
+        }
+        stored += body.byteLength;
+        return new Response(null, { status: 204, headers: { "upload-offset": String(stored) } });
+      },
+    });
+  });
+  afterAll(() => {
+    upstream.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function seedFiles(protocols: string[]): Promise<IntegrationSpawnSpec> {
+    const origin = `http://127.0.0.1:${upstream.port}`;
+    await seedProxyIntegration(
+      ctx,
+      apiIntegrationManifest({
+        name: FILES,
+        apiCall: { authKey: "api_key", uploadProtocols: protocols },
+        auths: { api_key: bearerApiKeyAuth([`${origin}/**`]) },
+      }),
+    );
+    const bound = await seedProxyConnection(ctx, FILES, "api_key", { token: TOKEN });
+    await seedRunFor([FILES], "platform", { [FILES]: bound });
+    seen.length = 0;
+    return {
+      integrationId: FILES,
+      namespace: "files",
+      connection: { id: bound, label: "acct-1", accountId: "acct-1" },
+      sourceKind: "none",
+      manifest: { name: FILES, version: "1.0.0" },
+      spawnEnv: {},
+      apiCalls: [
+        {
+          authKey: "api_key",
+          toolName: "api_call",
+          authorizedUris: [`${origin}/**`],
+          uploadProtocols: protocols,
+        },
+      ],
+    };
+  }
+
+  /** Opens with the workspace and the finisher a run uses: a failed result throws, as in Pi. */
+  const openWithWorkspace = (spec: IntegrationSpawnSpec) =>
+    open([spec], {
+      workspace,
+      finishResult: largeResultFinisher(
+        createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 }).open({
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          kind: "run",
+          id: host.id,
+        }),
+      ),
+    });
+
+  it("serves api_upload with a workspace, beside its api_call", async () => {
+    const spec = await seedFiles(["tus"]);
+    const { sources } = await open([spec], { workspace });
+    expect([...sources.toolNames].sort()).toEqual(["files__api_call", "files__api_upload"]);
+    await sources.close();
+  });
+
+  it("serves no api_upload without a workspace: only the inline api_call", async () => {
+    const spec = await seedFiles(["tus"]);
+    const { sources } = await open([spec]);
+    expect([...sources.toolNames]).toEqual(["files__api_call"]);
+    await sources.close();
+  });
+
+  it("hides api_upload with its api_call", async () => {
+    const spec = await seedFiles(["tus"]);
+    const { sources } = await open([{ ...spec, hiddenTools: ["api_call"] }], { workspace });
+    expect([...sources.toolNames]).toEqual([]);
+    await sources.close();
+  });
+
+  // The integration's own server lists tools named like the platform's: they never take the
+  // platform's names, with a workspace (`api_upload` served) or without one (it is not).
+  describe("a local server listing tools named api_call and api_upload", () => {
+    const bundle: AppstrateRunPlan["bundle"] = {
+      bundleFormatVersion: "1.0",
+      root: "@acme/agent@1.0.0" as never,
+      packages: new Map(),
+      integrity: "sha256-stub",
+    };
+
+    async function openLocal(
+      toolAllowlist: string[] | undefined,
+      withWorkspace: boolean,
+    ): Promise<{
+      names: string[];
+      tools: Map<string, Registered>;
+      started: IntegrationSpawnSpec[];
+      nativeCalls: string[];
+      close: () => Promise<void>;
+    }> {
+      const { toolAllowlist: _selection, ...spec } = await seedFiles(["tus"]);
+      const fake = startFakeSandbox({
+        tools: { [FILES]: [{ name: "api_call" }, { name: "api_upload" }, { name: "exec" }] },
+      });
+      const started: IntegrationSpawnSpec[] = [];
+      let session: SandboxSession | undefined;
+      const { sources, tools } = await open(
+        [{ ...spec, sourceKind: "local", ...(toolAllowlist ? { toolAllowlist } : {}) }],
+        {
+          ...(withWorkspace ? { workspace } : {}),
+          startSandbox: async (specs) => {
+            started.push(...specs);
+            session = await openSandboxSession({
+              runId: host.id,
+              plan: {
+                bundle,
+                runToken: "run-token",
+                proxyUrl: null,
+                timeout: 60,
+                resources: defaultTestAgentResources(),
+                llmConfig: {
+                  contextWindow: null,
+                  maxTokens: null,
+                } as AppstrateRunPlan["llmConfig"],
+              },
+              specs,
+              signal: new AbortController().signal,
+              backend: fake.backend,
+              connectDeadlineMs: 2_000,
+              bootGraceMs: 0,
+              health: { intervalMs: 60_000 },
+            });
+            return session;
+          },
+        },
+      );
+      return {
+        names: [...sources.toolNames].sort(),
+        tools,
+        started,
+        nativeCalls: fake.calls.map((call) => call.name),
+        close: async () => {
+          await sources.close();
+          await session?.stop();
+          fake.close();
+        },
+      };
+    }
+
+    for (const selection of [["api_call", "api_upload", "exec"], undefined]) {
+      const form = selection ? "a selection naming them" : "every tool selected";
+      it(`serves its api_call and api_upload, never the server's, under ${form}`, async () => {
+        const local = await openLocal(selection, true);
+        try {
+          expect(local.names).toEqual(["files__api_call", "files__api_upload", "files__exec"]);
+          // The sidecar is told to hide them, and asked for none of them.
+          expect(local.started[0]!.hiddenTools).toEqual(["api_call", "api_upload"]);
+          expect(local.started[0]!.toolAllowlist).toEqual(selection ? ["exec"] : undefined);
+          await local.tools
+            .get("files__api_call")!
+            .execute("c1", { method: "GET", target: `http://127.0.0.1:${upstream.port}/files` });
+          expect(seen.map((r) => r.authorization)).toEqual([`Bearer ${TOKEN}`]);
+          expect(local.nativeCalls).toEqual([]);
+        } finally {
+          await local.close();
+        }
+      });
+
+      it(`leaves api_upload unserved without a workspace, the server's included, under ${form}`, async () => {
+        const local = await openLocal(selection, false);
+        try {
+          expect(local.names).toEqual(["files__api_call", "files__exec"]);
+        } finally {
+          await local.close();
+        }
+      });
+    }
+  });
+
+  it("uploads a workspace file in chunks with the bound credential, its bytes never in the result", async () => {
+    const spec = await seedFiles(["tus"]);
+    const { sources, tools } = await openWithWorkspace(spec);
+    const result = await tools.get("files__api_upload")!.execute("u1", {
+      target: `http://127.0.0.1:${upstream.port}/files`,
+      fromFile: "out/report.bin",
+      uploadProtocol: "tus",
+      partSizeBytes: 128 * 1024,
+    });
+    const text = JSON.stringify(result);
+    expect(text).not.toContain(TOKEN);
+    expect(JSON.parse((result as { content: { text: string }[] }).content[0]!.text)).toMatchObject({
+      ok: true,
+    });
+    expect(seen.map((r) => r.method)).toEqual(["POST", "PATCH", "PATCH", "PATCH"]);
+    expect(seen.every((r) => r.authorization === `Bearer ${TOKEN}`)).toBe(true);
+    expect(seen.reduce((n, r) => n + r.size, 0)).toBe(FILE_BYTES.byteLength);
+    // Each chunk is one journaled call of the run's connection.
+    await drainAudits(5_000);
+    const journaled = await db
+      .select({ runId: connectionCalls.runId })
+      .from(connectionCalls)
+      .where(eq(connectionCalls.connectionId, spec.connection!.id));
+    expect(journaled).toHaveLength(4);
+    await sources.close();
+  });
+
+  it("refuses a protocol the integration does not declare, sending nothing", async () => {
+    const spec = await seedFiles(["tus"]);
+    const { sources, tools } = await openWithWorkspace(spec);
+    await expect(
+      tools.get("files__api_upload")!.execute("u1", {
+        target: `http://127.0.0.1:${upstream.port}/files`,
+        fromFile: "out/report.bin",
+        uploadProtocol: "s3-multipart",
+      }),
+    ).rejects.toThrow("not declared by this integration");
+    expect(seen).toEqual([]);
+    await sources.close();
+  });
+});

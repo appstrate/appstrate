@@ -1,129 +1,124 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { beforeAll, describe, expect, it } from "bun:test";
-import type { RunLogEvent } from "@appstrate/shared-types";
-import { activeSubscriberCount, initRealtime } from "../../../src/services/realtime.ts";
+import { describe, expect, it } from "bun:test";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import type { TranscriptStreamParams } from "../../../src/services/transcript-stream.ts";
 import {
-  followRunLogs,
+  followRunTranscript,
   subscribedChannels,
   type RealtimeCaller,
 } from "../../../src/services/realtime-access.ts";
-
-/** The `run_log_insert` LISTEN handler, captured from an injected `listen`. */
-let deliverRunLog: (row: Record<string, unknown>) => void = () => {
-  throw new Error("realtime not initialised");
-};
-
-beforeAll(async () => {
-  await initRealtime(
-    async (channel, handler) => {
-      if (channel === "run_log_insert") {
-        deliverRunLog = (row) => handler(JSON.stringify(row));
-      }
-    },
-    { promise: null, installed: new Set() },
-  );
-});
 
 function caller(overrides: Partial<RealtimeCaller> = {}): RealtimeCaller {
   return {
     scope: { orgId: "org_1", spaceId: "spc_1" },
     actor: { type: "user", id: "user_1" },
-    permissions: new Set(["runs:read", "runs:delete"]),
+    permissions: new Set(["runs:read"]),
     ceilingAllows: () => true,
     ...overrides,
   };
 }
 
-function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    id: 1,
-    run_id: "run_1",
-    org_id: "org_1",
-    space_id: "spc_1",
-    user_id: "user_1",
-    end_user_id: null,
-    type: "progress",
-    level: "info",
-    event: null,
-    message: "working",
-    created_at: "2026-11-12T00:00:00.000Z",
-    ...overrides,
+const step = (id: number): PublicTranscriptEntry => ({
+  id: String(id),
+  turn_id: "run_1",
+  kind: "step",
+  type: "log",
+  level: "info",
+  data: { message: `#${id}` },
+});
+
+/** A stand-in for `startTranscriptStream`: records its params and its stop. */
+function fakeStream() {
+  const state: {
+    params: TranscriptStreamParams[];
+    stops: number;
+    resolveStart: () => void;
+  } = { params: [], stops: 0, resolveStart: () => {} };
+  const start = (params: TranscriptStreamParams) => {
+    state.params.push(params);
+    return new Promise<() => Promise<void>>((resolve) => {
+      state.resolveStart = () =>
+        resolve(async () => {
+          state.stops += 1;
+        });
+    });
   };
+  return { state, start };
 }
 
-/** Let the visibility check's promise chain settle. */
+/** Let the promise chains settle. */
 async function settle(): Promise<void> {
-  for (let i = 0; i < 10; i++) await Promise.resolve();
+  for (let i = 0; i < 20; i++) await Promise.resolve();
 }
 
-describe("followRunLogs", () => {
-  it("delivers the run's own non-debug log frames, then unsubscribes on stop", async () => {
-    const before = activeSubscriberCount();
-    const logs: RunLogEvent[] = [];
-    const stop = followRunLogs(
-      caller(),
-      "run_1",
-      (log) => logs.push(log),
-      async () => true,
-    );
+describe("followRunTranscript", () => {
+  it("streams the run's transcript from its first entry, forwarding entries only, until stopped", async () => {
+    const { state, start } = fakeStream();
+    const entries: PublicTranscriptEntry[] = [];
+    const stop = followRunTranscript(caller(), "run_1", (entry) => entries.push(entry), {
+      mayRead: async () => true,
+      withheld: async () => new Set<"system" | "user">(["user"]),
+      start,
+    });
     await settle();
-    expect(activeSubscriberCount()).toBe(before + 1);
+    expect(state.params).toHaveLength(1);
+    const params = state.params[0]!;
+    expect(params.owner).toEqual({ runId: "run_1" });
+    expect(params.scope).toEqual({ orgId: "org_1" });
+    expect(params.afterId).toBeUndefined();
+    expect([...params.withheld]).toEqual(["user"]);
+    state.resolveStart();
+    await settle();
 
-    deliverRunLog(row({ message: "first" }));
-    // Debug lines stay out even for a caller who may read them on the SSE stream.
-    deliverRunLog(row({ id: 2, level: "debug", message: "debug" }));
-    deliverRunLog(row({ id: 3, run_id: "run_other", message: "other run" }));
-    deliverRunLog(row({ id: 4, user_id: "user_2", message: "someone else's" }));
-    expect(logs.map((l) => l.message)).toEqual(["first"]);
+    params.send({ event: "entry", data: step(1) });
+    params.send({ event: "settled", data: { turn_id: "run_1", message: "m" } });
+    params.send({ event: "ping", data: "" });
+    params.send({ event: "entry", data: step(4) });
+    expect(entries.map((e) => e.id)).toEqual(["1", "4"]);
 
     stop();
-    expect(activeSubscriberCount()).toBe(before);
-    deliverRunLog(row({ id: 5, message: "after stop" }));
-    expect(logs).toHaveLength(1);
+    await settle();
+    expect(state.stops).toBe(1);
+    params.send({ event: "entry", data: step(5) });
+    expect(entries).toHaveLength(2);
   });
 
-  it("registers nothing when stopped before the visibility check resolves", async () => {
-    const before = activeSubscriberCount();
+  it("stops a stream that was still starting when stopped", async () => {
+    const { state, start } = fakeStream();
+    const stop = followRunTranscript(caller(), "run_1", () => {}, {
+      mayRead: async () => true,
+      withheld: async () => new Set<"system" | "user">(["user"]),
+      start,
+    });
+    await settle();
+    stop();
+    state.resolveStart();
+    await settle();
+    expect(state.stops).toBe(1);
+  });
+
+  it("starts nothing when stopped before the read rule answers", async () => {
+    const { state, start } = fakeStream();
     let allow: (allowed: boolean) => void = () => {};
-    const stop = followRunLogs(
-      caller(),
-      "run_1",
-      () => {},
-      () => new Promise<boolean>((resolve) => (allow = resolve)),
-    );
+    const stop = followRunTranscript(caller(), "run_1", () => {}, {
+      mayRead: () => new Promise<boolean>((resolve) => (allow = resolve)),
+      start,
+    });
     stop();
     allow(true);
     await settle();
-    expect(activeSubscriberCount()).toBe(before);
+    expect(state.params).toHaveLength(0);
   });
 
-  it("registers nothing for a run the caller may not read", async () => {
-    const before = activeSubscriberCount();
-    const stop = followRunLogs(
-      caller(),
-      "run_1",
-      () => {},
-      async () => false,
-    );
+  it("starts nothing for a run the caller may not read", async () => {
+    const { state, start } = fakeStream();
+    const stop = followRunTranscript(caller(), "run_1", () => {}, {
+      mayRead: async () => false,
+      start,
+    });
     await settle();
-    expect(activeSubscriberCount()).toBe(before);
-    stop();
-  });
-
-  it("asks nothing for a caller who may not receive `run_log`", async () => {
-    let asked = false;
-    const stop = followRunLogs(
-      caller({ permissions: new Set(["agents:run"]) }),
-      "run_1",
-      () => {},
-      async () => {
-        asked = true;
-        return true;
-      },
-    );
-    await settle();
-    expect(asked).toBe(false);
+    expect(state.params).toHaveLength(0);
     stop();
   });
 });
@@ -135,7 +130,7 @@ describe("subscribedChannels", () => {
         caller({ permissions: new Set(["runs:read"]), ceilingAllows: () => false }),
         undefined,
       ),
-    ]).toEqual(["run_update", "run_log", "run_metric"]);
-    expect([...subscribedChannels(caller(), new Set(["run_log"]))]).toEqual(["run_log"]);
+    ]).toEqual(["run_update", "run_metric"]);
+    expect([...subscribedChannels(caller(), new Set(["run_metric"]))]).toEqual(["run_metric"]);
   });
 });

@@ -20,6 +20,7 @@ import {
   launchReadinessSpace,
   launchWarningsToast,
   noneChosenBy,
+  skillScriptsToast,
   warnedIntegrationIds,
   type LaunchWarning,
 } from "../launch-warnings.ts";
@@ -371,5 +372,35 @@ describe("isViewersLaunch", () => {
     // An end-user's schedule names no member.
     expect(isViewersLaunch({ kind: "schedule", userId: null }, "usr_me")).toBe(false);
     expect(isViewersLaunch({ kind: "schedule", userId: null }, undefined)).toBe(false);
+  });
+});
+
+describe("skillScriptsToast", () => {
+  const skill = (id: string): LaunchWarning => ({
+    field: `skills.${id}`,
+    code: "skill_scripts_need_sandbox",
+    message: "no sandbox",
+  });
+
+  it("names each skill whose scripts the run cannot execute, once", async () => {
+    await i18n.changeLanguage("fr");
+    expect(skillScriptsToast([skill("@acme/pdf"), skill("@acme/pdf")], true)).toEqual({
+      message: "Le skill @acme/pdf ne peut pas exécuter ses scripts",
+      description:
+        "Cet agent s'exécute sans sandbox : déclarez l'intégration Sandbox pour que le skill puisse lancer ses scripts.",
+    });
+  });
+
+  it("tells an instance without a sandbox that the scripts cannot run here, not to declare one", async () => {
+    await i18n.changeLanguage("fr");
+    expect(skillScriptsToast([skill("@acme/pdf")], false)?.description).toBe(
+      "Cette instance n'a pas de sandbox : le skill s'exécute sans ses scripts.",
+    );
+  });
+
+  it("says nothing without such a warning, and leaves it out of the integrations' toast", () => {
+    const warnings = [warning("@acme/gmail"), skill("@acme/pdf")];
+    expect(skillScriptsToast([warning("@acme/gmail")], true)).toBeNull();
+    expect(warnedIntegrationIds(warnings)).toEqual(["@acme/gmail"]);
   });
 });

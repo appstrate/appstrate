@@ -48,6 +48,7 @@ export interface PiChatSession extends PiChatToolLoopSession {
    */
   subscribe(cb: (event: unknown) => void): () => void;
   abort?(): Promise<void>;
+  dispose?(): void;
 }
 
 interface StepCapController {

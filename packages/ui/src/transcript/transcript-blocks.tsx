@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * How each block of a transcript is drawn, whoever lays the blocks out: the virtualised
+ * `TranscriptView` (the run Journal, the chat's run panel) and the flat `TranscriptBlocks` (a chat
+ * reply inside assistant-ui's message, a nested run on its rail). One rule for all; what a host
+ * adds goes through its {@link TranscriptSlots}, never a second renderer.
+ */
+
+import * as React from "react";
+import { cn } from "../cn.ts";
+import { ActivityGroup, type ActivityGroupProps } from "./activity-group.tsx";
+import { MessageBlock } from "./message-block.tsx";
+import { NestedRunBlock, type NestedRunBlockProps } from "./nested-run.tsx";
+import { ReasoningBlock } from "./reasoning-block.tsx";
+import { runCallOf } from "./run-call.ts";
+import { StepRow, StepsGroup } from "./step-row.tsx";
+import type { AgentGlyph } from "./subject-glyph.tsx";
+import { SystemInstructionsBlock } from "./system-instructions-block.tsx";
+import { ToolCallLine, type ToolCallLineProps } from "./tool-call-line.tsx";
+import {
+  activityRunning,
+  itemHoldsEntry,
+  openBlocks,
+  type ActivityBlock,
+  type MessageItem,
+  type TranscriptBlock,
+  type TranscriptItem,
+  type ToolCallItem,
+} from "./transcript-rows.ts";
+
+/** What a host draws in place of, or around, the shared lines. Each is optional. */
+export interface TranscriptSlots {
+  /**
+   * A text the model wrote (the chat's own answer: assistant-ui's streamed part). Default:
+   * {@link MessageBlock}, markdown through the app's renderer.
+   */
+  text?: (item: MessageItem) => React.ReactNode;
+  /** A call's line, given the props of the default one to pass on, extend or wrap. */
+  toolLine?: (props: ToolCallLineProps) => React.ReactNode;
+  /** What a call keeps in view whatever its activity's fold (a connect card, a created package). */
+  breakout?: (item: ToolCallItem) => React.ReactNode;
+  /** The running activity's lead and what follows its label (the chat's status region, its clock). */
+  activity?: (
+    block: ActivityBlock,
+    running: boolean,
+  ) => Pick<ActivityGroupProps, "lead" | "runningTrailing"> | undefined;
+  /**
+   * A call naming a run, given the props of the default block to pass on with what the host says
+   * of the run (its live status, its link, its files); `tail`: the transcript's last block.
+   */
+  run?: (props: NestedRunBlockProps, tail: boolean) => React.ReactNode;
+}
+
+export interface BlockRendering {
+  /** What the reader opened or closed, by block or item id; the rest follows {@link openBlocks}. */
+  open: Readonly<Record<string, boolean>>;
+  onOpenChange: (id: string, open: boolean) => void;
+  /** The transcript still grows: its last block is what it is on. */
+  running: boolean;
+  focusEntryId?: string | null | undefined;
+  itemActions?: ((item: TranscriptItem) => React.ReactNode) | undefined;
+  agentGlyph?: AgentGlyph | undefined;
+  slots?: TranscriptSlots | undefined;
+}
+
+/** The function drawing one block of `blocks`. */
+export function blockRenderer(
+  blocks: readonly TranscriptBlock[],
+  state: BlockRendering,
+): (block: TranscriptBlock) => React.ReactNode {
+  const { open, onOpenChange, running, focusEntryId, itemActions, agentGlyph, slots } = state;
+  const opened = openBlocks(blocks, { open, running, focusEntryId });
+  const tail = blocks[blocks.length - 1];
+
+  const itemOpen = (item: TranscriptItem) =>
+    open[item.id] ??
+    (!!focusEntryId &&
+      (item.kind === "tool" || (item.kind === "message" && item.role === "system")) &&
+      itemHoldsEntry(item, focusEntryId));
+
+  const line = (item: TranscriptItem, body: React.ReactNode) => (
+    <div
+      data-entry-id={item.entryId ?? undefined}
+      className={cn(
+        "group/line flex min-w-0 items-start gap-2 rounded-md",
+        focusEntryId && itemHoldsEntry(item, focusEntryId) && "bg-accent/60",
+      )}
+    >
+      <div className="min-w-0 flex-1">{body}</div>
+      {itemActions ? (
+        <div className="desktop-pointer:opacity-0 desktop-pointer:group-hover/line:opacity-100 desktop-pointer:group-focus-within/line:opacity-100 flex shrink-0 items-center">
+          {itemActions(item)}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  const toolLine = (item: ToolCallItem) => {
+    const props: ToolCallLineProps = {
+      item,
+      open: itemOpen(item),
+      onOpenChange: (next) => onOpenChange(item.id, next),
+      agentGlyph,
+    };
+    return slots?.toolLine ? slots.toolLine(props) : <ToolCallLine {...props} />;
+  };
+
+  const renderItem = (item: TranscriptItem, isTail = false): React.ReactNode => {
+    switch (item.kind) {
+      case "message":
+        if (item.role === "system") {
+          return line(
+            item,
+            <SystemInstructionsBlock
+              item={item}
+              open={itemOpen(item)}
+              onOpenChange={(next) => onOpenChange(item.id, next)}
+            />,
+          );
+        }
+        return line(
+          item,
+          item.role === "assistant" && slots?.text ? (
+            slots.text(item)
+          ) : (
+            <MessageBlock item={item} />
+          ),
+        );
+      case "reasoning":
+        return line(
+          item,
+          <ReasoningBlock
+            item={item}
+            open={itemOpen(item)}
+            onOpenChange={(next) => onOpenChange(item.id, next)}
+          />,
+        );
+      case "tool": {
+        const call = runCallOf(item);
+        if (!call) return line(item, toolLine(item));
+        const props: NestedRunBlockProps = {
+          item,
+          call,
+          open: open[item.id],
+          onOpenChange: (next) => onOpenChange(item.id, next),
+          aroundRunning: running,
+          breakout: slots?.breakout?.(item),
+          agentGlyph,
+        };
+        return line(item, slots?.run ? slots.run(props, isTail) : <NestedRunBlock {...props} />);
+      }
+      case "step":
+        return line(item, <StepRow item={item} />);
+    }
+  };
+
+  return (block) => {
+    switch (block.kind) {
+      case "activity": {
+        const blockRunning = activityRunning(block.items) || (running && block === tail);
+        const breakouts = slots?.breakout
+          ? block.items.flatMap((item) => {
+              if (item.kind !== "tool") return [];
+              const node = slots.breakout!(item);
+              return node ? [<React.Fragment key={item.id}>{node}</React.Fragment>] : [];
+            })
+          : [];
+        return (
+          <ActivityGroup
+            block={block}
+            open={opened.has(block.id)}
+            onOpenChange={(next) => onOpenChange(block.id, next)}
+            renderItem={(item) => renderItem(item)}
+            running={blockRunning}
+            {...slots?.activity?.(block, blockRunning)}
+            breakout={breakouts.length > 0 ? breakouts : null}
+            agentGlyph={agentGlyph}
+          />
+        );
+      }
+      case "steps":
+        return (
+          <StepsGroup
+            block={block}
+            open={opened.has(block.id)}
+            onOpenChange={(next) => onOpenChange(block.id, next)}
+            renderItem={(item) => renderItem(item)}
+          />
+        );
+      default:
+        return renderItem(block, block === tail);
+    }
+  };
+}

@@ -2,10 +2,9 @@
 
 /**
  * Image-reference parsing and the version-trio rule the env schema enforces at
- * boot: the platform, `PI_IMAGE` and `SIDECAR_IMAGE` must ship from the same
- * release, or the deployment boots fine and then fails runs with an opaque
- * upstream error naming none of the three (#1195 for the pi/sidecar pair,
- * #1177 for the platform ↔ runtime container boundary).
+ * boot: the platform, `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` must ship from the
+ * same release, or the deployment boots fine and then fails runs with an
+ * opaque error naming none of the three.
  *
  * This is the full case table for the rule — `packages/env/test/index.test.ts`
  * keeps only the two cases that prove the wiring, because a table maintained in
@@ -31,43 +30,43 @@
 import { describe, it, expect } from "bun:test";
 import { parseImageRef, findRuntimeImageTagMismatch, releaseVersion } from "../src/image-ref.ts";
 
-const PI = "ghcr.io/appstrate/appstrate-pi";
+const RUNNER = "ghcr.io/appstrate/appstrate-mcp-runner-pi";
 const SIDECAR = "ghcr.io/appstrate/appstrate-sidecar";
 
 describe("parseImageRef", () => {
   it("defaults a bare repository to :latest", () => {
-    expect(parseImageRef("appstrate-pi")).toEqual({
-      repository: "appstrate-pi",
+    expect(parseImageRef("appstrate-sidecar")).toEqual({
+      repository: "appstrate-sidecar",
       tag: "latest",
       digest: undefined,
     });
   });
 
   it("splits an explicit tag", () => {
-    expect(parseImageRef(`${PI}:1.0.0-beta.49`)).toEqual({
-      repository: PI,
+    expect(parseImageRef(`${RUNNER}:1.0.0-beta.49`)).toEqual({
+      repository: RUNNER,
       tag: "1.0.0-beta.49",
       digest: undefined,
     });
   });
 
   it("does not mistake a registry port for a tag", () => {
-    expect(parseImageRef("localhost:5000/appstrate-pi")).toEqual({
-      repository: "localhost:5000/appstrate-pi",
+    expect(parseImageRef("localhost:5000/appstrate-sidecar")).toEqual({
+      repository: "localhost:5000/appstrate-sidecar",
       tag: "latest",
       digest: undefined,
     });
-    expect(parseImageRef("localhost:5000/appstrate-pi:dev")).toEqual({
-      repository: "localhost:5000/appstrate-pi",
+    expect(parseImageRef("localhost:5000/appstrate-sidecar:dev")).toEqual({
+      repository: "localhost:5000/appstrate-sidecar",
       tag: "dev",
       digest: undefined,
     });
   });
 
   it("leaves a digest-pinned ref without an invented tag", () => {
-    const ref = `${PI}@sha256:${"a".repeat(64)}`;
+    const ref = `${RUNNER}@sha256:${"a".repeat(64)}`;
     expect(parseImageRef(ref)).toEqual({
-      repository: PI,
+      repository: RUNNER,
       tag: undefined,
       digest: `sha256:${"a".repeat(64)}`,
     });
@@ -81,7 +80,7 @@ describe("findRuntimeImageTagMismatch — the trio agrees", () => {
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: "v1.0.0-beta.51",
-        piImage: `${PI}:1.0.0-beta.51`,
+        runnerImage: `${RUNNER}:1.0.0-beta.51`,
         sidecarImage: `${SIDECAR}:1.0.0-beta.51`,
       }),
     ).toBeNull();
@@ -91,7 +90,7 @@ describe("findRuntimeImageTagMismatch — the trio agrees", () => {
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: "1.0.0-beta.51",
-        piImage: `${PI}:1.0.0-beta.51`,
+        runnerImage: `${RUNNER}:1.0.0-beta.51`,
         sidecarImage: `${SIDECAR}:1.0.0-beta.51`,
       }),
     ).toBeNull();
@@ -103,7 +102,7 @@ describe("findRuntimeImageTagMismatch — the trio agrees", () => {
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: "vnext",
-        piImage: `${PI}:vnext`,
+        runnerImage: `${RUNNER}:vnext`,
         sidecarImage: `${SIDECAR}:vnext`,
       }),
     ).toBeNull();
@@ -116,14 +115,14 @@ describe("findRuntimeImageTagMismatch — the trio agrees", () => {
 describe("findRuntimeImageTagMismatch — the platform's stamp is not a version", () => {
   it("accepts the health-container e2e trio (APP_VERSION=health-container-e2e, images :local)", () => {
     // scripts/health-container-e2e.sh builds with
-    // `--build-arg APP_VERSION=health-container-e2e` and points PI_IMAGE /
-    // SIDECAR_IMAGE at `appstrate-health-e2e:local`
+    // `--build-arg APP_VERSION=health-container-e2e` and points SIDECAR_IMAGE /
+    // RUNNER_IMAGE_PI at `appstrate-health-e2e:local`
     // (test/setup/docker-compose.health-e2e.yml). Comparing a build stamp
     // against a tag from a different namespace can only ever fail.
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: "health-container-e2e",
-        piImage: "appstrate-health-e2e:local",
+        runnerImage: "appstrate-health-e2e:local",
         sidecarImage: "appstrate-health-e2e:local",
       }),
     ).toBeNull();
@@ -133,12 +132,12 @@ describe("findRuntimeImageTagMismatch — the platform's stamp is not a version"
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: "health-container-e2e",
-        piImage: "appstrate-health-e2e:local",
+        runnerImage: "appstrate-health-e2e:local",
         sidecarImage: `${SIDECAR}:1.0.0-beta.51`,
       }),
     ).toEqual({
       platformVersion: undefined,
-      piTag: "local",
+      runnerTag: "local",
       sidecarTag: "1.0.0-beta.51",
       oddOneOut: undefined,
     });
@@ -163,7 +162,7 @@ describe("findRuntimeImageTagMismatch — the images are on an alias tag family"
       expect(
         findRuntimeImageTagMismatch({
           platformVersion: PLATFORM,
-          piImage: `${PI}:${tag}`,
+          runnerImage: `${RUNNER}:${tag}`,
           sidecarImage: `${SIDECAR}:${tag}`,
         }),
       ).toBeNull();
@@ -177,12 +176,12 @@ describe("findRuntimeImageTagMismatch — the images are on an alias tag family"
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: PLATFORM,
-        piImage: `${PI}:latest`,
+        runnerImage: `${RUNNER}:latest`,
         sidecarImage: `${SIDECAR}:sha-abc1234`,
       }),
     ).toEqual({
       platformVersion: undefined,
-      piTag: "latest",
+      runnerTag: "latest",
       sidecarTag: "sha-abc1234",
       oddOneOut: undefined,
     });
@@ -197,12 +196,12 @@ describe("findRuntimeImageTagMismatch — the platform is in the comparison", ()
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: "v1.0.0-beta.52",
-        piImage: `${PI}:1.0.0-beta.51`,
+        runnerImage: `${RUNNER}:1.0.0-beta.51`,
         sidecarImage: `${SIDECAR}:1.0.0-beta.51`,
       }),
     ).toEqual({
       platformVersion: "1.0.0-beta.52",
-      piTag: "1.0.0-beta.51",
+      runnerTag: "1.0.0-beta.51",
       sidecarTag: "1.0.0-beta.51",
       // The platform is what stands alone; the fix is to move both images.
       oddOneOut: "platform",
@@ -213,7 +212,7 @@ describe("findRuntimeImageTagMismatch — the platform is in the comparison", ()
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: "v1.0.0-beta.51",
-        piImage: `${PI}:1.0.0-beta.52`,
+        runnerImage: `${RUNNER}:1.0.0-beta.52`,
         sidecarImage: `${SIDECAR}:1.0.0-beta.52`,
       })?.oddOneOut,
     ).toBe("platform");
@@ -223,14 +222,14 @@ describe("findRuntimeImageTagMismatch — the platform is in the comparison", ()
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: "v1.0.0-beta.52",
-        piImage: `${PI}:1.0.0-beta.51`,
+        runnerImage: `${RUNNER}:1.0.0-beta.51`,
         sidecarImage: `${SIDECAR}:1.0.0-beta.52`,
       }),
     ).toEqual({
       platformVersion: "1.0.0-beta.52",
-      piTag: "1.0.0-beta.51",
+      runnerTag: "1.0.0-beta.51",
       sidecarTag: "1.0.0-beta.52",
-      oddOneOut: "pi",
+      oddOneOut: "runner",
     });
   });
 
@@ -238,7 +237,7 @@ describe("findRuntimeImageTagMismatch — the platform is in the comparison", ()
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: "v1.0.0-beta.52",
-        piImage: `${PI}:1.0.0-beta.51`,
+        runnerImage: `${RUNNER}:1.0.0-beta.51`,
         sidecarImage: `${SIDECAR}:1.0.0-beta.50`,
       })?.oddOneOut,
     ).toBeUndefined();
@@ -258,7 +257,7 @@ describe("findRuntimeImageTagMismatch — the platform is in the comparison", ()
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: "v1.0.0-beta.52",
-        piImage: "appstrate-pi:latest",
+        runnerImage: "appstrate-mcp-runner-pi:latest",
         sidecarImage: "appstrate-sidecar:latest",
       }),
     ).toBeNull();
@@ -270,7 +269,7 @@ describe("findRuntimeImageTagMismatch — the platform drops out", () => {
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: undefined,
-        piImage: "appstrate-pi",
+        runnerImage: "appstrate-mcp-runner-pi",
         sidecarImage: "appstrate-sidecar",
       }),
     ).toBeNull();
@@ -282,7 +281,7 @@ describe("findRuntimeImageTagMismatch — the platform drops out", () => {
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: "dev",
-        piImage: "appstrate-pi:latest",
+        runnerImage: "appstrate-mcp-runner-pi:latest",
         sidecarImage: "appstrate-sidecar:latest",
       }),
     ).toBeNull();
@@ -292,7 +291,7 @@ describe("findRuntimeImageTagMismatch — the platform drops out", () => {
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: "  ",
-        piImage: `${PI}:1.0.0-beta.51`,
+        runnerImage: `${RUNNER}:1.0.0-beta.51`,
         sidecarImage: `${SIDECAR}:1.0.0-beta.51`,
       }),
     ).toBeNull();
@@ -302,12 +301,12 @@ describe("findRuntimeImageTagMismatch — the platform drops out", () => {
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: undefined,
-        piImage: `${PI}:1.0.0-beta.51`,
+        runnerImage: `${RUNNER}:1.0.0-beta.51`,
         sidecarImage: `${SIDECAR}:1.0.0-beta.50`,
       }),
     ).toEqual({
       platformVersion: undefined,
-      piTag: "1.0.0-beta.51",
+      runnerTag: "1.0.0-beta.51",
       sidecarTag: "1.0.0-beta.50",
       // Two comparable members: neither is the odd one out, they simply differ.
       oddOneOut: undefined,
@@ -318,9 +317,9 @@ describe("findRuntimeImageTagMismatch — the platform drops out", () => {
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: undefined,
-        piImage: "appstrate-pi",
+        runnerImage: "appstrate-mcp-runner-pi",
         sidecarImage: `${SIDECAR}:1.0.0`,
-      })?.piTag,
+      })?.runnerTag,
     ).toBe("latest");
   });
 });
@@ -328,12 +327,12 @@ describe("findRuntimeImageTagMismatch — the platform drops out", () => {
 describe("findRuntimeImageTagMismatch — digest pins", () => {
   const digest = `sha256:${"b".repeat(64)}`;
 
-  it("stays silent when the pi ref is digest-pinned, platform version or not", () => {
+  it("stays silent when the runner ref is digest-pinned, platform version or not", () => {
     for (const platformVersion of [undefined, "v1.0.0-beta.52"]) {
       expect(
         findRuntimeImageTagMismatch({
           platformVersion,
-          piImage: `${PI}@${digest}`,
+          runnerImage: `${RUNNER}@${digest}`,
           sidecarImage: `${SIDECAR}:1.0.0-beta.51`,
         }),
       ).toBeNull();
@@ -344,7 +343,7 @@ describe("findRuntimeImageTagMismatch — digest pins", () => {
     expect(
       findRuntimeImageTagMismatch({
         platformVersion: "v1.0.0-beta.52",
-        piImage: `${PI}:1.0.0-beta.51`,
+        runnerImage: `${RUNNER}:1.0.0-beta.51`,
         sidecarImage: `${SIDECAR}@${digest}`,
       }),
     ).toBeNull();

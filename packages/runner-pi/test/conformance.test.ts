@@ -52,6 +52,7 @@ class ScriptedEventRunner extends PiRunner {
         maxTokens: 100,
       },
       systemPrompt: "conformance",
+      task: "conformance",
     });
   }
 
@@ -62,6 +63,9 @@ class ScriptedEventRunner extends PiRunner {
   ): Promise<void> {
     for (const event of this.scripted) {
       await internalSink.emit(event);
+      if (event.type === "output.emitted" && event.data !== undefined) {
+        internalSink.recordOutput(event.data);
+      }
     }
     // Conformance runner emits raw scripted events — no Pi SDK session,
     // no bridge to install, so no usage accumulator and no onBridgeReady

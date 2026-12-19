@@ -20,6 +20,7 @@ import {
 } from "@appstrate/mcp-transport";
 import { createCache } from "@appstrate/core/cache";
 import { getErrorMessage } from "@appstrate/core/errors";
+import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import {
   allowsUndeclaredTools,
   getRemoteSource,
@@ -66,6 +67,7 @@ import {
   proxiedMcpOperation,
   untilAborted,
   untrustedText,
+  type McpOperation,
   type RemoteAccess,
 } from "./mcp-over-proxy.ts";
 import type { ProxyCaller } from "./call-journal.ts";
@@ -316,6 +318,11 @@ export function offeredRemoteToolNames(
 /** A failed operation, with the HTTP status of the last exchange its server answered. */
 type OperationFailure = (err: unknown, receivedStatus: number | undefined) => unknown;
 
+/** An MCP client over `operation`'s exchanges. */
+export function openMcpClient(url: string, operation: McpOperation): Promise<AppstrateMcpClient> {
+  return createMcpHttpClient(url, { fetch: operation.fetch, signal: operation.signal });
+}
+
 /**
  * The one way a session is opened on a remote server, whoever asks (a catalog listing, a tool
  * call, the editor's identity read): through `connectionId`, or directly when it is `null`, with
@@ -359,10 +366,7 @@ export async function withMcpSession<T>(
   try {
     return await operation.guard(
       (async () => {
-        client = await createMcpHttpClient(url, {
-          fetch: operation.fetch,
-          signal: operation.signal,
-        });
+        client = await openMcpClient(url, operation);
         return use(client, operation.signal);
       })(),
     );
@@ -432,6 +436,59 @@ export interface RemoteToolCatalog {
   truncatedAt: number | null;
   /** How many listed tools are `pending` ({@link resolveEffectiveToolCatalog}); 0 when unlisted. */
   pendingApproval: number;
+  /** The tools the organization approved a definition of that the listing does not offer; none unlisted. */
+  withheld: WithheldTool[];
+}
+
+/**
+ * A tool the organization approved a definition of that a listing withholds, and why: the server lists it
+ * at a definition the space did not approve, does not list it at all, or lists more than was read
+ * before reaching it.
+ */
+interface WithheldTool {
+  name: string;
+  reason: Extract<
+    UnavailableToolReason,
+    "definition_not_approved" | "not_listed" | "listing_too_large"
+  >;
+}
+
+/**
+ * The refusal of a call naming a {@link WithheldTool}, whichever door it came through: the REST
+ * route (`callRemoteTool`) and a listing by name (`call_integration_tool` and `describe` over the
+ * MCP server). An observed drift (a definition not approved, a tool no longer listed) is logged
+ * with the message and fields of the run loop's line (`tool-source.ts`), so drift reads the same
+ * whoever observed it, plus the organization and space; it is written once per refused call,
+ * where the loop's is written once per tool and reason. A tool past a truncated listing is not a
+ * drift anyone observed: nothing is logged. Never the arguments: they are the caller's, and may
+ * carry what the tool is given.
+ */
+export function withheldToolRefusal(
+  input: Pick<RemoteToolsInput, "scope" | "integrationId">,
+  tool: WithheldTool,
+): ApiError {
+  if (tool.reason !== "listing_too_large") {
+    logger.warn("integration tool drifted from its announced definition", {
+      integrationId: input.integrationId,
+      tool: tool.name,
+      reason: tool.reason,
+      orgId: input.scope.orgId,
+      spaceId: input.scope.spaceId,
+    });
+  }
+  return conflict("tool_definition_not_approved", withheldDetail(input.integrationId, tool));
+}
+
+/** What happened to a {@link WithheldTool}, and what the reader can do about it, in one sentence. */
+function withheldDetail(integrationId: string, { name, reason }: WithheldTool): string {
+  switch (reason) {
+    case "definition_not_approved":
+      return `The definition of tool '${name}' on integration '${integrationId}' is not one the organization approved; review it in the integration's settings.`;
+    case "not_listed":
+      return `Tool '${name}' holds an approval, but the MCP server of integration '${integrationId}' no longer offers a tool under that name; nothing was sent.`;
+    case "listing_too_large":
+      return `The tool list of integration '${integrationId}''s MCP server was cut before reaching tool '${name}', so its definition could not be checked against the approved one; nothing was sent.`;
+  }
 }
 
 /**
@@ -555,6 +612,7 @@ export async function listRemoteTools(
       ...(listingFailure ? { listingFailure } : {}),
       truncatedAt: null,
       pendingApproval: 0,
+      withheld: [],
     };
   }
   const judged = resolveEffectiveToolCatalog({
@@ -571,21 +629,33 @@ export async function listRemoteTools(
       },
     ],
   });
+  const tools = described.tools.filter(({ tool }) => offered.has(tool.name));
+  const shown = new Set(tools.map(({ tool }) => tool.name));
+  const listedNames = new Set(described.tools.map(({ tool }) => tool.name));
+  const truncated = described.truncated;
   return {
-    tools: described.tools
-      .filter(({ tool }) => offered.has(tool.name))
-      .map(({ tool, reduced }) => ({
-        name: tool.name,
-        ...(tool.description !== undefined ? { description: tool.description } : {}),
-        ...serverTitle(tool),
-        input_schema: tool.inputSchema,
-        ...(tool.outputSchema !== undefined ? { output_schema: tool.outputSchema } : {}),
-        ...(reduced.length > 0 ? { schema_reduced: reduced } : {}),
-      })),
+    tools: tools.map(({ tool, reduced }) => ({
+      name: tool.name,
+      ...(tool.description !== undefined ? { description: tool.description } : {}),
+      ...serverTitle(tool),
+      input_schema: tool.inputSchema,
+      ...(tool.outputSchema !== undefined ? { output_schema: tool.outputSchema } : {}),
+      ...(reduced.length > 0 ? { schema_reduced: reduced } : {}),
+    })),
     connectionId,
     listed: true,
     truncatedAt: described.truncated ? described.tools.length : null,
     pendingApproval: judged.filter((entry) => entry.status === "pending").length,
+    withheld: [...unblockedApprovedToolNames(policy)]
+      .filter((name) => !shown.has(name))
+      .map((name) => ({
+        name,
+        reason: listedNames.has(name)
+          ? "definition_not_approved"
+          : truncated
+            ? "listing_too_large"
+            : "not_listed",
+      })),
   };
 }
 
@@ -645,12 +715,9 @@ export async function callRemoteTool(
     if (!catalog.listed) {
       throw catalogUnavailable(input.integrationId, input.name, catalog.listingFailure);
     }
-    if (!catalog.tools.some((tool) => tool.name === input.name)) {
-      throw conflict(
-        "tool_definition_not_approved",
-        `The definition of tool '${input.name}' on integration '${input.integrationId}' is not one the organization approved; review it in the integration's settings.`,
-      );
-    }
+    // Every approved tool the listing does not offer is withheld, this one included.
+    const withheld = catalog.withheld.find((tool) => tool.name === input.name);
+    if (withheld) throw withheldToolRefusal(input, withheld);
   }
   // Set once the session is open: a failure after it is the `tools/call` exchange's. No tool
   // definition was listed on this client, so the SDK validates no output and raises no -32602

@@ -13,14 +13,9 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import {
-  DEADLINE_NUDGE_EVENT,
-  DEADLINE_NUDGE_FRACTIONS,
-  scheduleDeadlineNudges,
-} from "../src/deadline-nudges.ts";
-import type { RunEvent } from "@appstrate/afps-runtime/types";
+import { DEADLINE_NUDGE_FRACTIONS, scheduleDeadlineNudges } from "../src/transcript/timing.ts";
+import type { TranscriptStepEntry } from "../src/transcript/driver.ts";
 
-const RUN_ID = "run_deadline_test";
 /** 10 minutes — checkpoints land on round numbers (450s / 540s, 150s / 60s left). */
 const BUDGET_SECONDS = 600;
 
@@ -53,7 +48,7 @@ function createFakeTimers(): {
 
 interface Harness {
   steers: string[];
-  events: RunEvent[];
+  events: TranscriptStepEntry[];
   timers: FakeTimer[];
   clearCalls: number[];
   cancel: () => void;
@@ -63,12 +58,12 @@ function arm(
   overrides: {
     timeoutSeconds?: number;
     steer?: (text: string) => Promise<void>;
-    emit?: (event: RunEvent) => void | Promise<void>;
+    emit?: (step: TranscriptStepEntry) => void | Promise<void>;
   } = {},
 ): Harness {
   const { timers, setTimer, clearTimer, clearCalls } = createFakeTimers();
   const steers: string[] = [];
-  const events: RunEvent[] = [];
+  const events: TranscriptStepEntry[] = [];
   const cancel = scheduleDeadlineNudges({
     timeoutSeconds: overrides.timeoutSeconds ?? BUDGET_SECONDS,
     steer:
@@ -76,15 +71,13 @@ function arm(
       (async (text: string) => {
         steers.push(text);
       }),
-    emit:
+    emitStep:
       overrides.emit ??
-      ((event: RunEvent) => {
-        events.push(event);
+      ((step: TranscriptStepEntry) => {
+        events.push(step);
       }),
-    runId: RUN_ID,
     setTimer,
     clearTimer,
-    now: () => 1234,
   });
   return { steers, events, timers, clearCalls, cancel };
 }
@@ -132,22 +125,25 @@ describe("scheduleDeadlineNudges — checkpoints", () => {
     }
   });
 
-  it("emits an info `deadline_nudge` breadcrumb alongside each steer", () => {
+  it("records a `deadline` step carrying the steered text alongside each steer", () => {
     const h = arm();
     h.timers[0]!.fire();
     h.timers[1]!.fire();
 
-    expect(h.events).toHaveLength(2);
-    expect(h.events[0]).toMatchObject({
-      type: "appstrate.progress",
-      runId: RUN_ID,
-      level: "info",
-      timestamp: 1234,
-      data: { event: DEADLINE_NUDGE_EVENT, remainingSeconds: 150, fraction: 0.75 },
-    });
-    expect(h.events[1]).toMatchObject({
-      data: { event: DEADLINE_NUDGE_EVENT, remainingSeconds: 60, fraction: 0.9 },
-    });
+    expect(h.events).toEqual([
+      {
+        kind: "step",
+        type: "deadline",
+        level: "warn",
+        data: { message: h.steers[0], fraction: 0.75, remaining_seconds: 150 },
+      },
+      {
+        kind: "step",
+        type: "deadline",
+        level: "warn",
+        data: { message: h.steers[1], fraction: 0.9, remaining_seconds: 60 },
+      },
+    ]);
   });
 });
 
@@ -201,7 +197,7 @@ describe("scheduleDeadlineNudges — failure isolation", () => {
     expect(() => h.timers[0]!.fire()).not.toThrow();
   });
 
-  it("still steers when the breadcrumb emit throws", () => {
+  it("still steers when the step write throws", () => {
     const steers: string[] = [];
     const h = arm({
       emit: () => {
@@ -216,7 +212,7 @@ describe("scheduleDeadlineNudges — failure isolation", () => {
     expect(steers).toHaveLength(1);
   });
 
-  it("still steers when the breadcrumb emit rejects", async () => {
+  it("still steers when the step write rejects", async () => {
     const steers: string[] = [];
     const h = arm({
       emit: () => Promise.reject(new Error("sink closed")),

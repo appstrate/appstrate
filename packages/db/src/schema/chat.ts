@@ -55,22 +55,20 @@ export const chatSessions = pgTable(
     /** Confined to its origin space (its turns' allowlist is that space alone); needs an origin space. */
     restricted: boolean("restricted").notNull().default(false),
     title: text("title"),
-    // Id of the in-flight resumable stream for this session, or null when no
-    // turn is generating. Set when a `POST /api/orgs/:orgId/chat` turn starts, cleared when
-    // it finalizes. The resume endpoint (`GET …/sessions/:id/stream`) reconnects
-    // a reloaded client to the live stream by this id; a stale/orphaned id (no
-    // live producer in the store) is treated as "no active stream" (204).
+    // Id of the turn in flight in this session, or null when no turn is
+    // generating. Set when a `POST /api/orgs/:orgId/chat` turn starts, cleared when
+    // it ends; a marker older than the turn deadline is stale (`turn-claim.ts`).
     activeStreamId: text("active_stream_id"),
-    // Read-state watermarks as MESSAGE POINTERS (`chat_messages.seq`), the
-    // read-marker model used by Slack/Discord/Matrix: ordering comes from
-    // message insertion, never from a clock. `lastAssistantSeq` advances only
-    // when an assistant message persists; `lastReadSeq` advances monotonically
-    // (GREATEST) when the owner marks the session read — or sends a message,
-    // since sending implies having seen the thread. A session is unread when
-    // lastAssistantSeq > lastReadSeq; the comparison lives server-side in the
-    // DTO so only a boolean crosses the wire.
-    lastAssistantSeq: bigint("last_assistant_seq", { mode: "number" }),
-    lastReadSeq: bigint("last_read_seq", { mode: "number" }),
+    // Read-state watermarks as POSITIONS of the conversation's transcript
+    // (`transcript_entries.id`), the read-marker model of Slack/Discord/Matrix:
+    // ordering comes from insertion, never from a clock. `lastAnswerEntryId`
+    // advances when an answer is stored (a turn's end, a run notice);
+    // `lastReadEntryId` advances monotonically (GREATEST) when the owner marks
+    // the session read — or sends a message, since sending implies having seen
+    // the thread. A session is unread when lastAnswerEntryId > lastReadEntryId;
+    // the comparison lives server-side in the DTO so only a boolean crosses the wire.
+    lastAnswerEntryId: bigint("last_answer_entry_id", { mode: "number" }),
+    lastReadEntryId: bigint("last_read_entry_id", { mode: "number" }),
     // `false`: the turn holds no `skills:*`; the pinned skills are still injected.
     skillDiscovery: boolean("skill_discovery").notNull().default(true),
     // No FK: re-resolved every turn, a missing package becomes a notice.
@@ -143,37 +141,10 @@ export const chatSessionSpaces = pgTable(
 );
 
 /**
- * One row per chat message, written SERVER-SIDE and in insertion order.
- *
- * `packages/module-chat/src/persistence.ts` is the ONLY writer: it persists the
- * user turn before inference starts and the assistant turn when the stream
- * finalizes, upserting on `(session_id, message_id)`. The server decides `seq`
- * (a `bigserial`); the client decides nothing.
- *
- * Ordering is `seq`, always — never `created_at`. Two messages in one turn can
- * share a clock tick; a sequence cannot collide. The same reasoning already
- * governs `chat_sessions.lastAssistantSeq` / `lastReadSeq`, which are message
- * POINTERS into this column rather than timestamps.
- *
- * `format` and `parent_id` were dropped in migration 0054, on the grounds that
- * nothing READ them — not that their values were recoverable from what stays.
- * Both dated from the client-authoritative model this table used to serve,
- * where assistant-ui's native history adapter POSTed tree nodes shaped
- * `{ id, parent_id, format, content }` and the server stored what it was
- * handed; that endpoint never shipped, and 0054's header dates it and says what
- * a row it wrote would hold. Under the single linear server writer that
- * replaced it — the only writer any released build has had — `format` held one
- * constant and `parent_id` re-encoded `seq` order. Neither ever had a reader
- * that walked it, and neither carried an FK or a uniqueness constraint that
- * could have made one. If a second storage format ever ships it comes back with
- * a CHECK; if branching ever ships it needs a per-branch pointer WITH a
- * self-FK, not that column revived.
- *
- * The PARENT MESSAGE ID ITSELF is still computed, and still load-bearing — it
- * is one third of the material `deterministicMessageId` hashes for a UIMessage
- * that arrives without an id (`persistence.ts`). No column stores it: the value is
- * read from `lastMessageId` and passed down. Do not "simplify" that
- * argument away — every `gen_…` id already persisted was derived with it.
+ * The conversations' messages as the chat stored them before its transcript
+ * (`transcript_entries`, owner `chat_session_id`), kept one release for the
+ * conversion script `scripts/migration/0074-unified-transcript.ts`, its one
+ * reader; nothing writes it. The following release drops it.
  */
 /** An AI SDK `UIMessage` without its `id`, declared structurally (no `ai` dep here). */
 export interface ChatMessageContent {
@@ -196,13 +167,6 @@ export const chatMessages = pgTable(
   },
   (table) => [
     unique("uq_chat_messages_session_message").on(table.sessionId, table.messageId),
-    // Filter + sort for every thread read (migration 0052). All three readers
-    // filter `session_id`; two then `ORDER BY seq` (ASC for the full thread,
-    // DESC LIMIT 1 for the message the next turn follows, on the hot path
-    // before inference). The UNIQUE index above serves the filter but orders by
-    // `message_id` — a client-generated identity — so both sorted reads had to
-    // sort. A btree walks backwards, so this one index serves both directions.
-    // Not UNIQUE: `seq` is the PRIMARY KEY, so the pair is unique already.
     index("idx_chat_messages_session_seq").on(table.sessionId, table.seq),
   ],
 );
