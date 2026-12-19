@@ -41,6 +41,7 @@ import {
   MODEL_PRESET_ID,
   TEST_REQUEST_ID,
   assistantText,
+  modelText,
   scriptedDispatch,
   scriptedEngine,
   tokenPermissions,
@@ -561,6 +562,21 @@ describe("handleChatStream", () => {
     expect(await input.platformMcp.organization.fileSpace(`appfile://${output.id}`)).toBe(
       personal.id,
     );
+  });
+
+  it("stores a long message whole and shows the model the same text", async () => {
+    const sessionId = mintSessionId();
+    const typed = "d".repeat(150_000);
+    const { engine, calls } = scriptedEngine();
+    const res = await postChat(sessionId, undefined, engine, {
+      parts: [{ type: "text", text: typed }],
+    });
+    expect(res.status).toBe(202);
+    await drainTurns();
+
+    const [user] = await h.entriesOf(sessionId);
+    expect(user).toMatchObject({ role: "user", parts: [{ type: "text", content: typed }] });
+    expect(modelText(calls[0]!.prompt)).toBe(typed);
   });
 
   it("rejects a message over the persisted-content cap, before any persistence", async () => {

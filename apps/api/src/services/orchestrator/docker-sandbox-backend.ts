@@ -166,6 +166,9 @@ function loopbackControlUrl(
   return `http://127.0.0.1:${port}`;
 }
 
+/** Whether this process runs in a Docker container: the engine creates `/.dockerenv` in each. */
+const runsInContainer = () => Bun.file("/.dockerenv").exists();
+
 export class DockerSandboxBackend implements SandboxBackend {
   /**
    * Images verified present in this process's lifetime. An optimisation only:
@@ -187,12 +190,14 @@ export class DockerSandboxBackend implements SandboxBackend {
    * @param options.expiryIntervalMs Time between expiry passes (tests shorten it).
    * @param options.expiryCallTimeoutMs Bound on each engine step of a pass (tests shorten it).
    * @param options.probeEngine The engine calls of the confinement probe (tests replace them).
+   * @param options.inContainer Whether this process runs in a container (tests replace it).
    */
   constructor(
     private readonly options: {
       expiryIntervalMs?: number;
       expiryCallTimeoutMs?: number;
       probeEngine?: ConfinementProbeEngine;
+      inContainer?: () => Promise<boolean>;
     } = {},
   ) {}
 
@@ -207,14 +212,24 @@ export class DockerSandboxBackend implements SandboxBackend {
     // once off the first sandbox's critical path; the holder's empty image is
     // imported.
     const images = [env.SIDECAR_IMAGE, env.RUNNER_IMAGE_PI, env.WORKSPACE_INIT_IMAGE];
-    await Promise.all([
+    const [platformNetwork] = await Promise.all([
+      docker.detectPlatformNetwork(),
       ...images.map((image) => docker.ensureImage(image)),
       docker.ensureEmptyRootfsImage(),
-      docker.detectPlatformNetwork(),
       // The shared egress network, re-resolved by name on every use.
       docker.ensureNetwork(docker.EGRESS_NETWORK_NAME),
     ]);
     this.verifiedImages.add(...images);
+    if (platformNetwork === null && (await (this.options.inContainer ?? runsInContainer)())) {
+      // Without a shared network a sandbox's control port is published on the HOST's loopback,
+      // which a container reaches only in host network mode: nothing here can tell that mode
+      // from an undetected network, so this warns and every sandbox start says the rest.
+      logger.warn(
+        "The platform runs in a container whose Docker network was not detected: unless it uses " +
+          "the host network, no sandbox will be reachable. Attach it to a user-defined network " +
+          "and leave its hostname as Docker sets it.",
+      );
+    }
     // The same tag can name two builds (`:latest` rebuilt on one side only),
     // which the env's tag rule cannot see. Advisory: never blocks initialize.
     await warnOnRuntimeImageRevisionDrift({

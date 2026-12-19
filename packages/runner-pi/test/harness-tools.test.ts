@@ -23,6 +23,7 @@ interface RegisteredTool {
   execute: (
     toolCallId: string,
     params: unknown,
+    signal?: AbortSignal,
   ) => Promise<{ content: Array<{ type: string; text: string }> }>;
 }
 
@@ -226,6 +227,19 @@ describe("publish_file", () => {
     await expect(tool.execute("call-1", {})).rejects.toThrow("non-empty `path`");
     expect(requests).toHaveLength(0);
     expect(emitted).toHaveLength(0);
+  });
+
+  it("hands the call's signal to the uploader", async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const tool = registered(
+      buildPublishFileExtension(async (_path, _name, signal) => {
+        signals.push(signal);
+        return publishedFile;
+      }, emit),
+    );
+    const call = new AbortController();
+    await tool.execute("call-1", { path: "a.txt" }, call.signal);
+    expect(signals).toEqual([call.signal]);
   });
 
   it("refuses the call with the upload's failure", async () => {

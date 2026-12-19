@@ -13,6 +13,9 @@
  *   no entry (abandoned). A reconnection drops every message in progress: the stream sends the
  *   partial of each one still running right after the stored entries, and a message that settled
  *   while the connection was down is then already among them.
+ * - A turn's end (its `turn_end` step) retires every message in progress of that turn, `settled`
+ *   or not, and a piece arriving for an ended turn starts nothing: a message cut short without
+ *   its `settled` never lingers into the next turn.
  * - `end` (a run's transcript, once the run is over) completes it: every entry was sent, and a
  *   message still in progress will never settle, so it is dropped.
  */
@@ -39,6 +42,8 @@ export interface TranscriptState {
   lastId: string | null;
   /** Message keys over, stored or abandoned: a late piece of one starts nothing. */
   settled: ReadonlySet<string>;
+  /** Turns whose `turn_end` is held: what is live for one is dropped, and nothing starts for it. */
+  endedTurns: ReadonlySet<string>;
   /** The stream ended (`end`): every entry is held, nothing more comes. */
   complete: boolean;
 }
@@ -48,6 +53,7 @@ export const EMPTY_TRANSCRIPT: TranscriptState = {
   live: [],
   lastId: null,
   settled: new Set(),
+  endedTurns: new Set(),
   complete: false,
 };
 
@@ -108,28 +114,38 @@ export function transcriptReducer(
       const retiring = streamed.filter(
         (key) => !state.settled.has(key) || state.live.some((message) => message.message === key),
       );
-      if (entries === state.entries && retiring.length === 0) return state;
-      const next =
-        retiring.length === 0
-          ? state
-          : {
-              ...state,
-              settled: new Set([...state.settled, ...retiring]),
-              live: state.live.filter((message) => !retiring.includes(message.message)),
-            };
+      const ending = action.entries.flatMap((entry) =>
+        entry.kind === "step" && entry.type === "turn_end" && !state.endedTurns.has(entry.turn_id)
+          ? [entry.turn_id]
+          : [],
+      );
+      const ended =
+        ending.length === 0 ? state.endedTurns : new Set([...state.endedTurns, ...ending]);
+      const heldBack = (message: LiveTranscriptMessage): boolean =>
+        retiring.includes(message.message) || ended.has(message.turn_id);
+      const retires = state.live.some(heldBack);
+      if (entries === state.entries && retiring.length === 0 && ending.length === 0 && !retires) {
+        return state;
+      }
+      const next: TranscriptState = {
+        ...state,
+        settled: retiring.length === 0 ? state.settled : new Set([...state.settled, ...retiring]),
+        endedTurns: ended,
+        live: retires ? state.live.filter((message) => !heldBack(message)) : state.live,
+      };
       if (entries === state.entries) return next;
       return { ...next, entries, lastId: entries[entries.length - 1]?.id ?? null };
     }
     case "partial": {
       const { partial } = action;
-      if (state.settled.has(partial.message)) return state;
+      if (state.settled.has(partial.message) || state.endedTurns.has(partial.turn_id)) return state;
       const held = state.live.find((message) => message.message === partial.message);
       if (held && held.seq >= partial.seq) return state;
       return { ...state, live: replaceLive(state.live, partial) };
     }
     case "delta": {
       const { delta } = action;
-      if (state.settled.has(delta.message)) return state;
+      if (state.settled.has(delta.message) || state.endedTurns.has(delta.turn_id)) return state;
       const held = state.live.find((message) => message.message === delta.message) ?? {
         turn_id: delta.turn_id,
         message: delta.message,

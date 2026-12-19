@@ -296,4 +296,39 @@ describe("a reply whose settled frame was lost", () => {
     expect(reply(messages, 1).running).toBe(false);
     expect(messages).toHaveLength(2);
   });
+
+  it("does not hand the fragment of a cancelled answer to the next turn's reply", () => {
+    const state = [
+      {
+        type: "partial" as const,
+        partial: {
+          turn_id: "trn_1",
+          message: "m1",
+          seq: 1,
+          parts: [{ index: 0, type: "text" as const, content: "cut sho" }],
+        },
+      },
+      {
+        type: "entries" as const,
+        entries: [
+          userEntry("1", "first"),
+          turnEndEntry("2", { finish_reason: "cancelled" }),
+          { ...userEntry("3", "second"), turn_id: "trn_2" },
+        ],
+      },
+    ].reduce(transcriptReducer, EMPTY_TRANSCRIPT);
+    const messages = createChatThread()({
+      entries: state.entries,
+      live: state.live,
+      pending: [],
+      running: true,
+    });
+    expect(messages.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+    ]);
+    expect(reply(messages, 3).live).toEqual([]);
+  });
 });

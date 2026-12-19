@@ -30,9 +30,9 @@ interface FittedTranscriptEntry {
 
 /**
  * `entry` with every part within {@link TRANSCRIPT_PART_BYTE_LIMIT} (an entry ingested over HTTP
- * from a remote runner arrives unbounded), then within {@link TRANSCRIPT_ENTRY_BYTE_LIMIT}: bounded
- * again, at halving part budgets, until it fits. Never dropped: an entry no budget fits (thousands
- * of parts) is stored at the smallest.
+ * from a remote runner arrives unbounded), a `user` entry's text parts within four times it, then
+ * within {@link TRANSCRIPT_ENTRY_BYTE_LIMIT}: bounded again, at halving part budgets, until it fits.
+ * Never dropped: an entry no budget fits (thousands of parts) is stored at the smallest.
  */
 export function fitTranscriptEntry(entry: TranscriptEntryBody): FittedTranscriptEntry {
   let budget = TRANSCRIPT_PART_BYTE_LIMIT;

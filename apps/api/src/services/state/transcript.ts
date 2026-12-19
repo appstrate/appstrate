@@ -5,7 +5,7 @@
  * run or a conversation. A run is one turn, whose id is the run id.
  */
 
-import { and, desc, eq, gt, inArray, not, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, not, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
@@ -163,7 +163,10 @@ export async function recordRunStep(
   }
 }
 
-/** The message roles of a run's transcript a reader is not given. */
+/**
+ * The message roles of a run's transcript a reader is not given. Withholding `user` also
+ * withholds the run's `compaction` steps, whose summary restates the task.
+ */
 export type TranscriptWithheld = ReadonlySet<"system" | "user">;
 
 /** What a reader of a conversation's transcript is given: all of it. */
@@ -201,15 +204,23 @@ export async function runTranscriptWithheld(
   return new Set();
 }
 
-/** The SQL filter dropping the withheld roles' messages; `undefined` when none is. */
+/**
+ * The SQL filter dropping the withheld roles' messages; `undefined` when none is. A reader not
+ * given the task is not given a `compaction` step either: its `summary` is the model's account of
+ * the conversation so far, the task included.
+ */
 function withheldFilter(withheld: TranscriptWithheld): SQL | undefined {
   if (withheld.size === 0) return undefined;
-  return not(
-    and(
-      eq(transcriptEntries.kind, "message"),
-      inArray(sql`(${transcriptEntries.entry} ->> 'role')`, [...withheld]),
-    )!,
-  );
+  const message = and(
+    eq(transcriptEntries.kind, "message"),
+    inArray(sql`(${transcriptEntries.entry} ->> 'role')`, [...withheld]),
+  )!;
+  if (!withheld.has("user")) return not(message);
+  const compaction = and(
+    eq(transcriptEntries.kind, "step"),
+    eq(sql`(${transcriptEntries.entry} ->> 'type')`, "compaction"),
+  )!;
+  return not(or(message, compaction)!);
 }
 
 function ownedBy(scope: OrgScope, owner: TranscriptReadOwner) {

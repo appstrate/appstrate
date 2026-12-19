@@ -22,7 +22,12 @@ import { readJsonBody } from "@appstrate/core/request-body";
 import { parseFileUri } from "@appstrate/core/file-uri";
 import { ALL_SPACES, chatConversationPath } from "@appstrate/core/dashboard-addresses";
 import { submittedChatMessageSchema } from "@appstrate/core/chat-message";
-import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
+import {
+  boundTranscriptEntry,
+  TRANSCRIPT_PART_BYTE_LIMIT,
+  type TranscriptEntry,
+  type TranscriptEntryBody,
+} from "@appstrate/core/transcript";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import type { ChatSkillStatusEntry } from "@appstrate/db/schema";
 import type { UsageRejection } from "@appstrate/core/module";
@@ -70,7 +75,7 @@ import {
 import type { TurnSpaces } from "./pi-chat/mcp-tools.ts";
 import { turnCapabilities } from "./capabilities.ts";
 import { mintTurnId, SESSION_ID_PATTERN } from "./session-id.ts";
-import { userEntryOf } from "./user-entry.ts";
+import { userEntryOf, type UserEntryBody } from "./user-entry.ts";
 import type { ChatTurnAccepted } from "./attachments.ts";
 
 function usageRejectionResponse(rejection: UsageRejection): Response {
@@ -561,6 +566,11 @@ ${contextBlock}`;
     if (userEntry.entry.parts.length === 0) {
       throw invalidRequest("The message carries nothing to send.", "message");
     }
+    // The model reads the entry as the store keeps it, now and on every later turn.
+    userEntry = {
+      ...userEntry,
+      entry: boundTranscriptEntry(userEntry.entry, TRANSCRIPT_PART_BYTE_LIMIT) as UserEntryBody,
+    };
     userPosition = await storeUserEntry(deps.transcript, {
       orgId,
       sessionId: chatSessionId,

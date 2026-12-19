@@ -420,6 +420,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   let sources: Pick<RunToolSources, "required" | "close"> | undefined;
   // The run's sandbox while it starts or runs: stopped before the run's release.
   let sandbox: { opening: Promise<SandboxSession>; backend: SandboxBackend } | undefined;
+  // The run's sandbox once it has opened: a sandbox still starting has served no call.
+  let openedSandbox: SandboxSession | undefined;
   // The run's published files, when its sandbox gives it a workspace.
   let publisher: WorkspacePublisher | undefined;
   let safetyNet: ReturnType<typeof setTimeout> | undefined;
@@ -465,9 +467,11 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     });
     ordered = opened;
     // What `outputs/` holds is published first, its `file_published` steps ahead of the
-    // terminal; the pump beats through it, however long it takes. The loop's own terminal then
-    // closes the sink: the pump stops just before, so a tick landing between the two does not
-    // read the closed sink as a run finalised elsewhere.
+    // terminal; the pump beats through it, however long it takes. The calls the sandbox's
+    // sidecar journaled are drained next, still before the terminal: the platform takes them
+    // only from a `running` run. The loop's own terminal then closes the sink: the pump stops
+    // just before, so a tick landing between the two does not read the closed sink as a run
+    // finalised elsewhere.
     const sink = {
       ...opened,
       async finalize(result: TerminalRunResult) {
@@ -489,6 +493,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           const artifacts = publisher
             ? await publisher.sweep((step) => opened.handle(transcriptEntryEvent(runId, step)))
             : null;
+          // Bounded, and it never rejects: a failed drain does not hold the terminal back.
+          await openedSandbox?.flushCalls();
           if (loop.signal.aborted) return;
           heartbeat?.stop();
           await opened.finalize(artifacts ? { ...result, artifacts } : result);
@@ -590,6 +596,12 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
                       return session;
                     });
                     sandbox = { opening, backend };
+                    void opening.then(
+                      (session) => {
+                        openedSandbox = session;
+                      },
+                      () => {},
+                    );
                     return opening;
                   },
                   sandboxReadinessMs: bootGraceMs,
@@ -701,6 +713,9 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       });
     });
     // The sandbox goes before the run's release: a stop waiting on the release finds it gone.
+    // Its stop drains the call journal once more: delivered for a run still `running` (a failed
+    // or timed-out loop gets its terminal after this block), refused past a terminal something
+    // else wrote first (a cancel, the watchdog, the platform stopping).
     if (sandbox) await releaseSandbox(sandbox.opening, sandbox.backend, runId);
     slot?.release();
     largeResults.dispose(owner);

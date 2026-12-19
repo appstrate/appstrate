@@ -131,8 +131,11 @@ describe("createIsolatedResourceLoader", () => {
     expect(loader.getAppendSystemPrompt()).toEqual([]);
     expect(loader.getSystemPrompt()).toBe("Platform prompt");
     expect(loader.getExtensions().errors).toEqual([]);
-    // The given extension plus the inline-image budget every loader carries.
-    expect(loader.getExtensions().extensions).toHaveLength(2);
+    // The given extension plus the image decode guard and the inline-image budget every loader carries.
+    expect(loader.getExtensions().extensions).toHaveLength(3);
+    expect(
+      loader.getExtensions().extensions.filter((ext) => ext.handlers.has("tool_result")),
+    ).toHaveLength(1);
     expect(await Bun.file(seeded().extensionMarker).exists()).toBe(false);
   });
 

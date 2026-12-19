@@ -360,6 +360,36 @@ describe("a sandbox's stop", () => {
   }, 10_000);
 });
 
+describe("a sandbox's call-journal flush", () => {
+  it("asks the sidecar to drain without stopping the sandbox, as often as it is called", async () => {
+    let flushes = 0;
+    const { fake, opening } = open({
+      intercept: (_req, url) => {
+        if (url.pathname !== "/calls/flush") return undefined;
+        flushes++;
+        return new Response(null, { status: 204 });
+      },
+    });
+    const session = await opening;
+    await session.flushCalls();
+    await session.flushCalls();
+    expect(flushes).toBe(2);
+    expect(fake.stops).toEqual([]);
+    await session.stop();
+    expect(flushes).toBe(3);
+  });
+
+  it("does not reject when the sidecar refuses", async () => {
+    const { opening } = open({
+      intercept: (_req, url) =>
+        url.pathname === "/calls/flush" ? new Response(null, { status: 500 }) : undefined,
+    });
+    const session = await opening;
+    await session.flushCalls();
+    await session.stop();
+  });
+});
+
 describe("a sandbox released while it still starts", () => {
   it("is stopped by id once the start settles when the run was aborted during it", async () => {
     const { promise: started, resolve } = Promise.withResolvers<void>();

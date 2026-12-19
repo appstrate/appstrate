@@ -93,6 +93,7 @@ import {
 } from "./sessions.ts";
 import { useActiveSession } from "./use-sessions.ts";
 import { setSessionAwaitingCreation } from "./session-creation.ts";
+import { storedTranscriptQueryKey } from "./stored-conversation.ts";
 import {
   conversationTranscriptSource,
   selectedOriginSpaceId,
@@ -756,6 +757,8 @@ function ConversationInner({
   // creates the session on that same POST). `id` is stable across this navigation (ChatPage's
   // `??` keeps it once the URL holds it), so the thread never remounts under the send.
   const announced = useRef(isPersisted);
+  // The server accepted a turn of this conversation: it exists, and its readers may read it.
+  const confirmed = useRef(isPersisted);
   useEffect(() => () => setSessionAwaitingCreation(id, false), [id]);
 
   const onNew = useCallback(
@@ -775,11 +778,12 @@ function ConversationInner({
         ),
         { localId, parts: turn.parts, userEntryId: null },
       ]);
-      const creating = !announced.current;
-      if (creating) {
+      // Every send until one is accepted may be the one that creates the conversation, so the
+      // readers wait for its answer each time; the URL adopts the id once.
+      const creating = !confirmed.current;
+      if (creating) setSessionAwaitingCreation(id, true);
+      if (!announced.current) {
         announced.current = true;
-        // Before the URL holds the id: the readers it mounts wait for the server's answer.
-        setSessionAwaitingCreation(id, true);
         onConversationChange?.(id);
       }
       setSending(true);
@@ -805,7 +809,15 @@ function ConversationInner({
           ),
         );
         setAcceptedEntryId(accepted.user_entry_id);
-        if (creating) onCreated();
+        if (creating) {
+          confirmed.current = true;
+          // A reader enabled after an earlier refusal cached "no such conversation".
+          void queryClient.invalidateQueries({ queryKey: sessionQueryKey(current.orgId, id) });
+          void queryClient.invalidateQueries({
+            queryKey: storedTranscriptQueryKey(current.orgId, id),
+          });
+          onCreated();
+        }
       } catch (error) {
         const refusal = turnRefusalOf(error) ?? { status: 0 };
         setPending((previous) =>
@@ -825,6 +837,7 @@ function ConversationInner({
       getOffersContextAllSpaces,
       takeForTurn,
       getCreation,
+      queryClient,
     ],
   );
 
