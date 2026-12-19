@@ -40,9 +40,12 @@ import {
 import {
   assertDockerAvailable,
   checkDockerNetworkBudget,
+  dataScriptCommands,
   dockerComposeUp,
   findRunningComposeProject as findRunningComposeProjectImport,
   isDockerAvailable,
+  migrationRefusalDataScripts,
+  stopAppstrateService,
   waitForAppstrate,
   writeComposeFile,
   writeEnvFile as writeComposeEnv,
@@ -1824,6 +1827,12 @@ async function installDockerTier(
   // compose) works too.
   const backedUp = mode === "upgrade" ? await backupFiles(dir, [".env", "docker-compose.yml"]) : [];
 
+  // A migration that refuses until a data script of this release has run applies nothing, and
+  // only this release's image carries that script, so the previous configuration cannot clear
+  // the refusal: the upgrade keeps the new one, stops the platform and names the commands to run.
+  // Assigned inside the step: typed so the check after it is not narrowed to `null`.
+  let pendingDataScripts = null as string[] | null;
+
   // `runWithRollback` centralizes the "on failure, restore backups
   // before rethrowing" contract. Keeping the rollback inside a shared
   // helper (rather than a hand-rolled try/catch here) means the
@@ -1871,11 +1880,19 @@ async function installDockerTier(
       // Bring stack up. The project name is pinned via `--project-name`
       // rather than baked into the compose template, so two installs
       // under different dirs get isolated namespaces.
-      await withSpinner(
-        `Starting Appstrate (docker compose --project-name ${project.name} up -d)`,
-        () => dockerComposeUp(dir, project.name),
-        "Containers up",
-      );
+      try {
+        await withSpinner(
+          `Starting Appstrate (docker compose --project-name ${project.name} up -d)`,
+          () => dockerComposeUp(dir, project.name),
+          "Containers up",
+        );
+      } catch (err) {
+        if (mode !== "upgrade") throw err;
+        pendingDataScripts = await migrationRefusalDataScripts(dir, project.name);
+        if (!pendingDataScripts) throw err;
+        await stopAppstrateService(dir, project.name);
+        return;
+      }
 
       // Healthcheck.
       await withSpinner(
@@ -1901,6 +1918,22 @@ async function installDockerTier(
       if (backedUp.length > 0) await cleanupBackups(dir, backedUp);
     },
   );
+
+  if (pendingDataScripts) {
+    note(
+      `This release refuses to start until its one-off data scripts have run.\n` +
+        `Back up the database first (pg_dump), then from ${dir} run, in order\n` +
+        `(each script once as a dry run, then with --apply):\n\n` +
+        dataScriptCommands(project.name, pendingDataScripts)
+          .map((command) => `  ${command}`)
+          .join("\n") +
+        `\n\nWhat each script changes: scripts/migration/README.md in the release.`,
+      "Data scripts pending",
+    );
+    throw new Error(
+      "Upgrade not finished: the platform is stopped until its data scripts have run (commands above).",
+    );
+  }
 
   // Firecracker post-install (runs AFTER the platform is committed — a
   // runner-install hiccup must never roll back the healthy stack). Same-host
