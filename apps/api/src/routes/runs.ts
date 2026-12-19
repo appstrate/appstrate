@@ -631,10 +631,16 @@ export function createRunsRouter() {
       logger.warn("run cancel: workload stop unacknowledged, force-finalizing", { runId });
     }
 
-    await synthesiseFinalize(runId, {
+    const closed = await synthesiseFinalize(runId, {
       status: "cancelled",
       error: { message: "Cancelled by user" },
     });
+    // The run's own terminal won the close before the cancellation took
+    // effect: it ended as it finished, and the stop is refused like any stop
+    // of a run that is no longer cancellable.
+    if (!closed) {
+      throw conflict("not_cancellable", "This run cannot be cancelled");
+    }
 
     await recordAuditFromContext(c, {
       action: "run.cancelled",

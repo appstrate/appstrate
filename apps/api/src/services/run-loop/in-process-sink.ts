@@ -118,7 +118,9 @@ export async function openInProcessEventSink(
     async finalize(result: TerminalRunResult) {
       await queue;
       finalized = true;
-      await withRetry(async () => finalizeRun({ run: await currentRun(), result }));
+      await withRetry(async () => {
+        await finalizeRun({ run: await currentRun(), result });
+      });
     },
     emit(event) {
       const timestamp = typeof event.timestamp === "number" ? event.timestamp : Date.now();

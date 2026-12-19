@@ -3,6 +3,9 @@
 /**
  * Stop the tool loop at CHAT_TOOL_STEP_BUDGET, then make one final model call
  * without tools using CHAT_FINAL_STEP_SYSTEM_PROMPT so the user receives a synthesis.
+ * Both stops go through pi-agent-core's `finishTurn`, which the loop consults after
+ * every model call. `afterToolCall` runs only for a tool that executed: a call to a
+ * tool that does not exist (any call of the tool-less final step) skips it.
  * Deadline and explicit-stop handling live in ./pi-turn-closure.ts.
  */
 
@@ -11,17 +14,12 @@ import {
   CHAT_TOOL_STEP_BUDGET,
 } from "@appstrate/core/chat-turn-metadata";
 
-/** Partial override returned by pi-agent-core's `afterToolCall` hook. */
-export interface AfterToolCallOverride {
-  content?: unknown;
-  details?: unknown;
-  isError?: boolean;
-  /**
-   * Early-termination hint. The agent loop stops after the current tool batch
-   * only when EVERY finalized result in that batch sets it — which holds here
-   * because the budget is evaluated per batch, not per call.
-   */
-  terminate?: boolean;
+/** Decision of pi-agent-core's `finishTurn` hook: `end` ends the run with no further model call. */
+export type TurnDecision = { action: "continue" } | { action: "end" };
+
+/** The slice of a completed model call (`AgentTurnContext`) the step cap reads. */
+export interface FinishedTurn {
+  message: { stopReason?: string; content: readonly { type: string }[] };
 }
 
 /** The slice of the Pi `AgentSession` the step cap drives. */
@@ -30,10 +28,7 @@ export interface PiChatToolLoopSession {
   setActiveToolsByName(toolNames: string[]): void;
   prompt(message: string, options?: { expandPromptTemplates?: boolean }): Promise<void>;
   agent: {
-    afterToolCall?: (
-      context: unknown,
-      signal?: AbortSignal,
-    ) => Promise<AfterToolCallOverride | undefined>;
+    finishTurn?: (turn: FinishedTurn, signal?: AbortSignal) => Promise<TurnDecision | undefined>;
   };
 }
 
@@ -52,7 +47,7 @@ export interface PiChatSession extends PiChatToolLoopSession {
 }
 
 interface StepCapController {
-  /** Wrap the session's `afterToolCall` hook so the tool loop stops at the budget. */
+  /** Wrap the session's `finishTurn` hook so the run stops at the budget. */
   attach(session: PiChatToolLoopSession): void;
   /** Whether the cap actually fired (never true by arithmetic alone). */
   fired(): boolean;
@@ -68,23 +63,32 @@ export function createStepCapController(options: {
 }): StepCapController {
   const budget = options.budget ?? CHAT_TOOL_STEP_BUDGET;
   let fired = false;
+  let closing = false;
 
   return {
     attach(session) {
-      // Wrap (never replace) the hook AgentSession installed: it forwards
-      // `tool_result` to extensions, and dropping it would silence them.
-      const inner = session.agent.afterToolCall;
-      session.agent.afterToolCall = async (context, signal) => {
-        const override = await inner?.(context, signal);
-        if (options.modelCallCount() < budget) return override;
+      // Wrap (never replace) the hook AgentSession installed: it dispatches the
+      // `turn_end` boundary to extensions, and dropping it would silence them.
+      const inner = session.agent.finishTurn;
+      session.agent.finishTurn = async (turn, signal) => {
+        const decision = await inner?.(turn, signal);
+        // The closing call is the turn's last, whatever the model answered.
+        if (closing) return { action: "end" };
+        const { stopReason, content } = turn.message;
+        // The loop exits on a failed call whatever the decision: it is not the cap.
+        if (stopReason === "error" || stopReason === "aborted") return decision;
+        // The cap fires only on a call the loop would follow with another.
+        const asksForTools = content.some((block) => block.type === "toolCall");
+        if (!asksForTools || options.modelCallCount() < budget) return decision;
         fired = true;
-        return { ...override, terminate: true };
+        return { action: "end" };
       };
     },
     fired: () => fired,
     async runFinalStep(session) {
       // Tools are snapshotted per run by the agent loop, so they can only be
       // dropped between runs — which is precisely what this closing call is.
+      closing = true;
       session.setActiveToolsByName([]);
       await session.prompt(CHAT_FINAL_STEP_SYSTEM_PROMPT);
     },

@@ -322,13 +322,16 @@ async function ingestInner(
  *
  * Idempotent by CAS on `sink_closed_at IS NULL`: concurrent finalize retries
  * from HttpSink end up applying once.
+ *
+ * Resolves `true` when THIS call closed the run (the CAS winner), `false`
+ * when the run had already been closed by another finalizer.
  */
-export async function finalizeRun(input: FinalizeRunInput): Promise<void> {
+export async function finalizeRun(input: FinalizeRunInput): Promise<boolean> {
   // Finalize span — the single CAS-guarded convergence for every run
   // termination path. Nests under the active request/run span when present.
   // A true no-op when observability is disabled.
   try {
-    await runWithSpan(
+    return await runWithSpan(
       "appstrate.run.finalize",
       { attributes: { "appstrate.run.id": input.run.id } },
       () => finalizeRunImpl(input),
@@ -349,7 +352,7 @@ export async function finalizeRun(input: FinalizeRunInput): Promise<void> {
   }
 }
 
-async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
+async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   const { run } = input;
   // Single choke point for the runner's finalize body and every synthesised one.
   const result = toPgSafe(input.result);
@@ -673,7 +676,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
 
   if (closed.length === 0) {
     logger.debug("finalizeRun idempotent — sink already closed", { runId: run.id });
-    return;
+    return false;
   }
 
   // NOTE: the per-run metric throttle entry is released in `finalizeRun`'s
@@ -728,6 +731,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
         err: getErrorMessage(err),
       });
     });
+  return true;
 }
 
 /**
@@ -752,6 +756,9 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
  * `finalizeRun` makes this a no-op when the runner has already posted its
  * own terminal — so concurrent synthesis + container-posted finalize ends
  * up applying exactly once.
+ *
+ * Resolves `true` when this call closed the run, `false` when the run was
+ * already closed (or its sink context is missing).
  */
 export async function synthesiseFinalize(
   runId: string,
@@ -760,11 +767,11 @@ export async function synthesiseFinalize(
     error?: { message: string };
     durationMs?: number;
   },
-): Promise<void> {
+): Promise<boolean> {
   const run = await getRunSinkContext(runId);
   if (!run) {
     logger.error("synthesiseFinalize: run sink context missing", { runId });
-    return;
+    return false;
   }
 
   const result: TerminalRunResult = { ...emptyRunResult(), status: terminal.status };
@@ -784,7 +791,7 @@ export async function synthesiseFinalize(
 
   await applyRecoveredOutput(run, result);
 
-  await finalizeRun({ run, result });
+  return finalizeRun({ run, result });
 }
 
 /**

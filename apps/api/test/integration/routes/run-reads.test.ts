@@ -292,6 +292,16 @@ describe("Run read state (per-recipient)", () => {
       expect(await unreadRunIds(authHeaders(ctx))).toEqual([run.id]);
     });
 
+    it("synthesiseFinalize answers true to the call that closed the run, false to a later one", async () => {
+      const run = await seedRunningRun("finalize-verdict");
+
+      expect(await synthesiseFinalize(run.id, { status: "success" })).toBe(true);
+      expect(await synthesiseFinalize(run.id, { status: "failed" })).toBe(false);
+
+      const [row] = await db.select({ status: runs.status }).from(runs).where(eq(runs.id, run.id));
+      expect(row!.status).toBe("success");
+    });
+
     it("the read state commits with the terminal status", async () => {
       const run = await seedRunningRun("finalize-atomic");
       // A deferred constraint trigger fires at COMMIT of the transaction that

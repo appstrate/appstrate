@@ -167,8 +167,7 @@ export async function runWatchdogTick(config: RunWatchdogConfig): Promise<number
   let finalized = 0;
   for (const candidate of candidates) {
     try {
-      await finalizeStalledRun(candidate, config.stallThresholdSeconds);
-      finalized++;
+      if (await finalizeStalledRun(candidate, config.stallThresholdSeconds)) finalized++;
     } catch (err) {
       logger.error("run watchdog failed to finalize stalled run", {
         runId: candidate.id,
@@ -288,10 +287,10 @@ function stalledRunMessage(
 async function finalizeStalledRun(
   candidate: WatchdogCandidate,
   stallThresholdSeconds: number,
-): Promise<void> {
+): Promise<boolean> {
   const runId = candidate.id;
   const run = await getRunSinkContext(runId);
-  if (!run) return;
+  if (!run) return false;
   // A run that was finalized between the SELECT and this point is
   // handled inside finalizeRun — the CAS on `sink_closed_at IS NULL`
   // makes this call a no-op. We don't gate here to keep the convergence
@@ -333,5 +332,5 @@ async function finalizeStalledRun(
   // `synthesiseFinalize`, which reads inside).
   await applyRecoveredOutput(run, result);
 
-  await finalizeRun({ run, result });
+  return finalizeRun({ run, result });
 }

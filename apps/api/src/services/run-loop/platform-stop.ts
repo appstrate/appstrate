@@ -41,8 +41,8 @@ export const RUN_CAPACITY_TIMEOUT_ERROR =
   "No run capacity became available on the platform within the run's boot deadline. Please retry.";
 
 /** Finalises as failed a run the platform cuts before its loop could end it. Idempotent (CAS). */
-export function finalizeCutRun(runId: string, message: string): Promise<void> {
-  return synthesiseFinalize(runId, { status: "failed", error: { message } });
+export async function finalizeCutRun(runId: string, message: string): Promise<void> {
+  await synthesiseFinalize(runId, { status: "failed", error: { message } });
 }
 
 /**

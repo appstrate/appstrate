@@ -220,8 +220,12 @@ called as above, on the era the connection negotiated.
 
 Turns a listed third-party tool into the one its host serves: named
 `{namespace}__{name}`, sanitised (`sanitiseToolDescriptor`, which leaves an
-`outputSchema` of any root shape as it is, descriptions aside), stamped with
-its integration. It answers `name_collision` instead when no free name is
+`outputSchema` of any root shape as it is, descriptions and regular
+expressions aside), stamped with its integration. Neither schema keeps a
+`pattern` or a `patternProperties`: the agent loop validates a call's
+arguments in the process that hosts every run, where a third-party pattern
+that backtracks exponentially would stall them all. A dropped `pattern` is
+restated in its schema's `description`, and the server still enforces it. It answers `name_collision` instead when no free name is
 left. The definition was judged when its page was read: a host reports a
 `listTools()` exclusion as `invalid_definition`, its reason as the `detail`.
 Sanitising only drops, truncates or strips, so what it emits is still a

@@ -13,7 +13,14 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { files, llmUsage, packages, runs, type RunArtifactsSummary } from "@appstrate/db/schema";
+import {
+  auditEvents,
+  files,
+  llmUsage,
+  packages,
+  runs,
+  type RunArtifactsSummary,
+} from "@appstrate/db/schema";
 import { encrypt } from "@appstrate/connect";
 import { OAUTH_REFRESH_LEAD_MS, type IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
@@ -86,6 +93,11 @@ import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import { startFakeMcpServer, type FakeMcpServer } from "../../helpers/fake-mcp-server.ts";
 import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 import { _resetCacheForTesting as _resetEnvCacheForTesting, getEnv } from "@appstrate/env";
+import {
+  forwardMeteredResponse,
+  type MeteredForwardContext,
+} from "../../../src/services/llm-proxy/metering.ts";
+import { openaiCompletionsAdapter } from "../../../src/services/llm-proxy/openai.ts";
 import { DockerSandboxBackend } from "../../../src/services/orchestrator/docker-sandbox-backend.ts";
 import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
 
@@ -846,6 +858,91 @@ describe("a user's cancel of a hosted run", () => {
     } finally {
       warn.mockRestore();
       letGo();
+    }
+  });
+
+  it("refuses a cancel that lands while the run's own finalize waits for proxy metering", async () => {
+    const runId = await seedPendingRun();
+    model.turns.push({ text: "done" });
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let metering = false;
+    let closing = false;
+    let aborted = false;
+    const scripted = scriptedTransport();
+    const previous = setInProcessRunTransport({
+      ...scripted,
+      platform: async (request: Request) =>
+        forwardMeteredResponse(
+          await scripted.platform(request),
+          openaiCompletionsAdapter,
+          {
+            principal: { kind: "run", orgId: ctx.orgId },
+            runId,
+            chatSessionId: null,
+            presetId: "test",
+            resolved: {
+              modelId: "gpt-test",
+              credentialSource: "system",
+            } as unknown as MeteredForwardContext["resolved"],
+            started: Date.now(),
+            requestId: "req_cancel_race",
+          },
+          {
+            recordUsage: async () => {
+              metering = true;
+              await hold;
+            },
+          },
+        ),
+    });
+    class ObservedFinalize extends PiRunner {
+      override run(options: Parameters<PiRunner["run"]>[0]) {
+        options.signal?.addEventListener("abort", () => {
+          aborted = true;
+        });
+        return super.run({
+          ...options,
+          eventSink: {
+            ...options.eventSink,
+            finalize: (result) => {
+              closing = true;
+              return options.eventSink.finalize(result);
+            },
+          },
+        });
+      }
+    }
+    const done = launch(runId, buildPlan(), {
+      deps: { createRunner: (options) => new ObservedFinalize(options) },
+    });
+    try {
+      await seen(() => closing && metering, "the runner finalizing with usage still pending");
+      const cancel = Promise.resolve(
+        getTestApp().request(`/api/runs/${runId}/cancel`, {
+          method: "POST",
+          headers: authHeaders(ctx),
+        }),
+      );
+      await seen(() => aborted, "the cancellation reaching the run");
+      release();
+      const response = await cancel;
+      await done;
+
+      expect(response.status).toBe(409);
+      expect(((await response.json()) as { code: string }).code).toBe("not_cancellable");
+      expect((await statusOf(runId))?.status).toBe("success");
+      const audit = await db
+        .select({ action: auditEvents.action })
+        .from(auditEvents)
+        .where(and(eq(auditEvents.resourceId, runId), eq(auditEvents.action, "run.cancelled")));
+      expect(audit).toHaveLength(0);
+    } finally {
+      release();
+      await done;
+      setInProcessRunTransport(previous);
     }
   });
 });

@@ -26,6 +26,7 @@ import { describe, it, expect, afterAll, afterEach, mock, spyOn } from "bun:test
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import {
   CHAT_FINAL_STEP_SYSTEM_PROMPT,
+  CHAT_MAX_STEPS,
   CHAT_TOOL_STEP_BUDGET,
 } from "@appstrate/core/chat-turn-metadata";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
@@ -1020,6 +1021,55 @@ describe("runPiChat against a stub provider", () => {
     },
     30_000,
   );
+
+  /** A model that asks for `name` on each of its first `steps` requests, then answers in text. */
+  function toolLoopSurface(name: string, steps: number, declared: boolean): StubSurface {
+    return {
+      tools: declared ? [{ name, inputSchema: { type: "object", properties: {} } }] : [],
+      call: { name, arguments: {}, steps, result: { content: [{ type: "text", text: "ok" }] } },
+    };
+  }
+
+  // The model here keeps asking for a tool five requests past the budget. Left unbounded, each of
+  // those requests is answered "Tool … not found" and followed by another one.
+  const OVERRUN = 5;
+
+  it("makes one closing request after the tool-step budget, whatever the model answers", async () => {
+    capture.bodies.length = 0;
+    mcpSurface = toolLoopSurface("get_me", CHAT_TOOL_STEP_BUDGET + OVERRUN, true);
+    const { entries } = await runTurn(() => "closing-step");
+
+    expect(capture.bodies).toHaveLength(CHAT_MAX_STEPS);
+    expect(mcpToolCalls).toBe(CHAT_TOOL_STEP_BUDGET);
+    // The closing request is the tool-less one.
+    const closing = JSON.parse(capture.bodies.at(-1)!) as {
+      tools?: unknown[];
+      messages: unknown[];
+    };
+    expect(closing.tools ?? []).toEqual([]);
+    expect(JSON.stringify(closing.messages.at(-1))).toContain(CHAT_FINAL_STEP_SYSTEM_PROMPT);
+    expect(turnEnd(entries)).toMatchObject({
+      finish_reason: "stop",
+      step_count: CHAT_MAX_STEPS,
+      tool_step_budget_reached: true,
+    });
+    expect(errored(entries)).toBe(false);
+  }, 30_000);
+
+  it("reaches the tool-step budget on calls to a tool that does not exist", async () => {
+    capture.bodies.length = 0;
+    mcpSurface = toolLoopSurface("get_me", CHAT_TOOL_STEP_BUDGET + OVERRUN, false);
+    const { entries } = await runTurn(() => "unknown-tool");
+
+    expect(capture.bodies).toHaveLength(CHAT_MAX_STEPS);
+    expect(mcpToolCalls).toBe(0);
+    expect(turnEnd(entries)).toMatchObject({
+      finish_reason: "stop",
+      step_count: CHAT_MAX_STEPS,
+      tool_step_budget_reached: true,
+    });
+    expect(errored(entries)).toBe(false);
+  }, 30_000);
 
   it("sends real image pixels unless the model is declared text-only, unknown modalities included", async () => {
     const bytes = Buffer.from(
