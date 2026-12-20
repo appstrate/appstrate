@@ -7,7 +7,7 @@
  * `runs` row in `pending`, and return the credentials. Status transitions
  * flow back through the HMAC-signed event route (§run-event-ingestion).
  *
- * Platform-origin runs (the platform spawns the Docker container) do NOT
+ * Platform-origin runs (the platform hosts the agent loop) do NOT
  * pass through here — they go straight to {@link prepareAndExecuteRun}
  * from `runs.ts` / `scheduler.ts` / `inline-run.ts`. Both paths share the
  * same building blocks: `runPreflightGates` (rate/concurrency/timeout +

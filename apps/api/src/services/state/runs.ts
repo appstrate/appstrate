@@ -677,9 +677,9 @@ interface CreateRunParams {
    */
   dependencyOverrides?: Record<string, string> | null;
   /**
-   * Which runner drives this run. Platform-origin runs execute in a
-   * server-managed Docker container; remote-origin runs execute on the
-   * caller's host. Both speak the same HMAC-signed event protocol.
+   * Which runner drives this run. A platform-origin run's agent loop executes in
+   * the platform process; a remote-origin run executes on the caller's host and
+   * reports through the HMAC-signed event route.
    */
   runOrigin?: "platform" | "remote";
   /** AES-256-GCM ciphertext of the per-run sink secret (via `@appstrate/connect`). */

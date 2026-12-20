@@ -159,7 +159,7 @@ app.get("/api/docs", swaggerUI({ url: "/api/openapi.json" }));
 // not need to ship the repo-root markdown file.
 const LLMS_TXT = `# Appstrate
 
-> Open-source platform for running autonomous AI agents in sandboxed Docker containers. This instance exposes a REST API documented in OpenAPI 3.1; the \`appstrate\` CLI is the recommended control plane for AI coding agents.
+> Open-source platform for running autonomous AI agents, with a sandboxed workspace (Docker containers or a Firecracker microVM) for the ones that execute code. This instance exposes a REST API documented in OpenAPI 3.1; the \`appstrate\` CLI is the recommended control plane for AI coding agents.
 
 ## Control this instance from a coding agent
 
