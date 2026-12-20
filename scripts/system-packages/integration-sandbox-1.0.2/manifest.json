@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/sandbox",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Sandbox",
@@ -32,6 +32,10 @@
               "timeout": {
                 "type": "number",
                 "description": "Timeout in seconds (optional, no default timeout)"
+              },
+              "description": {
+                "type": "string",
+                "description": "What the command does, in 5 to 10 words, in the user's language. Shown to the user beside the command."
               }
             }
           }

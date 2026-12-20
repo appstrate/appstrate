@@ -33,7 +33,7 @@ it only through `@appstrate/runner-pi`: the run loop, the model registry and
 pricing (`pi-model.ts`, below) and the in-process chat engine, whose per-turn
 credential store (`InMemoryCredentialStore`) comes from the barrel. One file
 outside the platform imports it directly: the server of the `@appstrate/sandbox`
-system integration (`scripts/system-packages/integration-sandbox-1.0.1/server/index.ts`)
+system integration (`scripts/system-packages/integration-sandbox-1.0.2/server/index.ts`)
 builds its terminal and file tools from `@earendil-works/pi-coding-agent`, and the
 guard below does not cover it.
 

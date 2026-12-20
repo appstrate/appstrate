@@ -10,6 +10,7 @@ import {
   nestedRunItems,
   openBlocks,
   stepText,
+  toolCallOutcome,
   transcriptAsText,
   transcriptBlocks,
   transcriptCounts,
@@ -316,6 +317,31 @@ describe("transcriptBlocks", () => {
       { fold: true },
     ) as [ActivityBlock];
     expect(activityFacts(only.items)).toMatchObject({ title: "Plan", saysMore: true });
+  });
+});
+
+describe("toolCallOutcome of a flagged failure", () => {
+  const outcome = (stored: unknown) => {
+    const [item] = transcriptItems(
+      [call("1", "c1", "bash"), response("2", "c1", true, { response: stored })],
+      [],
+      { running: false },
+    );
+    return toolCallOutcome(item as ToolCallItem);
+  };
+  const mcp = (text: string) => ({ content: [{ type: "text", text }], details: {} });
+
+  it("reads the message of a run's MCP result as it reads a chat's text", () => {
+    expect(outcome("boom")).toEqual({ output: undefined, error: "boom" });
+    expect(outcome(mcp("no such file\n\nCommand exited with code 1"))).toEqual({
+      output: undefined,
+      error: "no such file\n\nCommand exited with code 1",
+    });
+    expect(outcome(mcp('{"detail":"Refusé"}')).error).toBe("Refusé");
+  });
+
+  it("shows what a failure answered when nothing in it reads as a message", () => {
+    expect(outcome(mcp('{"rows":3}'))).toEqual({ output: { rows: 3 } });
   });
 });
 
