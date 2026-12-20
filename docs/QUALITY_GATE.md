@@ -1,4 +1,4 @@
-# Quality gate — the `verify:dead-code` (knip) forensics
+# Quality gate — forensics of its false signals
 
 `verify:dead-code` runs `knip-bun` over every workspace as one of the task names of `bun run check`
 (turbo reports it as `//#verify:dead-code`). It fails on an exported symbol with no reader, a file
@@ -7,7 +7,8 @@ nothing reaches, or a declared dependency nothing imports.
 Extracted from the root `AGENTS.md` § "Quality Gate — and the signals it lies with", which keeps the
 short version. This file holds the full record: what knip does and does not derive, which hypotheses
 were measured and refuted, and the only two shapes of `ignore*` that qualify. Read it before touching
-`knip.config.ts`.
+`knip.config.ts`. It also holds the record of a red `codecov/patch` that no test can fix
+(§ "`codecov/patch` red on comment lines"); read that before writing tests to turn it green.
 
 ## What is out of scope — the published packages
 
@@ -115,3 +116,50 @@ the bun version (1.3.11 local vs 1.3.14, the `packageManager` pin at the time �
 tested at 1.3.14, identical output). CI was green throughout with the same config, and
 that divergence is still unexplained; it stopped mattering once the config was
 made correct rather than merely quiet on one machine.
+
+## `codecov/patch` red on comment lines — a function loaded but never run
+
+`codecov/patch` is not a `bun run check` step, but it reads red for two reasons that are not a
+coverage gap. The first, in the root `AGENTS.md` table, is timing: the status is computed after the
+`unit` upload and recomputed after the `integration` one. The second is below. It was measured on
+appstrate/appstrate#2730 (2026-12, on bun 1.4.2, the `packageManager` pin at the time), where the
+`integration` job did not even run, so the first cause could not apply.
+
+**How the unit coverage is built.** The `unit` job of `.github/workflows/test.yml` runs the unit
+suite as slices (its `matrix.partition`). Each slice is one `bun scripts/run-tests.ts
+--partition=I/K --coverage --coverage-reporter=lcov` process, and each uploads its `lcov.info` under
+the `unit` flag. Codecov merges the uploads, so a line counts as hit if any slice hit it.
+
+**What bun's lcov says about a function that never ran.** For a function that ran, bun emits a
+`DA:` entry only for its statement lines; its comments and blank lines are absent. For a function
+in a loaded module that was never called, bun emits `DA:<line>,0` for every line of its body,
+comments and blank lines included. A closure counts as a function: a `useEffect` callback under
+`renderToString` never runs, even though the hook around it does.
+
+**Why no test can fix it.** If a test file in one slice loads a module (often transitively) without
+running one of its functions, that slice reports every comment line of the function as missed. A
+slice that does run the function reports nothing for those lines, neither hit nor miss, so the merge
+keeps the miss. A PR that rewrites comment lines inside that function then has uncovered patch lines
+that are never executed by any test. On #2730, every line Codecov reported missing in
+`packages/module-chat/src/ui/use-run-status.ts` was a comment inside `useRunStatus`'s `useEffect`
+callback, and every executable line was covered. The loader was
+`packages/module-chat/test/chat-reply.test.tsx`: it renders `Thread` with `renderToString`, which
+reaches the hook through `chat-run.tsx`.
+
+**Reproduce.** Run the loading test file alone and read the `DA:` lines of the module:
+
+```sh
+TEST_TIER=0 bun test --coverage --coverage-reporter=lcov --coverage-dir=<tmp> \
+  packages/module-chat/test/chat-reply.test.tsx
+```
+
+In `<tmp>/lcov.info`, the record of `use-run-status.ts` lists the comment lines of the effect
+callback at `,0`. The comment lines of the hook body, which ran, are not listed at all. To see what
+Codecov concluded, ask its per-line report:
+`https://api.codecov.io/api/v2/github/appstrate/repos/appstrate/file_report/<path>?sha=<head sha>`.
+Its `line_coverage` is a list of `[line, state]` pairs, where `0` is hit and `1` is missed.
+
+**What to do instead.** Before writing a test for a red `codecov/patch`, read that per-line report
+and look at the missed lines. If they are comments, a test will not turn them green. Keep comment
+churn inside function bodies small: delete a comment that became obsolete rather than reword it, and
+change only the line that became false.
