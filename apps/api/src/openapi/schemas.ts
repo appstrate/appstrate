@@ -2120,7 +2120,7 @@ export const schemas = {
         type: ["string", "null"],
         enum: [...runOriginValues, null],
         description:
-          "Which runner drives this run: 'platform' (server-managed Docker container) or 'remote' (caller's host via signed events).",
+          "Which runner drives this run: 'platform' (the platform hosts the agent loop) or 'remote' (caller's host via signed events).",
       },
       contextSnapshot: {
         type: ["object", "null"],
