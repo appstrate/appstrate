@@ -49,6 +49,9 @@ runs:
         package="5:${ENGINE_VERSION}-1~ubuntu.${VERSION_ID}~${VERSION_CODENAME}"
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --allow-downgrades \
           "docker-ce=${package}" "docker-ce-cli=${package}"
+        # The package's own scripts already restarted the daemon: on top of the runner's boot that can
+        # exhaust systemd's start limit, and this restart is then refused ("attempted too often").
+        sudo systemctl reset-failed docker.service
         sudo systemctl restart docker
         actual=$(docker version --format '{{.Server.Version}}')
         echo "Docker Engine ${actual}"
