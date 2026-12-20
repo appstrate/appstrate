@@ -48,7 +48,7 @@ Agents are **prompt-driven**: the AI agent interprets the goal and, given a sand
 - **API keys** — Programmatic access via `apst_*` prefixed API keys
 - **OpenAPI documentation** — every endpoint documented at `/api/openapi.json` + Swagger UI at `/api/docs` (coverage enforced by `bun run verify:openapi`)
 - **Connection profiles** — Share connection sets across agents
-- **Proxy system** — Org-level and agent-level outbound HTTP proxy support
+- **Egress proxy** — One instance-wide upstream route for a run's `api_call`s and its sandbox's outbound traffic (`PROXY_URL`, set by the operator)
 
 ## Self-Hosting
 
@@ -228,7 +228,6 @@ The API is organized into 30+ route domains. The live endpoint count is whatever
 | **Connection Profiles** | Shared connection sets across agents                                                                                            |
 | **Integrations**        | Integration package configuration (OAuth 2.0 + discovery, API key, basic, mTLS, custom; `source.kind = local \| remote \| api`) |
 | **Model Provider Keys** | Org-level LLM model provider API key management (OpenAI, Anthropic, etc.) — distinct from AFPS integrations                     |
-| **Proxies**             | Org-level and agent-level HTTP proxy config                                                                                     |
 | **API Keys**            | Programmatic access tokens (`apst_*`)                                                                                           |
 | **Packages**            | Org packages CRUD, import (incl. `.afps-bundle` multi-package), publish, dist-tags, version pinning                             |
 | **Library**             | Consolidated package list with per-space install state                                                                          |

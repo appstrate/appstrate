@@ -91,7 +91,6 @@ describe("a credential confined to a space writes no organization default", () =
             body: JSON.stringify({ config_id: crypto.randomUUID(), default_model_id: "m" }),
           }),
       ],
-      ["PUT /api/proxies/default", () => put("/api/proxies/default", headers, { proxyId: null })],
       [
         "PUT …/default-client",
         () =>

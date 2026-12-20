@@ -16,7 +16,6 @@ describe("resolvePackageSettings", () => {
     const space: SpacePackageSettings = {
       modelId: "m-space",
       generationConfig: { temperature: 0.2 },
-      proxyId: "p-space",
       runSize: "l",
       blockUserConnections: true,
       values: { a: 1 },
@@ -27,7 +26,6 @@ describe("resolvePackageSettings", () => {
     expect(resolvePackageSettings(space, null)).toEqual({
       ...inForce,
       modelIds: ["m-space"],
-      proxyIds: ["p-space"],
     });
   });
 
@@ -36,13 +34,11 @@ describe("resolvePackageSettings", () => {
       ...ORG,
       modelId: "m-org",
       generationConfig: { temperature: 0.5 },
-      proxyId: "p-org",
       runSize: "s",
     };
     expect(resolvePackageSettings(null, org)).toMatchObject({
       modelId: "m-org",
       generationConfig: { temperature: 0.5 },
-      proxyId: "p-org",
       runSize: "s",
       locked: [],
     });
@@ -50,11 +46,10 @@ describe("resolvePackageSettings", () => {
   });
 
   it("lets the space's own value win", () => {
-    const space = { ...SPACE, modelId: "m-space", proxyId: "none", runSize: "l" as const };
-    const org = { ...ORG, modelId: "m-org", proxyId: "p-org", runSize: "s" as const };
+    const space = { ...SPACE, modelId: "m-space", runSize: "l" as const };
+    const org = { ...ORG, modelId: "m-org", runSize: "s" as const };
     expect(resolvePackageSettings(space, org)).toMatchObject({
       modelId: "m-space",
-      proxyId: "none",
       runSize: "l",
     });
   });

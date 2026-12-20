@@ -48,7 +48,7 @@ const SPACE = "/o/acme/s/spc_a/settings";
 
 const orgEntries = (paths: string[]) => paths.filter((path) => isUnder(path, ORG));
 
-const GUEST = ["org:read", "spaces:read", "models:read", "proxies:read"];
+const GUEST = ["org:read", "spaces:read", "models:read"];
 /** Every workspace screen's read, as a team-space admin holds them. */
 const SPACE_ADMIN = [
   "space-settings:write",
@@ -75,13 +75,12 @@ describe("unified settings navigation", () => {
   });
 
   it("lists every screen its route opens, on the read alone", () => {
-    // A guest reads spaces, models and proxies so its runs resolve them: their
+    // A guest reads spaces and models so its runs resolve them: their
     // pages open read-only, so the rail lists them.
     expect(orgEntries(destinations(ALL_FEATURES, GUEST))).toEqual([
       `${ORG}/general`,
       `${ORG}/spaces`,
       `${ORG}/models`,
-      `${ORG}/proxies`,
     ]);
 
     const member = orgEntries(

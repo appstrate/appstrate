@@ -10,7 +10,7 @@ const CREDENTIALS_KEY = [
   "/api/model-provider-credentials",
   { params: { header: { "X-Org-Id": "org_1" } } },
 ];
-const PROXIES_KEY = ["get", "/api/proxies", { params: { header: { "X-Org-Id": "org_1" } } }];
+const SPACES_KEY = ["get", "/api/spaces", { params: { header: { "X-Org-Id": "org_1" } } }];
 
 const isInvalidated = (qc: QueryClient, key: readonly unknown[]) =>
   qc.getQueryState(key)?.isInvalidated;
@@ -20,12 +20,12 @@ describe("credential test cache invalidation", () => {
     const qc = new QueryClient();
     qc.setQueryData(MODELS_KEY, []);
     qc.setQueryData(CREDENTIALS_KEY, []);
-    qc.setQueryData(PROXIES_KEY, []);
+    qc.setQueryData(SPACES_KEY, []);
 
     await invalidateCredentialsAndModels(qc);
 
     expect(isInvalidated(qc, MODELS_KEY)).toBe(true);
     expect(isInvalidated(qc, CREDENTIALS_KEY)).toBe(true);
-    expect(isInvalidated(qc, PROXIES_KEY)).toBe(false);
+    expect(isInvalidated(qc, SPACES_KEY)).toBe(false);
   });
 });

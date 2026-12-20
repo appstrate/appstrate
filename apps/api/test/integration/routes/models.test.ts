@@ -757,6 +757,26 @@ describe("Models API", () => {
       expect(placement!.modelId).toBeNull();
     });
 
+    it("leaves another organization's setting naming the same id", async () => {
+      const key = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "moonshot" });
+      const model = await seedOrgModel({ orgId: ctx.orgId, configId: key.configId! });
+      const other = await createTestContext({ orgSlug: "othermodels" });
+      const foreign = await seedPackage({ orgId: other.orgId, id: "@othermodels/modelled" });
+      await seedSpacePackage(other.defaultSpaceId, foreign.id, { modelId: model.id });
+
+      const del = await app.request(`/api/models/${model.id}`, {
+        method: "DELETE",
+        headers: authHeaders(ctx),
+      });
+      expect(del.status).toBe(204);
+
+      const [kept] = await db
+        .select({ modelId: spacePackages.modelId })
+        .from(spacePackages)
+        .where(eq(spacePackages.packageId, foreign.id));
+      expect(kept!.modelId).toBe(model.id);
+    });
+
     it("clears the org default pointer when the default model is deleted", async () => {
       const configId = await createProviderConfig();
       // First model for the org auto-promotes to the default (pointer set).

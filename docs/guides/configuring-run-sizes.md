@@ -20,8 +20,8 @@ runs at the organization's size for that agent, and at `m` when there is none.
 
 ## Choosing a size for an agent
 
-The size is a setting of the agent in a space, stored next to its model and
-proxy overrides. In the web app, open the agent's **Configuration** tab and pick a
+The size is a setting of the agent in a space, stored next to its model
+override. In the web app, open the agent's **Configuration** tab and pick a
 value in the **Run size** section. Sizes
 above the instance ceiling are shown but cannot be selected, and **Default**
 clears the choice, which then follows the organization. It needs the
@@ -30,8 +30,7 @@ section sets the organization's size, which every space that chooses none
 inherits; it needs `org-agents:configure` (`PATCH
 /api/org-packages/{scope}/{name}/settings`, `run_size`).
 
-The API has a per-agent endpoint, which works the same way as the proxy
-setting. It needs `agents:read` to read and `agents:configure` to write. An API key is bound to
+The API has a per-agent endpoint. It needs `agents:read` to read and `agents:configure` to write. An API key is bound to
 one space; with a browser session, add `X-Org-Id` and `X-Space-Id` headers.
 
 ```sh

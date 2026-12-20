@@ -32,7 +32,6 @@ import { modelsPaths } from "./paths/models.ts";
 import { modelConfigsPaths } from "./paths/model-configs.ts";
 import { modelProviderCredentialsPaths } from "./paths/model-provider-credentials.ts";
 import { modelProvidersOAuthPaths } from "./paths/model-providers-oauth.ts";
-import { proxiesPaths } from "./paths/proxies.ts";
 import { apiKeysPaths } from "./paths/api-keys.ts";
 import { organizationsPaths } from "./paths/organizations.ts";
 import { profilePaths } from "./paths/profile.ts";
@@ -70,7 +69,6 @@ const corePaths = {
   ...modelConfigsPaths,
   ...modelProviderCredentialsPaths,
   ...modelProvidersOAuthPaths,
-  ...proxiesPaths,
   ...apiKeysPaths,
   ...organizationsPaths,
   ...profilePaths,

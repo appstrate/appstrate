@@ -15,7 +15,7 @@ type RunSizeResponse =
 /** A run size: the memory and CPU a run gets. */
 export type RunSize = RunSizeResponse["in_force"]["value"];
 
-/** `agents:read` alone, like the agent's proxy. */
+/** `agents:read` alone: unlike the agent detail, `agents:run` does not open it. */
 export function useAgentRunSize(packageId: string | undefined) {
   const scope = useOrgScope();
   const { can } = usePermissions();

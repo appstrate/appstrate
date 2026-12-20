@@ -40,7 +40,7 @@ curl -X POST https://your-instance/api/agents/@acme/support-triage/run \
 
 The call is fire-and-forget: it answers `201` with the created run resource (the same shape as `GET /api/runs/{id}`, with `status` usually `pending` or already `running`) and execution continues in the background. The route is rate-limited to 20 requests per minute and honours `Idempotency-Key`.
 
-The body is closed (an unknown field is a `400`) and every field is optional:
+The body is closed (an unknown field is a `400`) and every field is optional. There is no proxy field (Preview): a run's `api_call` calls and its sandbox's traffic go through the instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), if the operator set one.
 
 | Field                  | Meaning                                                                                                                                                                        |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -48,7 +48,6 @@ The body is closed (an unknown field is a `400`) and every field is optional:
 | `rerun_from`           | A previous run id whose stored input is replayed. Mutually exclusive with `input`. The run must belong to the same agent (`409 rerun_agent_mismatch`).                         |
 | `modelId`              | Model for this run only (system model key or organization model id).                                                                                                           |
 | `generation`           | Per-run `temperature` and `reasoning_level`.                                                                                                                                   |
-| `proxyId`              | Proxy for this run, or `"none"` for direct egress.                                                                                                                             |
 | `connection_overrides` | Per-integration connection picks, as arrays of connection ids. A set imposed by an admin pin or an enforced default is always bound: an override can only add to it (Preview). |
 | `dependency_overrides` | Per-run version overrides for skills and integrations. `"draft"` requires write access to that package.                                                                        |
 
@@ -94,7 +93,7 @@ curl -X POST https://your-instance/api/runs/inline \
   }'
 ```
 
-The body takes `manifest` and `prompt` (required), `input`, `context_files` (existing `appfile://` files mounted read-only), `connection_overrides`, `modelId`, `proxyId` and `generation`. The platform stores a temporary **shadow package** (`package_ephemeral: true` on the run), runs it through the normal pipeline, and keeps the manifest and prompt snapshot for the retention window (default 30 days) before compacting them.
+The body takes `manifest` and `prompt` (required), `input`, `context_files` (existing `appfile://` files mounted read-only), `connection_overrides`, `modelId` and `generation`. The platform stores a temporary **shadow package** (`package_ephemeral: true` on the run), runs it through the normal pipeline, and keeps the manifest and prompt snapshot for the retention window (default 30 days) before compacting them.
 
 An inline run can select the `note` and `pin` tools of the `@appstrate/platform` integration, and what they write is readable on the run page by whoever can read the run. Referenced skills and integrations must already exist in the organization or system catalog. Composing a manifest is authoring and launching it is running, so the caller needs both `agents:write` and `agents:run`.
 
@@ -182,7 +181,7 @@ Every run records the identity it ran as, and how it was triggered. A run has an
 | `apiKeyId`   | Set in addition to the actor when a server-side [API key](/features/api-keys) launched it.                                     |
 | `scheduleId` | Set in addition to the actor (the schedule's actor) when a [schedule](/features/scheduling) fired.                             |
 
-The response adds readable names (`user_name`, `end_user_name`, `api_key_name`, `schedule_name`), plus `runner_name` and `runner_kind` for remote runs. `model_label`, `model_source` and `proxy_label` freeze which model and proxy the run used.
+The response adds readable names (`user_name`, `end_user_name`, `api_key_name`, `schedule_name`), plus `runner_name` and `runner_kind` for remote runs. `model_label` and `model_source` freeze which model the run used.
 
 ## Limits
 

@@ -8,6 +8,7 @@ import {
   type RuntimeImageTagMismatch,
 } from "@appstrate/core/image-ref";
 import { parseEgressAllowInternalHosts } from "@appstrate/afps-shared/ssrf";
+import { parseUpstreamProxyUrl } from "@appstrate/afps-shared/upstream-proxy";
 
 // Boolean-from-string env transform: `"true"`/`"1"` (case-insensitive) → true,
 // anything else → false. Shared by every on/off flag so the parse semantics
@@ -260,7 +261,6 @@ export const envSchema = z
         }
       })
       .pipe(z.record(z.string(), z.string())),
-    SYSTEM_PROXIES: jsonEnv<unknown[]>("[]"),
     SYSTEM_PROVIDER_KEYS: jsonEnv<unknown[]>("[]"),
     // The live model catalog's channel (`docs/ENV.md`). `off` disables the read:
     // an empty value is unset before this schema sees it, so it means the default.
@@ -741,13 +741,28 @@ export const envSchema = z
     // Redis (optional — falls back to in-memory adapters when absent)
     REDIS_URL: z.string().optional(),
 
-    // Outbound proxy
-    PROXY_URL: z.string().optional(),
+    // The instance's upstream egress proxy for runs: their `api_call`s, sent by
+    // the platform, and the forward proxy of their `@appstrate/sandbox` runner,
+    // in the sidecar. Same rule as the sidecar's own start
+    // (`parseUpstreamProxyUrl`): blank is no proxy, an invalid value fails
+    // boot with a reason that never quotes it (it can carry credentials). The
+    // value is kept as given (trimmed): each reader parses it again.
+    PROXY_URL: z
+      .string()
+      .optional()
+      .transform((raw, ctx) => {
+        const parsed = parseUpstreamProxyUrl(raw);
+        if (!parsed.ok) {
+          ctx.addIssue({ code: "custom", message: parsed.reason });
+          return z.NEVER;
+        }
+        return parsed.proxy ? raw!.trim() : undefined;
+      }),
 
     // Internal-host SSRF allowlist (opt-in). Comma-separated hostnames the
     // operator explicitly trusts on a private address — every platform egress
     // site that consults it (OAuth token exchange/refresh/discovery, LLM
-    // upstreams, org proxies, model tests, credential-proxy targets, remote MCP
+    // upstreams, model tests, credential-proxy targets, remote MCP
     // servers, and the sidecar's own gates) skips ONLY the host blocklist for
     // these hosts so self-hosted deployments can reach internal upstreams.
     // Entries are bare hostnames or IPv4 addresses (grammar in

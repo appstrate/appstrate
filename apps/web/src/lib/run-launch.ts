@@ -21,7 +21,6 @@ export interface RunLaunch {
   /** Per-integration connection sets chosen for THIS run only (the launch override). */
   connectionOverrides?: Record<string, string[]>;
   modelId?: string;
-  proxyId?: string;
   generation?: ModelGenerationSettings;
   /** `{ "@scope/skill": "draft" | "<semver|dist-tag>" }`; "draft" runs the working copy, else replaces the manifest pin. */
   dependencyOverrides?: Record<string, string>;
@@ -35,7 +34,6 @@ export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: s
     version,
     connectionOverrides,
     modelId,
-    proxyId,
     generation,
     dependencyOverrides,
   } = launch;
@@ -54,7 +52,6 @@ export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: s
       ...(connectionOverrides !== undefined ? { connection_overrides: connectionOverrides } : {}),
       ...(modelId !== undefined ? { modelId } : {}),
       ...(generation !== undefined ? { generation } : {}),
-      ...(proxyId !== undefined ? { proxyId } : {}),
       ...(dependencyOverrides !== undefined ? { dependency_overrides: dependencyOverrides } : {}),
     },
   };
@@ -149,7 +146,6 @@ export function launchFromOptions({
   const {
     model_id_override: modelId,
     generation_config_override: generation,
-    proxy_id_override: proxyId,
     connection_overrides: connectionOverrides,
   } = withDeclaredConnections(overrides, declaredIntegrations);
   return {
@@ -157,7 +153,6 @@ export function launchFromOptions({
     version,
     ...(modelId ? { modelId } : {}),
     ...(generation ? { generation } : {}),
-    ...(proxyId ? { proxyId } : {}),
     ...(connectionOverrides ? { connectionOverrides } : {}),
     ...(Object.keys(dependencyOverrides).length > 0 ? { dependencyOverrides } : {}),
   };

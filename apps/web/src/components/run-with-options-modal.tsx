@@ -18,7 +18,7 @@ import type { AgentDetail } from "@appstrate/shared-types";
 /**
  * Everything the modal collects, mapped onto a launch by `launchFromOptions`:
  * `version` rides the `?version=` query; `overrides` carries the
- * schedule-shaped delta for model / proxy / connections (reused from
+ * schedule-shaped delta for model / connections (reused from
  * `RunOverridesPanel`); `dependencyOverrides` the per-skill
  * `dependency_overrides` map. Defaults across the board mirror plain "Lancer".
  */
@@ -45,7 +45,7 @@ interface RunWithOptionsModalProps {
 
 /**
  * "Run with options" — the advanced run launcher. Surfaces every per-run
- * override the run API accepts (input, version, model, proxy, connection
+ * override the run API accepts (input, version, model, connection
  * overrides, and per-skill dependency overrides), so the dashboard reaches
  * parity with a hand-built run POST. Composed from existing pieces:
  * `AgentInputForm` (as in `RunModal`), `RunOverridesPanel` (the schedule
@@ -153,7 +153,6 @@ function RunWithOptionsForm({
           packageId={agent.id}
           persistedModelId={deps.persistedModelId}
           persistedGenerationConfig={deps.persistedGenerationConfig}
-          persistedProxyId={deps.persistedProxyId}
           agentIntegrations={deps.agentIntegrations}
           value={overrides}
           onChange={setOverrides}

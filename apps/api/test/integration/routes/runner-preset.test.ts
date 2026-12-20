@@ -281,7 +281,6 @@ describe("runner preset", () => {
       // The listings, the execution export and the config surfaces the run form does not read.
       { label: "packages agent list", status: 403, path: "/api/packages/agents" },
       { label: "bundle export", status: 403, path: `/api/agents/${AGENT_PATH}/bundle` },
-      { label: "proxy", status: 403, path: `/api/agents/${AGENT_PATH}/proxy` },
       { label: "run size", status: 403, path: `/api/agents/${AGENT_PATH}/run-size` },
       { label: "skills", status: 403, path: "/api/packages/skills" },
     ];

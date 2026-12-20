@@ -169,7 +169,7 @@ Both are optional. Left unset they inherit, and an unset reasoning level resolve
 - **On an agent.** Open the agent, then the **Model** section of its **Configuration** tab (it needs the `agents:configure` permission). It has the model select, a **Temperature** slider and a **Reasoning level** selector. The values apply to every run of the agent in that space.
 - **For one run or one schedule.** The **Run with options** dialog and the schedule form carry the same two controls. Empty fields inherit the agent's defaults.
 - **In the chat.** The chat's model picker ("Model and generation") has the same controls.
-- **Through the API.** `generation` on `PATCH /api/agents/{scope}/{name}/model` and on the run request, and `generation_config_override` on schedules, each with `temperature` and `reasoning_level`. See [Agents](/features/agents#model-proxy-and-generation-settings) and [Runs](/features/runs).
+- **Through the API.** `generation` on `PATCH /api/agents/{scope}/{name}/model` and on the run request, and `generation_config_override` on schedules, each with `temperature` and `reasoning_level`. See [Agents](/features/agents#model-and-generation-settings) and [Runs](/features/runs).
 
 The model form on the Models page of the organization settings only declares whether a model reasons, with a **Reasoning** checkbox among its capabilities. It has no temperature or reasoning level control.
 

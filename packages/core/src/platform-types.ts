@@ -194,7 +194,6 @@ export interface InlineRunBody {
   input?: Record<string, unknown>;
   modelId?: string | null;
   generation?: ModelGenerationSettings;
-  proxyId?: string | null;
   /**
    * Per-integration connection picks for THIS run (flat map:
    * `{ "@scope/integration": ["<connection_id>", ...] }`, the launch override). Read by the

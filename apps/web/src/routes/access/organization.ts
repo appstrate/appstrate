@@ -24,7 +24,6 @@ export const ORGANIZATION_ROUTES = {
   "/o/:org/settings/roles": { anyOf: ["roles:read"], operations: ["listRoles"] },
   "/o/:org/settings/spaces": { anyOf: ["spaces:read"], operations: ["listSpaces"] },
   "/o/:org/settings/models": { anyOf: ["models:read"], operations: ["listModels"] },
-  "/o/:org/settings/proxies": { anyOf: ["proxies:read"], operations: ["listProxies"] },
   "/o/:org/settings/oauth": {
     feature: "oidc",
     anyOf: ["oauth-clients:read"],

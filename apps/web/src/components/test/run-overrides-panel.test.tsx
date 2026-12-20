@@ -48,7 +48,6 @@ describe("RunOverridesPanel — a connection pick", () => {
           packageId: "@acme/mailer",
           persistedModelId: null,
           persistedGenerationConfig: null,
-          persistedProxyId: null,
           agentIntegrations: [{ id: "@acme/gmail" }],
           value: { model_id_override: "m1" },
           onChange: (next) => values.push(next),
@@ -100,7 +99,6 @@ describe("RunOverridesPanel — which integrations get a connection row", () => 
         packageId="@acme/mailer"
         persistedModelId={null}
         persistedGenerationConfig={null}
-        persistedProxyId={null}
         agentIntegrations={[{ id: GMAIL, ...(tools !== undefined ? { tools } : {}) }]}
         value={{}}
         onChange={() => {}}

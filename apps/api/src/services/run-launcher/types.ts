@@ -73,8 +73,6 @@ export interface AppstrateRunPlan {
    * that silent-empty-credential path into a compile error.
    */
   runToken: string;
-  /** Outbound HTTP proxy, if any. */
-  proxyUrl?: string | null;
   /** Seconds cap on the container lifetime. */
   timeout: number;
   /** Canonical requested/effective allocation resolved before launch. */

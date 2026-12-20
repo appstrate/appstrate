@@ -16,7 +16,7 @@ const app = getTestApp();
 const ORG_LEVEL_PREFIXES = ["/api/org-integrations", "/api/org-packages"] as const;
 
 /** Named single doors outside those prefixes. */
-const ORG_LEVEL_WRITES = ["PUT /api/models/default", "PUT /api/proxies/default"] as const;
+const ORG_LEVEL_WRITES = ["PUT /api/models/default"] as const;
 
 /**
  * Routes under a prefix that write no level of their own: the handler judges each named space.

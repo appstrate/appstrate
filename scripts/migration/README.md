@@ -1666,6 +1666,7 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0072 | not yet             | the run link of a stored chat run notice moved to the Work frame's address (#2652): `/agents/<package>/runs/<run>[?enterSpace=<space>]` becomes `/o/<org id>/s/<space>/agents/<package>/runs/<run>` — **display only, not a boot guard**: run AFTER the release; until it has run, such a link opens the not-found page; `.ts`, dry run by default, `--apply` to write — **superseded by `0074`**, which applies it to every row it converts: an install that runs `0074` need not run it                                                                                                                                                                                                                  | dry run prints the counts, notices whose run is gone included (left as is); `--apply` commits per page and exits 1 unless none is left; a second run finds nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 0073 | not yet             | the organization alone approves an integration's tools (#2695): every space tool approval (`integration_tool_approvals.space_id IS NOT NULL`) deleted, its tool waiting for the organization's review (fail closed), and the unread `integration_tools_review` notices repeating another of the same recipient and integration deleted, the newest kept (an unread notice of a user who no longer decides is kept: it opens a read-only tab) — **run in the window, app stopped, BEFORE the migrations**: drizzle `0135` drops the column it reads and refuses to apply while either row remains, naming this script; `.ts`, not a boot guard (it runs before the migrations)                              | dry run prints both counts; `--apply` deletes both in one transaction, exits 1 unless none is left; a second run finds nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | 0074 | not yet             | every conversation stored as `chat_messages` converted to transcript entries (#2715), each entry dated by its message, its read watermarks rewritten to entry ids; `run_logs` kept (nothing reads it, the next release drops it); the rewrites of `0055`, `0061`, `0067` and `0072` applied on the way — **boot guard**, opened by drizzle `0136`; `.ts`; "Detail — one transcript" below                                                                                                                                                                                                                                                                                                                  | dry run converts, validates and writes, then rolls every batch back: it prints the counts, the conversations that lose a part (truncated or dropped) and the unconvertible ones; `--apply` commits per batch (`--batch-size`, 100 conversations), exits 1 unless the boot guard's count is then 0; re-run to resume, a second run writes nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                           |
+| 0075 | not yet             | the run proxy selection retired (#2666): `org_proxies` deleted, `organizations.default_proxy_id`, `org_package_settings.proxy_id`, `space_packages.proxy_id` and `package_schedules.proxy_id_override` set NULL, `proxies:read\|write\|delete` removed from the permission-bearing columns, the `url` removed from the `after` of `proxy.created` / `proxy.updated` audit events — **run after the release's migrations, BEFORE the app starts** (boot guard); the release drops nothing, the follow-up release drops the table and columns; `.ts`, dry run (read-only audit, also on the live previous release) by default, `--apply` (app stopped) to write                                              | dry run lists, per organization, custom proxies, default pointer, selections and schedule overrides (enabled ones flagged), grants, audit urls, and the instance's `SYSTEM_PROXIES` / `PROXY_URL` (never a URL or credential); exits 1 while anything `--apply` would change or `SYSTEM_PROXIES` is left, or on an unusable `PROXY_URL`; `--apply` exits 0 once nothing is left in the database; a second run matches nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                              |
 
 ## Detail — `default_scopes` becomes `required_scopes` (script `0063`)
 
@@ -2140,3 +2141,161 @@ at most 500 rows); rehearse the run on a restored production dump before the rel
 its counts in the Log.
 
 Rollback: restore the `pg_dump`. Entries written by this release are not read by the previous one.
+
+## Detail — Run proxy selection retired (script `0075`)
+
+The release removes the proxy a run chose (#2666). Every run now leaves through the one route of the
+instance: `PROXY_URL` (`http://` only), or none. Gone with it: an organization's custom proxies
+(`org_proxies`), its default (`organizations.default_proxy_id`), a package's choice at the
+organization level (`org_package_settings.proxy_id`) and in a space (`space_packages.proxy_id`), a
+schedule's override (`package_schedules.proxy_id_override`), the `SYSTEM_PROXIES` catalog and the
+`proxies:read|write|delete` permissions. The release reads none of those rows and drops nothing:
+no drizzle migration comes with it, and the table and columns stay for this script only. The
+follow-up release drops them (below).
+
+**Run after the release's migrations, before it serves: the release refuses to boot while any of it
+is stored (the `0075` entry of `PENDING_DATA_SCRIPTS`), so no stored choice is dropped silently.
+Sequence: migrate, boot refused by the guard, run the script, restart.** `SYSTEM_PROXIES` is not
+stored, so the guard does not see it: an instance whose runs left through its default entry boots,
+and its runs then leave through `PROXY_URL`, or directly. Only the dry run of step 1 names that
+key, which makes step 1 required on an instance that sets it. `--apply` also removes the
+permission strings, which the release drops when it reads one but which are noise in every scope
+list, and the `url` a `proxy.created` or `proxy.updated` event recorded in its `after`, which may
+carry the proxy's credentials in clear.
+
+Where each command runs: "Where each command runs" at the top of this file. The script reads
+`SYSTEM_PROXIES` and `PROXY_URL` from its environment, so run it with the platform's
+(`set -a && . ./.env && set +a`, or the Coolify application container's `--env-file`). The shipped
+compose does not forward `SYSTEM_PROXIES` to the release's container: pass it,
+`docker compose run --rm --no-deps -e SYSTEM_PROXIES appstrate bun scripts/migration/0075-retire-run-proxy-selection.ts`,
+or the dry run reports it unset. That command runs the image the directory's `docker-compose.yml`
+and `APPSTRATE_VERSION` name: before the deploy, put the release's file and version in place first
+(`--no-deps` leaves the running stack as it is), since the previous image does not carry the script.
+
+1. `bun scripts/migration/0075-retire-run-proxy-selection.ts` is the dry run, one READ ONLY
+   transaction. Run it with the release's image before the deploy, against the LIVE previous
+   release (no stop needed; on an embedded database, stop the app first: PGlite opens in one
+   process), to choose the route. It lists the instance's `PROXY_URL` (unset, empty, an `http://`
+   URL with or without credentials, or unusable and why) and the `SYSTEM_PROXIES` entries (id,
+   label, default, enabled). Then, per organization: its custom proxies, its default, each
+   package's choice at the organization level and in each space, and each schedule override. Each
+   choice is `custom`, `system`, `none` or a stale reference, and an ENABLED schedule is flagged:
+   it may depend on a fixed IP. It also lists the API keys and space roles holding a `proxies:*`
+   permission, and counts the other permission-bearing columns holding one and the proxy audit
+   events recording a `url`. It prints no proxy URL, host or credential. It exits 1 while anything
+   `--apply` would change is left or `SYSTEM_PROXIES` is set (an empty list `[]` included: the
+   release warns on the key); 2 on a usage error or with neither `DATABASE_URL` nor
+   `PGLITE_DATA_DIR` set. An unusable `PROXY_URL` fails it, dry run or `--apply`, with exit 1: the
+   instance section names the reason, then the database client, which validates the platform's
+   environment, refuses it, as the release's boot does.
+2. Choose the instance's route: set `PROXY_URL` to an `http://` URL, or unset it for none. Remove
+   `SYSTEM_PROXIES`: the release ignores it. A site-specific need (a geolocation, a fixed IP for a
+   schedule) moves to the service that visits the page, such as Firecrawl's own proxy or location
+   setting or a remote browser's. A tenant's proxy becomes the instance's route only if you set it
+   as `PROXY_URL` yourself. It then carries every organization's runs, and the script never does it.
+3. Stop the app and `pg_dump` the database: `--apply` keeps no copy of what it clears. No schedule
+   fires while it is stopped. A run still in flight when the app stops ends like any run
+   interrupted by a stop (the orphan pass at the next boot).
+4. Deploy the release. Its migrations apply nothing of this change, and its boot refuses, naming
+   this script, while anything of it is stored.
+5. `--apply`, with the release's image, one transaction: deletes every `org_proxies` row, sets the
+   four selection columns NULL, removes the three permissions from `api_keys.scopes`,
+   `oauth_clients.scopes`, `oauth_clients.client_credentials_scopes`, `oauth_consents.scopes`,
+   `oauth_refresh_tokens.scopes`, `oauth_access_tokens.scopes`, `space_roles.permissions` and
+   `cli_refresh_tokens.scope` (script `0054`'s columns plus `client_credentials_scopes`, less
+   `device_codes.scope`: `/device/code` stores the scope an anonymous caller posts, so a guard
+   counting it could be made to refuse a boot by one request, and the token exchange narrows it to
+   the client's scopes), and removes the `url` key from the `after` of every `proxy.created` /
+   `proxy.updated` audit event, the rest of the event kept. That removal is the one exception to
+   "an audit event's `after` is never rewritten" (drizzle `0046`): the key held the proxy's URL as
+   typed, credentials included, in clear, and a URL cannot be split from them in SQL without
+   parsing it, so the whole key goes and the event keeps its other keys (the label, the enabled flag). It prints a count per
+   column. It exits 0 once nothing of that is left in the database, whatever is left in the
+   environment, and a second `--apply` writes nothing. Other package settings (model, generation,
+   run size, inputs, connections), schedules (cron, timezone, enabled, inputs), the other audit
+   events and the runs, `runs.proxy_label` included, are untouched.
+6. Start the release. Its first schedule fire takes the instance's route.
+
+A `deploy/` stack with `MIGRATIONS_DATA_SCRIPTS=apply-disposable-data` (disposable data only; the
+self-hosting compose files have no such service) skips steps 3 to 6: its `appstrate-data-scripts`
+service runs `0075 --apply` after the migrations, before the platform starts. Choosing the route
+(steps 1 and 2) stays the operator's: the script writes nothing to the environment.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0075-retire-run-proxy-selection.ts [--apply]`.
+Rows: UNMEASURED; record the counts of the release rehearsal on a production replica in the Log
+below (rule 4).
+
+Rollback: this change drops nothing, but the release it ships in is one-way at boot (drizzle
+`0135`, above: the beta.76 image reads a column it drops), so going back to beta.76 means restoring
+the `pg_dump`. That dump is also the only copy of every value `--apply` cleared (the custom proxies
+with their encrypted URLs, the defaults, the choices, the overrides, the grants and the audit urls).
+
+### The follow-up release: the drop migration
+
+The release after the one that ships `0075` deletes the `0075` entry of `PENDING_DATA_SCRIPTS` with
+`RETIRED_RUN_PROXY_SELECTION`, `retiredProxyWhere`, `RETIRED_PROXY_PERMISSIONS` and their test,
+deletes script `0075` and its test (it imports them), removes the RETIRED declarations of the TS
+schema (`orgProxies`, `organizations.defaultProxyId`, the `proxyId` of `packageSettingsColumns`,
+`runs.proxyLabel`, `schedules.proxyIdOverride`) and the `org_proxies` entry of `ENCRYPTED_COLUMNS`,
+and adds this drizzle migration, with its snapshot (proved by `drizzle-kit generate`: "No schema
+changes") and the regenerated `packages/db/schema-catalog.txt`:
+
+```sql
+-- Drops the run proxy selection (#2666): the table `org_proxies` (its two foreign keys, two indexes
+-- and `org_proxies_source_valid` go with it), `organizations.default_proxy_id`,
+-- `org_package_settings.proxy_id`, `space_packages.proxy_id`, `package_schedules.proxy_id_override`
+-- and `runs.proxy_label`.
+--
+-- No application code reads them. The release before this one refused to boot until script `0075`
+-- had cleared them. The first statements lock the five sources against writes, then refuse to
+-- apply, applying nothing, while a proxy or a selection is left: run
+-- 0075-retire-run-proxy-selection.ts --apply from the tag of the release that shipped it
+-- (scripts/migration/README.md, "0075"), then migrate again.
+--
+-- DATA LOSS. `runs.proxy_label` is dropped with its values: the run history keeps everything else,
+-- not the label of the proxy a past run left through. A `pg_dump` is its only copy.
+--
+-- LOCK AND COST. One transaction. `LOCK TABLE … IN SHARE MODE` lets the reads through and holds
+-- every write to the five sources until commit, so no row lands between the check and the drops.
+-- Each refusal condition scans its table up to the first matching row (the whole table when none
+-- matches: no index covers these columns); a table holding one is scanned again to count it for
+-- the message. `DROP TABLE` takes ACCESS EXCLUSIVE on `org_proxies` and drops its foreign keys to
+-- `organizations` and `user` under a lock on those tables held until commit. Each `DROP COLUMN` is
+-- a catalog-only change: no table rewrite, ACCESS EXCLUSIVE on `organizations`,
+-- `org_package_settings`, `space_packages`, `package_schedules` and `runs` held from its statement
+-- until commit.
+LOCK TABLE "org_proxies", "organizations", "org_package_settings", "space_packages", "package_schedules" IN SHARE MODE;--> statement-breakpoint
+DO $$
+DECLARE
+  left_over text := concat_ws(', ',
+    CASE WHEN EXISTS (SELECT 1 FROM org_proxies)
+      THEN 'org_proxies: ' || (SELECT count(*) FROM org_proxies) END,
+    CASE WHEN EXISTS (SELECT 1 FROM organizations WHERE default_proxy_id IS NOT NULL)
+      THEN 'organizations.default_proxy_id: ' || (SELECT count(*) FROM organizations WHERE default_proxy_id IS NOT NULL) END,
+    CASE WHEN EXISTS (SELECT 1 FROM org_package_settings WHERE proxy_id IS NOT NULL)
+      THEN 'org_package_settings.proxy_id: ' || (SELECT count(*) FROM org_package_settings WHERE proxy_id IS NOT NULL) END,
+    CASE WHEN EXISTS (SELECT 1 FROM space_packages WHERE proxy_id IS NOT NULL)
+      THEN 'space_packages.proxy_id: ' || (SELECT count(*) FROM space_packages WHERE proxy_id IS NOT NULL) END,
+    CASE WHEN EXISTS (SELECT 1 FROM package_schedules WHERE proxy_id_override IS NOT NULL)
+      THEN 'package_schedules.proxy_id_override: ' || (SELECT count(*) FROM package_schedules WHERE proxy_id_override IS NOT NULL) END
+  );
+BEGIN
+  IF left_over <> '' THEN
+    RAISE EXCEPTION 'the run proxy selection is still stored (%): run scripts/migration/0075-retire-run-proxy-selection.ts --apply from the tag of the release that shipped it (app stopped, pg_dump taken), then migrate again',
+      left_over;
+  END IF;
+END $$;--> statement-breakpoint
+DROP TABLE "org_proxies";--> statement-breakpoint
+ALTER TABLE "organizations" DROP COLUMN "default_proxy_id";--> statement-breakpoint
+ALTER TABLE "org_package_settings" DROP COLUMN "proxy_id";--> statement-breakpoint
+ALTER TABLE "space_packages" DROP COLUMN "proxy_id";--> statement-breakpoint
+ALTER TABLE "package_schedules" DROP COLUMN "proxy_id_override";--> statement-breakpoint
+ALTER TABLE "runs" DROP COLUMN "proxy_label";
+```
+
+Its test drives the boot migrators (`applyCorePGliteMigrations`, `applyCoreMigrations`): from a
+database at the release that shipped `0075` holding a proxy or a selection, the migrate refuses with
+that message and applies nothing; once `0075 --apply` has run, it drops the table and the columns
+and keeps every other setting and the run history but `proxy_label`. A database where `0075` has
+run passes it; the permission strings and audit urls do not gate it, the boot guard already
+required them gone.

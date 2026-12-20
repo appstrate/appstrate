@@ -40,6 +40,7 @@ import {
   type CookieJar,
 } from "@appstrate/afps-runtime/resolvers";
 import type { HostResolver } from "@appstrate/core/ssrf";
+import { upstreamProxyAddress, type UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
 import { targetsMcpEndpoint, type McpEndpoint } from "@appstrate/core/mcp-endpoint";
 import { isAllowedInternalIdpHost } from "@appstrate/connect";
 import type { Actor } from "../../lib/actor.ts";
@@ -127,12 +128,13 @@ type ProxyCallInput = {
   /** A stream body's byte length from the request's own framing; omitted = sent chunked. */
   bodyLength?: number;
   /**
-   * The run's outbound proxy, every `api_call` of the run sent through it (Bun's `fetch`
-   * `proxy`). The SSRF check still resolves and checks the target; only the pin to the resolved
-   * address is dropped, the proxy resolving the name itself. May carry `user:password@`: it
-   * goes on the wire only.
+   * The instance's egress proxy (`PROXY_URL`), for a call a run makes: every hop leaves through it
+   * (Bun's `fetch` `proxy`), its credentials sent as `Proxy-Authorization`, never in a URL. The
+   * SSRF check still resolves and checks the target; only the pin to the resolved address is
+   * dropped, the proxy resolving the name itself. A `407` is the proxy's refusal, answered as a
+   * transport failure. A host the platform's own `NO_PROXY` lists leaves direct (Bun's rule).
    */
-  proxyUrl?: string;
+  upstreamProxy?: UpstreamProxy | null;
   substituteBody?: boolean;
   /**
    * Headers go as written, no `{{field}}` substituted (the credential header is still injected).
@@ -312,6 +314,8 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
       error: err instanceof Error ? err.name : typeof err,
     });
 
+  const upstreamProxy = input.upstreamProxy ?? null;
+
   // The jar is saved on both ways out: hops received before a throw (off-allowlist redirect,
   // SSRF, timeout) keep their Set-Cookie.
   let outcome;
@@ -328,12 +332,12 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
         const headers = new Headers(literal ? input.headers : request.headers);
         const injection = applyInjectedCredentialHeaderToHeaders(headers, set);
         const carrier = credentialCarryingHeader(injection);
-        const init: RequestInit & { duplex?: string; proxy?: string } = {
+        const init: BunFetchRequestInit & { duplex?: string } = {
           method: input.method,
           headers,
           body: request.body ?? input.body ?? undefined,
           ...(input.signal ? { signal: input.signal } : {}),
-          ...(input.proxyUrl ? { proxy: input.proxyUrl } : {}),
+          ...(upstreamProxy ? { proxy: bunFetchProxy(upstreamProxy) } : {}),
         };
         // fetch spec: streaming body requires `duplex: "half"`.
         if (isStreamBody) init.duplex = "half";
@@ -401,7 +405,11 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
       // `authorized_uris` host skips the SSRF gate only when `EGRESS_ALLOW_INTERNAL_HOSTS` lists it.
       internalHost: isAllowedInternalIdpHost,
       ...(input.bodyLength !== undefined ? { bodyLength: input.bodyLength } : {}),
-      ...(input.fetch ? { fetchFn: input.fetch } : {}),
+      ...(upstreamProxy
+        ? { fetchFn: refusing407(input.fetch ?? fetch, upstreamProxy) }
+        : input.fetch
+          ? { fetchFn: input.fetch }
+          : {}),
       ...(input.resolveHost ? { resolveHost: input.resolveHost } : {}),
     });
   } catch (err) {
@@ -431,7 +439,13 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
   } else if (outcome.replayOf && outcome.stage === "send") {
     // A fault of the replay: the caller still gets the original 401.
     logRefreshFault(
-      toProxyCallError(outcome.error, input.integrationId, input.target, connectionId),
+      toProxyCallError(
+        outcome.error,
+        input.integrationId,
+        input.target,
+        connectionId,
+        upstreamProxy,
+      ),
       input.integrationId,
       connectionId,
     );
@@ -445,7 +459,13 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
           input.integrationId,
           outcome.replayOf ? connectionId : undefined,
         )
-      : toProxyCallError(outcome.error, input.integrationId, input.target, connectionId);
+      : toProxyCallError(
+          outcome.error,
+          input.integrationId,
+          input.target,
+          connectionId,
+          upstreamProxy,
+        );
   }
   try {
     await persistJar();
@@ -567,14 +587,45 @@ export function bodyReadError(
   return new ProxyCallError(upstream, upstreamFailureDetail(redactedHost, upstream), connectionId);
 }
 
+/** Bun's `proxy` option for `upstream`: its origin, the credentials as a header. */
+function bunFetchProxy(upstream: UpstreamProxy): NonNullable<BunFetchRequestInit["proxy"]> {
+  return upstream.authorization
+    ? { url: upstream.origin, headers: { "Proxy-Authorization": upstream.authorization } }
+    : upstream.origin;
+}
+
+/**
+ * The egress proxy refused the request with a `407`, which Bun's `fetch` resolves with. Told by its
+ * name: the engine rethrows a transport error as a scrubbed copy, name kept.
+ */
+const UPSTREAM_PROXY_REFUSED = "UpstreamProxyRefusedError";
+
+/** `transport` under `upstream`: a `407` is the proxy's own answer, thrown as a transport failure. */
+function refusing407(transport: typeof fetch, upstream: UpstreamProxy): typeof fetch {
+  const refusing = async (...args: Parameters<typeof fetch>): Promise<Response> => {
+    const response = await transport(...args);
+    if (response.status !== 407) return response;
+    await response.body?.cancel().catch(() => {});
+    const refusal = new Error(
+      `the egress proxy ${upstreamProxyAddress(upstream)} refused the request with 407 Proxy Authentication Required`,
+    );
+    refusal.name = UPSTREAM_PROXY_REFUSED;
+    throw refusal;
+  };
+  return Object.assign(refusing, { preconnect: transport.preconnect });
+}
+
 /** `fetchApiCall`'s refusals and transport faults, as the proxy's typed errors. */
 function toProxyCallError(
   err: unknown,
   integrationId: string,
   target: string,
   connectionId: string,
+  upstream: UpstreamProxy | null = null,
 ): Error {
   const redactedHost = templateHost(target);
+  // Name the proxy the call went through: the failure may be the proxy's.
+  const via = upstream ? ` through the egress proxy ${upstreamProxyAddress(upstream)}` : "";
   const failure = classifyApiCallFailure(err);
   const sent = mayHaveReachedUpstream(failure) ? connectionId : undefined;
   switch (failure.code) {
@@ -600,7 +651,9 @@ function toProxyCallError(
     case "upstream_unreachable":
       return new ProxyCallError(
         failure.code,
-        upstreamFailureDetail(redactedHost, failure.code),
+        err instanceof Error && err.name === UPSTREAM_PROXY_REFUSED
+          ? `${redactedHost} could not be reached: ${err.message}`
+          : `${upstreamFailureDetail(redactedHost, failure.code)}${via}`,
         sent,
       );
   }

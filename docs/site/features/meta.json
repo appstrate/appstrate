@@ -18,7 +18,6 @@
     "files",
     "packages",
     "library",
-    "proxies",
     "multi-tenancy",
     "organizations",
     "spaces",

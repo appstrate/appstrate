@@ -14,6 +14,10 @@
 /integrations/catalog/firecrawl /integrations/catalog 301
 /integrations/catalog/stripe /integrations/catalog 301
 /resources/community /resources/contributing 301
+/features/proxies /self-hosting/isolation-and-security 301
+/api/proxies /self-hosting/isolation-and-security 301
+/api/agents/getAgentProxy /self-hosting/isolation-and-security 301
+/api/agents/setAgentProxy /self-hosting/isolation-and-security 301
 
 # Pages removed before the docs moved to this repository. Until then the site
 # lived under /docs on appstrate.com, so the old URLs keep that prefix.
@@ -66,6 +70,10 @@
 /docs/integrations/custom-providers /integrations/custom-integrations 301
 /docs/community /resources/contributing 301
 /docs/resources/community /resources/contributing 301
+/docs/features/proxies /self-hosting/isolation-and-security 301
+/docs/api/proxies /self-hosting/isolation-and-security 301
+/docs/api/agents/getAgentProxy /self-hosting/isolation-and-security 301
+/docs/api/agents/setAgentProxy /self-hosting/isolation-and-security 301
 /docs /get-started/introduction 301
 /docs/api/applications/:operation /api/spaces 301
 /docs/api/connection-profiles/:operation /api/integrations 301
@@ -73,6 +81,8 @@
 /docs/api/providers/:operation /api/integrations 301
 /docs/api/provider-keys/:operation /api/model-provider-credentials 301
 /docs/integrations/providers/:integration /integrations/catalog/:integration 301
+/api/proxies/:operation /self-hosting/isolation-and-security 301
+/docs/api/proxies/:operation /self-hosting/isolation-and-security 301
 
 # Every other page kept its path, minus the /docs prefix.
 /docs/* /:splat 301

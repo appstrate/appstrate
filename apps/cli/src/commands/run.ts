@@ -132,17 +132,10 @@ export interface RunCommandOptions {
   reportFallback?: ReportFallback;
   /** Requested sink TTL in seconds. Server clamps to REMOTE_RUN_SINK_MAX_TTL_SECONDS. */
   sinkTtl?: number;
-  /**
-   * Proxy id to associate with the run. For in-process runs this only
-   * surfaces in the reported run record — actual outbound proxying is
-   * handled server-side by the credential proxy. For remote runs the
-   * platform applies the override to the spawned container.
-   */
-  proxy?: string;
   /** `--connection`, folded per integration: the launch body's `connection_overrides`. */
   connectionOverrides?: ConnectionOverrides | undefined;
   /**
-   * When true, ignore the per-space `run-config` (model / proxy /
+   * When true, ignore the per-space `run-config` (model /
    * generation / stored inputs) and rely only on flags + env vars + defaults. Useful
    * for deterministic CI runs where the space's persisted state
    * must not drift the run.
@@ -678,7 +671,6 @@ async function runCommandRemote(
       spec: target.spec,
       input,
       ...(opts.model != null ? { modelId: opts.model } : {}),
-      ...(opts.proxy != null ? { proxyId: opts.proxy } : {}),
       ...(opts.connectionOverrides ? { connectionOverrides: opts.connectionOverrides } : {}),
       idempotencyKey,
       json: opts.json ?? false,
@@ -1229,9 +1221,7 @@ async function maybeFetchRunConfig(
     return mergeRunConfig({
       inherited: null,
       flagModel: opts.model,
-      flagProxy: opts.proxy,
       envModel: process.env.APPSTRATE_MODEL_ID,
-      envProxy: process.env.APPSTRATE_PROXY,
     });
   }
 
@@ -1251,9 +1241,7 @@ async function maybeFetchRunConfig(
   return mergeRunConfig({
     inherited: payload,
     flagModel: opts.model,
-    flagProxy: opts.proxy,
     envModel: process.env.APPSTRATE_MODEL_ID,
-    envProxy: process.env.APPSTRATE_PROXY,
   });
 }
 

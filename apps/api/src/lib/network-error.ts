@@ -4,8 +4,7 @@ import type { TestResult } from "@appstrate/shared-types";
 
 /**
  * Map a `fetch()` rejection (timeout / DNS / TCP / TLS) into the structured
- * {@link TestResult} shape used by the org-models and org-proxies test
- * endpoints. Both endpoints share identical mapping rules — keep it here.
+ * {@link TestResult} shape used by the model connection tests.
  *
  * Bun puts the errno in `code`, not always in the message: a refused
  * connection is `code: "ConnectionRefused"` with a message naming no errno.

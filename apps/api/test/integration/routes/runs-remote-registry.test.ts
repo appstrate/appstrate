@@ -1223,12 +1223,8 @@ describe("POST /api/runs/remote — kind: registry", () => {
     expect(res.status).toBe(201);
   });
 
-  // `source.modelId` / `source.proxyId` used to be accepted (and validated)
-  // on this route while `run-creation.ts` never read them — the pin the
-  // OpenAPI advertised was silently dropped and `runs.model_label` /
-  // `runs.model_source` stayed NULL. The fields are gone from the contract;
-  // both source variants are `.strict()` so a stale client fails loudly
-  // instead of believing its pin took effect.
+  // Both source variants are `.strict()`: a model pin this route does not
+  // read is a 400, never a pin silently dropped from the run.
   it("rejects `source.modelId` on the registry shape with 400", async () => {
     await seedPublishedAgent(ctx, "1.2.3");
 
@@ -1250,30 +1246,6 @@ describe("POST /api/runs/remote — kind: registry", () => {
     expect(body.detail).toContain("modelId");
 
     // Nothing was created — the body never reached run creation.
-    const created = await db.select({ id: runs.id }).from(runs);
-    expect(created).toHaveLength(0);
-  });
-
-  it("rejects `source.proxyId` on the registry shape with 400", async () => {
-    await seedPublishedAgent(ctx, "1.2.3");
-
-    const res = await post({
-      source: {
-        kind: "registry",
-        packageId: "@acme/briefing",
-        stage: "published",
-        spec: "1.2.3",
-        proxyId: "none",
-      },
-      spaceId: ctx.defaultSpaceId,
-      input: {},
-    });
-
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { code?: string; detail?: string };
-    expect(body.code).toBe("validation_failed");
-    expect(body.detail).toContain("proxyId");
-
     const created = await db.select({ id: runs.id }).from(runs);
     expect(created).toHaveLength(0);
   });
@@ -1302,6 +1274,28 @@ describe("POST /api/runs/remote — kind: registry", () => {
       .where(eq(packages.ephemeral, true));
     expect(ephemerals).toHaveLength(0);
   });
+
+  it.each([
+    ["registry", () => ({ kind: "registry", packageId: "@acme/briefing", stage: "published" })],
+    ["inline", () => ({ kind: "inline", manifest: publishedManifest("0.0.1"), prompt: PROMPT })],
+  ])(
+    "rejects `source.proxyId` on the %s shape, `none` included: a run does not choose its egress route",
+    async (_shape, source) => {
+      await seedPublishedAgent(ctx, "1.2.3");
+
+      const res = await post({
+        source: { ...source(), proxyId: "none" },
+        spaceId: ctx.defaultSpaceId,
+        input: {},
+      });
+
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { code?: string; detail?: string };
+      expect(body.code).toBe("validation_failed");
+      expect(body.detail).toContain("proxyId");
+      expect(await db.select({ id: runs.id }).from(runs)).toHaveLength(0);
+    },
+  );
 
   it("carries an author default into the run the inline shape creates", async () => {
     // Regression: the inline preflight used to validate the RESOLVED input

@@ -41,7 +41,7 @@ The audit references `docs/CASING_CONVENTIONS.md` as authoritative. It verifies:
    - `ExecutionContext` (4r)
    - Firecracker runner-daemon protocol (4s)
    - Sidecar boot contract (4t)
-5. **Zone 5 — Documented asymmetries**: env-vars JSON split (5a), SSE vs REST (5b), model/proxy/credential ids, name-based (5c), Better Auth plugin management surfaces (5d)
+5. **Zone 5 — Documented asymmetries**: env-vars JSON split (5a), SSE vs REST (5b), model/credential ids, name-based (5c), Better Auth plugin management surfaces (5d)
 
 ## Automated gates (run these first)
 

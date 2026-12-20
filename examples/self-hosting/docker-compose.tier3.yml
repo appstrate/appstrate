@@ -337,7 +337,6 @@ services:
       # until the operator sets it.
       - COOKIE_DOMAIN
       - PROXY_URL
-      - SYSTEM_PROXIES
       - OIDC_INSTANCE_CLIENTS
       # Comma-separated hostnames trusted on a private address (SSRF allowlist).
       - EGRESS_ALLOW_INTERNAL_HOSTS

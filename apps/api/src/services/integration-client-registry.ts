@@ -295,9 +295,9 @@ function describeIssues(entry: unknown, error: z.ZodError): string {
 }
 
 function ensureInitialized(): ReadonlyMap<string, SystemIntegrationClientDefinition> {
-  // Fail-fast on access-before-init — mirrors the sibling system registries
-  // (`model-registry.ts`, `proxy-registry.ts`), which throw rather than lazily
-  // self-initialize. Boot calls initSystemIntegrations() eagerly before any
+  // Fail-fast on access-before-init — mirrors the sibling system registry
+  // (`model-registry.ts`), which throws rather than lazily
+  // self-initializing. Boot calls initSystemIntegrations() eagerly before any
   // connect/refresh path runs; a null here means that boot step was skipped (a
   // wiring bug), surfaced loudly instead of silently behaving as "no system
   // client". The test seam resets to an empty (initialized) registry, so this

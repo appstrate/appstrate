@@ -556,7 +556,6 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             signal: loop.signal,
             emit: sink.emit,
             connectDeadlineMs: REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
-            proxyUrl: input.plan.proxyUrl,
             ...(plan.servedWithoutConnection
               ? { servedWithoutConnection: plan.servedWithoutConnection }
               : {}),

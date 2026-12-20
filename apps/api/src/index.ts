@@ -4,6 +4,7 @@ import { Hono, type Context } from "hono";
 import { getEnv } from "@appstrate/env";
 import { recordProcessAnomaly } from "@appstrate/core/telemetry";
 import { logger } from "./lib/logger.ts";
+import { formatErrorChain } from "@appstrate/core/errors";
 import {
   bootCritical,
   bootServing,
@@ -26,7 +27,6 @@ import { createRunsRemoteRouter } from "./routes/runs-remote.ts";
 import { createRunsEventsRouter } from "./routes/runs-events.ts";
 import { createSchedulesRouter } from "./routes/schedules.ts";
 import { createApiKeysRouter } from "./routes/api-keys.ts";
-import { createProxiesRouter } from "./routes/proxies.ts";
 import { createModelsRouter } from "./routes/models.ts";
 import { createModelConfigsRouter } from "./routes/model-configs.ts";
 import { createModelProviderCredentialsRouter } from "./routes/model-provider-credentials.ts";
@@ -377,7 +377,6 @@ app.route("/api/uploads", createUploadsRouter());
 app.route("/api", createFilesRouter());
 app.route("/api/admin/storage-deletion-jobs", createAdminStorageDeletionRouter());
 app.route("/api/api-keys", createApiKeysRouter());
-app.route("/api/proxies", createProxiesRouter());
 app.route("/api/models", createModelsRouter());
 app.route("/api/model-configs", createModelConfigsRouter());
 app.route("/api/model-provider-credentials", createModelProviderCredentialsRouter());
@@ -492,10 +491,14 @@ void bootServing()
   })
   .catch(logBootFailureAndExit);
 
-/** Any boot failure, in either phase: one structured line, then exit 1. */
+/**
+ * Any boot failure, in either phase: one structured line, then exit 1. `error` carries the cause
+ * chain, which `.stack` omits (a refused migration's Postgres message is drizzle's `cause`).
+ */
 function logBootFailureAndExit(err: unknown): never {
   logger.error("Boot failed — exiting", {
-    error: err instanceof Error ? (err.stack ?? err.message) : String(err),
+    error: formatErrorChain(err),
+    ...(err instanceof Error && err.stack ? { stack: err.stack } : {}),
   });
   process.exit(1);
 }

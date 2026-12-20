@@ -124,7 +124,6 @@ interface PromptContext {
   memories?: Array<{ id: number; content: string; createdAt: string | null }>;
   llmModel: string;
   llmConfig: AppstrateRunPlan["llmConfig"];
-  proxyUrl?: string | null;
   timeout?: number;
   /**
    * Legacy no-op surface: the prompt no longer renders any tool list
@@ -200,7 +199,6 @@ function splitLegacy(ctx: PromptContext): {
     ...(ctx.schemas.output ? { outputSchema: ctx.schemas.output } : {}),
     llmConfig: ctx.llmConfig,
     runToken: ctx.runToken ?? "test-run-token",
-    proxyUrl: ctx.proxyUrl,
     timeout: ctx.timeout ?? 0,
     resources: ctx.resources ?? defaultTestAgentResources(),
     files: ctx.files,

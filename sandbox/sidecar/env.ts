@@ -9,6 +9,7 @@
 import { isIP } from "node:net";
 import { normalizeHttpUrl } from "@appstrate/core/url";
 import { parseEgressAllowInternalHosts } from "@appstrate/afps-shared/ssrf";
+import { parseUpstreamProxyUrl, type UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
 import {
   SIDECAR_MAX_LIFETIME_ENV,
   SIDECAR_NAMESPACES_ENV,
@@ -29,8 +30,8 @@ export interface SidecarEnv {
   listenHost: string;
   /** `SIDECAR_AUTH_TOKEN`: what the platform presents on every control-port request but `/health`. */
   sidecarAuthToken: string;
-  /** Upstream egress proxy — set only when the run resolved one. */
-  proxyUrl?: string;
+  /** `PROXY_URL`, parsed once: null = no upstream proxy. */
+  upstreamProxy: UpstreamProxy | null;
   /** `CONNECT_RESULT_KEY`, required with `CONNECT_LOGIN_JSON` (connect mode). */
   connectResultKey?: Buffer;
   /** `SIDECAR_WORKSPACE_JSON`: where the gateway reaches the workspace; absent = no workspace. */
@@ -78,6 +79,9 @@ export function parseSidecarEnv(source: NodeJS.ProcessEnv = process.env): Sideca
     issues.push(`EGRESS_ALLOW_INTERNAL_HOSTS: ${m}`);
   }
 
+  // Never quote the value: it can carry the proxy's credentials.
+  const upstreamProxy = parseUpstreamProxyUrl(source.PROXY_URL);
+  if (!upstreamProxy.ok) issues.push(`PROXY_URL: ${upstreamProxy.reason}`);
   const workspace = parseJsonEnv(source, SIDECAR_WORKSPACE_ENV, sidecarWorkspaceSchema, issues);
   const runnerResources = parseJsonEnv(
     source,
@@ -109,7 +113,7 @@ export function parseSidecarEnv(source: NodeJS.ProcessEnv = process.env): Sideca
     port: port!,
     listenHost,
     sidecarAuthToken: sidecarAuthToken!,
-    ...(source.PROXY_URL ? { proxyUrl: source.PROXY_URL } : {}),
+    upstreamProxy: upstreamProxy.ok ? upstreamProxy.proxy : null,
     ...(connectResultKey ? { connectResultKey } : {}),
     ...(workspace ? { workspace } : {}),
     ...(runnerResources ? { runnerResources } : {}),

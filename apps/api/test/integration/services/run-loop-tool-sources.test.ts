@@ -52,6 +52,7 @@ import {
 import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import { startFakeSandbox } from "../../helpers/fake-sandbox.ts";
 import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
+import { withEnv } from "../../helpers/env.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -1394,7 +1395,7 @@ describe("api_call tool source", () => {
     });
   });
 
-  describe("through the run's outbound proxy", () => {
+  describe("through the instance's egress proxy (PROXY_URL)", () => {
     const PROXY_SECRET = "pr0xy-PASS-77";
     let proxy: ReturnType<typeof Bun.serve>;
     const proxied: { url: string; proxyAuthorization: string | null }[] = [];
@@ -1428,7 +1429,9 @@ describe("api_call tool source", () => {
       proxied.length = 0;
     });
 
-    const proxyUrl = () => `http://user:${PROXY_SECRET}@127.0.0.1:${proxy.port}`;
+    /** `run` under an instance whose `PROXY_URL` is the witness proxy, or `url`. */
+    const viaProxy = <T>(run: () => Promise<T>, url?: string): Promise<T> =>
+      withEnv({ PROXY_URL: url ?? `http://user:${PROXY_SECRET}@127.0.0.1:${proxy.port}` }, run);
 
     /** Every log line the API wrote while `run` ran. */
     async function logsDuring(run: () => Promise<void>): Promise<string> {
@@ -1449,12 +1452,14 @@ describe("api_call tool source", () => {
     it("sends api_call through the proxy, its credentials on the proxy hop only", async () => {
       const { spec } = await seedRest();
       await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
-      const { sources, tools } = await open([spec], { proxyUrl: proxyUrl() });
+      const { sources, tools } = await open([spec]);
       const target = `http://127.0.0.1:${upstream.port}/items`;
       let result: unknown;
-      const logs = await logsDuring(async () => {
-        result = await tools.get("rest__api_call")!.execute("c1", { method: "GET", target });
-      });
+      const logs = await logsDuring(() =>
+        viaProxy(async () => {
+          result = await tools.get("rest__api_call")!.execute("c1", { method: "GET", target });
+        }),
+      );
       expect(proxied).toEqual([
         { url: target, proxyAuthorization: `Basic ${btoa(`user:${PROXY_SECRET}`)}` },
       ]);
@@ -1466,23 +1471,24 @@ describe("api_call tool source", () => {
       await sources.close();
     });
 
-    it("names the proxy nowhere when it cannot be reached", async () => {
+    it("names the proxy, never its credentials, when it cannot be reached", async () => {
       const { spec } = await seedRest();
       await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
       const dead = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
       const deadPort = dead.port;
       dead.stop(true);
-      const { tools } = await open([spec], {
-        proxyUrl: `http://user:${PROXY_SECRET}@127.0.0.1:${deadPort}`,
-      });
+      const { tools } = await open([spec]);
       let failed: unknown;
-      const logs = await logsDuring(async () => {
-        failed = await tools
-          .get("rest__api_call")!
-          .execute("c1", { method: "GET", target: `http://127.0.0.1:${upstream.port}/x` })
-          .catch((e: unknown) => e);
-      });
+      const logs = await logsDuring(() =>
+        viaProxy(async () => {
+          failed = await tools
+            .get("rest__api_call")!
+            .execute("c1", { method: "GET", target: `http://127.0.0.1:${upstream.port}/x` })
+            .catch((e: unknown) => e);
+        }, `http://user:${PROXY_SECRET}@127.0.0.1:${deadPort}`),
+      );
       expect(failed).toBeInstanceOf(Error);
+      expect((failed as Error).message).toContain(`through the egress proxy 127.0.0.1:${deadPort}`);
       expect(
         JSON.stringify({ message: (failed as Error).message, stack: (failed as Error).stack }),
       ).not.toContain(PROXY_SECRET);
@@ -1492,10 +1498,10 @@ describe("api_call tool source", () => {
       expect(JSON.stringify(await db.select().from(connectionCalls))).not.toContain(PROXY_SECRET);
     });
 
-    it("reaches a remote MCP server directly, not through the run's proxy", async () => {
+    it("reaches a remote MCP server directly, not through the instance's proxy", async () => {
       await seedRunFor([ID]);
-      const { sources, tools } = await open([remoteSpec()], { proxyUrl: proxyUrl() });
-      await tools.get("docs__search")!.execute("c1", { q: "a" });
+      const { sources, tools } = await open([remoteSpec()]);
+      await viaProxy(() => tools.get("docs__search")!.execute("c1", { q: "a" }));
       expect(rpc()).toContain("tools/call");
       expect(proxied).toEqual([]);
       await sources.close();
@@ -1504,7 +1510,7 @@ describe("api_call tool source", () => {
     it("leaves every call direct without a proxy", async () => {
       const { spec } = await seedRest();
       await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
-      const { tools } = await open([spec], { proxyUrl: null });
+      const { tools } = await open([spec]);
       await tools
         .get("rest__api_call")!
         .execute("c1", { method: "GET", target: `http://127.0.0.1:${upstream.port}/x` });
@@ -1861,7 +1867,6 @@ describe("api_upload tool source", () => {
               plan: {
                 bundle,
                 runToken: "run-token",
-                proxyUrl: null,
                 timeout: 60,
                 resources: defaultTestAgentResources(),
                 llmConfig: {
@@ -2019,7 +2024,6 @@ describe("a local source announced from its manifest", () => {
             plan: {
               bundle,
               runToken: "run-token",
-              proxyUrl: null,
               timeout: 60,
               resources: defaultTestAgentResources(),
               llmConfig: { contextWindow: null, maxTokens: null } as AppstrateRunPlan["llmConfig"],

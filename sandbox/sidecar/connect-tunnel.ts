@@ -7,7 +7,7 @@
  * per-connection plain egress listener ({@link createIntegrationEgressListener})
  * terminate `CONNECT host:port` and relay absolute-form `http://`
  * requests. This module is the ONE implementation of the mechanical parts they
- * share; the SSRF policy and any upstream-proxy chaining stay in each caller.
+ * share; the SSRF policy and the choice of an upstream proxy stay in each caller.
  */
 
 import { request as httpRequest } from "node:http";
@@ -135,13 +135,19 @@ export function withoutHopByHop(
   );
 }
 
-/** Relay `req` upstream and the answer back, minus hop-by-hop headers; failure or 101 → 502. */
+/**
+ * Relay `req` upstream and the answer back, minus hop-by-hop headers; failure, 101 or, with
+ * `refuseProxyAuth`, a 407 → 502.
+ */
 export function forwardHttpRequest(
   req: IncomingMessage,
   res: ServerResponse,
   options: RequestOptions,
   onError: (err: Error) => void,
-  timeoutMs = API_CALL_TIMEOUT_MS,
+  {
+    timeoutMs = API_CALL_TIMEOUT_MS,
+    refuseProxyAuth = false,
+  }: { timeoutMs?: number; refuseProxyAuth?: boolean } = {},
 ): void {
   // Failed or cancelled: either way, nothing more is reported or written.
   let settled = false;
@@ -157,6 +163,10 @@ export function forwardHttpRequest(
   try {
     // Throws on a header value Bun's server parser accepted but its client refuses (e.g. `\x7f`).
     proxyReq = httpRequest(options, (proxyRes) => {
+      if (refuseProxyAuth && proxyRes.statusCode === 407) {
+        proxyRes.resume();
+        return fail(new Error("upstream proxy answered 407"));
+      }
       res.writeHead(proxyRes.statusCode ?? 502, withoutHopByHop(proxyRes.headers));
       proxyRes.pipe(res);
     });

@@ -25,6 +25,7 @@ const TRACKED = [
   "RUN_MAX_FILES",
   "WORKSPACE_MAX_FILES_BYTES",
   "EGRESS_ALLOW_INTERNAL_HOSTS",
+  "PROXY_URL",
   "MODULES",
   "SANDBOX_ADAPTER",
   "MODEL_RETRY_ENABLED",
@@ -784,6 +785,57 @@ describe("EGRESS_ALLOW_INTERNAL_HOSTS", () => {
     expect(() => getEnv()).toThrow(/EGRESS_ALLOW_INTERNAL_HOSTS/);
     expect(() => getEnv()).toThrow(/"kc\.internal:8443" is not a bare hostname/);
     expect(() => getEnv()).toThrow(/"https:\/\/x" is not a bare hostname/);
+  });
+});
+
+describe("PROXY_URL (the instance's upstream egress proxy)", () => {
+  let s: Snap;
+
+  beforeEach(() => {
+    s = snap();
+    setBaseEnv();
+    _resetCacheForTesting();
+  });
+
+  afterEach(() => {
+    restore(s);
+    _resetCacheForTesting();
+  });
+
+  /** The boot error, which must never quote the value. */
+  function bootError(): string {
+    try {
+      getEnv();
+    } catch (err) {
+      return (err as Error).message;
+    }
+    throw new Error("getEnv() accepted the value");
+  }
+
+  it.each([[undefined], [""], ["   "]])("%j is no proxy", (raw) => {
+    if (raw === undefined) delete process.env.PROXY_URL;
+    else process.env.PROXY_URL = raw;
+    expect(getEnv().PROXY_URL).toBeUndefined();
+  });
+
+  it("keeps a valid http URL with percent-encoded credentials, trimmed", () => {
+    process.env.PROXY_URL = " http://us%40er:p%3Ass@proxy.internal:3128 ";
+    expect(getEnv().PROXY_URL).toBe("http://us%40er:p%3Ass@proxy.internal:3128");
+  });
+
+  it.each([
+    ["https://alice:Sup3rS3cret@proxy.internal:443", "must use the http:// scheme"],
+    ["socks5://alice:Sup3rS3cret@proxy.internal:1080", "must use the http:// scheme"],
+    ["http://alice:Sup3rS3cret@proxy.internal:3128/path", "must not carry a path"],
+    ["http://alice:Sup3rS3cret@proxy.internal:3128/?q=1", "must not carry a query"],
+    ["alice:Sup3rS3cret@proxy.internal:3128", "must use the http:// scheme"],
+  ])("fails boot on %s naming PROXY_URL and the reason, never the value", (raw, reason) => {
+    process.env.PROXY_URL = raw;
+    const message = bootError();
+    expect(message).toContain(`PROXY_URL: ${reason}`);
+    expect(message).not.toContain("Sup3rS3cret");
+    expect(message).not.toContain("alice");
+    expect(message).not.toContain("proxy.internal");
   });
 });
 

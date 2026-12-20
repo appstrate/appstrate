@@ -36,7 +36,6 @@ export const ORG_SETTINGS_SECTIONS = [
   "roles",
   "spaces",
   "models",
-  "proxies",
   "oauth",
   "billing",
 ] as const;

@@ -202,7 +202,6 @@ export function RunSnapshotInspector({
                     />
                   </Fact>
                 )}
-                {run.proxy_label && <Fact label={t("run.infoProxy")}>{run.proxy_label}</Fact>}
                 {run.sandbox_egress && (
                   <Fact label={t("run.infoSandboxEgress")}>
                     <SandboxEgressValue mode={run.sandbox_egress} />

@@ -42,6 +42,7 @@ import {
   type FakeSandboxOptions,
 } from "../../helpers/fake-sandbox.ts";
 import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
+import { withEnv } from "../../helpers/env.ts";
 
 // A local tool's answer is read under the bound the credential proxy's limits give.
 initProxyLimits();
@@ -114,7 +115,6 @@ function open(
     plan: {
       bundle: bundle(),
       runToken: "run-token",
-      proxyUrl: null,
       timeout,
       resources: defaultTestAgentResources(),
       llmConfig: { contextWindow: null, maxTokens: null } as AppstrateRunPlan["llmConfig"],
@@ -1127,7 +1127,6 @@ describe("a local source beside another integration of its sandbox", () => {
       plan: {
         bundle: bundle(),
         runToken: "run-token",
-        proxyUrl: null,
         timeout: 60,
         resources: defaultTestAgentResources(),
         llmConfig: { contextWindow: null, maxTokens: null } as AppstrateRunPlan["llmConfig"],
@@ -1236,6 +1235,26 @@ describe("what a local source announces of its sidecar's report", () => {
     expect(fake.calls).toEqual([]);
     await local.call("shell__exec", { cmd: "ls" });
     expect(fake.calls).toEqual([{ name: "shell__exec", args: { cmd: "ls" } }]);
+  });
+});
+
+describe("the sidecar's egress route", () => {
+  const PROXY_URL = "http://user:secret@127.0.0.1:3128";
+
+  it("is the instance's PROXY_URL", async () => {
+    await withEnv({ PROXY_URL }, async () => {
+      const { fake, opening } = open();
+      await opening;
+      expect(fake.starts[0]!.sidecar.proxyUrl).toBe(PROXY_URL);
+    });
+  });
+
+  it("is absent on an instance without one", async () => {
+    await withEnv({ PROXY_URL: undefined }, async () => {
+      const { fake, opening } = open();
+      await opening;
+      expect(fake.starts[0]!.sidecar).not.toHaveProperty("proxyUrl");
+    });
   });
 });
 

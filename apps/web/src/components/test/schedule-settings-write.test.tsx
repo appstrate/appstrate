@@ -47,7 +47,6 @@ const SCHEDULE: ScheduleWireDto = {
   input: null,
   generation_config_override: null,
   model_id_override: null,
-  proxy_id_override: null,
   version_override: VERSION,
   connection_overrides: null,
   dependency_overrides: null,

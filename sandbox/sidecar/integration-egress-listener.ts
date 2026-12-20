@@ -243,7 +243,7 @@ export function createIntegrationEgressListener(
       res,
       { ...upstream, method: req.method, headers },
       (err) => emit({ kind: "tunnel-error", target: target.authority, reason: err.message }),
-      options.upstreamTimeoutMs,
+      { timeoutMs: options.upstreamTimeoutMs },
     );
     return true;
   };

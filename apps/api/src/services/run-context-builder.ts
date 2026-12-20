@@ -16,7 +16,6 @@ import { getPackageSettingsInForce } from "./package-settings.ts";
 import type { Actor } from "../lib/actor.ts";
 import { buildAgentPackage } from "./package-storage.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";
-import { resolveProxy } from "./org-proxies.ts";
 import { clampToBackingLevel, requireBoundModel, type ModelCascade } from "./org-models.ts";
 import {
   resolveIntegrationSpawns,
@@ -108,8 +107,6 @@ export async function buildRunContext(params: {
   generationConfigOverride?: ModelGenerationSettings | null;
   /** Set for a scheduled fire: its stored override is reconciled, not refused. */
   scheduleId?: string;
-  /** The proxies asked for, in order (`resolveProxy`'s candidates); undefined asks this service to load them. */
-  proxyIds?: readonly string[];
   /** Persisted run size; undefined asks this service to load it. */
   runSize?: RunSize | null;
   overrideVersionLabel?: string;
@@ -146,7 +143,6 @@ export async function buildRunContext(params: {
   plan: AppstrateRunPlan;
   versionLabel: string | null;
   versionRef: string;
-  proxyLabel: string | null;
   modelLabel: string;
   modelSource: ModelPayer;
   modelCost: ModelCost | null;
@@ -175,7 +171,6 @@ export async function buildRunContext(params: {
   // Skip getPackageSettingsInForce when all values are already provided by the caller (from preflight)
   const skipSettingsFetch =
     params.modelIds !== undefined &&
-    params.proxyIds !== undefined &&
     params.generationConfig !== undefined &&
     params.runSize !== undefined;
 
@@ -184,7 +179,7 @@ export async function buildRunContext(params: {
   // live credentials). Kicked off FIRST: its inputs are all available at
   // entry and it is the slowest independent chain (storage fetch +
   // credential decrypt + possible OAuth refresh), so it runs concurrently
-  // with the settings/checkpoint/bundle and model/proxy resolution below
+  // with the settings/checkpoint/bundle and model resolution below
   // instead of serializing after them. A per-integration failure does NOT
   // fail the run — "run with what you have" is a supported product mode (the
   // agent-page picker models unconnected integrations explicitly) — but it is
@@ -241,12 +236,6 @@ export async function buildRunContext(params: {
 
   const { bundle } = agentPackageResult;
 
-  // Step 2: resolve the proxy with cascade (the model was resolved by the caller)
-  const proxyResult = await resolveProxy(
-    orgId,
-    agent.id,
-    params.proxyIds ?? spaceSettings?.proxyIds ?? [],
-  );
   // Resolved once, by the caller, before the admission gate: the run spends the
   // credential the gate admitted.
   const { modelCascade } = params;
@@ -268,8 +257,6 @@ export async function buildRunContext(params: {
 
   const { unavailableModelId: unavailablePinnedModelId } = modelCascade;
 
-  const proxyUrl = proxyResult?.url ?? null;
-  const proxyLabel = proxyResult?.label ?? null;
   const modelLabel = modelResult.label;
   const modelSource = modelResult.credentialSource;
   // The rates the run LAUNCHES with — the object the hosted loop's model binding
@@ -364,7 +351,6 @@ export async function buildRunContext(params: {
     llmConfig: modelResult,
     generationConfig: clampToBackingLevel(modelResult, generationConfig),
     runToken: signRunToken(runId),
-    proxyUrl,
     // The manifest reaching here is already ceiling-clamped by
     // `runPreflightGates`; only the no-declaration default is left to apply.
     timeout: (agent.manifest.timeout as number | undefined) ?? DEFAULT_RUN_TIMEOUT_SECONDS,
@@ -383,7 +369,6 @@ export async function buildRunContext(params: {
     plan,
     versionLabel,
     versionRef,
-    proxyLabel,
     modelLabel,
     modelSource,
     modelCost,

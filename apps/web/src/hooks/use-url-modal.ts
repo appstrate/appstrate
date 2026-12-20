@@ -167,7 +167,7 @@ export function modalTargetStep(
 const UNKNOWN_TARGET_TOAST = "url-modal-unknown-target";
 
 /**
- * A modal on one object of a list, named by id (`?editProxy=<id>`). `target` is
+ * A modal on one object of a list, named by id (`?invitation=<id>`). `target` is
  * the object once the list has loaded; an id the list does not hold drops the
  * parameter instead of leaving a modal on nothing, with a toast when the id never
  * named a listed object (a link to a deleted, mistyped or out-of-reach object)

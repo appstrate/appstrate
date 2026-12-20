@@ -2,10 +2,9 @@
 
 import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { BrainCircuit, Globe } from "lucide-react";
+import { BrainCircuit } from "lucide-react";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Label } from "@appstrate/ui/components/label";
-import type { SelectOption } from "@/components/app-ui/option-select";
 import { useSchemaFormLabels } from "../../hooks/use-schema-form-labels";
 import { useUploadClient } from "../../hooks/use-upload";
 import {
@@ -16,11 +15,9 @@ import {
 } from "../../hooks/use-models";
 import { isModelPinUnavailable } from "../../lib/model-selectability";
 import { ModelSelect } from "../model-select";
-import { useProxies, useAgentProxy, useSetAgentProxy } from "../../hooks/use-proxies";
 import { useAgentRunSize, useSetAgentRunSize, type RunSize } from "../../hooks/use-run-size";
 import { formatMemoryMb } from "../../lib/format-memory";
 import { useCanReach } from "../../hooks/use-can-reach";
-import { usePermissions } from "../../hooks/use-permissions";
 import { EmptyState, EmptyStateAction } from "../page-states";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { useSaveInputSettings } from "../../hooks/use-mutations";
@@ -475,166 +472,18 @@ function ModelSectionEditor({
   );
 }
 
-// ─── Proxy & Run Size: applied at once ──────────────────────────────
+// ─── Run Size Section ───────────────────────────────────────────────
 
 const INHERIT = "__inherit__";
-const NO_OPTIONS: SelectOption[] = [];
 
-/**
- * A setting applied as soon as it is picked (the proxy, the run size): its select, whose first
- * option inherits, the note against the other level, and the write's feedback.
- */
-function AppliedSettingRow<V extends string>({
-  packageId,
-  level,
-  canWrite,
-  setting,
-  label,
-  description,
-  overrides,
-  stored,
-  inherited,
-  name,
-  leading = NO_OPTIONS,
-  options,
-  space,
-  orgBody,
-}: Omit<LevelProps, "organization"> & {
-  setting: "proxy" | "run_size";
-  label: string;
-  description: ReactNode;
-  overrides: readonly SpaceOverride[];
-  stored: V | null;
-  /** What `null` takes: the default at the organization's level, the organization's in a space. */
-  inherited: V | null;
-  name: (value: V) => string;
-  /** Options after the inherit one, before `options`. */
-  leading?: SelectOption[];
-  options: SelectOption[];
-  /** The space's write. */
-  space: {
-    mutate: (value: V | null) => void;
-    isPending: boolean;
-    isSuccess: boolean;
-    isError: boolean;
-  };
-  orgBody: (
-    value: V | null,
-  ) => Parameters<ReturnType<typeof useUpdateOrgPackageSettings>["set"]>[0];
-}) {
-  const { t } = useTranslation(["agents"]);
-  const setOrg = useUpdateOrgPackageSettings(packageId, "agent");
-  const atOrg = level === "organization";
-  const mutation = atOrg ? setOrg : space;
-  const write = (value: V | null) => (atOrg ? setOrg.set(orgBody(value)) : space.mutate(value));
-  return (
-    <SettingRow
-      label={label}
-      description={description}
-      note={levelNote(t, level, {
-        packageId,
-        type: "agent",
-        target: { setting },
-        overrides,
-        value: stored,
-        inherited,
-        format: (value) => name(value as V),
-        onReset: canWrite ? () => write(null) : undefined,
-        pending: mutation.isPending,
-      })}
-      status={
-        <SaveFeedback
-          pending={mutation.isPending}
-          success={mutation.isSuccess}
-          error={mutation.isError}
-        />
-      }
-    >
-      {(labelId) => (
-        <SelectOrText
-          canWrite={canWrite}
-          aria-labelledby={labelId}
-          value={stored ?? INHERIT}
-          onValueChange={(v) => write(v === INHERIT ? null : (v as V))}
-          disabled={mutation.isPending}
-          leading={[
-            { value: INHERIT, label: inheritOptionLabel(t, level, inherited && name(inherited)) },
-            ...leading,
-          ]}
-          options={options}
-        />
-      )}
-    </SettingRow>
-  );
-}
-
-/** The organization has no proxy to route through: the button opens the proxy creation itself. */
-function NoProxyState() {
-  const { t } = useTranslation(["agents", "settings"]);
-  const canReach = useCanReach();
-  const proxies = useOrgPath()("settings/proxies");
-  const { can } = usePermissions();
-  return (
-    <EmptyState
-      icon={Globe}
-      compact
-      message={t("detail.configuration.proxyEmpty")}
-      hint={t("detail.configuration.proxyEmptyHint")}
-    >
-      <EmptyStateAction
-        action={{
-          label: t("proxies.add", { ns: "settings" }),
-          to: `${proxies}?newProxy=1`,
-          hidden: !canReach(proxies) || !can("proxies:write"),
-        }}
-      />
-    </EmptyState>
-  );
-}
-
-function ProxySection(props: LevelProps) {
-  const { packageId, level, organization } = props;
-  const { t } = useTranslation(["agents", "settings"]);
-  const atOrg = level === "organization";
-  const { data: orgProxies, isLoading: orgProxiesLoading } = useProxies();
-  const space = useAgentProxy(atOrg ? undefined : packageId);
-  const setAgentProxy = useSetAgentProxy(packageId);
-  if (orgProxiesLoading || space.isLoading) return <SettingsSkeleton rows={1} />;
-  if (!orgProxies) return null;
-  if (orgProxies.length === 0) return <NoProxyState />;
-  const stored = atOrg ? organization : space.data;
-  if (!stored) return null;
-
-  const none = t("proxies.agent.none", { ns: "settings" });
-  return (
-    <AppliedSettingRow
-      {...props}
-      setting="proxy"
-      label={t("detail.configuration.proxyRoute")}
-      description={t("detail.configuration.proxyDescription")}
-      overrides={organization?.overrides.proxy ?? []}
-      stored={stored.proxyId}
-      inherited={inheritedValue(
-        level,
-        space.data?.organization.proxyId ?? null,
-        orgProxies.find((p) => p.is_default && p.enabled)?.id ?? null,
-      )}
-      name={(id) => (id === "none" ? none : (orgProxies.find((p) => p.id === id)?.label ?? id))}
-      leading={[{ value: "none", label: none }]}
-      options={orgProxies.map((p) => ({ value: p.id, label: p.label }))}
-      space={setAgentProxy}
-      orgBody={(proxyId) => ({ proxyId })}
-    />
-  );
-}
-
-function RunSizeSection(props: LevelProps) {
-  const { packageId, level, organization } = props;
+/** Applied as soon as it is picked: the first option inherits. */
+function RunSizeSection({ packageId, level, canWrite, organization }: LevelProps) {
   const { t, i18n } = useTranslation(["agents"]);
   const atOrg = level === "organization";
   // The sizes the instance offers, read in the working space at either level.
   const { data: runSize, isLoading, error } = useAgentRunSize(packageId);
   const setAgentRunSize = useSetAgentRunSize(packageId);
+  const setOrg = useUpdateOrgPackageSettings(packageId, "agent");
   if (isLoading) return <SettingsSkeleton rows={1} />;
   if (error) return <ErrorState error={error} compact />;
   if (!runSize || (atOrg && !organization)) return null;
@@ -656,11 +505,13 @@ function RunSizeSection(props: LevelProps) {
   // A stored size the instance ceiling lowers; the inherit option names the size runs get.
   const ceilinged = stored !== null && stored !== effective;
   const fallback = inheritedValue(level, runSize.organization.run_size, runSize.default_size);
+  const inherited = fallback && held(fallback);
+  const mutation = atOrg ? setOrg : setAgentRunSize;
+  const write = (size: RunSize | null) =>
+    atOrg ? setOrg.set({ run_size: size }) : setAgentRunSize.mutate(size);
 
   return (
-    <AppliedSettingRow
-      {...props}
-      setting="run_size"
+    <SettingRow
       label={t("detail.configuration.runSize")}
       description={
         <>
@@ -681,18 +532,46 @@ function RunSizeSection(props: LevelProps) {
           )}
         </>
       }
-      overrides={organization?.overrides.run_size ?? []}
-      stored={stored}
-      inherited={fallback && held(fallback)}
-      name={sizeLabel}
-      options={runSize.sizes.map((s) => ({
-        value: s.size,
-        label: sizeLabel(s.size),
-        disabled: !s.allowed && s.size !== stored,
-      }))}
-      space={setAgentRunSize}
-      orgBody={(size) => ({ run_size: size })}
-    />
+      note={levelNote(t, level, {
+        packageId,
+        type: "agent",
+        target: { setting: "run_size" },
+        overrides: organization?.overrides.run_size ?? [],
+        value: stored,
+        inherited,
+        format: (value) => sizeLabel(value as RunSize),
+        onReset: canWrite ? () => write(null) : undefined,
+        pending: mutation.isPending,
+      })}
+      status={
+        <SaveFeedback
+          pending={mutation.isPending}
+          success={mutation.isSuccess}
+          error={mutation.isError}
+        />
+      }
+    >
+      {(labelId) => (
+        <SelectOrText
+          canWrite={canWrite}
+          aria-labelledby={labelId}
+          value={stored ?? INHERIT}
+          onValueChange={(v) => write(v === INHERIT ? null : (v as RunSize))}
+          disabled={mutation.isPending}
+          leading={[
+            {
+              value: INHERIT,
+              label: inheritOptionLabel(t, level, inherited && sizeLabel(inherited)),
+            },
+          ]}
+          options={runSize.sizes.map((s) => ({
+            value: s.size,
+            label: sizeLabel(s.size),
+            disabled: !s.allowed && s.size !== stored,
+          }))}
+        />
+      )}
+    </SettingRow>
   );
 }
 
@@ -704,7 +583,7 @@ export function AgentConfigurationTab({
 }: {
   packageId: string;
   /** One section per settings entry: the rail decides which, this renders it. */
-  section: "model" | "proxy" | "size" | "inputs";
+  section: "model" | "size" | "inputs";
 }) {
   const { data: detail } = usePackageDetail("agent", packageId);
   const { level, canWrite } = useSettingLevel("agent");
@@ -725,7 +604,6 @@ export function AgentConfigurationTab({
   const orgSettings = readsOrganization ? organization.data : undefined;
   const levelProps = { packageId, level, canWrite, organization: orgSettings };
   if (section === "model") return <ModelSection {...levelProps} />;
-  if (section === "proxy") return <ProxySection {...levelProps} />;
   if (section === "size") return <RunSizeSection {...levelProps} />;
 
   if (!detail) return null;

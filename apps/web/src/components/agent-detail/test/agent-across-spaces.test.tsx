@@ -83,7 +83,6 @@ function schedule(id: string, spaceId: string, nextRunAt: string): EnrichedSched
     input: null,
     generation_config_override: null,
     model_id_override: null,
-    proxy_id_override: null,
     version_override: null,
     connection_overrides: null,
     dependency_overrides: null,

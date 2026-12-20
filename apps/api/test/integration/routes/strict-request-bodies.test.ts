@@ -20,6 +20,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
+import { expectRejectedField } from "../../helpers/body-validation.ts";
 import webhooksModule from "../../../src/modules/webhooks/index.ts";
 import oidcModule from "../../../src/modules/oidc/index.ts";
 
@@ -76,18 +77,38 @@ describe("unknown request-body fields are refused, not stripped", () => {
     expect((await put({ generation: null })).status).toBe(200);
   });
 
-  it("proxies — POST /api/proxies", async () => {
-    const post = (body: Record<string, unknown>) =>
-      app.request("/api/proxies", {
-        method: "POST",
+  it("organization settings — PATCH /api/org-packages/{scope}/{name}/settings and its reset", async () => {
+    const packageId = "@strictbodies/agent";
+    await seedPackage({ id: packageId, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
+    await seedSpacePackage(ctx.defaultSpaceId, packageId);
+    const send = (method: string, path: string, body: Record<string, unknown>) =>
+      app.request(path, {
+        method,
         headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+    const orgSettings = `/api/org-packages/${packageId}/settings`;
 
-    await expectUnknownField(
-      await post({ label: "P", url: "http://proxy.example:8080", enabled: true }),
+    await expectRejectedField(
+      await send("PATCH", orgSettings, { run_size: null, not_a_field: 1 }),
+      "not_a_field",
     );
-    expect((await post({ label: "P", url: "http://proxy.example:8080" })).status).toBe(201);
+    await expectRejectedField(
+      await send("POST", `${orgSettings}/reset`, {
+        setting: "run_size",
+        space_ids: [ctx.defaultSpaceId],
+        not_a_field: 1,
+      }),
+      "not_a_field",
+    );
+    await expectRejectedField(
+      await send("POST", `${orgSettings}/reset`, {
+        setting: "not_a_setting",
+        space_ids: [ctx.defaultSpaceId],
+      }),
+      "setting",
+    );
+    expect((await send("PATCH", orgSettings, { run_size: null })).status).toBe(200);
   });
 
   it("organizations — POST /api/orgs", async () => {

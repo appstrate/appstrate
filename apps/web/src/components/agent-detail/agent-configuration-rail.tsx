@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { BrainCircuit, CalendarClock, Gauge, Globe, Plug, SlidersHorizontal } from "lucide-react";
+import { BrainCircuit, CalendarClock, Gauge, Plug, SlidersHorizontal } from "lucide-react";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { RoleLimitNotice } from "../role-limit-notice";
 import { usePermissions } from "../../hooks/use-permissions";
@@ -30,7 +30,6 @@ const SCHEDULES_READ = ["schedules:read"];
 
 const SECTION_ICONS: Record<ConfigurationSection, typeof BrainCircuit> = {
   model: BrainCircuit,
-  proxy: Globe,
   size: Gauge,
   inputs: SlidersHorizontal,
   connections: Plug,

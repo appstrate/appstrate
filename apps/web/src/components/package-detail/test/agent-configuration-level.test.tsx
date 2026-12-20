@@ -32,7 +32,7 @@ const ORG = { "X-Org-Id": "org_1" };
 const SPACE = { ...ORG, "X-Space-Id": "spc_a" };
 const CONFIGURES = ["agents:read", "agents:configure"];
 
-type Section = "model" | "proxy" | "size" | "inputs";
+type Section = "model" | "size" | "inputs";
 
 type Generation = { temperature?: number } | null;
 
@@ -72,7 +72,6 @@ function renderSection(
     organization?: {
       modelId?: string | null;
       generation?: Generation;
-      proxyId?: string | null;
       run_size?: "s" | "m" | "l" | null;
       values?: object;
     };
@@ -80,9 +79,9 @@ function renderSection(
     space?: {
       modelId?: string | null;
       generation?: Generation;
-      proxyId?: string | null;
-      orgProxyId?: string | null;
       run_size?: "s" | "m" | "l" | null;
+      /** The organization's size as the space's size read carries it, apart from the organization's own settings. */
+      organizationRunSize?: "s" | "m" | "l" | null;
     };
     /** The agent's input in the space: its `city` field, or none. */
     input?: {
@@ -96,19 +95,12 @@ function renderSection(
     /** The organization read's spaces setting their own value. */
     overrides?: {
       model?: Spaces;
-      proxy?: Spaces;
       run_size?: Spaces;
       values?: Record<string, Spaces>;
     };
   },
 ): string {
   const qc = memberSpaceClient([testSpace("spc_a", permissions), testSpace("spc_b", permissions)]);
-  qc.setQueryData($api.queryOptions("get", "/api/proxies", { params: { header: ORG } }).queryKey, {
-    data: [
-      { id: "prx_eu", label: "Proxy EU", is_default: true, enabled: true },
-      { id: "prx_us", label: "Proxy US", is_default: false, enabled: true },
-    ],
-  });
   qc.setQueryData($api.queryOptions("get", "/api/models", { params: { header: ORG } }).queryKey, {
     data: noModels
       ? []
@@ -146,29 +138,17 @@ function renderSection(
         packageId: PACKAGE_ID,
         modelId: organization.modelId ?? null,
         generation: organization.generation ?? null,
-        proxyId: organization.proxyId ?? null,
         run_size: organization.run_size ?? null,
         values: organization.values ?? {},
         block_user_connections: false,
         overrides: {
           model: overrides.model ?? [],
-          proxy: overrides.proxy ?? [],
           run_size: overrides.run_size ?? [],
           block_user_connections: [],
           values: overrides.values ?? {},
         },
       },
     );
-  qc.setQueryData(
-    $api.queryOptions("get", "/api/agents/{scope}/{name}/proxy", {
-      params: { path: PATH, header: SPACE },
-    }).queryKey,
-    {
-      proxyId: space.proxyId ?? null,
-      organization: { proxyId: space.orgProxyId ?? null },
-      in_force: { value: space.proxyId ?? space.orgProxyId ?? null, source: "space" },
-    },
-  );
   qc.setQueryData(
     $api.queryOptions("get", "/api/agents/{scope}/{name}/run-size", {
       params: { path: PATH, header: SPACE },
@@ -179,7 +159,7 @@ function renderSection(
       default_size: "s",
       applied: true,
       sandboxed: true,
-      organization: { run_size: organization.run_size ?? null },
+      organization: { run_size: space.organizationRunSize ?? organization.run_size ?? null },
       sizes: [
         { size: "s", memory_mb: 1024, cpu: 1, allowed: true, held_size: "s" },
         { size: "m", memory_mb: 2048, cpu: 2, allowed: true, held_size: "m" },
@@ -235,15 +215,15 @@ describe("the inherit option", () => {
   const CASES: [string, Section, Parameters<typeof renderSection>[1], string][] = [
     [
       "in a space, names the organization's choice",
-      "proxy",
-      { spanning: false, space: { orgProxyId: "prx_us" } },
-      "Hériter de l’organisation (Proxy US)",
+      "size",
+      { spanning: false, organization: { run_size: "m" } },
+      "Hériter de l’organisation (M · ",
     ],
     [
       "in a space, names the organization's default when it chose nothing for the agent",
-      "proxy",
+      "size",
       { spanning: false },
-      "Hériter de l’organisation (Proxy EU)",
+      "Hériter de l’organisation (S · ",
     ],
     [
       "in a space, names the organization's model",
@@ -253,9 +233,13 @@ describe("the inherit option", () => {
     ],
     [
       "in « Tous les espaces », names the default alone",
-      "proxy",
-      { spanning: true, permissions: ORG_CONFIGURES, space: { orgProxyId: "prx_us" } },
-      "Hériter (Proxy EU)",
+      "size",
+      {
+        spanning: true,
+        permissions: ORG_CONFIGURES,
+        space: { run_size: "m", organizationRunSize: "m" },
+      },
+      "Hériter (S · ",
     ],
     [
       "in « Tous les espaces », names the default model alone",
@@ -275,7 +259,7 @@ describe("the inherit option", () => {
 
 describe("in « Tous les espaces »", () => {
   it("edits the organization's value", () => {
-    expect(renderSection("proxy", { spanning: true, permissions: ORG_CONFIGURES })).toMatch(SELECT);
+    expect(renderSection("size", { spanning: true, permissions: ORG_CONFIGURES })).toMatch(SELECT);
     expect(renderSection("model", { spanning: true, permissions: ORG_CONFIGURES })).toMatch(
       MODEL_SELECT,
     );
@@ -293,12 +277,12 @@ describe("in « Tous les espaces »", () => {
 
   it("reads as text named by its label, without `org-agents:configure`", () => {
     for (const [section, label, select] of [
-      ["proxy", "Proxy US", SELECT],
+      ["size", "M · [^<]+", SELECT],
       ["model", "Mistral Large", MODEL_SELECT],
     ] as const) {
       const html = renderSection(section, {
         spanning: true,
-        organization: { modelId: "m_x", proxyId: "prx_us" },
+        organization: { modelId: "m_x", run_size: "m" },
       });
       expect(html).not.toMatch(select);
       expect(html).toMatch(
@@ -384,10 +368,9 @@ describe("locking a space's input", () => {
 describe("the spaces setting their own value, in « Tous les espaces »", () => {
   const PILL = /<button[^>]*data-testid="overrides-pill"[^>]*>.*?<\/button>/;
 
-  it("counts one space under the model, proxy and run size, its tile in the pill", () => {
+  it("counts one space under the model and the run size, its tile in the pill", () => {
     for (const [section, key] of [
       ["model", "model"],
-      ["proxy", "proxy"],
       ["size", "run_size"],
     ] as const) {
       const pill = renderSection(section, {
@@ -401,9 +384,9 @@ describe("the spaces setting their own value, in « Tous les espaces »", () => 
   });
 
   it("counts several in the plural, even read-only", () => {
-    const html = renderSection("proxy", {
+    const html = renderSection("size", {
       spanning: true,
-      overrides: { proxy: [VENTES, MARKETING] },
+      overrides: { run_size: [VENTES, MARKETING] },
     });
     expect(html.match(PILL)?.[0]).toContain("Réécrit dans 2 espaces");
   });
@@ -428,7 +411,7 @@ describe("the organization's value, in a space setting its own", () => {
   const NOTE = /<span data-testid="organization-value-note">.*?<\/span>(?=<\/div>)/;
   const RESET = 'data-testid="organization-value-reset"';
 
-  it("is named under the model, the proxy and the run size, with « Rétablir »", () => {
+  it("is named under the model and the run size, with « Rétablir »", () => {
     for (const [html, value] of [
       [
         renderSection("model", {
@@ -437,13 +420,6 @@ describe("the organization's value, in a space setting its own", () => {
           space: { modelId: "m_default" },
         }),
         "Organisation : Mistral Large",
-      ],
-      [
-        renderSection("proxy", {
-          spanning: false,
-          space: { proxyId: "prx_eu", orgProxyId: "prx_us" },
-        }),
-        "Organisation : Proxy US",
       ],
       [
         renderSection("size", {
@@ -461,16 +437,17 @@ describe("the organization's value, in a space setting its own", () => {
   });
 
   it("says « même valeur » when the space's own equals it: the space still does not follow it", () => {
-    const html = renderSection("proxy", {
+    const html = renderSection("size", {
       spanning: false,
-      space: { proxyId: "prx_us", orgProxyId: "prx_us" },
+      organization: { run_size: "m" },
+      space: { run_size: "m" },
     });
     expect(html).toContain("(même valeur)");
     expect(html).toContain(RESET);
   });
 
   it("is not there while the space inherits", () => {
-    const html = renderSection("proxy", { spanning: false, space: { orgProxyId: "prx_us" } });
+    const html = renderSection("size", { spanning: false, organization: { run_size: "m" } });
     expect(html).not.toContain("Organisation :");
     expect(html).not.toContain(RESET);
   });

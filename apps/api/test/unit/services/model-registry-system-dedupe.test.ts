@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Regression: a duplicate `SYSTEM_PROVIDER_KEYS` id must be rejected BEFORE the
- * mapper runs, so the losing entry's nested models never leak into
+ * Regression: a duplicate `SYSTEM_PROVIDER_KEYS` id must be rejected BEFORE its
+ * models are registered, so the losing entry's nested models never leak into
  * `systemModels` while its credential is dropped.
  *
- * `initSystemModelProviderKeys` builds the credential map via the shared
- * `loadSystemRegistry` skeleton, but populates the nested model map as a SIDE
- * EFFECT inside `toDefinition`. Without a pre-map dedupe, a duplicate id would
- * skip the credential yet still inject its models — leaving the two maps
- * inconsistent (a model pointing at a credentialId absent from the credential
- * map). The `idOf` pre-map dedupe closes that.
+ * `initSystemModelProviderKeys` fills the credential map and the nested model
+ * map in one pass over the entries. Were the duplicate check made after the
+ * models, a duplicate id would skip the credential yet still inject its models
+ * — leaving the two maps inconsistent (a model pointing at a credentialId
+ * absent from the credential map).
  */
 
 import { describe, it, expect, afterAll } from "bun:test";

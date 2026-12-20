@@ -9,12 +9,12 @@ describe("auditDiff", () => {
       auditDiff({
         name: ["a", "b"],
         enabled: [true, true],
-        proxyId: [undefined, "prx_1"],
+        runSize: [undefined, "s"],
         modelId: ["m", null],
       }),
     ).toEqual({
-      before: { name: "a", proxyId: null, modelId: "m" },
-      after: { name: "b", proxyId: "prx_1", modelId: null },
+      before: { name: "a", runSize: null, modelId: "m" },
+      after: { name: "b", runSize: "s", modelId: null },
     });
   });
 
@@ -33,7 +33,7 @@ describe("auditDiff", () => {
           { b: [1, 2], a: 1 },
         ],
         modelId: [null, undefined],
-        proxyId: [undefined, null],
+        runSize: [undefined, null],
       }),
     ).toBeNull();
   });

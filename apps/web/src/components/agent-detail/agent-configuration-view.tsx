@@ -18,10 +18,6 @@ const CONFIGURATION_SECTION_TEXT: Record<
     labelKey: "detail.configuration.model",
     descriptionKey: "detail.configuration.modelIntro",
   },
-  proxy: {
-    labelKey: "detail.configSectionProxy",
-    descriptionKey: "detail.configuration.proxyIntro",
-  },
   size: {
     labelKey: "detail.configSectionRunSize",
     descriptionKey: "detail.configuration.runSizeIntro",
@@ -55,7 +51,7 @@ export function AgentConfigurationView({
   const spanning = useSpansSpaces();
 
   const sectionBody = (() => {
-    if (section === "model" || section === "proxy" || section === "size" || section === "inputs") {
+    if (section === "model" || section === "size" || section === "inputs") {
       return <AgentConfigurationTab packageId={packageId} section={section} />;
     }
     if (section === "connections") {

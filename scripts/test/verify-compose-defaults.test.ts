@@ -84,11 +84,11 @@ describe("readSchemaDefaults", () => {
   });
 
   it("detects a default that a `.transform()` pipe sits on top of", () => {
-    // `SYSTEM_PROXIES: jsonEnv<unknown[]>("[]")` is
+    // `SYSTEM_PROVIDER_KEYS: jsonEnv<unknown[]>("[]")` is
     // `z.string().default("[]").transform(…)`, so the top node is a pipe and
     // the default is on its `in` side. Reading only the top node under-reports
     // 22 variables of this shape.
-    expect(defaulted.has("SYSTEM_PROXIES")).toBe(true);
+    expect(defaulted.has("SYSTEM_PROVIDER_KEYS")).toBe(true);
     expect(defaulted.has("TRUST_PROXY")).toBe(true);
   });
 
@@ -185,8 +185,8 @@ describe("findTableGaps", () => {
  * gone with it: they asserted that a text scan could find a helper's
  * declaration, which is a property of the parser and not of the schema. The
  * property they stood in for — a helper's internal default being seen — is
- * `SYSTEM_PROXIES` above, and it now holds regardless of how the helper is
- * written.
+ * `SYSTEM_PROVIDER_KEYS` above, and it now holds regardless of how the helper
+ * is written.
  */
 describe("suppliesValue — which schemas produce a value the environment did not", () => {
   /**

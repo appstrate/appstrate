@@ -18,7 +18,6 @@
  */
 
 import { useTranslation } from "react-i18next";
-import { Shield } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { RunAgentIdentity } from "../hooks/use-run-agent-identity";
 import type { DataColumn } from "./data-table";
@@ -92,21 +91,7 @@ export function useRunColumns({
       header: t("runs.column.trigger"),
       width: 80,
       elastic: true,
-      cell: (run) => (
-        <>
-          <RunTrigger run={run} />
-          {/* Which egress the run went through. It sits beside the trigger
-              because both answer "how did this run reach the outside" — and it
-              is here at all because dropping it was an oversight, not a call. */}
-          {run.proxy_label && (
-            <Shield
-              size={12}
-              className="text-muted-foreground relative z-10 shrink-0"
-              aria-label={run.proxy_label}
-            />
-          )}
-        </>
-      ),
+      cell: (run) => <RunTrigger run={run} />,
     },
   ];
 }
