@@ -106,7 +106,6 @@ interface ListedClient {
   client_ref: string;
   access: Access;
   connection_count?: number;
-  default_in_space_ids?: string[];
   allowed_actions: string[];
   default_in_use: boolean;
 }
@@ -115,6 +114,7 @@ interface ClientList {
   default: { client_ref: string; inherited: boolean } | null;
   automatic: { client_ref: string } | null;
   org_default_ref: string | null;
+  overrides?: unknown[];
 }
 
 let ctx: TestContext;
@@ -886,7 +886,7 @@ describe("the client lists", () => {
     const list = await orgList();
     expect(list.data.map((c) => c.client_ref).sort()).toEqual([homeOnly, homeOnlyB, whole].sort());
     expect(list.org_default_ref).toBe(whole);
-    for (const c of list.data) expect(Array.isArray(c.default_in_space_ids)).toBe(true);
+    expect(list.overrides).toEqual([]);
 
     const setDefault = (clientRef: string) =>
       app.request(`/api/org-integrations/${INTEGRATION}/auths/google/default-client`, {

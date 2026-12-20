@@ -576,6 +576,7 @@ describe("integration multi-client", () => {
         default: null,
         automatic: null,
         org_default_ref: null,
+        default_enforced: false,
       });
     });
 
@@ -615,7 +616,6 @@ describe("integration multi-client", () => {
         access: { all_team_spaces: true, space_ids: [] },
         system_client_ref: SYSTEM_ID,
       });
-      expect(listed.clients[0]).not.toHaveProperty("default_in_space_ids");
       expect(listed.default).toEqual({ client_ref: adoptionId, inherited: true });
       expect(listed.org_default_ref).toBe(adoptionId);
     });
@@ -781,6 +781,7 @@ describe("integration multi-client", () => {
         token_endpoint_auth_method: null,
         redirect_uri: null,
         isDefault: wholeOrg,
+        defaultEnforced: false,
         autoProvisioned: false,
         issuer: null,
         secretKeyUnavailable: false,

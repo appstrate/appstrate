@@ -61,6 +61,7 @@ import {
   createIntegrationOAuthClient,
   deleteIntegrationOAuthClient,
   listIntegrationClients,
+  listSpaceClientChoices,
   resolveConnectClient,
   resolveIntegrationClientById,
   setIntegrationOAuthClientAccess,
@@ -508,6 +509,7 @@ describe("integration OAuth clients by reach", () => {
         default: null,
         automatic: null,
         org_default_ref: null,
+        default_enforced: false,
       });
       const orgRow = await seedOrgClient("org-client", true);
       const adopted = await seedAdoption({ access: WHOLE_ORG_ACCESS });
@@ -527,32 +529,34 @@ describe("integration OAuth clients by reach", () => {
       expect(listed.clients[0]).not.toHaveProperty("home_space_id");
     });
 
-    it("org list: each client names the spaces that chose it, not the ones inheriting it", async () => {
-      const orgDefault = await seedOrgClient("org-d", true);
+    /** The own choices among `spaceIds`: `[space, client]`, by space. */
+    const choicesAmong = async (spaceIds: Iterable<string>) =>
+      (await listSpaceClientChoices(org, INTEGRATION, AUTH_KEY, [...spaceIds]))
+        .map((choice) => [choice.spaceId, choice.clientRef])
+        .sort();
+
+    it("space choices: the spaces that chose a client, not the ones inheriting", async () => {
+      await seedOrgClient("org-d", true);
       const orgOther = await seedOrgClient("org-o");
       await chooseFor(spaceA, orgOther);
       const own = await seedClient({ clientId: "space-b", access: { spaceIds: [spaceB.spaceId] } });
       await chooseFor(spaceB, own);
-      const listed = await listIntegrationClients(org, INTEGRATION, AUTH_KEY, FULL, allSpaces());
-      const byRef = new Map(listed.clients.map((c) => [c.client_ref, c.default_in_space_ids]));
-      expect(byRef.get(orgDefault)).toEqual([]);
-      expect(byRef.get(orgOther)).toEqual([spaceA.spaceId]);
-      // A client of narrower reach is on the org list too, naming the space that chose it.
-      expect(byRef.get(own)).toEqual([spaceB.spaceId]);
+      // A client of narrower reach is named too, by the space that chose it; C inherits.
+      expect(await choicesAmong(allSpaces())).toEqual(
+        [
+          [spaceA.spaceId, orgOther],
+          [spaceB.spaceId, own],
+        ].sort(),
+      );
     });
 
-    it("org list: names only the choosing spaces among those the caller sees", async () => {
+    it("space choices: only among the spaces asked for", async () => {
       await seedOrgClient("org-d", true);
       const orgOther = await seedOrgClient("org-o");
       await chooseFor(spaceA, orgOther);
       await chooseFor(spaceB, orgOther);
-      const seenOf = async (seen: Set<string>) =>
-        (await listIntegrationClients(org, INTEGRATION, AUTH_KEY, FULL, seen)).clients.find(
-          (c) => c.client_ref === orgOther,
-        )!.default_in_space_ids;
-      expect(await seenOf(allSpaces())).toEqual([spaceA.spaceId, spaceB.spaceId].sort());
-      expect(await seenOf(new Set([spaceB.spaceId]))).toEqual([spaceB.spaceId]);
-      expect(await seenOf(new Set())).toEqual([]);
+      expect(await choicesAmong([spaceB.spaceId])).toEqual([[spaceB.spaceId, orgOther]]);
+      expect(await choicesAmong([])).toEqual([]);
     });
 
     it("space list: only the clients reaching the space, its choice the default", async () => {
@@ -578,7 +582,6 @@ describe("integration OAuth clients by reach", () => {
       expect(rows(a)).toEqual([orgDefault, orgOther, own, ofB, teamsOnly, chosenC].sort());
       expect(a.default).toEqual({ client_ref: own, inherited: false });
       expect(a.org_default_ref).toBe(orgDefault);
-      expect(a.clients[0]).not.toHaveProperty("default_in_space_ids");
       const b = await listIntegrationClients(
         spaceB,
         INTEGRATION,
@@ -1912,16 +1915,13 @@ describe("integration OAuth clients by reach", () => {
       expect((await placementOf(spaceA))!.oauthClientDefaults).toEqual({ key: otherAuthClient });
       expect((await placementOf(spaceB))!.oauthClientDefaults).toEqual({});
       expect(await choiceOf(spaceC)).toBe(kept);
-      const listed = await listIntegrationClients(
-        org,
-        INTEGRATION,
-        AUTH_KEY,
-        FULL,
-        new Set([spaceA.spaceId, spaceB.spaceId, spaceC.spaceId]),
-      );
-      expect(listed.clients.find((c) => c.client_ref === kept)!.default_in_space_ids).toEqual([
-        spaceC.spaceId,
-      ]);
+      expect(
+        await listSpaceClientChoices(org, INTEGRATION, AUTH_KEY, [
+          spaceA.spaceId,
+          spaceB.spaceId,
+          spaceC.spaceId,
+        ]),
+      ).toEqual([{ spaceId: spaceC.spaceId, clientRef: kept }]);
     });
 
     it("deleting a client clears its choice in a chosen space that chose it", async () => {

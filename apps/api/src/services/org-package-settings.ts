@@ -199,7 +199,7 @@ const COLUMN_SETTINGS = {
 type ColumnSetting = keyof typeof COLUMN_SETTINGS;
 
 /** The package's placement rows in `spaceIds` of the organization; `spaces` is never locked. */
-function placementRowsWhere(orgId: string, packageId: string, spaceIds: readonly string[]) {
+export function placementRowsWhere(orgId: string, packageId: string, spaceIds: readonly string[]) {
   return and(
     eq(spacePackages.packageId, packageId),
     inArray(

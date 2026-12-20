@@ -192,6 +192,7 @@ column integration_oauth_clients.auto_provisioned boolean not null default false
 column integration_oauth_clients.client_id text
 column integration_oauth_clients.client_secret_encrypted text not null
 column integration_oauth_clients.created_at timestamp with time zone not null default now()
+column integration_oauth_clients.default_enforced boolean not null default false
 column integration_oauth_clients.id uuid not null default gen_random_uuid()
 column integration_oauth_clients.integration_package_id text not null
 column integration_oauth_clients.is_default boolean not null default false
@@ -919,6 +920,7 @@ constraint integration_oauth_clients integration_oauth_clients_pkey PRIMARY KEY 
 constraint integration_oauth_clients ioc_auth_method_values CHECK (((token_endpoint_auth_method IS NULL) OR (token_endpoint_auth_method = ANY (ARRAY['client_secret_post'::text, 'client_secret_basic'::text, 'none'::text]))))
 constraint integration_oauth_clients ioc_auto_reaches_all CHECK (((NOT auto_provisioned) OR all_team_spaces))
 constraint integration_oauth_clients ioc_default_reaches_all CHECK (((NOT is_default) OR all_team_spaces))
+constraint integration_oauth_clients ioc_enforced_is_default CHECK (((NOT default_enforced) OR is_default))
 constraint integration_oauth_clients ioc_issuer_is_auto CHECK (((issuer IS NULL) OR (auto_provisioned AND (issuer <> ''::text))))
 constraint integration_oauth_clients ioc_public_iff_no_secret CHECK (((system_client_ref IS NOT NULL) OR ((token_endpoint_auth_method = 'none'::text) AND (client_secret_encrypted = ''::text)) OR ((token_endpoint_auth_method IS DISTINCT FROM 'none'::text) AND (client_secret_encrypted <> ''::text))))
 constraint integration_oauth_clients ioc_refresh_error_dated CHECK (((last_refresh_error IS NULL) = (last_refresh_error_at IS NULL)))

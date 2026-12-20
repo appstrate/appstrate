@@ -37,7 +37,7 @@ import {
   orgPinRead,
   orgPinRequest,
 } from "../lib/org-integration-requests";
-import type { SettingLevel } from "../lib/setting-level";
+import { spacesResetBody, type OverridesReset, type SettingLevel } from "../lib/setting-level";
 import type { AdminPinBody } from "../lib/admin-pin-payload";
 import type { StoredDefault } from "../lib/connection-set";
 import type { ToolAdmission } from "../lib/integration-tool-policy";
@@ -66,6 +66,7 @@ export type IntegrationClient = NonNullable<
   paths["/api/integrations/{packageId}/auths/{authKey}/clients"]["get"]["responses"]["200"]["content"]["application/json"]["data"]
 >[number];
 import { useOrgOnlyScope, useOrgScope, useSpaceReadScope } from "./use-org-scope";
+import { useSpacesReset } from "./use-spaces-reset";
 import { usePermissions, useRowSpaceGrants } from "./use-permissions";
 import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { invalidateSchedules, warnSchedulesDisabled } from "./use-schedules";
@@ -665,12 +666,13 @@ type ClientListEnvelope =
   paths[typeof SPACE_CLIENTS]["get"]["responses"]["200"]["content"]["application/json"];
 
 /**
- * A level's clients, the one new connections use, the org default, and on a space list what the
- * space resolves to without its own choice (`automatic`).
+ * A level's clients, the one new connections use, the org default and whether the organization
+ * enforces it, on a space list what the space resolves to without its own choice (`automatic`),
+ * and on an organization list the spaces holding a choice of their own (`overrides`).
  */
 export interface IntegrationClientList extends Pick<
   ClientListEnvelope,
-  "default" | "automatic" | "org_default_ref"
+  "default" | "automatic" | "org_default_ref" | "default_enforced" | "overrides"
 > {
   clients: IntegrationClient[];
 }
@@ -681,6 +683,8 @@ function toClientList(envelope: ClientListEnvelope): IntegrationClientList {
     default: envelope.default,
     automatic: envelope.automatic,
     org_default_ref: envelope.org_default_ref,
+    default_enforced: envelope.default_enforced,
+    overrides: envelope.overrides,
   };
 }
 
@@ -841,6 +845,39 @@ export function useSetOrgDefaultIntegrationClient() {
     },
     onSuccess,
   });
+}
+
+/** Enforce the organization's default OAuth client on every space, or release it. */
+export function useSetOrgDefaultClientEnforcement() {
+  const onSuccess = useClientMutationSuccess();
+  return useMutation({
+    mutationFn: async (vars: { params: AuthPath; body: { enforced: boolean } }) => {
+      const { data } = await client.PUT(
+        "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement",
+        { params: { path: orgAuthPath(vars.params.path) }, body: vars.body },
+      );
+      return data;
+    },
+    onSuccess,
+  });
+}
+
+/** Returns spaces to the organization's default client: `POST …/default-client/reset`. */
+export function useResetSpaceDefaultClients(packageId: string, authKey: string): OverridesReset {
+  const settle = useClientMutationSuccess();
+  return useSpacesReset(
+    async (spaceIds) =>
+      (
+        await client.POST(
+          "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/reset",
+          {
+            params: { path: orgAuthPath({ packageId, authKey }) },
+            body: spacesResetBody(spaceIds),
+          },
+        )
+      ).data,
+    settle,
+  );
 }
 
 /** Also deletes the connections it minted, in every space. */

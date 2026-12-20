@@ -4,7 +4,8 @@
  * The organization's view of the OAuth clients (every client, its default), the organization's
  * tool policy (the only level that approves a tool, and its rule for the tools nobody decided on
  * yet), its admin pins and its default connection sets, holding in every (team) space, and the
- * resets of team spaces to the latter two; handlers shared with `routes/integrations.ts`.
+ * resets of spaces to the organization's client and of team spaces to the latter two; handlers
+ * shared with `routes/integrations.ts`.
  */
 
 import { Hono, type Context, type Next } from "hono";
@@ -24,7 +25,11 @@ import {
 import { invalidRequest, notFound } from "../lib/errors.ts";
 import { requireOrgWideCredential } from "../middleware/require-org-wide-credential.ts";
 import { loadManifestOrThrow } from "../services/integration-connections.ts";
-import { setOrgDefaultIntegrationClient } from "../services/oauth-clients.ts";
+import {
+  resetSpaceDefaultClients,
+  setOrgDefaultClientEnforcement,
+  setOrgDefaultIntegrationClient,
+} from "../services/oauth-clients.ts";
 import { recordAuditFromContext, recordAuditsFromContext } from "../services/audit.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import { pinAuditResourceId, removeOwnAdminPin } from "../services/integration-pins-service.ts";
@@ -65,6 +70,7 @@ import {
 import {
   auditToolPolicy,
   clientCaller,
+  clientList,
   governanceEffectAudit,
   oauthClientListHandlers,
   integrationDefaultAudit,
@@ -120,7 +126,10 @@ export const approveToolsSchema = z
   })
   .strict();
 
-/** Body of a reset of team spaces to the organization's admin pin or default. */
+/** Body of `PUT …/default-client/enforcement`: the whole state of the enforcement. */
+export const defaultClientEnforcementSchema = z.object({ enforced: z.boolean() }).strict();
+
+/** Body of a reset of spaces to the organization's level: its admin pin, default or OAuth client. */
 export const orgIntegrationResetSchema = z.object({ space_ids: resetSpaceIdsSchema }).strict();
 
 /** An empty description is no description. */
@@ -172,6 +181,58 @@ export function createOrgIntegrationsRouter() {
     configure,
     orgWide,
     clients.setDefault,
+  );
+  router.put(
+    "/:scope{@[^/]+}/:name/auths/:authKey/default-client/enforcement",
+    configure,
+    orgWide,
+    async (c) => {
+      const packageId = packageIdOf(c);
+      const authKey = c.req.param("authKey")!;
+      const body = await readJsonBody(c, defaultClientEnforcementSchema);
+      const scope = getOrgScope(c);
+      const { seen } = await clientCaller(c);
+      await setOrgDefaultClientEnforcement(scope, packageId, authKey, body.enforced, seen);
+      const list = await clientList(c, scope, packageId, authKey);
+      await recordAuditFromContext(c, {
+        action: "integration.default_client.enforcement_set",
+        resourceType: "integration",
+        resourceId: `${packageId}#${authKey}`,
+        after: { enforced: body.enforced, clientRef: list.org_default_ref },
+      });
+      return c.json(list);
+    },
+  );
+  /**
+   * Drops the named spaces' own choice of a default client, decided per space on its
+   * `integrations:configure` (the whole request or nothing, as the other resets), each audited as
+   * that space's door audits it. The answer is the list it changed, as the other resets'. A
+   * credential confined to a space drops its space's choice at that space's own door.
+   */
+  router.post(
+    "/:scope{@[^/]+}/:name/auths/:authKey/default-client/reset",
+    configure,
+    orgWide,
+    async (c) => {
+      const packageId = packageIdOf(c);
+      const authKey = c.req.param("authKey")!;
+      const body = await readJsonBody(c, orgIntegrationResetSchema);
+      const scope = getOrgScope(c);
+      const { seen, spaces } = await clientCaller(c);
+      assertResettable(c, spaces, body.space_ids, "integrations:configure");
+      const reset = await resetSpaceDefaultClients(scope, packageId, authKey, body.space_ids, seen);
+      await recordAuditsFromContext(
+        c,
+        reset.map((spaceId) => ({
+          action: "integration.default_client.set",
+          resourceType: "integration",
+          resourceId: `${packageId}#${authKey}`,
+          after: { clientRef: null, level: "space" },
+          spaceIdOverride: spaceId,
+        })),
+      );
+      return c.json(await clientList(c, scope, packageId, authKey));
+    },
   );
 
   const scopeSetsPath = "/:scope{@[^/]+}/:name/auths/:authKey/scope-sets";

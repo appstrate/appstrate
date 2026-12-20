@@ -27,11 +27,15 @@ export interface ClientChoiceOptions {
 
 /**
  * Clients usable at the connect's target space: every usable client reaching it, the space's
- * effective default preselected. A reconnect's list arrives already filtered by the server.
+ * effective default preselected; while the organization enforces its default, that client alone
+ * (the server refuses any other). A reconnect's list arrives already filtered by the server.
  */
 export function clientChoiceOptions(list: IntegrationClientList): ClientChoiceOptions {
+  const choices = spaceDefaultChoices(clientRows(list, undefined));
   return {
-    choices: spaceDefaultChoices(clientRows(list, undefined)),
+    choices: list.default_enforced
+      ? choices.filter((choice) => choice.clientRef === list.org_default_ref)
+      : choices,
     defaultRef: list.default?.client_ref ?? null,
   };
 }

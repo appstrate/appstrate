@@ -62,7 +62,14 @@ function table({
       $api.queryOptions("get", "/api/integrations/{packageId}/auths/{authKey}/clients", {
         params: { path: { packageId: PACKAGE, authKey: "primary" }, header: HEADER },
       }).queryKey,
-      { object: "list", hasMore: false, default: null, org_default_ref: null, data: [] },
+      {
+        object: "list",
+        hasMore: false,
+        default: null,
+        org_default_ref: null,
+        default_enforced: false,
+        data: [],
+      },
     );
   return renderInSpace(
     <ClientsTable

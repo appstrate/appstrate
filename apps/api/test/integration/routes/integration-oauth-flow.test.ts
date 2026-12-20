@@ -24,7 +24,13 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
-import { seedApiKey, seedPackage, seedPublishedVersion } from "../../helpers/seed.ts";
+import {
+  seedApiKey,
+  seedOAuthClient,
+  seedPackage,
+  seedPublishedVersion,
+  WHOLE_ORG_ACCESS,
+} from "../../helpers/seed.ts";
 import { apiIntegrationManifest, httpHeaderDelivery } from "../../helpers/integration-manifests.ts";
 import {
   createStrictAuthorizationServer,
@@ -44,6 +50,7 @@ import { eq } from "drizzle-orm";
 import { decryptCredentialsToStringMap } from "@appstrate/connect";
 import { refreshConnectionCredential } from "../../../src/services/integration-token-refresh.ts";
 import { readIntegrationAuth } from "../../../src/services/integration-connections.ts";
+import { setOrgDefaultClientEnforcement } from "../../../src/services/oauth-clients.ts";
 import { getCache } from "../../../src/infra/index.ts";
 import type { AfpsManifestAuth } from "../../../src/services/integration-manifest-helpers.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
@@ -653,6 +660,41 @@ describe("integration OAuth2 flow (conformant provider)", () => {
     await consentAndCallback(authUrl);
     expect(await storedConnection()).not.toBeNull();
     expect(provider.tokenRequests[0]!.status).toBe(200);
+  });
+
+  it("stores nothing when the org enforces another client while the flow is in flight", async () => {
+    startProvider({
+      clientId: "cid",
+      clientSecret: "shh",
+      acceptedAuthMethods: ["client_secret_post"],
+    });
+    await setup(
+      ctx,
+      provider,
+      { tokenEndpointAuthMethod: "client_secret_post" },
+      { clientId: "cid", clientSecret: "shh" },
+    );
+    // Started through the home's own client, before the organization has a default to enforce.
+    const authUrl = await beginConnect(ctx);
+    await seedOAuthClient({
+      orgId: ctx.orgId,
+      access: WHOLE_ORG_ACCESS,
+      integrationId: INTEGRATION,
+      authKey: AUTH_KEY,
+      clientId: "org-approved",
+      isDefault: true,
+    });
+    await setOrgDefaultClientEnforcement(
+      { orgId: ctx.orgId },
+      INTEGRATION,
+      AUTH_KEY,
+      true,
+      new Set([ctx.defaultSpaceId]),
+    );
+
+    const html = await consentAndCallback(authUrl);
+    expect(await storedConnection()).toBeNull();
+    expect(html).toContain("window.close");
   });
 
   it("scopes to its space a connection an API key began, through a whole-org client, and never widens it", async () => {

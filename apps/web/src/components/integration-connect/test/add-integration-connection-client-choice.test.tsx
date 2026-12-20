@@ -81,7 +81,14 @@ function renderAdd(
           header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" },
         },
       }).queryKey,
-      { object: "list", hasMore: false, automatic: null, org_default_ref: null, ...list },
+      {
+        object: "list",
+        hasMore: false,
+        automatic: null,
+        org_default_ref: null,
+        default_enforced: false,
+        ...list,
+      },
     );
   const html = renderInSpace(
     <Add canConfigure={permissions.includes("integrations:configure")} />,
@@ -182,6 +189,7 @@ function reconnectAction(clients: ReturnType<typeof integrationClient>[]): MenuA
       default: null,
       automatic: null,
       org_default_ref: null,
+      default_enforced: false,
       data: clients,
     },
   );

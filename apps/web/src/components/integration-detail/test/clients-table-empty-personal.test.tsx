@@ -54,7 +54,14 @@ function renderEmpty({
         header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" },
       },
     }).queryKey,
-    { object: "list", hasMore: false, default: null, org_default_ref: null, data: [] },
+    {
+      object: "list",
+      hasMore: false,
+      default: null,
+      org_default_ref: null,
+      default_enforced: false,
+      data: [],
+    },
   );
   if (library)
     queryClient.setQueryData(
@@ -73,7 +80,14 @@ function renderEmpty({
         header: { "X-Org-Id": "org_1" },
       },
     }).queryKey,
-    { object: "list", hasMore: false, default: null, org_default_ref: null, data: [] },
+    {
+      object: "list",
+      hasMore: false,
+      default: null,
+      org_default_ref: null,
+      default_enforced: false,
+      data: [],
+    },
   );
   return renderInSpace(
     <ClientsTable

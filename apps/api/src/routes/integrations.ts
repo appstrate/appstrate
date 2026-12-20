@@ -168,6 +168,7 @@ import {
   adoptSystemIntegrationClient,
   deleteIntegrationOAuthClient,
   listIntegrationClients,
+  listSpaceClientChoices,
   resolveClientChoice,
   resolveIntegrationClientById,
   setIntegrationOAuthClientAccess,
@@ -175,6 +176,7 @@ import {
   publicClient,
   updateIntegrationOAuthClient,
 } from "../services/oauth-clients.ts";
+import { overridesAmong, type VisibleSpace } from "../services/org-package-settings.ts";
 import { reachAccessSchema } from "../lib/reach-axes.ts";
 import { reachAccessFromBody, reachAccessWire } from "../services/space-reach.ts";
 import { resolveStrategy } from "../services/connect/registry.ts";
@@ -544,41 +546,49 @@ function clientIdOf(c: Context<AppEnv>): string {
  * The caller of an OAuth client door, from one listing of the spaces it sees: what it holds
  * (`org-integrations:configure`, and `integrations:configure` in an integration's home, read for
  * the request space from its permissions and for any other from its permissions there), and those
- * spaces, among which a client read names its chosen spaces and an organization list the spaces
- * that chose it. Every client door, the organization's list and an integration's home move
+ * spaces (`seen`; `spaces` with their name and whether the caller configures integrations there),
+ * among which a client read names its chosen spaces and an organization list the spaces holding a
+ * choice of their own. Every client door, the organization's list and an integration's home move
  * (`routes/packages.ts`) included, judges its client with it.
  */
 export async function clientCaller(
   c: Context<AppEnv>,
-): Promise<{ governor: ClientGovernor; seen: Set<string> }> {
+): Promise<{ governor: ClientGovernor; seen: Set<string>; spaces: VisibleSpace[] }> {
   const here = c.get("spaceId");
   const listed = await callerSpacesSeen(c, c.get("orgId"), c.get("orgRole"));
+  const governor: ClientGovernor = {
+    configuresOrg: configuresOrgIntegrations(c, callerPermissions(c)),
+    configuresSpace: (spaceId) =>
+      spaceId === here
+        ? canConfigureIntegrations(c)
+        : (listed
+            .find((space) => space.id === spaceId)
+            ?.permissions.has("integrations:configure") ?? false),
+  };
   return {
-    governor: {
-      configuresOrg: configuresOrgIntegrations(c, callerPermissions(c)),
-      configuresSpace: (spaceId) =>
-        spaceId === here
-          ? canConfigureIntegrations(c)
-          : (listed
-              .find((space) => space.id === spaceId)
-              ?.permissions.has("integrations:configure") ?? false),
-    },
+    governor,
     seen: new Set(listed.map((space) => space.id)),
+    spaces: listed.map(({ id, name }) => ({
+      id,
+      name,
+      canReset: governor.configuresSpace(id),
+    })),
   };
 }
 
 /**
  * The client list envelope: the clients, the default a connect uses and the org default. An org
- * list names only the choosing spaces the caller can see (a member's personal space is not one).
+ * list adds `overrides`, the spaces holding a choice of their own, as every organization setting
+ * lists them: only those the caller sees (another member's personal space is not one).
  */
-async function clientList(
+export async function clientList(
   c: Context<AppEnv>,
   scope: SpaceScope | OrgScope,
   packageId: string,
   authKey: string,
   reconnect?: ReconnectClientNeeds,
 ) {
-  const { governor, seen } = await clientCaller(c);
+  const { governor, seen, spaces } = await clientCaller(c);
   const { clients, ...defaults } = await listIntegrationClients(
     scope,
     packageId,
@@ -587,7 +597,15 @@ async function clientList(
     seen,
     reconnect,
   );
-  return { ...listResponse(clients), ...defaults };
+  const list = { ...listResponse(clients), ...defaults };
+  if ("spaceId" in scope) return list;
+  const choices = await listSpaceClientChoices(
+    scope,
+    packageId,
+    authKey,
+    spaces.map((space) => space.id),
+  );
+  return { ...list, overrides: overridesAmong(spaces, choices, (choice) => choice.clientRef) };
 }
 
 /**
