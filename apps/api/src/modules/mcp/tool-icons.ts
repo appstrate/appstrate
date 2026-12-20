@@ -5,11 +5,8 @@
  * client fetches nothing, one per theme. Shapes from Lucide (ISC licence, https://lucide.dev).
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import lucide from "@iconify-json/lucide/icons.json";
-import { parseIcon } from "@appstrate/core/appearance";
-import { escapeHtml } from "@appstrate/core/html";
-import type { PresentationIcon } from "@appstrate/core/mcp-presentation";
+import type { Tool } from "@appstrate/mcp-transport";
+import { themedIcons } from "../../services/tool-presentation.ts";
 import type { McpToolName } from "./tools.ts";
 
 const SHAPES = {
@@ -35,72 +32,7 @@ const SHAPES = {
     '<path d="M12 20v2"/><path d="M12 2v2"/><path d="M17 20v2"/><path d="M17 2v2"/><path d="M2 12h2"/><path d="M2 17h2"/><path d="M2 7h2"/><path d="M20 12h2"/><path d="M20 17h2"/><path d="M20 7h2"/><path d="M7 20v2"/><path d="M7 2v2"/><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1"/>',
 } satisfies Record<McpToolName, string>;
 
-function svgDataUri(shape: string, stroke: string): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${shape}</svg>`;
-  return `data:image/svg+xml;base64,${btoa(svg)}`;
-}
-
-/** A Lucide shape as one inline SVG icon per theme. */
-function themedIcons(shape: string): PresentationIcon[] {
-  return [
-    {
-      src: svgDataUri(shape, "#18181b"),
-      mimeType: "image/svg+xml",
-      sizes: ["any"],
-      theme: "light",
-    },
-    { src: svgDataUri(shape, "#fafafa"), mimeType: "image/svg+xml", sizes: ["any"], theme: "dark" },
-  ];
-}
-
 /** The icons of a platform tool, by name; `undefined` for a name no platform tool has. */
 export function toolIcons(name: string): Tool["icons"] {
   return Object.hasOwn(SHAPES, name) ? themedIcons(SHAPES[name as McpToolName]) : undefined;
-}
-
-/** The shapes of a Lucide icon or alias, from the embedded Iconify JSON of the set. */
-function lucideShape(name: string): string | undefined {
-  const icons: Readonly<Record<string, { body: string }>> = lucide.icons;
-  const aliases: Readonly<Record<string, { parent: string }>> = lucide.aliases;
-  if (Object.hasOwn(icons, name)) return icons[name]!.body;
-  return Object.hasOwn(aliases, name) ? icons[aliases[name]!.parent]?.body : undefined;
-}
-
-/** Iconify's SVG endpoint: `{base}/{prefix}/{name}.svg`. */
-const ICONIFY_SVG_BASE = "https://api.iconify.design";
-
-/**
- * A manifest `icon` (`parseIcon`'s grammar) as MCP icons a client draws from `src` alone: an image
- * `https:` URL or `data:image/` URI as it is, a Lucide icon as inline SVGs (one per theme), an
- * emoji as an inline SVG, any other Iconify id as its file on Iconify. `undefined` for a value no
- * client may load: an `http:` URL, a Lucide name the set lacks.
- */
-export function manifestIcons(value: unknown): PresentationIcon[] | undefined {
-  const icon = parseIcon(value);
-  if (!icon) return undefined;
-  switch (icon.kind) {
-    case "url": {
-      // MCP icon rules: a client fetches only `https:` or an inline image.
-      if (!/^(https:|data:image\/)/i.test(icon.src)) return undefined;
-      const mime = /^data:(image\/[a-z0-9.+-]+)[;,]/i.exec(icon.src)?.[1];
-      return [{ src: icon.src, ...(mime ? { mimeType: mime.toLowerCase() } : {}) }];
-    }
-    case "lucide": {
-      const shape = lucideShape(icon.name);
-      return shape === undefined ? undefined : themedIcons(shape);
-    }
-    case "iconify": {
-      const [prefix, name] = icon.id.split(":");
-      return [{ src: `${ICONIFY_SVG_BASE}/${prefix}/${name}.svg`, mimeType: "image/svg+xml" }];
-    }
-    case "emoji": {
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><text x="12" y="12" font-size="18" text-anchor="middle" dominant-baseline="central">${escapeHtml(icon.emoji)}</text></svg>`;
-      return [
-        {
-          src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
-          mimeType: "image/svg+xml",
-        },
-      ];
-    }
-  }
 }

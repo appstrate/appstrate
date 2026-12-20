@@ -3,7 +3,7 @@
 #
 # Firecracker smoke suite — runs ON the Linux/KVM host (directly, or inside
 # the Lima dev VM via run-in-vm.sh). Builds missing artifacts, runs the
-# focused unit tests, then boots a real microVM through the orchestrator.
+# focused unit tests, then starts a real sandbox through the engine.
 set -euo pipefail
 
 cd "$(dirname "$0")/../../../../../../.."
@@ -24,15 +24,15 @@ if [ ! -f "$KERNEL" ]; then
 fi
 
 if [ ! -f "$ROOTFS" ] || [ "${FORCE_ROOTFS:-0}" = "1" ]; then
-  echo "==> Building guest rootfs (first build compiles the pi + sidecar images — slow)"
+  echo "==> Building guest rootfs (first build compiles the pi runner + sidecar images — slow)"
   bash apps/api/src/modules/firecracker/scripts/build-rootfs.sh "$ROOTFS"
 fi
 
 echo "==> Unit tests (firecracker helpers)"
-TEST_TIER=0 bun test apps/api/src/modules/firecracker/test/unit
+TEST_TIER=0 bun test ./apps/api/src/modules/firecracker/test/unit
 
 echo "==> End-to-end smoke (real microVM, jailed VMM)"
-# Root: the orchestrator's default FIRECRACKER_JAILER=on chroots each VMM
+# Root: the engine's default FIRECRACKER_JAILER=on chroots each VMM
 # and drops it to a per-VM uid — same posture as the production daemon
 # (systemd User=root). sudo-rs (the default sudo since Ubuntu 25.10, hence
 # on the ubuntu-latest runners) ignores `-E` with only a warning, which

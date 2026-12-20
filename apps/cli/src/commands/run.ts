@@ -49,6 +49,7 @@ import {
   type ModelSource,
 } from "./run/model.ts";
 import { createConsoleSink } from "./run/sink.ts";
+import { launchOrderedSink } from "./run/transcript-order.ts";
 import { resolveVerbosity } from "./run/format.ts";
 import {
   buildIntegrationResolver,
@@ -66,7 +67,7 @@ import {
   bundleIdentity,
   ReportConfigError,
   ReportStartError,
-  unavailableIntegrations,
+  localRunIntegrations,
   withoutIntegrations,
   type ReportMode,
   type ReportFallback,
@@ -76,6 +77,7 @@ import {
 } from "./run/report.ts";
 import { announceLaunch } from "./run/launch-warnings.ts";
 import { CompositeSink, type HttpSink } from "@appstrate/afps-runtime/sinks";
+import { transcriptEntryEvent, transcriptStep } from "@appstrate/afps-runtime/events";
 import type { EventSink } from "@appstrate/afps-runtime/interfaces";
 import { emptyRunResult } from "@appstrate/afps-runtime/runner";
 import { loadSnapshotFile, mergeSnapshotIntoContext } from "./run/snapshot.ts";
@@ -263,19 +265,6 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       : readBundleFromBuffer(bundleSource.bytes);
   const bundleLabel = bundleSource.label;
 
-  // ─── 3a. Optional: register run + build reporting session ─────────
-  const reportSession = await resolveReportSession(opts, bundle, bundleSource, resolverInputs);
-
-  // ─── 3b. Build the integration api_call resolver ──────────────────
-  // Serverless `apiCall` integrations (the unified integration
-  // surface) get credential-injected HTTP calls; the resolver yields one
-  // `{ns}__api_call` tool per integration.
-  const effectiveResolverInputs =
-    resolverInputs && reportSession
-      ? appendResolverHeaders(resolverInputs, reportSession.proxyHeaders)
-      : resolverInputs;
-  const integrationResolver = buildIntegrationResolver(mode, effectiveResolverInputs);
-
   // ─── 5. Parse input ────────────────────────────────────────────────
   // Layers 1-2 of the platform's input resolution, applied here because a
   // locally executed bundle never reaches the server's resolver: author
@@ -311,8 +300,34 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   };
   const snapshot = opts.snapshot ? await loadSnapshotFile(path.resolve(opts.snapshot)) : {};
   const context = mergeSnapshotIntoContext(baseContext, snapshot);
+  // Refused before a run is registered on the instance, which would record it failed. The task
+  // does not depend on which integrations get wired.
+  renderLocalPrompt(cliPromptInputs(bundle, context, [], new Set()));
+  // `--verbose` / `--quiet` are mutually exclusive (commander does not
+  // enforce this for us — we treat the combination as user error).
+  if (opts.verbose && opts.quiet) {
+    throw new Error("--verbose and --quiet are mutually exclusive");
+  }
+
+  // ─── 6a. Optional: register run + build reporting session ─────────
+  const reportSession = await resolveReportSession(opts, bundle, bundleSource, resolverInputs);
+
+  // ─── 6b. Build the integration api_call resolver ──────────────────
+  // Serverless `apiCall` integrations (the unified integration
+  // surface) get credential-injected HTTP calls; the resolver yields one
+  // `{ns}__api_call` tool per integration.
+  const effectiveResolverInputs =
+    resolverInputs && reportSession
+      ? appendResolverHeaders(resolverInputs, reportSession.proxyHeaders)
+      : resolverInputs;
+  const integrationResolver = buildIntegrationResolver(mode, effectiveResolverInputs);
+
   // The integrations the platform bound this run to none of: told to the agent, tools withheld.
-  const unavailable = unavailableIntegrations(reportSession?.warnings ?? []);
+  // One that gives the run its workspace is served here by Pi's own tools, never withheld.
+  const { served: servedLocally, unavailable } = localRunIntegrations(
+    bundle,
+    reportSession?.warnings ?? [],
+  );
   const boundBundle = withoutIntegrations(
     bundle,
     unavailable.map((entry) => entry.id),
@@ -340,11 +355,6 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   }
 
   // ─── 9. Run ───────────────────────────────────────────────────────
-  // `--verbose` / `--quiet` are mutually exclusive (commander does not
-  // enforce this for us — we treat the combination as user error).
-  if (opts.verbose && opts.quiet) {
-    throw new Error("--verbose and --quiet are mutually exclusive");
-  }
   const verbosity = resolveVerbosity({
     verbose: opts.verbose,
     quiet: opts.quiet,
@@ -363,9 +373,9 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   // PiRunner entirely. Without this safety net the run sits open
   // until the watchdog times out.
   const runnerFinalize = reportSession ? attachFinalizeTracker(reportSession.httpSink) : null;
-  const sink: EventSink = reportSession
-    ? new CompositeSink([consoleSink, reportSession.httpSink])
-    : consoleSink;
+  const sink = launchOrderedSink(
+    reportSession ? new CompositeSink([consoleSink, reportSession.httpSink]) : consoleSink,
+  );
   announceLaunch({
     type: "appstrate.report.started",
     json: opts.json,
@@ -392,6 +402,12 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
     if (cleanupPromise !== null) return cleanupPromise;
     cleanupPromise = (async (): Promise<void> => {
       heartbeat?.stop();
+      // Steps held for a user message the run never reached (a cancel, a setup failure): handed
+      // over before the run is closed, so neither the output nor the transcript loses them.
+      const heldFlushed = sink.flush().catch((err: unknown) => {
+        if (!opts.json)
+          process.stderr.write(`warn: event delivery failed: ${getErrorMessage(err)}\n`);
+      });
       // Safety-net finalize: notify the platform immediately on cancel
       // or setup-time failure. Cheap (single signed POST), idempotent
       // (server CAS on `sink_closed_at IS NULL`), and turns a 60-second
@@ -407,15 +423,17 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
         const aborted = shutdownSignal.aborted;
         const pending =
           runnerFinalize() ??
-          reportSession.httpSink.finalize({
-            ...emptyRunResult(),
-            status: aborted ? "cancelled" : "failed",
-            error: {
-              message: aborted
-                ? "Runner cancelled by user (CLI received signal)."
-                : "Runner exited before completion (CLI bootstrap or teardown error).",
-            },
-          });
+          heldFlushed.then(() =>
+            reportSession.httpSink.finalize({
+              ...emptyRunResult(),
+              status: aborted ? "cancelled" : "failed",
+              error: {
+                message: aborted
+                  ? "Runner cancelled by user (CLI received signal)."
+                  : "Runner exited before completion (CLI bootstrap or teardown error).",
+              },
+            }),
+          );
         await finalizeWithin(reportSession.httpSink, pending, SAFETY_NET_FINALIZE_TIMEOUT_MS).catch(
           (err) => {
             if (!opts.json) {
@@ -423,6 +441,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
             }
           },
         );
+      } else {
+        await heldFlushed;
       }
       // The run is over: no report request may outlive it, or a stalled
       // platform would keep the process from exiting.
@@ -439,8 +459,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
     // ─── 9a. Integration tools ─────────────────────────────────────────
     // One `{ns}__api_call` tool per serverless `apiCall` integration, the
     // integration resolver injecting its credential: the same surface as the
-    // platform sidecar's `{ns}__api_call` MCP tool, so prompts are identical
-    // regardless of execution mode. Then the MCP tools of the unauthenticated
+    // `{ns}__api_call` tool of a run the platform executes, so prompts are
+    // identical regardless of execution mode. Then the MCP tools of the unauthenticated
     // remote integrations: no credential to inject, so the CLI connects to
     // `source.remote.url` itself (to the run's MCP server on the instance for an
     // integration bound to the runtime) and exposes each selected tool as
@@ -476,21 +496,20 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       }
       process.stderr.write(unavailableIntegrationLines(remoteMcp.unavailable));
     }
-    await emitReducedTools(sink, emittedRunId, remoteMcp.reducedTools);
+    await emitToolReports(sink, emittedRunId, remoteMcp);
     // The catalog lists only integrations the agent can call.
     const promptInputs = cliPromptInputs(
       bundle,
       context,
       [...unavailable, ...remoteMcp.unavailable],
-      new Set([...apiCall.integrationIds, ...remoteMcp.integrationIds]),
+      new Set([...apiCall.integrationIds, ...remoteMcp.integrationIds, ...servedLocally]),
     );
 
     // Emit the "runtime ready" heartbeat through the same sink that
     // receives every downstream event — the console sink renders it for the
     // user, and when a reporting session is active HttpSink forwards
     // it to the platform, flipping the remote run from pending to
-    // running on the first ingested sequence. Identical signal shape
-    // to the one runtime-pi emits inside the Docker container.
+    // running on the first ingested sequence.
     //
     // `performance.now()` is measured from `performance.timeOrigin` (the
     // wall-clock instant the CLI process started), so the reported
@@ -513,7 +532,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
     });
 
     // Start the sink liveness heartbeat when reporting to a platform.
-    // Shared helper with runtime-pi: POSTs to `{url}/heartbeat` over
+    // The `@appstrate/runner-pi` helper: POSTs to `{url}/heartbeat` over
     // the same HMAC channel, bumps `runs.last_heartbeat_at`, the server
     // watchdog sweeps rows whose heartbeat slipped past the threshold
     // and finalises them as `failed`. A local-only CLI run (no
@@ -540,7 +559,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       ...(inheritedConfig.generation?.reasoning_level != null
         ? { thinkingLevel: inheritedConfig.generation.reasoning_level }
         : {}),
-      systemPrompt: renderPlatformPrompt(promptInputs),
+      ...renderLocalPrompt(promptInputs),
       cwd: workspaceDir,
       agentDir: path.join(workspaceDir, ".pi-agent"),
       extensionFactories,
@@ -843,28 +862,67 @@ export function unavailableIntegrationLines(entries: RemoteMcpExtensions["unavai
     .join("");
 }
 
-/** Structured warnings serve local JSONL, human output and remote run logs. */
-export async function emitReducedTools(
+/**
+ * The prompt a local run sends. The platform refuses an agent with no prompt at readiness; a
+ * bundle run here is not checked, and its task would be a blank user message.
+ */
+export function renderLocalPrompt(inputs: Parameters<typeof renderPlatformPrompt>[0]) {
+  const prompt = renderPlatformPrompt(inputs);
+  if (prompt.task.trim() === "") {
+    throw new Error(
+      "The agent's prompt (prompt.md) is empty and the run has no input to give it a task: " +
+        "write the prompt, or pass an input.",
+    );
+  }
+  return prompt;
+}
+
+/**
+ * One `warning` step per reduced tool and per tool not exposed: local JSONL, human output and the
+ * platform's transcript.
+ */
+export async function emitToolReports(
   sink: EventSink,
   runId: string,
-  entries: RemoteMcpExtensions["reducedTools"],
+  { reducedTools, excludedTools }: Pick<RemoteMcpExtensions, "reducedTools" | "excludedTools">,
 ) {
-  for (const entry of entries) {
-    await sink.handle({
-      type: "appstrate.progress",
-      runId,
-      timestamp: Date.now(),
-      level: "warn",
-      message: `Tool ${entry.name} (${entry.namespace}: ${JSON.stringify(entry.originalName)}) descriptor reduced: ${entry.reduced.join(", ")}`,
-      data: { event: "tool_descriptor_reduced", ...entry },
-    });
+  for (const entry of reducedTools) {
+    await sink.handle(
+      transcriptEntryEvent(
+        runId,
+        transcriptStep("warning", "warn", {
+          message: `Tool ${entry.name} (${entry.namespace}: ${JSON.stringify(entry.originalName)}) descriptor reduced: ${entry.reduced.join(", ")}`,
+          code: "tool_descriptor_reduced",
+          name: entry.name,
+          namespace: entry.namespace,
+          original_name: entry.originalName,
+          reduced: entry.reduced,
+        }),
+      ),
+    );
+  }
+  for (const { selected, ...entry } of excludedTools) {
+    await sink.handle(
+      transcriptEntryEvent(
+        runId,
+        transcriptStep("warning", selected ? "warn" : "info", {
+          message: `Tool ${entry.namespace}: ${JSON.stringify(entry.originalName)} not exposed (${entry.reason}${entry.detail ? `: ${entry.detail}` : ""})`,
+          code: "tool_rejected",
+          namespace: entry.namespace,
+          original_name: entry.originalName,
+          reason: entry.reason,
+          ...(entry.detail ? { detail: entry.detail } : {}),
+        }),
+      ),
+    );
   }
 }
 
 /**
  * Prompt inputs of a local run. The integrations catalog lists only the ones
- * the run wired tools for (none under `--integrations none`), so the agent is
- * never pointed at the doc of an integration it cannot call.
+ * the run wired tools for, plus the ones it serves with Pi's own tools
+ * (`localRunIntegrations`), so the agent is never pointed at the doc of an
+ * integration it cannot call.
  */
 export function cliPromptInputs(
   bundle: Bundle,

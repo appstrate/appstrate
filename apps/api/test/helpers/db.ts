@@ -85,6 +85,8 @@ const CORE_TABLES = [
   "connection_calls",
   "llm_usage",
   "run_logs",
+  // Owned by a run or a chat session (both ON DELETE CASCADE): deleted before either.
+  "transcript_entries",
   // Chat tables (core schema, consumed by @appstrate/module-chat).
   // Children first: chat_messages → chat_sessions → (organizations, user).
   "chat_messages",

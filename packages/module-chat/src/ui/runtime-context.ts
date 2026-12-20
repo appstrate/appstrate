@@ -64,15 +64,18 @@ export interface ChatTransport {
   request: ChatRequest;
   orgId: string;
   spaceId: string | null;
+  /** Every response a stream request got that was not a stream (the host's: a refused persona). */
+  onStreamRejected?: (res: Response) => unknown;
 }
 
 /**
- * The host's rendering of spaces by id (its tile and name, every space shown). The module
- * names the spaces a conversation touched, and the space of a tool call, through it.
+ * The host's rendering of spaces by id: a space's tile and name, several stacked with the first
+ * one named and the others counted. The module names the spaces a conversation touched, and the
+ * space of a tool call, through it.
  */
 export type RenderSpaces = (
   spaceIds: readonly string[],
-  /** `tilesOnly`: the tiles alone, no name (two at most, then « +N »), for a line with no room for it. */
+  /** `tilesOnly`: the tiles alone, no name (three at most, then « +N »), for a line with no room for it. */
   options?: { tilesOnly?: boolean },
 ) => ReactNode;
 
@@ -128,10 +131,9 @@ export function useSelectConversation(): SelectConversation | null {
 }
 
 /**
- * Presents a file through the host's in-app viewer. The same small interface
- * serves direct clicks and the automatic presentation of a run's single produced
- * file. The host does not need to know why it was called: both interactions
- * select the file in the same conversation context panel.
+ * Presents a file through the host's in-app viewer, in the conversation context panel, when the
+ * reader clicks one of the chat's files. The chat never calls it on its own: a run's produced
+ * files are listed, and the reader picks.
  *
  * The module owns no preview component — dependency direction is web →
  * module-chat, so the host injects an opener and the chat delegates to it.
@@ -195,8 +197,7 @@ export type UploadFile = (file: File, spaceId: string, signal?: AbortSignal) => 
  * passes `settings:models.generation.*`, shared with the web settings page).
  *
  * The migration is INCOMPLETE: roughly two dozen literal French strings remain
- * in `index.tsx`, `thread.tsx`, `thread-list.tsx`, `oauth-connect-card.tsx` and
- * `tool-uis.tsx`. New user-facing text goes through `t`; the leftovers are a
+ * in `index.tsx`, `thread.tsx`, `thread-list.tsx` and `oauth-connect-card.tsx`. New user-facing text goes through `t`; the leftovers are a
  * known debt, not a design.
  */
 export type ChatTranslate = (key: string, params?: Record<string, string | number>) => string;

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A real Pi session reports a call to an integration's tool by the identity its host stamped on
- * the descriptor, on the start and the end event: the session keeps the definition the tool was
- * registered with, which is where the runner reads it back. A harness tool carries none.
+ * A real Pi session reports a call by name only; the session keeps the definition the tool was
+ * registered with, which is where the runner reads back the integration its host stamped on the
+ * descriptor, and shows the call under it in the transcript. A harness tool carries none.
  */
 
 import { describe, it, expect } from "bun:test";
 import { TOOL_INTEGRATION_META_KEY } from "@appstrate/mcp-transport";
 import { mcpToolForwardFactory } from "../src/mcp-forward.ts";
-import { runAgainstStub, stubGatewayModel } from "./helpers.ts";
+import { entriesOf, runAgainstStub, stubGatewayModel } from "./helpers.ts";
 
 const chunk = (delta: unknown, finish: string | null) =>
   `data: ${JSON.stringify({
@@ -37,8 +37,8 @@ const toolCallTurn = (id: string, name: string, args: unknown) =>
     { headers: { "Content-Type": "text/event-stream" } },
   );
 
-describe("PiRunner — integration identity on tool events", () => {
-  it("stamps the integration tool on both events of its call, nothing on a harness tool", async () => {
+describe("PiRunner — integration identity on tool calls", () => {
+  it("presents an integration tool's call under its integration, nothing on a harness tool", async () => {
     const integration = { id: "@acme/github", tool: "list.issues", title: "List issues" };
     const exposed = "acme_github__list_issues_1a2b3c4d";
     let turn = 0;
@@ -72,15 +72,21 @@ describe("PiRunner — integration identity on tool events", () => {
         return new Response("stop", { status: 400 });
       },
     });
-    const toolEvents = sink.events
-      .filter((event) => event.type === "appstrate.progress")
-      .map((event) => event.data as Record<string, unknown>)
-      .filter((data) => data.toolCallId !== undefined);
-    expect(toolEvents.map((data) => [data.tool, "result" in data, data.integration])).toEqual([
-      [exposed, false, integration],
-      [exposed, true, integration],
-      ["output", false, undefined],
-      ["output", true, undefined],
+    const calls = entriesOf(sink.events).flatMap((entry) =>
+      entry.kind === "message" && entry.role === "assistant"
+        ? entry.parts.flatMap((part) => (part.type === "tool_call" ? [part] : []))
+        : [],
+    );
+    expect(calls.map((part) => [part.name, part.presentation])).toEqual([
+      [
+        exposed,
+        {
+          call: "remote_tool",
+          title: "List issues",
+          subject: { kind: "integration", id: "@acme/github" },
+        },
+      ],
+      ["output", undefined],
     ]);
   });
 });

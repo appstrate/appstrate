@@ -15,10 +15,14 @@
  *   - `waitForAppstrate`: resolves when `waitForHttp` returns true,
  *     throws a helpful message otherwise. Exercised indirectly via the
  *     real `fetch` stub because `waitForHttp` lives in `./os.ts`.
+ *   - `parseMigrationRefusalDataScripts` / `migrationRefusalDataScripts`:
+ *     a migration's refusal that names a data script of this release is
+ *     read from the `migrate` container's last run, against the refusals
+ *     the chain in `packages/db/drizzle` really raises.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdtemp, rm, readFile, stat, writeFile, chmod } from "node:fs/promises";
+import { mkdtemp, rm, readFile, readdir, stat, writeFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir, platform } from "node:os";
 import {
@@ -29,6 +33,11 @@ import {
   findRunningComposeProject,
   waitForAppstrate,
   DockerMissingError,
+  dataScriptCommands,
+  migrationRefusalDataScripts,
+  parseMigrationRefusalDataScripts,
+  parsePendingDataScripts,
+  stopAppstrateService,
 } from "../../src/lib/install/tier123.ts";
 
 let workDir: string;
@@ -284,3 +293,235 @@ async function mkShim(dir: string, name: string, body: string): Promise<void> {
   await writeFile(path, body);
   if (body.length > 0) await chmod(path, 0o755);
 }
+
+describe("parsePendingDataScripts", () => {
+  // The platform's boot failure, as its JSON log line carries it.
+  const refusal = JSON.stringify({
+    level: "error",
+    msg: "Boot failed — exiting",
+    error:
+      "Error: Pending one-off data script(s):\n" +
+      "- scripts/migration/0071-declare-sandbox.ts (on upgrading to this release): 3 pending. " +
+      "Stored agents do not declare `@appstrate/sandbox` (…). To clear it: run `bun scripts/migration/0071-declare-sandbox.ts` (dry run).\n" +
+      "Refusing to boot until each script above has run: run them, then restart.\n    at assertNoPendingDataScripts",
+  });
+
+  it("names each script of the last refusal once, however many restarts logged it", () => {
+    expect(parsePendingDataScripts(`${refusal}\n${refusal}\n`)).toEqual([
+      "scripts/migration/0071-declare-sandbox.ts",
+    ]);
+  });
+
+  it("answers null for logs that hold no such refusal", () => {
+    expect(
+      parsePendingDataScripts('{"level":"error","msg":"Boot failed","error":"no key"}'),
+    ).toBeNull();
+  });
+});
+
+const DRIZZLE_DIR = join(import.meta.dir, "..", "..", "..", "..", "packages", "db", "drizzle");
+
+/** The statement of migration `tag` that holds its refusals: its first. */
+async function refusalStatement(tag: string): Promise<string> {
+  const sql = await readFile(join(DRIZZLE_DIR, `${tag}.sql`), "utf8");
+  return sql.split("--> statement-breakpoint")[0]!;
+}
+
+/** Each `RAISE EXCEPTION` message of `sql` as PostgreSQL raises it, every `%` filled with `1`. */
+function raisedMessages(sql: string): string[] {
+  return [...sql.matchAll(/RAISE EXCEPTION '((?:[^']|'')*)'/g)].map((match) =>
+    match[1]!.replaceAll("''", "'").replaceAll("%", "1"),
+  );
+}
+
+/**
+ * What `bun packages/db/src/migrate.ts` prints when `statement` raises `message`, in the shape
+ * captured from a PostgreSQL refusal of `0135`: drizzle's error quotes the failed statement
+ * twice, then the driver's error carries the raised message.
+ */
+function migrateOutput(statement: string, message: string): string {
+  return (
+    `{"level":30,"time":1797721507766,"msg":"Running migrations..."}\n` +
+    `error: Failed query: ${statement}\nparams: \n  query: ${JSON.stringify(statement)},\n params: [],\n\n` +
+    `      at queryWithCache (/app/node_modules/drizzle-orm/pg-core/session.js:41:15)\n\n` +
+    `PostgresError: ${message}\n severity_local: "ERROR",\n   severity: "ERROR",\n` +
+    `      where: "PL/pgSQL function inline_code_block line 13 at RAISE",\n       code: "P0001"\n`
+  );
+}
+
+describe("parseMigrationRefusalDataScripts", () => {
+  const SCRIPT_0073 = "scripts/migration/0073-org-tool-approvals.ts";
+  // The text `0135_org_tool_governance.sql` raises, its two counts filled.
+  const REFUSAL_0135 =
+    "1 space tool approval(s) and 1 duplicate unread tool review notice(s) remain: run scripts/migration/0073-org-tool-approvals.ts --apply with this release (app stopped), then migrate again";
+
+  it("names the script drizzle 0135 refuses on", async () => {
+    const statement = await refusalStatement("0135_org_tool_governance");
+    expect(raisedMessages(statement)).toEqual([REFUSAL_0135]);
+    expect(parseMigrationRefusalDataScripts(migrateOutput(statement, REFUSAL_0135))).toEqual([
+      SCRIPT_0073,
+    ]);
+  });
+
+  it("names a script once, however many times the output carries the refusal", () => {
+    expect(
+      parseMigrationRefusalDataScripts(`PostgresError: ${REFUSAL_0135}\ncause: ${REFUSAL_0135}\n`),
+    ).toEqual([SCRIPT_0073]);
+  });
+
+  it("reads the statement the error quotes as no refusal when something else made it fail", async () => {
+    // `0128` raises two refusals from one block: below the upgrade floor, the error still quotes
+    // the block, and with it the words of the refusal that was not raised.
+    const statement = await refusalStatement("0128_space_reach");
+    const [belowFloor, needsScript] = raisedMessages(statement);
+    expect(belowFloor).toContain("below the upgrade floor");
+    expect(parseMigrationRefusalDataScripts(migrateOutput(statement, belowFloor!))).toBeNull();
+    expect(parseMigrationRefusalDataScripts(migrateOutput(statement, needsScript!))).toEqual([
+      "scripts/migration/0069-prepare-space-reach.ts",
+    ]);
+  });
+
+  it("answers null for a refusal this release's image cannot clear", async () => {
+    // A script kept at an earlier release's tag, and a `.sql` file run with psql.
+    for (const tag of [
+      "0134_drop_oauth_client_space_id",
+      "0080_integration_connections_end_user_not_shared",
+    ]) {
+      const statement = await refusalStatement(tag);
+      const [message] = raisedMessages(statement);
+      expect(message).toContain("scripts/migration/");
+      expect(parseMigrationRefusalDataScripts(migrateOutput(statement, message!))).toBeNull();
+    }
+  });
+
+  it("answers null for output that holds no refusal", () => {
+    expect(
+      parseMigrationRefusalDataScripts(
+        'PostgresError: relation "integration_tool_approvals" does not exist\n',
+      ),
+    ).toBeNull();
+    expect(parseMigrationRefusalDataScripts("")).toBeNull();
+  });
+
+  it("tells apart every refusal of the chain that names a TypeScript data script", async () => {
+    const files = (await readdir(DRIZZLE_DIR)).filter((file) => file.endsWith(".sql")).sort();
+    const recognised: string[] = [];
+    for (const file of files) {
+      const sql = await readFile(join(DRIZZLE_DIR, file), "utf8");
+      // The SQL alone is what an error quotes: it never reads as a raised refusal.
+      expect([file, parseMigrationRefusalDataScripts(sql)]).toEqual([file, null]);
+      for (const message of raisedMessages(sql)) {
+        if (!/scripts\/migration\/[\w.-]+\.ts/.test(message)) continue;
+        const scripts = parseMigrationRefusalDataScripts(`PostgresError: ${message}\n`);
+        // Either this release's image runs the script, or the refusal names the tag that does.
+        if (scripts === null) expect(message).toMatch(/from the release tag v\d/);
+        else recognised.push(`${file}: ${scripts.join(", ")}`);
+      }
+    }
+    expect(recognised).toEqual([
+      "0128_space_reach.sql: scripts/migration/0069-prepare-space-reach.ts",
+      "0135_org_tool_governance.sql: scripts/migration/0073-org-tool-approvals.ts",
+    ]);
+  });
+});
+
+/**
+ * A `docker` on PATH that answers the calls of `migrationRefusalDataScripts` and
+ * `stopAppstrateService`, and appends each call's arguments to `<dir>/calls`.
+ */
+async function mkDockerShim(
+  dir: string,
+  opts: { container?: string; logsStderr?: string; stopExit?: number },
+): Promise<void> {
+  await mkShim(
+    dir,
+    "docker",
+    `#!/usr/bin/env bash
+echo "$*" >> "${dir}/calls"
+case "$*" in
+  "compose --project-name appstrate-x ps --all --quiet migrate") echo "${opts.container ?? ""}" ;;
+  "inspect --format {{.State.StartedAt}} c0ffee") echo "2026-12-19T23:03:36.602854073Z" ;;
+  "logs --since 2026-12-19T23:03:36.602854073Z c0ffee")
+    echo '{"level":30,"msg":"Running migrations..."}'
+    cat >&2 <<'EOF'
+${opts.logsStderr ?? ""}
+EOF
+    ;;
+  "compose --project-name appstrate-x stop appstrate") exit ${opts.stopExit ?? 0} ;;
+  *) echo "unexpected docker call: $*" >&2; exit 64 ;;
+esac
+`,
+  );
+  process.env.PATH = `${dir}:${originalPath}`;
+}
+
+describe("migrationRefusalDataScripts", () => {
+  const refusal =
+    "PostgresError: 3 space tool approval(s) and 0 duplicate unread tool review notice(s) remain: run scripts/migration/0073-org-tool-approvals.ts --apply with this release (app stopped), then migrate again";
+
+  it("reads the refusal from what the migrate container printed since it last started", async () => {
+    if (platform() === "win32") return;
+    const shimDir = join(workDir, "shim-refusal");
+    await mkDockerShim(shimDir, { container: "c0ffee", logsStderr: refusal });
+    expect(await migrationRefusalDataScripts(workDir, "appstrate-x")).toEqual([
+      "scripts/migration/0073-org-tool-approvals.ts",
+    ]);
+    expect((await readFile(join(shimDir, "calls"), "utf8")).trim().split("\n")).toEqual([
+      "compose --project-name appstrate-x ps --all --quiet migrate",
+      "inspect --format {{.State.StartedAt}} c0ffee",
+      "logs --since 2026-12-19T23:03:36.602854073Z c0ffee",
+    ]);
+  });
+
+  it("answers null when the last run failed on something else", async () => {
+    if (platform() === "win32") return;
+    const shimDir = join(workDir, "shim-other");
+    await mkDockerShim(shimDir, {
+      container: "c0ffee",
+      logsStderr: 'PostgresError: relation "spaces" does not exist',
+    });
+    expect(await migrationRefusalDataScripts(workDir, "appstrate-x")).toBeNull();
+  });
+
+  it("answers null when the project has no migrate container", async () => {
+    if (platform() === "win32") return;
+    const shimDir = join(workDir, "shim-none");
+    await mkDockerShim(shimDir, {});
+    expect(await migrationRefusalDataScripts(workDir, "appstrate-x")).toBeNull();
+    expect((await readFile(join(shimDir, "calls"), "utf8")).trim().split("\n")).toEqual([
+      "compose --project-name appstrate-x ps --all --quiet migrate",
+    ]);
+  });
+});
+
+describe("stopAppstrateService", () => {
+  it("stops the appstrate service of the project", async () => {
+    if (platform() === "win32") return;
+    const shimDir = join(workDir, "shim-stop");
+    await mkDockerShim(shimDir, {});
+    await stopAppstrateService(workDir, "appstrate-x");
+    expect((await readFile(join(shimDir, "calls"), "utf8")).trim()).toBe(
+      "compose --project-name appstrate-x stop appstrate",
+    );
+  });
+
+  it("throws when the service cannot be stopped", async () => {
+    if (platform() === "win32") return;
+    await mkDockerShim(join(workDir, "shim-stop-fails"), { stopExit: 1 });
+    await expect(stopAppstrateService(workDir, "appstrate-x")).rejects.toThrow(
+      "docker compose stop appstrate failed with exit code 1",
+    );
+  });
+});
+
+describe("dataScriptCommands", () => {
+  it("runs each script as a dry run then applied, with the release's image, then starts the stack", () => {
+    expect(
+      dataScriptCommands("appstrate-x", ["scripts/migration/0071-declare-sandbox.ts"]),
+    ).toEqual([
+      "docker compose --project-name appstrate-x run --rm --no-deps appstrate bun scripts/migration/0071-declare-sandbox.ts",
+      "docker compose --project-name appstrate-x run --rm --no-deps appstrate bun scripts/migration/0071-declare-sandbox.ts --apply",
+      "docker compose --project-name appstrate-x up -d",
+    ]);
+  });
+});

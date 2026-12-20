@@ -153,3 +153,8 @@ export async function recordConnectionCalls(rows: readonly ConnectionCall[]): Pr
     });
   }
 }
+
+/** A run with no actor journals no connection call: the row would name nobody. */
+export function warnRunCallsNotJournaled(runId: string, records: number): void {
+  logger.warn("integration calls not journaled — the run has no actor", { runId, records });
+}

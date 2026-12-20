@@ -11,7 +11,7 @@
  * final spec with all module contributions merged in.
  */
 import { openApiInfo } from "./info.ts";
-import { schemas } from "./schemas.ts";
+import { runListRowSchema, schemas } from "./schemas.ts";
 import { responses } from "./responses.ts";
 import { parameters } from "./parameters.ts";
 import { headers } from "./headers.ts";
@@ -147,6 +147,7 @@ export function buildOpenApiSpec(
       ...components,
       schemas: {
         ...schemas,
+        RunListRow: runListRowSchema,
         ...moduleComponentSchemas,
       },
     },

@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { IdentityTile } from "@appstrate/ui/components/identity-tile";
 import { cn } from "@appstrate/ui/cn";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { useViewer } from "../hooks/use-viewer";
 import { useSpaces, useSpacesOf } from "../hooks/use-spaces";
 import { useCurrentSpaceId } from "../hooks/use-scope";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
+import { PageHeading } from "./page-header";
 import { spaceTile } from "../lib/identity-tile-props";
 import { spaceLabel, spaceLabels } from "../lib/space-label";
 import { STACK_TILE, TileStack } from "@appstrate/ui/components/tile-stack";
+import { LabelledTileStack, NamedTileStack } from "@appstrate/ui/components/named-tile-stack";
 
 /** What naming a space reads of it. */
 export type SpaceListed = Parameters<typeof spaceTile>[0];
@@ -47,48 +50,40 @@ export function SpaceTile({
  */
 export function SpaceTileStack({
   spaces,
-  size = "sm",
   max,
 }: {
   spaces: readonly (SpaceListed & { id: string })[];
-  size?: keyof typeof SIZES;
   max?: number;
 }) {
   return (
     <TileStack
       items={spaces}
       keyOf={(space) => space.id}
-      render={(space, className) => <SpaceTile space={space} size={size} className={className} />}
-      tileClass={SIZES[size].tile}
+      render={(space, className) => <SpaceTile space={space} className={className} />}
+      tileClass={STACK_TILE}
       max={max}
       testId="space-tile-stack"
     />
   );
 }
 
-/** No tile stacked behind a space's own. */
-const NO_SPACES: readonly SpaceListed[] = [];
-
 /**
  * A space as the app names it everywhere: its tile, then its name in the reader's words
  * (`spaceLabel`: « Mon espace » for the reader's own), truncated with the full name in `title`
  * unless the caller says something else there (why a closed space cannot be entered). The name is
  * raised over a table row's link (`relative z-10`, see `data-table.tsx`), or the row would swallow
- * its hover. `stacked` spaces draw their tiles overlapping behind its own (the other spaces of a
- * package listed in several). `children` follow the name (a marker such as the default space's star).
+ * its hover. `children` follow the name (a marker such as the default space's star).
  */
 export function SpaceName({
   space,
   size = "sm",
   title,
-  stacked = NO_SPACES,
   className,
   children,
 }: {
   space: SpaceListed;
   size?: keyof typeof SIZES;
   title?: string;
-  stacked?: readonly SpaceListed[];
   className?: string;
   children?: ReactNode;
 }) {
@@ -96,11 +91,7 @@ export function SpaceName({
   const label = spaceLabel(space, t);
   return (
     <span className={cn("flex min-w-0 items-center", SIZES[size].box, className)}>
-      {stacked.length > 0 ? (
-        <SpaceTileStack spaces={[space, ...stacked]} size={size} />
-      ) : (
-        <SpaceTile space={space} size={size} />
-      )}
+      <SpaceTile space={space} size={size} />
       <span className="relative z-10 truncate" title={title ?? label}>
         {label}
       </span>
@@ -127,46 +118,60 @@ export function SpaceNameOf({
 }
 
 /**
- * Every space a row touched: the tiles, then the names joined (« Studio, Coffre »), truncated with
- * the full names in `title`; one space reads as {@link SpaceName}. With `tilesOnly`, for a line with
- * no room for the names, two tiles at most then « +N », the names in `title` and for a screen
- * reader. The line of a conversation's spaces.
+ * Every space a row touched, as every list names several things ({@link NamedTileStack}): the
+ * tiles, the first one's name, the others counted « +N » with their names in a tooltip; one space
+ * reads as {@link SpaceName}. With `tilesOnly`, for a line with no room for a name, the tiles alone
+ * ({@link LabelledTileStack}), every name in the tooltip. `interactive` false inside a link, a
+ * button or a menu row: the names in `title` and for a screen reader instead.
  */
 export function SpaceTilesOf({
   spaceIds,
-  size = "sm",
   className,
   tilesOnly = false,
+  interactive = true,
 }: {
   spaceIds: readonly string[];
-  size?: keyof typeof SIZES;
   className?: string;
-  /** The tiles alone, two at most then « +N »: for a line with no room for the names. */
+  /** The tiles alone, then « +N »: for a line with no room for the names. */
   tilesOnly?: boolean;
+  interactive?: boolean;
 }) {
   const { t } = useTranslation();
   const spaces = useSpacesOf(spaceIds);
   if (spaces.length === 0) return null;
-  const names = spaceLabels(spaces, t);
+  const tile = {
+    keyOf: (space: (typeof spaces)[number]) => space.id,
+    render: (space: (typeof spaces)[number], tileClass: string) => (
+      <SpaceTile space={space} className={tileClass} />
+    ),
+    tileClass: STACK_TILE,
+    interactive,
+  };
   if (tilesOnly)
     return (
-      <span className={cn("flex shrink-0 items-center", className)} title={names}>
-        <SpaceTileStack spaces={spaces} size={size} max={2} />
-        <span className="sr-only">{names}</span>
-      </span>
+      <LabelledTileStack
+        items={spaces}
+        {...tile}
+        label={spaceLabels(spaces, t)}
+        className={className}
+        testId="space-tile-stack"
+      />
     );
-  if (spaces.length === 1)
-    return <SpaceName space={spaces[0]!} size={size} className={className} />;
+  const [lead, ...others] = spaces;
+  if (others.length === 0) return <SpaceName space={lead!} className={className} />;
+  const leadName = spaceLabel(lead!, t);
   return (
-    <span
-      className={cn("flex min-w-0 items-center", SIZES[size].box, className)}
-      data-testid="space-tiles"
-    >
-      <SpaceTileStack spaces={spaces} size={size} />
-      <span className="truncate" title={names}>
-        {names}
-      </span>
-    </span>
+    <NamedTileStack
+      items={spaces}
+      {...tile}
+      name={leadName}
+      nameTitle={leadName}
+      others={others.length}
+      othersLabel={spaceLabels(others, t)}
+      className={cn("text-xs", className)}
+      testId="space-tiles"
+      tilesTestId="space-tile-stack"
+    />
   );
 }
 
@@ -182,4 +187,29 @@ export function WorkingSpaceName({
   const spanning = useSpansSpaces();
   const workingSpaceId = useCurrentSpaceId();
   return spanning ? <SpaceNameOf spaceId={spaceId ?? workingSpaceId} {...props} /> : null;
+}
+
+const SPACE_PILL_CLASS = "bg-card h-6 rounded-md border pr-2 pl-1 font-medium";
+
+/**
+ * A space's settings' title, « Réglages de l'espace », the open space named in a pill beside it.
+ * Constant, so drawn as is while the rest of the head waits (`SettingsHeadSkeleton`).
+ */
+export function SpaceSettingsHeading({ actionsRef }: { actionsRef?: Ref<HTMLDivElement> }) {
+  const { t } = useTranslation("settings");
+  const spaceId = useCurrentSpaceId();
+  return (
+    <PageHeading
+      variant="collection"
+      title={t("workspaceSettings.title")}
+      aside={
+        <SpaceNameOf
+          spaceId={spaceId}
+          className={cn(SPACE_PILL_CLASS, "max-w-64")}
+          fallback={<Skeleton className={cn(SPACE_PILL_CLASS, "w-28 border-transparent")} />}
+        />
+      }
+      actionsRef={actionsRef}
+    />
+  );
 }

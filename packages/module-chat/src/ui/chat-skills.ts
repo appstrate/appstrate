@@ -15,7 +15,7 @@ import {
   type ChatSkillStatus,
   type PinnedSkill,
 } from "../skills.ts";
-import type { ToolPhase } from "./tool-result.ts";
+import type { ToolPhase } from "@appstrate/ui/transcript/tool-result";
 
 /** A conversation's skills as the session routes serve them (`skill_discovery`, `pins`). */
 export interface StoredSkills {

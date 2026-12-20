@@ -14,161 +14,57 @@
  * it back to JSON Schema on the wire is wasteful. The low-level `Server`
  * lets us pass the descriptor through verbatim, which is what `tools/list`
  * carries anyway.
- *
- * The server half: `createMcpSurface` builds the era-neutral handler table
- * (`surface.ts`), `createMcpServer` binds it to the v1 SDK (the 2025
- * `initialize` handshake), and `createInProcessPair` connects such a server to
- * a client over `InMemoryTransport`. The rest of the file re-exports the HTTP
- * client, the stateless POST helpers and the wire constants shared by the
- * sidecar, runtime-pi and the platform.
  */
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { z } from "zod";
-import {
-  CallToolRequestSchema,
-  GetPromptRequestSchema,
-  ListPromptsRequestSchema,
-  ListResourcesRequestSchema,
-  ListToolsRequestSchema,
-  ReadResourceRequestSchema,
-  type Implementation,
-  type ServerNotification,
-} from "@modelcontextprotocol/sdk/types.js";
-import {
-  createMcpSurface,
-  methodEntries,
-  type McpMethod,
-  type AppstratePromptProvider,
-  type AppstrateRequestExtra,
-  type AppstrateResourceProvider,
-  type AppstrateSkillProvider,
-  type AppstrateToolDefinition,
-  type CreateMcpServerOptions,
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Implementation, ServerNotification } from "@modelcontextprotocol/server";
+import type {
+  AppstrateRequestExtra,
+  AppstrateToolDefinition,
+  McpServerOptions,
 } from "./surface.ts";
+import { createServer } from "./server.ts";
 
-export { createMcpSurface, isMcpToolName, methodEntries } from "./surface.ts";
+export { serveDualEraPost, serveModernPost } from "./server.ts";
+export { isMcpToolName } from "./surface.ts";
 export type {
   AppstratePromptProvider,
   AppstrateRequestExtra,
   AppstrateResourceProvider,
   AppstrateSkillProvider,
+  AppstrateTool,
   AppstrateToolDefinition,
-  CreateMcpServerOptions,
+  McpServerOptions,
 } from "./surface.ts";
-
-// `skills/*` are extension methods the SDK has no request schema for.
-const SkillsListRequestSchema = z.object({
-  method: z.literal("skills/list"),
-  params: z.looseObject({}).optional(),
-});
-const SkillsGetRequestSchema = z.object({
-  method: z.literal("skills/get"),
-  params: z.looseObject({ uri: z.unknown().optional() }).optional(),
-});
-
-/** The v1 SDK routes a request by the `method` literal of the schema it is registered with. */
-const REQUEST_SCHEMAS = {
-  "tools/list": ListToolsRequestSchema,
-  "tools/call": CallToolRequestSchema,
-  "resources/list": ListResourcesRequestSchema,
-  "resources/read": ReadResourceRequestSchema,
-  "prompts/list": ListPromptsRequestSchema,
-  "prompts/get": GetPromptRequestSchema,
-  "skills/list": SkillsListRequestSchema,
-  "skills/get": SkillsGetRequestSchema,
-} satisfies Record<McpMethod, unknown>;
 
 const DEFAULT_SERVER_INFO: Implementation = {
   name: "appstrate-mcp-server",
   version: "0.0.0",
 };
 
-/**
- * Build an MCP `Server` that exposes the supplied tool definitions via
- * `tools/list` and `tools/call`. The server is *not* yet connected to a
- * transport — the caller decides whether to wire it through
- * `InMemoryTransport`, stdio, or HTTP.
- *
- * Duplicate tool names throw eagerly (silent overrides hide adapter bugs
- * in whichever layer aggregates Appstrate's per-package registries).
- */
-export function createMcpServer(
-  tools: ReadonlyArray<AppstrateToolDefinition>,
-  serverInfo: Implementation = DEFAULT_SERVER_INFO,
-  options: CreateMcpServerOptions = {},
-): Server {
-  const surface = createMcpSurface(tools, options);
-  const server = new Server(serverInfo, {
-    capabilities: surface.capabilities,
-    instructions: surface.instructions,
-  });
-
-  for (const [method, handler] of methodEntries(surface)) {
-    server.setRequestHandler(REQUEST_SCHEMAS[method], (request, extra) =>
-      handler(request.params ?? {}, extra),
-    );
-  }
-
-  return server;
-}
-
-/** A connected `(server, client)` pair sharing an in-memory transport. */
+/** A client connected to an in-process server over a linked in-memory transport. */
 export interface InProcessMcpPair {
-  server: Server;
   client: Client;
-  /** Closes both transports. Idempotent. */
+  /** Closes both ends. Idempotent. */
   close(): Promise<void>;
 }
 
-/**
- * Build a server-and-client pair already bridged by
- * `InMemoryTransport.createLinkedPair()`.
- *
- * Use this for first-party tools where the subprocess hop a stdio
- * transport implies has no payoff: same Bun process on both sides, no
- * isolation boundary worth crossing, but full MCP wire-format compliance
- * so swapping to `StdioClientTransport` for third-party MCP servers is a
- * one-line change.
- */
+/** The package's server for `tools`, in-process, with a v2 SDK client connected on `initialize`. */
 export async function createInProcessPair(
   tools: ReadonlyArray<AppstrateToolDefinition>,
   options: {
     serverInfo?: Implementation;
     clientInfo?: Implementation;
-    /**
-     * Optional resource provider — when supplied, the server advertises
-     * the `resources` capability and answers `resources/list` /
-     * `resources/read` through the provider's hooks. Forwarded verbatim
-     * to {@link createMcpServer}.
-     */
-    resources?: AppstrateResourceProvider;
-    /** Optional prompt provider, forwarded verbatim to {@link createMcpServer}. */
-    prompts?: AppstratePromptProvider;
-    /** Optional skill provider, forwarded verbatim to {@link createMcpServer}. */
-    skills?: AppstrateSkillProvider;
-  } = {},
+  } & McpServerOptions = {},
 ): Promise<InProcessMcpPair> {
-  const server = createMcpServer(tools, options.serverInfo, {
-    ...(options.resources ? { resources: options.resources } : {}),
-    ...(options.prompts ? { prompts: options.prompts } : {}),
-    ...(options.skills ? { skills: options.skills } : {}),
-  });
-  const client = new Client(
-    options.clientInfo ?? { name: "appstrate-mcp-client", version: "0.0.0" },
-  );
-
+  const { serverInfo, clientInfo, ...providers } = options;
+  const server = createServer(tools, serverInfo ?? DEFAULT_SERVER_INFO, providers);
+  const client = new Client(clientInfo ?? { name: "appstrate-mcp-client", version: "0.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-
   return {
-    server,
     client,
     async close() {
-      // `client.close()` shuts the protocol down on its side; the server's
-      // transport closes via the linked pair's `onclose` propagation.
       await client.close();
       await server.close();
     },
@@ -186,24 +82,32 @@ export function notifyDetached(
     .catch(onError);
 }
 
-// Re-export the SDK error primitives so callers don't need a second
-// dependency line just to inspect error codes thrown by the server.
-export { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+// The SDK's errors and types a provider or a host of this package throws and returns, so a
+// consumer needs no dependency line of its own on the SDK.
+export {
+  DEFAULT_REQUEST_TIMEOUT_MSEC,
+  ProtocolError,
+  ProtocolErrorCode,
+  ResourceNotFoundError,
+} from "@modelcontextprotocol/server";
 export type {
   CallToolResult,
   GetPromptResult,
+  Implementation,
+  Progress,
   Prompt,
   ReadResourceResult,
   Resource,
   Tool,
-} from "@modelcontextprotocol/sdk/types.js";
+  ToolAnnotations,
+} from "@modelcontextprotocol/server";
 
-// MCP client factories. Every HTTP client speaks both protocol eras
-// (2026-07-28 stateless, and the 2025 `initialize` handshake); the
-// in-process pair above stays on the v1 SDK.
+// MCP client factories, all on the v2 client SDK.
 export {
+  connectMcpClient,
   createMcpHttpClient,
   httpStatusOf,
+  invalidResultOf,
   isMcpProtocolError,
   isRequestTimeout,
   jsonRpcErrorOf,
@@ -211,14 +115,9 @@ export {
   type AppstrateMcpClient,
   type ListedSkillEntry,
 } from "./client.ts";
+export type { ExcludedTool } from "./tool-list.ts";
 
-export {
-  createStatelessTransport,
-  parseMcpPost,
-  serveAuthenticatedStatelessPost,
-  serveStatelessPost,
-  type McpPost,
-} from "./streamable-post.ts";
+export { parseMcpPost, type McpPost } from "./streamable-post.ts";
 
 // Inline bounds of a resource's bytes in a tool or `resources/read` result,
 // shared by the platform's file reads and the chat's `read_resource` tool.
@@ -229,9 +128,7 @@ export {
 } from "./resource-limits.ts";
 
 // Subprocess transport — spawn a third-party MCP server as a child
-// process and speak newline-delimited JSON-RPC over stdio. Compatible
-// with the SDK's Transport interface so the same `Client` works against
-// http or subprocess servers without refactor.
+// process and speak newline-delimited JSON-RPC over stdio, for `connectMcpClient`.
 export { SubprocessTransport } from "./transports/subprocess.ts";
 
 // Tool descriptor sanitisation — strip hidden Unicode, cap field
@@ -254,44 +151,41 @@ export {
 // the sidecar's McpHost and the CLI.
 export { exposeTool, toolExclusion, withToolIntegration } from "./tool-exposure.ts";
 
+// Credential material scrubbed from upstream-controlled text.
+export { scrubSecretMaterial, truncateForScrub } from "./scrub-secrets.ts";
+
+// Several connections of one integration: one tool per upstream tool, a `connection` selector.
+export {
+  CONNECTION_PARAM,
+  connectionLabels,
+  connectionSelectionMessage,
+  declaresConnectionParam,
+  withConnectionParam,
+} from "./connection-param.ts";
+
 // Identity of a listed tool definition (what an approval binds to).
 export { toolDefinitionFingerprint } from "./tool-fingerprint.ts";
 
 // The `fetch` an MCP client transport is given, built from a `(url, init)` sender.
-export { boundResourceResponse } from "./resource-response.ts";
 export { isMcpOperationExchange, mcpFetch } from "./mcp-fetch.ts";
 
 // Upstream-response metadata wire format — `_meta` key, header
-// allowlist, and `UpstreamMeta` type shared by the sidecar serializer
-// and the runtime-pi parser. Hosted here so both sides agree without
+// allowlist, and `UpstreamMeta` type shared by the platform's `api_call`
+// serializer and the runner's parser (`readUpstreamMeta`, `@appstrate/runner-pi`). Hosted here so both sides agree without
 // duplicating constants.
 export {
-  API_CALL_ERROR_META_KEY,
   apiCallStatusLine,
   isRelayedResult,
   markRelayedResult,
   UPSTREAM_META_KEY,
   UPSTREAM_HEADER_ALLOWLIST,
-  type ApiCallErrorMeta,
   type UpstreamMeta,
 } from "./upstream-meta.ts";
 
-// Tool-descriptor `_meta` capability markers — let the agent runtime route
-// the api_call / api_upload tools by an explicit marker rather than the
-// tool name. Shared so the sidecar (stamps them) and runtime-pi (reads
-// them) agree on the key strings.
-export {
-  API_CALL_TOOL_META_KEY,
-  API_UPLOAD_TOOL_META_KEY,
-  isApiCallTool,
-  isApiUploadTool,
-  readApiCallToolKey,
-  readApiUploadSiblingKey,
-  readToolIntegration,
-  TOOL_INTEGRATION_META_KEY,
-  type ApiCallToolMeta,
-  type ApiUploadToolMeta,
-} from "./tool-meta.ts";
+// Tool-descriptor `_meta` first-party keys — stripped from every untrusted
+// descriptor (`sanitiseToolDescriptor`); `readToolIntegration` reads the
+// integration tool an exposed descriptor serves.
+export { readToolIntegration, TOOL_INTEGRATION_META_KEY } from "./tool-meta.ts";
 
 // Agent launch prompt `_meta` — the agent's package id, space, icon, colour and integrations on `prompts/list`.
 export {

@@ -3,12 +3,12 @@
 /**
  * `appstrate-runner` daemon entrypoint.
  *
- * Runs directly on the KVM host and exposes the local
- * {@link FirecrackerOrchestrator} over the wire protocol in
- * ./protocol.ts, so a CONTAINERIZED platform (which cannot touch
- * /dev/kvm, TAP devices, or nftables) can still drive microVM runs:
+ * Runs directly on the KVM host and exposes the local sandbox engine
+ * ({@link FirecrackerOrchestrator}) over the wire protocol in ./protocol.ts,
+ * so a CONTAINERIZED platform (which cannot touch /dev/kvm, TAP devices, or
+ * nftables) can still start sandboxes and reach their sidecars:
  *
- *   platform container ── firecracker backend (HTTP client) ──HTTP──▶ this daemon ──▶ microVMs
+ *   platform ── firecracker sandbox backend ──HTTP──▶ this daemon ──▶ microVMs (sidecar :8080)
  *
  * Start on the host:
  *
@@ -97,27 +97,28 @@ void warmHostPageCache([fcEnv.FIRECRACKER_ROOTFS_PATH, fcEnv.FIRECRACKER_KERNEL_
 
 // The guest-visible platform URL comes from the daemon's env, not from
 // the platform process env — on this host there IS no platform process.
-const orchestrator = new FirecrackerOrchestrator({
+const engine = new FirecrackerOrchestrator({
   platformApiUrl: runnerEnv.FIRECRACKER_RUNNER_PLATFORM_URL,
 });
 
 try {
   // Host preflight: Linux, /dev/kvm, artifacts, firewall bootstrap. A
   // daemon that cannot run VMs must not answer health checks.
-  await orchestrator.initialize();
+  await engine.initialize();
 } catch (err) {
-  fatal("orchestrator initialize", err);
+  fatal("engine initialize", err);
 }
 
-// Crash recovery: reclaim TAPs/dirs/VMM processes left by a previous
-// daemon that died mid-run, before accepting new work.
-const report = await orchestrator.cleanupOrphans();
+// Crash recovery: kill and reclaim every sandbox a previous daemon left on
+// this host (VMMs, TAPs, dirs), whichever platform started it, before
+// accepting new work — this daemon could relay to none of them.
+const report = await engine.cleanupOrphans();
 logger.info("appstrate-runner orphan sweep complete", { ...report });
 
 // Self-verify the guest→platform path through the freshly-applied nft
 // policy BEFORE the port opens — the DNAT drop that once cost 3h of
 // tcpdump becomes a one-line boot diagnostic here. Own HostExec (the
-// orchestrator's is private): both are stateless. FIRECRACKER_NET_VERIFY
+// engine's is private): both are stateless. FIRECRACKER_NET_VERIFY
 // decides whether a PROVEN failure is fatal; a merely unverifiable path
 // is always non-fatal.
 let health: GuestPathResult = { platformReachable: false, guestPathVerified: null };
@@ -143,7 +144,7 @@ if (fcEnv.FIRECRACKER_NET_VERIFY === "strict" && health.guestPathVerified === fa
 }
 
 const app = createRunnerApp({
-  orchestrator,
+  engine,
   token: runnerEnv.FIRECRACKER_RUNNER_TOKEN,
   health,
   artifactsVersion,
@@ -178,15 +179,15 @@ if (listen.kind === "unix") {
 }
 
 // idleTimeout: 0 disables Bun's idle timeout entirely on BOTH branches:
-// the exit route long-polls 45s and the log route streams NDJSON for the
-// whole run — either would be severed by the 10s default. (@types/bun
+// the control relay carries the sidecar's long tool calls and streams —
+// the 10s default would sever them. (@types/bun
 // only declares idleTimeout on the TCP options branch, but the runtime
 // honors it per-connection regardless of transport — hence the cast.)
 //
 // The unix bind runs under a tightened umask (0177 → socket created 0600)
 // so there is no window between bind and the chmod below where the node is
 // wider than the configured mode. Restored right after — the daemon
-// creates other files later (run state, artifacts) with normal modes.
+// creates other files later (sandbox state, artifacts) with normal modes.
 let server: ReturnType<typeof Bun.serve>;
 if (listen.kind === "unix") {
   const previousUmask = process.umask(0o177);
@@ -229,7 +230,7 @@ if (listen.kind === "unix") {
 async function shutdown(signal: string): Promise<void> {
   logger.info("appstrate-runner shutting down", { signal });
   // Stop accepting new requests first, then tear down VMs — the reverse
-  // order would let the platform start a run into a dying daemon.
+  // order would let the platform start a sandbox into a dying daemon.
   //
   // `void`, not `await`: `stop()` closes the listener synchronously (which is
   // the ordering this comment is about) and its promise only settles once
@@ -245,7 +246,7 @@ async function shutdown(signal: string): Promise<void> {
     await unlinkSocketIfPresent(listen.socketPath);
   }
   try {
-    await orchestrator.shutdown();
+    await engine.shutdown();
   } catch (err) {
     logger.error("appstrate-runner shutdown error", { error: getErrorMessage(err) });
   }

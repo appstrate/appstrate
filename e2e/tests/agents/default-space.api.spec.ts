@@ -189,7 +189,7 @@ test.describe("Default space vs custom space access", () => {
     expect(res.status()).toBe(200);
   });
 
-  test("Agent detail NOT accessible from a space the agent is not placed in", async ({
+  test("Agent detail served from a space the agent is not placed in, projected there", async ({
     request,
     apiClient,
     orgContext,
@@ -206,9 +206,11 @@ test.describe("Default space vs custom space access", () => {
       spaceId: customSpace.id,
     });
 
-    // A custom space the agent was never placed in should get 404
+    // The content is read where the agent is placed (its home, where the caller reads agents);
+    // the custom space, which never placed it, only shapes the per-space part of the answer.
     const res = await customClient.get(`/packages/agents/${scope}/${agentName}`);
-    expect(res.status()).toBe(404);
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toMatchObject({ active: false, availability: null });
   });
 
   test("Stored input values are per-space (independent between default and custom space)", async ({

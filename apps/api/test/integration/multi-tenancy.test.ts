@@ -157,7 +157,7 @@ describe("Multi-tenancy isolation", () => {
       expect(res.status).toBe(404);
     });
 
-    it("cannot read another org's run logs", async () => {
+    it("cannot read another org's run transcript", async () => {
       await seedAgent({ id: "@org-a/agent", orgId: orgA.orgId });
       const run = await seedRun({
         packageId: "@org-a/agent",
@@ -167,7 +167,7 @@ describe("Multi-tenancy isolation", () => {
         status: "success",
       });
 
-      const res = await app.request(`/api/runs/${run.id}/logs`, {
+      const res = await app.request(`/api/runs/${run.id}/transcript`, {
         headers: authHeaders(orgB),
       });
 

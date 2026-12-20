@@ -15,72 +15,162 @@ function ctx(overrides: Partial<ExecutionContext> = {}): ExecutionContext {
 
 describe("renderPlatformPrompt", () => {
   it("emits a System + Environment section with the default platform name", () => {
-    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() });
+    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() }).systemPrompt;
     expect(out).toContain("## System");
     expect(out).toContain("running on the Appstrate platform");
     expect(out).toContain("### Environment");
     expect(out).toContain("Ephemeral container");
   });
 
-  it("advertises the pre-installed Python data libraries in the agent image (#628)", () => {
+  it("advertises the pre-installed Python data libraries in the pi runner image (#628)", () => {
     const out = renderPlatformPrompt({
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
-    });
+    }).systemPrompt;
     expect(out).toContain("`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`");
     expect(out).toContain("no `pip install` needed");
     expect(out).toContain("run `pip install` before the first import");
   });
 
-  it("advertises the baked shell tools in the agent image", () => {
+  it("advertises the baked shell tools in the pi runner image", () => {
     const out = renderPlatformPrompt({
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
-    });
+    }).systemPrompt;
     expect(out).toContain("`file`, `zip`, `unzip`, `git` and `curl` are installed");
   });
 
-  it("advertises the baked poppler PDF tools in the agent image (#1653)", () => {
+  it("advertises the baked poppler PDF tools in the pi runner image (#1653)", () => {
     const out = renderPlatformPrompt({
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
-    });
+    }).systemPrompt;
     expect(out).toContain(
       "`pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` (poppler) are installed",
     );
   });
 
-  it("names no image tool where the run does not execute in the agent image", () => {
-    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() });
+  it("names no image tool where the run does not execute in the pi runner image", () => {
+    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() }).systemPrompt;
     expect(out).not.toContain("**Python**");
     expect(out).not.toContain("**PDF tools**");
     expect(out).not.toContain("**Shell tools**");
   });
 
-  it("names only tools the agent image installs", async () => {
-    const dockerfile = await Bun.file(
-      `${import.meta.dir}/../../../../runtime-pi/Dockerfile`,
-    ).text();
-    expect(dockerfile).toMatch(
-      /pip install [^\n]*\bopenpyxl pandas requests pypdf2 pypdf pyyaml beautifulsoup4\b/,
-    );
-    for (const pkg of ["poppler-utils", "file", "zip", "git", "curl"]) {
-      expect(dockerfile).toMatch(new RegExp(`^\\s+${pkg} \\\\$`, "m"));
+  describe("names only tools the pi runner image installs", () => {
+    const RUNNER_DIR = `${import.meta.dir}/../../../../sandbox/runners/pi`;
+
+    /**
+     * Where each tool the prompt names comes from in the image: an Alpine
+     * package or a venv package `agent-tools.sh` installs, or the Alpine base
+     * image's busybox. A tool the prompt starts naming must be added here.
+     */
+    const PROVIDERS: Record<string, { apk: string } | { pip: string } | { busybox: true }> = {
+      python3: { apk: "python3" },
+      "pip install": { apk: "py3-pip" },
+      openpyxl: { pip: "openpyxl" },
+      pandas: { pip: "pandas" },
+      requests: { pip: "requests" },
+      pypdf: { pip: "pypdf" },
+      PyPDF2: { pip: "pypdf2" },
+      yaml: { pip: "pyyaml" },
+      bs4: { pip: "beautifulsoup4" },
+      pdftotext: { apk: "poppler-utils" },
+      pdfinfo: { apk: "poppler-utils" },
+      pdftoppm: { apk: "poppler-utils" },
+      pdfimages: { apk: "poppler-utils" },
+      file: { apk: "file" },
+      zip: { apk: "zip" },
+      unzip: { busybox: true },
+      git: { apk: "git" },
+      curl: { apk: "curl" },
+    };
+
+    /** The words of every `<command>` line of `script`, its `\\` continuation lines included. */
+    function commandWords(script: string, command: string): Set<string> {
+      const words = new Set<string>();
+      for (const match of script.matchAll(new RegExp(`${command}((?:.*\\\\\n)*.*)`, "g"))) {
+        for (const word of match[1]!.split(/[\s\\\\]+/)) {
+          if (word && !word.startsWith("-")) words.add(word);
+        }
+      }
+      return words;
     }
+
+    /** The tools the image-bound bullets name, each with what its provider lacks; empty when all are installed. */
+    function unmetClaims(script: string, dockerfile: string): string[] {
+      const prompt = renderPlatformPrompt({
+        template: "T",
+        context: ctx(),
+        runsInAgentImage: true,
+      }).systemPrompt;
+      const bullets = prompt
+        .split("\n")
+        .filter((line) => /^- \*\*(Python|PDF tools|Shell tools)\*\*/.test(line));
+      expect(bullets).toHaveLength(3);
+      const claims = new Set(
+        bullets.flatMap((b) => [...b.matchAll(/`([^`]+)`/g)].map((m) => m[1]!)),
+      );
+      const apk = commandWords(script, "apk add");
+      const pip = commandWords(script, "/opt/agent-venv/bin/pip install");
+      const alpineBase = /^ARG RUNTIME_IMAGE=\S+-alpine$/m.test(dockerfile);
+      const unmet: string[] = [];
+      for (const claim of claims) {
+        const provider = PROVIDERS[claim];
+        if (!provider) unmet.push(`${claim}: no provider known`);
+        else if ("apk" in provider && !apk.has(provider.apk))
+          unmet.push(`${claim}: apk ${provider.apk}`);
+        else if ("pip" in provider && !pip.has(provider.pip))
+          unmet.push(`${claim}: pip ${provider.pip}`);
+        else if ("busybox" in provider && !alpineBase) unmet.push(`${claim}: busybox`);
+      }
+      return unmet;
+    }
+
+    const read = async () => ({
+      script: await Bun.file(`${RUNNER_DIR}/agent-tools.sh`).text(),
+      dockerfile: await Bun.file(`${RUNNER_DIR}/Dockerfile`).text(),
+    });
+
+    it("installs every tool the prompt names", async () => {
+      const { script, dockerfile } = await read();
+      expect(dockerfile).toContain("RUN /tmp/agent-tools.sh");
+      expect(unmetClaims(script, dockerfile)).toEqual([]);
+    });
+
+    it("fails once the script drops a package a claim needs", async () => {
+      const { script, dockerfile } = await read();
+      const needed = new Set(
+        Object.values(PROVIDERS).flatMap((p) => ("apk" in p ? [p.apk] : "pip" in p ? [p.pip] : [])),
+      );
+      for (const pkg of needed) {
+        // Out of the command lines only: the comments name the packages too.
+        const dropped = script
+          .split("\n")
+          .map((line) =>
+            line.startsWith("#") ? line : line.replace(new RegExp(`(?<=\\s)${pkg}(?=\\s|$)`), ""),
+          )
+          .join("\n");
+        expect(dropped).not.toBe(script);
+        expect(unmetClaims(dropped, dockerfile).join("; ")).toContain(pkg);
+      }
+      const notAlpine = dockerfile.replace(/(?<=ARG RUNTIME_IMAGE=\S+)-alpine$/m, "-debian");
+      expect(unmetClaims(script, notAlpine)).toEqual(["unzip: busybox"]);
+    });
   });
 
   it("emits a Communication section forbidding free-text replies to the user", () => {
-    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() });
+    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() }).systemPrompt;
     expect(out).toContain("### Communication");
     expect(out).toContain("never delivered to the user");
     expect(out).toContain("The only way to communicate with the user is by calling a tool.");
   });
 
   it("tells the agent to batch independent tool calls (#1029)", () => {
-    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() });
+    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() }).systemPrompt;
     expect(out).toContain("**Batch independent tool calls.**");
     expect(out).toContain("issue them together in the same turn");
     expect(out).toContain("one turn per question, not one turn per file");
@@ -90,7 +180,7 @@ describe("renderPlatformPrompt", () => {
     // Same rule as the rest of the Communication section: the platform owns
     // the invariant ("independent calls may share a turn"), each tool's MCP
     // descriptor `description` owns its own usage prose.
-    const out = renderPlatformPrompt({ template: "T", context: ctx() });
+    const out = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
     const start = out.indexOf("**Batch independent tool calls.**");
     expect(start).toBeGreaterThan(-1);
     const end = out.indexOf("\n\n", start);
@@ -101,7 +191,7 @@ describe("renderPlatformPrompt", () => {
   });
 
   it("renders the Communication section and no Tools section (tools come from tools/list)", () => {
-    const out = renderPlatformPrompt({ template: "T", context: ctx() });
+    const out = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
     expect(out.indexOf("### Communication")).toBeGreaterThan(-1);
     expect(out).not.toContain("### Tools");
   });
@@ -110,7 +200,7 @@ describe("renderPlatformPrompt", () => {
     // Per the #368 contract, platform-owned section prose must not hardcode
     // a specific tool's usage — that belongs on each tool's MCP descriptor
     // `description` (surfaced via `tools/list`).
-    const out = renderPlatformPrompt({ template: "T", context: ctx() });
+    const out = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
     const start = out.indexOf("### Communication");
     const end = out.indexOf("### Tools", start);
     const slice = out.slice(start, end > -1 ? end : out.indexOf("\n---\n", start));
@@ -124,18 +214,22 @@ describe("renderPlatformPrompt", () => {
       template: "T",
       context: ctx(),
       platformName: "Acme",
-    });
+    }).systemPrompt;
     expect(out).toContain("running on the Acme platform");
     expect(out).not.toContain("Appstrate");
   });
 
   it("surfaces the timeout line when set", () => {
-    const out = renderPlatformPrompt({ template: "T", context: ctx(), timeoutSeconds: 60 });
+    const out = renderPlatformPrompt({
+      template: "T",
+      context: ctx(),
+      timeoutSeconds: 60,
+    }).systemPrompt;
     expect(out).toContain("**Timeout**: You have 60 seconds");
   });
 
   it("omits the timeout line when absent", () => {
-    const out = renderPlatformPrompt({ template: "T", context: ctx() });
+    const out = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
     expect(out).not.toContain("**Timeout**");
   });
 
@@ -144,7 +238,7 @@ describe("renderPlatformPrompt", () => {
       template: "T",
       context: ctx(),
       workspaceTmpfsSizeMb: 512,
-    });
+    }).systemPrompt;
     const diskLine = out.split("\n").find((line) => line.startsWith("- **Disk**"));
     expect(diskLine).toBe(
       "- **Disk**: the workspace is a RAM-backed tmpfs capped at 512 MB. " +
@@ -158,7 +252,7 @@ describe("renderPlatformPrompt", () => {
       template: "T",
       context: ctx(),
       workspaceTmpfsSizeMb: 2048,
-    });
+    }).systemPrompt;
     expect(out).toContain("capped at 2048 MB");
     expect(out).not.toContain("512 MB");
   });
@@ -168,7 +262,7 @@ describe("renderPlatformPrompt", () => {
       template: "T",
       context: ctx(),
       workspaceTmpfsSizePercent: 50,
-    });
+    }).systemPrompt;
     const diskLine = out.split("\n").find((line) => line.startsWith("- **Disk**"));
     expect(diskLine).toBe(
       "- **Disk**: the writable root, including the workspace, is a RAM-backed tmpfs capped at 50% of guest RAM. " +
@@ -185,7 +279,7 @@ describe("renderPlatformPrompt", () => {
       context: ctx(),
       workspaceTmpfsSizeMb: 512,
       workspaceTmpfsSizePercent: 50,
-    });
+    }).systemPrompt;
     const diskLines = out.split("\n").filter((line) => line.startsWith("- **Disk**"));
     expect(diskLines).toHaveLength(1);
     expect(diskLines[0]).toContain("capped at 512 MB");
@@ -195,13 +289,13 @@ describe("renderPlatformPrompt", () => {
   it("omits the disk line when the workspace is not tmpfs-backed (#1019)", () => {
     // Absent option (unknown backing) and an explicit 0 (disk-backed volume)
     // must both stay silent — a wrong cap is worse than no cap.
-    const withoutCap = renderPlatformPrompt({ template: "T", context: ctx() });
+    const withoutCap = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
     const withZeroCap = renderPlatformPrompt({
       template: "T",
       context: ctx(),
       workspaceTmpfsSizeMb: 0,
       workspaceTmpfsSizePercent: 0,
-    });
+    }).systemPrompt;
     expect(withoutCap).not.toContain("**Disk**");
     expect(withZeroCap).toBe(withoutCap);
   });
@@ -212,7 +306,7 @@ describe("renderPlatformPrompt", () => {
       context: ctx(),
       workspaceTmpfsSizeMb: 512,
       agentResources: { memoryMb: 2048, cpu: 3, semantics: "limits" },
-    });
+    }).systemPrompt;
     const computeLine = out.split("\n").find((line) => line.startsWith("- **Compute**"));
     expect(computeLine).toBe(
       "- **Compute**: hard container limits: 2048 MiB RAM and 3 vCPU quota. " +
@@ -228,7 +322,7 @@ describe("renderPlatformPrompt", () => {
       template: "T",
       context: ctx(),
       agentResources: { memoryMb: 2048, cpu: 3, semantics: "limits" },
-    });
+    }).systemPrompt;
     expect(out).toContain("hard container limits: 2048 MiB RAM and 3 vCPU quota");
     expect(out).not.toContain("workspace counts toward this container RAM limit");
   });
@@ -239,7 +333,7 @@ describe("renderPlatformPrompt", () => {
       context: ctx(),
       workspaceTmpfsSizePercent: 50,
       agentResources: { memoryMb: 4096, cpu: 7, semantics: "sizing" },
-    });
+    }).systemPrompt;
     const computeLine = out.split("\n").find((line) => line.startsWith("- **Compute**"));
     expect(computeLine).toBe(
       "- **Compute**: agent sizing budget: 4096 MiB RAM and 7 vCPU. " +
@@ -251,7 +345,7 @@ describe("renderPlatformPrompt", () => {
   });
 
   it("omits compute resources when backend semantics are absent", () => {
-    const out = renderPlatformPrompt({ template: "T", context: ctx() });
+    const out = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
     expect(out).not.toContain("**Compute**");
     expect(out).not.toContain("sizing budget");
     expect(out).not.toContain("hard container limits");
@@ -268,7 +362,7 @@ describe("renderPlatformPrompt", () => {
           location: ".pi/integrations/@appstrate/vapi/INTEGRATION.md",
         },
       ],
-    });
+    }).systemPrompt;
     expect(out).toContain(
       [
         "### Integrations",
@@ -292,7 +386,7 @@ describe("renderPlatformPrompt", () => {
       template: "T",
       context: ctx(),
       integrations: [{ id: "@org/github-mcp" }],
-    });
+    }).systemPrompt;
     expect(out).toContain("  <integration>\n    <name>@org/github-mcp</name>\n  </integration>");
     expect(out).not.toContain("    <description>");
     expect(out).not.toContain("    <location>");
@@ -304,7 +398,7 @@ describe("renderPlatformPrompt", () => {
       context: ctx(),
       integrations: [{ id: "@org/github-mcp" }],
       unavailableIntegrations: [{ id: "@org/gmail", reason: "it is switched off" }],
-    });
+    }).systemPrompt;
     const integrations = out.indexOf("### Integrations");
     expect(integrations).toBeGreaterThan(-1);
     expect(out.indexOf("## Unavailable Integrations")).toBeGreaterThan(integrations);
@@ -322,7 +416,7 @@ describe("renderPlatformPrompt", () => {
           location: ".pi/integrations/@o/<a>/INTEGRATION.md",
         },
       ],
-    });
+    }).systemPrompt;
     expect(out).toContain("<name>@o/a&amp;b</name>");
     expect(out).toContain(
       "<description>&lt;/description&gt;&lt;x attr=&quot;1&quot;&gt;&apos;</description>",
@@ -338,7 +432,7 @@ describe("renderPlatformPrompt", () => {
         { id: "@org/gmail", reason: "no connection is bound to this run" },
         { id: "@org/drive", reason: "connection 'work': its credentials cannot be delivered" },
       ],
-    });
+    }).systemPrompt;
     expect(out).toContain("## Unavailable Integrations");
     expect(out).toContain("- **@org/gmail**: no connection is bound to this run");
     expect(out).toContain(
@@ -353,13 +447,17 @@ describe("renderPlatformPrompt", () => {
       template: "T",
       context: ctx(),
       unavailableIntegrations: [],
-    });
+    }).systemPrompt;
     expect(out).not.toContain("## Unavailable Integrations");
   });
 
   it("omits the integrations catalog when the list is absent or empty", () => {
     for (const integrations of [undefined, []]) {
-      const out = renderPlatformPrompt({ template: "T", context: ctx(), integrations });
+      const out = renderPlatformPrompt({
+        template: "T",
+        context: ctx(),
+        integrations,
+      }).systemPrompt;
       expect(out).not.toContain("### Integrations");
       expect(out).not.toContain("<available_integrations>");
     }
@@ -369,7 +467,7 @@ describe("renderPlatformPrompt", () => {
     // Outbound API access is surfaced via integration MCP tools
     // (`{ns}__api_call`), self-documented through MCP tools/list — never
     // through the prompt. The provider prompt dimension is fully removed.
-    const out = renderPlatformPrompt({ template: "T", context: ctx() });
+    const out = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
     expect(out).not.toContain("## Connected Providers");
     expect(out).not.toContain("provider_call");
   });
@@ -384,7 +482,7 @@ describe("renderPlatformPrompt", () => {
         },
         required: ["topic"],
       },
-    });
+    }).task;
     expect(out).toContain("## User Input");
     expect(out).toContain("**topic** (string, required): Topic to research — `vans`");
   });
@@ -398,7 +496,7 @@ describe("renderPlatformPrompt", () => {
           report: { type: "string", format: "uri", contentMediaType: "application/pdf" },
         },
       },
-    });
+    }).task;
     expect(out).not.toContain("**report**");
   });
 
@@ -409,7 +507,7 @@ describe("renderPlatformPrompt", () => {
       uploads: [
         { name: "report.pdf", path: "./files/report.pdf", size: 2048, type: "application/pdf" },
       ],
-    });
+    }).task;
     expect(out).toContain("## Files");
     expect(out).toContain("**report.pdf** (application/pdf, 2.0 KB) → `./files/report.pdf`");
     // Neutral wording — an input file may come from a sibling run
@@ -418,26 +516,22 @@ describe("renderPlatformPrompt", () => {
     expect(out).not.toContain("have been uploaded");
   });
 
-  it("mentions `./files/` in the Workspace bullet when uploads are wired", () => {
-    const out = renderPlatformPrompt({
-      template: "T",
-      context: ctx(),
-      uploads: [{ name: "r.pdf", path: "./files/r.pdf", size: 100, type: "application/pdf" }],
-    });
-    // Workspace bullet should reference ./files/ exactly when uploads exist
-    // — paired with the `## Files` section gated on the same condition.
-    expect(out).toContain("**Workspace**");
-    expect(out).toContain("./files/");
-    expect(out).toContain("`## Files` section");
+  it("lists input files in the task alone: the system prompt reads the same with or without", () => {
+    const uploads = [{ name: "r.pdf", path: "./files/r.pdf", size: 100, type: "application/pdf" }];
+    const withFiles = renderPlatformPrompt({ template: "T", context: ctx(), uploads });
+    const without = renderPlatformPrompt({ template: "T", context: ctx() });
+    expect(withFiles.systemPrompt).toBe(without.systemPrompt);
+    expect(withFiles.systemPrompt).not.toContain("./files/");
+    expect(withFiles.task).toContain("`./files/r.pdf`");
   });
 
   it("omits the `./files/` mention from the Workspace bullet when no uploads are wired", () => {
-    const out = renderPlatformPrompt({ template: "T", context: ctx() });
+    const { systemPrompt, task } = renderPlatformPrompt({ template: "T", context: ctx() });
     // Workspace bullet itself must still render — only the uploads sentence is gated.
-    expect(out).toContain("**Workspace**");
-    expect(out).toContain("filesystem for temporary processing");
-    expect(out).not.toContain("./files/");
-    expect(out).not.toContain("## Files");
+    expect(systemPrompt).toContain("**Workspace**");
+    expect(systemPrompt).toContain("filesystem for temporary processing");
+    expect(systemPrompt).not.toContain("./files/");
+    expect(task).not.toContain("## Files");
   });
 
   describe("Checkpoint section", () => {
@@ -445,7 +539,7 @@ describe("renderPlatformPrompt", () => {
       const out = renderPlatformPrompt({
         template: "T",
         context: ctx({ checkpoint: { cursor: "abc", count: 12 } }),
-      });
+      }).task;
       expect(out).toContain("## Checkpoint");
       expect(out).not.toContain("## Previous State");
       expect(out).toContain('"cursor": "abc"');
@@ -463,7 +557,7 @@ describe("renderPlatformPrompt", () => {
       const out = renderPlatformPrompt({
         template: "T",
         context: ctx({ checkpoint: { cursor: "abc" } }),
-      });
+      }).task;
       const sectionStart = out.indexOf("## Checkpoint");
       const sectionEnd = out.indexOf("\n## ", sectionStart + 1);
       const slice = out.slice(sectionStart, sectionEnd > -1 ? sectionEnd : undefined);
@@ -472,14 +566,14 @@ describe("renderPlatformPrompt", () => {
     });
 
     it("omits the section entirely when context.checkpoint is null/undefined", () => {
-      const out = renderPlatformPrompt({ template: "T", context: ctx() });
+      const out = renderPlatformPrompt({ template: "T", context: ctx() }).task;
       expect(out).not.toContain("## Checkpoint");
     });
   });
 
   describe("Pinned Slots section", () => {
     it("omits the section when pinnedSlots is undefined", () => {
-      const out = renderPlatformPrompt({ template: "T", context: ctx() });
+      const out = renderPlatformPrompt({ template: "T", context: ctx() }).task;
       expect(out).not.toContain("## Pinned Slots");
     });
 
@@ -487,7 +581,7 @@ describe("renderPlatformPrompt", () => {
       const out = renderPlatformPrompt({
         template: "T",
         context: ctx({ pinnedSlots: {} }),
-      });
+      }).task;
       expect(out).not.toContain("## Pinned Slots");
     });
 
@@ -501,7 +595,7 @@ describe("renderPlatformPrompt", () => {
             mu: "middle",
           },
         }),
-      });
+      }).task;
       expect(out).toContain("## Pinned Slots");
       const alphaIdx = out.indexOf("### alpha");
       const muIdx = out.indexOf("### mu");
@@ -515,7 +609,7 @@ describe("renderPlatformPrompt", () => {
       const out = renderPlatformPrompt({
         template: "T",
         context: ctx({ pinnedSlots: { persona: "You are a helpful assistant." } }),
-      });
+      }).task;
       expect(out).toContain("### persona");
       expect(out).toContain("You are a helpful assistant.");
       // The string slot itself must not be wrapped in a json fence.
@@ -533,7 +627,7 @@ describe("renderPlatformPrompt", () => {
             goals: { primary: "ship", secondary: ["test", "doc"] },
           },
         }),
-      });
+      }).task;
       expect(out).toContain("### goals");
       expect(out).toContain("```json");
       expect(out).toContain('"primary": "ship"');
@@ -548,7 +642,7 @@ describe("renderPlatformPrompt", () => {
       const out = renderPlatformPrompt({
         template: "T",
         context: ctx({ pinnedSlots: { persona: "anything" } }),
-      });
+      }).task;
       const sectionStart = out.indexOf("## Pinned Slots");
       const sectionEnd = out.indexOf("\n## ", sectionStart + 1);
       const slice = out.slice(sectionStart, sectionEnd > -1 ? sectionEnd : undefined);
@@ -563,7 +657,7 @@ describe("renderPlatformPrompt", () => {
           checkpoint: { cursor: "x" },
           pinnedSlots: { persona: "you are X" },
         }),
-      });
+      }).task;
       const checkpointIdx = out.indexOf("## Checkpoint");
       const pinnedIdx = out.indexOf("## Pinned Slots");
       expect(checkpointIdx).toBeGreaterThan(-1);
@@ -581,7 +675,7 @@ describe("renderPlatformPrompt", () => {
             { content: "fact two", createdAt: 1_700_000_100_000 },
           ],
         }),
-      });
+      }).task;
       expect(out).toContain("## Memory");
       expect(out).toContain("Pinned memories");
       expect(out).toContain("- fact one");
@@ -593,7 +687,7 @@ describe("renderPlatformPrompt", () => {
       // fallback prose, the `## Memory` header is suppressed — the LLM
       // discovers the archive through the `recall_memory` tool of
       // `@appstrate/platform`, whose description `tools/list` surfaces.
-      const out = renderPlatformPrompt({ template: "T", context: ctx() });
+      const out = renderPlatformPrompt({ template: "T", context: ctx() }).task;
       expect(out).not.toContain("## Memory");
       expect(out).not.toContain("No memories are currently pinned");
     });
@@ -607,7 +701,7 @@ describe("renderPlatformPrompt", () => {
         context: ctx({
           memories: [{ content: "fact", createdAt: 1_700_000_000_000 }],
         }),
-      });
+      }).task;
       const sectionStart = out.indexOf("## Memory");
       const sectionEnd = out.indexOf("\n## ", sectionStart + 1);
       const slice = out.slice(sectionStart, sectionEnd > -1 ? sectionEnd : undefined);
@@ -627,7 +721,7 @@ describe("renderPlatformPrompt", () => {
         context: ctx({
           memories: [{ content: "carry-over fact", createdAt: 1_700_000_000_000 }],
         }),
-      });
+      }).task;
       expect(out).toContain("## Memory");
       expect(out).toContain("- carry-over fact");
     });
@@ -641,7 +735,7 @@ describe("renderPlatformPrompt", () => {
       const out = renderPlatformPrompt({
         template: "T",
         context: ctx({ memories: [{ content: "x", createdAt: 1 }] }),
-      });
+      }).task;
       expect(out).not.toContain(recallDoc);
       expect(out).not.toContain("recall_memory");
     });
@@ -651,13 +745,13 @@ describe("renderPlatformPrompt", () => {
     // The prompt never mentions $SIDECAR_URL, regardless of the options
     // bag. Run history is the `run_history` tool of `@appstrate/platform`,
     // whose description `tools/list` surfaces.
-    const out = renderPlatformPrompt({ template: "T", context: ctx() });
+    const out = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
     expect(out).not.toContain("## Run History");
     expect(out).not.toContain("$SIDECAR_URL");
   });
 
   it("does not surface run_history in a Tools section (it's a typed MCP tool)", () => {
-    const out = renderPlatformPrompt({ template: "T", context: ctx() });
+    const out = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
     expect(out).not.toContain("### Tools");
     expect(out).not.toContain("run_history");
     expect(out).not.toContain("$SIDECAR_URL");
@@ -667,21 +761,109 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "Template with {{runId}} reference",
       context: ctx(),
-    });
+    }).task;
     expect(out).toContain("Template with {{runId}} reference");
   });
 
-  it("preserves ---\\n\\n separator between preamble and template", () => {
+  it("is the template alone when the run brings no data", () => {
     const out = renderPlatformPrompt({
       template: "USER_TEMPLATE_BODY",
       context: ctx(),
+    }).task;
+    expect(out).toBe("USER_TEMPLATE_BODY");
+  });
+
+  it("separates the run's data from the template with ---\\n\\n, the template last", () => {
+    const out = renderPlatformPrompt({
+      template: "USER_TEMPLATE_BODY",
+      context: ctx({ input: { topic: "vans" } }),
+    }).task;
+    expect(out.startsWith("## User Input")).toBe(true);
+    expect(out.endsWith("\n---\n\nUSER_TEMPLATE_BODY")).toBe(true);
+  });
+
+  describe("the split between the system prompt and the task", () => {
+    const full = () =>
+      renderPlatformPrompt({
+        template: "USER_TEMPLATE_BODY",
+        context: ctx({
+          input: { topic: "vans" },
+          checkpoint: { cursor: "c" },
+          pinnedSlots: { persona: "p" },
+          memories: [{ content: "m", createdAt: 1 }],
+        }),
+        uploads: [{ name: "r.pdf", path: "./files/r.pdf", size: 1, type: "application/pdf" }],
+        integrations: [{ id: "@acme/gmail" }],
+        unavailableIntegrations: [{ id: "@acme/slack", reason: "x" }],
+        deliverables: true,
+        outputSchema: { type: "object", properties: { x: { type: "string" } } },
+      });
+
+    it("keeps the instructions in the system prompt, none of the run's data nor the template", () => {
+      const { systemPrompt } = full();
+      for (const heading of [
+        "## System",
+        "### Communication",
+        "### Integrations",
+        "## Unavailable Integrations",
+        "## Deliverables",
+        "## Output Format",
+      ]) {
+        expect(systemPrompt).toContain(heading);
+      }
+      for (const data of [
+        "## User Input",
+        "## Files",
+        "## Checkpoint",
+        "## Pinned Slots",
+        "## Memory",
+        "USER_TEMPLATE_BODY",
+        "\n---\n",
+      ]) {
+        expect(systemPrompt).not.toContain(data);
+      }
     });
-    expect(out).toContain("\n---\n\nUSER_TEMPLATE_BODY");
+
+    it("puts the run's data in the task, in order, the template strictly last", () => {
+      const { task } = full();
+      const order = [
+        "## User Input",
+        "## Files",
+        "## Checkpoint",
+        "## Pinned Slots",
+        "## Memory",
+        "\n---\n\nUSER_TEMPLATE_BODY",
+      ].map((heading) => task.indexOf(heading));
+      expect(order.every((at) => at > -1)).toBe(true);
+      expect([...order].sort((a, b) => a - b)).toEqual(order);
+      expect(task.endsWith("USER_TEMPLATE_BODY")).toBe(true);
+      expect(task).not.toContain("## System");
+      expect(task).not.toContain("## Output Format");
+    });
+
+    it("keeps the system prompt identical across runs that differ only by their data", () => {
+      const base = { template: "T", deliverables: true } as const;
+      const one = renderPlatformPrompt({ ...base, context: ctx({ input: { a: 1 } }) });
+      const two = renderPlatformPrompt({
+        ...base,
+        context: ctx({
+          input: { a: 2 },
+          checkpoint: { c: 1 },
+          memories: [{ content: "m", createdAt: 1 }],
+        }),
+      });
+      expect(two.systemPrompt).toBe(one.systemPrompt);
+      expect(two.task).not.toBe(one.task);
+    });
   });
 
   describe("Deliverables section", () => {
     it("emits the section, pointing at ./outputs/, only when opted in", () => {
-      const withIt = renderPlatformPrompt({ template: "T", context: ctx(), deliverables: true });
+      const withIt = renderPlatformPrompt({
+        template: "T",
+        context: ctx(),
+        deliverables: true,
+      }).systemPrompt;
       expect(withIt).toContain("## Deliverables");
       expect(withIt).toContain("`./outputs/`");
       expect(withIt).toContain("published automatically as a downloadable");
@@ -690,20 +872,18 @@ describe("renderPlatformPrompt", () => {
       expect(withIt).toContain("Never use context-free names");
       expect(withIt).not.toContain("`./outputs/report.md`");
 
-      const without = renderPlatformPrompt({ template: "T", context: ctx() });
+      const without = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
       expect(without).not.toContain("## Deliverables");
     });
 
-    it("renders before the raw user prompt (template separator)", () => {
-      const out = renderPlatformPrompt({
+    it("is a section of the system prompt, never of the task", () => {
+      const { systemPrompt, task } = renderPlatformPrompt({
         template: "USER_TEMPLATE_BODY",
         context: ctx(),
         deliverables: true,
       });
-      const deliverablesIdx = out.indexOf("## Deliverables");
-      const sepIdx = out.indexOf("\n---\n\nUSER_TEMPLATE_BODY");
-      expect(deliverablesIdx).toBeGreaterThan(-1);
-      expect(sepIdx).toBeGreaterThan(deliverablesIdx);
+      expect(systemPrompt).toContain("## Deliverables");
+      expect(task).not.toContain("## Deliverables");
     });
 
     it("renders before the Output Format section when both are present", () => {
@@ -712,7 +892,7 @@ describe("renderPlatformPrompt", () => {
         context: ctx(),
         deliverables: true,
         outputSchema: { type: "object", properties: { x: { type: "string" } } },
-      });
+      }).systemPrompt;
       const deliverablesIdx = out.indexOf("## Deliverables");
       const outputIdx = out.indexOf("## Output Format");
       expect(deliverablesIdx).toBeGreaterThan(-1);
@@ -734,14 +914,14 @@ describe("renderPlatformPrompt", () => {
         template: "T",
         context: ctx(),
         outputSchema: schema,
-      });
+      }).systemPrompt;
       expect(out).toContain("## Output Format");
       expect(out).toContain("exactly once");
       expect(out).toContain("do not probe");
     });
 
     it("omits the section when outputSchema is absent", () => {
-      const without = renderPlatformPrompt({ template: "T", context: ctx() });
+      const without = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
       expect(without).not.toContain("## Output Format");
     });
 
@@ -750,7 +930,7 @@ describe("renderPlatformPrompt", () => {
         template: "T",
         context: ctx(),
         outputSchema: schema,
-      });
+      }).systemPrompt;
       expect(out).toContain("### Required shape");
       expect(out).toContain("- **random** (number, required): A random float between 0 and 1");
     });
@@ -760,7 +940,7 @@ describe("renderPlatformPrompt", () => {
         template: "T",
         context: ctx(),
         outputSchema: { type: "object", properties: {}, additionalProperties: true },
-      });
+      }).systemPrompt;
       expect(out).toContain("## Output Format");
       expect(out).not.toContain("### Required shape");
       expect(out).toContain("### Full JSON Schema");
@@ -775,7 +955,7 @@ describe("renderPlatformPrompt", () => {
           required: ["a"],
           properties: { a: { type: "string" }, b: { type: "number" } },
         },
-      });
+      }).systemPrompt;
       expect(out).toContain("- **a** (string, required)");
       expect(out).toContain("- **b** (number, optional)");
     });
@@ -785,22 +965,20 @@ describe("renderPlatformPrompt", () => {
         template: "T",
         context: ctx(),
         outputSchema: schema,
-      });
+      }).systemPrompt;
       expect(out).toContain("### Full JSON Schema");
       expect(out).toContain('"required": [\n    "random"\n  ]');
       expect(out).toContain('"type": "number"');
     });
 
-    it("renders before the template separator so the constraint precedes the task prompt", () => {
-      const out = renderPlatformPrompt({
+    it("ends the system prompt, never in the task", () => {
+      const { systemPrompt, task } = renderPlatformPrompt({
         template: "USER_TEMPLATE_BODY",
         context: ctx(),
         outputSchema: schema,
       });
-      const outputIdx = out.indexOf("## Output Format");
-      const sepIdx = out.indexOf("\n---\n\nUSER_TEMPLATE_BODY");
-      expect(outputIdx).toBeGreaterThan(-1);
-      expect(sepIdx).toBeGreaterThan(outputIdx);
+      expect(systemPrompt.lastIndexOf("\n## ")).toBe(systemPrompt.indexOf("\n## Output Format"));
+      expect(task).not.toContain("## Output Format");
     });
 
     it("renders the terminal `output` tool mandate (single Pi-engine channel)", () => {
@@ -808,7 +986,7 @@ describe("renderPlatformPrompt", () => {
         template: "T",
         context: ctx(),
         outputSchema: schema,
-      });
+      }).systemPrompt;
       expect(out).toContain("call the `output` tool");
       expect(out).toContain("exactly once");
       expect(out).not.toContain("StructuredOutput");
@@ -822,7 +1000,7 @@ describe("renderPlatformPrompt", () => {
         template: "T",
         context: ctx(),
         outputSchema: { type: "string" },
-      });
+      }).systemPrompt;
       expect(out).toContain("## Output Format");
       expect(out).not.toContain("### Required shape");
       expect(out).toContain("### Full JSON Schema");
@@ -840,7 +1018,10 @@ describe("renderPlatformPrompt", () => {
 
     for (const [label, value, text] of cases) {
       it(`renders ${label} as JSON without a schema`, () => {
-        const out = renderPlatformPrompt({ template: "T", context: ctx({ input: { v: value } }) });
+        const out = renderPlatformPrompt({
+          template: "T",
+          context: ctx({ input: { v: value } }),
+        }).task;
         expect(out).toContain(`- **v**: ${text}\n`);
       });
 
@@ -849,7 +1030,7 @@ describe("renderPlatformPrompt", () => {
           template: "T",
           context: ctx({ input: { v: value } }),
           inputSchema: { properties: { v: { type: "object", description: "D" } } },
-        });
+        }).task;
         expect(out).toContain(`- **v** (object, optional): D — \`${text}\`\n`);
       });
     }
@@ -859,7 +1040,7 @@ describe("renderPlatformPrompt", () => {
         template: "T",
         context: ctx({ input: { v: { k: "x" } } }),
         inputSchema: { properties: { v: { type: "object" } } },
-      });
+      }).task;
       expect(out).toContain('- **v** (object, optional):  — `{"k":"x"}`\n');
     });
 
@@ -867,7 +1048,7 @@ describe("renderPlatformPrompt", () => {
       const out = renderPlatformPrompt({
         template: "T",
         context: ctx({ input: { v: "run `ls`" } }),
-      });
+      }).task;
       expect(out).toContain("- **v**: run `ls`\n");
     });
 
@@ -876,7 +1057,7 @@ describe("renderPlatformPrompt", () => {
         template: "T",
         context: ctx({ input: { v: "run `ls`" } }),
         inputSchema: { properties: { v: { type: "string", description: "D" } } },
-      });
+      }).task;
       expect(out).toContain("- **v** (string, optional): D — `` run `ls` ``\n");
     });
 
@@ -885,7 +1066,7 @@ describe("renderPlatformPrompt", () => {
         template: "T",
         context: ctx({ input: { v: "a `b` c" } }),
         inputSchema: { properties: { v: { type: "string", description: "D" } } },
-      });
+      }).task;
       expect(out).toContain("- **v** (string, optional): D — ``a `b` c``\n");
     });
 
@@ -894,7 +1075,7 @@ describe("renderPlatformPrompt", () => {
         template: "T",
         context: ctx({ input: { v: "a ``b`` c" } }),
         inputSchema: { properties: { v: { type: "string", description: "D" } } },
-      });
+      }).task;
       expect(out).toContain("- **v** (string, optional): D — ```a ``b`` c```\n");
     });
 
@@ -902,7 +1083,7 @@ describe("renderPlatformPrompt", () => {
       const out = renderPlatformPrompt({
         template: "T",
         context: ctx({ input: { gone: undefined, kept: "x" } }),
-      });
+      }).task;
       expect(out).not.toContain("gone");
       expect(out).toContain("- **kept**: x\n");
     });

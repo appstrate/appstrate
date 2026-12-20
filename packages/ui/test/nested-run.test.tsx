@@ -1,0 +1,640 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A call naming a run, drawn as that run wherever it is (`run-call.ts`, `nested-run.tsx`): folded,
+ * its header and what the run is at; opened, what it did on the activity rail, read from then on;
+ * never opened again inside itself. SSR only: the read's effect does not run here, its request
+ * does show; what a read run draws is its items by the shared renderer, drawn here from entries.
+ */
+
+import { afterEach, describe, expect, it } from "bun:test";
+import type * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { PublicTranscriptEntry, RunLaunchedStepData } from "@appstrate/core/transcript";
+import {
+  isRunCall,
+  isRunLaunchCall,
+  runCallLabel,
+  runCallOf,
+  runSummary,
+} from "../src/transcript/run-call.ts";
+import { NestedRunBlock, OpenRunScope } from "../src/transcript/nested-run.tsx";
+import { NestedRunHostContext, type NestedRunHost } from "../src/transcript/nested-run-host.ts";
+import {
+  nestedRunItems,
+  transcriptBlocks,
+  transcriptItems,
+  type ToolCallItem,
+} from "../src/transcript/transcript-rows.ts";
+import { setActivityAutoOpenEnabled } from "../src/transcript/activity-auto-open.ts";
+import { ActivityRail } from "../src/transcript/activity-line.tsx";
+import { TranscriptMarkdownContext } from "../src/transcript/transcript-markdown.ts";
+import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
+import { TranscriptBlocks, TranscriptView } from "../src/transcript/transcript-view.tsx";
+
+const t = (key: string, params?: Record<string, string | number>) =>
+  params?.count === undefined ? key : `${key}:${params.count}`;
+
+function call(
+  name: string,
+  args: unknown,
+  response?: { response: unknown; is_error?: boolean },
+  state: ToolCallItem["state"] = response ? "success" : "running",
+  launched?: RunLaunchedStepData,
+): ToolCallItem {
+  return {
+    kind: "tool",
+    id: "tool:c1",
+    entryId: "e1",
+    responseEntryId: response ? "e2" : null,
+    callId: "c1",
+    name,
+    arguments: args,
+    lookup: false,
+    ...(response
+      ? {
+          response: {
+            type: "tool_call_response",
+            id: "c1",
+            is_error: response.is_error ?? false,
+            response: response.response,
+          },
+        }
+      : {}),
+    ...(launched ? { launched } : {}),
+    state,
+    live: false,
+  };
+}
+
+const AGENT = { scope: "@acme", name: "digest" };
+const launched = (status: string) =>
+  call("run_and_wait", AGENT, {
+    response: { id: "run_1", status, packageId: "@acme/digest" },
+  });
+/** The platform's record of `c1` launching `run_1` (a `run_launched` step). */
+const LAUNCH: RunLaunchedStepData = {
+  tool_call_id: "c1",
+  runId: "run_1",
+  spaceId: "spc_2",
+  packageId: "@acme/digest",
+};
+
+describe("runCallOf", () => {
+  it("knows a launch from its first chunk, by the platform's own tool names only", () => {
+    expect(isRunLaunchCall("run_and_wait", {})).toBe(true);
+    expect(isRunLaunchCall("x__run_and_wait", {})).toBe(false);
+    expect(isRunLaunchCall("x__invoke_operation", { operation_id: "runAgent" })).toBe(false);
+    expect(isRunLaunchCall("invoke_operation", { operation_id: "runAgent" })).toBe(true);
+    expect(isRunLaunchCall("invoke_operation", { operation_id: "runInline" })).toBe(true);
+    expect(isRunLaunchCall("invoke_operation", { operation_id: "listRuns" })).toBe(false);
+    expect(runCallOf(call("run_and_wait", AGENT))).toEqual({ runId: null, launchFailed: false });
+  });
+
+  it("reads the run a response names: its id, status, space and agent", () => {
+    const item = call(
+      "invoke_operation",
+      { operation_id: "runAgent" },
+      {
+        response: { status: 201, body: { id: "run_9", status: "pending", spaceId: "spc_2" } },
+      },
+    );
+    expect(runCallOf(item)).toEqual({
+      runId: "run_9",
+      status: "pending",
+      spaceId: "spc_2",
+      launchFailed: false,
+    });
+    // A call the platform recorded launching a run is that run, whatever its name.
+    expect(isRunCall(call("appstrate__call", {}, { response: {} }, "success", LAUNCH))).toBe(true);
+  });
+
+  it("names the run before the call returns, from the platform's record of the launch", () => {
+    expect(runCallOf(call("run_and_wait", AGENT, undefined, "running", LAUNCH))).toEqual({
+      runId: "run_1",
+      spaceId: "spc_2",
+      packageId: "@acme/digest",
+      launchFailed: false,
+    });
+    // Once there, the response is what the call says of its run.
+    const answered = call(
+      "run_and_wait",
+      AGENT,
+      { response: { id: "run_1", status: "success", spaceId: "spc_2" } },
+      "success",
+      LAUNCH,
+    );
+    expect(runCallOf(answered)).toEqual({
+      runId: "run_1",
+      status: "success",
+      spaceId: "spc_2",
+      packageId: "@acme/digest",
+      launchFailed: false,
+    });
+    // A launch that failed after its run was created still names that run.
+    const failed = call(
+      "run_and_wait",
+      AGENT,
+      { response: "timeout", is_error: true },
+      "error",
+      LAUNCH,
+    );
+    expect(runCallOf(failed)).toMatchObject({ runId: "run_1", launchFailed: false });
+  });
+
+  it("says a launch that started no run failed, and leaves every other call alone", () => {
+    const refused = call("run_and_wait", AGENT, { response: "409", is_error: true }, "error");
+    expect(runCallOf(refused)).toEqual({ runId: null, launchFailed: true });
+    // A read returning a run resource is not that run.
+    expect(runCallOf(call("get_run", {}, { response: { id: "run_x" } }))).toBeNull();
+    expect(runCallOf(call("search", {}, { response: { results: [] } }))).toBeNull();
+  });
+
+  it("names the run its arguments launch", () => {
+    expect(runCallLabel(AGENT)).toBe("@acme/digest");
+    expect(runCallLabel({ path_params: { scope: "@a", name: "b" } })).toBe("@a/b");
+    expect(runCallLabel({ manifest: { display_name: "Rapport" } })).toBe("Rapport");
+    expect(runCallLabel({})).toBeUndefined();
+  });
+
+  it("sums a run up: starting, running, its outcome, and its steps once read", () => {
+    const base = { launching: false, running: false, ended: false };
+    expect(runSummary(t, { ...base, launching: true })).toBe("run.starting");
+    expect(runSummary(t, { ...base, running: true, steps: 12 })).toBe(
+      "transcript.run.running · transcript.run.steps:12",
+    );
+    expect(runSummary(t, { ...base, status: "failed" })).toBe("run.status.failed");
+    // A stored `pending` that nothing says goes on is not « en cours ».
+    expect(runSummary(t, { ...base, status: "pending", steps: 3 })).toBe("transcript.run.steps:3");
+    expect(runSummary(t, { ...base, status: "pending", ended: true })).toBe("transcript.run.ended");
+  });
+});
+
+describe("a run among a transcript's blocks", () => {
+  it("is a block of its own, never a step of an activity", () => {
+    const entries: PublicTranscriptEntry[] = [
+      {
+        id: "1",
+        turn_id: "trn_1",
+        kind: "message",
+        role: "assistant",
+        parts: [
+          { type: "tool_call", id: "a", name: "search", arguments: {} },
+          {
+            type: "tool_call",
+            id: "b",
+            name: "invoke_operation",
+            arguments: { operation_id: "runAgent" },
+          },
+          { type: "tool_call", id: "c", name: "search", arguments: {} },
+        ],
+      },
+    ];
+    const blocks = transcriptBlocks(transcriptItems(entries, [], { running: true }), {
+      fold: true,
+    });
+    expect(blocks.map((block) => block.kind)).toEqual(["activity", "tool", "activity"]);
+  });
+
+  const launchStep = (id: string): PublicTranscriptEntry => ({
+    id,
+    turn_id: "trn_1",
+    kind: "step",
+    type: "run_launched",
+    level: "info",
+    data: { ...LAUNCH },
+  });
+  const waitCall: PublicTranscriptEntry = {
+    id: "1",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "tool_call", id: "c1", name: "run_and_wait", arguments: AGENT }],
+  };
+
+  it("gives an unanswered launch its run from the platform's record, which draws no line", () => {
+    // The record may be stored before the call's own message: it is read wherever it sits.
+    for (const entries of [
+      [waitCall, launchStep("2")],
+      [launchStep("1"), { ...waitCall, id: "2" }],
+    ]) {
+      const items = transcriptItems(entries, [], { running: true });
+      expect(items.map((item) => item.kind)).toEqual(["tool"]);
+      expect(runCallOf(items[0] as ToolCallItem)).toMatchObject({ runId: "run_1" });
+    }
+  });
+
+  it("draws a read of a run launched earlier as an ordinary call, never a second run", () => {
+    const items = transcriptItems(
+      [
+        waitCall,
+        launchStep("2"),
+        {
+          id: "3",
+          turn_id: "trn_1",
+          kind: "message",
+          role: "tool",
+          parts: [
+            {
+              type: "tool_call_response",
+              id: "c1",
+              response: { id: "run_1", status: "success" },
+              is_error: false,
+            },
+          ],
+        },
+        {
+          id: "4",
+          turn_id: "trn_1",
+          kind: "message",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool_call",
+              id: "c2",
+              name: "invoke_operation",
+              arguments: { operation_id: "getRun", path_params: { runId: "run_1" } },
+            },
+          ],
+        },
+        {
+          id: "5",
+          turn_id: "trn_1",
+          kind: "message",
+          role: "tool",
+          parts: [
+            {
+              type: "tool_call_response",
+              id: "c2",
+              response: { status: 200, body: { id: "run_1", status: "success" } },
+              is_error: false,
+            },
+          ],
+        },
+      ],
+      [],
+      { running: false },
+    );
+    const runs = items.filter((item) => item.kind === "tool" && isRunCall(item));
+    expect(runs.map((item) => (item as ToolCallItem).callId)).toEqual(["c1"]);
+    const blocks = transcriptBlocks(items, { fold: true });
+    expect(blocks.map((block) => block.kind)).toEqual(["tool", "activity"]);
+  });
+});
+
+const host: NestedRunHost = {
+  orgId: "org_1",
+  spaceId: "spc_1",
+  readPage: async () => ({ data: [], hasMore: false }),
+  runHref: ({ runId, packageId }) => `/agents/${packageId}/runs/${runId}`,
+};
+
+function render(node: React.ReactNode, withHost = true) {
+  return renderToStaticMarkup(
+    <TranscriptTextContext value={{ t, locale: "en" }}>
+      {withHost ? <NestedRunHostContext value={host}>{node}</NestedRunHostContext> : node}
+    </TranscriptTextContext>,
+  );
+}
+
+function block(
+  item: ToolCallItem,
+  open?: boolean,
+  { aroundRunning = false, status }: { aroundRunning?: boolean; status?: string } = {},
+) {
+  return (
+    <NestedRunBlock
+      item={item}
+      call={runCallOf(item)!}
+      open={open}
+      onOpenChange={() => {}}
+      aroundRunning={aroundRunning}
+      slot={status ? { status } : undefined}
+    />
+  );
+}
+
+afterEach(() => setActivityAutoOpenEnabled(false));
+
+describe("NestedRunBlock", () => {
+  it("folded, says the run and what it is at, its page one click away", () => {
+    const html = render(block(launched("running"), false, { status: "running" }));
+    expect(html).toContain("@acme/digest");
+    expect(html).toContain("transcript.run.running");
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('href="/agents/@acme/digest/runs/run_1"');
+    expect(html).toContain('data-run-id="run_1"');
+    // Nothing is read while folded.
+    expect(html).not.toContain("transcript.run.loading");
+  });
+
+  it("does not call a launch « en cours » once nothing says it goes", () => {
+    const pending = render(block(launched("pending")));
+    expect(pending).not.toContain("transcript.run.running");
+    expect(pending).not.toContain("shimmer-text");
+    const interrupted = render(
+      block({ ...call("run_and_wait", AGENT), state: "interrupted" }, undefined, {
+        aroundRunning: true,
+      }),
+    );
+    expect(interrupted).not.toContain("shimmer-text");
+    // While the transcript around it runs, a pending launch goes.
+    expect(render(block(launched("pending"), false, { aroundRunning: true }))).toContain(
+      "transcript.run.running",
+    );
+  });
+
+  it("states a settled run's outcome, a failure with its cross", () => {
+    expect(render(block(launched("success")))).toContain("run.status.success");
+    const failed = render(block(launched("failed")));
+    expect(failed).toContain("run.status.failed");
+    expect(failed).toContain("text-destructive");
+  });
+
+  it("shows a call with no response yet as a run starting, with nothing to open", () => {
+    const html = render(block(call("run_and_wait", AGENT)));
+    expect(html).toContain("run.starting");
+    expect(html).toContain("shimmer-text");
+    expect(html).not.toContain("aria-expanded");
+  });
+
+  it("draws a launch the platform recorded, before its call returns, as that run running", () => {
+    const item = call("run_and_wait", AGENT, undefined, "running", LAUNCH);
+    const html = render(block(item, undefined, { aroundRunning: true }));
+    expect(html).not.toContain("run.starting");
+    expect(html).toContain("transcript.run.running");
+    expect(html).toContain('data-run-id="run_1"');
+    // Folded on its status line, nothing read, for a reader who does not follow the work.
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("transcript.run.loading");
+    setActivityAutoOpenEnabled(true);
+    const followed = render(block(item, undefined, { aroundRunning: true }));
+    expect(followed).toContain('aria-expanded="true"');
+    expect(followed).toContain("transcript.run.loading");
+    expect(html).toContain('href="/agents/@acme/digest/runs/run_1"');
+  });
+
+  it("opened, reads the run's transcript", () => {
+    const html = render(block(launched("running"), true));
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain("transcript.run.loading");
+  });
+
+  it("opened, lays what it says on the activity rail, in the flow: no list or scroll of its own", () => {
+    const html = render(block(launched("running"), true));
+    expect(html).toMatch(
+      /ml-2 border-l pl-\[15px\]"><div[^>]*>[^<]*<span[^>]*>transcript\.run\.loading/,
+    );
+    expect(html).not.toContain('role="log"');
+    expect(html).not.toContain("overflow-y-auto");
+    expect(html).not.toContain("max-height");
+  });
+
+  it("stays folded in flight for a reader who does not follow the work, their click opening it", () => {
+    const running = render(block(launched("pending"), undefined, { status: "running" }));
+    expect(running).toContain('aria-expanded="false"');
+    expect(running).toContain("transcript.run.running");
+    expect(running).not.toContain("transcript.run.loading");
+    expect(render(block(launched("pending"), true, { status: "running" }))).toContain(
+      'aria-expanded="true"',
+    );
+  });
+
+  it("reads open while the host reports the run running, folded once it settled", () => {
+    setActivityAutoOpenEnabled(true);
+    const running = render(block(launched("pending"), undefined, { status: "running" }));
+    expect(running).toContain('aria-expanded="true"');
+    expect(running).toContain("transcript.run.loading");
+    const settled = render(block(launched("pending"), undefined, { status: "success" }));
+    expect(settled).toContain('aria-expanded="false"');
+  });
+
+  it("reads a launch open while the transcript around it runs, never from a settled one", () => {
+    setActivityAutoOpenEnabled(true);
+    expect(render(block(launched("pending"), undefined, { aroundRunning: true }))).toContain(
+      'aria-expanded="true"',
+    );
+    // A stored `pending` says nothing of the run once the transcript that launched it settled.
+    expect(render(block(launched("pending")))).toContain('aria-expanded="false"');
+    expect(render(block(launched("success"), undefined, { aroundRunning: true }))).toContain(
+      'aria-expanded="false"',
+    );
+  });
+
+  it("keeps the reader's choice over its default", () => {
+    const folded = render(block(launched("running"), false, { status: "running" }));
+    expect(folded).toContain('aria-expanded="false"');
+    expect(folded).not.toContain("transcript.run.loading");
+    expect(render(block(launched("success"), true))).toContain('aria-expanded="true"');
+  });
+
+  it("opens nothing without a host to read runs from", () => {
+    const html = render(block(launched("running"), true), false);
+    expect(html).not.toContain("aria-expanded");
+    expect(html).not.toContain("transcript.run.loading");
+  });
+
+  it("across spaces, opens a run in the space its call names, and only such a run", () => {
+    const acrossSpaces = (node: React.ReactNode) =>
+      renderToStaticMarkup(
+        <TranscriptTextContext value={{ t, locale: "en" }}>
+          <NestedRunHostContext value={{ ...host, spaceId: null }}>{node}</NestedRunHostContext>
+        </TranscriptTextContext>,
+      );
+    const named = call("run_and_wait", AGENT, {
+      response: { id: "run_1", status: "running", packageId: "@acme/digest", spaceId: "spc_2" },
+    });
+    const opened = acrossSpaces(block(named, true));
+    expect(opened).toContain('aria-expanded="true"');
+    expect(opened).toContain("transcript.run.loading");
+    expect(opened).toContain('href="/agents/@acme/digest/runs/run_1"');
+    const unnamed = acrossSpaces(block(launched("running"), true));
+    expect(unnamed).not.toContain("aria-expanded");
+    expect(unnamed).not.toContain("transcript.run.loading");
+  });
+
+  it("never opens a run inside itself: it says so instead, its page still linked", () => {
+    const html = render(
+      <OpenRunScope runId="run_1">{block(launched("running"), true)}</OpenRunScope>,
+    );
+    expect(html).toContain("transcript.run.alreadyOpen");
+    expect(html).not.toContain("transcript.run.loading");
+    expect(html).toContain('href="/agents/@acme/digest/runs/run_1"');
+  });
+
+  it("is what the shared view draws for a run call, at any depth", () => {
+    const items = transcriptItems(
+      [
+        {
+          id: "1",
+          turn_id: "trn_1",
+          kind: "message",
+          role: "assistant",
+          parts: [{ type: "tool_call", id: "c1", name: "run_and_wait", arguments: AGENT }],
+        },
+        {
+          id: "2",
+          turn_id: "trn_1",
+          kind: "message",
+          role: "tool",
+          parts: [
+            {
+              type: "tool_call_response",
+              id: "c1",
+              response: { id: "run_1", status: "success" },
+              is_error: false,
+            },
+          ],
+        },
+      ],
+      [],
+      { running: false },
+    );
+    const html = render(
+      <TranscriptView
+        blocks={transcriptBlocks(items, { fold: true })}
+        open={{ "tool:c1": true }}
+        onOpenChange={() => {}}
+        running={false}
+        aria-label="Journal"
+      />,
+    );
+    expect(html).toContain('data-run-id="run_1"');
+    expect(html).toContain("run.status.success");
+    expect(html).toContain("transcript.run.loading");
+  });
+
+  it("in a running transcript, draws a run it launched open until the reader folds it", () => {
+    const items = transcriptItems(
+      [
+        {
+          id: "1",
+          turn_id: "trn_1",
+          kind: "message",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool_call",
+              id: "c1",
+              name: "invoke_operation",
+              arguments: { operation_id: "runAgent" },
+            },
+          ],
+        },
+        {
+          id: "2",
+          turn_id: "trn_1",
+          kind: "message",
+          role: "tool",
+          parts: [
+            {
+              type: "tool_call_response",
+              id: "c1",
+              response: { status: 201, body: { id: "run_1", status: "pending" } },
+              is_error: false,
+            },
+          ],
+        },
+      ],
+      [],
+      { running: true },
+    );
+    const view = (open: Record<string, boolean>, running: boolean) =>
+      render(
+        <TranscriptView
+          blocks={transcriptBlocks(items, { fold: true })}
+          open={open}
+          onOpenChange={() => {}}
+          running={running}
+        />,
+      );
+    expect(view({}, true)).toContain('aria-expanded="false"');
+    expect(view({ "tool:c1": true }, true)).toContain('aria-expanded="true"');
+    setActivityAutoOpenEnabled(true);
+    expect(view({}, true)).toContain('aria-expanded="true"');
+    expect(view({ "tool:c1": false }, true)).toContain('aria-expanded="false"');
+    expect(view({}, false)).toContain('aria-expanded="false"');
+  });
+});
+
+describe("what an open run draws", () => {
+  const entries: PublicTranscriptEntry[] = [
+    {
+      id: "1",
+      turn_id: "trn_1",
+      kind: "message",
+      role: "system",
+      parts: [{ type: "text", content: "SYSTEM PROMPT" }],
+    },
+    { id: "2", turn_id: "trn_1", kind: "step", type: "runtime_ready", level: "info", data: {} },
+    {
+      id: "3",
+      turn_id: "trn_1",
+      kind: "message",
+      role: "user",
+      parts: [{ type: "text", content: "Lis le CRM" }],
+    },
+    {
+      id: "4",
+      turn_id: "trn_1",
+      kind: "message",
+      role: "assistant",
+      parts: [
+        { type: "reasoning", content: "Je cherche." },
+        { type: "tool_call", id: "s1", name: "search", arguments: {} },
+      ],
+    },
+    {
+      id: "5",
+      turn_id: "trn_1",
+      kind: "message",
+      role: "tool",
+      parts: [{ type: "tool_call_response", id: "s1", response: { results: [] }, is_error: false }],
+    },
+    {
+      id: "6",
+      turn_id: "trn_1",
+      kind: "message",
+      role: "assistant",
+      parts: [{ type: "text", content: "| a | b |\n|---|---|\n| **1** | 2 |" }],
+    },
+  ];
+  const items = nestedRunItems(entries, [], { running: false });
+  const lines = (markdown?: (text: string) => React.ReactNode) => {
+    const rail = (
+      <ActivityRail>
+        <TranscriptBlocks
+          blocks={transcriptBlocks(items, { fold: true })}
+          open={{}}
+          onOpenChange={() => {}}
+          running={false}
+        />
+      </ActivityRail>
+    );
+    return render(
+      markdown ? (
+        <TranscriptMarkdownContext value={markdown}>{rail}</TranscriptMarkdownContext>
+      ) : (
+        rail
+      ),
+    );
+  };
+
+  it("is what the chat draws of its turn: never the run's system or user-role messages", () => {
+    expect(items.some((item) => item.kind === "message" && item.role !== "assistant")).toBe(false);
+    expect(items.map((item) => item.kind)).toEqual(["step", "reasoning", "tool", "message"]);
+    const html = lines();
+    expect(html).not.toContain("SYSTEM PROMPT");
+    expect(html).not.toContain("Lis le CRM");
+    // Its activity on the rail, as an activity's steps sit on theirs.
+    expect(html).toContain("ml-2 border-l pl-[15px]");
+    expect(html).toContain("transcript.step.runtime_ready");
+  });
+
+  it("draws the model's text through the host's markdown, as written without one", () => {
+    const html = lines((text) => <div data-markdown="">{text}</div>);
+    expect(html).toContain('<div data-markdown="">| a | b |');
+    expect(html).not.toContain("whitespace-pre-wrap");
+    expect(lines()).toContain("whitespace-pre-wrap");
+  });
+});

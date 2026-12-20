@@ -12,16 +12,19 @@ import { useSheetOpens } from "../../hooks/use-sheet-opens";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useCurrentSpaceId, useSheetPath } from "../../hooks/use-scope";
 import { activationGate, runsIn } from "../../lib/catalogue-gates";
+import type { OffHere } from "../../lib/package-availability";
 import { deedEntry, type SpaceDeed } from "../space-deed";
 import type { PackageMenuEntry } from "./package-menu";
 
 /**
  * « Activer » / « Désactiver » on a package's Studio page: they switch the placement of the working
  * space, as the served verdict there allows (`activationGate`). Activating may lead to the sheet's
- * « Accès » first (`usePackageActivation`). Under « Tous les espaces » the sheet's « Accès » tab
- * decides every space at once: both give way to `manageAccess`, a link to it.
+ * « Accès » first (`usePackageActivation`). `off` is what the page's band (`PackageOffHereAlert`)
+ * says: where it says one, « Activer » is the band's button, never repeated here. Under « Tous les
+ * espaces » the sheet's « Accès » tab decides every space at once: both give way to `manageAccess`,
+ * a link to it.
  */
-export function usePlacementDeeds(packageId: string) {
+export function usePlacementDeeds(packageId: string, off: OffHere) {
   const activation = usePackageActivation(packageId);
   const { data: library } = useCatalogueLibrary();
   const setActive = useSetPackageActive();
@@ -34,7 +37,7 @@ export function usePlacementDeeds(packageId: string) {
     !!row && !!spaceId && runsIn(row, spaceId) && activationGate(row, spaceId, false).allowed;
 
   const activate: SpaceDeed = {
-    offered: !spanning && activation.mayActivate,
+    offered: !spanning && off === null && activation.mayActivate,
     disabled: activation.pending,
     onSelect: () => activation.activate(),
   };

@@ -2,8 +2,7 @@
 
 /** File-backed package validation/import and MCP runtime discovery tools. */
 
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import type { AppstrateToolDefinition, CallToolResult, Tool } from "@appstrate/mcp-transport";
 import { parseFileUri, fileUri } from "@appstrate/core/file-uri";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { MCP_SERVER_RUNTIME_CAPABILITIES, MCP_SERVER_RUNTIMES } from "@appstrate/core/mcp-server";
@@ -299,14 +298,8 @@ function runtimeManifestTemplate(runtime: (typeof MCP_SERVER_RUNTIMES)[number]) 
         mcp_config: { command, args },
       },
     },
-    ...(runtime === "bun"
-      ? {
-          _meta: {
-            "dev.appstrate/mcp-server": {
-              runtime: MCP_SERVER_RUNTIME_CAPABILITIES.bun.runtimeOverride,
-            },
-          },
-        }
+    ...("runtimeOverride" in capability && capability.runtimeOverride
+      ? { _meta: { "dev.appstrate/mcp-server": { runtime: capability.runtimeOverride } } }
       : {}),
   };
 }

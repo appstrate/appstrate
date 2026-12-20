@@ -5,7 +5,7 @@
  * joined onto their routes' guards, so the index and tools read the enforcing table.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@appstrate/mcp-transport";
 import { getPlatformOperations, type PlatformOperations } from "../../lib/platform-app.ts";
 import { isGranted, type RouteRequirement } from "../../lib/route-requirements.ts";
 import type { OperationSpaceScope } from "../../lib/operation-space.ts";
@@ -115,8 +115,8 @@ const SERVED_SKILLS_PATHS: ReadonlySet<string> = new Set([
   "/api/packages/skills/served/archive",
 ]);
 
-/** The run MCP server's two mounts: an MCP transport, driven by the sidecar or the remote host. */
-const RUN_TOOLS_MCP_PATHS: ReadonlySet<string> = new Set(["/internal/mcp", "/api/runs/{id}/mcp"]);
+/** The run MCP server's mount: an MCP transport, driven by the host of a remote run. */
+const RUN_TOOLS_MCP_PATHS: ReadonlySet<string> = new Set(["/api/runs/{id}/mcp"]);
 
 /**
  * Kept out of the catalog: the MCP module's own routes and the transport's RFC

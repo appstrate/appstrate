@@ -3,8 +3,7 @@
 /** `presentTools`: the presentation a tool knows of its call, never over what its handler stamped. */
 
 import { describe, it, expect } from "bun:test";
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import type { AppstrateToolDefinition, CallToolResult, Tool } from "@appstrate/mcp-transport";
 import {
   readToolPresentation,
   type PresentationSubject,
@@ -13,7 +12,7 @@ import {
 import { getCatalog } from "../../../../src/modules/mcp/catalog.ts";
 import { collectModuleOpenApi } from "../../../../../../scripts/lib/module-openapi.ts";
 import { presentTools, withPresentation } from "../../../../src/modules/mcp/presentation.ts";
-import { manifestIcons } from "../../../../src/modules/mcp/tool-icons.ts";
+import { manifestIcons } from "../../../../src/services/tool-presentation.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 
 // The catalog reads the platform app's operations.

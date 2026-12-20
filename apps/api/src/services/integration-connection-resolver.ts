@@ -46,6 +46,7 @@ import {
   displayAccountId,
   resolveEffectiveToolSelection,
   expandScopesGranted,
+  getIntegrationSourceKind,
   missingScopesForConnection,
   partitionScopesByAuthCatalog,
   scopesNotCovered,
@@ -92,6 +93,7 @@ import {
 import { listSpaceDefaultsForResolver } from "./space-integration-defaults-service.ts";
 import type { DefaultState } from "./defaults-in-force.ts";
 import { listActiveIntegrationIds, listReachableConnections } from "./integration-connections.ts";
+import { getSandboxBackend } from "./orchestrator/sandbox-backends.ts";
 import { pinsBindingActor } from "./admin-pins-in-force.ts";
 
 // ─────────────────────────────────── Types ────────────────────────────────────
@@ -126,6 +128,12 @@ export interface IntegrationRequirement {
   requiredAuthKey?: string;
   /** Effective selection (`tools[]`, else `default_tools`); absent → any auth serves it. */
   effectiveTools?: readonly string[] | "*";
+  /**
+   * A read of the server that calls no tool: its listing or its identity. Served without a
+   * credential under the optional-connection rule ({@link servedWithoutConnection}), as an MCP
+   * client sends without a token and reads a 200 or a 401.
+   */
+  serverRead?: boolean;
 }
 
 /**
@@ -187,6 +195,21 @@ function isInert(req: IntegrationRequirement): boolean {
   return (
     !req.required && !req.hasSelectedTools && req.agentScopes.length === 0 && !req.hasMandatoryAuth
   );
+}
+
+/**
+ * What a run does with an integration on the cascade's verdict `bound` (its entry of the
+ * resolution, `undefined` when the cascade gave it none) and whether its effective selection
+ * exposes a tool: `carried` when a set binds it, or when it needs no verdict and has a tool to start
+ * (an unauthenticated integration, AFPS §7.2); `unbound` on an empty set (nothing to bind, or
+ * switched off in the space); `inert` with no verdict and no tool.
+ */
+export function cascadeVerdict(
+  bound: readonly ResolvedConnection[] | undefined,
+  exposesTools: boolean,
+): "carried" | "unbound" | "inert" {
+  if (bound === undefined) return exposesTools ? "carried" : "inert";
+  return bound.length === 0 ? "unbound" : "carried";
 }
 
 /** Applies the rule (file header) per integration. */
@@ -308,6 +331,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
       actorEndUserId: input.actorEndUserId ?? null,
       noFallback: input.noFallback,
       noServeWithoutConnection: input.noServeWithoutConnection,
+      serverRead: req.serverRead,
       auth,
       ...(availableAuthKeys ? { availableAuthKeys } : {}),
     });
@@ -347,6 +371,8 @@ interface ResolveOneArgs {
   actorEndUserId: string | null;
   noFallback?: boolean;
   noServeWithoutConnection?: boolean;
+  /** {@link IntegrationRequirement.serverRead} */
+  serverRead?: boolean;
   /** Already applied to the candidates; kept to name the connect target on `not_connected`. */
   auth: AuthFilter;
   /** Set when the dep's `auth_key` filtered out every live row: the auths those rows use. */
@@ -542,14 +568,16 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
 }
 
 /**
- * THE optional-connection rule: no `auth_key` required, no candidate at all, own or shared, and a
- * selection that is not only `api_call`/`api_upload` tools (each always injects a connection). A
- * choice to make, a connection to reconnect or a layer's `[]` (any explicit layer) never falls back.
+ * THE optional-connection rule: an optional connection, or a server read of any integration
+ * ({@link IntegrationRequirement.serverRead}); no `auth_key` required, no candidate at all, own or
+ * shared, and a selection that is not only `api_call`/`api_upload` tools (each always injects a
+ * connection). A choice to make, a connection to reconnect or a layer's `[]` (any explicit layer)
+ * never falls back.
  */
 function servedWithoutConnection(args: ResolveOneArgs): boolean {
   return (
     !args.noServeWithoutConnection &&
-    isConnectionOptional(args.manifest) &&
+    (args.serverRead === true || isConnectionOptional(args.manifest)) &&
     args.auth.requiredAuthKey === undefined &&
     args.candidates.length === 0 &&
     !selectsOnlyApiCallTools(args.manifest, args.agentTools)
@@ -1129,6 +1157,33 @@ export async function integrationsResolvedForRun(
   return requirements.filter((req) => !isInert(req)).map((req) => req.integrationId);
 }
 
+/**
+ * Whether a run of `agentManifest` needs a sandbox this instance does not have: it has no sandbox
+ * backend, and the run carries an integration with a local source on the run cascade's
+ * `resolution` ({@link cascadeVerdict}: bound, or needing no connection, and active in the
+ * space). One the cascade refuses carries nothing (its refusal is the launch's answer). Read off
+ * the manifests `manifestCache` holds (the run's frozen ones); no connection is read, no
+ * credential decrypted.
+ */
+export async function sandboxMissingFor(
+  agentManifest: Record<string, unknown>,
+  resolution: {
+    resolved: ResolvedConnectionMap | null;
+    errors?: readonly Pick<ConnectionResolutionError, "integrationId">[];
+  },
+  manifestCache?: IntegrationManifestCache,
+): Promise<boolean> {
+  if (getSandboxBackend() !== null) return false;
+  const refused = new Set(resolution.errors?.map((e) => e.integrationId));
+  const requirements = await requirementsOf(agentManifest, manifestCache);
+  return requirements.some(
+    (req) =>
+      !refused.has(req.integrationId) &&
+      getIntegrationSourceKind(req.manifest) === "local" &&
+      cascadeVerdict(resolution.resolved?.[req.integrationId], req.hasSelectedTools) === "carried",
+  );
+}
+
 export async function resolveConnectionsForRun(
   input: ResolveConnectionsForRunInput,
 ): Promise<ConnectionResolutionResult> {
@@ -1184,14 +1239,24 @@ export function missingIntegrationConnection(
   });
 }
 
+/**
+ * An integration a run serves without a credential, with what a server asking for one is
+ * answered: the connect item (`upstream_connection_required`) and its auth's scope catalog.
+ */
+export interface ServedWithoutConnection {
+  integrationId: string;
+  connect: ResolutionFieldError;
+  auth: { scope_catalog?: readonly { value: string }[] } | undefined;
+}
+
 type ResolveRunConnectionsOutcome =
   | {
       ok: true;
       resolved: ResolvedConnectionMap | null;
       /** One per warning: `[]` of `resolved`, or served without a credential. */
       integrationsUnbound: RunIntegrationUnbound[];
-      /** The integrations served without a credential, for the spawn resolver. */
-      servedWithoutConnection: string[];
+      /** The integrations served without a credential: the spawn resolver's and the run loop's. */
+      servedWithoutConnection: ServedWithoutConnection[];
     }
   | { ok: false; error: ApiError };
 
@@ -1200,7 +1265,9 @@ export async function resolveRunConnectionsOrError(
   input: ResolveConnectionsForRunInput,
   versionRef: string,
 ): Promise<ResolveRunConnectionsOutcome> {
-  const resolution = await resolveConnectionsForRun(input);
+  // Kept to read the manifests the resolution loaded, for the auths of the ones served without.
+  const manifestCache = input.manifestCache ?? new Map();
+  const resolution = await resolveConnectionsForRun({ ...input, manifestCache });
   if (resolution.errors.length > 0) {
     return {
       ok: false,
@@ -1220,7 +1287,19 @@ export async function resolveRunConnectionsOrError(
     ok: true,
     resolved,
     integrationsUnbound,
-    servedWithoutConnection: resolution.servedWithoutConnection.map((item) => item.integrationId),
+    servedWithoutConnection: await Promise.all(
+      resolution.servedWithoutConnection.map(async (item) => {
+        const loaded = await fetchIntegrationManifest(item.integrationId, manifestCache);
+        return {
+          integrationId: item.integrationId,
+          connect: translateResolutionError(item),
+          auth:
+            loaded.ok && item.authKey !== undefined
+              ? loaded.manifest.auths?.[item.authKey]
+              : undefined,
+        };
+      }),
+    ),
   };
 }
 

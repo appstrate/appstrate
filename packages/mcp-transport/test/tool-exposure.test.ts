@@ -9,10 +9,10 @@ import {
   MAX_PARAMETER_DESCRIPTION_BYTES,
   MAX_SCHEMA_SERIALISED_BYTES,
   TOOL_INTEGRATION_META_KEY,
-  type Tool,
+  type AppstrateTool,
 } from "../src/index.ts";
 
-const tool = (name: string, extra: Partial<Tool> = {}): Tool => ({
+const tool = (name: string, extra: Partial<AppstrateTool> = {}): AppstrateTool => ({
   name,
   description: `Tool ${name}`,
   inputSchema: { type: "object" },
@@ -44,7 +44,10 @@ describe("exposeTool", () => {
     const big = { type: "object", properties };
     const exposed = exposeTool(tool("a", { description: "hi\u200Bthere" }), free);
     expect("descriptor" in exposed && exposed.descriptor.description).toBe("hithere");
-    const reduced = exposeTool(tool("a", { inputSchema: big as Tool["inputSchema"] }), free);
+    const reduced = exposeTool(
+      tool("a", { inputSchema: big as AppstrateTool["inputSchema"] }),
+      free,
+    );
     if (!("descriptor" in reduced)) throw new Error("not exposed");
     expect(reduced.reduced).toEqual(["schema_documentation", "input_schema"]);
     expect(reduced.descriptor.name).toBe("docs__a");

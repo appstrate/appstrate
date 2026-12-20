@@ -137,10 +137,9 @@ What happens under the hood:
 > a space by its id: `granted_in` in results, and the bracketed ids in the
 > operation index (`createAgent [spc_…]`). Names appear in prose only, such as
 > `Available in: …` on a tool. A `resources/read` of an `appfile://` link needs
-> no argument: the file's own space is used. A file you cannot reach is, on
-> the 2025 revision, the JSON-RPC error `-32002` (resource not found) and, on
-> 2026-07-28, `-32602` with `data.uri`, as each revision specifies; a malformed
-> URI is `-32602`.
+> no argument: the file's own space is used. A file you cannot reach is the
+> JSON-RPC error `-32602` with `data.uri` (resource not found), on both
+> revisions; a malformed URI is `-32602` too.
 >
 > A refused tool call is a tool result with `isError: true` whose text is JSON
 > `{ code, error, … }`, not a JSON-RPC error. `missing_argument`,
@@ -314,8 +313,8 @@ settings).
   Within that total, a file of any size is served.
 - **Errors.** `skills/get` answers `-32602` for a URI that names no skill you
   may read; `resources/read` answers, for a `skill://` URI that names no file you
-  may read, `-32002` on the 2025 revision and `-32602` (with `data.uri`) on
-  2026-07-28, as each revision specifies.
+  may read, `-32602` with `data.uri` (resource not found), on both
+  revisions.
 - **A skill the chat turn injected.** Outside `skills:read`, the chat turn's
   own bearer reads a skill its prompt injected, at the definition injected (a
   draft only at the `lock_version` injected, else `-32600` with
@@ -627,8 +626,9 @@ role. Runs keep their connections there:
   result is cut so that its JSON stays within 256 KiB: a text block that does
   not fit whole is cut on a character boundary (its text alone) and marked, any
   other block that does not fit is replaced by a note while one fits, a closing
-  note counts what was cut or dropped, and `_meta["dev.appstrate/truncated"]`
-  is `true`. The server's JSON-RPC error -32602 (Invalid params: your
+  note counts what was cut or dropped, `_meta["dev.appstrate/truncated"]`
+  is `true`, and `_meta["dev.appstrate/result-note"]` repeats the closing note.
+  The server's JSON-RPC error -32602 (Invalid params: your
   arguments or the tool name) answered to the `tools/call` is
   `422 upstream_invalid_params`; any other, the same code answered to the
   handshake included, is `upstream_mcp_error`, both with its `mcp_error.code` and `message` (the
@@ -671,8 +671,10 @@ role. Runs keep their connections there:
   entry per request, in order. An
   entry with `status` is the upstream's own answer, whatever the status, with a
   few response headers and a text `body` cut at `max_response_bytes` (32 KiB by
-  default) and marked `truncated`; a non-text body is replaced by its size. All
-  bodies of one result share a 256 KiB budget. A 3xx whose `Location` is outside
+  default, at most 256 KiB) and marked `truncated`; a non-text body is replaced
+  by its size. All bodies of one result share a 256 KiB budget. The result's
+  `note` says what was cut, and what to do about it, and the same sentences are
+  under `_meta["dev.appstrate/result-note"]`. A 3xx whose `Location` is outside
   the connection's `authorized_uris` is returned as is, not followed (unless the
   request fills in a credential `{{field}}`): fetch that `Location` yourself
   right away, since such signed URLs expire fast (1 minute for GitHub Actions
@@ -683,6 +685,11 @@ role. Runs keep their connections there:
   stop the others. The result is `isError` only when no request succeeded.
 - **Sessions.** Pass a previous result's `session_id` to keep the cookies the
   upstream set; omit it to start a session.
+- **The platform's own chat.** These numbers are an MCP client's. The
+  dashboard's chat, recognised by the bearer the platform mints for it and
+  never by anything a client sends, receives larger results, which it keeps
+  out of its model's context and reads in pieces: see
+  `docs/site/using-appstrate/chat.mdx`, "Large tool results".
 
 The `{ns}__api_call` of `call_integration_tool` and a run's `{ns}__api_call` share their name and role, not
 their schema: a run has a workspace (`fromFile`, `responseMode.toFile`,

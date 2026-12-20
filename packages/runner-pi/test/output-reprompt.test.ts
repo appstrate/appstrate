@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { installSessionBridge, maybeRepromptForOutput } from "../src/pi-runner.ts";
+import { driveRunTranscript, maybeRepromptForOutput } from "../src/pi-runner.ts";
 import {
   createCaptureSink,
   createFakeSession,
@@ -20,6 +20,7 @@ import {
   makeContext,
   makeTestBundle,
   ScriptedPiRunner,
+  stepsOf,
   type FakeSession,
 } from "./helpers.ts";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
@@ -27,10 +28,9 @@ import type { RunEvent } from "@appstrate/afps-runtime/types";
 const RUN_ID = "run_reprompt_test";
 const STUB_BUNDLE = makeTestBundle(makeBundlePackage("@test/stub", "0.0.0", "agent", {}));
 
-/** Simulate one settled assistant turn: append the message, then fire message_end. */
-function endTurn(session: FakeSession, msg: unknown): void {
-  session.pushMessage(msg);
-  session.emit({ type: "message_end" });
+/** Simulate one settled assistant turn. */
+function endTurn(session: FakeSession, msg: Record<string, unknown>): void {
+  session.endMessage(msg);
 }
 
 /** Successful `output` tool call — the early stop. */
@@ -38,27 +38,23 @@ function callOutput(session: FakeSession): void {
   session.emit({ type: "tool_execution_end", toolName: "output", result: "ok" });
 }
 
-function repromptEvents(events: RunEvent[]): RunEvent[] {
-  return events.filter(
-    (e) => (e.data as { event?: string } | undefined)?.event === "output_reprompt",
-  );
+function repromptEvents(events: RunEvent[]) {
+  return stepsOf(events, "reprompt");
 }
 
 describe("maybeRepromptForOutput — guards", () => {
   it("does NOT re-prompt when the agent already called output", async () => {
     const sink = createInternalCapture();
     const session = createFakeSession();
-    const bridge = installSessionBridge(session, sink, RUN_ID, { outputRequired: true });
+    const driver = driveRunTranscript(session, sink, RUN_ID, { outputRequired: true });
 
     callOutput(session);
     endTurn(session, { role: "assistant", stopReason: "stop", content: [] });
 
     const reprompted = await maybeRepromptForOutput({
       session,
-      bridge,
+      driver,
       outputRequired: true,
-      sink,
-      runId: RUN_ID,
     });
 
     expect(reprompted).toBe(false);
@@ -69,26 +65,24 @@ describe("maybeRepromptForOutput — guards", () => {
   it("does NOT re-prompt when the run owes no `output` (agent declares no output schema)", async () => {
     const sink = createInternalCapture();
     const session = createFakeSession();
-    const bridge = installSessionBridge(session, sink, RUN_ID);
+    const driver = driveRunTranscript(session, sink, RUN_ID);
 
     endTurn(session, { role: "assistant", stopReason: "stop", content: [] });
 
     const reprompted = await maybeRepromptForOutput({
       session,
-      bridge,
+      driver,
       outputRequired: false,
-      sink,
-      runId: RUN_ID,
     });
 
     expect(reprompted).toBe(false);
     expect(session.prompts).toHaveLength(0);
   });
 
-  it("re-prompts exactly once, with a warn-level `output_reprompt` breadcrumb, on a clean finish without output", async () => {
+  it("re-prompts exactly once, with a `reprompt` step, on a clean finish without output", async () => {
     const sink = createInternalCapture();
     const session = createFakeSession();
-    const bridge = installSessionBridge(session, sink, RUN_ID, { outputRequired: true });
+    const driver = driveRunTranscript(session, sink, RUN_ID, { outputRequired: true });
 
     endTurn(session, {
       role: "assistant",
@@ -98,11 +92,8 @@ describe("maybeRepromptForOutput — guards", () => {
 
     const reprompted = await maybeRepromptForOutput({
       session,
-      bridge,
+      driver,
       outputRequired: true,
-      sink,
-      runId: RUN_ID,
-      now: () => 1234,
     });
 
     expect(reprompted).toBe(true);
@@ -111,19 +102,18 @@ describe("maybeRepromptForOutput — guards", () => {
 
     const breadcrumbs = repromptEvents(sink.events);
     expect(breadcrumbs).toHaveLength(1);
-    expect(breadcrumbs[0]).toMatchObject({
-      type: "appstrate.progress",
-      runId: RUN_ID,
+    expect(breadcrumbs[0]).toEqual({
+      kind: "step",
+      type: "reprompt",
       level: "warn",
-      timestamp: 1234,
-      data: { event: "output_reprompt" },
+      data: { message: session.prompts[0], attempt: 1, max_attempts: 1 },
     });
   });
 
   it("does NOT re-prompt a cancelled run (abort signal already fired)", async () => {
     const sink = createInternalCapture();
     const session = createFakeSession();
-    const bridge = installSessionBridge(session, sink, RUN_ID, { outputRequired: true });
+    const driver = driveRunTranscript(session, sink, RUN_ID, { outputRequired: true });
 
     endTurn(session, { role: "assistant", stopReason: "stop", content: [] });
 
@@ -132,10 +122,8 @@ describe("maybeRepromptForOutput — guards", () => {
 
     const reprompted = await maybeRepromptForOutput({
       session,
-      bridge,
+      driver,
       outputRequired: true,
-      sink,
-      runId: RUN_ID,
       signal: controller.signal,
     });
 
@@ -147,7 +135,7 @@ describe("maybeRepromptForOutput — guards", () => {
   it("does NOT re-prompt a session whose last turn ended aborted (no `output` completed)", async () => {
     const sink = createInternalCapture();
     const session = createFakeSession();
-    const bridge = installSessionBridge(session, sink, RUN_ID, { outputRequired: true });
+    const driver = driveRunTranscript(session, sink, RUN_ID, { outputRequired: true });
 
     endTurn(session, {
       role: "assistant",
@@ -158,10 +146,8 @@ describe("maybeRepromptForOutput — guards", () => {
 
     const reprompted = await maybeRepromptForOutput({
       session,
-      bridge,
+      driver,
       outputRequired: true,
-      sink,
-      runId: RUN_ID,
     });
 
     expect(reprompted).toBe(false);
@@ -171,7 +157,7 @@ describe("maybeRepromptForOutput — guards", () => {
   it("does NOT re-prompt a session whose last turn ended in a provider error", async () => {
     const sink = createInternalCapture();
     const session = createFakeSession();
-    const bridge = installSessionBridge(session, sink, RUN_ID, { outputRequired: true });
+    const driver = driveRunTranscript(session, sink, RUN_ID, { outputRequired: true });
 
     endTurn(session, {
       role: "assistant",
@@ -182,10 +168,8 @@ describe("maybeRepromptForOutput — guards", () => {
 
     const reprompted = await maybeRepromptForOutput({
       session,
-      bridge,
+      driver,
       outputRequired: true,
-      sink,
-      runId: RUN_ID,
     });
 
     expect(reprompted).toBe(false);
@@ -195,7 +179,7 @@ describe("maybeRepromptForOutput — guards", () => {
   it("propagates a cancellation raised DURING the corrective turn", async () => {
     const sink = createInternalCapture();
     const session = createFakeSession();
-    const bridge = installSessionBridge(session, sink, RUN_ID, { outputRequired: true });
+    const driver = driveRunTranscript(session, sink, RUN_ID, { outputRequired: true });
 
     endTurn(session, { role: "assistant", stopReason: "stop", content: [] });
 
@@ -207,11 +191,9 @@ describe("maybeRepromptForOutput — guards", () => {
     await expect(
       maybeRepromptForOutput({
         session,
-        bridge,
+        driver,
         outputRequired: true,
-        sink,
-        runId: RUN_ID,
-        race: (promise) => Promise.race([promise, rejection]) as typeof promise,
+        prompt: (text) => Promise.race([session.prompt(text), rejection]),
       }),
     ).rejects.toThrow("Run cancelled");
   });
@@ -221,16 +203,14 @@ describe("maybeRepromptForOutput — corrective turn is restricted to `output` +
   it("exposes ONLY `output` and `read` on the corrective turn, and narrows before prompting", async () => {
     const sink = createInternalCapture();
     const session = createFakeSession();
-    const bridge = installSessionBridge(session, sink, RUN_ID, { outputRequired: true });
+    const driver = driveRunTranscript(session, sink, RUN_ID, { outputRequired: true });
 
     endTurn(session, { role: "assistant", stopReason: "stop", content: [] });
 
     const reprompted = await maybeRepromptForOutput({
       session,
-      bridge,
+      driver,
       outputRequired: true,
-      sink,
-      runId: RUN_ID,
     });
 
     expect(reprompted).toBe(true);
@@ -248,16 +228,14 @@ describe("maybeRepromptForOutput — corrective turn is restricted to `output` +
   it("tells the model it may re-read its own files — never forbids the one tool it grants", async () => {
     const sink = createInternalCapture();
     const session = createFakeSession();
-    const bridge = installSessionBridge(session, sink, RUN_ID, { outputRequired: true });
+    const driver = driveRunTranscript(session, sink, RUN_ID, { outputRequired: true });
 
     endTurn(session, { role: "assistant", stopReason: "stop", content: [] });
 
     await maybeRepromptForOutput({
       session,
-      bridge,
+      driver,
       outputRequired: true,
-      sink,
-      runId: RUN_ID,
     });
 
     const instruction = session.prompts[0] ?? "";
@@ -274,16 +252,14 @@ describe("maybeRepromptForOutput — corrective turn is restricted to `output` +
     // but asking for a name that cannot resolve hides which tools the turn
     // really got. Narrowing must still happen — `output` is what matters.
     const session = createFakeSession({ toolRegistry: ["bash", "edit", "write", "output"] });
-    const bridge = installSessionBridge(session, sink, RUN_ID, { outputRequired: true });
+    const driver = driveRunTranscript(session, sink, RUN_ID, { outputRequired: true });
 
     endTurn(session, { role: "assistant", stopReason: "stop", content: [] });
 
     const reprompted = await maybeRepromptForOutput({
       session,
-      bridge,
+      driver,
       outputRequired: true,
-      sink,
-      runId: RUN_ID,
     });
 
     expect(reprompted).toBe(true);
@@ -299,16 +275,14 @@ describe("maybeRepromptForOutput — corrective turn is restricted to `output` +
     // nothing), so the turn must go out unrestricted and let the platform's
     // finalize-time validation stay the fallback.
     const session = createFakeSession({ toolRegistry: ["read", "bash", "edit", "write"] });
-    const bridge = installSessionBridge(session, sink, RUN_ID, { outputRequired: true });
+    const driver = driveRunTranscript(session, sink, RUN_ID, { outputRequired: true });
 
     endTurn(session, { role: "assistant", stopReason: "stop", content: [] });
 
     const reprompted = await maybeRepromptForOutput({
       session,
-      bridge,
+      driver,
       outputRequired: true,
-      sink,
-      runId: RUN_ID,
     });
 
     expect(reprompted).toBe(true);
@@ -322,17 +296,15 @@ describe("maybeRepromptForOutput — corrective turn is restricted to `output` +
   it("leaves the tool set untouched when a guard declines the corrective turn", async () => {
     const sink = createInternalCapture();
     const session = createFakeSession();
-    const bridge = installSessionBridge(session, sink, RUN_ID, { outputRequired: true });
+    const driver = driveRunTranscript(session, sink, RUN_ID, { outputRequired: true });
 
     callOutput(session);
     endTurn(session, { role: "assistant", stopReason: "stop", content: [] });
 
     const reprompted = await maybeRepromptForOutput({
       session,
-      bridge,
+      driver,
       outputRequired: true,
-      sink,
-      runId: RUN_ID,
     });
 
     expect(reprompted).toBe(false);
@@ -426,5 +398,35 @@ describe("PiRunner.run — missing-output re-prompt end to end", () => {
 
     expect(repromptEvents(sink.events)).toHaveLength(0);
     expect(sink.finalized?.status).toBe("success");
+  });
+});
+
+describe("maybeRepromptForOutput — a workspace reached through a port", () => {
+  async function reprompt(readTool: string | null, toolRegistry: string[]) {
+    const sink = createInternalCapture();
+    const session = createFakeSession({ toolRegistry });
+    const driver = driveRunTranscript(session, sink, RUN_ID, { outputRequired: true });
+    endTurn(session, { role: "assistant", stopReason: "stop", content: [] });
+    await maybeRepromptForOutput({
+      session,
+      driver,
+      outputRequired: true,
+      readTool,
+    });
+    return session;
+  }
+
+  it("grants and names the sandbox's read tool instead of Pi's `read`", async () => {
+    const session = await reprompt("sandbox__read", ["output", "sandbox__read", "sandbox__exec"]);
+    expect(session.activeTools).toEqual(["output", "sandbox__read"]);
+    expect(session.prompts[0]).toContain("`sandbox__read`");
+    expect(session.prompts[0]).not.toContain("`read`");
+  });
+
+  it("grants `output` alone, and offers no read, when the agent has no read tool", async () => {
+    const session = await reprompt(null, ["output", "sandbox__exec"]);
+    expect(session.activeTools).toEqual(["output"]);
+    expect(session.prompts[0]).not.toContain("re-open files");
+    expect(session.prompts[0]).toContain("Do not call any other tool");
   });
 });

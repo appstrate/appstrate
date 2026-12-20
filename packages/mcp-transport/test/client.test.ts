@@ -2,9 +2,7 @@
 
 /**
  * Tests for `createMcpHttpClient` + `wrapClient`. The HTTP transport is
- * exercised against a Hono app running an `WebStandardStreamableHTTPServerTransport`
- * — this is the exact same shape the sidecar mounts in production, so
- * any regression here is also a regression at the sidecar boundary.
+ * exercised against a stateless 2025-era server (`legacyMcpHandler`).
  *
  * The `wrapClient` surface (cancellation + timeout threading) is
  * exercised against the in-process pair, which uses `InMemoryTransport`
@@ -12,17 +10,14 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import {
   createInProcessPair,
   createMcpHttpClient,
-  createMcpServer,
   wrapClient,
   type AppstrateToolDefinition,
 } from "../src/index.ts";
+import { handlerFetch, legacyMcpHandler } from "../src/testing.ts";
 
 function echoTool(): AppstrateToolDefinition {
   return {
@@ -61,38 +56,16 @@ function slowTool(): AppstrateToolDefinition {
   };
 }
 
-/**
- * Build a fetch shim that mounts a sidecar-shaped /mcp endpoint without
- * pulling in Hono — the test code path is identical: Request in,
- * Response out, fresh transport per request to satisfy the SDK's
- * stateless-mode invariant.
- */
 function mountStandalone(tools: AppstrateToolDefinition[]): {
   fetch: typeof fetch;
   url: URL;
 } {
-  const handler = async (request: Request): Promise<Response> => {
-    const server = createMcpServer(tools, { name: "test", version: "0.0.0" });
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-      enableDnsRebindingProtection: false,
-    });
-    try {
-      await server.connect(transport);
-      return await transport.handleRequest(request);
-    } finally {
-      await transport.close();
-      await server.close();
-    }
+  return {
+    fetch: handlerFetch(
+      legacyMcpHandler({ tools, serverInfo: { name: "test", version: "0.0.0" } }),
+    ),
+    url: new URL("http://test.invalid/mcp"),
   };
-
-  const fetcher: typeof fetch = ((req: Request | string | URL, init?: RequestInit) => {
-    const request = req instanceof Request ? req : new Request(req as string, init);
-    return handler(request);
-  }) as typeof fetch;
-
-  return { fetch: fetcher, url: new URL("http://test.invalid/mcp") };
 }
 
 describe("createMcpHttpClient", () => {
@@ -158,11 +131,9 @@ describe("createMcpHttpClient", () => {
 });
 
 /**
- * `options.signal` used to be read ONLY inside `connectWithRetry`, so the
- * single-shot path — the one every in-process caller takes, chat included —
- * ignored it outright. A wedged server then held the handshake for the SDK's
- * full 60 s `DEFAULT_REQUEST_TIMEOUT_MSEC` with the caller's own deadline and
- * its stop button both inert, and the caller had no way to tell it was stuck.
+ * `options.signal` bounds the handshake: without it a wedged server holds the
+ * connect for the SDK's full 60 s `DEFAULT_REQUEST_TIMEOUT_MSEC`, with the
+ * caller's own deadline and its stop button both inert.
  *
  * Each case below gets its own short timeout: on the unfixed code they do not
  * fail, they HANG, and a suite-length wedge buries the signal.
@@ -177,7 +148,7 @@ describe("createMcpHttpClient — connect cancellation", () => {
     }) as typeof fetch;
   }
 
-  it("single-shot: an abort mid-handshake unwinds the connect", async () => {
+  it("an abort mid-handshake unwinds the connect", async () => {
     const { url } = mountStandalone([echoTool()]);
     const ac = new AbortController();
     let reached = false;
@@ -203,7 +174,7 @@ describe("createMcpHttpClient — connect cancellation", () => {
     expect(caught).toBeInstanceOf(Error);
   }, 2_000);
 
-  it("single-shot: an already-aborted signal never opens the handshake", async () => {
+  it("an already-aborted signal never opens the handshake", async () => {
     const { url } = mountStandalone([echoTool()]);
     const ac = new AbortController();
     ac.abort(new Error("already gone"));
@@ -222,30 +193,6 @@ describe("createMcpHttpClient — connect cancellation", () => {
     }
     expect(caught).toBeInstanceOf(Error);
     expect(reached).toBe(false);
-  }, 2_000);
-
-  it("retry path: an abort DURING an attempt does not wait the attempt out", async () => {
-    // The loop only ever checked `signal.aborted` between attempts, so a
-    // handshake that wedges made the retry deadline — not the caller's abort —
-    // the effective bound.
-    const { url } = mountStandalone([echoTool()]);
-    const ac = new AbortController();
-    const connecting = createMcpHttpClient(url, {
-      fetch: wedgedFetch(),
-      signal: ac.signal,
-      retry: { deadlineMs: 60_000, baseMs: 1, capMs: 5 },
-    });
-
-    await new Promise((r) => setTimeout(r, 20));
-    ac.abort(new Error("caller gave up"));
-
-    let caught: unknown;
-    try {
-      await connecting;
-    } catch (err) {
-      caught = err;
-    }
-    expect(caught).toBeInstanceOf(Error);
   }, 2_000);
 });
 
@@ -277,7 +224,6 @@ describe("createMcpHttpClient — client-connect-residual", () => {
     const caught = await createMcpHttpClient(url, {
       fetch: fetcher,
       signal: ac.signal,
-      era: "legacy",
     }).catch((err: unknown) => err);
     expect((caught as Error).message).toBe("caller gave up");
     // Not at once: only after the unbounded POST came back.
@@ -306,7 +252,6 @@ describe("createMcpHttpClient — client-connect-residual", () => {
     const caught = await createMcpHttpClient(url, {
       fetch: deaf,
       signal: ac.signal,
-      era: "legacy",
     }).catch((err: unknown) => err);
     expect((caught as Error).message).toBe("caller gave up");
   }, 5_000);
@@ -317,9 +262,8 @@ describe("wrapClient — cancellation", () => {
     const pair = await createInProcessPair([slowTool()]);
     try {
       const ac = new AbortController();
-      const promise = pair.client.callTool({ name: "slow" }, undefined, {
-        signal: ac.signal,
-      });
+      const wrapped = wrapClient(pair.client, { close: () => Promise.resolve() });
+      const promise = wrapped.callTool({ name: "slow" }, { signal: ac.signal });
       // Give the SDK a tick to dispatch.
       await new Promise((r) => setTimeout(r, 10));
       ac.abort();
@@ -440,9 +384,9 @@ describe("wrapClient — progress", () => {
         () => undefined,
         (e: unknown) => e,
       );
-      expect(error).toBeInstanceOf(McpError);
-      expect((error as McpError).code).toBe(ErrorCode.RequestTimeout);
-      expect((error as McpError).message).toContain("Maximum total timeout exceeded");
+      expect(error).toBeInstanceOf(SdkError);
+      expect((error as SdkError).code).toBe(SdkErrorCode.RequestTimeout);
+      expect((error as SdkError).message).toBe("Maximum total timeout exceeded");
       const deadline = Date.now() + 200;
       while (!aborted && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 5));
@@ -475,11 +419,8 @@ describe("wrapClient — progress", () => {
 
 describe("wrapClient — surface narrowing", () => {
   it("exposes listTools/callTool via the wrapped client", async () => {
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    const server = createMcpServer([echoTool()]);
-    const sdkClient = new Client({ name: "wrap-test", version: "0.0.0" });
-    await Promise.all([server.connect(b), sdkClient.connect(a)]);
-    const wrapped = wrapClient(sdkClient, { close: () => Promise.resolve() });
+    const pair = await createInProcessPair([echoTool()]);
+    const wrapped = wrapClient(pair.client, pair);
     try {
       const { tools } = await wrapped.listTools();
       expect(tools).toHaveLength(1);
@@ -487,7 +428,6 @@ describe("wrapClient — surface narrowing", () => {
       expect(res.content).toEqual([{ type: "text", text: "ok" }]);
     } finally {
       await wrapped.close();
-      await server.close();
     }
   });
 });
@@ -517,17 +457,15 @@ describe("wrapClient — capability discovery", () => {
   });
 
   it("AppstrateMcpClient exposes both via the wrapper", async () => {
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    const server = createMcpServer([echoTool()], { name: "srv", version: "1.2.3" });
-    const sdkClient = new Client({ name: "cli", version: "0.0.0" });
-    await Promise.all([server.connect(b), sdkClient.connect(a)]);
-    const wrapped = wrapClient(sdkClient, { close: () => Promise.resolve() });
+    const pair = await createInProcessPair([echoTool()], {
+      serverInfo: { name: "srv", version: "1.2.3" },
+    });
+    const wrapped = wrapClient(pair.client, pair);
     try {
       expect(wrapped.getServerVersion()).toEqual({ name: "srv", version: "1.2.3" });
       expect(wrapped.getServerCapabilities()?.tools).toBeDefined();
     } finally {
       await wrapped.close();
-      await server.close();
     }
   });
 });

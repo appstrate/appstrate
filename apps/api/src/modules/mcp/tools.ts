@@ -30,18 +30,22 @@
  * — the org comes from the URL/token, and the org-context middleware pins it.
  */
 
-import { DEFAULT_REQUEST_TIMEOUT_MSEC } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
+  DEFAULT_REQUEST_TIMEOUT_MSEC,
   notifyDetached,
+  ProtocolError,
+  ProtocolErrorCode,
   RESOURCE_BLOB_MAX_BYTES,
   RESOURCE_OVERSIZED_NOTE,
   RESOURCE_TEXT_MAX_BYTES,
+  ResourceNotFoundError,
   type AppstrateRequestExtra,
   type AppstrateResourceProvider,
+  type AppstrateTool,
   type AppstrateToolDefinition,
+  type CallToolResult,
   type ReadResourceResult,
+  type Tool,
 } from "@appstrate/mcp-transport";
 import {
   enrichTerminalRunAndWaitStep,
@@ -54,7 +58,7 @@ import {
   type RunAndWaitLaunch,
 } from "@appstrate/core/run-and-wait-client";
 import type { ResolutionFieldError } from "@appstrate/core/api-errors";
-import type { RunLogEvent } from "@appstrate/shared-types";
+import type { PublicTranscriptEntry, TranscriptStepLevel } from "@appstrate/core/transcript";
 import { FILE_NAME_META_KEY, parseFileUri, fileUri } from "@appstrate/core/file-uri";
 import { parseScopedName } from "@appstrate/core/naming";
 import { z } from "zod";
@@ -62,9 +66,22 @@ import { SKILL_URI_PREFIX } from "@appstrate/core/skill-address";
 import { getMeResultSchema } from "@appstrate/core/me-context";
 import {
   CONNECTION_RESOLUTION_WARNING_CODES,
+  RUN_LAUNCH_WARNING_CODES,
   MAX_CONNECTIONS_PER_INTEGRATION,
 } from "@appstrate/core/integration";
 import { CONTEXT_FREE_FILENAMES_PHRASE } from "@appstrate/afps-runtime/bundle";
+import {
+  CHUNK_REQUEST_PROPERTIES,
+  ChunkRequestError,
+  boundedSourceRead,
+  MAX_SOURCE_BYTES,
+  chunkSummary,
+  isChunkRequested,
+  parseChunkRequest,
+  readChunk,
+  type Chunk,
+  type ChunkRequest,
+} from "@appstrate/runner-pi/large-result";
 import type { Actor } from "@appstrate/connect";
 import {
   getCatalog,
@@ -94,7 +111,6 @@ import {
   type FileAccess,
   readStoredFileBytes,
   projectFileMetadata,
-  type FileCapabilities,
 } from "../../services/files.ts";
 import { isTextShapedMime, normalizeMime } from "../../services/mime-policy.ts";
 import { isTextShapedContentType } from "@appstrate/core/mime";
@@ -256,11 +272,14 @@ export interface McpToolContext {
   /** The inbound request's id, for the problem bodies a tool builds itself. */
   requestId: string;
   /**
-   * Deliver the `run_log` frames (info and above) of a run the caller may read
-   * until the returned function is called (`followRunLogs` in
-   * `services/realtime-access.ts`). Feeds `run_and_wait`'s progress messages.
+   * Deliver the transcript entries of a run the caller may read, from its first, until the
+   * returned function is called (`followRunTranscript` in `services/realtime-access.ts`). Feeds
+   * `run_and_wait`'s progress messages.
    */
-  followRunLogs: (runId: string, onLog: (log: RunLogEvent) => void) => () => void;
+  followRunTranscript: (
+    runId: string,
+    onEntry: (entry: PublicTranscriptEntry) => void,
+  ) => () => void;
   /** In-process dispatcher (defaults to the platform app at request time). */
   dispatch: Dispatch;
   /** Sink for audit and telemetry events from this request. */
@@ -269,6 +288,13 @@ export interface McpToolContext {
   orgSpaces?: OrgWideToolSpaces;
   /** The skills the connection reaches, through the Skills extension's reader (`./skills.ts`). */
   skills: McpSkillReader;
+  /**
+   * Set when the request authenticated with the chat's loopback bearer (`CHAT_LOOPBACK_AUTH_METHOD`),
+   * by the router from the auth method and the bearer's own claims alone: the chat caller whose
+   * integration tool results are bounded by the chat's limits (`result-bounds.ts`). Absent, an
+   * external client.
+   */
+  chatCaller?: string;
 }
 
 /** Never let an observer error affect the tool result. */
@@ -1729,6 +1755,12 @@ export const WARNING_CODES_PHRASE = CONNECTION_RESOLUTION_WARNING_CODES.map((c) 
   ", ",
 );
 
+/** The launch warnings about the run itself rather than an integration it started without. */
+const RUN_LAUNCH_WARNING_PHRASE =
+  `${RUN_LAUNCH_WARNING_CODES.map((c) => `\`${c}\``).join(", ")} (\`field\` \`skills.<id>\`): ` +
+  "the run started, but no integration it declares gives it a workspace, so that skill's " +
+  "scripts cannot run";
+
 /** The resume instruction for a caller with time to wait (not the chat). */
 export const RUN_AND_WAIT_LONG_POLL_RESUME = `${RUN_AND_WAIT_RESUME_INSTRUCTION} \`query: { wait: true }\` holds that read until the run ends.`;
 
@@ -1737,10 +1769,27 @@ export const RUN_AND_WAIT_LOG_PROGRESS_INTERVAL_MS = 1_000;
 /** Longest log message a progress notification carries, in code points. */
 export const RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS = 200;
 
+/** What an entry says on one line, with its level: the agent's text, a step's message. */
+function entryLine(
+  entry: PublicTranscriptEntry,
+): { level: TranscriptStepLevel; text: string } | null {
+  if (entry.kind === "step") {
+    if (entry.level === "debug") return null;
+    const message = entry.data.message;
+    return typeof message === "string" ? { level: entry.level, text: message } : null;
+  }
+  if (entry.role !== "assistant") return null;
+  const text = entry.parts
+    .flatMap((part) => (part.type === "text" ? [part.content] : []))
+    .join(" ");
+  return { level: "info", text };
+}
+
 /** `Run <id> [<level>] <message>` on one line, message cut to its cap; `null` for nothing to show. */
-function logProgressMessage(runId: string, log: RunLogEvent): string | null {
-  if (log.level === "debug") return null;
-  const line = (log.message ?? "").replace(/\s+/g, " ").trim();
+function logProgressMessage(runId: string, entry: PublicTranscriptEntry): string | null {
+  const said = entryLine(entry);
+  if (!said) return null;
+  const line = said.text.replace(/\s+/g, " ").trim();
   if (line === "") return null;
   // Counted and cut in code points, so a character outside the BMP is never split.
   const chars = [...line];
@@ -1748,7 +1797,7 @@ function logProgressMessage(runId: string, log: RunLogEvent): string | null {
     chars.length > RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS
       ? `${chars.slice(0, RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS - 1).join("")}…`
       : line;
-  return `Run ${runId} [${log.level}] ${message}`;
+  return `Run ${runId} [${said.level}] ${message}`;
 }
 
 /**
@@ -1801,8 +1850,8 @@ function startRunProgress(
       sendLog(next);
     }, RUN_AND_WAIT_LOG_PROGRESS_INTERVAL_MS);
   };
-  const stopLogs = ctx.followRunLogs(runId, (log) => {
-    const message = logProgressMessage(runId, log);
+  const stopLogs = ctx.followRunTranscript(runId, (entry) => {
+    const message = logProgressMessage(runId, entry);
     if (message === null) return;
     if (cooldown === undefined) sendLog(message);
     else waiting = message;
@@ -1916,7 +1965,8 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
       "integrations, each with the code that state raises as an error " +
       `on a required integration (${WARNING_CODES_PHRASE}; ` +
       "`integration_unbound` alone: a pin or override bound none): " +
-      `${SERVED_WITHOUT_CONNECTION_DISTINCTION}. If its wait ends first, it ` +
+      `${SERVED_WITHOUT_CONNECTION_DISTINCTION}; and ` +
+      `${RUN_LAUNCH_WARNING_PHRASE}. If its wait ends first, it ` +
       `returns \`done:false\` with the run \`id\`. ${RUN_AND_WAIT_RESUME_INSTRUCTION} ` +
       "After `done:true`, do NOT call `getRun` to wait; the run is over. " +
       "File deliverables: every file the run writes under its workspace `outputs/` directory is " +
@@ -2320,7 +2370,11 @@ function buildReadTool(ctx: McpToolContext): AppstrateToolDefinition {
       "search or describe of a skill), the same bytes `resources/read` " +
       "serves. A skill's `SKILL.md` is at its `uri`; each of its other files is a " +
       "`resources[].uri` of its entry (describe, or `skills/get`). Small text and binary files are returned " +
-      "as embedded MCP resources; an oversized or non-downloadable file returns " +
+      "as embedded MCP resources. A text file over 1 MiB, or any text read given `offset`, " +
+      "`limit` or `pattern`, returns one chunk: a JSON block with `offset`, `next_offset` and " +
+      "`total_size` (in characters), then the text; continue from `next_offset` until it is null. " +
+      "With `pattern`, the chunk lists the lines containing that literal text. A binary file too " +
+      "large to embed, a text file over 16 MiB or a non-downloadable file returns " +
       "capability-aware metadata.",
     annotations: {
       title: "Read resource",
@@ -2337,12 +2391,16 @@ function buildReadTool(ctx: McpToolContext): AppstrateToolDefinition {
           type: "string",
           description: "An `appfile://` or `skill://` URI, verbatim as a tool returned it.",
         },
+        ...CHUNK_REQUEST_PROPERTIES,
       },
     },
   };
 
-  const readFile = buildFileResourceReader(ctx).read;
-  const handler = async (args: Record<string, unknown>): Promise<CallToolResult> => {
+  const fileReader = buildFileResourceReader(ctx);
+  const handler = async (
+    args: Record<string, unknown>,
+    extra?: { signal?: AbortSignal },
+  ): Promise<CallToolResult> => {
     const uri = asString(args.uri);
     if (!uri) {
       return refusalResult({
@@ -2352,22 +2410,67 @@ function buildReadTool(ctx: McpToolContext): AppstrateToolDefinition {
       });
     }
     try {
+      const request = parseChunkRequest(args);
       const inferred = args.space_id === undefined && ctx.orgSpaces !== undefined;
       const ids: string[] = [];
-      const result = uri.startsWith(SKILL_URI_PREFIX)
-        ? await readSkillResource(ctx, uri)
-        : await readFile(uri, inferred ? (spaceId) => ids.push(spaceId) : undefined);
+      const read = uri.startsWith(SKILL_URI_PREFIX)
+        ? chunkSkillRead(uri, await readSkillResource(ctx, uri), request)
+        : await fileReader.readChunk(
+            uri,
+            request,
+            inferred ? (spaceId) => ids.push(spaceId) : undefined,
+            extra?.signal,
+          );
       return {
-        content: result.contents.map((resource) => ({ type: "resource", resource })),
+        content: isChunkedRead(read)
+          ? [
+              { type: "text", text: JSON.stringify(chunkSummary(read.uri, read.chunk)) },
+              { type: "text", text: read.chunk.text },
+            ]
+          : read.contents.map((resource) => ({ type: "resource", resource })),
         ...(inferred && { _meta: { [OPERATION_SPACES_META_KEY]: ids } }),
         isError: false,
       } as CallToolResult;
     } catch (err) {
       if (err instanceof ToolRefusal) return refusalResult(err.refusal);
+      if (err instanceof ChunkRequestError) {
+        return refusalResult({
+          code: "invalid_argument",
+          error: err.message,
+          arguments: ["offset", "limit", "pattern"].filter((name) => args[name] !== undefined),
+        });
+      }
       throw err;
     }
   };
   return { descriptor, handler };
+}
+
+/** One read of a skill file's text, whole when no range or pattern is asked. */
+function chunkSkillRead(
+  uri: string,
+  result: ReadResourceResult,
+  request: ChunkRequest,
+): ReadResourceResult | ChunkedRead {
+  if (!isChunkRequested(request)) return result;
+  const [resource] = result.contents;
+  if (result.contents.length !== 1 || !resource || !("text" in resource)) {
+    throw new ChunkRequestError("`offset`, `limit` and `pattern` apply to a text file only.");
+  }
+  return {
+    uri,
+    chunk: readChunk({ text: resource.text, mimeType: resource.mimeType }, request),
+  };
+}
+
+/** A range or the pattern matches of a text resource, with the URI to continue it from. */
+interface ChunkedRead {
+  uri: string;
+  chunk: Chunk;
+}
+
+function isChunkedRead(read: ReadResourceResult | ChunkedRead): read is ChunkedRead {
+  return !("contents" in read && Array.isArray(read.contents));
 }
 
 /**
@@ -2381,11 +2484,11 @@ async function readSkillResource(ctx: McpToolContext, uri: string): Promise<Read
   try {
     return await ctx.skills.read(uri);
   } catch (err) {
-    if (!(err instanceof McpError)) throw err;
+    if (!(err instanceof ProtocolError)) throw err;
+    const notFound = err instanceof ResourceNotFoundError;
     throw new ToolRefusal({
-      code: err.code === RESOURCE_NOT_FOUND_ERROR_CODE ? "not_found" : "invalid_argument",
-      error:
-        err.code === RESOURCE_NOT_FOUND_ERROR_CODE ? `Skill file not found: ${uri}` : err.message,
+      code: notFound ? "not_found" : "invalid_argument",
+      error: notFound ? `Skill file not found: ${uri}` : err.message,
       arguments: ["uri"],
     });
   }
@@ -2399,22 +2502,30 @@ async function readSkillResource(ctx: McpToolContext, uri: string): Promise<Read
  * from storage (`readStoredFileBytes`, so no presigned redirect to follow). A bad
  * or unknown URI throws a {@link ToolRefusal}; each caller maps it.
  *
- * Returns, each under ~1 MB: `text` for a textual file up to
+ * `read` returns, each under ~1 MB: `text` for a textual file up to
  * {@link RESOURCE_TEXT_MAX_BYTES}, base64 `blob` for another up to
  * {@link RESOURCE_BLOB_MAX_BYTES}, else metadata-only JSON (also when the caller
- * may not download it), degraded per the caller's {@link FileCapabilities}.
+ * may not download it), degraded per the caller's file capabilities.
+ * `readChunk` serves a textual file through the shared chunk reader instead when
+ * it is over {@link RESOURCE_TEXT_MAX_BYTES} or a range or pattern is asked, up to
+ * {@link MAX_SOURCE_BYTES}.
  */
 function buildFileResourceReader(ctx: McpToolContext): {
   read: (uri: string, onRead?: (spaceId: string) => void) => Promise<ReadResourceResult>;
-} {
-  /** Metadata-only JSON block — degraded per the caller's capabilities. */
-  const metadataOnly = (
-    docId: string,
+  readChunk: (
     uri: string,
-    row: { size: number; name: string; mime: string; sha256: string },
-    caps: FileCapabilities,
-    note: string,
-  ): ReadResourceResult => {
+    request: ChunkRequest,
+    onRead?: (spaceId: string) => void,
+    signal?: AbortSignal,
+  ) => Promise<ReadResourceResult | ChunkedRead>;
+} {
+  type ReadableFile = NonNullable<Awaited<ReturnType<typeof resolveFileAcrossSpaces>>> & {
+    canonicalUri: string;
+  };
+
+  /** Metadata-only JSON block — degraded per the caller's capabilities. */
+  const metadataOnly = (file: ReadableFile, note: string): ReadResourceResult => {
+    const { row, capabilities: caps, canonicalUri: uri } = file;
     const view = projectFileMetadata(row, caps);
     return {
       contents: [
@@ -2422,7 +2533,7 @@ function buildFileResourceReader(ctx: McpToolContext): {
           uri,
           mimeType: "application/json",
           text: JSON.stringify({
-            id: docId,
+            id: row.id,
             uri,
             name: view.name,
             mime: view.mime,
@@ -2430,7 +2541,7 @@ function buildFileResourceReader(ctx: McpToolContext): {
             size: row.size,
             downloadable: caps.download,
             capabilities: caps,
-            ...(caps.download ? { content_url: `${ctx.origin}/api/files/${docId}/content` } : {}),
+            ...(caps.download ? { content_url: `${ctx.origin}/api/files/${row.id}/content` } : {}),
             note,
           }),
         },
@@ -2438,110 +2549,129 @@ function buildFileResourceReader(ctx: McpToolContext): {
     };
   };
 
-  return {
-    read: async (uri, onRead): Promise<ReadResourceResult> => {
-      const docId = parseFileUri(uri);
-      if (!docId) {
-        throw new ToolRefusal({
-          code: "invalid_argument",
-          error: `Not a file resource URI: ${uri}`,
-          arguments: ["uri"],
-        });
-      }
+  const resolve = async (
+    uri: string,
+    onRead: ((spaceId: string) => void) | undefined,
+  ): Promise<ReadableFile> => {
+    const docId = parseFileUri(uri);
+    if (!docId) {
+      throw new ToolRefusal({
+        code: "invalid_argument",
+        error: `Not a file resource URI: ${uri}`,
+        arguments: ["uri"],
+      });
+    }
 
-      // `files:read` is asked in the file's own space, which may be another reached space or,
-      // for the issuing conversation's upload, the personal space.
-      const access = await ctx.fileAccess();
-      const resolved = await resolveFileAcrossSpaces(ctx.scope.orgId, ctx.actor, docId, access);
-      if (!resolved) {
-        throw new ToolRefusal({
-          code: "not_found",
-          error: `File not found: ${uri}`,
-          arguments: ["uri"],
-        });
-      }
-      const { row, capabilities } = resolved;
-      if (onRead) {
-        // A conversation reads its own personal uploads through their container, even
-        // outside its admitted spaces. That read contributes no team destination.
-        const memberSpace = ctx.orgSpaces?.reachable.find((s) => s.id === row.spaceId);
-        const ownUpload =
-          access.conversationId !== undefined &&
-          row.chatSessionId === access.conversationId &&
-          (!memberSpace || memberSpace.personal);
-        if (!ownUpload) {
-          if (!memberSpace || memberSpace.id !== ctx.scope.spaceId)
-            throw new ToolRefusal({
-              code: "not_found",
-              error: `File not found: ${uri}`,
-              arguments: ["uri"],
-            });
-          try {
-            await ctx.orgSpaces?.beforeAct?.(memberSpace.id);
-          } catch {
-            throw new ToolRefusal({
-              code: "spaces_not_recorded",
-              error: "The space could not be recorded on the conversation.",
-            });
-          }
-          onRead(memberSpace.id);
+    // `files:read` is asked in the file's own space, which may be another reached space or,
+    // for the issuing conversation's upload, the personal space.
+    const access = await ctx.fileAccess();
+    const resolved = await resolveFileAcrossSpaces(ctx.scope.orgId, ctx.actor, docId, access);
+    if (!resolved) {
+      throw new ToolRefusal({
+        code: "not_found",
+        error: `File not found: ${uri}`,
+        arguments: ["uri"],
+      });
+    }
+    const { row } = resolved;
+    if (onRead) {
+      // A conversation reads its own personal uploads through their container, even
+      // outside its admitted spaces. That read contributes no team destination.
+      const memberSpace = ctx.orgSpaces?.reachable.find((s) => s.id === row.spaceId);
+      const ownUpload =
+        access.conversationId !== undefined &&
+        row.chatSessionId === access.conversationId &&
+        (!memberSpace || memberSpace.personal);
+      if (!ownUpload) {
+        if (!memberSpace || memberSpace.id !== ctx.scope.spaceId)
+          throw new ToolRefusal({
+            code: "not_found",
+            error: `File not found: ${uri}`,
+            arguments: ["uri"],
+          });
+        try {
+          await ctx.orgSpaces?.beforeAct?.(memberSpace.id);
+        } catch {
+          throw new ToolRefusal({
+            code: "spaces_not_recorded",
+            error: "The space could not be recorded on the conversation.",
+          });
         }
+        onRead(memberSpace.id);
       }
-      // Canonicalise the URI to the resolved id (the caller may have passed any
-      // valid form) so the returned `contents[].uri` is stable.
-      const canonicalUri = fileUri(row.id);
+    }
+    // Canonicalise the URI to the resolved id (the caller may have passed any
+    // valid form) so the returned `contents[].uri` is stable.
+    return { ...resolved, canonicalUri: fileUri(row.id) };
+  };
 
-      // Not downloadable (e.g. another member's upload): metadata only, degraded.
-      if (!capabilities.download) {
-        return metadataOnly(
-          row.id,
-          canonicalUri,
-          row,
-          capabilities,
-          "Content is not downloadable by you; only its metadata is available.",
-        );
-      }
-
-      // Downloadable → serve the bytes from storage directly (no 307 to follow).
-      const textFile = isTextShapedMime(normalizeMime(row.mime));
-      if (row.size <= (textFile ? RESOURCE_TEXT_MAX_BYTES : RESOURCE_BLOB_MAX_BYTES)) {
-        const bytes = await readStoredFileBytes(row);
-        if (bytes) {
-          const content = textFile
-            ? { text: new TextDecoder().decode(bytes) }
-            : { blob: Buffer.from(bytes).toString("base64") };
-          return {
-            contents: [
-              {
-                uri: canonicalUri,
-                mimeType: row.mime,
-                ...content,
-                _meta: { [FILE_NAME_META_KEY]: row.name },
-              },
-            ],
-          };
-        }
-      }
-
-      // Oversized (either kind), or the storage object went missing → metadata.
+  const readWhole = async (file: ReadableFile): Promise<ReadResourceResult> => {
+    const { row, capabilities, canonicalUri } = file;
+    // Not downloadable (e.g. another member's upload): metadata only, degraded.
+    if (!capabilities.download) {
       return metadataOnly(
-        row.id,
-        canonicalUri,
-        row,
-        capabilities,
-        `${RESOURCE_OVERSIZED_NOTE} Fetch it from the content_url.`,
+        file,
+        "Content is not downloadable by you; only its metadata is available.",
       );
+    }
+
+    // Downloadable → serve the bytes from storage directly (no 307 to follow).
+    const textFile = isTextShapedMime(normalizeMime(row.mime));
+    if (row.size <= (textFile ? RESOURCE_TEXT_MAX_BYTES : RESOURCE_BLOB_MAX_BYTES)) {
+      const bytes = await readStoredFileBytes(row);
+      if (bytes) {
+        const content = textFile
+          ? { text: new TextDecoder().decode(bytes) }
+          : { blob: Buffer.from(bytes).toString("base64") };
+        return {
+          contents: [
+            {
+              uri: canonicalUri,
+              mimeType: row.mime,
+              ...content,
+              _meta: { [FILE_NAME_META_KEY]: row.name },
+            },
+          ],
+        };
+      }
+    }
+
+    // Oversized (either kind), or the storage object went missing → metadata.
+    return metadataOnly(file, `${RESOURCE_OVERSIZED_NOTE} Fetch it from the content_url.`);
+  };
+
+  return {
+    read: async (uri, onRead) => readWhole(await resolve(uri, onRead)),
+    readChunk: async (uri, request, onRead, signal) => {
+      const file = await resolve(uri, onRead);
+      const { row, capabilities } = file;
+      if (!capabilities.download) return readWhole(file);
+      if (!isTextShapedMime(normalizeMime(row.mime))) {
+        if (isChunkRequested(request)) {
+          throw new ChunkRequestError("`offset`, `limit` and `pattern` apply to a text file only.");
+        }
+        return readWhole(file);
+      }
+      if (!isChunkRequested(request) && row.size <= RESOURCE_TEXT_MAX_BYTES) return readWhole(file);
+      if (row.size > MAX_SOURCE_BYTES) return readWhole(file);
+      const chunked = await boundedSourceRead(
+        row.size,
+        async () => {
+          const bytes = await readStoredFileBytes(row, signal);
+          if (!bytes) return null;
+          return readChunk({ text: new TextDecoder().decode(bytes), mimeType: row.mime }, request);
+        },
+        signal,
+      );
+      return chunked ? { uri: file.canonicalUri, chunk: chunked } : readWhole(file);
     },
   };
 }
 
-/** JSON-RPC code for an unknown resource (MCP 2025-11-25, resources "Error Handling"). */
-export const RESOURCE_NOT_FOUND_ERROR_CODE = -32002;
-
 /**
  * `resources/read` for `appfile://` URIs: a refusal is a JSON-RPC error here, as
  * the resource protocol has no tool-result channel. A file that does not
- * resolve is `-32002`; a malformed URI is `-32602`. No `list()`: files surface
+ * resolve is a {@link ResourceNotFoundError}; a malformed URI is `-32602`. No `list()`: files surface
  * only via `resource_link`, so `resources/list` is empty.
  */
 export function buildFileResourceProvider(ctx: McpToolContext): AppstrateResourceProvider {
@@ -2551,11 +2681,8 @@ export function buildFileResourceProvider(ctx: McpToolContext): AppstrateResourc
       reader.read(uri).catch((err: unknown) => {
         if (!(err instanceof ToolRefusal)) throw err;
         const { code, error } = err.refusal;
-        throw new McpError(
-          code === "not_found" ? RESOURCE_NOT_FOUND_ERROR_CODE : ErrorCode.InvalidParams,
-          error,
-          { uri },
-        );
+        if (code === "not_found") throw new ResourceNotFoundError(uri, error);
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error, { uri });
       }),
   };
 }
@@ -2816,6 +2943,7 @@ export function buildMcpTools(ctx: McpToolContext, surface: McpSurface): Appstra
     origin: ctx.origin,
     authHeaders: ctx.authHeaders,
     dispatch: ctx.dispatch,
+    ...(ctx.chatCaller !== undefined ? { chatCaller: ctx.chatCaller } : {}),
     observe: (event) => emit(ctx, event),
     runs: surface.runs,
   };
@@ -2849,7 +2977,7 @@ function spaceIdProperty(
   spaces: OrgWideSpaces,
   kind: (typeof TOOL_SPACE_RULES)[McpToolName]["kind"],
   perOperation: boolean,
-): Record<string, unknown> {
+): { type: "string"; enum?: string[]; description: string } {
   const reached = describeSpaceList(spaces.reachable);
   let description: string;
   if (kind === "search")
@@ -2926,7 +3054,7 @@ function withSpaceArgument(
     need === null || space.surface[need];
   const granted = grantedSpaces(spaces, holds(act));
   const schema = tool.descriptor.inputSchema;
-  const descriptor: Tool = {
+  const descriptor: AppstrateTool = {
     ...tool.descriptor,
     // Leading: clients cap long descriptions, and this is the part that varies.
     description: granted

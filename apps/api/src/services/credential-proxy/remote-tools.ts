@@ -7,7 +7,6 @@
  * connection at all.
  */
 
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   createMcpHttpClient,
   isRequestTimeout,
@@ -15,16 +14,21 @@ import {
   stripReservedResultMeta,
   toolDefinitionFingerprint,
   type AppstrateMcpClient,
+  type AppstrateTool,
+  type CallToolResult,
   type ToolDescriptorReduction,
 } from "@appstrate/mcp-transport";
 import { createCache } from "@appstrate/core/cache";
 import { getErrorMessage } from "@appstrate/core/errors";
+import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import {
   allowsUndeclaredTools,
+  getRemoteSource,
   isUnauthenticatedIntegration,
   resolveIntegrationToolCatalog,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
+import { isVariableTemplate } from "@appstrate/afps-shared/connection-variables";
 import type { Actor } from "../../lib/actor.ts";
 import type { ConnectOfferPolicy } from "../../lib/connect-offer-policy.ts";
 import { findCause } from "@appstrate/core/error-cause";
@@ -46,7 +50,7 @@ import {
 } from "../integration-service.ts";
 import {
   approvedFingerprintsByTool,
-  loadToolSpacePolicy,
+  loadToolPolicy,
   resolveEffectiveToolCatalog,
   type ToolSpacePolicy,
   toolBlockedInSpace,
@@ -62,8 +66,8 @@ import {
   mcpServerFailure,
   proxiedMcpOperation,
   untilAborted,
-  untrustedFields,
   untrustedText,
+  type McpOperation,
   type RemoteAccess,
 } from "./mcp-over-proxy.ts";
 import type { ProxyCaller } from "./call-journal.ts";
@@ -95,9 +99,9 @@ const MAX_CACHED_CATALOGS = 128;
 
 /** A sanitised descriptor and the steps that brought it within the schema budget. */
 interface SanitisedTool {
-  tool: Tool;
+  tool: AppstrateTool;
   reduced: ToolDescriptorReduction[];
-  /** Of the descriptor as listed, before sanitising: what a space approves. */
+  /** Of the descriptor as listed, before sanitising: what the organization approves. */
   fingerprint: string;
 }
 
@@ -108,8 +112,8 @@ interface ReadCatalog {
 
 /**
  * Holds no credential and decides no access: read only with a connection the selection chose, or
- * without one (an unauthenticated integration, or an optional connection served without one),
- * a catalog then the same for every caller.
+ * without one (an unauthenticated integration, an optional connection served without one, or a
+ * server read with nothing in reach), a catalog then the same for every caller.
  */
 const catalogCache = createCache<ReadCatalog>({
   name: "remote-integration-tools",
@@ -183,16 +187,21 @@ export async function loadStreamableRemote(
  * The caller's connection, selected as `proxyCall` selects it (for `tool` when given), and the
  * server URL rendered from its variables (AFPS §7.12). An unauthenticated integration binds no
  * connection (`null`): one named is refused before any exchange. Nor does an optional connection
- * served without one (the resolver's rule).
+ * served without one (the resolver's rule), nor a `serverRead` with nothing in reach, unless
+ * the URL is built from a connection's variables.
  */
 export async function resolveRemoteConnection(
   input: Pick<RemoteToolsInput, "scope" | "actor" | "reach" | "integrationId" | "connectOffers"> & {
     connectionId?: string;
+    /** `IntegrationRequirement.serverRead` */
+    serverRead?: boolean;
   },
   manifest: IntegrationManifest,
   tool?: string,
 ): Promise<ResolvedRemote> {
   const unauthenticated = isUnauthenticatedIntegration(manifest);
+  const serverRead =
+    input.serverRead === true && !isVariableTemplate(getRemoteSource(manifest)?.url);
   const selection: ConnectionSelection | null = unauthenticated
     ? null
     : await selectConnection(input.integrationId, manifest, input.connectionId ?? null, {
@@ -201,6 +210,7 @@ export async function resolveRemoteConnection(
         reach: input.reach,
         naming: "connection_id",
         ...(tool !== undefined ? { tool } : {}),
+        ...(serverRead ? { serverRead } : {}),
       }).catch(async (err: unknown) => {
         throw await withConnectOffers(err, input);
       });
@@ -283,7 +293,8 @@ export async function withConnectOffers<E>(
  */
 export function offeredRemoteToolNames(
   manifest: IntegrationManifest,
-  listed: readonly (Pick<Tool, "name" | "description"> & { fingerprint?: string })[] | undefined,
+  listed:
+    readonly (Pick<AppstrateTool, "name" | "description"> & { fingerprint?: string })[] | undefined,
   policy: ToolSpacePolicy,
 ): Set<string> {
   const open = allowsUndeclaredTools(manifest);
@@ -306,6 +317,11 @@ export function offeredRemoteToolNames(
 
 /** A failed operation, with the HTTP status of the last exchange its server answered. */
 type OperationFailure = (err: unknown, receivedStatus: number | undefined) => unknown;
+
+/** An MCP client over `operation`'s exchanges. */
+export function openMcpClient(url: string, operation: McpOperation): Promise<AppstrateMcpClient> {
+  return createMcpHttpClient(url, { fetch: operation.fetch, signal: operation.signal });
+}
 
 /**
  * The one way a session is opened on a remote server, whoever asks (a catalog listing, a tool
@@ -350,15 +366,7 @@ export async function withMcpSession<T>(
   try {
     return await operation.guard(
       (async () => {
-        client = await createMcpHttpClient(url, {
-          fetch: operation.fetch,
-          signal: operation.signal,
-          onWarning: (message, data) =>
-            logger.warn(untrustedText(message), {
-              integrationId: input.integrationId,
-              ...untrustedFields(data),
-            }),
-        });
+        client = await openMcpClient(url, operation);
         return use(client, operation.signal);
       })(),
     );
@@ -385,9 +393,9 @@ interface ServerTool {
   name: string;
   description?: string;
   title?: string;
-  input_schema: Tool["inputSchema"];
+  input_schema: AppstrateTool["inputSchema"];
   /** Present when the server declares one. */
-  output_schema?: NonNullable<Tool["outputSchema"]>;
+  output_schema?: NonNullable<AppstrateTool["outputSchema"]>;
   /** The schema shown is partial: the budget steps applied, in order. Absent when none was. */
   schema_reduced?: ToolDescriptorReduction[];
 }
@@ -416,7 +424,7 @@ export function catalogUnavailable(
 
 export interface RemoteToolCatalog {
   tools: ServerTool[];
-  /** The connection the catalog was read through; `null` for an unauthenticated integration. */
+  /** The connection the catalog was read through; `null` when read without one. */
   connectionId: string | null;
   listed: boolean;
   /**
@@ -428,11 +436,65 @@ export interface RemoteToolCatalog {
   truncatedAt: number | null;
   /** How many listed tools are `pending` ({@link resolveEffectiveToolCatalog}); 0 when unlisted. */
   pendingApproval: number;
+  /** The tools the organization approved a definition of that the listing does not offer; none unlisted. */
+  withheld: WithheldTool[];
 }
 
 /**
- * The tools the caller's connection offers (an unauthenticated integration's, without one), from
- * the server's cached `tools/list`, read only after the connection is selected. The `tools/list`
+ * A tool the organization approved a definition of that a listing withholds, and why: the server lists it
+ * at a definition the space did not approve, does not list it at all, or lists more than was read
+ * before reaching it.
+ */
+interface WithheldTool {
+  name: string;
+  reason: Extract<
+    UnavailableToolReason,
+    "definition_not_approved" | "not_listed" | "listing_too_large"
+  >;
+}
+
+/**
+ * The refusal of a call naming a {@link WithheldTool}, whichever door it came through: the REST
+ * route (`callRemoteTool`) and a listing by name (`call_integration_tool` and `describe` over the
+ * MCP server). An observed drift (a definition not approved, a tool no longer listed) is logged
+ * with the message and fields of the run loop's line (`tool-source.ts`), so drift reads the same
+ * whoever observed it, plus the organization and space; it is written once per refused call,
+ * where the loop's is written once per tool and reason. A tool past a truncated listing is not a
+ * drift anyone observed: nothing is logged. Never the arguments: they are the caller's, and may
+ * carry what the tool is given.
+ */
+export function withheldToolRefusal(
+  input: Pick<RemoteToolsInput, "scope" | "integrationId">,
+  tool: WithheldTool,
+): ApiError {
+  if (tool.reason !== "listing_too_large") {
+    logger.warn("integration tool drifted from its announced definition", {
+      integrationId: input.integrationId,
+      tool: tool.name,
+      reason: tool.reason,
+      orgId: input.scope.orgId,
+      spaceId: input.scope.spaceId,
+    });
+  }
+  return conflict("tool_definition_not_approved", withheldDetail(input.integrationId, tool));
+}
+
+/** What happened to a {@link WithheldTool}, and what the reader can do about it, in one sentence. */
+function withheldDetail(integrationId: string, { name, reason }: WithheldTool): string {
+  switch (reason) {
+    case "definition_not_approved":
+      return `The definition of tool '${name}' on integration '${integrationId}' is not one the organization approved; review it in the integration's settings.`;
+    case "not_listed":
+      return `Tool '${name}' holds an approval, but the MCP server of integration '${integrationId}' no longer offers a tool under that name; nothing was sent.`;
+    case "listing_too_large":
+      return `The tool list of integration '${integrationId}''s MCP server was cut before reaching tool '${name}', so its definition could not be checked against the approved one; nothing was sent.`;
+  }
+}
+
+/**
+ * The tools the caller's connection offers (without one: an unauthenticated integration's, an
+ * optional connection's, or a `serverRead`'s with nothing in reach), from the server's cached
+ * `tools/list`, read only after the connection is selected. The `tools/list`
  * runs under its own timeout, so a caller whose `signal` ends first leaves it running for the next
  * one; a server that cannot be listed leaves the declared names, and a refusal
  * ({@link isCatalogRefusal}) is thrown.
@@ -449,6 +511,8 @@ export async function listRemoteTools(
     policy?: ToolSpacePolicy;
     /** The connection the caller already resolved: used as is, not selected again. */
     resolved?: ResolvedRemote;
+    /** `IntegrationRequirement.serverRead` */
+    serverRead?: boolean;
   },
 ): Promise<RemoteToolCatalog> {
   const manifest = streamableRemote(input.integrationId, input.manifest);
@@ -468,12 +532,12 @@ export async function listRemoteTools(
     described === undefined ? (input.cachedOnly ? "not_cached" : "timeout") : undefined;
   if (described === undefined && !input.signal.aborted && !input.cachedOnly) {
     const load = async () => {
-      let listed: { tools: Tool[]; truncated: boolean } | undefined;
+      let listed: Awaited<ReturnType<typeof listToolPages>> | undefined;
       const catalog = await withMcpSession(
         { ...input, connectionId, timeoutMs: timeouts.listMs, signal: null },
         url,
         async (client, signal) => {
-          listed = await listToolPages(client, signal);
+          listed = await listToolPages(client, signal, input.integrationId);
           return boundedCatalog(
             listed.tools.map((tool) => ({
               ...sanitiseToolDescriptor(tool),
@@ -534,8 +598,7 @@ export async function listRemoteTools(
       }
     }
   }
-  const policy =
-    input.policy ?? (await loadToolSpacePolicy(input.scope, input.integrationId, manifest));
+  const policy = input.policy ?? (await loadToolPolicy(input.scope, input.integrationId, manifest));
   const offered = offeredRemoteToolNames(
     manifest,
     described?.tools.map(({ tool, fingerprint }) => ({ ...tool, fingerprint })),
@@ -549,6 +612,7 @@ export async function listRemoteTools(
       ...(listingFailure ? { listingFailure } : {}),
       truncatedAt: null,
       pendingApproval: 0,
+      withheld: [],
     };
   }
   const judged = resolveEffectiveToolCatalog({
@@ -565,26 +629,38 @@ export async function listRemoteTools(
       },
     ],
   });
+  const tools = described.tools.filter(({ tool }) => offered.has(tool.name));
+  const shown = new Set(tools.map(({ tool }) => tool.name));
+  const listedNames = new Set(described.tools.map(({ tool }) => tool.name));
+  const truncated = described.truncated;
   return {
-    tools: described.tools
-      .filter(({ tool }) => offered.has(tool.name))
-      .map(({ tool, reduced }) => ({
-        name: tool.name,
-        ...(tool.description !== undefined ? { description: tool.description } : {}),
-        ...serverTitle(tool),
-        input_schema: tool.inputSchema,
-        ...(tool.outputSchema !== undefined ? { output_schema: tool.outputSchema } : {}),
-        ...(reduced.length > 0 ? { schema_reduced: reduced } : {}),
-      })),
+    tools: tools.map(({ tool, reduced }) => ({
+      name: tool.name,
+      ...(tool.description !== undefined ? { description: tool.description } : {}),
+      ...serverTitle(tool),
+      input_schema: tool.inputSchema,
+      ...(tool.outputSchema !== undefined ? { output_schema: tool.outputSchema } : {}),
+      ...(reduced.length > 0 ? { schema_reduced: reduced } : {}),
+    })),
     connectionId,
     listed: true,
     truncatedAt: described.truncated ? described.tools.length : null,
     pendingApproval: judged.filter((entry) => entry.status === "pending").length,
+    withheld: [...unblockedApprovedToolNames(policy)]
+      .filter((name) => !shown.has(name))
+      .map((name) => ({
+        name,
+        reason: listedNames.has(name)
+          ? "definition_not_approved"
+          : truncated
+            ? "listing_too_large"
+            : "not_listed",
+      })),
   };
 }
 
 /** The server's display name for a sanitised tool: `title`, else `annotations.title`, if not blank. */
-function serverTitle(tool: Tool): Pick<ServerTool, "title"> {
+function serverTitle(tool: AppstrateTool): Pick<ServerTool, "title"> {
   const title = [tool.title, tool.annotations?.title]
     .map((candidate) => candidate?.trim())
     .find(Boolean);
@@ -616,7 +692,7 @@ export async function callRemoteTool(
   },
 ): Promise<CallToolResult> {
   const manifest = await loadStreamableRemote(input.scope, input.integrationId);
-  const policy = await loadToolSpacePolicy(input.scope, input.integrationId, manifest);
+  const policy = await loadToolPolicy(input.scope, input.integrationId, manifest);
   if (policy.blocks.includes(input.name)) {
     throw toolBlockedInSpace(input.integrationId, input.name);
   }
@@ -634,17 +710,14 @@ export async function callRemoteTool(
   const resolved = await resolveRemoteConnection(input, manifest, input.name);
   const { connectionId, url, access } = resolved;
   if (pinned) {
-    // The listing offers it only at a definition the space approved.
+    // The listing offers it only at a definition the organization approved.
     const catalog = await listRemoteTools({ ...input, manifest, policy, resolved });
     if (!catalog.listed) {
       throw catalogUnavailable(input.integrationId, input.name, catalog.listingFailure);
     }
-    if (!catalog.tools.some((tool) => tool.name === input.name)) {
-      throw conflict(
-        "tool_definition_not_approved",
-        `The definition of tool '${input.name}' on integration '${input.integrationId}' is not one this space approved; review it in the integration's settings.`,
-      );
-    }
+    // Every approved tool the listing does not offer is withheld, this one included.
+    const withheld = catalog.withheld.find((tool) => tool.name === input.name);
+    if (withheld) throw withheldToolRefusal(input, withheld);
   }
   // Set once the session is open: a failure after it is the `tools/call` exchange's. No tool
   // definition was listed on this client, so the SDK validates no output and raises no -32602

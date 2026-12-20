@@ -390,7 +390,7 @@ describe("realtime SSE routes (integration)", () => {
       expect(data.status).toBe("success");
     });
 
-    it("non-verbose mode strips result field from run_update", async () => {
+    it("drops a field the run_update schema does not model", async () => {
       const res = await sseRequest(`/api/realtime/runs/${run.id}`, ctx);
       expect(res.body).not.toBeNull();
 
@@ -416,36 +416,8 @@ describe("realtime SSE routes (integration)", () => {
       expect(data.id).toBe(run.id);
     });
 
-    it("non-verbose mode strips data field from run_log", async () => {
+    it("passes the full run_update frame through", async () => {
       const res = await sseRequest(`/api/realtime/runs/${run.id}`, ctx);
-      expect(res.body).not.toBeNull();
-
-      await wait();
-      await pgNotify("run_log_insert", {
-        org_id: ctx.orgId,
-        space_id: ctx.defaultSpaceId,
-        run_id: run.id,
-        level: "info",
-        message: "processing",
-        data: { verbose: "details" },
-      });
-
-      // Skip the initial run_update snapshot; assert on the injected run_log.
-      const events = await collectSSEEvents(res.body!, 2, {
-        timeoutMs: 3000,
-        ignoreEvents: ["ping"],
-      });
-      const frame = events.find((e) => e.event === "run_log");
-      expect(frame).toBeDefined();
-
-      const data = JSON.parse(frame!.data);
-      // stripPayload removes "data" for run_log in non-verbose mode
-      expect(data).not.toHaveProperty("data");
-      expect(data.message).toBe("processing");
-    });
-
-    it("verbose mode passes the full run_update frame through", async () => {
-      const res = await sseRequest(`/api/realtime/runs/${run.id}?verbose=true`, ctx);
       expect(res.body).not.toBeNull();
 
       await wait();
@@ -470,9 +442,7 @@ describe("realtime SSE routes (integration)", () => {
       );
       expect(frame).toBeDefined();
       const data = JSON.parse(frame!.data);
-      // run_update is never stripped (it carries no large user-content field),
-      // so verbose mode delivers the complete validated frame untouched —
-      // including non-default and nullable fields.
+      // The complete validated frame, non-default and nullable fields included.
       expect(data.id).toBe(run.id);
       expect(data.status).toBe("success");
       expect(data.operation).toBe("UPDATE");
@@ -481,32 +451,6 @@ describe("realtime SSE routes (integration)", () => {
       expect(data.duration).toBe(1234);
       expect(data.scheduleId).toBeNull();
       expect(data.error).toBeNull();
-    });
-
-    it("verbose mode includes data field for run_log", async () => {
-      const res = await sseRequest(`/api/realtime/runs/${run.id}?verbose=true`, ctx);
-      expect(res.body).not.toBeNull();
-
-      await wait();
-      await pgNotify("run_log_insert", {
-        org_id: ctx.orgId,
-        space_id: ctx.defaultSpaceId,
-        run_id: run.id,
-        level: "info",
-        message: "step completed",
-        data: { detail: "full-info" },
-      });
-
-      // Skip the initial run_update snapshot; assert on the injected run_log.
-      const events = await collectSSEEvents(res.body!, 2, {
-        timeoutMs: 3000,
-        ignoreEvents: ["ping"],
-      });
-      const frame = events.find((e) => e.event === "run_log");
-      expect(frame).toBeDefined();
-
-      const data = JSON.parse(frame!.data);
-      expect(data.data).toEqual({ detail: "full-info" });
     });
 
     // `run_metric` is the live cost/token channel the run page reads. It was
@@ -741,15 +685,12 @@ describe("realtime SSE routes (integration)", () => {
     });
   });
 
-  // ── CRIT-04 — SSE auth: `runs:read` required, isAdmin derived (not hardcoded) ──
+  // ── CRIT-04 — SSE auth: `runs:read` required ──
   //
   // `validateSSEAuth` (routes/realtime.ts) used to accept ANY valid API key
-  // token without checking its scopes AND passed `isAdmin: true` to the
-  // subscriber filter unconditionally. The fix (a) resolves the key's
-  // effective permissions (scopes ∩ creator role) and requires `runs:read`,
-  // and (b) derives `isAdmin` from the resolved role — the only thing it
-  // gates is debug-level `run_log` visibility (services/realtime.ts).
-  describe("SSE API-key scope + admin derivation (CRIT-04)", () => {
+  // token without checking its scopes. It resolves the key's effective
+  // permissions (scopes ∩ creator role) and requires `runs:read`.
+  describe("SSE API-key scope (CRIT-04)", () => {
     async function seedSseKey(opts: { createdBy: string; scopes: string[] }): Promise<string> {
       const key = await seedApiKey({
         orgId: ctx.orgId,
@@ -790,81 +731,6 @@ describe("realtime SSE routes (integration)", () => {
         expect(res.headers.get("content-type")).toContain("text/event-stream");
         await res.body?.cancel();
       }
-    });
-
-    it("a key without `runs:delete` does NOT receive debug-level run_log frames", async () => {
-      // Debug visibility is `runs:delete` on the CEILINGED set — the key's
-      // scopes ∩ its creator's authority — not on the creator's authority
-      // alone. This key is minted by the org OWNER, who holds `runs:delete`,
-      // and asks for `runs:read` only: reading the grant instead of the ceiling
-      // is what would leak the debug frame below to it.
-      const token = await seedSseKey({ createdBy: ctx.user.id, scopes: ["runs:read"] });
-
-      // `/api/realtime/runs` — no initial snapshot frame, keeps ordering simple.
-      const res = await app.request(`/api/realtime/runs?token=${token}`);
-      expect(res.status).toBe(200);
-      expect(res.body).not.toBeNull();
-
-      await wait();
-      // Debug frame first — must be filtered for a non-admin subscriber.
-      await pgNotify("run_log_insert", {
-        org_id: ctx.orgId,
-        space_id: ctx.defaultSpaceId,
-        run_id: run.id,
-        user_id: ctx.user.id,
-        level: "debug",
-        message: "debug-secret",
-      });
-      await wait();
-      // Info frame second — must be delivered (proves the stream works and
-      // the debug frame was dropped, not merely delayed).
-      await pgNotify("run_log_insert", {
-        org_id: ctx.orgId,
-        space_id: ctx.defaultSpaceId,
-        run_id: run.id,
-        user_id: ctx.user.id,
-        level: "info",
-        message: "info-visible",
-      });
-
-      const events = await collectSSEEvents(res.body!, 1, {
-        timeoutMs: 3000,
-        ignoreEvents: ["ping"],
-      });
-      expect(events).toHaveLength(1);
-      expect(events[0]!.event).toBe("run_log");
-      expect(JSON.parse(events[0]!.data).message).toBe("info-visible");
-    });
-
-    it("a key WITH `runs:delete` DOES receive debug-level run_log frames", async () => {
-      // Same creator, same route, one extra scope — so the pair discriminates
-      // on the ceiling and on nothing else.
-      const token = await seedSseKey({
-        createdBy: ctx.user.id,
-        scopes: ["runs:read", "runs:delete"],
-      });
-
-      const res = await app.request(`/api/realtime/runs?token=${token}`);
-      expect(res.status).toBe(200);
-      expect(res.body).not.toBeNull();
-
-      await wait();
-      await pgNotify("run_log_insert", {
-        org_id: ctx.orgId,
-        space_id: ctx.defaultSpaceId,
-        run_id: run.id,
-        user_id: ctx.user.id,
-        level: "debug",
-        message: "debug-for-admin",
-      });
-
-      const events = await collectSSEEvents(res.body!, 1, {
-        timeoutMs: 3000,
-        ignoreEvents: ["ping"],
-      });
-      expect(events).toHaveLength(1);
-      expect(events[0]!.event).toBe("run_log");
-      expect(JSON.parse(events[0]!.data).message).toBe("debug-for-admin");
     });
   });
 
@@ -1015,12 +881,6 @@ describe("realtime SSE routes (integration)", () => {
 
       const runFrame = { org_id: ctx.orgId, space_id: spaceId, user_id: member.id };
       await pgNotify("run_update", { ...runFrame, id: memberRun.id, status: "running" });
-      await pgNotify("run_log_insert", {
-        ...runFrame,
-        run_id: memberRun.id,
-        level: "info",
-        message: "x",
-      });
       await pgNotify("run_metric", {
         ...runFrame,
         run_id: memberRun.id,
@@ -1057,7 +917,7 @@ describe("realtime SSE routes (integration)", () => {
     });
 
     it("refuses with 403 when every requested channel is a run channel", async () => {
-      for (const channels of ["run_update", "run_update,run_log,run_metric"]) {
+      for (const channels of ["run_update", "run_update,run_metric"]) {
         const res = await stream(`/api/realtime/runs?channels=${channels}`);
         expect(res.status).toBe(403);
         expect(res.headers.get("content-type")).toContain("application/problem+json");
@@ -1182,7 +1042,7 @@ describe("realtime SSE routes (integration)", () => {
   // ── ?channels= subscription filter ──────────────────────────
 
   describe("?channels= subscription filter", () => {
-    it("a stream declaring only run_update never receives run_log", async () => {
+    it("a stream declaring only run_update never receives run_metric", async () => {
       const res = await sseRequest("/api/realtime/runs?channels=run_update", ctx);
       expect(res.status).toBe(200);
       expect(res.body).not.toBeNull();
@@ -1190,12 +1050,11 @@ describe("realtime SSE routes (integration)", () => {
       await wait();
       // Fire the undeclared channel FIRST: if it were delivered it would be
       // the first collected frame and the assertion below would catch it.
-      await pgNotify("run_log_insert", {
+      await pgNotify("run_metric", {
         org_id: ctx.orgId,
         space_id: ctx.defaultSpaceId,
         run_id: run.id,
-        level: "info",
-        message: "filtered-out",
+        package_id: agentPkg.id,
       });
       await wait();
       await pgNotify("run_update", {
@@ -1221,12 +1080,11 @@ describe("realtime SSE routes (integration)", () => {
       expect(res.body).not.toBeNull();
 
       await wait();
-      await pgNotify("run_log_insert", {
+      await pgNotify("run_metric", {
         org_id: ctx.orgId,
         space_id: ctx.defaultSpaceId,
         run_id: run.id,
-        level: "info",
-        message: "still-delivered",
+        package_id: agentPkg.id,
       });
 
       const events = await collectSSEEvents(res.body!, 1, {
@@ -1234,7 +1092,7 @@ describe("realtime SSE routes (integration)", () => {
         ignoreEvents: ["ping"],
       });
       expect(events).toHaveLength(1);
-      expect(events[0]!.event).toBe("run_log");
+      expect(events[0]!.event).toBe("run_metric");
     });
 
     it("an unrecognised channel name falls back to every channel (never a dead stream)", async () => {
@@ -1242,12 +1100,11 @@ describe("realtime SSE routes (integration)", () => {
       expect(res.body).not.toBeNull();
 
       await wait();
-      await pgNotify("run_log_insert", {
+      await pgNotify("run_metric", {
         org_id: ctx.orgId,
         space_id: ctx.defaultSpaceId,
         run_id: run.id,
-        level: "info",
-        message: "fallback-delivered",
+        package_id: agentPkg.id,
       });
 
       const events = await collectSSEEvents(res.body!, 1, {
@@ -1255,33 +1112,32 @@ describe("realtime SSE routes (integration)", () => {
         ignoreEvents: ["ping"],
       });
       expect(events).toHaveLength(1);
-      expect(events[0]!.event).toBe("run_log");
+      expect(events[0]!.event).toBe("run_metric");
     });
 
     it("a multi-channel declaration keeps every declared channel", async () => {
       const res = await sseRequest(
-        `/api/realtime/runs/${run.id}?verbose=true&channels=run_update,run_log`,
+        `/api/realtime/runs/${run.id}?channels=run_update,run_metric`,
         ctx,
       );
       expect(res.body).not.toBeNull();
 
       await wait();
-      await pgNotify("run_log_insert", {
+      await pgNotify("run_metric", {
         org_id: ctx.orgId,
         space_id: ctx.defaultSpaceId,
         run_id: run.id,
-        level: "info",
-        message: "declared",
+        package_id: agentPkg.id,
       });
 
-      // Frame 1 is the initial run_update snapshot, frame 2 the run_log.
+      // Frame 1 is the initial run_update snapshot, frame 2 the run_metric.
       const events = await collectSSEEvents(res.body!, 2, {
         timeoutMs: 3000,
         ignoreEvents: ["ping"],
       });
       const names = events.map((e) => e.event);
       expect(names).toContain("run_update");
-      expect(names).toContain("run_log");
+      expect(names).toContain("run_metric");
     });
   });
 
@@ -1399,9 +1255,7 @@ describe("realtime SSE routes (integration)", () => {
      * absence provable: the second frame arriving alone means the first was
      * dropped, not merely late.
      */
-    async function ownAndColleagueFrames(
-      channel: "run_update" | "run_log_insert" | "run_metric",
-    ): Promise<string[]> {
+    async function ownAndColleagueFrames(channel: "run_update" | "run_metric"): Promise<string[]> {
       const res = await sseRequest("/api/realtime/runs", operator);
       expect(res.status).toBe(200);
       await wait();
@@ -1413,13 +1267,6 @@ describe("realtime SSE routes (integration)", () => {
         const common = { org_id: ctx.orgId, space_id: ctx.defaultSpaceId, user_id: userId };
         if (channel === "run_update") {
           await pgNotify("run_update", { ...common, id: runId, status: "running", error: label });
-        } else if (channel === "run_log_insert") {
-          await pgNotify("run_log_insert", {
-            ...common,
-            run_id: runId,
-            level: "info",
-            message: label,
-          });
         } else {
           await pgNotify("run_metric", {
             ...common,
@@ -1445,8 +1292,7 @@ describe("realtime SSE routes (integration)", () => {
       expect(await ownAndColleagueFrames("run_update")).toEqual(["mine"]);
     });
 
-    it("delivers no run_log or run_metric for a colleague's run", async () => {
-      expect(await ownAndColleagueFrames("run_log_insert")).toEqual(["mine"]);
+    it("delivers no run_metric for a colleague's run", async () => {
       expect(await ownAndColleagueFrames("run_metric")).toEqual([ownRun.id]);
     });
 

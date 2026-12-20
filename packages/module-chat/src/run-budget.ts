@@ -33,21 +33,13 @@ import {
   type RunAndWaitStep,
 } from "@appstrate/core/run-and-wait-client";
 import { logger } from "./logger.ts";
-import { stampChatSessionOnRun } from "./run-reconcile.ts";
 
 /** The turn's time budget, as seen by a tool call inside it. */
 interface TurnBudgetContext {
   /** Absolute wall-clock instant the turn ends (`turnStart + CHAT_TURN_DEADLINE_MS`). */
   turnDeadlineAt: number;
-  /**
-   * Chat session the turn belongs to. Trace attribution AND the orphan-run link
-   * (C3): every run launched here is stamped with it so a run that finishes after
-   * its turn can still announce its deliverables in the right conversation. Null
-   * on an ephemeral (unpersisted) turn — nothing to link to.
-   */
-  chatSessionId?: string | null;
-  /** Owning organization — scopes the run link write. Required with `chatSessionId`. */
-  orgId?: string;
+  /** Chat session the turn belongs to, for the refusal's log line. */
+  chatSessionId?: string;
   /** Clock seam (tests inject a fixed now). */
   now?: () => number;
 }
@@ -110,23 +102,17 @@ export function decideRunAndWaitBudget(
 
 /**
  * {@link runAndWaitStepsWithFiles}, bounded by the hosting turn's deadline.
- * The chat's `run_and_wait` calls THIS — the gate, the `maxMs` derivation and the
- * launching-session link exist once.
+ * The chat's `run_and_wait` calls THIS — the gate and the `maxMs` derivation
+ * exist once. The run records its launching conversation itself, at creation,
+ * from the dispatch's origin (`launch-origin.ts`).
  *
- * The link (C3) is written off the FIRST step carrying a run id, which is the
- * preliminary step yielded the instant the launch POST returns — long before the
- * run can reach a terminal status, so the reconciliation always finds it.
- * Awaited rather than detached: it is one scoped UPDATE, and a detached promise
- * could lose the race against a very short run's finalize.
- *
- * `steps` and `linkRun` are injected (production defaults) so both the budget
- * and the link can be asserted in a unit test without stubbing modules.
+ * `steps` is injected (production default) so the budget can be asserted in a
+ * unit test without stubbing modules.
  */
 export async function* runAndWaitStepsWithinTurnBudget(
   rawArgs: unknown,
   opts: Omit<RunAndWaitClientOptions, "maxMs"> & { budget: TurnBudgetContext },
   steps: typeof runAndWaitStepsWithFiles = runAndWaitStepsWithFiles,
-  linkRun: typeof stampChatSessionOnRun = stampChatSessionOnRun,
 ): AsyncGenerator<RunAndWaitStep> {
   const { budget, ...clientOpts } = opts;
   const decision = decideRunAndWaitBudget(budget);
@@ -135,16 +121,5 @@ export async function* runAndWaitStepsWithinTurnBudget(
     yield { payload: decision.payload };
     return;
   }
-  const { chatSessionId, orgId } = budget;
-  let linked = false;
-  for await (const step of steps(rawArgs, { ...clientOpts, maxMs: decision.maxMs })) {
-    if (!linked && chatSessionId && orgId) {
-      const runId = step.payload.id;
-      if (typeof runId === "string" && runId.length > 0) {
-        linked = true;
-        await linkRun(runId, orgId, chatSessionId);
-      }
-    }
-    yield step;
-  }
+  yield* steps(rawArgs, { ...clientOpts, maxMs: decision.maxMs });
 }

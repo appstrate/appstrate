@@ -8,12 +8,80 @@ import { runStatusValues, type RunStatus } from "@appstrate/core/run-status";
 import { parseListLimit } from "@appstrate/core/list-query";
 import type { AppEnv } from "../types/index.ts";
 import { invalidRequest } from "./errors.ts";
-import { closedSet, packageIdFilter, parseStrictQuery } from "./list-query.ts";
+import type { EnrichedRun } from "@appstrate/shared-types";
+import { closedSet, packageIdFilter, parseFieldSelection, parseStrictQuery } from "./list-query.ts";
 import { likeContains } from "./like-pattern.ts";
 import { assertSpaceId } from "./ids.ts";
 
 /** `runs.run_number` is an int4: a larger number names no run, and binding it overflows. */
 const MAX_RUN_NUMBER = 2_147_483_647;
+
+/**
+ * Keys of a run row that `?fields=` may select: every key of the list row,
+ * `Record` making a field added to `EnrichedRun` without being listed here a
+ * type error. `inline_manifest` / `inline_prompt` only exist on the detail read.
+ */
+const RUN_LIST_FIELD_FLAGS = {
+  id: true,
+  packageId: true,
+  userId: true,
+  endUserId: true,
+  apiKeyId: true,
+  orgId: true,
+  spaceId: true,
+  scheduleId: true,
+  status: true,
+  input: true,
+  result: true,
+  artifacts: true,
+  checkpoint: true,
+  error: true,
+  model_error: true,
+  metadata: true,
+  started_at: true,
+  completed_at: true,
+  duration: true,
+  cost: true,
+  cost_pricing_status: true,
+  runNumber: true,
+  token_usage: true,
+  version_label: true,
+  version_ref: true,
+  model_label: true,
+  model_source: true,
+  generation: true,
+  generation_override: true,
+  runner_name: true,
+  runner_kind: true,
+  agent_scope: true,
+  agent_name: true,
+  runOrigin: true,
+  contextSnapshot: true,
+  modelCredentialId: true,
+  connection_overrides: true,
+  dependency_overrides: true,
+  origin_run_id: true,
+  origin_chat_session_id: true,
+  origin_tool_call_id: true,
+  user_name: true,
+  end_user_name: true,
+  api_key_name: true,
+  schedule_name: true,
+  model_connection_label: true,
+  run_size: true,
+  connections_used: true,
+  integrations_unbound: true,
+  unread: true,
+  file_counts: true,
+  package_ephemeral: true,
+} satisfies Record<Exclude<keyof EnrichedRun, "inline_manifest" | "inline_prompt">, true>;
+
+const RUN_LIST_FIELDS = Object.keys(RUN_LIST_FIELD_FLAGS);
+
+/** The `?fields=` projection of every run list; `null` = the full row. */
+export function parseRunListFields(c: Context<AppEnv>): Set<string> | null {
+  return parseFieldSelection(c, RUN_LIST_FIELDS);
+}
 
 /**
  * The `status` and `q` filters every run list accepts. `status` is one member
@@ -95,6 +163,8 @@ function parseSpaceIdFilter(raw: string | undefined): string[] | undefined {
 /** The filters `GET /api/runs` and `GET /api/orgs/{orgId}/runs` share. */
 export interface GlobalRunListFilters {
   limit?: number;
+  /** `?fields=` (`parseRunListFields`); absent = the full row. */
+  fields?: Set<string> | null;
   startingAfter?: string;
   kind?: GlobalRunKind;
   /**
@@ -142,6 +212,7 @@ const runListQuerySchema = z
     // Checked by `parseListLimit` (anything but 1..100 is a 400).
     limit: z.string().optional(),
     startingAfter: z.string().optional(),
+    fields: z.string().optional(),
   })
   .strict();
 
@@ -173,5 +244,6 @@ export function parseGlobalRunListQuery(
     packageId: query.packageId,
     spaceKind: query.space_kind,
     spaceIds: parseSpaceIdFilter(query.spaceId),
+    fields: parseRunListFields(c),
   };
 }

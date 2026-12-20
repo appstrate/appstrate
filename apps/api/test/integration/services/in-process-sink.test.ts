@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The in-process event sink drives the ingestion service the signed HTTP routes call, so a
+ * hosted loop's events land exactly as a remote runner's would: in emission order, one sequence
+ * each after the run's last persisted one, a transient failure retried on its own sequence with
+ * the HttpSink schedule, the run's current row judged per event, and a finalize that closes the
+ * sink once.
+ */
+
+import { describe, it, expect, beforeEach } from "bun:test";
+import { eq } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
+import { runs } from "@appstrate/db/schema";
+import { transcriptEntryEvent, transcriptStep } from "@appstrate/afps-runtime/events";
+import { encrypt } from "@appstrate/connect";
+import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
+import type { RunEvent } from "@appstrate/afps-runtime/types";
+import { getTestApp } from "../../helpers/app.ts";
+import { truncateAll } from "../../helpers/db.ts";
+import { runTranscript, runTranscriptRows } from "../../helpers/transcript.ts";
+import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { seedPackage } from "../../helpers/seed.ts";
+import { gone } from "@appstrate/core/api-errors";
+import { SINK_EVENT_BACKOFF, SINK_EVENT_MAX_ATTEMPTS } from "@appstrate/afps-runtime/sinks";
+import { openInProcessEventSink } from "../../../src/services/run-loop/in-process-sink.ts";
+import { ingestRunEvent } from "../../../src/services/run-event-ingestion.ts";
+
+getTestApp();
+
+const PACKAGE_ID = "@test/in-process-agent";
+
+async function seedOpenRun(
+  ctx: TestContext,
+  overrides: { lastEventSequence?: number; withSecret?: boolean } = {},
+): Promise<string> {
+  const runId = `run_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+  await db.insert(runs).values({
+    id: runId,
+    packageId: PACKAGE_ID,
+    orgId: ctx.orgId,
+    spaceId: ctx.defaultSpaceId,
+    status: "running",
+    runOrigin: "platform",
+    sinkSecretEncrypted: overrides.withSecret === false ? null : encrypt("a".repeat(43)),
+    sinkExpiresAt: overrides.withSecret === false ? null : new Date(Date.now() + 3600_000),
+    startedAt: new Date(),
+    lastEventSequence: overrides.lastEventSequence ?? 0,
+    tokenUsage: { input_tokens: 100, output_tokens: 50 } as unknown as Record<string, number>,
+  });
+  return runId;
+}
+
+/** A success that reached the model: a terminal with no usage is judged a failure to reach it. */
+function succeeded(): TerminalRunResult {
+  return {
+    ...emptyRunResult(),
+    status: "success",
+    usage: {
+      input_tokens: 100,
+      output_tokens: 50,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+    },
+  };
+}
+
+/** The transcript entry event of a `log` step carrying `message`. */
+function progress(runId: string, message: string): RunEvent {
+  return transcriptEntryEvent(runId, transcriptStep("log", "info", { message }));
+}
+
+/** The message of each stored entry of the run, in order. */
+async function progressMessages(runId: string): Promise<unknown[]> {
+  return (await runTranscript(runId)).map((entry) =>
+    entry.kind === "step" ? entry.data.message : entry.kind,
+  );
+}
+
+async function readRun(runId: string) {
+  const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+  return row!;
+}
+
+describe("in-process event sink", () => {
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ email: "sink@test.dev", orgSlug: "sink-org" });
+    await seedPackage({ orgId: ctx.orgId, id: PACKAGE_ID, type: "agent" });
+  });
+
+  it("ingests events in emission order, one sequence each, through the real ingestion", async () => {
+    const runId = await seedOpenRun(ctx);
+    const sink = await openInProcessEventSink(runId);
+
+    // Not awaited one by one: the sink alone keeps them in order.
+    await Promise.all(["one", "two", "three"].map((m) => sink.handle(progress(runId, m))));
+
+    expect(await progressMessages(runId)).toEqual(["one", "two", "three"]);
+    expect((await readRun(runId)).lastEventSequence).toBe(3);
+  });
+
+  it("continues after the run's last persisted sequence", async () => {
+    const runId = await seedOpenRun(ctx, { lastEventSequence: 4 });
+    const sink = await openInProcessEventSink(runId);
+
+    await sink.handle(progress(runId, "next"));
+
+    expect(await progressMessages(runId)).toEqual(["next"]);
+    expect((await readRun(runId)).lastEventSequence).toBe(5);
+  });
+
+  it("emit is fire-and-forget and lands in order before finalize", async () => {
+    const runId = await seedOpenRun(ctx);
+    const sink = await openInProcessEventSink(runId);
+
+    sink.emit(progress(runId, "a"));
+    sink.emit(progress(runId, "b"));
+    await sink.finalize(succeeded());
+
+    expect(await progressMessages(runId)).toContain("a");
+    const messages = await progressMessages(runId);
+    expect(messages.indexOf("a")).toBeLessThan(messages.indexOf("b"));
+    expect((await readRun(runId)).lastEventSequence).toBe(2);
+  });
+
+  it("finalizes once: a second finalize, from this sink or another, changes nothing", async () => {
+    const runId = await seedOpenRun(ctx);
+    const sink = await openInProcessEventSink(runId);
+    await sink.handle(progress(runId, "work"));
+
+    await sink.finalize(succeeded());
+    const first = await readRun(runId);
+    expect(first.status).toBe("success");
+    expect(first.sinkClosedAt).not.toBeNull();
+
+    await sink.finalize({ ...emptyRunResult(), status: "failed", error: { message: "late" } });
+    const other = await openInProcessEventSink(runId);
+    await other.finalize({ ...emptyRunResult(), status: "failed", error: { message: "later" } });
+
+    const after = await readRun(runId);
+    expect(after.status).toBe("success");
+    expect(after.error).toBe(first.error);
+    expect(after.sinkClosedAt?.getTime()).toBe(first.sinkClosedAt?.getTime());
+  });
+
+  it("refuses an event after the sink closed, and persists nothing", async () => {
+    const runId = await seedOpenRun(ctx);
+    const sink = await openInProcessEventSink(runId);
+    await sink.finalize(succeeded());
+    const logsBefore = (await progressMessages(runId)).length;
+
+    await expect(sink.handle(progress(runId, "too late"))).rejects.toMatchObject({ status: 410 });
+    sink.emit(progress(runId, "also too late"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect((await progressMessages(runId)).length).toBe(logsBefore);
+  });
+
+  it("refuses an event once another path closed the sink", async () => {
+    const runId = await seedOpenRun(ctx);
+    const sink = await openInProcessEventSink(runId);
+    const other = await openInProcessEventSink(runId);
+    await other.finalize({ ...emptyRunResult(), status: "cancelled" });
+
+    await expect(sink.handle(progress(runId, "after cancel"))).rejects.toMatchObject({
+      status: 410,
+    });
+    expect((await readRun(runId)).status).toBe("cancelled");
+  });
+
+  it("stores the run's entries as a remote runner's: the prompt, a message, a refused one", async () => {
+    const runId = await seedOpenRun(ctx);
+    const sink = await openInProcessEventSink(runId);
+
+    await sink.handle(
+      transcriptEntryEvent(runId, {
+        kind: "message",
+        role: "user",
+        parts: [{ type: "text", content: "Summarise the inbox" }],
+      }),
+    );
+    await sink.handle({
+      ...progress(runId, "x"),
+      entry: { kind: "message", role: "system", parts: [] },
+    });
+    await sink.handle(progress(runId, "after"));
+
+    const rows = await runTranscriptRows(runId);
+    expect(rows.map((row) => row.turnId)).toEqual([runId, runId, runId]);
+    expect(rows[0]!.entry).toEqual({
+      kind: "message",
+      role: "user",
+      parts: [{ type: "text", content: "Summarise the inbox" }],
+    });
+    expect(rows[1]!.entry).toMatchObject({
+      kind: "step",
+      type: "warning",
+      data: { code: "event_rejected", event_type: "appstrate.transcript.entry" },
+    });
+    expect(rows[2]!.entry).toMatchObject({ data: { message: "after" } });
+    expect((await readRun(runId)).lastEventSequence).toBe(3);
+  });
+
+  it("will not open a run with no sink secret", async () => {
+    const runId = await seedOpenRun(ctx, { withSecret: false });
+    await expect(openInProcessEventSink(runId)).rejects.toThrow("has no event sink");
+  });
+
+  it("retries a transiently failed ingest on the same sequence, so later events stay contiguous", async () => {
+    const runId = await seedOpenRun(ctx);
+    const delays: number[] = [];
+    let failures = 1;
+    const sink = await openInProcessEventSink(runId, {
+      ingest: async (input) => {
+        if (failures-- > 0) throw new Error("connection reset");
+        return ingestRunEvent(input);
+      },
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    });
+
+    await sink.handle(progress(runId, "after a blip"));
+    await sink.handle(progress(runId, "next"));
+
+    expect(delays).toHaveLength(1);
+    expect(delays[0]).toBeGreaterThanOrEqual(SINK_EVENT_BACKOFF.baseMs);
+    expect(delays[0]).toBeLessThanOrEqual(
+      SINK_EVENT_BACKOFF.baseMs * (1 + SINK_EVENT_BACKOFF.jitterRatio),
+    );
+    expect(await progressMessages(runId)).toEqual(["after a blip", "next"]);
+    expect((await readRun(runId)).lastEventSequence).toBe(2);
+  });
+
+  it("drains the events still queued, without awaiting each handle", async () => {
+    const runId = await seedOpenRun(ctx);
+    const sink = await openInProcessEventSink(runId, {
+      ingest: async (input) => {
+        await Bun.sleep(20);
+        return ingestRunEvent(input);
+      },
+    });
+
+    void sink.handle(progress(runId, "first"));
+    void sink.handle(progress(runId, "second"));
+    expect(await progressMessages(runId)).toEqual([]);
+    await sink.drain();
+
+    expect(await progressMessages(runId)).toEqual(["first", "second"]);
+  });
+
+  it("gives up after the HttpSink's attempt count", async () => {
+    const runId = await seedOpenRun(ctx);
+    let calls = 0;
+    let sleeps = 0;
+    const sink = await openInProcessEventSink(runId, {
+      ingest: async () => {
+        calls++;
+        throw new Error("database down");
+      },
+      sleep: async () => {
+        sleeps++;
+      },
+    });
+
+    await expect(sink.handle(progress(runId, "lost"))).rejects.toThrow("database down");
+    expect(calls).toBe(SINK_EVENT_MAX_ATTEMPTS);
+    expect(sleeps).toBe(SINK_EVENT_MAX_ATTEMPTS - 1);
+  });
+
+  it("never retries a 410", async () => {
+    const runId = await seedOpenRun(ctx);
+    let calls = 0;
+    let sleeps = 0;
+    const sink = await openInProcessEventSink(runId, {
+      ingest: async () => {
+        calls++;
+        throw gone("run_sink_closed", "closed");
+      },
+      sleep: async () => {
+        sleeps++;
+      },
+    });
+
+    await expect(sink.handle(progress(runId, "closed"))).rejects.toMatchObject({ status: 410 });
+    expect(calls).toBe(1);
+    expect(sleeps).toBe(0);
+  });
+
+  it("judges the run's current expiry, not the one read at open", async () => {
+    const runId = await seedOpenRun(ctx);
+    const sink = await openInProcessEventSink(runId);
+    await db
+      .update(runs)
+      .set({ sinkExpiresAt: new Date(Date.now() - 1000) })
+      .where(eq(runs.id, runId));
+
+    await expect(sink.handle(progress(runId, "expired"))).rejects.toMatchObject({
+      status: 410,
+      code: "run_sink_expired",
+    });
+    expect(await progressMessages(runId)).toEqual([]);
+  });
+
+  it("accepts events once an expired sink was extended after open", async () => {
+    const runId = await seedOpenRun(ctx);
+    await db
+      .update(runs)
+      .set({ sinkExpiresAt: new Date(Date.now() - 1000) })
+      .where(eq(runs.id, runId));
+    const sink = await openInProcessEventSink(runId);
+    await db
+      .update(runs)
+      .set({ sinkExpiresAt: new Date(Date.now() + 3600_000) })
+      .where(eq(runs.id, runId));
+
+    await sink.handle(progress(runId, "extended"));
+
+    expect(await progressMessages(runId)).toEqual(["extended"]);
+  });
+});

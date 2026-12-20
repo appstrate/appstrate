@@ -68,17 +68,17 @@ appstrate install --tier 0 --dir ~/demo-appstrate
 appstrate install --yes --app-url https://appstrate.example.com
 ```
 
-| Flag                                          | Description                                                                                                                              |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `-t`, `--tier <0\|1\|2\|3>`                   | Skip the tier prompt                                                                                                                     |
-| `-d`, `--dir <path>`                          | Install directory (default `~/appstrate`)                                                                                                |
-| `--port <port>`                               | Host port (default 3000, also `APPSTRATE_PORT`)                                                                                          |
-| `--app-url <url>`                             | Public origin for a deployment behind a reverse proxy (also `APPSTRATE_APP_URL`). Enables `TRUST_PROXY` automatically for non-local URLs |
-| `-y`, `--yes`                                 | Accept the defaults without prompting (also `APPSTRATE_YES=1`)                                                                           |
-| `--force`                                     | Skip the check for another Compose project running under the same name                                                                   |
-| `--run-adapter <docker\|firecracker>`         | Agent execution backend. `firecracker` (early preview) needs a KVM host with the runner daemon, on Docker tiers                          |
-| `--runner-url`, `--runner-token`, `--host-ip` | Firecracker topology options                                                                                                             |
-| `--upgrade-compose`                           | Maintenance: clean stale defaults out of an existing `docker-compose.yml`                                                                |
+| Flag                                          | Description                                                                                                                                                                                                        |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `-t`, `--tier <0\|1\|2\|3>`                   | Skip the tier prompt                                                                                                                                                                                               |
+| `-d`, `--dir <path>`                          | Install directory (default `~/appstrate`)                                                                                                                                                                          |
+| `--port <port>`                               | Host port (default 3000, also `APPSTRATE_PORT`)                                                                                                                                                                    |
+| `--app-url <url>`                             | Public origin for a deployment behind a reverse proxy (also `APPSTRATE_APP_URL`). Enables `TRUST_PROXY` automatically for non-local URLs                                                                           |
+| `-y`, `--yes`                                 | Accept the defaults without prompting (also `APPSTRATE_YES=1`)                                                                                                                                                     |
+| `--force`                                     | Skip the check for another Compose project running under the same name                                                                                                                                             |
+| `--sandbox-adapter <docker\|firecracker>`     | Sandbox backend, written to `.env` as `SANDBOX_ADAPTER` (default `docker`). `firecracker` (early preview) needs a KVM host with the runner daemon, on Docker tiers. On Tier 0 only an explicit `docker` is written |
+| `--runner-url`, `--runner-token`, `--host-ip` | Firecracker topology options                                                                                                                                                                                       |
+| `--upgrade-compose`                           | Maintenance: clean stale defaults out of an existing `docker-compose.yml`                                                                                                                                          |
 
 What each tier runs, and who can sign up on the new instance, are in [Install](/get-started/install).
 
@@ -216,6 +216,8 @@ Pass parameters with `--input <json>` or `--input-file <path>`. A platform run s
 
 A platform run outlives the CLI. In an interactive terminal, Ctrl-C cancels the run on the instance. In a script (`--json`, or no TTY on stdin), a signal detaches instead and the run keeps going, which you can force either way with `--cancel-on-exit` or `--no-cancel-on-exit`. A run that needs an integration without a healthy connection is refused with `409 missing_integration_connection`: connect it from the dashboard first. When several of your connections could serve an integration, the refusal lists them, each with the flag that names it. Re-run with `--connection <integration>=<connection-id>` (repeatable) to choose one.
 
+A remote run reports to the instance in the run protocol of the CLI's release. An instance that speaks another version refuses it with `400 runner_protocol_mismatch` before creating the run: update the CLI with `appstrate self-update`.
+
 Most flags that only make sense in one mode are refused in the other, with a message that names them. The environment variables, the flags of a remote run and a CI example are in [Headless and CI runs](#headless-and-ci-runs).
 
 </Accordion>
@@ -350,7 +352,7 @@ When you run a package id with `--local`, the CLI also reads the space's run con
 
 ### LLM proxy and credential proxy
 
-A remote run has no sidecar on the platform, so the CLI reaches the organization's models and the space's connections through two routes of the instance, the same ones the GitHub Action uses. They are the plumbing of remote runs, not an API to build on.
+A remote run's loop runs on your machine, not in the platform, so the CLI reaches the organization's models and the space's connections through two routes of the instance, the same ones the GitHub Action uses. They are the plumbing of remote runs, not an API to build on.
 
 - With `--integrations remote`, every `api_call` of an integration goes through the **credential proxy**, which injects the connection's credential on the platform and checks the target against the integration's `authorized_uris`. A remote runner addresses one connection per integration: when the space binds several connections to one integration, the run is refused with `remote_binds_one_connection`. Name one with `--connection`, or run the agent on the platform.
 - With `--model-source preset`, model calls go through the **LLM proxy**, which resolves the organization's model preset, adds the provider key and meters the usage. With `--model-source env`, the CLI calls your provider directly.

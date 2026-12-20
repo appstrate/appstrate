@@ -4,50 +4,26 @@
  * Issue #1582, end to end: a failed turn renders ITS sentence through the real
  * assistant-ui runtime, not the generic failure.
  *
- * `turn-error-state.test.ts` feeds `turnErrorState` a hand-built
- * `{ code, message }`; here the error goes in as the AI SDK throws it and
- * everything after is real. A refusal is the transport's `APICallError` (body as
- * `message`); an in-stream failure is `new Error(errorText)` from the `error`
- * chunk. `useAISDKRuntime` normalizes either with its private `toChatError`
- * (`code: "AI_APICallError"` for the first, `"unknown"` for the second), and
- * `completeExternalMessageConversion` (`@assistant-ui/core`) appends an
- * assistant message with `status.reason: "error"` after the last user message.
- * Both run during render, so SSR is enough.
+ * `turn-error-state.test.ts` feeds `turnErrorState` hand-built messages; here the failure goes in
+ * as the chat holds it and everything after is real. A refused send is a pending turn carrying
+ * the refusal `turnRefusalOf` read off the host's error (`index.tsx`); a failure past the start
+ * is the reply's `turn_end` step. `createChatThread` groups them, `convertChatMessage` maps the
+ * refusal to an assistant message with `status.reason: "error"`, and both run during render, so
+ * SSR is enough.
  */
 
 import { describe, expect, it } from "bun:test";
 import { renderToString } from "react-dom/server";
-import { AssistantRuntimeProvider, ThreadPrimitive } from "@assistant-ui/react";
-import { useAISDKRuntime } from "@assistant-ui/react-ai-sdk";
-import { APICallError } from "ai";
+import { ThreadPrimitive } from "@assistant-ui/react";
 import { conflict } from "@appstrate/core/api-errors";
 
 import { ChatHostProvider, type ChatHost } from "../src/ui/runtime-context.ts";
 import { testHost } from "./test-host.ts";
 import { MessageError } from "../src/ui/thread.tsx";
 import { chatCapacityError } from "../src/pi-chat/concurrency.ts";
-
-type ChatHelpers = Parameters<typeof useAISDKRuntime>[0];
-
-/** `useChat()` after a turn failed: the user message, no reply, the thrown Error. */
-function failedChat(error: Error): ChatHelpers {
-  const noop = async () => {};
-  return {
-    id: "chat_1",
-    messages: [{ id: "msg_user", role: "user", parts: [{ type: "text", text: "Bonjour" }] }],
-    status: "error",
-    error,
-    setMessages: () => {},
-    sendMessage: noop,
-    regenerate: noop,
-    stop: noop,
-    resumeStream: noop,
-    addToolResult: noop,
-    addToolOutput: noop,
-    addToolApprovalResponse: noop,
-    clearError: () => {},
-  };
-}
+import { turnRefusalOf } from "../src/turn-error.ts";
+import type { ChatThreadMessage } from "../src/ui/chat-thread.ts";
+import { ThreadRuntime, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
 /** A member: no `billing:manage`, so billing refusals send them to an admin. */
 const member = testHost({ can: () => false });
@@ -55,50 +31,52 @@ const member = testHost({ can: () => false });
 /** Holds `billing:manage`: billing refusals link to the billing page instead. */
 const billingManager: ChatHost = { ...member, can: (p) => p === "billing:manage" };
 
-function Turn({ chat }: { chat: ChatHelpers }) {
-  const runtime = useAISDKRuntime(chat);
-  return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      <ThreadPrimitive.Messages
-        components={{ UserMessage: () => null, AssistantMessage: MessageError }}
-      />
-    </AssistantRuntimeProvider>
-  );
-}
-
-function renderFailedTurn(error: Error, host: ChatHost = member): string {
+function renderTurn(messages: readonly ChatThreadMessage[], host: ChatHost = member): string {
   return renderToString(
     <ChatHostProvider value={host}>
-      <Turn chat={failedChat(error)} />
+      <ThreadRuntime messages={messages}>
+        <ThreadPrimitive.Messages
+          components={{ UserMessage: () => null, AssistantMessage: MessageError }}
+        />
+      </ThreadRuntime>
     </ChatHostProvider>,
   );
 }
 
-/** A refused request, as `createUIApiCallError` (`ai`) throws it. */
-function refused<P extends { status: number }>(problem: P): APICallError {
-  const responseBody = JSON.stringify(problem);
-  return new APICallError({
-    message: responseBody,
-    url: "/api/orgs/org_1/chat",
-    requestBodyValues: undefined,
-    statusCode: problem.status,
-    responseBody,
+/** A send refused before any turn started: the user's message, and the error it was refused with. */
+function refusedSend(error: unknown): readonly ChatThreadMessage[] {
+  return threadOf([], {
+    pending: [
+      {
+        localId: "l1",
+        parts: [{ type: "text", content: "Bonjour" }],
+        userEntryId: null,
+        refusal: turnRefusalOf(error) ?? { status: 0 },
+      },
+    ],
   });
 }
 
+/** A turn that started and failed: its `turn_end` step says why. */
+function failedTurn(data: Record<string, unknown>): readonly ChatThreadMessage[] {
+  return threadOf([
+    userEntry("e1", "Bonjour"),
+    turnEndEntry("e2", { finish_reason: "error", ...data }),
+  ]);
+}
+
 /** The 402 body `usageRejectionResponse` (`src/chat-stream.ts`) answers with. */
-const usageRefusal = (code: string) =>
-  refused({
-    type: "https://docs.appstrate.dev/errors/usage-not-allowed",
-    title: "Usage not allowed",
-    status: 402,
-    detail: "English prose for API consumers.",
-    code,
-  });
+const usageRefusal = (code: string) => ({
+  type: "https://docs.appstrate.dev/errors/usage-not-allowed",
+  title: "Usage not allowed",
+  status: 402,
+  detail: "English prose for API consumers.",
+  code,
+});
 
 describe("a failed chat turn, through the real assistant-ui runtime", () => {
   it("names an exhausted credit quota, with no retry", () => {
-    const html = renderFailedTurn(usageRefusal("quota_exceeded"));
+    const html = renderTurn(refusedSend(usageRefusal("quota_exceeded")));
     expect(html).toContain("turn.error.quotaExceeded turn.error.contactAdmin");
     expect(html).not.toContain("turn.error.unknown");
     expect(html).not.toContain("English prose");
@@ -106,7 +84,7 @@ describe("a failed chat turn, through the real assistant-ui runtime", () => {
   });
 
   it("links a billing manager to the billing page", () => {
-    const html = renderFailedTurn(usageRefusal("quota_exceeded"), billingManager);
+    const html = renderTurn(refusedSend(usageRefusal("quota_exceeded")), billingManager);
     expect(html).toContain('href="/o/acme/settings/billing"');
     expect(html).toContain("turn.error.manageBilling");
     expect(html).not.toContain("turn.error.contactAdmin");
@@ -115,7 +93,7 @@ describe("a failed chat turn, through the real assistant-ui runtime", () => {
   it("names a dead model credential, with no retry", () => {
     // The 409 `chat-stream.ts` throws, serialized as the API's error handler does.
     const body = conflict("needs_reconnection", "Credential revoked.").toProblemDetail("req_1");
-    const html = renderFailedTurn(refused(body));
+    const html = renderTurn(refusedSend(body));
     expect(html).toContain("turn.error.needsReconnection");
     expect(html).not.toContain("turn.error.unknown");
     expect(html).not.toContain("common:btn.retry");
@@ -123,22 +101,24 @@ describe("a failed chat turn, through the real assistant-ui runtime", () => {
 
   it("names a pre-stream 429 as rate limiting, and offers a retry", () => {
     // The capacity cap, serialized as the API's error handler does.
-    const html = renderFailedTurn(refused(chatCapacityError().toProblemDetail("req_1")));
+    const html = renderTurn(refusedSend(chatCapacityError().toProblemDetail("req_1")));
     expect(html).toContain("turn.error.rateLimited");
     expect(html).toContain("common:btn.retry");
     expect(html).not.toContain("turn.error.unknown");
   });
 
   it("names an in-stream rate limit, and offers a retry", () => {
-    // What `processUIMessageStream` (`ai`) raises for an `error` chunk.
-    const html = renderFailedTurn(new Error("appstrate:chat-turn-error:rate_limited"));
+    // What the engine writes on the `turn_end` of a turn the provider rate-limited.
+    const html = renderTurn(failedTurn({ error_category: "rate_limited", error_retryable: true }));
     expect(html).toContain("turn.error.rateLimited");
     expect(html).toContain("common:btn.retry");
     expect(html).not.toContain("turn.error.unknown");
   });
 
   it("still degrades an unrecognized failure to the generic sentence", () => {
-    // Guards the assertions above: the harness does render the fallback.
-    expect(renderFailedTurn(new Error("socket hang up"))).toContain("turn.error.unknown");
+    // Guards the assertions above: the harness does render the fallback, for a refusal and a
+    // failed turn alike.
+    expect(renderTurn(refusedSend(new Error("socket hang up")))).toContain("turn.error.unknown");
+    expect(renderTurn(failedTurn({}))).toContain("turn.error.unknown");
   });
 });

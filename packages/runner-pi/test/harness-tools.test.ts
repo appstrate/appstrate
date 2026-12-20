@@ -2,19 +2,19 @@
 
 /**
  * The harness tools `output` and `publish_file`, driven through the Pi tool
- * each extension registers: a valid call emits its canonical run event and
- * replies; a refused call throws, Pi's tool-error signal, and emits nothing.
- * The runner's stamping of those events is pinned in `output-tool.test.ts`.
+ * each extension registers: a valid call records its transcript step and
+ * replies; a refused call throws, Pi's tool-error signal, and records nothing.
+ * The runner's handling of those steps is pinned in `output-tool.test.ts`.
  */
 
 import { beforeEach, describe, it, expect } from "bun:test";
 import {
   buildOutputExtension,
   buildPublishFileExtension,
-  filePublishedEvent,
-  type HarnessToolEvent,
+  filePublishedStep,
   type PublishedFile,
 } from "../src/harness-tools.ts";
+import type { TranscriptStepEntry } from "../src/transcript/driver.ts";
 import type { ExtensionFactory } from "../src/pi-sdk.ts";
 
 interface RegisteredTool {
@@ -23,12 +23,13 @@ interface RegisteredTool {
   execute: (
     toolCallId: string,
     params: unknown,
+    signal?: AbortSignal,
   ) => Promise<{ content: Array<{ type: string; text: string }> }>;
 }
 
-const emitted: HarnessToolEvent[] = [];
-const emit = async (event: HarnessToolEvent): Promise<void> => {
-  emitted.push(event);
+const emitted: TranscriptStepEntry[] = [];
+const emit = async (step: TranscriptStepEntry): Promise<void> => {
+  emitted.push(step);
 };
 beforeEach(() => {
   emitted.length = 0;
@@ -94,7 +95,7 @@ describe("output — validation", () => {
     expect(emitted).toHaveLength(0);
   });
 
-  it("accepts valid data and emits output.emitted", async () => {
+  it("accepts valid data and records an output step", async () => {
     const tool = output({
       type: "object",
       properties: { name: { type: "string" }, age: { type: "number" } },
@@ -102,7 +103,9 @@ describe("output — validation", () => {
     });
     const result = await tool.execute("call-1", { data: { name: "Ada", age: 36 } });
     expect(result.content[0]!.text).toBe("Output recorded");
-    expect(emitted).toEqual([{ type: "output.emitted", data: { name: "Ada", age: 36 } }]);
+    expect(emitted).toEqual([
+      { kind: "step", type: "output", level: "info", data: { output: { name: "Ada", age: 36 } } },
+    ]);
   });
 });
 
@@ -177,7 +180,7 @@ describe("publish_file", () => {
     expect(tool.parameters.required).toEqual(["path"]);
   });
 
-  it("uploads with (path, name) and emits file.published", async () => {
+  it("uploads with (path, name) and records a file_published step", async () => {
     const { tool, requests } = publishRecording();
     const result = await tool.execute("call-1", {
       path: "outputs/final.html",
@@ -185,18 +188,22 @@ describe("publish_file", () => {
     });
     expect(result.content[0]!.text).toBe("Published Final report.html → appfile://file_primary");
     expect(requests).toEqual([["outputs/final.html", "Final report.html"]]);
-    expect(emitted).toEqual([filePublishedEvent(publishedFile)]);
+    expect(emitted).toEqual([filePublishedStep(publishedFile)]);
   });
 
-  it("builds the file.published event from the stored file", () => {
-    expect(filePublishedEvent(publishedFile)).toEqual({
-      type: "file.published",
-      fileId: "file_primary",
-      uri: "appfile://file_primary",
-      name: "Final report.html",
-      mime: "text/html",
-      size: 42,
-      sha256: "abc123",
+  it("builds the file_published step from the stored file", () => {
+    expect(filePublishedStep(publishedFile)).toEqual({
+      kind: "step",
+      type: "file_published",
+      level: "info",
+      data: {
+        file_id: "file_primary",
+        uri: "appfile://file_primary",
+        name: "Final report.html",
+        mime: "text/html",
+        size: 42,
+        sha256: "abc123",
+      },
     });
   });
 
@@ -220,6 +227,19 @@ describe("publish_file", () => {
     await expect(tool.execute("call-1", {})).rejects.toThrow("non-empty `path`");
     expect(requests).toHaveLength(0);
     expect(emitted).toHaveLength(0);
+  });
+
+  it("hands the call's signal to the uploader", async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const tool = registered(
+      buildPublishFileExtension(async (_path, _name, signal) => {
+        signals.push(signal);
+        return publishedFile;
+      }, emit),
+    );
+    const call = new AbortController();
+    await tool.execute("call-1", { path: "a.txt" }, call.signal);
+    expect(signals).toEqual([call.signal]);
   });
 
   it("refuses the call with the upload's failure", async () => {

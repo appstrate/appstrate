@@ -15,7 +15,7 @@ import { inSpace, mcpRpc } from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
 import { seedSpace, seedSpaceGrant } from "../../../../../test/helpers/seed.ts";
 import { createWebhook } from "../../../webhooks/service.ts";
-import { mintMcpLoopbackToken } from "../../../../../../../packages/module-chat/src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 
 const rpc = mcpRpc(getTestApp());
 await registerTestPlatformApp();

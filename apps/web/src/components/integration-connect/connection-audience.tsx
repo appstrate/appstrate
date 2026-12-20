@@ -10,12 +10,54 @@ import { useTranslation } from "react-i18next";
 import { UserRound } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import { IdentityTile } from "@appstrate/ui/components/identity-tile";
+import { NamedTileStack } from "@appstrate/ui/components/named-tile-stack";
 import { TileStack } from "@appstrate/ui/components/tile-stack";
-import { audienceNames, type AudienceSummary } from "../../lib/connection-audience";
+import {
+  audienceCountText,
+  audienceNames,
+  type AudienceSummary,
+} from "../../lib/connection-audience";
 
 const PERSON_TILE = "size-4 rounded-full";
 
+/** How many names the count's `title` gives before « et N autres ». */
+const NAMES_IN_TITLE = 10;
+
 type StackItem = { id: string; name: string | null };
+
+/** The people of a summary, the named ones first, then one anonymous tile per hidden person. */
+function stackItems(summary: AudienceSummary): StackItem[] {
+  return [
+    ...summary.named,
+    ...Array.from({ length: summary.total - summary.named.length }, (_, index) => ({
+      id: `hidden-${index}`,
+      name: null,
+    })),
+  ];
+}
+
+/** One person's face: their tile, or an anonymous one for someone the owner may not see. */
+function renderPerson(item: StackItem, className: string) {
+  return item.name === null ? (
+    <span
+      aria-hidden
+      className={cn(
+        "bg-muted text-muted-foreground flex shrink-0 items-center justify-center",
+        PERSON_TILE,
+        className,
+      )}
+    >
+      <UserRound className="size-2.5" />
+    </span>
+  ) : (
+    <IdentityTile
+      seed={item.id}
+      label={item.name}
+      shape="round"
+      className={cn(PERSON_TILE, className)}
+    />
+  );
+}
 
 /** Up to `max` people (the named ones first), the rest counted as « +N ». */
 export function AudienceStack({
@@ -28,41 +70,51 @@ export function AudienceStack({
   testId?: string;
 }) {
   if (summary.total === 0) return null;
-  const items: StackItem[] = [
-    ...summary.named,
-    ...Array.from({ length: summary.total - summary.named.length }, (_, index) => ({
-      id: `hidden-${index}`,
-      name: null,
-    })),
-  ];
   return (
     <TileStack
-      items={items}
+      items={stackItems(summary)}
       keyOf={(item) => item.id}
       tileClass={PERSON_TILE}
       max={max}
       testId={testId}
-      render={(item, className) =>
-        item.name === null ? (
-          <span
-            aria-hidden
-            className={cn(
-              "bg-muted text-muted-foreground flex shrink-0 items-center justify-center",
-              PERSON_TILE,
-              className,
-            )}
-          >
-            <UserRound className="size-2.5" />
-          </span>
-        ) : (
-          <IdentityTile
-            seed={item.id}
-            label={item.name}
-            shape="round"
-            className={cn(PERSON_TILE, className)}
-          />
-        )
+      render={renderPerson}
+    />
+  );
+}
+
+/**
+ * The people a connection reaches, named as every list names several things
+ * ({@link NamedTileStack}): their faces, the first named one's name, the others counted « +N »
+ * with their names in `title` (it sits in a button: no tooltip of its own). With nobody named,
+ * the faces and how many they are; `whenEmpty` for nobody.
+ */
+export function AudienceName({
+  summary,
+  whenEmpty,
+  testId,
+}: {
+  summary: AudienceSummary;
+  whenEmpty: string;
+  testId?: string;
+}) {
+  const { t, i18n } = useTranslation("settings");
+  const lead = summary.named[0];
+  const others = lead ? summary.total - 1 : 0;
+  return (
+    <NamedTileStack
+      items={stackItems(summary)}
+      keyOf={(item) => item.id}
+      render={renderPerson}
+      tileClass={PERSON_TILE}
+      name={lead?.name ?? audienceCountText(t, summary, whenEmpty)}
+      nameTitle={lead?.name}
+      others={others}
+      othersLabel={
+        audienceNames(t, i18n.resolvedLanguage ?? i18n.language, summary, NAMES_IN_TITLE) ?? ""
       }
+      interactive={false}
+      className="gap-1.5"
+      testId={testId}
     />
   );
 }

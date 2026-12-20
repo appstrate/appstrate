@@ -803,7 +803,7 @@ describe("classifyApiCallFailure", () => {
     });
   });
 
-  // The one vocabulary of the three paths: a change here is a change of every path's wire.
+  // The one vocabulary of every api_call: a change here is a change of its wire.
   it("pins each kind's shared code", () => {
     const pinned = [
       [new ApiCallRefusedError("not_authorized", "m"), "unauthorized_target"],

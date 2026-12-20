@@ -9,6 +9,7 @@ import { canReadRuns } from "@appstrate/core/permissions";
 import { realtimeOrgUrl } from "@appstrate/core/realtime-url";
 import { SESSIONS_QUERY_KEY as CHAT_SESSIONS_QUERY_KEY } from "@appstrate/module-chat/unread";
 import { chatSessionUpdateEventSchema } from "@appstrate/shared-types";
+import { applyCacheEffects } from "../lib/cache-effects";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
 import { followSseStream } from "@appstrate/ui/sse-reconnect";
 import { useViewAsHeader } from "../stores/view-as-store";
@@ -35,7 +36,7 @@ import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 /**
  * Which queries a `chat_session_update` for `sessionId` must refetch: the session list always;
- * the session detail, the integrations it reached and the organization's file list only when keyed
+ * the session detail, its stored transcript, the integrations it reached and the organization's file list only when keyed
  * on this session (a conversation's files span its spaces, so they are read on the organization
  * route). `sessionId` undefined (unparsable frame, reconnect) → all: a missed signal must never
  * leave a stale sidebar.
@@ -49,6 +50,7 @@ export function matchesChatSessionQuery(
   if (method !== "get") return false;
   if (
     path === "/api/orgs/{orgId}/chat/sessions/{id}" ||
+    path === "/api/orgs/{orgId}/chat/sessions/{id}/transcript" ||
     path === "/api/orgs/{orgId}/chat/sessions/{id}/integrations"
   ) {
     return sessionId === undefined || readPathId(init) === sessionId;
@@ -71,16 +73,40 @@ function readContextChatSessionId(init: unknown): unknown {
   return params?.query?.context_chat_session_id;
 }
 
-/** Deliberately NOT throttled: the unread badge / spinner should react instantly. `raw` undefined = reconnect → unscoped. */
-function handleChatSessionUpdate(qc: QueryClient, raw?: string, options?: InvalidateOptions) {
-  const sessionId = raw === undefined ? undefined : parseChatSessionId(raw);
-  void qc.invalidateQueries(
-    { predicate: (q) => matchesChatSessionQuery(q.queryKey, sessionId) },
-    options,
-  );
+/**
+ * The reads a frame moves. A read in flight left before the frame, and React Query joins rather
+ * than restarts one that holds no data yet (a conversation's detail on every mount): it is awaited
+ * and followed by one read, never cancelled, never taken for the answer (`applyCacheEffects`).
+ */
+function refreshChatSession(qc: QueryClient, sessionId: string | undefined) {
+  void applyCacheEffects(qc, [{ refresh: (key) => matchesChatSessionQuery(key, sessionId) }]);
 }
 
-function parseChatSessionId(raw: string): string | undefined {
+/**
+ * A turn emits one frame per write, in bursts (≥5 within ~25 ms when it settles). Long enough to
+ * hold a burst and the echo of the mark-read it triggers, short enough that the burst's last
+ * write (the spinner going off) shows well ahead of the list's own backstop poll.
+ */
+const CHAT_SESSION_WINDOW_MS = 500;
+
+/**
+ * The `chat_session_update` frames of one conversation (`undefined`: a frame that cannot be read,
+ * every conversation): the first one refreshes at once (the spinner, the unread badge and the
+ * title react within a round trip), the ones behind it share one refresh per window. Exported for
+ * its test.
+ */
+export function createChatSessionInvalidator(
+  getQueryClient: () => QueryClient,
+  delayMs = CHAT_SESSION_WINDOW_MS,
+): KeyedThrottle<string | undefined> {
+  return createKeyedThrottle((sessionId) => refreshChatSession(getQueryClient(), sessionId), {
+    delayMs,
+    leading: true,
+  });
+}
+
+/** The conversation a `chat_session_update` frame names, `undefined` when it cannot be read. Exported for its test. */
+export function parseChatSessionId(raw: string): string | undefined {
   let json: unknown;
   try {
     json = JSON.parse(raw);
@@ -91,41 +117,65 @@ function parseChatSessionId(raw: string): string | undefined {
   return parsed.success ? parsed.data.sessionId : undefined;
 }
 
-/** Throttle (~2s) for the BROAD invalidations a `run_update` triggers: run caches are patched in place, a refetch fan-out per SSE message is not. */
-interface BroadInvalidator {
-  schedule: (key: readonly unknown[]) => void;
+interface KeyedThrottle<K> {
+  schedule: (key: K) => void;
   dispose: () => void;
 }
+
+/**
+ * At most one `run(key)` per key per `delayMs`, and the last event of a burst is always served:
+ * by the call that ends its window. With `leading`, the first event of a quiet key runs at once.
+ * Throttle, not debounce: a window is armed by its first event and never pushed back.
+ */
+function createKeyedThrottle<K>(
+  run: (key: K) => void,
+  { delayMs, leading }: { delayMs: number; leading: boolean },
+): KeyedThrottle<K> {
+  // One entry per open window; `owed`: an event still waits for the call that ends it.
+  const windows = new Map<string, { timer: ReturnType<typeof setTimeout>; owed: boolean }>();
+
+  const open = (id: string, key: K, owed: boolean) => {
+    const timer = setTimeout(() => {
+      const ended = windows.get(id);
+      windows.delete(id);
+      if (!ended?.owed) return;
+      run(key);
+      // A call that follows a leading one opens a window too, or a steady stream would run twice per window.
+      if (leading) open(id, key, false);
+    }, delayMs);
+    windows.set(id, { timer, owed });
+  };
+
+  return {
+    schedule(key) {
+      const id = JSON.stringify(key ?? null);
+      const current = windows.get(id);
+      if (current) {
+        current.owed = true;
+        return;
+      }
+      if (leading) run(key);
+      open(id, key, !leading);
+    },
+    dispose() {
+      for (const { timer } of windows.values()) clearTimeout(timer);
+      windows.clear();
+    },
+  };
+}
+
+/** Throttle (~2s) for the BROAD invalidations a `run_update` triggers: run caches are patched in place, a refetch fan-out per SSE message is not. */
+type BroadInvalidator = KeyedThrottle<readonly unknown[]>;
 
 /** Exported for its test. At most one invalidation per `broadRunKeys` entry per `delayMs` per tab. */
 export function createBroadInvalidator(
   getQueryClient: () => QueryClient,
   delayMs = 2000,
 ): BroadInvalidator {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const pending = new Map<string, readonly unknown[]>();
-
-  const flush = () => {
-    timer = null;
-    const qc = getQueryClient();
-    for (const key of pending.values()) {
-      qc.invalidateQueries({ queryKey: key as unknown[] });
-    }
-    pending.clear();
-  };
-
-  return {
-    schedule(key) {
-      pending.set(JSON.stringify(key), key);
-      // Throttle, not debounce: arm on the first event, let the burst accumulate.
-      if (!timer) timer = setTimeout(flush, delayMs);
-    },
-    dispose() {
-      if (timer) clearTimeout(timer);
-      timer = null;
-      pending.clear();
-    },
-  };
+  return createKeyedThrottle(
+    (key) => void getQueryClient().invalidateQueries({ queryKey: key as unknown[] }),
+    { delayMs, leading: false },
+  );
 }
 
 /**
@@ -185,7 +235,7 @@ export function orgRunKeys(orgId: string): readonly (readonly unknown[])[] {
   ];
 }
 
-/** Refetch the run families after a gap. Run LOGS are absent on purpose: a refetch drops the breadcrumbs run-detail appends. */
+/** Refetch the run families after a gap. */
 function reconcileRunQueries(qc: QueryClient, orgId: string) {
   for (const queryKey of [runKeys.all, ...orgRunKeys(orgId)]) {
     qc.invalidateQueries({ queryKey }, KEEP_IN_FLIGHT);
@@ -226,7 +276,10 @@ export function trackStreamGaps(
         gap = true;
         return;
       }
-      handleChatSessionUpdate(qc, undefined, KEEP_IN_FLIGHT);
+      void qc.invalidateQueries(
+        { predicate: (q) => matchesChatSessionQuery(q.queryKey, undefined) },
+        KEEP_IN_FLIGHT,
+      );
       // A stream dropped in a loop would otherwise sweep the run caches at ~1 Hz.
       if (now - lastRunReconcileAt >= RUN_RECONCILE_MIN_INTERVAL_MS) {
         lastRunReconcileAt = now;
@@ -288,7 +341,7 @@ export function handleSSEMessage(
 }
 
 /**
- * The channels the caller can receive, never the `run_log` firehose; connections reach the cache
+ * The channels the caller can receive; connections reach the cache
  * through the change feed (`use-change-feed.ts`). An effect dep: a new set reopens the stream. Exported for its test. */
 export function globalStreamChannels(caller: { readsRuns: boolean; readsChat: boolean }): string {
   return [
@@ -321,6 +374,7 @@ function useOrgStream(channels: string | null) {
 
     const controller = new AbortController();
     const broad = createBroadInvalidator(() => qcRef.current);
+    const chatSessions = createChatSessionInvalidator(() => qcRef.current);
 
     const reconciler = trackStreamGaps(() => qcRef.current, orgId, JSON.stringify([orgId, viewAs]));
 
@@ -331,7 +385,7 @@ function useOrgStream(channels: string | null) {
         if (event === "run_update" && data) {
           handleSSEMessage(qcRef.current, broad, orgId, data);
         } else if (event === "chat_session_update" && data) {
-          handleChatSessionUpdate(qcRef.current, data);
+          chatSessions.schedule(parseChatSessionId(data));
         }
       },
       // A refused persona also ends the preview the banner still claims.
@@ -342,6 +396,7 @@ function useOrgStream(channels: string | null) {
     return () => {
       controller.abort();
       broad.dispose();
+      chatSessions.dispose();
     };
   }, [orgId, viewAs, channels]);
 }

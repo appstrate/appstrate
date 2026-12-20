@@ -11,7 +11,7 @@
  */
 
 import { ifMatch } from "../../helpers/etag.ts";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, ne } from "drizzle-orm";
 import { auditEvents, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
@@ -38,11 +38,9 @@ import {
   seedSpaceRole,
 } from "../../helpers/seed.ts";
 import {
-  createFakeOrchestrator,
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
 import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
 import {
   setPermissionDenialHandler,
@@ -136,16 +134,6 @@ async function unarchivedChanges(): Promise<boolean> {
   expect(res.status, await res.clone().text()).toBe(200);
   return ((await res.json()) as { has_unarchived_changes: boolean }).has_unarchived_changes;
 }
-
-// One run actually launches here (the positive control of the execution gate),
-// so the orchestrator is replaced with the inert one rather than reaching Docker.
-beforeAll(() => {
-  _setOrchestratorForTesting(createFakeOrchestrator());
-});
-
-afterAll(() => {
-  _setOrchestratorForTesting(null);
-});
 
 beforeEach(async () => {
   await truncateAll();
@@ -1190,10 +1178,10 @@ describe("what becomes of the space the move LEAVES", () => {
 });
 
 /**
- * `GET …/home` — the one package read that does not answer from `X-Space-Id`.
- * A client holding only an id asks it which space to address, so it has to
- * find a package the current space cannot see, and refuse exactly the ids the
- * catalog refuses.
+ * `GET …/home` — where a package lives, judged across every space the caller
+ * reaches. A client holding only an id asks it which space to address, so it
+ * has to find a package the current space does not place, and refuse exactly
+ * the ids the catalog refuses.
  */
 describe("GET /api/packages/{scope}/{name}/home", () => {
   type PackageHomeBody = {
@@ -1227,10 +1215,9 @@ describe("GET /api/packages/{scope}/{name}/home", () => {
       draftManifest: { ...MANIFEST, name: OWN },
       draftContent: CONTENT,
     });
-    // The per-type detail answers from Alpha alone, where nothing places it —
-    // the gap this route exists to close.
+    // The per-type detail serves it from Alpha too: the read is held where it is placed.
     expect((await app.request(`/api/packages/skills/${OWN}`, { headers: owner() })).status).toBe(
-      404,
+      200,
     );
 
     expect(await located(owner(), OWN)).toEqual({

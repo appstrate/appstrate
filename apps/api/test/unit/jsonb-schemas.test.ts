@@ -2,7 +2,6 @@
 
 import { describe, it, expect } from "bun:test";
 import {
-  runLogDataSchema,
   packagePersistenceContentSchema,
   inputValuesSchema,
   inputSettingsSchema,
@@ -102,12 +101,6 @@ describe("inputSettingsSchema (16 KB cap)", () => {
       false,
     );
     expect(inputSettingsSchema.safeParse({ values: {} }).success).toBe(false);
-  });
-});
-
-describe("runLogDataSchema (regression — 32 KB cap)", () => {
-  it("rejects payloads larger than 32 KB", () => {
-    expect(runLogDataSchema.safeParse(payloadLargerThan(32 * KB)).success).toBe(false);
   });
 });
 

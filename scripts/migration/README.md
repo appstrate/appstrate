@@ -1646,24 +1646,27 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0052 | not yet             | run read state copied from the run notifications into `run_reads` (drizzle `0103`), and the notifications of runs that did not fail or time out removed — **run once after the deploy; the app may keep running**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | prints copied / removed / named / remaining-without-read-state (must be 0); a second run prints 0 0 0 0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | 0053 | not yet             | every stored agent manifest carrying `runtime_tools`, or predating `--before` without `@appstrate/platform`, moved to `@appstrate/platform` in one transaction (dependency added and indexed in `package_version_dependencies`, tools = (`runtime_tools` ∩ {log, note, pin}) ∪ {recall_memory, run_history}, open `output.schema` for an agent selecting `output` without one, `runtime_tools` removed), malformed manifests listed and left, exit 1 — **rehearse on a production dump first; run in the release window, app stopped, after the schema migrations, before the app serves traffic**; `.ts`, `--before <RFC 3339 instant>` required, dry run by default, `--apply` to write                  | prints the mode and the target database, then per store rewritten / of which `output.schema` added / malformed and left / after: carrying `runtime_tools` / after: before `--before` without `@appstrate/platform` — how many manifests still carry `runtime_tools` and how many written before `--before` still lack the dependency: each is one of those listed; a second run rewrites 0                                                                                                                                                                                                                                                                                                                   |
 | 0054 | not yet             | `mcp-server` packages folded into the local integrations that ran them (server block, tools, `_meta`, payload files, `user_config` bridge → `delivery.env`), `dependencies.mcp_servers` dropped, every `mcp-server` package deleted (#2220) — **run in the deploy window, app stopped, BEFORE the migrations** (drizzle `0106` drops the `mcp-server` enum label and fails while a row of that type remains); also removes stored `mcp-servers:*` grants                                                                                                                                                                                                                                                   | dry run lists the `mcp-server` packages, the integrations folded, the `note` / `UNFOLDED` lines and the storage target; `--apply` refuses (exit 1, nothing written) on any `UNFOLDED` line, else commits in one transaction after verifying none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| 0055 | not yet             | chat `read_file` / `read_resource` calls on an `appfile://` persisted before #2280 (the file's text, or its bytes as a base64 resource) rewritten as the receipt the chat now persists (`{ uri, mimeType?, size?, note }`, no content); receipts, platform metadata and `skill://` reads untouched — model replay keeps only the file reference — **run in the release window with the app stopped**: until it has run, loading an old thread can return its stored file contents to the browser                                                                                                                                                                                                           | dry run prints the messages and file reads to rewrite; `--apply` rewrites them in one transaction, exits 1 unless none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 0055 | not yet             | chat `read_file` / `read_resource` calls on an `appfile://` persisted before #2280 (the file's text, or its bytes as a base64 resource) rewritten as the receipt the chat now persists (`{ uri, mimeType?, size?, note }`, no content); receipts, platform metadata and `skill://` reads untouched — model replay keeps only the file reference — **superseded by `0074`**, which applies it to every row it converts (the old thread is read by no route any more): an install that runs `0074` need not run it                                                                                                                                                                                           | dry run prints the messages and file reads to rewrite; `--apply` rewrites them in one transaction, exits 1 unless none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0056 | not yet             | refresh tokens marked by an administrative revocation (`revoked IS NOT NULL AND rotated_at IS NULL`: member exit, password change, `0019`, `/oauth2/revoke`, sign-out of non-`offline_access` tokens) deleted, access tokens through the `refresh_id` cascade, rotated-out rows kept (#2325) — **run once after the release that deletes instead of marking; the app may keep running**                                                                                                                                                                                                                                                                                                                    | prints marked_to_delete / rotated_kept / live_kept, deleted, and left (must be 0); a second run deletes 0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | 0057 | not yet             | Repair a run notification’s space where its organization, run and recipient agree, before copying recipient read state.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | On an isolated beta.68 restore with one deliberately incorrect space, the preflight went from 1 to 0 and the recipient read marker survived 0113 and 0052 on PostgreSQL 16.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | 0058 | 2026-11-29          | `model_provider_credentials.needs_reconnection` set to `true` on the credentials whose blob is flagged and whose column (added by drizzle `0114`, defaulting to `false`) is not, since the blob's flag is no longer read (#2411, #2437) — **run after drizzle `0114` and BEFORE the app starts**: run before upgrading past the floor `v1.0.0-beta.74`, nothing checks it at boot; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                           | dry run lists the rows and the three counts; `--apply` flags them in one transaction, exits 1 unless none is left; an unreadable blob is listed and left; a second run finds nothing. **Ran in the beta.72 window**: 14 credentials flagged                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | 0059 | 2026-11-29          | organization packages in a personal space with no offer to the organization: an enabled integration kept by an `available` offer (audited `package.offered_to_org`), every other row deleted with its enabled schedules disabled `package_removed` (audited `package.unshared`), then the `package_shared` notifications deleted and `notifications_type_valid` validated (#2428) — ran after drizzle `0117`, before the app started (beta.74's boot guard); deleted, at tag `v1.0.0-beta.74`                                                                                                                                                                                                              | offers created, rows kept by an offer, rows deleted and schedules disabled (each printed), notifications deleted, in one transaction rolled back on a dry run; a second `--apply` writes nothing. **Ran in the beta.72 window**: 7 rows and 2 notifications (the split by kind was not recorded)                                                                                                                                                                                                                                                                                                                                                                                                             |
 | 0060 | 2026-11-29          | `org_settings.personal_space_role` (a preset key) moved into `organizations.personal_space_preset_role`, then the key removed (#2437) — **run after drizzle `0118` and BEFORE the app starts**: run before upgrading past the floor `v1.0.0-beta.74`, nothing checks it at boot; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                             | each organization printed with the column's new value, in one transaction rolled back on a dry run; a second `--apply` writes nothing. **Ran in the beta.72 window**: 0 organizations                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| 0061 | not yet             | stored chat tool parts brought to the current stamps: `output.actedSpaceIds` moved into `resultProviderMetadata.appstrate.actedSpaceIds` (merged, never overwriting), and the trailing `[turn budget]` text block of a tool result given its `_meta` marker (`turnBudgetNoteBlock`) — **display only, not a boot guard**: until it has run an old conversation loses the space badge of its calls and shows the budget note text in old results; `.ts`, dry run by default, `--apply` to commit                                                                                                                                                                                                            | dry run prints `messages scanned`, `parts rewritten (actedSpaceIds)`, `dropped (malformed actedSpaceIds)`, `blocks marked (turn budget)` and `rows changed`; `--apply` commits per page, exits 1 unless none is left; a second run finds nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 0061 | not yet             | stored chat tool parts brought to the current stamps: `output.actedSpaceIds` moved into `resultProviderMetadata.appstrate.actedSpaceIds` (merged, never overwriting), and the trailing `[turn budget]` text block of a tool result given its `_meta` marker (`turnBudgetNoteBlock`) — **display only, not a boot guard**: until it has run an old conversation loses the space badge of its calls and shows the budget note text in old results; `.ts`, dry run by default, `--apply` to commit — **superseded by `0074`**, which applies it to every row it converts: an install that runs `0074` need not run it                                                                                         | dry run prints `messages scanned`, `parts rewritten (actedSpaceIds)`, `dropped (malformed actedSpaceIds)`, `blocks marked (turn budget)` and `rows changed`; `--apply` commits per page, exits 1 unless none is left; a second run finds nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                             |
 | 0062 | 2026-11-29          | every model connection and organization model joined to a model configuration, duplicates merged, `personal_model_credentials` removed (#2451) — **run after drizzle `0119`, BEFORE the app starts** (boot guard); dry run by default                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | per-organization report; `--apply` exits 1 unless none is left. **Ran in the beta.72 window**: 23 connection changes; 5 models without a connection, left unpinned                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | 0063 | 2026-12-04          | `auths.<key>.default_scopes` renamed to `required_scopes` in the draft and the published manifests of every organization integration (#2499) — run after drizzle `0121`, before upgrading past the floor `v1.0.0-beta.74`; nothing checks it at boot now; dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                                                           | the dry run lists the rows per store; a second `--apply` rewrites none. **Ran in the beta.74 window**: 43 published versions and 28 drafts rewritten; a second `--apply` rewrote none                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | 0064 | 2026-12-04          | connections pinned to a `SYSTEM_INTEGRATIONS` client id flagged `needs_reconnection` (cause `unrefreshable`): a platform client is used through the row that adopts it, so that id names no client any more (#2505) — **run after drizzle `0122`, before upgrading past the floor `v1.0.0-beta.74`**: beta.74 refused to boot while one was unflagged; nothing checks it at boot now; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                        | each connection printed with its integration and the platform client id, in one transaction rolled back on a dry run; a second `--apply` writes nothing. **Ran in the beta.74 window**: 29 connections flagged; a second `--apply` flagged none                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | 0065 | 2026-12-04          | every OAuth client default made explicit: flagged space clients and the old oldest-client fallbacks become choices in `space_packages.oauth_client_defaults` (a space where the integration is not placed gets none, counted), an org tier with manual clients and none flagged flags its oldest, space flags are cleared — ran after drizzle `0125` (beta.74's boot guard); drizzle `0128` refuses to apply while a space-tier client still carries the default flag; deleted, at tag `v1.0.0-beta.74`                                                                                                                                                                                                    | every choice, org flag and unwritten choice printed, in one transaction rolled back on a dry run; a second `--apply` writes nothing. **Ran in the beta.74 window**: 41 choices from flags, 7 by the fallback, 6 placement rows written, 41 space flags cleared; a second `--apply` wrote nothing                                                                                                                                                                                                                                                                                                                                                                                                             |
 | 0066 | not yet             | the `display_name` key of an `integration_tools_review` notice's payload renamed `integration_name`, the key the other integration notices use (#2562) — **display only, not a boot guard**: run AFTER the release; until it has run, such a notice shows the integration's package id; `.sql`, idempotent                                                                                                                                                                                                                                                                                                                                                                                                 | prints the count renamed; a second run renames none                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| 0067 | not yet             | stored chat messages brought to the typed resume (#2562): the resume sentinel of a user message becomes `metadata.appstrate.resume` — **display only, not a boot guard**: until it has run, an old conversation shows the sentinel text instead of its resume notice; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                                        | dry run prints the counts; `--apply` commits per page and exits 1 unless none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| 0067 | not yet             | stored chat messages brought to the typed resume (#2562): the resume sentinel of a user message becomes `metadata.appstrate.resume` — **display only, not a boot guard**: until it has run, an old conversation shows the sentinel text instead of its resume notice; `.ts`, dry run by default, `--apply` to write — **superseded by `0074`**, which applies it to every row it converts: an install that runs `0074` need not run it                                                                                                                                                                                                                                                                     | dry run prints the counts; `--apply` commits per page and exits 1 unless none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | 0068 | not yet             | `connection_request_recipients.fulfilled_at` stored for the recipients a connection already covered before the column existed, through `settleRecipients` (`apps/api/src/services/connection-requests.ts`) for every organization with connection requests — **display and scope-set deletion only, not a boot guard**: run AFTER the release, the platform may keep running; until it has run, covered recipients read `pending` and their scope set cannot be deleted; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                     | dry run prints the organizations and the recipients without `fulfilled_at`; `--apply` prints how many were settled and how many remain (not covered); a second run settles none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | 0069 | 2026-12-10          | Prepares the space reach (#2569, #2578) — ran with the release's image, app stopped, before drizzle `0128`, which refuses to apply until it has; deleted, at tag `v1.0.0-beta.75`; "Detail — prepare the space reach" below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | printed per step (same Detail). **Ran in the beta.75 window**: 4 `available` offers turned `on_by_default`, 46 switched-off rows written, 68 connections widened to the organization                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 0070 | 2026-12-10          | Settles the space reach (#2569) — ran after drizzle `0128`, before the app started (beta.75's boot guard); drizzle `0134` drops `integration_oauth_clients.space_id` and refuses to apply while a client still holds a former space tier; deleted, at tag `v1.0.0-beta.75`; "Detail — settle the space reach" below                                                                                                                                                                                                                                                                                                                                                                                        | printed per step (same Detail). **Ran in the beta.75 window**: 2 explicit placements turned offer rows, 24 shares deleted, 49 space-tier clients settled (0 in a personal space), 0 rows left                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| 0072 | not yet             | the run link of a stored chat run notice moved to the Work frame's address (#2652): `/agents/<package>/runs/<run>[?enterSpace=<space>]` becomes `/o/<org id>/s/<space>/agents/<package>/runs/<run>` — **display only, not a boot guard**: run AFTER the release; until it has run, such a link opens the not-found page; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                     | dry run prints the counts, notices whose run is gone included (left as is); `--apply` commits per page and exits 1 unless none is left; a second run finds nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| 0073 | not yet             | the run proxy selection retired (#2666): `org_proxies` deleted, `organizations.default_proxy_id`, `org_package_settings.proxy_id`, `space_packages.proxy_id` and `package_schedules.proxy_id_override` set NULL, `proxies:read\|write\|delete` removed from the permission-bearing columns, the `url` removed from the `after` of `proxy.created` / `proxy.updated` audit events — **run after the release's migrations, BEFORE the app starts** (boot guard); the release drops nothing, the follow-up release drops the table and columns; `.ts`, dry run (read-only audit, also on the live previous release) by default, `--apply` (app stopped) to write                                              | dry run lists, per organization, custom proxies, default pointer, selections and schedule overrides (enabled ones flagged), grants, audit urls, and the instance's `SYSTEM_PROXIES` / `PROXY_URL` (never a URL or credential); exits 1 while anything `--apply` would change or `SYSTEM_PROXIES` is left, or on an unusable `PROXY_URL`; `--apply` exits 0 once nothing is left in the database; a second run matches nothing. Rows: from the release rehearsal on a production replica, not yet recorded                                                                                                                                                                                                    |
+| 0071 | not yet             | every stored agent manifest (published `package_versions.manifest` and `packages.draft_manifest`, inline-run shadows excluded) declares `@appstrate/sandbox`, required (#2646): a run has the terminal and file tools only when its agent declares it — **boot guard**: the release refuses to serve until it has run; run in the window, after the migrations; `.ts`, dry run by default, `--apply` to write; "Detail — declare the sandbox on every stored agent" below                                                                                                                                                                                                                                  | dry run prints per organization and store what it rewrites and the malformed manifests it leaves; `--apply` commits in one transaction and exits 1 unless the boot guard's count is then 0; a second run writes nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| 0072 | not yet             | the run link of a stored chat run notice moved to the Work frame's address (#2652): `/agents/<package>/runs/<run>[?enterSpace=<space>]` becomes `/o/<org id>/s/<space>/agents/<package>/runs/<run>` — **display only, not a boot guard**: run AFTER the release; until it has run, such a link opens the not-found page; `.ts`, dry run by default, `--apply` to write — **superseded by `0074`**, which applies it to every row it converts: an install that runs `0074` need not run it                                                                                                                                                                                                                  | dry run prints the counts, notices whose run is gone included (left as is); `--apply` commits per page and exits 1 unless none is left; a second run finds nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| 0073 | not yet             | the organization alone approves an integration's tools (#2695): every space tool approval (`integration_tool_approvals.space_id IS NOT NULL`) deleted, its tool waiting for the organization's review (fail closed), and the unread `integration_tools_review` notices repeating another of the same recipient and integration deleted, the newest kept (an unread notice of a user who no longer decides is kept: it opens a read-only tab) — **run in the window, app stopped, BEFORE the migrations**: drizzle `0135` drops the column it reads and refuses to apply while either row remains, naming this script; `.ts`, not a boot guard (it runs before the migrations)                              | dry run prints both counts; `--apply` deletes both in one transaction, exits 1 unless none is left; a second run finds nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 0074 | not yet             | every conversation stored as `chat_messages` converted to transcript entries (#2715), each entry dated by its message, its read watermarks rewritten to entry ids; `run_logs` kept (nothing reads it, the next release drops it); the rewrites of `0055`, `0061`, `0067` and `0072` applied on the way — **boot guard**, opened by drizzle `0136`; `.ts`; "Detail — one transcript" below                                                                                                                                                                                                                                                                                                                  | dry run converts, validates and writes, then rolls every batch back: it prints the counts, the conversations that lose a part (truncated or dropped) and the unconvertible ones; `--apply` commits per batch (`--batch-size`, 100 conversations), exits 1 unless the boot guard's count is then 0; re-run to resume, a second run writes nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                           |
+| 0075 | not yet             | the run proxy selection retired (#2666): `org_proxies` deleted, `organizations.default_proxy_id`, `org_package_settings.proxy_id`, `space_packages.proxy_id` and `package_schedules.proxy_id_override` set NULL, `proxies:read\|write\|delete` removed from the permission-bearing columns, the `url` removed from the `after` of `proxy.created` / `proxy.updated` audit events — **run after the release's migrations, BEFORE the app starts** (boot guard); the release drops nothing, the follow-up release drops the table and columns; `.ts`, dry run (read-only audit, also on the live previous release) by default, `--apply` (app stopped) to write                                              | dry run lists, per organization, custom proxies, default pointer, selections and schedule overrides (enabled ones flagged), grants, audit urls, and the instance's `SYSTEM_PROXIES` / `PROXY_URL` (never a URL or credential); exits 1 while anything `--apply` would change or `SYSTEM_PROXIES` is left, or on an unusable `PROXY_URL`; `--apply` exits 0 once nothing is left in the database; a second run matches nothing. Rows: from the release rehearsal on a production replica, not yet recorded                                                                                                                                                                                                    |
 
 ## Detail — `default_scopes` becomes `required_scopes` (script `0063`)
 
@@ -1924,6 +1927,55 @@ Rows: UNMEASURED; rehearse on a restored dump.
 
 Rollback: restore the `pg_dump`; the previous release reads only the former addresses.
 
+## Detail — Tool approvals at the organization alone (script `0073`, drizzle `0135`)
+
+The organization alone approves an integration's tools (#2695). Drizzle `0135` drops
+`integration_tool_approvals.space_id` and rebuilds the one-unread-notice index of
+`integration_tools_review` without the space. It refuses first, applying nothing, while a space
+approval (`space_id IS NOT NULL`) remains, or two unread review notices of one recipient for the
+same integration. `0073` deletes both in one transaction: a space approval's tool waits for the
+organization's review (fail closed; the organization's own approvals are untouched), and of the
+repeated notices the newest is kept. Its dry run prints both counts; a database where both are 0
+needs no `--apply`.
+
+**Run it with the release's image or checkout, the app stopped, BEFORE the migrations**: the
+previous release's image does not carry it, and `0135` drops the column it reads.
+
+1. Stop the app and `pg_dump` the database.
+2. Run the dry run, read the two counts, then run it with `--apply` (it exits 1 unless none is
+   left; a second run finds nothing):
+   - Compose (`examples/self-hosting/`), with the release's `docker-compose.yml` and `.env` in
+     place: `docker compose stop appstrate`, then
+     `docker compose run --rm --no-deps appstrate bun scripts/migration/0073-org-tool-approvals.ts`, then the same
+     command with `--apply`.
+   - Checkout: `set -a && . ./.env && set +a && bun scripts/migration/0073-org-tool-approvals.ts [--apply]`.
+   - `deploy/` (Coolify) and the embedded database: "Where each command runs" above.
+3. Apply the migrations and start: `docker compose up -d` (the `migrate` service, then the
+   platform), or start a platform that migrates at boot.
+
+Until `0073` has run, the migrations fail with:
+
+`<n> space tool approval(s) and <n> duplicate unread tool review notice(s) remain: run scripts/migration/0073-org-tool-approvals.ts --apply with this release (app stopped), then migrate again`
+
+A PostgreSQL database then stays at `0134`: drizzle applies the pending migrations in one
+transaction. On Compose, `docker compose up -d` exits 1 on
+`service "migrate" didn't complete successfully: exit 1` and the message is in
+`docker compose logs migrate`, after the statement the error quotes. By then Compose has replaced
+the previous release's platform container with one it has not started (seen on Compose 2.35), so
+the platform is down until steps 2 and 3 are done.
+
+`appstrate install` reads that refusal when the `docker compose up -d` of an upgrade fails, from
+what the `migrate` container printed since it last started. It recognises any migration's refusal
+worded `run scripts/migration/<script>.ts --apply with this release`: it keeps the new
+`docker-compose.yml` and `.env`, stops the `appstrate` service, prints the commands of steps 2 and
+3 with its project name, and exits non-zero. Any other failure, a refusal that names a script at
+an earlier release's tag included, restores the previous files as before.
+
+Rows: UNMEASURED; rehearse on a restored dump.
+
+Rollback: restore the `pg_dump`. `0135` is one-way at boot (the beta.76 image reads
+`integration_tool_approvals.space_id`), and what `0073` deleted is not rebuilt.
+
 ## Detail — drizzle 0132 to 0134 (no data script)
 
 None of the three needs a script: boot applies them. Take the `pg_dump` before the deploy all the
@@ -1935,7 +1987,162 @@ same, because two of them are one-way.
 | `0133`    | Adds the nullable `integration_connections.reconnected_at` (#2673). No backfill: `NULL` means no reconnection was recorded.                                                                                 | Reversible: an older image ignores the column.                                                                                                                                                              |
 | `0134`    | Drops `integration_oauth_clients.space_id` and its foreign key. Refuses first, naming `0070` at tag `v1.0.0-beta.75`, while a client still holds a space.                                                   | **One-way at boot**: the beta.75 image reads the column. Restore the `pg_dump`.                                                                                                                             |
 
-## Detail — Run proxy selection retired (script `0073`)
+## Detail — declare the sandbox on every stored agent (script `0071`)
+
+**Run before the platform first serves on this release (after the release's migration `0135`,
+which touches no table this script reads): the release refuses to boot while a manifest below is left (the `0071` entry
+of `PENDING_DATA_SCRIPTS`, named "on upgrading to this release"). Sequence: start the release (it
+refuses), run the script, restart.** Staging applies it unattended.
+
+A run now receives the terminal and file tools (`bash`, `read`, `write`, `edit`, `grep`, `find`,
+`ls`) and a workspace only when its agent declares the `@appstrate/sandbox` system integration
+(#2646). Every agent written before this release had them without declaring anything, and nothing
+in a manifest tells which of them uses them, so each one declares it, required. In one transaction,
+each agent manifest (the package's `type` is `agent`; an inline run's shadow, `ephemeral`, is
+none) of `package_versions.manifest` and `packages.draft_manifest` not declaring
+`@appstrate/sandbox` with `required: true`:
+
+- gains `dependencies.integrations."@appstrate/sandbox"` = `^1.0.0` (a string range already there
+  is kept) and `integrations_configuration."@appstrate/sandbox".required` = `true` (the entry's
+  other keys kept, a `required: false` turned to `true`);
+- a version also gains its `package_version_dependencies` row; a draft's `lock_version` is
+  incremented (an editor tab opened before the window is refused on save instead of writing the
+  old manifest back), its `updated_at` left alone.
+
+The window is read from the database, not given (`0053` took a `--before` date): it is open while
+the sandbox system package has no `packages` row, and the release's first serving boot writes that
+row (`syncSystemPackagesToDb`, after the guard). No timestamp marks it: a draft settled against its
+latest version (`settleDraftAgainstLatest`) or a version whose content is replaced
+(`replaceVersionContent`) keeps an older one. Once the row exists, the guard and the script count
+and rewrite nothing, whatever is saved, imported or published afterwards: an agent without the
+sandbox is then an author's choice. Each write is one organization's rows (system agents are their
+own group), and the script prints per organization and store what it rewrites.
+
+If that boot's system-package sync fails for the sandbox, the window stays open. The sync is not
+all-or-nothing: each package's upsert catches its own failure (`Failed to sync canonical system
+package`, `services/system-packages.ts`), and `bootServing` only logs a failure of the whole pass
+(`Could not sync system packages`), so the platform serves with every other system package. Every
+agent saved meanwhile without the sandbox then counts as pending, and the next boot refuses. The
+operator fixes the sync's cause from that log line, and runs the script again before restarting,
+knowing it also declares the sandbox on the agents written meanwhile (their authors can remove it
+once the platform has served).
+
+What the rewrite does not change:
+
+- A rewritten published version's stored archive is unchanged (published bytes are immutable), so
+  the `manifest.json` the version's file explorer shows does not declare the sandbox, while the
+  version runs with its `manifest` column, which does.
+- An export of such a version carries the column's manifest, so its `manifest.json` is rewritten
+  and its `signature.sig` dropped (`withCatalogManifest`, `services/bundle-assembly.ts`): an
+  importer with `AFPS_SIGNATURE_POLICY=required` refuses it, and importing it into an instance
+  that already holds the same version answers `integrity_mismatch`.
+- Agents created on the previous release during a rollback are not rewritten at the re-upgrade
+  when that release ran on this database rather than on the restored dump: the sandbox row the
+  first upgrade wrote is still there, so the window stays closed. Restoring the dump (below) removes
+  the row, and the re-upgrade rewrites them like any other.
+
+Malformed: a manifest that is not an object (JSON `null`, an array) or whose `dependencies`,
+`dependencies.integrations`, `integrations_configuration` or `"@appstrate/sandbox"` entry is
+present but not an object is listed by organization and package and left untouched; it keeps the
+boot refused. Fix it by hand, then re-run. A package with no draft (a NULL `draft_manifest`) has no
+manifest there and is neither counted nor written.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0071-declare-sandbox.ts [--apply]`;
+under PGlite, the database named and the app stopped (`lib/database-target.ts`). `--apply` exits 1
+unless the boot guard's count is then 0, and a second `--apply` writes nothing. Counts unmeasured:
+rehearse on a restored production dump and record them in the Log.
+
+Rollback: restore the `pg_dump`. Run by the previous release, a rewritten agent declares an
+integration that release does not ship, and its run is refused.
+
+## Detail — one transcript (script `0074`)
+
+**Run after the release's migrations, before it first serves: the release refuses to boot while a
+conversation is left unconverted. Sequence: start the release (it
+refuses), run the script, restart.** Staging applies it unattended.
+
+A run and a chat turn now write one store, `transcript_entries` (#2715): the chat no longer reads
+`chat_messages`, nor the run page `run_logs`. Without `0074`, a conversation stored before the
+release opens empty, its next turn starts with no memory of it, and its read watermarks
+(`chat_sessions.last_answer_entry_id` / `last_read_entry_id`, renamed by `0136` but still holding
+`chat_messages.seq` values) point at entries they do not name. Runs are not converted.
+
+Each `chat_messages` row, in `seq` order, with the rewrites of `0055`, `0061`, `0067` and `0072`
+applied, becomes entries of its conversation:
+
+| stored (AI SDK message part)                                      | entry                                                                                                                                                                |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| user `metadata.appstrate.resume`                                  | user part `integration_resumed`, first (its fields kept when valid)                                                                                                  |
+| user `text` (non-empty)                                           | user part `text`                                                                                                                                                     |
+| user `file` (`appfile://` or `upload://`)                         | user part `file` (`uri`, `mime_type`, `name`, `size` and `spaceId` from its `providerMetadata.appstrate`)                                                            |
+| user `data-agent-prompt`                                          | user part `agent_launch`; `instructions` = its stored launch text, else the message's text                                                                           |
+| any other `data-*` part (`data-space-choice`, inert since #2397)  | nothing, as the old replay                                                                                                                                           |
+| assistant parts between two `step-start`                          | one assistant entry; `finish_reason` `tool_call` when it calls a tool, else `stop`; the turn's last one `error`, `length` or `content_filter` when the turn ended so |
+| assistant `text` / `reasoning` (non-empty)                        | part `text` / `reasoning` without signature (Pi replays no reasoning of an unknown model, as before)                                                                 |
+| assistant `tool-<name>` / `dynamic-tool`                          | part `tool_call` (`lookup` from the call's metadata)                                                                                                                 |
+| its outcome (`output-available`, `output-error`, `output-denied`) | a `tool` entry `tool_call_response` (`is_error` on the last two; presentation, duration, acted spaces); a call with no outcome has none                              |
+| assistant `metadata.appstrate.turn.summary`                       | `compaction` step, its `kept_from_entry_id` the entry its kept history starts at                                                                                     |
+| assistant `metadata.appstrate.turn`                               | `turn_end` step, same finish reason and error fields; `tool_step_budget` = the stored one, else the old total cap `maxSteps` minus one                               |
+| `run_notice_<run>` message                                        | assistant entry of its own turn `run_notice_<run>`, closed by a `turn_end` step (`finish_reason` `stop`), as the live notice                                         |
+| assistant `metadata.appstrate.turn` ending in `deadline`          | a `deadline` step before the `turn_end`, as the live engine writes it; the notice the old chat appended as the message's last text part moves to it                  |
+
+A user message opens a turn (`trn_` + 32 hex, hashed from the conversation and the message id, so
+a dry run and the apply mint the same); every assistant message up to the next user message joins
+it. A summary the old reader ignored (its anchor not before it, past its message, or on a tool
+result) is dropped and counted: the next turn replays the whole history, as it did. A message with
+nothing to show is counted and yields nothing. Each entry is validated against the stored schema,
+then bounded as the chat bounds it (each part to 64 KiB, the transcript's part limit), then as the
+store bounds it (an entry still over 512 KiB, the entry limit, has its parts bounded again at
+halving budgets until it fits), so the report counts what the store keeps. Each entry
+keeps its message's `created_at`. Each watermark becomes the id of the last entry produced up to
+the message its `seq` named (`turn_end` included), `NULL` before any: a read watermark at or past
+the answer one stays so.
+
+Losses, counted in the report with the conversations they touch (first 50, by id). Nothing here
+keeps the boot refused, so one row cannot hold an instance down:
+
+- a part or message the live chat would not write is **dropped**: an unknown part type (user or
+  assistant), a part that is not an object, a malformed agent launch, a message whose role is not
+  `user` or `assistant` or whose parts are not a list;
+- a part over 64 KiB (a text, a tool's arguments or output) is **bounded to a marker of about 512
+  bytes**, as the chat bounds it, and an entry still over 512 KiB (a step of many large tool calls)
+  has its parts **bounded again** until it fits, as the store bounds it, counted apart ("bounded to
+  fit an entry"). This is permanent once `chat_messages` is dropped: the dry run tells you which
+  conversations are concerned, restore the dump to recover them;
+- a conversation whose messages hold no part **converts to nothing**: its read watermarks are
+  cleared and its `chat_messages` rows, which hold nothing, are deleted so the guard stops counting
+  it. One that yields no entry from the parts it holds (dropped, inert `data-*`, a lone
+  `step-start`, empty texts) is unconvertible instead (below): deleting its rows would lose them.
+
+Unconvertible, the remaining refusal: a conversation with an entry that is not a stored entry
+once converted (a file part without an attachment URI or media type, a tool part without call id or
+name, a malformed field the schema checks), or that yields no entry while a message of it holds a
+part, has no faithful conversion. It is listed by session and
+`seq`, with the reason and never the content, and nothing of it is written. It keeps the boot
+refused: fix the row (or delete the conversation) by hand, then re-run.
+
+A conversation whose id is not `chs_` followed by 32 lowercase hex digits (one an API client chose
+itself; the dashboard always minted that shape) is converted and stays readable, but the chat API
+accepts no new message in it. Ids are not rewritten, other tables reference them: the report counts
+and lists them (`conversations whose id the chat refuses`), and they neither fail the run nor keep
+the boot refused.
+
+Each batch is one transaction (`lock_timeout` 5s, `statement_timeout` 300s), each conversation in
+it converted whole, entries and watermarks: one holding an entry is done, and the next run skips
+it. A failure inside a batch rolls the whole batch back, and the next run converts it again.
+`chat_messages` and `run_logs` are kept untouched for this release (the rows of a conversation whose
+messages hold no part aside); the next one drops them, with this script, its guard entry, the scripts
+it imports (`0055`, `0061`, `0067`, `0072`) and their tests.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0074-unified-transcript.ts [--apply]
+[--batch-size <n>]`; under PGlite, the database named and the app
+stopped (`lib/database-target.ts`). Each batch is bounded (`--batch-size` conversations, inserts of
+at most 500 rows); rehearse the run on a restored production dump before the release, and record
+its counts in the Log.
+
+Rollback: restore the `pg_dump`. Entries written by this release are not read by the previous one.
+
+## Detail — Run proxy selection retired (script `0075`)
 
 The release removes the proxy a run chose (#2666). Every run now leaves through the one route of the
 instance: `PROXY_URL` (`http://` only), or none. Gone with it: an organization's custom proxies
@@ -1947,7 +2154,7 @@ no drizzle migration comes with it, and the table and columns stay for this scri
 follow-up release drops them (below).
 
 **Run after the release's migrations, before it serves: the release refuses to boot while any of it
-is stored (the `0073` entry of `PENDING_DATA_SCRIPTS`), so no route changes silently. Sequence:
+is stored (the `0075` entry of `PENDING_DATA_SCRIPTS`), so no route changes silently. Sequence:
 migrate, boot refused by the guard, run the script, restart.** `--apply` also removes the
 permission strings, which the release drops when it reads one but which are noise in every scope
 list, and the `url` a `proxy.created` or `proxy.updated` event recorded in its `after`, which may
@@ -1957,10 +2164,10 @@ Where each command runs: "Where each command runs" at the top of this file. The 
 `SYSTEM_PROXIES` and `PROXY_URL` from its environment, so run it with the platform's
 (`set -a && . ./.env && set +a`, or the Coolify application container's `--env-file`). The shipped
 compose does not forward `SYSTEM_PROXIES` to the release's container: pass it,
-`docker compose run --rm --no-deps -e SYSTEM_PROXIES appstrate bun scripts/migration/0073-retire-run-proxy-selection.ts`,
+`docker compose run --rm --no-deps -e SYSTEM_PROXIES appstrate bun scripts/migration/0075-retire-run-proxy-selection.ts`,
 or the dry run reports it unset.
 
-1. `bun scripts/migration/0073-retire-run-proxy-selection.ts` is the dry run, one READ ONLY
+1. `bun scripts/migration/0075-retire-run-proxy-selection.ts` is the dry run, one READ ONLY
    transaction. Run it with the release's image before the deploy, against the LIVE previous
    release (no stop needed; on an embedded database, stop the app first: PGlite opens in one
    process), to choose the route. It lists the instance's `PROXY_URL` (unset, empty, an `http://`
@@ -2000,25 +2207,23 @@ or the dry run reports it unset.
 6. Start the release. Its first schedule fire takes the instance's route.
 
 A deployment running data scripts unattended (`MIGRATIONS_DATA_SCRIPTS=apply-disposable-data`)
-needs none of this: its `appstrate-data-scripts` service runs `0073 --apply` after the migrations,
+needs none of this: its `appstrate-data-scripts` service runs `0075 --apply` after the migrations,
 before the platform starts.
 
-`set -a && . ./.env && set +a && bun scripts/migration/0073-retire-run-proxy-selection.ts [--apply]`.
+`set -a && . ./.env && set +a && bun scripts/migration/0075-retire-run-proxy-selection.ts [--apply]`.
 Rows: not measured from here; record the counts of the release rehearsal on a production replica in
 the Log below (rule 4).
 
-Rollback: the release drops nothing, so going back to beta.76 is an image swap. Before `--apply`
-every value is still in place and beta.76 runs as it did. After it, beta.76 boots on the cleared
-database with nothing chosen (its runs take `SYSTEM_PROXIES`'s default, then `PROXY_URL`); every
-value `--apply` cleared (the custom proxies with their encrypted URLs, the defaults, the choices,
-the overrides, the grants and the audit urls) exists only in the `pg_dump`: restore it to get them
-back.
+Rollback: this change drops nothing, but the release it ships in is one-way at boot (drizzle
+`0135`, above: the beta.76 image reads a column it drops), so going back to beta.76 means restoring
+the `pg_dump`. That dump is also the only copy of every value `--apply` cleared (the custom proxies
+with their encrypted URLs, the defaults, the choices, the overrides, the grants and the audit urls).
 
 ### The follow-up release: the drop migration
 
-The release after the one that ships `0073` deletes the `0073` entry of `PENDING_DATA_SCRIPTS` with
+The release after the one that ships `0075` deletes the `0075` entry of `PENDING_DATA_SCRIPTS` with
 `RETIRED_RUN_PROXY_SELECTION`, `retiredProxyWhere`, `RETIRED_PROXY_PERMISSIONS` and their test,
-deletes script `0073` and its test (it imports them), removes the RETIRED declarations of the TS
+deletes script `0075` and its test (it imports them), removes the RETIRED declarations of the TS
 schema (`orgProxies`, `organizations.defaultProxyId`, the `proxyId` of `packageSettingsColumns`,
 `runs.proxyLabel`, `schedules.proxyIdOverride`) and the `org_proxies` entry of `ENCRYPTED_COLUMNS`,
 and adds this drizzle migration, with its snapshot (proved by `drizzle-kit generate`: "No schema
@@ -2030,11 +2235,11 @@ changes") and the regenerated `packages/db/schema-catalog.txt`:
 -- `org_package_settings.proxy_id`, `space_packages.proxy_id`, `package_schedules.proxy_id_override`
 -- and `runs.proxy_label`.
 --
--- No application code reads them. The release before this one refused to boot until script `0073`
+-- No application code reads them. The release before this one refused to boot until script `0075`
 -- had cleared them. The first statements lock the five sources against writes, then refuse to
 -- apply, applying nothing, while a proxy or a selection is left: run
--- 0073-retire-run-proxy-selection.ts --apply from the tag of the release that shipped it
--- (scripts/migration/README.md, "0073"), then migrate again.
+-- 0075-retire-run-proxy-selection.ts --apply from the tag of the release that shipped it
+-- (scripts/migration/README.md, "0075"), then migrate again.
 --
 -- DATA LOSS. `runs.proxy_label` is dropped with its values: the run history keeps everything else,
 -- not the label of the proxy a past run left through. A `pg_dump` is its only copy.
@@ -2065,7 +2270,7 @@ DECLARE
   );
 BEGIN
   IF left_over <> '' THEN
-    RAISE EXCEPTION 'the run proxy selection is still stored (%): run scripts/migration/0073-retire-run-proxy-selection.ts --apply from the tag of the release that shipped it (app stopped, pg_dump taken), then migrate again',
+    RAISE EXCEPTION 'the run proxy selection is still stored (%): run scripts/migration/0075-retire-run-proxy-selection.ts --apply from the tag of the release that shipped it (app stopped, pg_dump taken), then migrate again',
       left_over;
   END IF;
 END $$;--> statement-breakpoint
@@ -2078,8 +2283,8 @@ ALTER TABLE "runs" DROP COLUMN "proxy_label";
 ```
 
 Its test drives the boot migrators (`applyCorePGliteMigrations`, `applyCoreMigrations`): from a
-database at the release that shipped `0073` holding a proxy or a selection, the migrate refuses with
-that message and applies nothing; once `0073 --apply` has run, it drops the table and the columns
-and keeps every other setting and the run history but `proxy_label`. A database where `0073` has
+database at the release that shipped `0075` holding a proxy or a selection, the migrate refuses with
+that message and applies nothing; once `0075 --apply` has run, it drops the table and the columns
+and keeps every other setting and the run history but `proxy_label`. A database where `0075` has
 run passes it; the permission strings and audit urls do not gate it, the boot guard already
 required them gone.

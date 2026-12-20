@@ -14,14 +14,15 @@
  * (tools and reasoning included), and not every provider caches. Any failure keeps the cut title.
  */
 
-import type { UIMessage } from "ai";
 import { completeText } from "@appstrate/runner-pi";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import { logger } from "./logger.ts";
-import { uiMessageText } from "./message-text.ts";
 import { applyGeneratedTitle, readSessionTitle, titleFromText } from "./persistence.ts";
 import { notifySessionUpdate } from "./realtime.ts";
-import { inlineUsageRecord, type ResolvedPiChatModelBinding } from "./pi-chat/model-binding.ts";
+import {
+  inlineUsageRecord,
+  type ResolvedPiChatModelBinding,
+} from "@appstrate/runner-pi/model-binding";
 
 export const TITLE_SYSTEM_PROMPT =
   "You write the title of a conversation between a user and an assistant. Reply with the title " +
@@ -79,9 +80,10 @@ export interface FirstTurnTitleInput {
   userId: string;
   /** The title the session took from its first message: the only one a generated title replaces. */
   derived: string | null;
-  /** What the user's first message says (`uiMessageTitleText`). */
+  /** What the user's first message says (`userEntryTitleText`). */
   userText: string;
-  assistant: UIMessage;
+  /** What the first turn answered (its last assistant message's text). */
+  answerText: string;
   binding: ResolvedPiChatModelBinding;
   /** Appstrate preset id, for the usage row of an inline-metered call. */
   presetId: string;
@@ -116,7 +118,7 @@ export async function titleFirstTurn(
   } = deps;
   const log = { sessionId: input.sessionId, orgId: input.orgId };
   try {
-    const assistantText = uiMessageText(input.assistant.parts);
+    const assistantText = input.answerText.trim();
     if (!input.userText && !assistantText) return "skipped";
     // Read before spending: a title already changed (a rename, a title set at creation) is final.
     if ((await readTitle(input.sessionId)) !== input.derived) return "skipped";

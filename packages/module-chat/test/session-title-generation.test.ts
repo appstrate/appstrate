@@ -7,7 +7,6 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import type { UIMessage } from "ai";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions } from "@appstrate/db/schema";
@@ -23,7 +22,7 @@ import {
   titlePrompt,
   type FirstTurnTitleInput,
 } from "../src/session-title.ts";
-import type { ResolvedPiChatModelBinding } from "../src/pi-chat/model-binding.ts";
+import type { ResolvedPiChatModelBinding } from "@appstrate/runner-pi/model-binding";
 
 describe("cleanGeneratedTitle", () => {
   it("keeps a plain title", () => {
@@ -90,22 +89,6 @@ const oauthBinding = {
   metering: { kind: "inline", cost: null },
 } as unknown as ResolvedPiChatModelBinding;
 
-const reply = (text: string): UIMessage => ({
-  id: "a1",
-  role: "assistant",
-  parts: [
-    { type: "text", text },
-    {
-      type: "dynamic-tool",
-      toolName: "search",
-      toolCallId: "t1",
-      state: "output-available",
-      input: {},
-      output: { huge: true },
-    },
-  ] as UIMessage["parts"],
-});
-
 function input(overrides: Partial<FirstTurnTitleInput> = {}): FirstTurnTitleInput {
   return {
     sessionId: "chs_1",
@@ -113,7 +96,7 @@ function input(overrides: Partial<FirstTurnTitleInput> = {}): FirstTurnTitleInpu
     userId: "usr_1",
     derived: "Salut tu peux m'aider",
     userText: "salut tu peux m'aider",
-    assistant: reply("Bien sûr, voici le plan de la semaine."),
+    answerText: "Bien sûr, voici le plan de la semaine.",
     binding: proxyBinding,
     presetId: "preset_1",
     mintBearer: () => "minted",

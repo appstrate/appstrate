@@ -408,7 +408,7 @@ async function traceRejectedTerminalRunnerWrite(executor: Db, entry: LlmUsageEnt
     // transaction (`appstrate.metric` ingestion), and swallowing inside one is
     // worse than a missing log line: on PGlite the callback then resolves,
     // drizzle sends COMMIT, Postgres turns it into ROLLBACK, and the sink
-    // answers 2xx having lost the run_log row, the ledger write and the sequence
+    // answers 2xx having lost the ledger write and the sequence
     // advance. Rethrowing keeps that path's documented recovery — the runner
     // re-POSTs and its next cumulative snapshot supersedes.
     if (executor !== db) throw err;

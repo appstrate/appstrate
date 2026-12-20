@@ -16,14 +16,8 @@
  */
 
 import type { AssistantState } from "@assistant-ui/react";
-import { getExternalStoreMessages } from "@assistant-ui/react";
-import {
-  turnMetadataFromMessage,
-  type AppstrateTurnMetadata,
-} from "@appstrate/core/chat-turn-metadata";
 
 import {
-  clientTurnErrorFromMarker,
   clientTurnErrorFromRateLimit,
   problemRequestId,
   refusalCode,
@@ -31,17 +25,8 @@ import {
 } from "../turn-error.ts";
 import type { PickerConfig } from "@appstrate/ui/components/model-picker-groups";
 import type { ChatCan, ChatOrgHref, ChatTranslate } from "./runtime-context.ts";
-
-/**
- * The ORIGINAL AI-SDK message behind an assistant-ui message. assistant-ui
- * normalizes `ThreadMessage.metadata` to its own shape ({custom, steps, …}) and
- * DROPS unknown keys — so the persisted `appstrate` turn metadata is only
- * reachable on the source message. Falls back to the message itself when no
- * source is bound.
- */
-export function sourceMessage(m: unknown): unknown {
-  return (getExternalStoreMessages(m as never) as unknown[])[0] ?? m;
-}
+import { turnEndOf } from "./chat-thread.ts";
+import { turnFailed } from "./turn-end.ts";
 
 const TURN_ERROR_KEY = {
   credential_unavailable: "turn.error.credentialUnavailable",
@@ -96,7 +81,7 @@ const DEAD_CREDENTIAL: Fixable = {
 };
 
 /**
- * Sentences for the refusals a turn can be denied with BEFORE the stream opens.
+ * Sentences for the refusals a turn can be denied with BEFORE it starts.
  * A refused turn is not a model failure — "check the model configuration" would
  * send the user to the wrong screen — so each code gets its own copy. Keyed by
  * the wire code, loosely: a code we have no sentence for degrades to the
@@ -199,22 +184,13 @@ export function providedByMembers(
   return config?.provided_by === "members";
 }
 
-/** Errored outright, or cut by the deadline while failing (see `turnErrorState`). */
-export function turnFailed(turn: AppstrateTurnMetadata | null): turn is AppstrateTurnMetadata {
-  return (
-    turn?.finishReason === "error" ||
-    (turn?.finishReason === "deadline" && turn.errorCategory !== undefined)
-  );
-}
-
 /**
- * `null` when the turn did not fail. Two sources, in order of durability: the
- * persisted provider-neutral category, which survives reload, then the
- * transient assistant-ui error for a failure that never reached a finish chunk.
+ * `null` when the turn did not fail. Two sources: the turn's `turn_end` step, which carries the
+ * provider-neutral category and survives reload, then the error a send was refused with before
+ * any turn started (an RFC 9457 body, its `code` localized here).
  *
- * Every path localizes a category — the client never renders provider text. A
- * turn carrying no category degrades to the generic failure rather than to
- * anything provider-shaped.
+ * Every path localizes a category — the client never renders provider text. A turn carrying no
+ * category degrades to the generic failure rather than to anything provider-shaped.
  */
 export function turnErrorState(
   message: AssistantState["message"],
@@ -225,25 +201,11 @@ export function turnErrorState(
   // `undefined` until it is known.
   membersProvide: boolean | undefined,
 ): TurnErrorState | null {
-  const turn = turnMetadataFromMessage(sourceMessage(message));
-  // A turn cut by the wall-clock ceiling can ALSO have been failing upstream
-  // the whole time: `closePiTurn` classifies and persists the cause whatever
-  // the finish reason, and reading the category only under `"error"` left the
-  // user with "time limit reached" and NOTHING about the 503s or the dead
-  // credential behind it.
-  //
-  // The two sentences COMPOSE rather than replace each other, with no new i18n
-  // key: the deadline notice is a REAL persisted text part (`turnNoticeChunks`)
-  // rendered in the message body, and this alert sits under it — so the cause
-  // is added below the notice, never a second copy of the notice itself.
-  //
-  // A deadline with NO category adds nothing: nothing failed, and the generic
-  // "generation failed" sentence would contradict a notice that says the turn
-  // was cut mid-work. Hence the category is required for that branch, while the
-  // `"error"` branch degrades a category-less turn to `unknown`.
+  const turn = turnEndOf(message);
+  // A deadline with a category composes with the deadline notice drawn above it; a deadline
+  // with none adds nothing: nothing failed (`turnFailed`).
   if (turnFailed(turn)) {
     return {
-      // Optional on the persisted shape (unvalidated JSONB): default it.
       ...classifiedState(
         turn.errorCategory ?? "unknown",
         turn.errorReason,
@@ -252,9 +214,7 @@ export function turnErrorState(
         orgHref,
         membersProvide,
       ),
-      // Retry is a property of the CAUSE, not of the ceiling: a deadline turn
-      // whose cause was rate limiting is retryable, one whose credential is
-      // dead is not. Read the persisted verdict either way.
+      // Retry is a property of the cause, not of the ceiling.
       retryable: turn.errorRetryable !== false,
       requestId: turn.requestId,
     };
@@ -262,11 +222,9 @@ export function turnErrorState(
 
   if (message.status?.type === "incomplete" && message.status.reason === "error") {
     const err = message.status.error;
-    // An in-stream failure carries our marker; a turn refused BEFORE the stream
-    // opened carries the RFC 9457 body the transport throws verbatim, whose
-    // `code` we localize here. A refusal names an action the user must take, so
-    // retrying cannot clear it.
-    const classified = clientTurnErrorFromMarker(err) ?? clientTurnErrorFromRateLimit(err);
+    if (err === undefined) return null;
+    // A refusal names an action the user must take, so retrying cannot clear it.
+    const classified = clientTurnErrorFromRateLimit(err);
     const requestId = classified?.requestId ?? problemRequestId(err);
     if (classified) {
       return {

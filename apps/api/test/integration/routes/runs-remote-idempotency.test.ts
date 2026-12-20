@@ -10,6 +10,7 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
   authHeaders,
@@ -85,7 +86,12 @@ describe("POST /api/runs/remote — Idempotency-Key is bound to the caller", () 
   function launch(headers: Record<string, string>) {
     return app.request("/api/runs/remote", {
       method: "POST",
-      headers: { ...headers, "Content-Type": "application/json", "Idempotency-Key": key },
+      headers: {
+        ...headers,
+        "Content-Type": "application/json",
+        "Idempotency-Key": key,
+        ...RUNNER_PROTOCOL_HEADERS,
+      },
       body,
     });
   }

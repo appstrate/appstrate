@@ -19,7 +19,7 @@ deploys it to Cloudflare Pages. Read `site/README.md` before adding a page.
 
 - [**ENV.md**](./ENV.md) — every environment variable, with defaults and notes. Kept in sync with the `@appstrate/env` Zod schema, which is the source of truth.
 - [**CASING_CONVENTIONS.md**](./CASING_CONVENTIONS.md) — the snake_case-on-the-wire / camelCase-internal policy and its documented carve-outs.
-- [**QUALITY_GATE.md**](./QUALITY_GATE.md) — the `verify:dead-code` (knip) forensics: what knip derives on its own, what an `entry` declaration replaces, and the two shapes of `ignore*` that qualify.
+- [**QUALITY_GATE.md**](./QUALITY_GATE.md) — the `verify:dead-code` (knip) forensics: what knip derives on its own, what an `entry` declaration replaces, and the two shapes of `ignore*` that qualify; and why a red `codecov/patch` whose misses are comment lines cannot be fixed by a test.
 
 ## Architecture
 
@@ -63,6 +63,6 @@ plan whose every item has landed is deleted, not archived.
 | -------------------------------- | ------------------------------------------------------------------------------- |
 | Security policy and architecture | [`../SECURITY.md`](../SECURITY.md)                                              |
 | Module authoring                 | [`../apps/api/src/modules/README.md`](../apps/api/src/modules/README.md)        |
-| Sidecar implementation           | [`../runtime-pi/sidecar/README.md`](../runtime-pi/sidecar/README.md)            |
+| Sidecar implementation           | [`../sandbox/sidecar/README.md`](../sandbox/sidecar/README.md)                  |
 | AFPS wire specification          | [appstrate/afps-spec](https://github.com/appstrate/afps-spec/blob/main/spec.md) |
 | Contributing                     | [`../CONTRIBUTING.md`](../CONTRIBUTING.md)                                      |

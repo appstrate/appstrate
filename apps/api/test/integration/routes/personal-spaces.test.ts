@@ -316,7 +316,13 @@ describe("personal spaces — nobody else reaches one", () => {
     expect(asRunner).not.toContain(TEAM.agent);
     expect(asRunner).not.toContain(TEAM.skill);
     expect(asRunner).toContain(INTEGRATION);
-    await expectProblem(await agentDetail(), 404);
+    // The detail is a content door: `agents:run` where the agent is placed (the team) opens its
+    // summary from any space, and nothing of its content.
+    const summary = await agentDetail();
+    expect(summary.status, await summary.clone().text()).toBe(200);
+    const summaryBody = (await summary.json()) as Record<string, unknown>;
+    expect(summaryBody).not.toHaveProperty("manifest");
+    expect(summaryBody).not.toHaveProperty("prompt");
     await expectProblem(
       await app.request(`/api/packages/skills/${TEAM.skill}`, { headers: personal }),
       404,
@@ -338,7 +344,9 @@ describe("personal spaces — nobody else reaches one", () => {
       );
     const asOperator = await library();
     expect(asOperator).toEqual(expect.arrayContaining([TEAM.agent, TEAM.skill, INTEGRATION]));
-    expect((await agentDetail()).status).toBe(200);
+    const full = await agentDetail();
+    expect(full.status).toBe(200);
+    expect(await full.json()).toHaveProperty("manifest");
   });
 
   it("lists it to its owner and to nobody else", async () => {

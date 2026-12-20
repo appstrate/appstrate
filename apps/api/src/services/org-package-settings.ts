@@ -8,7 +8,13 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { orgPackageSettings, spacePackages, spaces, type RunSize } from "@appstrate/db/schema";
+import {
+  orgPackageSettings,
+  spacePackages,
+  spaces,
+  type RunSize,
+  type ToolAdmission,
+} from "@appstrate/db/schema";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { ApiError, parseBody } from "../lib/errors.ts";
 import { inputValuesSchema } from "../lib/jsonb-schemas.ts";
@@ -102,6 +108,22 @@ export async function updateOrgPackageSettings(
       .where(and(eq(orgPackageSettings.orgId, orgId), eq(orgPackageSettings.packageId, packageId)));
     return state;
   });
+}
+
+/** The organization's rule for an integration's tools nobody decided on yet; `review` when unset. */
+export async function readToolAdmission(
+  orgId: string,
+  packageId: string,
+  executor: DbOrTx = db,
+  lock?: "update",
+): Promise<ToolAdmission> {
+  const query = executor
+    .select({ toolAdmission: orgPackageSettings.toolAdmission })
+    .from(orgPackageSettings)
+    .where(and(eq(orgPackageSettings.orgId, orgId), eq(orgPackageSettings.packageId, packageId)))
+    .limit(1);
+  const [row] = await (lock ? query.for(lock) : query);
+  return row?.toolAdmission ?? "review";
 }
 
 /** A space the caller sees the package in, and whether it configures the package's type there. */

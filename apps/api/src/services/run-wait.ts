@@ -266,14 +266,13 @@ export async function waitForRunTerminal(opts: {
 
     // Primary wakeup: the realtime fan-out of the `run_update` PG NOTIFY.
     // The filter reuses the same org/space isolation gates as the SSE
-    // subscribers; `isAdmin` only affects the run_log channel (unused here).
+    // subscribers.
     addSubscriber({
       id: subId,
       filter: {
         runId,
         orgId: scope.orgId,
         spaceId: scope.spaceId,
-        isAdmin: true,
         // Subscribes on behalf of a route that already checked the caller may
         // read this run, so the run gate has nothing left to decide here.
         readAll: true,

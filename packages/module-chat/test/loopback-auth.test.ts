@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import {
-  chatLoopbackStrategy,
-  mintLoopbackToken,
-  mintMcpLoopbackToken,
-} from "../src/loopback-auth.ts";
+import { mintLoopbackToken, mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
+import { chatLoopbackStrategy } from "../src/loopback-auth.ts";
 import {
   CHAT_LOOPBACK_AUTH_METHOD,
   INJECTED_SKILLS_AUTH_EXTRA,

@@ -45,9 +45,7 @@ export function skipAuth(
   if (path === "/api/uploads/_content") return true; // FS direct-upload sink — auth via HMAC token
   if (path === "/api/docs" || path === "/api/openapi.json") return true;
   // Unified-runner run-scoped routes: event ingestion
-  // (`/api/runs/:id/events[/finalize|/heartbeat]`) and the agent
-  // workspace self-provisioning fetches (`/api/runs/:id/workspace`,
-  // `/files`, `/files/:name`), and the run MCP server of a remote run
+  // (`/api/runs/:id/events[/finalize|/heartbeat]`) and the run MCP server of a remote run
   // (`/api/runs/:id/mcp`). All authenticate via a Standard
   // Webhooks HMAC signature at the route layer — not via JWT / API key /
   // cookie.
@@ -69,13 +67,13 @@ export function skipAuth(
 /** `GET /api/orgs/{orgId}/realtime`, the organization stream (`routes/realtime.ts`). */
 const ORG_STREAM_PATH_PATTERN = /^\/api\/orgs\/[^/]+\/realtime$/;
 
-const RUN_SINK_PATH_PATTERN =
-  /^\/api\/runs\/[^/]+\/(events(\/finalize|\/heartbeat)?|workspace|files(\/[^/]+)?|mcp)$/;
+const RUN_SINK_PATH_PATTERN = /^\/api\/runs\/[^/]+\/(events(\/finalize|\/heartbeat)?|mcp)$/;
 
 /**
- * Is `path` one of the surfaces a run's own workload calls — the run sink
- * above, or `/internal/*` (the sidecar's routes, the run's metered inference
- * at `/internal/llm-proxy` included)? Every route behind them authenticates
+ * Is `path` one of the surfaces a run calls — the sink of a remote run above,
+ * or `/internal/*` (what a sandbox's sidecar reports, and a run's metered
+ * inference at `/internal/llm-proxy`, which a loop this process hosts reaches
+ * by re-entering the app)? Every route behind them authenticates
  * the RUN at the route layer — sink signature or run token — never a user, so
  * the path says who may be calling without saying that the call is authentic.
  *

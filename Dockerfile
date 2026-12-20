@@ -15,8 +15,8 @@ WORKDIR /app
 # `COPY --parents` (stable since dockerfile 1.20) copies each match while
 # preserving its directory structure, so the member manifests are derived
 # from the monorepo graph instead of a hand-maintained list:
-#   */package.json    → runtime-pi, e2e            (depth-1 members)
-#   */*/package.json  → apps/*, packages/*, runtime-pi/sidecar  (depth-2)
+#   */package.json    → e2e                        (depth-1 members)
+#   */*/package.json  → apps/*, packages/*, sandbox/sidecar  (depth-2)
 # Adding a new workspace package requires ZERO edits here — the glob picks
 # it up. The deps layer still caches on manifest/lockfile changes only.
 COPY package.json bun.lock turbo.json ./
@@ -138,6 +138,8 @@ COPY --from=build /app/packages/core/schema ./packages/core/schema
 
 # Built frontend
 COPY --from=build /app/apps/web/dist ./apps/web/dist
+# The sentences and languages of the pages the API renders itself (`apps/api/src/lib/popup-i18n.ts`).
+COPY --from=build --parents /app/./apps/web/src/locales/*/common.json /app/./apps/web/src/i18n-config.ts ./
 
 # Create mount points for runtime volumes (data + storage)
 RUN mkdir -p data storage && chown -R bun:bun data storage

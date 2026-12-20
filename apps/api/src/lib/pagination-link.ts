@@ -9,13 +9,12 @@
  * the consumer follows the URL until the header disappears, no matter
  * what the body shape is.
  *
- * Three flavours covered here:
+ * Two flavours covered here:
  *   - `setCursorLinkHeader` — Stripe-style `startingAfter` / `endingBefore`
- *                             (e.g. `/api/end-users`)
- *   - `setSinceLinkHeader`  — `since` sequence (e.g. `/api/runs/{id}/logs`)
+ *                             (e.g. `/api/end-users`), wrapping `@appstrate/core/pagination-link`
+ *                             (shared with module routers) rooted on `APP_URL`
  *   - `setOffsetLinkHeader` — `limit` + `offset` (e.g. `/api/runs`)
- * The two cursor flavours wrap `@appstrate/core/pagination-link` (shared
- * with module routers) and root the link on `APP_URL`.
+ * A transcript's `after` link is `respondTranscriptPage`'s (`@appstrate/core/transcript-page`).
  *
  * The helpers write directly into the response via `c.header(...)`
  * and silently no-op when there is no next/prev — RFC 5988 allows a
@@ -23,10 +22,7 @@
  */
 
 import type { Context } from "hono";
-import {
-  setCursorLinkHeader as setCoreCursorLinkHeader,
-  setSinceLinkHeader as setCoreSinceLinkHeader,
-} from "@appstrate/core/pagination-link";
+import { setCursorLinkHeader as setCoreCursorLinkHeader } from "@appstrate/core/pagination-link";
 import { getPublicAppOrigin, toPublicAppUrl } from "./public-url.ts";
 
 type WithoutOrigin<T extends (...args: never[]) => void> = Omit<Parameters<T>[0], "publicOrigin">;
@@ -38,15 +34,6 @@ type WithoutOrigin<T extends (...args: never[]) => void> = Omit<Parameters<T>[0]
  */
 export function setCursorLinkHeader(args: WithoutOrigin<typeof setCoreCursorLinkHeader>): void {
   setCoreCursorLinkHeader({ ...args, publicOrigin: getPublicAppOrigin() });
-}
-
-/**
- * Set RFC 5988 `Link` header for `?since=<id>`-cursor responses (e.g.
- * `/api/runs/{id}/logs`), rooted on `APP_URL`. Other query params (`level`,
- * `limit`, …) are carried forward.
- */
-export function setSinceLinkHeader(args: WithoutOrigin<typeof setCoreSinceLinkHeader>): void {
-  setCoreSinceLinkHeader({ ...args, publicOrigin: getPublicAppOrigin() });
 }
 
 interface OffsetLinkArgs {

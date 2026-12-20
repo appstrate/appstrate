@@ -27,7 +27,7 @@ const { SpaceTilesOf } = await import("../../components/space-name.tsx");
 const { renderSpaces } = await import("./render-spaces.tsx");
 const { ChatSidebar } = await import("./chat-sidebar.tsx");
 const crumbTitle = await import("./chat-crumb-title.ts");
-const { fetchSessionsPage, historyQueryKey, sessionQueryKey, sessionsQueryKey } =
+const { fetchSessionsPage, sessionQueryKey, sessionsQueryKey } =
   await import("../../../../../packages/module-chat/src/ui/sessions.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { ConversationFiles, ShownFile } = await import("./conversation-sidebar.tsx");
@@ -43,6 +43,9 @@ await i18n.changeLanguage("fr");
 await i18n.loadNamespaces(["chat"]);
 
 const space = (id: string, permissions: string[]) => testSpace(id, permissions, id);
+
+/** The label of a conversation's own skeleton (`conversation.loading`). */
+const THREAD_LOADING = "Chargement…";
 
 /** The Runs list's props past its conversation: every line folded. */
 const RUNS_PROPS = {
@@ -130,7 +133,7 @@ function conversationPage(
       pageParams: [undefined],
     });
     if (detail) {
-      queryClient.setQueryData(sessionQueryKey("org_1", id), { ...detail, messages: [] });
+      queryClient.setQueryData(sessionQueryKey("org_1", id), detail);
     }
     if (detailError) {
       // Failed for good: the mount does not read it again.
@@ -149,11 +152,9 @@ function conversationPage(
       </SidebarProvider>,
       { queryClient, spanning: overview, rest: id ? `chat/${id}` : "chat", readSpace: false },
     );
-    // The thread's history read: its entry exists once the thread mounted.
-    const historyRead = id
-      ? queryClient.getQueryCache().find({ queryKey: historyQueryKey("org_1", id) }) !== undefined
-      : false;
-    return { html, trails: trail.mock.calls, historyRead };
+    // The thread mounted: it draws its own skeleton while its conversation is read.
+    const threadMounted = html.includes(THREAD_LOADING);
+    return { html, trails: trail.mock.calls, threadMounted };
   } finally {
     trail.mockRestore();
     if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
@@ -198,27 +199,27 @@ describe("a conversation and the address's scope", () => {
   });
 
   it("holds a conversation opened cold in a space on its skeleton until its spaces are read", () => {
-    const { html, trails, historyRead } = conversationPage("chs_4", { overview: false });
+    const { html, trails, threadMounted } = conversationPage("chs_4", { overview: false });
     expect(html).toContain("Chargement...");
     expect(html).not.toContain(NOT_FOUND);
     // The trail stands meanwhile: the scope's chat, the conversation not named yet.
     expect(trails[trails.length - 1]?.slice(0, 2)).toEqual(["Chat", null]);
-    expect(historyRead).toBe(false);
+    expect(threadMounted).toBe(false);
   });
 
   it("answers a failed read of its spaces with the resource error, not the thread", () => {
-    const { html, historyRead } = conversationPage("chs_4", {
+    const { html, threadMounted } = conversationPage("chs_4", {
       overview: false,
       detailError: new ApiError("forbidden", "Forbidden", 403),
     });
     expect(html).toContain("Élément introuvable ou inaccessible.");
-    expect(historyRead).toBe(false);
+    expect(threadMounted).toBe(false);
   });
 
   it("opens the thread under « Tous les espaces » before its spaces are read", () => {
-    const { html, historyRead } = conversationPage("chs_4", { overview: true });
+    const { html, threadMounted } = conversationPage("chs_4", { overview: true });
     expect(html).not.toContain(NOT_FOUND);
-    expect(historyRead).toBe(true);
+    expect(threadMounted).toBe(true);
   });
 
   it("opens a new conversation in a space at once", () => {
@@ -500,11 +501,12 @@ describe("the spaces a conversation touched", () => {
   // An identity tile (the « +N » count is not one).
   const tiles = (html: string) => html.match(/overflow-hidden @container/g)?.length ?? 0;
 
-  it("draws one tile per touched space in a list row, then the names joined", () => {
+  it("names the first touched space after the tiles and counts the others, their names said", () => {
     const { html } = renderOverview(<>{renderSpaces(["spc_a", "spc_b", "spc_c"])}</>, spaces);
     expect(tiles(html)).toBe(3);
-    expect(html).toContain("Studio, Coffre, Atelier");
-    expect(html).not.toContain("+2");
+    expect(html).toContain('title="Studio">Studio</span>');
+    expect(html).toContain('title="Coffre, Atelier"');
+    expect(html).toContain(">+2</span>");
   });
 
   it("rings the stacked tiles in the container's variable, the page background by default", () => {

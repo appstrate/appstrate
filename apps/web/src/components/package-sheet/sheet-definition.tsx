@@ -133,26 +133,14 @@ function VersionDefinition({ onOpenFiles }: { onOpenFiles: () => void }) {
 function IntegrationDefinition({
   packageId,
   definition,
-  isOwned,
-  published,
 }: {
   packageId: string;
   definition?: Versioned<OrgPackageItemDetail>;
-  isOwned: boolean;
-  published: boolean;
 }) {
   const query = useIntegrationDetail(packageId);
   if (query.error) return <ResourceErrorState error={query.error} />;
   if (!query.data) return <EditorPanelSkeleton />;
-  return (
-    <IntegrationDefinitionRail
-      packageId={packageId}
-      detail={query.data}
-      definition={definition}
-      isOwned={isOwned}
-      published={published}
-    />
-  );
+  return <IntegrationDefinitionRail detail={query.data} definition={definition} />;
 }
 
 export function SheetDefinition({
@@ -163,7 +151,6 @@ export function SheetDefinition({
   editable,
   historical,
   system,
-  published,
   onOpenFiles,
 }: {
   type: PackageType;
@@ -174,19 +161,13 @@ export function SheetDefinition({
   editable: boolean;
   historical: boolean;
   system: boolean;
-  published: boolean;
   onOpenFiles: () => void;
 }) {
   if (historical) return <VersionDefinition onOpenFiles={onOpenFiles} />;
   // The integration's rail reads the definition it is not handed.
   if (type === "integration") {
     return (
-      <IntegrationDefinition
-        packageId={packageId}
-        definition={editable ? other : undefined}
-        isOwned={!system}
-        published={published}
-      />
+      <IntegrationDefinition packageId={packageId} definition={editable ? other : undefined} />
     );
   }
   // Not edited here: the same sections, read.

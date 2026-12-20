@@ -1,33 +1,30 @@
 ---
 title: Isolation and Security
-description: How Appstrate isolates runs, keeps credentials away from agents and restricts outbound traffic.
+description: How Appstrate isolates runs, keeps credentials away from the model and restricts outbound traffic.
 ---
 
-Every run executes untrusted, model-driven code next to credentials that must never reach it. Appstrate's answer has four parts: an isolated network per run, a per-run sidecar that holds the credentials, URL authorization on every outbound call, and hardened containers. This page covers what an operator controls. The full threat model is in [SECURITY.md](https://github.com/appstrate/appstrate/blob/main/SECURITY.md), and the protocol details are in [SIDECAR.md](https://github.com/appstrate/appstrate/blob/main/docs/architecture/SIDECAR.md).
+Every run acts on model-driven decisions next to credentials that must never reach the model. Each run's agent loop runs in the platform process, and the model acts only through tools. Appstrate's answer has four parts: credentials injected by the platform and never shown to the model, URL authorization on every outbound call, an isolated network per run for whatever runs locally, and hardened containers. This page covers what an operator controls. The full threat model is in [SECURITY.md](https://github.com/appstrate/appstrate/blob/main/SECURITY.md), and the protocol details are in [SIDECAR.md](https://github.com/appstrate/appstrate/blob/main/docs/architecture/SIDECAR.md).
 
-The isolation depends on the execution backend. `docker`, described on this page, and `firecracker` (see [Firecracker](/self-hosting/firecracker)) isolate each run; `process` gives up network and filesystem isolation (see [When Docker is not available](#when-docker-is-not-available)). The backends are compared in [Progressive Infrastructure](/self-hosting/progressive-infrastructure#execution-backends).
+Model-written commands and local MCP servers run only in a run's sandbox, which the sandbox backend starts. `docker`, described on this page, and `firecracker` (see [Firecracker](/self-hosting/firecracker)) isolate each sandbox; an instance with no backend runs none (see [When Docker is not available](#when-docker-is-not-available)). The backends are compared in [Progressive Infrastructure](/self-hosting/progressive-infrastructure#sandbox-backends).
 
 ## Per-run network (Docker)
 
-For each run the platform creates an internal bridge network named `appstrate-exec-<runId>`. Two containers join it: the **agent** and a fresh **sidecar**. The sidecar also joins `appstrate-egress`, a shared network with internet access. Nothing on the run network can reach the host, other runs, or the internet except through the sidecar. When the run ends, the containers and the network are removed, and leftovers from a crash are reclaimed at the next boot.
+A run gets a sandbox only when its agent declares an integration that runs locally: `@appstrate/sandbox` (a terminal and files) or another integration with a local MCP server (`source.kind: "local"`). For each such run the platform creates an internal bridge network named `appstrate-exec-<runId>`. A fresh **sidecar** joins it, and so does one **runner** container per local integration. The sidecar also joins `appstrate-egress`, a shared network with internet access. A runner's only way out is a forward proxy the sidecar opens for it, which applies the egress rules below and refuses internal addresses, the platform's included. When the run ends, the containers and the network are removed, and leftovers from a crash are reclaimed at the next boot.
 
-There is no sidecar pool: every run starts its own sidecar, in parallel with the agent. `appstrate-egress` is created once and never deleted, because several API processes can share a Docker daemon.
+There is no sidecar pool: every sandbox starts its own sidecar. `appstrate-egress` is created once and never deleted, because several API processes can share a Docker daemon.
 
-Integrations of `source.kind: "local"` run as extra containers on the same run network. Their egress is bounded by the connection's `authorized_uris`, enforced by the sidecar.
+## Credentials stay out of the model's reach
 
-## Credentials stay in the sidecar
-
-Credentials are stored encrypted (AES-256-GCM, envelope format `v1:<kid>:...`) with `CONNECTION_ENCRYPTION_KEY`. The agent never receives them. Its only cross-boundary channel is the sidecar's MCP endpoint, where each opted-in integration appears as an `api_call` tool. The sidecar fetches the credential, injects it into the outbound request, checks the target URL, and returns the response.
+Credentials are stored encrypted (AES-256-GCM, envelope format `v1:<kid>:...`) with `CONNECTION_ENCRYPTION_KEY`. The model never receives them. An `api_call` tool is served by the platform's credential proxy, which fetches the credential, injects it into the outbound request, checks the target URL and returns the response. For a local integration, the sidecar delivers the credential to the runner the way the integration declares.
 
 The platform's own proxies (the credential proxy and the LLM proxies) send nothing that describes the platform's inbound request upstream: not the caller's `Authorization` and `Cookie`, not `X-Org-Id`, `X-Space-Id` or `X-Run-Id`, not `Appstrate-*` headers, and not the forwarding headers an edge adds (`X-Forwarded-*`, `Via`, `CF-*`) or the identity headers an authenticating proxy asserts. Other headers of the caller are relayed.
 
-The agent container is also denied the means to reach the sidecar's other surfaces:
+The sandbox is also denied the means to reach the platform's other surfaces:
 
-- Run-scoped secrets (the sidecar URL, the sidecar auth token, the sink credentials) are handed to the runtime over stdin, never through the environment, and the processes holding them are non-dumpable.
-- Every sidecar route except `/health` requires a per-run token, compared in constant time.
-- The agent has no `RUN_TOKEN` and no route to the platform API.
+- Every sidecar route except `/health` requires a per-run token, compared in constant time. The platform holds it and the commands a runner executes never see it.
+- A runner has no `RUN_TOKEN` and no route to the platform API.
 
-LLM calls take the same path. The agent's model SDK talks to the sidecar's `/llm` endpoint, so provider keys (`SYSTEM_PROVIDER_KEYS` or an organization's own) are never exposed to it. See [Sandbox and Sidecar](/features/sandbox-and-sidecar).
+Model calls stay in the platform. A model on an API key is called through the platform's LLM proxy, so provider keys (`SYSTEM_PROVIDER_KEYS` or an organization's own) never enter a sandbox. See [Sandbox and Sidecar](/features/sandbox-and-sidecar).
 
 ## Egress rules
 
@@ -36,12 +33,12 @@ Every outbound call from an integration passes the same checks, on the target an
 1. **`authorized_uris` is mandatory.** A call is allowed only if its URL matches an entry the integration declares. An empty or missing list authorizes nothing, and `allow_all_uris` is dropped for any call that carries a credential. An entry whose host the caller could choose (`https://**`) is refused for credentialed calls, and so is a host wildcard that does not sit under a registrable domain written in the entry, judged with the Public Suffix List (`https://*.co.uk/**`, `https://*.vercel.app/**`). Through a wildcard that passes, the credential reaches a host only when that host's own registrable domain lies inside the entry's literal part: `https://*.amazonaws.com/**` carries it to `sts.amazonaws.com`, not to `dynamodb.us-east-1.amazonaws.com`. These calls are refused as `credential_exfiltration_refused`.
 2. **Blocked network ranges.** Loopback, link-local, private (RFC 1918), IPv6 unique-local and mapped addresses, and the cloud metadata addresses are refused. So are the host names `localhost` and every `*.localhost` name (loopback by RFC 6761), and the container names `sidecar` and `agent` and `host.docker.internal`. The platform resolves DNS itself, refuses the call if any record lands in a blocked range, and connects to the validated address (resolve and pin), which defeats DNS rebinding. A host that does not resolve returns `502`, a blocked one `403`.
 3. **Redirects.** A redirect to a host outside `authorized_uris` is not followed: the upstream's redirect response is returned to the caller and nothing is sent to that host. When the call substitutes a credential, it is refused instead. A redirect to another origin strips credentials and the request body.
-4. **Internal hosts are opt-in on both sides.** To let an integration reach a private or internal API, the integration's `authorized_uris` must name that host literally, and the operator must list it in `EGRESS_ALLOW_INTERNAL_HOSTS` (comma-separated hostnames). Neither alone is enough. A local integration runner (an MCP server the sidecar starts) gets the exemption under stricter conditions: the entry names the host with no template (`{…}`) and no `*` in its host or port, the exemption covers only the port that entry names (its scheme's default port when it names none), `allow_all_uris` is off, and the target is never loopback nor one of the sidecar's own addresses, whether written literally or reached through DNS. A host taken from a connection value or matched by a wildcard is never exempt. For a runner the exemption is at the TCP level: it can speak any protocol to that host on that port. An `api_call` keeps the per-host rule. A listed host is trusted by every organization of the instance and by every egress site that reads the variable (OAuth token exchange, LLM upstreams, remote MCP servers, the local runners of every organization). Add only hosts that every organization may reach. On `RUN_ADAPTER=firecracker` the runner host also drops private ranges, see [Firecracker](/self-hosting/firecracker#network-and-egress-policy). A manifest whose `authorized_uris` entry is plain `http://` on an auth that injects a credential is refused when it is written, unless its host is listed in `EGRESS_ALLOW_INTERNAL_HOSTS`. See the full semantics in [Environment Variables](/self-hosting/environment-variables).
-5. **The sidecar needs working DNS.** It resolves the target host of an `api_call` itself, even when it sends traffic through `PROXY_URL`. Without DNS the call fails with `502 Target host could not be resolved`. The one exception is a host that rule 4 trusts (named literally in `authorized_uris` and listed in `EGRESS_ALLOW_INTERNAL_HOSTS`): it is not looked up.
+4. **Internal hosts are opt-in on both sides.** To let an integration reach a private or internal API, the integration's `authorized_uris` must name that host literally, and the operator must list it in `EGRESS_ALLOW_INTERNAL_HOSTS` (comma-separated hostnames). Neither alone is enough. A local integration runner (an MCP server the sidecar starts) gets the exemption under stricter conditions: the entry names the host with no template (`{…}`) and no `*` in its host or port, the exemption covers only the port that entry names (its scheme's default port when it names none), `allow_all_uris` is off, and the target is never loopback nor one of the sidecar's own addresses, whether written literally or reached through DNS. A host taken from a connection value or matched by a wildcard is never exempt. For a runner the exemption is at the TCP level: it can speak any protocol to that host on that port. An `api_call` keeps the per-host rule. A listed host is trusted by every organization of the instance and by every egress site that reads the variable (OAuth token exchange, LLM upstreams, remote MCP servers, the local runners of every organization). Add only hosts that every organization may reach. On `SANDBOX_ADAPTER=firecracker` the runner host also drops private ranges, see [Firecracker](/self-hosting/firecracker#network-and-egress-policy). A manifest whose `authorized_uris` entry is plain `http://` on an auth that injects a credential is refused when it is written, unless its host is listed in `EGRESS_ALLOW_INTERNAL_HOSTS`. See the full semantics in [Environment Variables](/self-hosting/environment-variables).
+5. **The platform needs working DNS.** It resolves the target host of an `api_call` itself, even when it sends traffic through `PROXY_URL`. Without DNS the call fails with `502 Target host could not be resolved`. The one exception is a host that rule 4 trusts (named literally in `authorized_uris` and listed in `EGRESS_ALLOW_INTERNAL_HOSTS`): it is not looked up.
 
 The same blocklist guards webhook URLs at creation and at delivery. See [Webhooks](/features/webhooks).
 
-A run that is refused logs `Target refused (SSRF)` with the host in the sidecar log. A model on a private endpoint (Ollama, a LAN vLLM) is called by the platform's LLM proxy, so its host must be in `EGRESS_ALLOW_INTERNAL_HOSTS` and reachable from the API process.
+A call that is refused logs `Target refused (SSRF)` with the host in the platform log. A model on a private endpoint (Ollama, a LAN vLLM) is called by the platform's LLM proxy, so its host must be in `EGRESS_ALLOW_INTERNAL_HOSTS` and reachable from the API process.
 
 ## Outbound proxy
 
@@ -53,11 +50,12 @@ A run that is refused logs `Target refused (SSRF)` with the host in the sidecar 
 An instance has one outbound route for its runs: `PROXY_URL`, set by the operator. Unset, empty or blank means none. No organization, agent, schedule or run chooses another proxy or skips it.
 
 - **Format.** `http://[user:pass@]host[:port]` only, credentials percent-encoded. An `https://` or `socks5://` URL, a path, a query or a fragment fails boot with an error that names the reason, never the value. The sidecar checks the same rule when it starts.
-- **Cleartext hop.** The sidecar speaks plain HTTP to the proxy, so its credentials cross as `Proxy-Authorization: Basic` in clear. Keep the proxy on a network you trust. TLS to the target still runs inside the tunnel.
-- **What goes through it.** The agent's own HTTP and HTTPS traffic (anything honouring its `HTTP_PROXY`, `curl` in Bash included) and the integrations' `api_call` and `api_upload` calls. There is no bypass list: only the agent's traffic to the platform endpoint (`PLATFORM_API_URL`) skips it, and an `api_call` to a host listed in `EGRESS_ALLOW_INTERNAL_HOSTS` goes through the proxy too. The egress rules above still apply.
-- **Name resolution.** On the agent's traffic the proxy resolves the target names, not the sidecar, which still refuses a blocked IP literal or a name such as `localhost`. A name that resolves to an internal address is stopped only if the proxy refuses it: the proxy is the barrier for names on that path.
-- **What does not.** The egress of local MCP servers, remote MCP servers and the sidecar's model calls. `PROXY_URL` is not a firewall for the whole instance, and it does not govern the platform process (OAuth flows, webhooks, model tests, credential-proxy calls outside a run): the platform's own `fetch` calls follow the standard `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables of its own environment, if you set them.
-- **Failure.** A proxy that refuses, times out or answers an error fails the request it carried. Nothing is retried directly. A `407` from the proxy reaches the agent as `502`, and an `api_call` as a transport failure (`status: 0`, `upstream_unreachable`) naming the proxy's host and port (Preview). Another error status refusing an HTTPS tunnel is relayed.
+- **Cleartext hop.** The platform and the sidecar speak plain HTTP to the proxy, so its credentials cross as `Proxy-Authorization: Basic` in clear. Keep the proxy on a network you trust. TLS to the target still runs inside the tunnel.
+- **What goes through it.** A run's `api_call` and `api_upload` calls, which the platform sends, and the outbound HTTP and HTTPS traffic of the `@appstrate/sandbox` runner (anything honouring its `HTTP_PROXY`, `curl` in Bash included), which the sidecar chains to it. An `api_call` to a host listed in `EGRESS_ALLOW_INTERNAL_HOSTS` goes through the proxy too. The egress rules above still apply.
+- **No bypass list of its own.** The sandbox's traffic has none: every destination it is allowed leaves through the proxy. An `api_call` is sent by the platform process, where Bun's `fetch` sends a host listed in that process's own `NO_PROXY` directly: leave the hosts your runs call out of the platform's `NO_PROXY`.
+- **Name resolution.** On the sandbox's traffic the proxy resolves the target names, not the sidecar, which still refuses a blocked IP literal or a name such as `localhost`. A name that resolves to an internal address is stopped only if the proxy refuses it: the proxy is the barrier for names on that path.
+- **What does not.** The egress of the other local runners (local MCP servers), remote MCP servers and model calls. `PROXY_URL` is not a firewall for the whole instance, and it does not govern the rest of the platform process (OAuth flows, webhooks, model calls and tests, credential-proxy calls outside a platform run, a remote runner's included): those `fetch` calls follow the standard `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables of the platform's own environment, if you set them.
+- **Failure.** A proxy that refuses, times out or answers an error fails the request it carried. Nothing is retried directly. A `407` from the proxy reaches the sandbox as `502`, and fails an `api_call` as a transport failure (`upstream_unreachable`) naming the proxy's host and port (Preview). Another error status refusing an HTTPS tunnel is relayed.
 
 The paths it covers, with the code and tests behind each, are listed in [SIDECAR.md](https://github.com/appstrate/appstrate/blob/main/docs/architecture/SIDECAR.md#upstream-egress-proxy-proxy_url).
 
@@ -71,9 +69,9 @@ To stop the reads, set `MODEL_CATALOG_URL=off`; the instance then runs on the bu
 
 ## Container hardening and resource limits
 
-Run containers drop all Linux capabilities (`CapDrop: ALL`), set `no-new-privileges`, and cap the process count (256 for the agent). Memory and CPU come from the run limits and are applied at the Docker API level:
+Sandbox containers drop all Linux capabilities, set `no-new-privileges`, and cap the process count (256 for the sidecar and the sized runner, 128 for the other runners). A runner runs as a non-root user. Memory and CPU come from the run limits:
 
-- A run gets the memory and CPU of its **run size**: `s` (1024 MiB, 1 vCPU), `m` (2048 MiB, 2 vCPU), `l` (4096 MiB, 2 vCPU) or `xl` (8192 MiB, 4 vCPU). A space chooses the size per agent; without a choice a run gets `m`.
+- The runner that executes the model's commands gets the memory and CPU of the run's **run size**: `s` (1024 MiB, 1 vCPU), `m` (2048 MiB, 2 vCPU), `l` (4096 MiB, 2 vCPU) or `xl` (8192 MiB, 4 vCPU). A space chooses the size per agent; without a choice a run gets `m`.
 - `PLATFORM_RUN_LIMITS.max_run_size` (default `m`) is the largest size the instance allows. A larger size is refused when it is set, and a run never gets more than the ceiling.
 - `PLATFORM_RUN_LIMITS.timeout_ceiling_seconds` (default 1800) caps the runtime of any run. A manifest timeout above it is clamped, and a run that hits it ends with the `timeout` status.
 
@@ -83,7 +81,7 @@ A run that stops reporting is failed by the liveness watchdog. Its settings are 
 
 ### Runtime image version contract
 
-The platform, `PI_IMAGE` and `SIDECAR_IMAGE` change in lockstep. Deploy all three at the same version. Boot fails when the two runtime image tags differ, or when all three are release versions that disagree. Never rebuild only one runtime image. See the `PI_IMAGE` row in [Environment Variables](/self-hosting/environment-variables).
+The platform, `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` change in lockstep. Deploy all three at the same version. Boot fails when the two image tags differ, or when all three are release versions that disagree. Never rebuild only one runtime image. See [Upgrading](/self-hosting/upgrading) and the `SIDECAR_IMAGE` row in [Environment Variables](/self-hosting/environment-variables).
 
 ## The Docker socket
 
@@ -91,9 +89,9 @@ The `docker` backend needs the Docker socket, and access to it is effectively ro
 
 - Keep the socket owned by `root:docker` with mode `0660`, and run the platform container with the host's docker group (`group_add: ["${DOCKER_GID:-0}"]`, as the tier templates do).
 - The root `docker-compose.yml` ships a commented `appstrate-docker-proxy` service that filters Docker API verbs. Read its comment before enabling it: it narrows the reachable API surface but is not a security boundary, because container creation is itself a host-root primitive, and the platform needs a build whose Docker client can target a TCP `DOCKER_HOST`.
-- For a stronger boundary, use a rootless or VM-isolated Docker daemon, or `RUN_ADAPTER=firecracker` (early preview).
+- For a stronger boundary, use a rootless or VM-isolated Docker daemon, or `SANDBOX_ADAPTER=firecracker` (early preview).
 
-Run containers are siblings of the platform container, not children: there is no Docker-in-Docker.
+Sandbox containers are siblings of the platform container, not children: there is no Docker-in-Docker.
 
 ## Authentication and secrets
 
@@ -108,15 +106,15 @@ Agents can publish HTML. It is untrusted, so the dashboard renders it only insid
 
 ## When Docker is not available
 
-With `RUN_ADAPTER=process` (the code default), the sidecar and the agent are host subprocesses. Credentials still stay in the sidecar process, but you lose network isolation, filesystem isolation and host protection: the agent can reach anything the host can. The sidecar does not inherit the host's `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` or `NO_PROXY`: set a proxy the runs must use as `PROXY_URL` (Preview). A `source.kind: "local"` integration is refused outright, with no override, because a same-user child process could read the sidecar's environment: run local integrations with `RUN_ADAPTER=docker` or `RUN_ADAPTER=firecracker`. Use this mode for solo development or a trusted evaluation only.
+With `SANDBOX_ADAPTER` unset, the instance has no sandbox backend. Agents that declare no local integration run as usual, with no container: their tools are served by the platform. A run that needs a sandbox is refused at launch with `409 sandbox_backend_missing`. Nothing runs model-written commands without isolation.
 
 ## Air-gapped deployments
 
 Appstrate has no required external service at boot. For a network without internet access:
 
-- Mirror the images (`PI_IMAGE`, `SIDECAR_IMAGE`, the five `RUNNER_IMAGE_*` and the platform image) to a private registry and set the variables to those references. Keep the version contract.
+- Mirror the images (`SIDECAR_IMAGE`, the six `RUNNER_IMAGE_*` and the platform image) to a private registry and set the variables to those references. Keep the version contract.
 - Use filesystem storage or an internal S3 endpoint.
-- Send the agent's outbound traffic through your gateway with `PROXY_URL` (see [Outbound proxy](#outbound-proxy) for what it does not cover).
+- Send the runs' outbound traffic through your gateway with `PROXY_URL` (see [Outbound proxy](#outbound-proxy) for what it does not cover).
 - Point `SYSTEM_PROVIDER_KEYS` at a model endpoint you can reach, and list its host in `EGRESS_ALLOW_INTERNAL_HOSTS` if it is on a private address.
 - Set `MODEL_CATALOG_URL=off`, or the API logs a warning every hour for a catalog it cannot reach (see [Live model catalog](#live-model-catalog)).
 - Leave OpenTelemetry off. It exports nothing unless `@appstrate/module-observability` is in `MODULES` and an endpoint is configured.

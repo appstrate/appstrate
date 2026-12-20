@@ -18,9 +18,17 @@ import { PackageOwnershipNotice } from "../components/package-detail/package-own
 import { AvailabilityBadge } from "../components/package-detail/availability-card";
 import { AgentActions } from "../components/package-detail/agent-actions";
 import { AgentRunsTab, AgentMemoryTab } from "../components/package-detail/agent-tabs";
-import { AgentInactiveAlert } from "../components/package-detail/agent-inactive-alert";
-import { AgentOverviewTab } from "../components/agent-detail/agent-overview-tab";
-import { PackageDetailBar } from "../components/package-detail/package-detail-bar";
+import { PackageOffHereAlert } from "../components/package-detail/package-off-here-alert";
+import { offHere } from "../lib/package-availability";
+import { UnplacedPackagePage } from "../components/package-detail/unplaced-package-page";
+import {
+  AgentDefinitionCard,
+  AgentOverviewTab,
+} from "../components/agent-detail/agent-overview-tab";
+import {
+  PackageDetailBar,
+  type PackageDetailBarDetail,
+} from "../components/package-detail/package-detail-bar";
 import { AgentConfigurationRail } from "../components/agent-detail/agent-configuration-rail";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
 import { AgentRunButton } from "../components/package-detail/agent-run-button";
@@ -62,35 +70,51 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
 
   // Each tab below is fed by a read of its own, none implied by this route. In « Tous les
   // espaces » a tab listing rows across spaces opens where some space admits its list (runs) or
-  // grants its read (memory); the agent's own content where a readable placement grants full access.
+  // grants its read (memory). The agent's own content is the detail's projection, whatever space.
   const spanning = useSpansSpaces();
   const memoryReach = useSpacesFor({ permission: "persistence:read" });
-  // Without `agents:read` a runner launches the agent and follows its own runs, but does not see
-  // what it is made of: such a reader opens on Runs (`useAgentReach`, which the skeleton asks too).
-  const { readsRuns, fullRead, defaultTab } = useAgentReach(detail?.read_space_ids);
+  // Without `agents:read` where the agent is placed, a runner launches it and follows its own runs,
+  // but does not see what it is made of: such a reader opens on Runs (`useAgentReach`, which the
+  // skeleton asks too).
+  const { readsRuns, fullRead, defaultTab } = useAgentReach(detail);
   // A refused tab speaks of the space its data is read in (the working one out of « Tous les
   // espaces »); its notice blames that space's role only where the role lacks the tab's read.
   // Where no space opens it, the notice names none.
   const readSpaceId = useCurrentSpaceId();
   const noSpace = readSpaceId === null ? t("detail.roleLimit.noSpace") : undefined;
-  // The model verdict alone: it holds whatever else blocks the run first. Read here, beside the
-  // detail, so the alert does not wait for the loading gate. In « Tous les espaces » the run's
-  // space is chosen at launch: no one space's pin is read.
-  const modelBlocker = useAgentModelBlocker(packageId, { spanning });
+  // The model verdict alone: it holds whatever else blocks the run first. In « Tous les espaces »
+  // the run's space is chosen at launch: no one space's pin is read. Read once the detail says the
+  // agent is placed here: elsewhere the space pins no model for it, and the read would be a 404.
+  const modelBlocker = useAgentModelBlocker(
+    detail && detail.availability !== null ? packageId : undefined,
+    { spanning },
+  );
 
   const homeOwner = usePackageOwnerOf()(detail?.home_space_id) ?? null;
 
   const [tab, setTab] = useTabWithHash<AgentTab>(AGENT_TABS, defaultTab);
 
   if (isQueryInFlight(detailQuery)) return <PackageDetailSkeleton type="agent" />;
-  if (error || !detail)
+  if (error || !detail) return <UnreadableDetail kind="agent" id={packageId} error={error} />;
+
+  const bar: PackageDetailBarDetail = {
+    id: packageId,
+    displayName: detail.display_name ?? packageId,
+    type: "agent",
+    source: detail.source,
+    homeSpaceId: detail.home_space_id ?? null,
+    homeOwner,
+    spaceIds: detail.space_ids,
+    icon: detail.icon,
+    color: detail.color,
+  };
+  const off = offHere(detail);
+  // Read from another of the reader's spaces: this one holds nothing of it to show.
+  if (off === "unplaced")
     return (
-      <UnreadableDetail
-        kind="agent"
-        version={false}
-        id={packageId}
-        error={error}
-        pending={<PackageDetailSkeleton type="agent" />}
+      <UnplacedPackagePage
+        bar={bar}
+        definition={<AgentDefinitionCard packageId={packageId} detail={detail} />}
       />
     );
 
@@ -111,17 +135,7 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
     // header and must still answer these tabs.
     <DetailTabs value={tab} onChange={setTab}>
       <PackageDetailBar
-        detail={{
-          id: packageId,
-          displayName: detail.display_name ?? packageId,
-          type: "agent",
-          source: detail.source,
-          homeSpaceId: detail.home_space_id ?? null,
-          homeOwner,
-          spaceIds: detail.space_ids,
-          icon: detail.icon,
-          color: detail.color,
-        }}
+        detail={bar}
         status={availabilityBadge}
         tabs={tabs}
         actions={
@@ -142,7 +156,7 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
 
       {/* Placed here, switched off. The page renders in full — reading and configuring an agent is
           not running it — and says the one thing that would otherwise turn a click into a 404. */}
-      <AgentInactiveAlert packageId={packageId} inactive={!detail.active} />
+      <PackageOffHereAlert packageId={packageId} off={off} />
 
       {/* Nothing published and the working copy is not this reader's: says why Run is greyed out. */}
       <PackageOwnershipNotice

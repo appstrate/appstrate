@@ -1,6 +1,6 @@
 ---
 title: Realtime
-description: Server-Sent Event streams for run status, logs, live cost, connection changes and the dashboard's change feed.
+description: Server-Sent Event streams for run status, a run's or a conversation's transcript, live cost, connection changes and the dashboard's change feed.
 ---
 
 Appstrate pushes run activity over [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html) so dashboards, bots and agents can follow a run without polling. The web app uses the same run streams to update the run page and the run lists as things happen, and its change feed (`GET /api/realtime/changes`, below) to update the notification bell and the connections.
@@ -12,6 +12,7 @@ Appstrate pushes run activity over [Server-Sent Events](https://html.spec.whatwg
 | `GET /api/realtime/runs`                    | Every run of the space you are subscribed to.             |
 | `GET /api/realtime/runs/{id}`               | One run. Its first frame is the current state of the run. |
 | `GET /api/realtime/agents/{packageId}/runs` | Every run of one agent (the agent id, URL-encoded).       |
+| `GET /api/realtime/transcript`              | One run's or one conversation's transcript, resumable.    |
 | `GET /api/orgs/{orgId}/realtime`            | Runs and chats of every space you read in an org.         |
 | `GET /api/realtime/changes`                 | Your change feed: what moved in every org you belong to.  |
 
@@ -37,20 +38,41 @@ curl -N -b cookies.txt \
 
 ### Query options
 
-| Parameter                     | Effect                                                                                                            |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `verbose=true`                | Include the large fields that are stripped by default (the `data` of a log line).                                 |
-| `channels=run_update,run_log` | Subscribe only to some channels. Unknown names are ignored. If nothing recognised remains, you get every channel. |
-| `view_as=...`                 | Role preview for a session, same grammar as the `X-View-As` header. Not supported with API keys.                  |
+| Parameter                        | Effect                                                                                                            |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `channels=run_update,run_metric` | Subscribe only to some channels. Unknown names are ignored. If nothing recognised remains, you get every channel. |
+| `view_as=...`                    | Role preview for a session, same grammar as the `X-View-As` header. Not supported with API keys.                  |
+
+### Transcript stream
+
+`GET /api/realtime/transcript` follows one transcript: a run's (`runId=<run id>`) or a conversation's (`chat_session_id=<conversation id>`), exactly one of the two, else `400`. A transcript is the ordered list of what happened: the message that launched the run, each assistant message (text, reasoning, tool calls), each tool response, and the steps (warnings, errors, the output, published files).
+
+- **A run's** takes the credentials of the other space streams (`?token=` or a session with `orgId` and `spaceId`) and the run's own read rule: the run must be in that space and be one you may read (yours with `runs:read`, any with `runs:read-all`), else `404`, the answer of `GET /api/runs/{id}`.
+- **A conversation's** takes the browser session alone (`orgId` only): an API key or an `Authorization` header is refused with `401`, the `X-View-As` header with `400`. Only the conversation's owner reads it, else `404`.
+
+It starts after the position you give: the `Last-Event-ID` header a reconnecting `EventSource` sends, else `?after=<entry id>` (the last entry of a page you already loaded with `GET /api/runs/{id}/transcript`), else the beginning. It sends the stored entries after that position, then the message the agent is writing at that moment, then what follows as it happens, with no gap and no duplicate between the two.
+
+| Event     | Data                                                                                                                                                                                                                                                  |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entry`   | A stored entry, with its `id` and its `turn_id`. The SSE `id` of the frame is that `id`: the position a reconnection resumes after. An assistant entry whose message streamed carries its `message` key: the entry replaces that message in progress. |
+| `partial` | The message in progress so far (`turn_id`, `message`, `seq`, `parts`), sent once when you subscribe while one is being written.                                                                                                                       |
+| `delta`   | One piece of the message in progress (`message`, `seq`, `type`, `index`, `delta`). Apply the ones above the `seq` you hold.                                                                                                                           |
+| `settled` | The message `message` is over: stored (its `entry` was sent before this frame) or abandoned (it will have no entry). Drop the message in progress if you still hold it.                                                                               |
+| `end`     | A run's transcript only: the run is over and every entry was sent. The stream then closes. Empty data.                                                                                                                                                |
+| `ping`    | Keep-alive.                                                                                                                                                                                                                                           |
+
+A run's stream ends: once the run reaches a terminal status, it sends the entries stored since the last one sent, then `end`, then closes, and it closes at once after them when the run was already over. Do not reconnect after `end`: an `EventSource` reconnects a closed stream on its own, so close it on that frame. A conversation's stream never ends.
+
+An `entry` that carries a `message` key retires the message in progress of that key, so you drop its pieces without waiting for `settled`. Only `entry` frames carry an id. A reasoning part never carries the provider's signature. A run executed by `appstrate run` on another machine reports its entries once stored, without `partial` or `delta` frames.
 
 ### Organization stream
 
 `GET /api/orgs/{orgId}/realtime` is the stream the web app opens, once per tab, so that the lists spanning spaces (« Tous les espaces ») update without polling. It is for a browser session only: an API key (`?token=` or a bearer), an `Authorization` header or a request dispatched by the MCP endpoint is refused with `401`, and a signed-in user who is not a member of the organization with `403`. There is no `spaceId`.
 
-| Parameter                                 | Effect                                                                                                                                               |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `channels=run_update,chat_session_update` | Subscribe only to one of the two. `run_log`, `run_metric` and `connection_update` are never carried here: requested alone, the stream answers `403`. |
-| `view_as=...`                             | Role preview, as on the other streams. The `X-View-As` header is refused with `400`.                                                                 |
+| Parameter                                 | Effect                                                                                                                                    |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `channels=run_update,chat_session_update` | Subscribe only to one of the two. `run_metric` and `connection_update` are never carried here: requested alone, the stream answers `403`. |
+| `view_as=...`                             | Role preview, as on the other streams. The `X-View-As` header is refused with `400`.                                                      |
 
 It carries `run_update` and `chat_session_update` frames, with the same shape as on `/api/realtime/runs`. Each frame is judged by the grants of its own space, never by a union: a `run_update` reaches you when you hold `runs:read` or `runs:read-all` in the run's space (the first only for runs you launched), the same rule as the run lists spanning spaces. Another member's personal space is never read. A `chat_session_update` reaches the session's owner, who needs `chat:read`.
 
@@ -77,22 +99,21 @@ data: {"requestId":"req_..."}
 
 ## What you may receive
 
-Visibility follows [roles and permissions](/features/roles-and-permissions). The single-run and per-agent streams need `runs:read` or `runs:read-all` in the space and answer `403` otherwise. Run frames only concern runs you may see: your own with `runs:read`, the whole space with `runs:read-all`. `debug` log lines are sent only to callers who hold `runs:delete`.
+Visibility follows [roles and permissions](/features/roles-and-permissions). The single-run and per-agent streams need `runs:read` or `runs:read-all` in the space and answer `403` otherwise. Run frames only concern runs you may see: your own with `runs:read`, the whole space with `runs:read-all`.
 
-On `/api/realtime/runs` you receive the channels you are allowed to read: `run_update`, `run_log` and `run_metric` need a run read, `connection_update` is held back from an API key that lacks the `integrations:read` scope, `chat_session_update` needs `chat:read`.
+On `/api/realtime/runs` you receive the channels you are allowed to read: `run_update` and `run_metric` need a run read, `connection_update` is held back from an API key that lacks the `integrations:read` scope, `chat_session_update` needs `chat:read`.
 
 ## Events
 
 | Event                 | Sent when                                                                     |
 | --------------------- | ----------------------------------------------------------------------------- |
 | `run_update`          | A run row changes: created, started, finished.                                |
-| `run_log`             | A log line is written.                                                        |
 | `run_metric`          | The running cost and token totals change (throttled per run).                 |
 | `connection_update`   | An integration connection of yours is created, updated or deleted.            |
 | `chat_session_update` | One of your chat sessions changed.                                            |
 | `ping`                | Keep-alive, sent on connect and after 30 seconds without a frame. Empty data. |
 
-There is no separate `result` event. The result is on the run: fetch `GET /api/runs/{id}` once the status is terminal.
+There is no separate `result` event. The result is on the run: fetch `GET /api/runs/{id}` once the status is terminal. A run's progress (its messages, tool calls and steps) is its [transcript](#transcript-stream).
 
 ### Frame shapes
 
@@ -102,9 +123,6 @@ Top-level keys are camelCase. Nested objects keep their original snake_case keys
 event: run_update
 data: {"operation":"UPDATE","id":"run_0194...","packageId":"@acme/support-triage","status":"running","userId":"usr_...","endUserId":null,"orgId":"...","spaceId":"spc_...","scheduleId":null,"error":null,"startedAt":"2026-09-23T10:31:00.000Z","completedAt":null,"duration":null}
 
-event: run_log
-data: {"id":412,"runId":"run_0194...","orgId":"...","spaceId":"spc_...","type":"progress","level":"info","event":"log","message":"Fetching tickets","createdAt":"2026-09-23T10:31:02.000Z"}
-
 event: run_metric
 data: {"runId":"run_0194...","orgId":"...","spaceId":"spc_...","packageId":"@acme/support-triage","tokenUsage":{"input_tokens":8200,"output_tokens":410},"costSoFar":0.0042,"costPricingStatus":"priced"}
 
@@ -113,14 +131,13 @@ data:
 ```
 
 - `run_update`: `status` is one of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`. `operation` is `INSERT` or `UPDATE`. The frame carries no `result`.
-- `run_log`: `level` is `debug`, `info`, `warn` or `error`. `data` (the structured payload) is present only with `verbose=true`, and is the string `"[payload too large]"` when it does not fit.
 - `run_metric`: `costPricingStatus` can be `null`, which must not be read as `priced`. See [Run cost](/features/run-cost).
 - `connection_update`: `operation` (`INSERT`, `UPDATE`, `DELETE`), `id`, `integrationPackageId`, `authKey`, `userId`, `endUserId`, `spaceId`, `needsReconnection`, `deleted`.
 - `chat_session_update`: `sessionId`, `orgId`, `userId`. It is a change signal: refetch the session list.
 
 ## Behaviour to plan for
 
-- **No replay.** A reconnect resumes on the live tail: the `Last-Event-ID` header a browser sends back is not honored. Frame ids are `<subscriber>:<n>`, unique across connections, so use them to deduplicate, not to resume. After reconnecting, fetch the current state with `GET /api/runs/{id}` and then keep listening.
+- **No replay** (except the transcript stream, which resumes after its `Last-Event-ID`). A reconnect resumes on the live tail: the `Last-Event-ID` header a browser sends back is not honored. Frame ids are `<subscriber>:<n>`, unique across connections, so use them to deduplicate, not to resume. After reconnecting, fetch the current state with `GET /api/runs/{id}` and then keep listening.
 - **Reconnect delay.** The first `ping` of a stream carries a `retry:` field: a delay between 1 and 5 seconds, drawn per stream. `EventSource` applies it on its own; a client reading the stream itself should wait at least that long before reconnecting, so that the clients of streams the server ended together do not all come back at once.
 - **Limit per user.** One user (their sessions together) or one API key holds at most 64 open streams at once on a server, every kind counted. One more is refused with `429` [`too_many_streams`](/api/errors#code-too-many-streams) and a `Retry-After` header: close a stream, or retry after that delay. A browser `EventSource` refused when it reconnects (this `429`, a `503` while the server restarts) closes for good without exposing the status: when its `readyState` turns `CLOSED`, open a new one after a delay.
 - **Slow consumers are dropped.** A subscriber with more than 2000 unsent frames, or a connection that stops accepting writes for 60 seconds, is closed. Reconnect and resync.
@@ -147,8 +164,11 @@ src.addEventListener("run_update", (e) => {
   const run = JSON.parse(e.data);
   if (["success", "failed", "timeout", "cancelled"].includes(run.status)) src.close();
 });
-src.addEventListener("run_log", (e) => console.log(JSON.parse(e.data).message));
 src.addEventListener("run_metric", (e) => console.log("cost so far", JSON.parse(e.data).costSoFar));
+
+const transcript = new EventSource(`/api/realtime/transcript?runId=${runId}&token=${apiKey}`);
+transcript.addEventListener("entry", (e) => console.log(JSON.parse(e.data)));
+transcript.addEventListener("end", () => transcript.close());
 ```
 
 For a server-side wait on a single result, `GET /api/runs/{id}?wait=55` is simpler. See [Runs](/features/runs#waiting-for-the-result).

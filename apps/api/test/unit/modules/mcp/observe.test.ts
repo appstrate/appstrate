@@ -58,7 +58,7 @@ function makeTools(permissions: string[], status = 200, observer?: McpToolContex
     authorizeBundle: async () => {},
     placeRootAs: async () => null,
     requestId: "req_test",
-    followRunLogs: () => () => {},
+    followRunTranscript: () => () => {},
   };
   const tools = toolsFor(ctx);
   const byName = new Map(tools.map((t) => [t.descriptor.name, t]));

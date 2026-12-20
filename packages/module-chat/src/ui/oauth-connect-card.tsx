@@ -68,7 +68,7 @@ import {
 } from "./auth-offer.ts";
 import { createConnectWaiter, routeCompletion } from "./connect-waiter.ts";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
-import { ActivityLabel, ActivityLine, FailedGlyph } from "./activity-line.tsx";
+import { ActivityLabel, ActivityLine, FailedGlyph } from "@appstrate/ui/transcript/activity-line";
 
 /** The line's one action: inside the line's height on touch and under a mouse. */
 const ACTION_CLASS = "desktop-pointer:h-7 shrink-0 gap-1.5 px-2.5 text-xs";

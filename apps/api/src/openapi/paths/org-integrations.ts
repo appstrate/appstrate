@@ -12,8 +12,6 @@ import {
   orgDefaultSetRefusals,
   schedulesDisabledCountSchema,
   setDefaultRequestBody,
-  approveTools409,
-  approveToolsRequestBody,
   authKeyParam,
   connectionIdSetJsonSchema,
   connectionSetRefusals,
@@ -30,10 +28,10 @@ import {
   scopeSetUpdateBodySchema,
   setOrgDefaultClientBodySchema,
   toolFingerprintParam,
+  toolNameJsonSchema,
   toolNameParam,
+  toolAdmissionSchema,
   toolPolicyViewSchema,
-  toolPolicyWrite403,
-  toolPolicyWriteNote,
 } from "./integrations.ts";
 
 /**
@@ -54,8 +52,68 @@ const packageParams = [
   { $ref: "#/components/parameters/PackageName" },
 ] as const;
 
-const TOOL_POLICY_WRITE_NOTE = toolPolicyWriteNote("org-integrations:configure");
-const orgToolPolicyWrite403 = toolPolicyWrite403("org-integrations:configure");
+/** Who decides the organization's tools of an integration. */
+const TOOL_DECIDERS =
+  "Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two)";
+const TOOL_POLICY_READ_NOTE = `${TOOL_DECIDERS}.`;
+const TOOL_POLICY_WRITE_NOTE = `${TOOL_DECIDERS}, and a dashboard session (any other credential: \`403 dashboard_session_required\`). ${ORG_WIDE_NOTE} Rate limited to 30 requests per minute.`;
+const orgToolPolicyWrite403 = {
+  description:
+    "`dashboard_session_required` — the credential is not a dashboard session; otherwise the caller holds neither `org-integrations:configure` nor `integrations:write` in the integration's home space, or the credential is confined to spaces.",
+  headers: STD_RESPONSE_HEADERS,
+  content: problemContent,
+} as const;
+
+/** The body of the organization's tool approval. */
+const approveToolsRequestBody = {
+  required: true,
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["tools"],
+        properties: {
+          tools: {
+            type: "array",
+            minItems: 1,
+            maxItems: 100,
+            items: {
+              type: "object",
+              required: ["name", "fingerprint"],
+              properties: {
+                name: toolNameJsonSchema,
+                fingerprint: {
+                  type: "string",
+                  pattern: "^[0-9a-f]{64}$",
+                  description:
+                    "A SHA-256 tool definition fingerprint, as the tool policy lists it.",
+                },
+              },
+              additionalProperties: false,
+            },
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+} as const;
+
+/** The refusals of the organization's tool approval. */
+const approveTools409 = {
+  description: `\`tool_snapshot_stale\` — the server no longer lists the named tools (\`tools\`) at that fingerprint: refresh the snapshot and review again; \`tool_definition_unavailable\` — the listed definition of the named tools (\`tools\`) was too large to keep, so it cannot be reviewed nor approved; \`tool_approvals_limit\` — the named tools (\`tools\`) would exceed ${MAX_APPROVED_FINGERPRINTS_PER_TOOL} approved definitions ; \`tool_hidden\` — the named tools (\`tools\`) are ones the platform hides (\`hidden_tools\`, the connect tool), and cannot be approved.`,
+  headers: STD_RESPONSE_HEADERS,
+  content: problemContent,
+} as const;
+
+const REVOKE_DECLARED_NOTE =
+  "A tool the integration declares is refused (`409 tool_declared_by_integration`): its next listing would pin it again, so it is blocked instead.";
+const revokeDeclared409 = {
+  description:
+    "`tool_declared_by_integration` — the integration declares the tool (`tools`): block it instead.",
+  headers: STD_RESPONSE_HEADERS,
+  content: problemContent,
+} as const;
 
 const scopeSetConflict = {
   description: "`scope_set_name_taken`, or `scope_sets_limit` on a create",
@@ -135,6 +193,50 @@ const orgDefaultViewSchema = orgLevelViewOf(orgDefaultConnectionIdSetJsonSchema,
 
 const ORG_DEFAULT_SCOPE =
   "The organization's default is in force in every team space holding no default of its own for the integration, and never in a personal space; a space returns to it by deleting its own (`DELETE /api/integrations/{packageId}/default`) or by `POST …/default/reset`.";
+
+/** The team spaces blocking a tool on their own, by tool, as « Tous les espaces » shows them. */
+const spaceToolBlocksSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["tools"],
+  properties: {
+    tools: {
+      type: "array",
+      description:
+        "Each tool a team space the caller sees (with `integrations:read`) blocks on its own, whether or not the organization blocks it too, by tool name; `spaces` by name, each with who blocked it and when, and `can_reset` when the caller configures integrations there.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["tool_name", "spaces"],
+        properties: {
+          tool_name: { type: "string" },
+          spaces: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["id", "name", "value", "can_reset"],
+              properties: {
+                id: { type: "string" },
+                name: { type: "string" },
+                value: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["blocked_by", "blocked_at"],
+                  properties: {
+                    blocked_by: { type: ["string", "null"] },
+                    blocked_at: { type: "string", format: "date-time" },
+                  },
+                },
+                can_reset: { type: "boolean" },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
 
 /** The body of a reset of team spaces to the organization's level. */
 const resetRequestBody = jsonBody({
@@ -337,8 +439,8 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Read what the organization decided about the integration's tools",
       description:
-        "What the organization can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) any snapshot of the organization recorded (`definition` is null for a tool past the snapshot's size cap), and the organization's own `approvals` and `blocks` (`level: organization`), which hold in every space. " +
-        PERMISSION_NOTE,
+        "What the organization can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) any snapshot of the organization recorded (`definition` is null for a tool past the snapshot's size cap), the organization's `approvals` (the only ones: a space never approves) and its own `blocks` (`level: organization`), which hold in every space, and its `tool_admission` rule. " +
+        TOOL_POLICY_READ_NOTE,
       parameters: [...packageParams],
       responses: {
         "200": {
@@ -351,6 +453,51 @@ export const orgIntegrationsPaths = {
       },
     },
   },
+  "/api/org-integrations/{scope}/{name}/tool-policy/admission": {
+    put: {
+      operationId: "setOrgIntegrationToolAdmission",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Set the organization's rule for the tools nobody decided on yet",
+      description:
+        "Replaces the integration's `tool_admission` rule (see the schema). When the rule changed, it is applied at once to the listings the organization already holds, as a new listing would be: what it now admits among the tools waiting is approved automatically (`approved_by: null`, audited as `integration.tool.approved`), the rest stays pending. Audited as `integration.tool_admission.updated`, when the rule changed. " +
+        TOOL_POLICY_WRITE_NOTE,
+      parameters: [...packageParams],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["tool_admission"],
+              properties: { tool_admission: toolAdmissionSchema },
+              additionalProperties: false,
+            },
+          },
+        },
+      },
+      responses: {
+        "200": {
+          description: "The rule in force.",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["tool_admission"],
+                properties: { tool_admission: toolAdmissionSchema },
+                additionalProperties: false,
+              },
+            },
+          },
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": orgToolPolicyWrite403,
+        "404": { $ref: "#/components/responses/NotFound" },
+        "429": { $ref: "#/components/responses/RateLimited" },
+      },
+    },
+  },
   "/api/org-integrations/{scope}/{name}/tool-policy/approvals": {
     post: {
       operationId: "approveOrgIntegrationTools",
@@ -358,9 +505,9 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Approve (pin) the current definition of tools for the whole organization",
       description:
-        "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at a definition the organization approved: from then on only the organization's approvals count for that tool, a space's approvals of it count for nothing, and no space approves it or withdraws the organization's. Another fingerprint already approved for the same tool stays approved; at most " +
+        "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at a definition the organization approved, and an undeclared tool of a closed catalog runs at all; a space may still block it. Another fingerprint already approved for the same tool stays approved; at most " +
         MAX_APPROVED_FINGERPRINTS_PER_TOOL +
-        " definitions of one tool are approved at this level (`409 tool_approvals_limit`). Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. " +
+        " definitions of one tool are approved (`409 tool_approvals_limit`). Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. " +
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams],
       requestBody: approveToolsRequestBody,
@@ -381,7 +528,9 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Withdraw every organization approval of a tool",
       description:
-        "Removes all fingerprints of the tool the organization approved; a space's own approvals of it, which counted for nothing while the organization held one, count again. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. " +
+        "Removes all fingerprints of the tool the organization approved, a person's and automatic ones alike. Answers 204 whether or not there was one. " +
+        REVOKE_DECLARED_NOTE +
+        " Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. " +
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams, toolNameParam],
       responses: {
@@ -392,6 +541,7 @@ export const orgIntegrationsPaths = {
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": orgToolPolicyWrite403,
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": revokeDeclared409,
         "429": { $ref: "#/components/responses/RateLimited" },
       },
     },
@@ -403,7 +553,9 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Withdraw the organization's approval of one definition of a tool",
       description:
-        "Removes the one fingerprint of the tool the organization approved; its other approved definitions stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`) with the fingerprint, when a definition was removed. " +
+        "Removes the one fingerprint of the tool the organization approved; its other approved definitions stay. Answers 204 whether or not there was one. " +
+        REVOKE_DECLARED_NOTE +
+        " Audited as `integration.tool.approval_revoked` (`level: organization`) with the fingerprint, when a definition was removed. " +
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams, toolNameParam, toolFingerprintParam],
       responses: {
@@ -411,6 +563,7 @@ export const orgIntegrationsPaths = {
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": orgToolPolicyWrite403,
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": revokeDeclared409,
         "429": { $ref: "#/components/responses/RateLimited" },
       },
     },
@@ -455,6 +608,52 @@ export const orgIntegrationsPaths = {
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": orgToolPolicyWrite403,
+        "404": { $ref: "#/components/responses/NotFound" },
+        "429": { $ref: "#/components/responses/RateLimited" },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks": {
+    get: {
+      operationId: "listOrgIntegrationToolSpaceBlocks",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "List the tools team spaces block on their own",
+      description:
+        "Each tool of the integration that a team space blocks on its own (a space block, `POST /api/integrations/{packageId}/tool-policy/blocks`), with those spaces, beside the organization's status of each tool. " +
+        "Readable with `integrations:read` in a team space where the integration is readable, as the organization's settings of a package are from team spaces; 404 for an integration the caller does not read, as for an unknown one.",
+      parameters: [...packageParams],
+      responses: {
+        "200": {
+          description: "The tools team spaces block on their own.",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: spaceToolBlocksSchema } },
+        },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks/{toolName}/reset": {
+    post: {
+      operationId: "resetOrgIntegrationToolSpaceBlocks",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Lift team spaces' own block on a tool",
+      description:
+        "In each space of `space_ids`, the space's own block of the tool is lifted, as `DELETE /api/integrations/{packageId}/tool-policy/blocks/{toolName}` lifts it there, in one statement, and audited as that door audits it (`integration.tool.unblocked`, `level: space`), with that space's id; the organization's block, if any, stays. A named space blocking nothing of its own is left as is, and audits nothing. " +
+        "Refused whole, nothing written, as `resetOrgPackageSpaceSettings` is: a space that is not a team space where the caller sees the integration is a 404, one where the caller lacks `integrations:configure` a 403 (its `can_reset` in `GET …/tool-policy/space-blocks`). Requires a dashboard session (`403 dashboard_session_required`); rate limited to 30 requests per minute.",
+      parameters: [...packageParams, toolNameParam],
+      requestBody: resetRequestBody,
+      responses: {
+        "200": {
+          description:
+            "The tools team spaces block on their own, as `GET …/tool-policy/space-blocks` lists them after the reset.",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: spaceToolBlocksSchema } },
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
         "429": { $ref: "#/components/responses/RateLimited" },
       },

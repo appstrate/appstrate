@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Link, type To } from "react-router";
 import type { LucideIcon } from "lucide-react";
+import { Badge } from "@appstrate/ui/components/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@appstrate/ui/components/tabs";
 import { cn } from "@appstrate/ui/cn";
 import { ShellHeaderTabs } from "@/components/shell-header-slots";
@@ -15,6 +16,8 @@ export interface DetailTab<T extends string> {
   icon?: LucideIcon;
   /** A tab that is an address of its own: drawn as a link, the router owns the switch. */
   href?: To;
+  /** What waits there, counted beside the label; absent or 0 draws nothing. */
+  count?: number;
 }
 
 /** The tabs root of a detail page; the header, the tab bar and the panels all live inside it. */
@@ -34,17 +37,22 @@ export function DetailTabs<T extends string>({
   );
 }
 
+/** The rule under `ContentTabBar`, and the gap to what follows; its skeleton's too. */
+export const CONTENT_TAB_RULE = "mb-6 shadow-[inset_0_-1px_0_0_var(--color-border)]";
+
 /**
- * Underlined tabs, `end` at the far right (a search, a filter): the tab list of
- * `HeaderTabBar`, and of a page that draws it in its own body (a settings page)
- * with the band's rule under it. Needs a `<DetailTabs>` above.
+ * Underlined tabs, `end` at the far right (a search, a filter): the tab list of `HeaderTabBar` and
+ * of `ContentTabBar`. Needs a `<Tabs>` above.
  */
-export function UnderlineTabList<T extends string>({
+function UnderlineTabList<T extends string>({
   tabs,
   end,
+  label,
 }: {
   tabs: readonly DetailTab<T>[];
   end?: React.ReactNode;
+  /** Names the tab list for screen readers. */
+  label?: string;
 }) {
   return (
     <div className="flex items-center justify-between gap-4">
@@ -55,10 +63,11 @@ export function UnderlineTabList<T extends string>({
             (manual activation), so the router is the one thing that navigates. */}
         <TabsList
           variant="line"
+          aria-label={label}
           activateOnFocus={!tabs.some((tab) => tab.href)}
           className="h-11 w-max justify-start gap-1 md:gap-2"
         >
-          {tabs.map(({ value, label, icon: Icon, href }) => (
+          {tabs.map(({ value, label, icon: Icon, href, count }) => (
             <TabsTrigger
               key={value}
               value={value}
@@ -68,6 +77,15 @@ export function UnderlineTabList<T extends string>({
             >
               {Icon && <Icon className="size-4 shrink-0" aria-hidden />}
               {label}
+              {!!count && (
+                <Badge
+                  variant="warning"
+                  className="h-5 min-w-5 rounded-full px-1.5 font-normal tabular-nums"
+                  data-testid={`tab-count-${value}`}
+                >
+                  {count}
+                </Badge>
+              )}
             </TabsTrigger>
           ))}
         </TabsList>
@@ -94,6 +112,21 @@ export function HeaderTabBar<T extends string>({
     <ShellHeaderTabs>
       <UnderlineTabList tabs={tabs} end={end} />
     </ShellHeaderTabs>
+  );
+}
+
+/** The tab bar a page draws in its own body (a settings page), on its rule; inside a `<Tabs>`. */
+export function ContentTabBar<T extends string>({
+  tabs,
+  label,
+}: {
+  tabs: readonly DetailTab<T>[];
+  label?: string;
+}) {
+  return (
+    <div className={CONTENT_TAB_RULE}>
+      <UnderlineTabList tabs={tabs} label={label} />
+    </div>
   );
 }
 
@@ -130,7 +163,8 @@ export interface CollectionTabOption<T extends string> {
 /**
  * Tabs that split ONE collection into parts (organization and space roles, remote and local
  * integrations), unlike the tabs of a detail page, which move between views of one object.
- * They sit at the head of a list's bar, on the line of its search and at its height.
+ * They sit at the head of a list's bar, on the line of its search and at its height. Under a row
+ * of underlined tabs they are the lighter second row (a space's settings entry split in tabs).
  */
 export function CollectionTabs<T extends string>({
   value,

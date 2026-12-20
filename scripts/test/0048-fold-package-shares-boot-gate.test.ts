@@ -38,7 +38,9 @@ let ctx: TestContext;
 const share = (spaceId: string) =>
   db.insert(packageShares).values({ packageId: AGENT, spaceId, sharedBy: ctx.user.id });
 const apply0048 = () => runFoldPackageShares({ apply: true, out: () => {} });
-const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0100")!;
+const ENTRY = PENDING_DATA_SCRIPTS.find(
+  (e) => e.script === "scripts/migration/0048-fold-package-shares.ts",
+)!;
 const withCount = (pending: PendingDataScript["pending"]) => [{ ...ENTRY, pending }];
 const assertEntry = (dir: string | null, database?: PendingDatabase) =>
   assertNoPendingDataScripts(dir, [ENTRY], database);

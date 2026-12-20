@@ -108,17 +108,22 @@ they start with `packages/` or `e2e/`.
   (« Refuser » first and quieter, as on the onboarding screens), and a dot on
   the closed control says there is one. Products are tabs
   (`components/product-tabs.tsx`), the foot is the profile (`components/nav-user.tsx`).
-  Navigation links are `SidebarNavLink`.
+  Navigation links are `SidebarMenuButton`s rendering a `Link`.
 - The switcher's trigger shows the reader's role in the space after the space's name
   (`switcher.currentWithRole` names both to a screen reader); none in « Tous les espaces ».
-- **The sidebar's two groups are split by what you do, not by object type**
+- **The sidebar's first two groups are split by what you do, not by object type**
   (`components/nav-org.tsx`). Activité is what happened: Tableau de bord, Fichiers,
   Runs. Construire is what you configure and assemble: Agents, Skills, Intégrations,
   Planifications (last: a schedule is a trigger you set up, like an agent). The order
-  is declared once there; the collapsed bar, the phone sheet and the active state
+  is declared once there; the desktop sidebar, the phone sheet and the active state
   all read it.
+  A third group, « Espace », holds the one entry to the space's settings
+  (`components/nav-space-settings.tsx`), headed like the two others: « Réglages » in a space
+  (its tooltip, menu title and accessible name « Réglages de l'espace », as a group's heading is
+  no part of its links' names), « Réglages d'un espace » under « Tous les espaces »; a group
+  whose entries are all closed to the caller is not drawn.
 - The sidebar collapses completely (shadcn `offcanvas`, Cmd+B); the header then
-  carries the burger and the hover peek. On a phone it is a `Sheet`. Navigation
+  carries the burger. On a phone it is a `Sheet`. Navigation
   state is not duplicated: the header's trail is not drawn by the page, a
   `PageHeader` publishes its `breadcrumbs` to `stores/breadcrumb-store.ts` and
   `ShellBreadcrumb` draws them.
@@ -210,11 +215,14 @@ they start with `packages/` or `e2e/`.
     `/account/devices`), linked from the page.
   - **Work** (`shells/work-shell.tsx`): Studio and the chat, one sidebar, one space selector
     (`OrgSwitcher`), every address under `/o/<org>/s/<space|all>/…`, the chat's
-    (`…/chat[/<conversation>]`). A space's settings live here, as the sidebar's group « Espace de
-    travail » (`components/nav-org.tsx`, built from `useSettingsSections(SPACE_SETTINGS_SCOPES)`, the `workspace` scope; absent
-    under « Tous les espaces », in the chat and when no entry is reachable): the page's heading and
-    tabs in the header, the page in the settings column, no rail of its own
-    (`pages/settings/space-layout.tsx`).
+    (`…/chat[/<conversation>]`). A space's settings live here, reached from the Studio sidebar's
+    group « Espace » (`components/nav-space-settings.tsx`: « Réglages », its pages under a « ⋯ »;
+    « Réglages d'un espace » under « Tous les espaces »; absent in the chat and when no page is
+    reachable). No rail of its own
+    (`pages/settings/space-layout.tsx`): in the settings column the page is titled « Réglages de
+    l'espace » with the space's pill beside it (`SpaceSettingsHeading`), its entries a row of tabs
+    under the title, an entry's own tabs a lighter pill row under that one; the entry is named by
+    an `<h2>` (seen on a page under it only), the trail reads « Réglages de l'espace › Membres ».
 
   The two rail shells share their blocks (`components/rail-layout.tsx`: `RailLayout`, the rail's
   top row, the phone's « Retour »; `pages/settings/layout.tsx`: `RailGroups`, `SettingsPane`,
@@ -233,10 +241,13 @@ they start with `packages/` or `e2e/`.
   caller reach, one group per scope. An entry may be split into tabs (`SETTINGS_TABS`,
   `lib/settings-surface.ts`; « Utilisateurs finaux »: Comptes, SSO, Moyens de connexion): each tab is
   a route with its own gate, a tab the caller cannot reach is not drawn, the entry stays while one
-  tab is reachable and opens on the first. A settings page puts its heading in the header's lead
-  (`ShellPageHeading`) and the entry's tabs in its tab row (`HeaderTabBar`, `href` per tab, so links
-  activate on click, never on focus), even when only one is left, so the page always names where
-  it is. The skeletons read the same table.
+  tab is reachable and opens on the first. A settings page is drawn as a Studio collection page:
+  the header band carries the trail alone, the content opens on the title (`PageHeading`,
+  `variant="collection"`), its actions at its right. A space's settings carry their entries under
+  it as a row of tabs named « Réglages de l'espace » (`ContentTabBar`, `href` per tab, so links
+  activate on click, never on focus), an entry's tabs the lighter row under that (`CollectionTabs`),
+  even when only one is left, so the page always names where it is. The skeletons read the same
+  table (`SettingsHeadSkeleton`), a space's constant title drawn as is.
   **Every page publishes its trail** (`useBreadcrumb`), on all four levels, and **the header
   names the tab** from it (`useDocumentTitle` in `ShellBreadcrumb`, never a page's own call):
   « Catalogue › Agents › agent-form », « Catalogue › Agents », « Paramètres › Utilisateurs »,
@@ -294,7 +305,7 @@ only the open tab's panel.
    in the shell header (section 2). What would sit under the title
    opens the overview tab: an agent's description, home space and origin
    (`AgentIdentity`), a package's description, a run's trigger, start, cost and
-   duration (`RunHeaderSummary`). A settings page's sub-page (a webhook) keeps the section heading and draws its tabs in the page with `UnderlineTabList`.
+   duration (`RunHeaderSummary`). A settings page's sub-page (a webhook) keeps the section heading and draws its tabs in the page with `ContentTabBar`.
 1. **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon`
    (`PackageIcon`), the `title`, its pills in `badge` (only what the reader would
    not assume: a draft or « Modifié », an older version read-only, an availability
@@ -324,8 +335,8 @@ only the open tab's panel.
    A page with no package (a run, a schedule, a file) opens the line with its
    spaces, a dot, then its `meta`. `DetailBarSkeleton` draws the same line, a
    chip-shaped block first when `packageId` is set.
-   `PageHeader` with `variant="collection"` is for level-one pages only (lists and the
-   dashboard): title and actions, followed by the toolbar at the same spacing on every list.
+   `PageHeading` with `variant="collection"` titles a level-one page: a list, the dashboard, a
+   settings page (`SettingsPane`). Title and actions, then the toolbar at the same spacing on every list.
    `description` is a status line (the dashboard's date and running count), never an
    explanation: those belong in the content or empty state.
 2. **The Actions menu** is one trigger at every width, labelled « Actions »,
@@ -351,7 +362,8 @@ only the open tab's panel.
    it acts at once in the only space that fits, asks in the space step (`SpaceStepDialog`, through
    `useSpaceAction` / `useSpaceStep`, § 9) when several fit, and is not offered when none fits.
    Build it with `components/space-deed.ts`, and never twice on one page: an integration's « Activer » is its
-   header button, not a menu entry. Placing a package (activate, deactivate, remove) is not one in
+   header button, not a menu entry, and a package switched off or not placed here has it in its
+   band (`PackageOffHereAlert`), never also in its menu. Placing a package (activate, deactivate, remove) is not one in
    « Tous les espaces »: there every placement deed leads to the package sheet's « Accès » tab
    (on Studio pages one « Gérer l'accès… » entry), which decides every space at once: under « Toute l'organisation » it keeps the list, each space
    switched on or off there, with no add nor remove. A reader without the home's share acts per
@@ -378,7 +390,15 @@ only the open tab's panel.
    A space is named with `SpaceName`/`SpaceNameOf`, several with `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`
    (`@appstrate/ui/components/tile-stack`), the one overlapping
-   stack: a new kind of stacked tile renders through it, never a stack of its own. A package's
+   stack: a new kind of stacked tile renders through it, never a stack of its own (the chat's
+   glyphs included). Several things named on one line (a package's spaces, an agent's
+   integrations, a member's or an invitation's spaces, the people a connection reaches) read the
+   same way, through `NamedTileStack` (`@appstrate/ui/components/named-tile-stack`): the tiles, the
+   first one's name, the others counted « +N » with their names in a tooltip. A line with no room
+   for a name draws the tiles alone, three at most then « +N », every name in the tooltip
+   (`LabelledTileStack`, `tilesOnly` on `SpaceTilesOf` and `IntegrationLogoStack`). Inside a link,
+   a button or a menu row the names ride in `title` instead (`interactive={false}`): no focusable
+   trigger nests there. A package's
    settings never ask for a space: the switcher decides the level (`useSettingLevel`,
    `hooks/use-org-package-settings.ts`). In « Tous les espaces » a settings section edits the
    ORGANIZATION's value, which every space inherits (read as text without the org permission);
@@ -389,8 +409,8 @@ only the open tab's panel.
    tool review in « Tous les espaces » is the organization's own policy, not a space's decisions.
 
 3. **The band** between the header and the tabs, for a **present state that
-   blocks and asks for an act** only: a model missing, an agent switched off
-   here (`AgentInactiveAlert`), a schedule the platform disabled. An `Alert`
+   blocks and asks for an act** only: a model missing, a package switched off
+   or not placed here (`PackageOffHereAlert`), a schedule the platform disabled. An `Alert`
    (`packages/ui`) — see § 8 « Notice »; its button goes in `action`. What _happened_ (a run's failure, an integration that lost its
    connection mid-run, files not saved) is never a band: it opens the run's
    overview as a `HealthCard` (`components/run-detail/run-warnings.tsx`).
@@ -420,7 +440,7 @@ only the open tab's panel.
    **A run served by another model than the one chosen** is told after the launch, never as
    a band (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's
    overview (the chosen model, the one that served, a link to the agent's model setting),
-   read off the `model_fallback` row of the journal the page already holds.
+   read off the `model_fallback` warning step of the transcript the page already holds.
 6. **Configuration** (a schedule's « Paramètres »): `AgentDetailSplit`
    (`components/agent-detail/agent-detail-split.tsx`) with a `SectionRail`
    (`components/settings/section-rail.tsx`, one `RailLink` per section, a lock
@@ -762,6 +782,11 @@ surface that picks a model uses this component.
   one preference per screen: a preference, not a location). Files and integrations
   default to cards, the other indexes to tables; a saved choice wins. Hidden
   columns are in `stores/column-visibility-store.ts`.
+- **A filter takes several values; one whose endpoint takes one is `single`** (an agent, a
+  period): a radio list in the same menu, where a pick replaces the previous value and closes
+  the menu. A dimension of two values the endpoint reads as "one, or both" (the runs' kind)
+  stays a checkbox list, both ticked meaning no filter. A dimension named after what it filters
+  on says so (« Produit par », not « Agent », on the files).
 - Toolbar buttons have two treatments (`lib/toolbar-button.ts`): `TOOLBAR_UTILITY`
   adjusts the view (filters, columns), `TOOLBAR_ACTION` acts on the data (outline,
   32 px, on a `bg-card` surface — the same in a detail page's header).
@@ -934,7 +959,10 @@ surface that picks a model uses this component.
   pane is `SectionCard` (`components/section-card.tsx`, a real `<h3>`); a figure with a label is `OperationalStat` (a `dl` row) with
   `OverviewCardAction` as its quiet footer action; a label and value fact grid is
   not a collection. Entity cards in lists: `PackageCard` (every package
-  type, the dashboard's agents included), a run as
+  type, the dashboard's agents included), one height whatever it carries: a
+  one-line name, two lines of description held however short, and a footer of
+  stacked tiles alone and its action — no version, no keywords, a run in progress
+  and unread runs marked on its tile; a run as
   a dense list row is `RunRow` (the dashboard); the chat's context panel draws its
   runs with `RunLine` (section 13).
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one
@@ -1104,7 +1132,10 @@ surface that picks a model uses this component.
 - A choice lists only what the caller may pick (an actor who can run agents, a
   connection the actor can reach).
 - Who reaches a route is declared once in `lib/route-access.ts` and enforced by
-  `RouteGate`; read permissions with `usePermissions().can(...)`. A route the
+  `RouteGate`; read permissions with `usePermissions().can(...)`. A package's Studio page
+  (`readsAcrossSpaces`) opens where some space of the reader's grants its read, whatever the
+  space in the address: its content answers from any space where it is placed (RBAC spec §6.8),
+  and what it does in the working space gates itself there. A route the
   caller may not open says so (`NoAccessState`, in a small dialog when it
   is the catalogue, which has no pane to sit in); a route that does not exist here (module not
   loaded, team-space page in a personal space, an address that matches nothing)
@@ -1134,7 +1165,9 @@ surface that picks a model uses this component.
   `package-editor/content-editor.tsx` for typed text (it owns its text from mount,
   push new text by remounting with a `key`), `DraftDiffView` for a diff.
 - **Read-only data**: `JsonView` (collapsible tree with copy), `Markdown`
-  (`components/markdown.tsx`, lazy), `LogViewer` for a run's journal.
+  (`components/markdown.tsx`, lazy), `TranscriptView` (`@appstrate/ui/transcript/transcript-view`)
+  for a run's journal: plain props over transcript blocks, virtualised, its words read from
+  `TranscriptTextContext` (the `chat` namespace's `tool.*` and `transcript.*` keys).
 
 ## 13. Chat
 
@@ -1148,8 +1181,12 @@ text is 14 px on touch and 11 px under a fine pointer. A folded group holding th
 conversation still shows that one row under its heading, the others hidden (as Slack does); folded groups are remembered per browser (`appstrate-chat-collapsed-groups`). Search results are
 never grouped, so never folded. The chat
 uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot
-import from `apps/web`. What the assistant does between two texts is ONE line (`activity-group.tsx`, drawn with the
-primitives of `activity-line.tsx`): its reasoning and its tool calls are a group from the first
+import from `apps/web`. A reply is drawn by the run Journal's own renderer (`ChatReply`, `chat-reply.tsx`, over
+`transcriptBlocks` and `blockRenderer` of `@appstrate/ui/transcript`): one rule for activities,
+steps and runs in the chat and the Journal, the chat filling only its slots (its texts through
+assistant-ui's markdown, its call lines opening the context panel, its breakouts, its runs). What
+the assistant does between two texts is ONE line (`ActivityGroup`, `@appstrate/ui/transcript/activity-group`,
+drawn with the primitives of `activity-line.tsx`): its reasoning and its tool calls are a group from the first
 step on, folded from one call on, so a second call changes nothing but the label. While it ends
 the running turn it is open, its steps appearing one by one, when the reader follows the turn's
 activity (Compte › Apparence › Chat, the Account shell, per user, off by default), and folds once a text follows
@@ -1157,54 +1194,40 @@ it; off, it stays folded on its status line. The reader's click takes the fold f
 box: while the turn runs a 16px lead slot on the text column's edge holds the spark; settled, the
 line has no slot and its label starts on the column's edge (no icon for a reasoning or for folded
 calls at this level; the steps inside keep theirs). While it ends the running turn it is the turn's status:
-the spark (`ThinkingStatus`, `reasoning.tsx`: four coral balls swapping diagonals, pure CSS,
+the spark (`ThinkingStatus`, `thinking-status.tsx`: four coral balls swapping diagonals, pure CSS,
 `.spark` in `styles.css`, still under reduced motion), the step in progress in shimmering text
 (`.shimmer-text`, plain under reduced motion) and the turn's clock from 1 s. Settled, it counts its
 calls, one or more (« 1 consultation », « 3 consultations · 1 action »), failures in words after
-them (« · 1 erreur », no cross on the line: the cross marks each failed step inside and the panel's
-detail); reasoning
-alone reads its first line. A running turn holds one spark: on that line, or on the loading line
-(« Réflexion en cours… ») of the same shape before any step exists. The thread names, the context
-panel details: a reasoning reads in place, a call never unfolds in the thread. Opened, the group is
-a rail of steps of the same height (a line arriving under an open rail eases in, growing in height
-and fading in; what is there when the rail appears does not move): a reasoning (`ReasoningStep`, led
-by a brain) opens its text
-under its line, a
-call (`ToolStep`, drawn by `ThreadCallLine` in `tool-uis.tsx`) is a button, darkening under the
-pointer like the group's trigger, that opens it on its line of the panel's Tools tab, its raw
-input / output there. A group of one reasoning draws no second line: its header names it, and
-opening it shows its text directly under the header's label; calls always open on the rail, one or
-twenty. A reasoning that says nothing past its first line is a plain line from its first chunk: the
-same label, no chevron, nothing to open; it becomes a disclosure once its text says more, never back. A failed call is marked, not told: no red border or lead icon, no message
-under its line (what the failure says is detail, in the panel), and a small red cross
-(`FailedGlyph`, named « Échec · HTTP 404 » for assistive tech) ends the line; a group's line counts its failures in words (« · 1 erreur ») without the cross; only what ends the turn stays red. The HTTP status is no badge: the cross names it,
-and the call's detail in the panel holds it. The panel locates a call or a run back in the thread
-(« Voir dans le fil », `revealThreadItem`): a call's group opens and its line is ringed. What needs
-the reader stays in view under the line whatever the fold: a connect card, a launched run, a
-created package's link, a read skill's chip. A run started from the chat reads like an activity
-group (`ThreadRunLine`, `thread-run-line.tsx`): no border, no background, no tint. Its header is a
-group's, drawn by the same code (`ActivityLine`, `GlyphStack`): the agent's name, shimmering while
-the run goes, the agent's size-3.5 glyph in the glyph stack where a group puts its subjects (the bot
-icon for an inline run or an unknown agent), a chevron and the run page's link; nothing else. It
-leads with the spark only when it holds the turn's status region (the running message ends on this
-run's call, outside any group: `runLineHoldsTurnStatus`, the loading line then draws nothing), else
-the name is on the column's edge, like a settled group's label. It carries the spark but no clock:
-its state, duration, integrations and space are in the context panel. The name toggles the
-disclosure, open while the run goes whatever the activity preference (an agent's messages are meant
-for the reader), folded once it settles, the reader's click winning. Unfolded, under the rail, one
-line per message of the agent's own log, no icon, truncated (the last 8, after « N messages
-précédents »), an error-level message ending with the red cross; a run that failed or timed out says
-so in words on the last line with the cross, a cancelled one without it, a successful one adds
-nothing. Every line opens the run in the context panel (`ChatHost.openThreadItem`, the one way the
-thread opens a call or a run there), on its line of Runs. With nothing to unfold the header is a
-plain line, its name that button; it becomes the disclosure at its first message, never back. A
-run that failed or timed out ends its header with the cross too, folded or not, so a failure shows
-at a glance; a cancelled or successful one carries none. A launch that failed before any run existed is the same disclosure, folded,
-its one line « Échec du lancement » ending with the cross and opening its call on its line of Tools
-(plain text when the call is not known), with no run page link; a run the reader cannot read names
-it in plain text. A failure's message is never in the thread: the run's own error is in its panel, a
-launch failure's in the call's. Under the header, outside the disclosure, muted, on the column's
-edge: the notice that the reader's role cannot read the run, and the run's files.
+them (« · 1 erreur »); reasoning alone reads its first line. A running turn holds one spark: on
+that line, on a run it waits on, or on the loading line (« Réflexion en cours… ») of the same
+shape before any step exists. The thread names, the context panel details: a reasoning reads in
+place, a call never unfolds in the thread. Opened, the group is a rail of steps of the same height:
+a reasoning (`ReasoningBlock`, led by a brain) opens its text under its line, a call
+(`ToolCallLine` given `onOpen`) is a button, darkening under the pointer like the group's trigger,
+that opens it on its line of the panel's Tools tab, its raw input / output there. A failed call is
+marked, not told: no red border or lead icon, no message under its line, and a small red cross
+(`FailedGlyph`, named « Échec · HTTP 404 » for assistive tech) ends the line; only what ends the
+turn stays red. The turn's system steps follow the Journal's rule: an error or a warning on its own
+line, the others folded into « N étapes système »; the turn's own failure is the message's error,
+never a step. The panel locates a call or a run back in the thread (« Voir dans le fil »,
+`revealThreadItem`): a call's group opens and its line is ringed. What needs the reader stays in
+view under the line whatever the fold: a connect card, a launched run's offers, a created
+package's link, a read skill's chip. A run a call launched or names is drawn as that run, never a
+step of an activity, by the same component in the chat and the Journal at any depth
+(`NestedRunBlock`, `@appstrate/ui/transcript/nested-run`; the chat's slot is `chat-run.tsx`): an
+activity-like header (the agent's name, shimmering while the run goes, its glyph, a chevron, the
+run page's link), then what it is at (« en cours », its outcome, « · N étapes » once read). Folded
+by default; unfolded, it reads the run's transcript from then on and draws it with
+`TranscriptBlocks`, in the flow of the transcript holding it (it scrolls with it: no height cap,
+no scroll of its own). It reads « en cours » only while something says it goes (the host follows
+it, its call is still running, the transcript around it runs) and its own transcript has not
+ended; a stored launch `pending` alone says nothing. A transcript that could not be read in
+full says so under its lines, with « Réessayer ». A run already open higher up is not opened again inside itself
+(`OpenRunScope`): its body says so, its page still linked. A run that failed or timed out ends
+its header with the cross; a launch that failed before any run existed says « Échec du lancement »
+with the cross and nothing to open; a run the reader cannot read says so and opens nothing. Under
+the header, muted, on the column's edge: the run's files, as they are published (the Journal's
+`file_published` steps announce each one).
 The model picker is `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5). The thread sits on the
 canvas, surfaces on it are white cards, and heights hold across states (no jump).
 The context panel (`modules/chat/conversation-sidebar.tsx`) is transparent on that
@@ -1225,10 +1248,10 @@ unsaved conversation, the access alone. Tools lists the
 calls as the open chat holds them, the turn in flight included, else as stored
 (`@appstrate/module-chat/conversation-tools`, `live-conversation`), named as their cards
 name them (`tool-presentation.ts`), lookups behind a switch the panel keeps. Each call is
-drawn with the thread's own step line (`CallLine`, `@appstrate/module-chat/call-step`, which
-the thread's `ThreadCallLine` draws too), here a disclosure (`CallStep`): the bare 16px icon in
+drawn with the thread's own step line (`CallLine`, `@appstrate/ui/transcript/call-step`, which
+the thread's `ToolCallLine` draws too), here a disclosure (`CallStep`): the bare 16px icon in
 the line's muted tone, label, id, chevron, a failure said by the small red cross named by its
-outcome (its message in the detail only), and the call's detail (`tool-call-detail`) opening
+outcome (its message in the detail only), and the call's detail (`ToolResponseDetail`, `@appstrate/ui/transcript/tool-response-detail`) opening
 inline under it, led by « Voir dans le fil ». Each turn's heading counts its calls with the group
 line's own words (`activityCounts`); a call opened from the thread or the Summary opens on its line
 of Tools, in view, listed even when it is a lookup the switch hides. Runs draws each run on two
@@ -1238,7 +1261,8 @@ and outcome. The line is a disclosure, one item open at a time, a call or a run 
 reducer): open, it follows the run live over its own stream and shows, each only when it has
 something to say, « Voir dans le fil », « Ouvrir la page » and « Annuler » (40px on touch),
 its error, its result (the run page's `StructuredOutputBody`), its files (the Files tab's row,
-opening the file over Files), its journal (height capped, following its last line), then its
+opening the file over Files), its transcript (`TranscriptView`, the Journal's renderer, height
+capped, following its tail), then its
 model and cost. A file opened from the Summary leads
 back to it. Its height follows its content (the conversation's whole height for a previewed file); its
 width is one for every tab (400 px by default, from 300 px to 60% of the chat area), remembered

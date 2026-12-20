@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A chat turn closes with the context its NEXT request carries
- * (`appstrate.turn.context`): the last settled call's tokens over the window
- * the session ran against, never the turn's summed usage.
+ * A chat turn closes with the context its NEXT request carries (`context` of its `turn_end` step):
+ * the last settled call's tokens over the window the session ran against, never the turn's summed
+ * usage. A compaction is a `compaction` step naming the stored entry it kept history from, and the
+ * next turn replays from there.
  *
  * The session is injected (`PiChatInput.createSession`) and replays two model
  * calls; the MCP handshake runs for real against an in-process zero-tool server.
  */
 
 import { describe, it, expect } from "bun:test";
-import type { UIMessage } from "ai";
+import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { loadPiCodingAgentSdk } from "@appstrate/runner-pi";
 import type { ReadAttachment } from "../src/pi-chat/attachment-inputs.ts";
-import { createPiOAuthModelBinding } from "../src/pi-chat/model-binding.ts";
+import { createPiOAuthModelBinding } from "@appstrate/runner-pi/model-binding";
 import { runPiChat } from "../src/pi-chat/engine.ts";
 import type { PiChatSession } from "../src/pi-chat/turn-control.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
@@ -57,10 +58,14 @@ function replaySession(
         },
         aborted: false,
       };
-      if (compacts === "before") listener(compaction);
+      if (compacts === "before") {
+        // No yield: the next call settles before the summary's entry is stored.
+        listener(compaction);
+      }
       usages.forEach((usage, i) => {
         const message = {
           role: "assistant",
+          content: [{ type: "text", text: "réponse" }],
           stopReason: fails ? "error" : i < usages.length - 1 ? "toolUse" : "stop",
           ...(fails ? { errorMessage: "upstream 503" } : {}),
           usage: {
@@ -78,55 +83,57 @@ function replaySession(
   };
 }
 
+type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
+type StepBody = Extract<TranscriptEntryBody, { kind: "step" }>;
+
+const userEntry = (id: string, text: string, fileUri?: string): UserEntry => ({
+  id,
+  kind: "message",
+  role: "user",
+  parts: [
+    { type: "text", content: text },
+    ...(fileUri ? [{ type: "file" as const, uri: fileUri, mime_type: "image/png" }] : []),
+  ],
+});
+
+/** Stored positions are numbers as strings: the first two entries are the history below. */
+const HISTORY: TranscriptEntry[] = [
+  userEntry("1", "première question"),
+  {
+    id: "2",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "text", content: "première réponse" }],
+  },
+];
+
+const stepOf = (entries: TranscriptEntryBody[], type: string): StepBody | undefined =>
+  entries.find((entry): entry is StepBody => entry.kind === "step" && entry.type === type);
+/** The closing step's data. */
+const turnEnd = (entries: TranscriptEntryBody[]) => stepOf(entries, "turn_end")?.data;
 /** The context tokens the turn stored. */
-const storedTokens = (meta: Record<string, unknown> | undefined) =>
-  (meta?.context as { tokens?: number } | undefined)?.tokens;
-
-/** The `finish` chunk's turn metadata, read off the SSE body. */
-async function closingTurn(res: Response): Promise<Record<string, unknown> | undefined> {
-  return (await closingMetadata(res))?.appstrate?.turn;
-}
-
-/** The `finish` chunk's whole message metadata, as the client persists it on the message. */
-async function closingMetadata(
-  res: Response,
-): Promise<{ appstrate?: { turn?: Record<string, unknown> } } | undefined> {
-  const body = await res.text();
-  for (const line of body.split("\n")) {
-    if (!line.startsWith("data: ")) continue;
-    const payload = line.slice("data: ".length);
-    if (payload === "[DONE]") continue;
-    const chunk = JSON.parse(payload) as {
-      type?: string;
-      messageMetadata?: { appstrate?: { turn?: Record<string, unknown> } };
-    };
-    if (chunk.type === "finish") return chunk.messageMetadata;
-  }
-  return undefined;
-}
-
-const HISTORY = [
-  { id: "u0", role: "user", parts: [{ type: "text", text: "première question" }] },
-  { id: "a0", role: "assistant", parts: [{ type: "text", text: "première réponse" }] },
-] as UIMessage[];
+const storedTokens = (data: Record<string, unknown> | undefined) =>
+  (data?.context as { tokens?: number } | undefined)?.tokens;
 
 type SessionManagerOf = Awaited<ReturnType<typeof loadPiCodingAgentSdk>>["SessionManager"];
 
 interface TurnOptions {
-  /** The prompt; default: "bonjour" as `u1`. */
-  prompt?: UIMessage;
+  /** The prompt; default: "bonjour", stored right after the history. */
+  prompt?: UserEntry;
   /** The model accepts images, read through `readAttachment`. */
   readAttachment?: ReadAttachment;
   /** Receives the reconstructed session handed to Pi. */
   onSession?: (sessionManager: ReturnType<SessionManagerOf["inMemory"]>) => void;
+  chatSessionId?: string;
 }
 
-function turn(
+/** One turn; `stored` is the history plus the prompt and what the turn recorded, with positions. */
+async function turn(
   usages: Usage[],
   contextWindow: number | null,
   replay: Replay = {},
-  history: UIMessage[] = [],
-  { prompt, readAttachment, onSession }: TurnOptions = {},
+  history: TranscriptEntry[] = [],
+  { prompt, readAttachment, onSession, chatSessionId = "chs_context" }: TurnOptions = {},
 ) {
   const binding = createPiOAuthModelBinding(
     {
@@ -143,23 +150,33 @@ function turn(
     },
     { pi_provider: "anthropic", pi_dialect: null },
   );
-  return runPiChat({
+  const promptEntry = prompt ?? userEntry(String(history.length + 1), "bonjour");
+  const entries: TranscriptEntryBody[] = [];
+  const stored: TranscriptEntry[] = [...history, promptEntry];
+  const outcome = await runPiChat({
     slot: { release() {} },
     modelBinding: binding,
     presetId: "preset_context",
     modelLabel: "Context preset",
     orgId: "org_context",
     userId: "user_context",
-    chatSessionId: null,
-    messages: [
-      ...history,
-      prompt ?? { id: "u1", role: "user", parts: [{ type: "text", text: "bonjour" }] },
-    ] as UIMessage[],
+    chatSessionId,
+    turnId: "trn_context",
+    modelName: "context-model",
+    history,
+    prompt: promptEntry,
+    sink: {
+      append: async (entry) => {
+        entries.push(entry);
+        const position = stored.length + 1;
+        stored.push({ ...entry, id: String(position) } as TranscriptEntry);
+        return position;
+      },
+    },
     system: "You are a helpful assistant.",
     generation: {},
     platformMcp: { ...PLATFORM_MCP, headers: {}, organization: inertTurnSpaces() },
     abortSignal: new AbortController().signal,
-    onError: (error) => String(error),
     recordUsage: () => {},
     ...(readAttachment ? { readAttachment } : {}),
     createSession: async (options) => {
@@ -173,135 +190,119 @@ function turn(
       };
     },
   });
+  return { outcome, entries, stored };
 }
 
+const ONE_CALL: Usage[] = [{ input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }];
+/** Pi keeps from the second reconstructed message: the history's assistant entry. */
+const keepSecond = (session: { getBranch(): Array<{ id: string }> }) => session.getBranch()[1]!.id;
+
 describe("chat turn context", () => {
+  it("gives every turn of a conversation the same Pi session id", async () => {
+    const ids: string[] = [];
+    const record = (chatSessionId: string) =>
+      turn(ONE_CALL, 200_000, {}, [], {
+        chatSessionId,
+        onSession: (manager) => ids.push(manager.getSessionId()),
+      });
+    await record("chs_a");
+    await record("chs_a");
+    await record("chs_b");
+    expect(ids[0]).toBe(ids[1]!);
+    expect(new Set(ids).size).toBe(2);
+  });
+
   it("closes with the last call's context over the model's window", async () => {
-    const meta = await closingTurn(
-      turn(
-        [
-          { input: 2_000, output: 500, cacheRead: 30_000, cacheWrite: 0 },
-          { input: 1_000, output: 700, cacheRead: 32_500, cacheWrite: 0 },
-        ],
-        200_000,
-      ),
+    const { entries } = await turn(
+      [
+        { input: 2_000, output: 500, cacheRead: 30_000, cacheWrite: 0 },
+        { input: 1_000, output: 700, cacheRead: 32_500, cacheWrite: 0 },
+      ],
+      200_000,
     );
-    expect(meta?.context).toEqual({ tokens: 34_200, window: 200_000, compactAt: 183_616 });
+    expect(turnEnd(entries)?.context).toEqual({
+      tokens: 34_200,
+      window: 200_000,
+      compact_at: 183_616,
+    });
   }, 20_000);
 
   it("measures against the fallback window the session really ran on", async () => {
-    const meta = await closingTurn(
-      turn([{ input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }], null),
-    );
-    expect(meta?.context).toMatchObject({ tokens: 15, window: 128_000 });
+    const { entries } = await turn(ONE_CALL, null);
+    expect(turnEnd(entries)?.context).toMatchObject({ tokens: 15, window: 128_000 });
   }, 20_000);
 
-  it("keeps a summary made before the first call or after the last", async () => {
-    const call = [{ input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }];
+  it("records a summary made before the first call or after the last", async () => {
     for (const compacts of ["before", "after"] as const) {
-      expect((await closingTurn(turn(call, 200_000, { compacts })))?.summary).toEqual({
-        text: "Résumé du fil",
-        keptFrom: { messageId: "u1", offset: 0 },
-        tokensBefore: 150_000,
+      const { entries } = await turn(ONE_CALL, 200_000, { compacts });
+      expect(stepOf(entries, "compaction")?.data).toMatchObject({
+        summary: "Résumé du fil",
+        tokens_before: 150_000,
+        // Pi's kept entry is not on the transcript: the turn's own prompt (position 1).
+        kept_from_entry_id: "1",
       });
     }
-    expect(await closingTurn(turn(call, 200_000))).not.toHaveProperty("summary");
+    const { entries } = await turn(ONE_CALL, 200_000);
+    expect(stepOf(entries, "compaction")).toBeUndefined();
   }, 20_000);
 
   it("stores Pi's post-summary estimate when the summary followed the last call", async () => {
     // Pi summarizes after the turn's last reply: that reply measured the history before it.
     const full = [{ input: 190_000, output: 500, cacheRead: 0, cacheWrite: 0 }];
-    const keep = (session: { getBranch(): Array<{ id: string }> }) => session.getBranch()[1]!.id;
-    const after = await closingTurn(turn(full, 200_000, { compacts: "after", keep }, HISTORY));
-    expect(after?.context).toEqual({ tokens: 40_000, window: 200_000, compactAt: 183_616 });
-    const before = await closingTurn(turn(full, 200_000, { compacts: "before", keep }, HISTORY));
-    expect(before?.context).toMatchObject({ tokens: 190_500 });
+    const after = await turn(full, 200_000, { compacts: "after", keep: keepSecond }, HISTORY);
+    expect(turnEnd(after.entries)?.context).toEqual({
+      tokens: 40_000,
+      window: 200_000,
+      compact_at: 183_616,
+    });
+    const before = await turn(full, 200_000, { compacts: "before", keep: keepSecond }, HISTORY);
+    expect(turnEnd(before.entries)?.context).toMatchObject({ tokens: 190_500 });
   }, 20_000);
 
-  it("estimates the turn the next one resends when Pi kept only part of this turn", async () => {
-    // Pi's estimate counts what it kept; the next turn resends this whole turn after the summary.
-    const full = [{ input: 190_000, output: 500, cacheRead: 0, cacheWrite: 0 }];
-    const meta = await closingTurn(turn(full, 200_000, { compacts: "after" }, HISTORY));
-    expect(meta?.summary).toMatchObject({ keptFrom: { messageId: "u1", offset: 0 } });
-    expect(storedTokens(meta)).toBeGreaterThan(0);
-    expect(storedTokens(meta)).not.toBe(40_000);
-    expect(storedTokens(meta)).not.toBe(190_500);
-  }, 20_000);
-
-  it("names a kept history entry by the branch message it was projected from", async () => {
-    const meta = await closingTurn(
-      turn(
-        [{ input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }],
-        200_000,
-        { compacts: "before", keep: (session) => session.getBranch()[1]!.id },
-        HISTORY,
-      ),
+  it("names a kept history entry by its stored position", async () => {
+    const { entries } = await turn(
+      ONE_CALL,
+      200_000,
+      { compacts: "before", keep: keepSecond },
+      HISTORY,
     );
-    expect(meta?.summary).toMatchObject({ keptFrom: { messageId: "a0", offset: 0 } });
+    expect(stepOf(entries, "compaction")?.data.kept_from_entry_id).toBe("2");
   }, 20_000);
 
   it("keeps the summary of a turn that failed before any call settled", async () => {
-    const meta = await closingTurn(
-      turn([{ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }], 200_000, {
-        compacts: "before",
-        fails: true,
-      }),
+    const { outcome, entries } = await turn(
+      [{ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }],
+      200_000,
+      { compacts: "before", fails: true },
     );
-    // No call measured anything: the context is the estimate of what the next turn resends.
-    expect(meta).toMatchObject({ finishReason: "error", summary: { text: "Résumé du fil" } });
-    expect(storedTokens(meta)).toBeGreaterThan(0);
+    expect(outcome.finishReason).toBe("error");
+    expect(turnEnd(entries)?.finish_reason).toBe("error");
+    expect(stepOf(entries, "compaction")?.data.summary).toBe("Résumé du fil");
+    // No call measured anything: the context is Pi's estimate after the summary.
+    expect(storedTokens(turnEnd(entries))).toBe(40_000);
   }, 20_000);
 
   it("replays a turn's summary on the next turn, from where it kept history", async () => {
     const { getLatestCompactionEntry } = await loadPiCodingAgentSdk();
-    const image = (id: string, text: string, url: string) =>
-      ({
-        id,
-        role: "user",
-        parts: [
-          { type: "text", text },
-          { type: "file", mediaType: "image/png", url },
-        ],
-      }) as UIMessage;
-    const history = [image("u0", "question résumée", "file://u0.png"), HISTORY[1]!];
-    // Turn N: Pi summarizes past its threshold, keeping from `a0`.
+    const history = [userEntry("1", "question résumée", "file://u0.png"), HISTORY[1]!];
+    // Turn N: Pi summarizes past its threshold, keeping from the assistant entry `2`.
     const full = [{ input: 190_000, output: 500, cacheRead: 0, cacheWrite: 0 }];
-    const keep = (session: { getBranch(): Array<{ id: string }> }) => session.getBranch()[1]!.id;
-    const metadata = await closingMetadata(
-      turn(full, 200_000, { compacts: "after", keep }, history),
-    );
-    expect(metadata?.appstrate?.turn?.summary).toMatchObject({
-      keptFrom: { messageId: "a0", offset: 0 },
+    const first = await turn(full, 200_000, { compacts: "after", keep: keepSecond }, history, {
+      prompt: userEntry("3", "bonjour", "file://u1.png"),
     });
+    expect(stepOf(first.entries, "compaction")?.data.kept_from_entry_id).toBe("2");
 
-    // Turn N+1: the branch carries turn N's reply with its metadata.
+    // Turn N+1: its history carries turn N's entries, the `compaction` step among them.
     const read: string[] = [];
     let sessionManager: Parameters<NonNullable<TurnOptions["onSession"]>>[0] | undefined;
-    await closingTurn(
-      turn(
-        [{ input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }],
-        200_000,
-        {},
-        [
-          ...history,
-          image("u1", "bonjour", "file://u1.png"),
-          {
-            id: "a1",
-            role: "assistant",
-            parts: [{ type: "text", text: "réponse résumée" }],
-            metadata,
-          } as UIMessage,
-        ],
-        {
-          prompt: { id: "u2", role: "user", parts: [{ type: "text", text: "suite" }] } as UIMessage,
-          readAttachment: async (uri) => {
-            read.push(uri);
-            return null;
-          },
-          onSession: (manager) => (sessionManager = manager),
-        },
-      ),
-    );
+    await turn(ONE_CALL, 200_000, {}, first.stored, {
+      prompt: userEntry(String(first.stored.length + 1), "suite"),
+      readAttachment: async (uri) => {
+        read.push(uri);
+        return null;
+      },
+      onSession: (manager) => (sessionManager = manager),
+    });
     const branch = sessionManager!.getBranch();
     expect(branch.map((entry) => entry.type)).toEqual([
       "message",

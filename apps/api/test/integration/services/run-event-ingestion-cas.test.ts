@@ -11,7 +11,7 @@
  *   2. `updateRun` refuses to SET an ACTIVE status (`pending`/`running`) on a
  *      run whose current status is terminal (monotone-status WHERE guard).
  *   3. The happy path still works: an in-order event on an open run claims
- *      the sequence, writes the log row, and flips pending → running.
+ *      the sequence, writes the transcript entry, and flips pending → running.
  *
  * Service-level (route-layer coverage lives in
  * `test/integration/routes/runs-events-ingestion.test.ts`, owned separately):
@@ -24,15 +24,20 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { runs, runLogs } from "@appstrate/db/schema";
+import { runs } from "@appstrate/db/schema";
 import { encrypt } from "@appstrate/connect";
 import { truncateAll } from "../../helpers/db.ts";
+import { runTranscript } from "../../helpers/transcript.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage } from "../../helpers/seed.ts";
 import { getRunSinkContext, ingestRunEvent } from "../../../src/services/run-event-ingestion.ts";
 import { updateRun } from "../../../src/services/state/runs.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
-import type { CloudEventEnvelope } from "@appstrate/afps-runtime/events";
+import {
+  TRANSCRIPT_ENTRY_EVENT,
+  transcriptStep,
+  type CloudEventEnvelope,
+} from "@appstrate/afps-runtime/events";
 
 const AGENT = "@casorg/cas-agent";
 const RUN_SECRET = "b".repeat(43);
@@ -40,11 +45,11 @@ const RUN_SECRET = "b".repeat(43);
 function buildEnvelope(
   runId: string,
   sequence: number,
-  data: Record<string, unknown> = { message: "hello", timestamp: Date.now() },
+  data: Record<string, unknown> = { entry: transcriptStep("log", "info", { message: "hello" }) },
 ): CloudEventEnvelope {
   return {
     specversion: "1.0",
-    type: "appstrate.progress",
+    type: TRANSCRIPT_ENTRY_EVENT,
     source: `/afps/runs/${runId}`,
     id: `msg_${crypto.randomUUID()}`,
     time: new Date().toISOString(),
@@ -136,8 +141,7 @@ describe("run event ingestion — CAS closed against finalize (CRIT-12)", () => 
     expect(row.lastEventSequence).toBe(0); // sequence not advanced
     expect(row.sinkClosedAt).not.toBeNull();
 
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
-    expect(logs).toHaveLength(0); // no event row leaked past the closed sink
+    expect(await runTranscript(runId)).toHaveLength(0); // no event row leaked past the closed sink
   });
 
   it("updateRun refuses to set an ACTIVE status on a terminal run (monotone status)", async () => {
@@ -179,7 +183,6 @@ describe("run event ingestion — CAS closed against finalize (CRIT-12)", () => 
     // First ingested event flips pending → running (owned by the same CAS tx).
     expect(row.status).toBe("running");
 
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
-    expect(logs.length).toBeGreaterThan(0);
+    expect((await runTranscript(runId)).length).toBeGreaterThan(0);
   });
 });

@@ -6,11 +6,26 @@
  * uploads, run reads) keep the host's working-space headers.
  */
 
-import { DefaultChatTransport, type UIMessage, type UIMessageChunk } from "ai";
+import type { AppendMessage } from "@assistant-ui/react";
+import { realtimeTranscriptUrl } from "@appstrate/core/realtime-url";
+import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
+import { appstrateResumeSchema } from "@appstrate/core/chat-turn-metadata";
+import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
+import { asRecordOrNull } from "@appstrate/core/safe-json";
+import { TRANSCRIPT_PAGE, type TranscriptSource } from "@appstrate/ui/transcript/use-transcript";
 import type { ChatSkillSelection } from "../skills.ts";
+import type { ChatTurnAccepted } from "../attachments.ts";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
-import { actsIn, type ChatTransport } from "./runtime-context.ts";
-import type { StreamObserver } from "./stream-recovery.ts";
+import {
+  actsIn,
+  errorStatus,
+  jsonInit,
+  type ChatRequest,
+  type ChatTransport,
+} from "./runtime-context.ts";
+import { sendWithDirectives } from "./directive-send.ts";
+import { resumedPartOf } from "./resume-metadata.ts";
+import type { UserPart } from "@appstrate/ui/transcript/rows";
 
 /** The chat route `suffix` (`/sessions`, `` for the turn) of the transport's organization. */
 export function chatPath(transport: Pick<ChatTransport, "orgId">, suffix = ""): string {
@@ -36,15 +51,85 @@ export interface ConversationCreation {
   restricted?: true;
 }
 
+/** The new user message as `POST /chat` takes it (`submittedChatMessageSchema`). */
+interface SubmittedMessage {
+  id: string;
+  role: "user";
+  parts: (
+    | { type: "text"; text: string }
+    | { type: "file"; url: string; mediaType: string; filename?: string }
+    | { type: typeof AGENT_PROMPT_PART_TYPE; data: { name: string; title: string } }
+  )[];
+  metadata?: { appstrate: { resume: unknown } };
+}
+
+/** A message the composer (or a connect card, a retry) appends: what is sent, and what is shown. */
+export interface SubmittedTurn {
+  message: SubmittedMessage;
+  /** The message as its stored entry will hold it, shown until that entry arrives. */
+  parts: UserPart[];
+}
+
 /**
- * The body of a turn: the messages, the generation settings, the composer switches and, on the
- * turn that creates the conversation, its origin space, limit and skills (`creation`, `skills`;
- * the server ignores them for an existing conversation, whose skills change by PATCH).
+ * The turn an appended message sends. Its text and its attachments, the agent a directive in the
+ * text names (`sendWithDirectives`), and the resume a connect card's message carries.
+ */
+export function submittedTurnOf(append: AppendMessage, id: string): SubmittedTurn {
+  const parts: SubmittedMessage["parts"] = [];
+  for (const part of append.content) {
+    if (part.type === "text") parts.push({ type: "text", text: part.text });
+  }
+  for (const attachment of append.attachments ?? []) {
+    for (const part of attachment.content) {
+      if (part.type === "file") {
+        parts.push({
+          type: "file",
+          url: part.data,
+          mediaType: part.mimeType,
+          ...(part.filename ? { filename: part.filename } : {}),
+        });
+      }
+    }
+  }
+  const resume = appstrateResumeSchema.safeParse(
+    asRecordOrNull(asRecordOrNull(append.metadata?.custom)?.appstrate)?.resume,
+  );
+  const message = sendWithDirectives<SubmittedMessage>({
+    id,
+    role: "user",
+    parts,
+    ...(resume.success ? { metadata: { appstrate: { resume: resume.data } } } : {}),
+  });
+  const shown = message.parts.map((part): UserPart => {
+    switch (part.type) {
+      case "text":
+        return { type: "text", content: part.text };
+      case "file":
+        return {
+          type: "file",
+          uri: part.url,
+          mime_type: part.mediaType,
+          ...(part.filename ? { name: part.filename } : {}),
+        };
+      default:
+        return { type: "agent_launch", ...part.data, instructions: "" };
+    }
+  });
+  return {
+    message,
+    parts: resume.success ? [...shown, resumedPartOf(resume.data)] : shown,
+  };
+}
+
+/**
+ * The body of a turn: the new message, the model and generation settings, the composer switches
+ * and, on the turn that creates the conversation, its origin space, limit and skills (`creation`,
+ * `skills`; the server ignores them for an existing conversation, whose skills change by PATCH).
  */
 export function turnBody(args: {
-  body: object | undefined;
   id: string;
-  messages: UIMessage[];
+  message: SubmittedMessage;
+  modelId: string | null;
   generation: ModelGenerationSettings;
   inlineRunsUseChatModel: boolean;
   /** Details every space of the turn in its context; sent only when on. */
@@ -53,9 +138,9 @@ export function turnBody(args: {
   creation: ConversationCreation | undefined;
 }) {
   const {
-    body,
     id,
-    messages,
+    message,
+    modelId,
     generation,
     inlineRunsUseChatModel,
     contextAllSpaces,
@@ -63,9 +148,9 @@ export function turnBody(args: {
     creation,
   } = args;
   return {
-    ...body,
     id,
-    messages,
+    message,
+    ...(modelId ? { modelId } : {}),
     generation,
     inline_runs_use_chat_model: inlineRunsUseChatModel,
     ...(contextAllSpaces && { context_all_spaces: true }),
@@ -78,62 +163,89 @@ export function turnBody(args: {
   };
 }
 
+/** Sends a turn; the server answers `202` once it stored the message. A refusal throws. */
+export async function sendTurn(
+  transport: ChatTransport,
+  body: ReturnType<typeof turnBody>,
+): Promise<ChatTurnAccepted> {
+  const res = await transport.request(chatPath(transport), jsonInit("POST", body));
+  return (await res.json()) as ChatTurnAccepted;
+}
+
 /**
- * The transport of a conversation's turns. `useChat` keeps the first transport it sees for an id,
- * so everything it sends is read at request time: the route (a conversation can mount before the
- * host's transport is ready), the headers and the body. Resume targets the per-session stream
- * endpoint (the chat id is the conversation id).
- *
- * `observer` is told what the server answered and whether the stream it handed over carried the
- * turn's end, which the SDK's own callbacks do not tell apart (`stream-recovery.ts`).
+ * A transcript page through `request`: `null` when the server holds no such transcript (404, the
+ * request having thrown it), the other failures thrown.
  */
-export function createTurnTransport(read: {
-  getTransport: () => ChatTransport | undefined;
-  headers: () => Record<string, string>;
-  body: (request: { id: string; messages: UIMessage[]; body: object | undefined }) => object;
-  observer?: StreamObserver;
-}): DefaultChatTransport<UIMessage> {
-  // A turn needs the organization's route: without the host's transport there is nowhere to send it.
-  const transport = (): ChatTransport => {
-    const current = read.getTransport();
-    if (!current) throw new Error("module-chat: a turn was sent before the host's transport");
-    return current;
-  };
-  // The server ends every turn with a `finish` chunk, after an `error` chunk when it failed.
-  const observed = (stream: ReadableStream<UIMessageChunk>): ReadableStream<UIMessageChunk> =>
-    stream.pipeThrough(
-      new TransformStream({
-        transform(chunk, controller) {
-          if (chunk.type === "finish" || chunk.type === "error") read.observer?.settled();
-          controller.enqueue(chunk);
-        },
-      }),
-    );
-  class TurnTransport extends DefaultChatTransport<UIMessage> {
-    override async sendMessages(
-      options: Parameters<DefaultChatTransport<UIMessage>["sendMessages"]>[0],
-    ): Promise<ReadableStream<UIMessageChunk>> {
-      const stream = await super.sendMessages(options);
-      read.observer?.opened();
-      return observed(stream);
-    }
-    override async reconnectToStream(
-      options: Parameters<DefaultChatTransport<UIMessage>["reconnectToStream"]>[0],
-    ): Promise<ReadableStream<UIMessageChunk> | null> {
-      const stream = await super.reconnectToStream(options);
-      read.observer?.reconnected(stream !== null);
-      return stream && observed(stream);
-    }
+export async function readTranscriptPage(
+  request: ChatRequest,
+  path: string,
+): Promise<{ data: unknown[]; hasMore: boolean } | null> {
+  let res: Response;
+  try {
+    res = await request(path);
+  } catch (error) {
+    if (errorStatus(error) === 404) return null;
+    throw error;
   }
-  return new TurnTransport({
-    credentials: "include",
-    headers: read.headers,
-    prepareSendMessagesRequest: (request) => ({
-      api: chatPath(transport()),
-      body: read.body(request),
-    }),
-    prepareReconnectToStreamRequest: ({ id }) => ({
-      api: chatPath(transport(), `/sessions/${id}/stream`),
-    }),
-  });
+  const body = asRecordOrNull(await res.json());
+  return { data: Array.isArray(body?.data) ? body.data : [], hasMore: body?.hasMore === true };
+}
+
+/** The pages read to find a send whose answer was lost: a bound on a transcript that keeps growing. */
+const RECONCILE_PAGES = 5;
+
+/**
+ * The entries conversation `id` stores after entry `after` (from its start when `null`), read
+ * page by page; empty when the server holds no such conversation.
+ */
+export async function readEntriesAfter(
+  transport: ChatTransport,
+  id: string,
+  after: string | null,
+): Promise<unknown[]> {
+  const entries: unknown[] = [];
+  let cursor = after;
+  for (let read = 0; read < RECONCILE_PAGES; read++) {
+    const query = new URLSearchParams({ limit: String(TRANSCRIPT_PAGE) });
+    if (cursor) query.set("after", cursor);
+    const page = await readTranscriptPage(
+      transport.request,
+      chatPath(transport, `/sessions/${id}/transcript?${query}`),
+    );
+    if (!page) break;
+    entries.push(...page.data);
+    const last = asRecordOrNull(page.data[page.data.length - 1])?.id;
+    if (!page.hasMore || typeof last !== "string") break;
+    cursor = last;
+  }
+  return entries;
+}
+
+/**
+ * Where conversation `id`'s transcript is read: its stored pages, then its live stream, which the
+ * session cookie alone authorizes (the role preview rides in the query, as on every stream).
+ */
+export function conversationTranscriptSource(
+  transport: ChatTransport,
+  id: string,
+): TranscriptSource {
+  return {
+    ...(transport.onStreamRejected ? { onStreamRejected: transport.onStreamRejected } : {}),
+    key: `${transport.orgId}:${id}:${transport.getHeaders()[VIEW_AS_HEADER] ?? ""}`,
+    loadPage(after) {
+      const query = new URLSearchParams({ limit: String(TRANSCRIPT_PAGE) });
+      if (after) query.set("after", after);
+      return readTranscriptPage(
+        transport.request,
+        chatPath(transport, `/sessions/${id}/transcript?${query}`),
+      );
+    },
+    streamUrl: (after) =>
+      realtimeTranscriptUrl({
+        chatSessionId: id,
+        orgId: transport.orgId,
+        after,
+        viewAs: transport.getHeaders()[VIEW_AS_HEADER] ?? null,
+      }),
+  };
 }

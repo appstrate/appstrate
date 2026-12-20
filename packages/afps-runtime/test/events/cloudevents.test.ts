@@ -2,7 +2,7 @@
 // Copyright 2026 Appstrate
 
 import { describe, it, expect } from "bun:test";
-import { buildCloudEventEnvelope } from "../../src/events/cloudevents.ts";
+import { buildCloudEventEnvelope, runEventFromEnvelope } from "../../src/events/cloudevents.ts";
 import type { RunEvent } from "@afps-spec/types";
 
 function event(type: string, extra: Record<string, unknown> = {}): RunEvent {
@@ -46,7 +46,7 @@ describe("buildCloudEventEnvelope", () => {
     }
   });
 
-  it("strips envelope fields (type, timestamp, runId, toolCallId) from the data payload", () => {
+  it("strips only the fields the envelope carries as attributes (type, timestamp, runId)", () => {
     const env = buildCloudEventEnvelope({
       event: {
         type: "output.emitted",
@@ -58,11 +58,11 @@ describe("buildCloudEventEnvelope", () => {
       sequence: 1,
       id: "id",
     });
-    expect(env.data).toEqual({ data: { count: 42 } });
+    // `toolCallId` has no CloudEvents attribute: it rides `data`, or it is lost.
+    expect(env.data).toEqual({ toolCallId: "tc_1", data: { count: 42 } });
     expect((env.data as Record<string, unknown>).type).toBeUndefined();
     expect((env.data as Record<string, unknown>).timestamp).toBeUndefined();
     expect((env.data as Record<string, unknown>).runId).toBeUndefined();
-    expect((env.data as Record<string, unknown>).toolCallId).toBeUndefined();
   });
 
   it("preserves third-party payload fields verbatim", () => {
@@ -109,5 +109,38 @@ describe("buildCloudEventEnvelope", () => {
       id: "id",
     });
     expect(env.time).toBe("2024-04-24T23:06:40.000Z");
+  });
+});
+
+describe("runEventFromEnvelope", () => {
+  it("round-trips a run event unchanged, a top-level toolCallId included", () => {
+    const original: RunEvent = {
+      type: "appstrate.progress",
+      timestamp: 1714000000000,
+      runId: "run_abc",
+      toolCallId: "call_1",
+      message: "Tool: read_file",
+      data: { tool: "read_file", args: { path: "a.txt" } },
+    };
+    const env = buildCloudEventEnvelope({ event: original, sequence: 4, id: "id" });
+    // JSON is what crosses the wire between the sink and the platform.
+    const received = JSON.parse(JSON.stringify(env)) as typeof env;
+    expect(runEventFromEnvelope(received, "run_abc")).toEqual(original);
+  });
+
+  it("never lets data override the envelope's type, time or the authenticated run id", () => {
+    const env = buildCloudEventEnvelope({
+      event: event("appstrate.progress", { message: "m" }),
+      sequence: 0,
+      id: "id",
+    });
+    const forged = {
+      ...env,
+      data: { ...env.data, type: "run.success", runId: "run_other", timestamp: 1 },
+    };
+    const out = runEventFromEnvelope(forged, "run_abc");
+    expect(out.type).toBe("appstrate.progress");
+    expect(out.runId).toBe("run_abc");
+    expect(out.timestamp).toBe(1714000000000);
   });
 });

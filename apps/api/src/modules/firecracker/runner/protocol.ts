@@ -1,327 +1,152 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Wire protocol between the platform's `firecracker` backend (its HTTP
- * client) and the `appstrate-runner` daemon.
+ * Wire protocol between the platform's `firecracker` sandbox backend (its
+ * HTTP client) and the `appstrate-runner` daemon.
  *
  * Single source of truth for both sides: the daemon (`./server.ts`)
  * validates every request body against these schemas, the client
- * (`../remote-orchestrator.ts`) types its calls from them. All payloads
- * are plain JSON mirrors of the `RunOrchestrator` value types — handles
- * and boundaries cross the wire verbatim and are treated as opaque by
- * the client.
+ * (`../remote-sandbox-backend.ts`) types its calls from them.
  *
  * Wire casing note: this is an INTERNAL platform↔daemon protocol, not a
- * public HTTP API — payloads carry `@appstrate/core/platform-types`
- * shapes as-is (camelCase), the same way they cross the in-process
- * orchestrator boundary. Converting to snake_case here would force a
- * lossy rename layer around types the two sides already share.
+ * public HTTP API — the start body carries the `@appstrate/core`
+ * `SandboxStartSpec` shape as-is (camelCase), the same way it crosses the
+ * in-process backend boundary.
  *
- * SECURITY: `POST /v1/sidecars` carries the run token and credential
+ * SECURITY: `POST /v1/sandboxes` carries the run token and the credential
  * bundle env. The transport MUST be a trusted link — same host, private
  * network, or TLS via a reverse proxy — and every request carries the
  * shared bearer token. See ../README.md ("Security posture").
  */
 
 import { z } from "zod";
-import type {
-  IsolationBoundary,
-  SidecarEndpoints,
-  WorkloadResources,
-  WorkloadSpec,
-  WorkspaceHandle,
-} from "@appstrate/core/platform-types";
+import type { SidecarLaunchSpec } from "@appstrate/core/sidecar-types";
 
 /**
- * Bumped on any wire-incompatible change. The client refuses to start
- * against a daemon speaking a different major protocol.
- *
- * History:
- *   3 — health carries `artifactsVersion`.
- *   2 — `POST /v1/boundaries` takes `{ runId }` alone (no `opts`).
- *   1 — initial protocol.
+ * Bumped on any wire-incompatible change, a route the client calls that an
+ * older daemon lacks included (`GET /v1/sandboxes`, version 5). The client
+ * refuses to start against a daemon speaking a different protocol.
  */
-export const RUNNER_PROTOCOL_VERSION = 3;
-
-// ---------------------------------------------------------------------------
-// Platform-type mirrors
-// ---------------------------------------------------------------------------
-//
-// These payloads carry `@appstrate/core/platform-types` shapes that the
-// SAME platform codebase both produces (this client) and consumes (the
-// daemon, which hands them straight to its in-process orchestrator). A
-// strict, field-by-field mirror would strip any additive core field before
-// it reached the orchestrator and turn every core shape change into a
-// lockstep daemon redeploy. So — exactly as `sidecarLaunchSpecSchema` has
-// always done — they are `z.looseObject`s that pin ONLY the fields carrying
-// real semantics (a discriminant, a validated bound) and pass everything
-// else through untouched, cast to the platform type. The one exception is
-// the security-relevant `runId` path guard (see `RUN_ID_RE`), kept strict
-// and never loosened.
-
-export const workloadHandleSchema = z.object({
-  id: z.string().min(1),
-  runId: z.string().min(1),
-  role: z.string().min(1),
-});
-
-const workloadResourcesSchema = z.looseObject({
-  // The daemon sizes the microVM straight from these (vm-config.ts derives
-  // guest MiB / vCPU) — a missing field would size the VM as NaN. Pin them;
-  // additive fields still pass through (the schema is loose).
-  memoryBytes: z.number().positive(),
-  nanoCpus: z.number().positive(),
-}) as unknown as z.ZodType<WorkloadResources>;
-
-export const workloadSpecSchema = z.looseObject({
-  // Identity the daemon dereferences straight away (createWorkload reads
-  // `spec.runId`/`spec.role` to build the handle) — pin them so a malformed
-  // body is a clean 400, never an undefined that surfaces as a 500 deeper in
-  // the engine. Additive core fields still pass through untouched.
-  runId: z.string().min(1),
-  role: z.string().min(1),
-  resources: workloadResourcesSchema,
-  // Host-side lifetime ceiling (B2): the one spec field the daemon must
-  // validate — a non-positive bound would silently disable the safety kill.
-  maxLifetimeSeconds: z.number().int().positive().optional(),
-}) as unknown as z.ZodType<WorkloadSpec>;
-
-const workspaceHandleSchema = z.looseObject({
-  // Consumers branch on `kind` (docker volume vs guest directory) — pin it.
-  kind: z.string().min(1),
-}) as unknown as z.ZodType<WorkspaceHandle>;
-
-const sidecarEndpointsSchema = z.looseObject({
-  // The run-launcher (pi.ts) dereferences these to wire the agent's proxy +
-  // sink routing; the firecracker orchestrator always populates all four.
-  // Pin them so a boundary missing an endpoint is a clean parse error, not
-  // an undefined proxy URL surfacing mid-run.
-  sidecarUrl: z.string().min(1),
-  llmProxyUrl: z.string().min(1),
-  forwardProxyUrl: z.string().min(1),
-  noProxy: z.string().min(1),
-}) as unknown as z.ZodType<SidecarEndpoints>;
-
-export const isolationBoundarySchema = z.looseObject({
-  // `id` (→ recursive rm, guarded by assertUnderDataDir) and `name` (→ runId
-  // via a `.replace`) are dereferenced the moment a boundary reaches the
-  // engine — pin them non-empty so a missing field is a clean 400, not a
-  // TypeError 500 on `resolve(undefined)`/`.replace(undefined)`.
-  id: z.string().min(1),
-  name: z.string().min(1),
-  workspace: workspaceHandleSchema,
-  sidecarEndpoints: sidecarEndpointsSchema,
-}) as unknown as z.ZodType<IsolationBoundary>;
+export const RUNNER_PROTOCOL_VERSION = 5;
 
 /**
- * `SidecarLaunchSpec` mirror. Loose like the shapes above — the daemon
- * only needs to pin the field it inspects (`runToken`) and forwards the
- * rest untouched.
+ * Safe sandbox-identifier charset. A sandbox id reaches the daemon
+ * filesystem verbatim — `join(FIRECRACKER_DATA_DIR, id)` at start and
+ * `<console-archive>/<id>.log` at teardown — and is a URL path segment of
+ * the control relay, so it must START with an alphanumeric and thereafter
+ * hold ONLY alphanumerics, `_` and `-`: no `.` (no `..` traversal), no
+ * `/`/`\`, no `%`. Run ids (`run_<uuid>`) and connect ids (`connect_<hex>`)
+ * fit.
  */
-const sidecarLaunchSpecSchema = z.looseObject({
-  runToken: z.string().min(1),
-});
-
-// ---------------------------------------------------------------------------
-// Request bodies
-// ---------------------------------------------------------------------------
-//
-// `strictObject`, unlike the platform-type mirrors above: these are the
-// daemon's OWN wire contract, not a pass-through of a core shape, so an
-// unknown key is a caller mistake and must be a 400 rather than a silent
-// drop: an open object would strip a misspelled field and answer 200 as if
-// the caller had been understood. The loose mirrors above are deliberately
-// NOT closed, per the note on them.
+export const SANDBOX_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{1,127}$/;
 
 /**
- * Safe run-identifier charset. A runId reaches the daemon filesystem
- * verbatim — `join(FIRECRACKER_DATA_DIR, runId)` at boundary creation and
- * `<console-archive>/<runId>.log` at teardown — so a crafted value
- * (`../foo`, `/etc`, an embedded NUL) could escape the run tree. A real
- * platform run id is `run_<uuidv4>` (`apps/api/src/routes/runs.ts` mints
- * `run_${crypto.randomUUID()}`), so the id must START with an alphanumeric
- * and thereafter hold ONLY alphanumerics, `_` and `-`. Crucially this admits
- * NO `.` (no `..` parent traversal) and no `/`/`\` path separator, defeating
- * directory escape while still matching every legitimate id. Single source:
- * reused by the boundary-creation ingress AND the console `:id` guard
- * ({@link CONSOLE_ID_RE}).
+ * Thrown by the engine when a sandbox is started for an id that already
+ * owns one (live record OR a start still in flight). The daemon maps it to
+ * HTTP 409 — a replayed or duplicated start must never allocate a second
+ * TAP + subnet slot for the same id. Lives here (not orchestrator.ts)
+ * because both wire sides share it: the server checks `instanceof` for the
+ * status mapping without importing the whole engine.
  */
-export const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{1,127}$/;
-
-export const createBoundaryBodySchema = z.strictObject({
-  runId: z.string().min(1).regex(RUN_ID_RE, "runId contains unsafe characters"),
-});
-
-/**
- * Thrown by the engine when createIsolationBoundary is asked to allocate
- * for a runId that already owns a boundary (live record OR an allocation
- * still in flight). The daemon maps it to HTTP 409 — a replayed or
- * duplicated create must never allocate a second TAP + subnet slot for
- * the same run (resource leak + admission-cap DoS on a captured bearer).
- * Lives here (not orchestrator.ts) because both wire sides share it: the
- * server checks `instanceof` for the status mapping without importing
- * the whole engine.
- */
-export class BoundaryExistsError extends Error {
-  constructor(runId: string) {
-    super(`a boundary already exists for run ${runId} — refusing to allocate a duplicate`);
-    this.name = "BoundaryExistsError";
+export class SandboxExistsError extends Error {
+  constructor(id: string) {
+    super(`a sandbox already exists for ${id} — refusing to allocate a duplicate`);
+    this.name = "SandboxExistsError";
   }
 }
 
-export const removeBoundaryBodySchema = z.strictObject({
-  boundary: isolationBoundarySchema,
+const sandboxIdSchema = z.string().regex(SANDBOX_ID_RE, "sandbox id contains unsafe characters");
+
+/**
+ * `SidecarLaunchSpec` mirror. Loose: the daemon pins the one field it
+ * inspects (`runToken`) and forwards the rest to the sidecar env builder
+ * untouched, so an additive launch field needs no daemon redeploy.
+ */
+const sidecarLaunchSpecSchema = z.looseObject({
+  runToken: z.string().min(1),
+}) as unknown as z.ZodType<SidecarLaunchSpec>;
+
+/**
+ * The run size. The daemon sizes the microVM straight from these
+ * (vm-config.ts derives guest MiB / vCPU, jail.ts the cgroup bounds), so
+ * both are checked positive safe integers: a fraction, NaN or a value past
+ * 2^53 never reaches a VM config or a cgroup file.
+ */
+const resourcesSchema = z.strictObject({
+  memoryBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  nanoCpus: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
 });
 
-export const createSidecarBodySchema = z.strictObject({
-  runId: z.string().min(1),
-  boundary: isolationBoundarySchema,
-  spec: sidecarLaunchSpecSchema,
+/**
+ * `POST /v1/sandboxes` — `SandboxStartSpec`. `strictObject`: the daemon's
+ * own contract, so an unknown key is a caller mistake (400), never a
+ * silently dropped value.
+ */
+export const startSandboxBodySchema = z.strictObject({
+  id: sandboxIdSchema,
+  sidecar: sidecarLaunchSpecSchema,
+  workspace: z.boolean(),
+  resources: resourcesSchema.nullable(),
+  /** Host-side lifetime ceiling — a non-positive bound would silently disable the safety kill. */
+  maxLifetimeSeconds: z.number().int().positive(),
 });
 
-export const createWorkloadBodySchema = z.strictObject({
-  spec: workloadSpecSchema,
-  boundary: isolationBoundarySchema,
+/** `POST /v1/sandboxes/stop` — idempotent: an unknown id is a 204 like a live one. */
+export const stopSandboxBodySchema = z.strictObject({
+  id: sandboxIdSchema,
 });
 
-export const handleBodySchema = z.strictObject({
-  handle: workloadHandleSchema,
+/**
+ * `GET /v1/sandboxes` — the ids of every sandbox the daemon holds, whoever
+ * started it, a start still in flight included.
+ */
+export const listSandboxesResponseSchema = z.strictObject({
+  sandboxes: z.array(sandboxIdSchema),
 });
 
-export const stopWorkloadBodySchema = z.strictObject({
-  handle: workloadHandleSchema,
-});
-
-export const logsBodySchema = z.strictObject({
-  handle: workloadHandleSchema,
-  /**
-   * Lines already received — the daemon skips that many lines so a
-   * reconnecting client resumes without duplicating run logs.
-   */
-  skip: z.number().int().nonnegative().default(0),
-});
-
-export const stopRunBodySchema = z.strictObject({
-  runId: z.string().min(1),
-});
-
-// ---------------------------------------------------------------------------
-// Responses
-// ---------------------------------------------------------------------------
-
+/** `GET /v1/health`. */
 export const healthResponseSchema = z.object({
   ok: z.literal(true),
   adapter: z.literal("firecracker"),
   protocol: z.number().int(),
   initialized: z.boolean(),
-  // Guest-visible platform API URL the daemon advertises to its guests (its
-  // FIRECRACKER_RUNNER_PLATFORM_URL). The client caches this from the
-  // initialize() handshake so resolvePlatformApiUrl() needs no second call.
-  platformUrl: z.string(),
   // Guest→platform self-verification result computed once at daemon boot
-  // (see runner/net-probe.ts). Always sent — the handler defaults them when
-  // the probe was skipped. `guestPathVerified` null = probe degraded/skipped
-  // (tooling absent or platform down).
+  // (see runner/net-probe.ts). `guestPathVerified` null = probe degraded or
+  // skipped (tooling absent or platform down).
   platformReachable: z.boolean(),
   guestPathVerified: z.boolean().nullable(),
   // The installed guest artifacts' release; null when locally built (FIRECRACKER_ARTIFACTS_LOCAL).
   artifactsVersion: z.string().nullable(),
 });
 
-/** Long-poll answer: `done: false` means "still running, poll again". */
-export const exitResponseSchema = z.union([
-  z.object({ done: z.literal(false) }),
-  z.object({ done: z.literal(true), code: z.number().int() }),
-]);
-
-export const stopResultResponseSchema = z.object({
-  result: z.enum(["stopped", "not_found", "already_stopped"]),
+/** `POST /v1/sandboxes/reap` — sandboxes whose microVM had already exited. */
+export const reapResponseSchema = z.object({
+  sandboxes: z.number().int().nonnegative(),
 });
 
-/** Every non-2xx response body. */
+/**
+ * Every non-2xx JSON response body. `error` names no host path, command
+ * line or credential (the daemon's log holds the detail); `code`, when
+ * present, is a stable identifier of the failure.
+ */
 export const errorResponseSchema = z.object({
   error: z.string(),
+  code: z.string().optional(),
 });
 
-/** One NDJSON line on the `logs` stream. */
-export const logLineSchema = z.object({
-  line: z.string(),
-});
-
-/**
- * Liveness probe answer.
- * `running` reflects whether the daemon still holds a live VMM process for
- * the workload. The platform's boot-phase heartbeat pump synthesises
- * heartbeats ONLY while this is `true`, so a dead VM is never masked.
- */
-export const workloadStatusResponseSchema = z.object({
-  running: z.boolean(),
-});
-
-/** Default console tail served when `?tailBytes=` is absent or malformed. */
-export const CONSOLE_DEFAULT_TAIL_BYTES = 64 * 1024;
-/** Hard cap on the console tail — a request over this is clamped, not rejected. */
-export const CONSOLE_MAX_TAIL_BYTES = 256 * 1024;
-
-/**
- * A console `:id` is used verbatim to build the archive path
- * (`<archive-dir>/<id>.log`) — restrict it to run-identifier characters so
- * a crafted id can never traverse out of the archive directory. Same
- * charset as {@link RUN_ID_RE} (a console id IS a runId).
- */
-export const CONSOLE_ID_RE = RUN_ID_RE;
-
-/** Static Hono pattern for the console route (server side). */
-export const CONSOLE_ROUTE_PATTERN = "/v1/workloads/:id/console";
-
-/** Build the console path for a given id (client side). */
-export function workloadConsolePath(id: string): string {
-  return `/v1/workloads/${encodeURIComponent(id)}/console`;
-}
-
-/**
- * `?tailBytes=` query for the console route. Absent or malformed → the
- * default; a value over the cap is clamped down (never rejected) so a
- * caller can safely ask for "as much as allowed".
- */
-export const consoleQuerySchema = z.object({
-  tailBytes: z.coerce
-    .number()
-    .int()
-    .positive()
-    .catch(CONSOLE_DEFAULT_TAIL_BYTES)
-    .transform((n) => Math.min(Math.max(n, 1), CONSOLE_MAX_TAIL_BYTES)),
-});
-
-// ---------------------------------------------------------------------------
-// Endpoint map
-// ---------------------------------------------------------------------------
-
-/**
- * Route paths, shared so client and server can never drift. All bodies
- * are JSON; `logs` responds as an NDJSON stream (`application/x-ndjson`,
- * one `logLineSchema` object per line); `exit` long-polls up to
- * {@link EXIT_LONG_POLL_MS} before answering `{ done: false }`.
- */
+/** Route paths, shared so client and server can never drift. */
 export const RUNNER_ROUTES = {
   health: "/v1/health",
-  createBoundary: "/v1/boundaries",
-  removeBoundary: "/v1/boundaries/remove",
-  createSidecar: "/v1/sidecars",
-  createWorkload: "/v1/workloads",
-  startWorkload: "/v1/workloads/start",
-  stopWorkload: "/v1/workloads/stop",
-  removeWorkload: "/v1/workloads/remove",
-  waitForExit: "/v1/workloads/exit",
-  streamLogs: "/v1/workloads/logs",
-  // Boot-phase liveness probe (phase 4). Additive: an older daemon 404s
-  // this route and the platform's heartbeat pump degrades to inert.
-  workloadStatus: "/v1/workloads/status",
-  stopRun: "/v1/runs/stop",
+  startSandbox: "/v1/sandboxes",
+  /** `GET` on the start route's path. */
+  listSandboxes: "/v1/sandboxes",
+  stopSandbox: "/v1/sandboxes/stop",
+  reapSandboxes: "/v1/sandboxes/reap",
+  /** Hono pattern of the control relay (server side). */
+  sandboxControl: "/v1/sandboxes/:id/control/*",
 } as const;
-// NOTE: the console route (`CONSOLE_ROUTE_PATTERN` / `workloadConsolePath`)
-// is NOT in this map — it carries a path parameter and a query string, so
-// it cannot be a single static string like the routes above.
 
-/** How long the daemon holds an `exit` long-poll before `{ done: false }`. */
-export const EXIT_LONG_POLL_MS = 45_000;
+/** Path prefix of one sandbox's control relay (client side); the sidecar path follows it. */
+export function sandboxControlPrefix(id: string): string {
+  return `/v1/sandboxes/${id}/control`;
+}

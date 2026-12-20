@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Progress } from "@appstrate/ui/components/progress";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/shared-types";
-import type { RunTurnRow } from "../log-utils";
+import type { RunTurnRow } from "../../lib/run-transcript-facts";
 import {
   formatCompactTokens,
   formatTokenFigure,

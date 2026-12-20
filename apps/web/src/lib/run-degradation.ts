@@ -25,6 +25,8 @@ export const UNAVAILABLE_REASON_KEYS: Record<UnavailableToolReason, string> = {
   blocked_in_space: "run.unavailableTools.reason.blocked_in_space",
   definition_not_approved: "run.unavailableTools.reason.definition_not_approved",
   name_collision: "run.unavailableTools.reason.name_collision",
+  listing_too_large: "run.unavailableTools.reason.listing_too_large",
+  invalid_definition: "run.unavailableTools.reason.invalid_definition",
 };
 
 /** The label's key for a reason; `null` is one this build does not know. */

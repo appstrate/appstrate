@@ -94,6 +94,24 @@ describe("DropdownMenu", () => {
     );
     expect(out).not.toContain("Dark");
   });
+
+  it("keeps a sub-menu trigger that leads somewhere a level below md: a touch reaches its rows", () => {
+    viewport(375);
+    const out = renderToStaticMarkup(
+      <DropdownMenu>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger closeOnClick render={<a href="/settings" />}>
+            Space
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuItem>Members</DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      </DropdownMenu>,
+    );
+    expect(out).toMatch(/<button[^>]*data-sheet-level="[^"]+"[^>]*>Space<svg/);
+    expect(out).not.toContain("href");
+  });
 });
 
 describe("Popover", () => {

@@ -75,11 +75,6 @@ export const runResultSchema = z
   })
   .superRefine(withByteCap(512 * KB));
 
-/** `run_logs.data` — per-event payload (progress, result, system events). */
-export const runLogDataSchema = z
-  .record(z.string(), jsonValueSchema)
-  .superRefine(withByteCap(32 * KB));
-
 /**
  * `package_persistence.content` — checkpoint / pinned-slot / memory
  * payload. Memories may be a plain string (the AFPS `note` tool path);

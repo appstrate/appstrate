@@ -2,9 +2,10 @@
 
 /**
  * Constraints of the tool policy tables: the snapshot's one-row-per-target index (NULL connection
- * included), the approvals' per-fingerprint uniqueness, the blocks' per-tool uniqueness (an
- * organization row, NULL space, counting as one level of its own), the composite space/org FK, and the `integration_tools_review` notification kind with its
- * one-unread-per-(space, recipient, package) index.
+ * included), the organization's approvals' per-fingerprint uniqueness, the blocks' per-tool
+ * uniqueness (an organization row, NULL space, counting as one level of its own), the composite
+ * space/org FK, and the `integration_tools_review` notification kind with its
+ * one-unread-per-(recipient, package) index.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -17,7 +18,7 @@ import {
 } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedAgent } from "../../helpers/seed.ts";
+import { seedAgent, seedSpace } from "../../helpers/seed.ts";
 
 /** Resolves to the violated constraint's SQLSTATE and name (both drivers wrap the error). */
 async function violation(run: Promise<unknown>): Promise<{ code: string; name: string }> {
@@ -55,9 +56,8 @@ describe("integration tool policy constraints", () => {
     });
   });
 
-  it("allows several fingerprints per tool but not the same one twice", async () => {
+  it("allows the organization several fingerprints per tool but not the same one twice", async () => {
     const base = {
-      spaceId: ctx.defaultSpaceId,
       orgId: ctx.orgId,
       packageId,
       toolName: "send",
@@ -79,20 +79,13 @@ describe("integration tool policy constraints", () => {
     });
   });
 
-  it("keeps one organization row per tool, beside the same tool's space row", async () => {
+  it("keeps one organization block per tool, beside the same tool's space block", async () => {
     const block = { orgId: ctx.orgId, packageId, toolName: "send" };
     await db.insert(integrationToolBlocks).values({ ...block, spaceId: ctx.defaultSpaceId });
     await db.insert(integrationToolBlocks).values({ ...block, spaceId: null });
     expect(
       await violation(db.insert(integrationToolBlocks).values({ ...block, spaceId: null })),
     ).toEqual({ code: "23505", name: "uq_integration_tool_blocks" });
-
-    const approval = { ...block, fingerprint: "a", definition: { name: "send" } };
-    await db.insert(integrationToolApprovals).values({ ...approval, spaceId: ctx.defaultSpaceId });
-    await db.insert(integrationToolApprovals).values({ ...approval, spaceId: null });
-    expect(
-      await violation(db.insert(integrationToolApprovals).values({ ...approval, spaceId: null })),
-    ).toEqual({ code: "23505", name: "uq_integration_tool_approvals" });
   });
 
   it("refuses an organization row of an organization that does not exist", async () => {
@@ -138,6 +131,11 @@ describe("integration tool policy constraints", () => {
         code: "23505",
         name: "uq_notifications_tools_review_unread",
       });
+      // Whatever space it is filed in: the notice is the organization's, one per integration.
+      const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
+      expect(
+        await violation(db.insert(notifications).values({ ...review(), spaceId: team.id })),
+      ).toEqual({ code: "23505", name: "uq_notifications_tools_review_unread" });
       await db.insert(notifications).values({
         ...review(),
         payload: { packageId: "@testorg/other", integration_name: "Other" },

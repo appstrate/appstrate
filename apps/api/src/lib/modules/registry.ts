@@ -30,8 +30,9 @@ import {
   setOrgFileStorageLimit,
 } from "../../services/files.ts";
 import { recordAuditFromContext } from "../../services/audit.ts";
-import { enterableAcrossSpaces, toReachableSpaceWire } from "../reachable-spaces.ts";
-import { credentialConfinedToSpaces } from "../view-as.ts";
+import { reachedSpaces } from "../reachable-spaces.ts";
+import { appendTranscriptEntries, listTranscriptEntries } from "../../services/state/transcript.ts";
+import { openTranscriptLive } from "../../services/transcript-live.ts";
 import type { AppEnv } from "../../types/index.ts";
 
 // ---------------------------------------------------------------------------
@@ -65,8 +66,9 @@ function buildPlatformServices(): PlatformServices {
       settledFrontier: getSettledFrontierId,
     },
     inProcess: {
-      // In-process self-dispatch through the full platform middleware chain.
-      dispatch: dispatchInProcess,
+      // In-process self-dispatch through the full platform middleware chain. A module states an
+      // origin, never a space pin.
+      dispatch: (request, options) => dispatchInProcess(request, { origin: options?.origin }),
     },
     // Chat seam — the chat module resolves a subscription model's real binding +
     // fresh token (credential resolution stays server-side), meters each turn,
@@ -95,22 +97,24 @@ function buildPlatformServices(): PlatformServices {
     // the org's technical byte ceiling here; the platform enforces it on every
     // write. Billing-neutral: the core stores a byte limit, never a plan/price.
     setFileStorageLimit: setOrgFileStorageLimit,
-    reachableSpaces: async (c, orgId) => {
-      return {
-        spaces: (await enterableAcrossSpaces(c as Context<AppEnv>, orgId)).map((space) => ({
-          ...toReachableSpaceWire(space),
-          isDefault: space.isDefault,
-          personal: space.personal,
-        })),
-        confined: credentialConfinedToSpaces(c as Context<AppEnv>),
-        // The half every space's set above was computed from (`effectiveInSpace`).
-        orgPermissions: [...((c as Context<AppEnv>).get("orgPermissions") ?? [])],
-      };
-    },
+    reachableSpaces: (c, orgId) => reachedSpaces(c as Context<AppEnv>, orgId),
     // Module routes run behind the platform middleware chain, so the context
     // carries the same org / actor / request variables a core route audits from.
     audit: {
       record: (c, entry) => recordAuditFromContext(c as Context<AppEnv>, entry),
+    },
+    transcript: {
+      // `tx` is the chat module's own open transaction handle, opaque in the core contract.
+      append: (orgId, owner, entries, tx) =>
+        appendTranscriptEntries(
+          { orgId },
+          owner,
+          entries,
+          tx as Parameters<typeof appendTranscriptEntries>[3],
+        ),
+      list: (orgId, chatSessionId, page) =>
+        listTranscriptEntries({ orgId }, { chatSessionId }, page),
+      openLive: (chatSessionId, turnId) => openTranscriptLive({ chatSessionId }, turnId),
     },
   };
 }

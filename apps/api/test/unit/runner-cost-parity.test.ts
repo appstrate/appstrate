@@ -3,8 +3,10 @@
 /**
  * Hand-computed prices for each ledger path (docs/architecture/RUN_COST.md),
  * on a tiered rate card: a proxy row per request and the runner row from the
- * summed usage and its tier bands — the same dollars. The container's own sum
- * of its per-request figures is `packages/runner-pi/test/session-bridge.test.ts`'s.
+ * summed usage and its tier bands — the same dollars. The runner row is the one a
+ * hosted loop on a subscription writes, from the model its binding builds
+ * (`createPiOAuthModelBinding`). The runner's own sum of its per-request
+ * figures is `packages/runner-pi/test/transcript-driver.test.ts`'s.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -12,9 +14,9 @@ import { modelCostSchema } from "@appstrate/core/module";
 import { piTokenCostUsd, type PiTokenCounts } from "@appstrate/runner-pi/pi-model";
 import { computeCostUsd } from "../../src/services/llm-proxy/metering.ts";
 import { cumulativeCostUsd } from "../../src/services/token-cost.ts";
-import { parseRuntimeEnv, buildPiModelFromEnv } from "../../../../runtime-pi/env.ts";
-// The real accumulator the container runs on Pi's counters.
-import { installSessionBridge } from "../../../../packages/runner-pi/src/pi-runner.ts";
+import { createPiOAuthModelBinding } from "@appstrate/runner-pi/model-binding";
+// The real accumulator the runner keeps on Pi's counters.
+import { createTranscriptDriver } from "@appstrate/runner-pi";
 
 /** USD per 1M tokens, a Haiku-class card; every rate distinct, so a swapped bucket shows. */
 const COST = {
@@ -45,49 +47,47 @@ const RUN_USD = 0.1902;
 /** The same run at the base rate — what a sum without its bands would price at. */
 const RUN_BASE_USD = 0.0499;
 
-function containerModel() {
-  return buildPiModelFromEnv(
-    parseRuntimeEnv({
-      AGENT_RUN_ID: "run_parity",
-      APPSTRATE_SINK_URL: "https://api.example.com/api/runs/run_parity/events",
-      APPSTRATE_SINK_FINALIZE_URL: "https://api.example.com/api/runs/run_parity/events/finalize",
-      APPSTRATE_SINK_SECRET: "abcdefghijklmnopqrstuvwxyz0123456789",
-      MODEL_API: "anthropic-messages",
-      MODEL_ID: "claude-haiku-5-5",
-      MODEL_COST: JSON.stringify(COST),
-      MODEL_CONTEXT_WINDOW: "1000000",
-      AGENT_PROMPT: "You are a helpful agent.",
-      SIDECAR_URL: "http://sidecar:8080",
-      SIDECAR_AUTH_TOKEN: "sidecar-auth-token",
-      MODEL_BASE_URL: "http://sidecar:8080/llm",
-      MODEL_API_KEY: "sk-placeholder",
-    }),
-  );
+/** The model a hosted loop on this subscription runs, priced at the card. */
+function hostedModel() {
+  return createPiOAuthModelBinding(
+    {
+      modelId: "claude-haiku-5-5",
+      apiShape: "anthropic-messages",
+      baseUrl: "https://api.anthropic.com",
+      cost: COST,
+      contextWindow: 1_000_000,
+      maxTokens: null,
+      reasoning: false,
+      input: null,
+      credentialId: "cred_parity",
+      accessToken: "subscription",
+    },
+    { pi_provider: "anthropic", pi_dialect: null },
+  ).model;
 }
 
-/** The container's session: each turn carries Pi's `calculateCost` on the container model. */
-function runContainerSession() {
-  const model = containerModel();
-  const messages: unknown[] = [];
+/** The runner's session: each turn carries Pi's `calculateCost` on the hosted model. */
+function runHostedSession() {
+  const model = hostedModel();
   let listener: (event: unknown) => void = () => {};
-  const bridge = installSessionBridge(
-    { state: { messages }, subscribe: (cb) => (listener = cb) },
-    { emit: async () => {} },
-    "run_parity",
-    { cost: model.cost },
+  const driver = createTranscriptDriver(
+    { subscribe: (cb) => (listener = cb) },
+    { onEntry: () => {}, cost: model.cost },
   );
   for (const { request } of REQUESTS) {
     const cost = { total: piTokenCostUsd(model.cost, request) };
-    messages.push({ role: "assistant", usage: { ...request, cost }, content: [] });
-    listener({ type: "message_end" });
+    listener({
+      type: "message_end",
+      message: { role: "assistant", usage: { ...request, cost }, content: [] },
+    });
   }
-  return bridge;
+  return driver;
 }
 
 describe("ledger prices", () => {
   it("stores a rate card unchanged, tiers included", () => {
     expect(modelCostSchema.parse(JSON.parse(JSON.stringify(COST)))).toEqual(COST);
-    expect(containerModel().cost).toEqual(COST);
+    expect(hostedModel().cost).toEqual(COST);
   });
 
   it("proxy row: one request, tier honoured", () => {
@@ -106,7 +106,7 @@ describe("ledger prices", () => {
   });
 
   it("runner row: the summed usage carries the tier band, priced at the tier", () => {
-    const usage = runContainerSession().getUsage();
+    const usage = runHostedSession().usage();
     expect(usage.tiers).toEqual([
       {
         input_tokens_above: 100_000,
@@ -120,9 +120,9 @@ describe("ledger prices", () => {
     expect(cumulativeCostUsd({ ...usage, tiers: undefined }, COST)).toBeCloseTo(RUN_BASE_USD, 10);
   });
 
-  it("the container's model record refuses long cache retention", () => {
+  it("the hosted model's record refuses long cache retention", () => {
     // The ledger has no `cacheWrite1h` rate; pi-ai sends `ttl: "1h"` unless the
     // record refuses it (`model-compat.ts`).
-    expect(containerModel().compat).toMatchObject({ supportsLongCacheRetention: false });
+    expect(hostedModel().compat).toMatchObject({ supportsLongCacheRetention: false });
   });
 });

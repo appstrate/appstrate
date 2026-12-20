@@ -35,28 +35,6 @@ const runConnectionOverrides = {
 const inlineRunPermission =
   " **Permission:** `agents:write` and `agents:run` — composing a manifest is authoring, launching it is running. A caller holding `agents:run` without `agents:write` — the `operator` and `runner` presets, an API key scoped to `agents:run` — is refused.";
 
-/**
- * One entry of the run input-file manifest. A TS const rather than a component
- * `$ref` because it is an inline detail of one response, not a published
- * contract object.
- */
-const runFileManifestEntry = {
-  type: "object",
-  required: ["name", "workspace_name", "size"],
-  properties: {
-    name: {
-      type: "string",
-      description: "The file's human display name (may repeat across entries).",
-    },
-    workspace_name: {
-      type: "string",
-      description:
-        "Unique single path segment the agent writes the file to under `workspace/files/` and fetches its bytes by.",
-    },
-    size: { type: "integer" },
-  },
-} as const;
-
 /** Refusals of the run-sink HMAC guard (`middleware/verify-run-signature.ts`), one per route behind it. */
 const runSinkUnauthorized = {
   description:
@@ -144,6 +122,7 @@ const runListQueryParameters = [
   },
   packageIdFilterParameter("runs", "page"),
   { $ref: "#/components/parameters/RunSearch" },
+  { $ref: "#/components/parameters/RunFields" },
   {
     name: "unread",
     in: "query",
@@ -241,6 +220,9 @@ const runReadResponses = {
           modelCredentialId: null,
           connection_overrides: null,
           dependency_overrides: null,
+          origin_run_id: null,
+          origin_chat_session_id: null,
+          origin_tool_call_id: null,
           user_name: "Pierre",
           end_user_name: null,
           api_key_name: null,
@@ -441,6 +423,9 @@ const canonicalRunsPaths = {
                 modelCredentialId: "mpc_8h2k4m6n",
                 connection_overrides: null,
                 dependency_overrides: null,
+                origin_run_id: null,
+                origin_chat_session_id: null,
+                origin_tool_call_id: null,
                 user_name: null,
                 end_user_name: null,
                 api_key_name: null,
@@ -488,7 +473,7 @@ const canonicalRunsPaths = {
         },
         "409": {
           description:
-            "Concurrent request with the same Idempotency-Key still in flight, the organization's deletion is reserved so no new work is admitted (`org_deleting`), the `rerun_from` run belongs to a different agent (`rerun_agent_mismatch`), the `rerun_from` run's input carried an inline `data:` file whose bytes were materialized and are not replayable (`rerun_inline_input_unavailable` — re-send the file in `input`, preferably as an `upload://` reference), or a declared integration blocks the launch (`missing_integration_connection` — one `errors[]` item per integration, `must_choose_connection` items carrying `candidate_connections`; what does not block is a 201 `warnings[]` item, see LaunchWarnings), or `model_credential_required` (the model has no organization credential and the caller holds no personal credential that serves it)",
+            "Concurrent request with the same Idempotency-Key still in flight, the organization's deletion is reserved so no new work is admitted (`org_deleting`), the `rerun_from` run belongs to a different agent (`rerun_agent_mismatch`), the `rerun_from` run's input carried an inline `data:` file whose bytes were materialized and are not replayable (`rerun_inline_input_unavailable` — re-send the file in `input`, preferably as an `upload://` reference), or a declared integration blocks the launch (`missing_integration_connection` — one `errors[]` item per integration, `must_choose_connection` items carrying `candidate_connections`; what does not block is a 201 `warnings[]` item, see LaunchWarnings), or `model_credential_required` (the model has no organization credential and the caller holds no personal credential that serves it), or `sandbox_backend_missing` (the run would carry an integration that runs locally, `@appstrate/sandbox` among them — bound to a connection, or needing none, and active in the space — and this instance has no sandbox backend; judged once its connections resolve, before any credential is decrypted, no run is created; a non-required one the run starts without needs no sandbox)",
           headers: REQUEST_ID_ONLY_HEADERS,
           content: connectionConflictContent,
         },
@@ -567,6 +552,7 @@ const canonicalRunsPaths = {
         },
         { $ref: "#/components/parameters/RunStatusFilter" },
         { $ref: "#/components/parameters/RunSearch" },
+        { $ref: "#/components/parameters/RunFields" },
       ],
       responses: {
         "200": runListPage,
@@ -796,6 +782,9 @@ const canonicalRunsPaths = {
                 modelCredentialId: "mpc_8h2k4m6n",
                 connection_overrides: null,
                 dependency_overrides: null,
+                origin_run_id: null,
+                origin_chat_session_id: null,
+                origin_tool_call_id: null,
                 user_name: null,
                 end_user_name: null,
                 api_key_name: null,
@@ -1128,7 +1117,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Get a run in any space of the organization",
       description:
-        "One run, in whichever space of the organization holds it — `GET /api/runs/{id}` without naming the space, with the same body, the same `?wait` long-poll and the same rule, judged in the run's own space: where the caller holds `runs:read-all` there every run, where they hold `runs:read` only their own runs, and `input` is `null` on a registered agent's run where they lack `agents:read` there. The run carries its `spaceId`; every act on it (cancel, logs, read state) goes to its single-space route in that space. 404, the same as for an unknown id, for a run in a space the caller does not reach or may not read there. " +
+        "One run, in whichever space of the organization holds it — `GET /api/runs/{id}` without naming the space, with the same body, the same `?wait` long-poll and the same rule, judged in the run's own space: where the caller holds `runs:read-all` there every run, where they hold `runs:read` only their own runs, and `input` is `null` on a registered agent's run where they lack `agents:read` there. The run carries its `spaceId`; every act on it (cancel, transcript, read state) goes to its single-space route in that space. 404, the same as for an unknown id, for a run in a space the caller does not reach or may not read there. " +
         ORG_READ_REACH,
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
@@ -1138,45 +1127,36 @@ const canonicalRunsPaths = {
       responses: runReadResponses,
     },
   },
-  "/api/runs/{id}/logs": {
+  "/api/runs/{id}/transcript": {
     get: {
-      operationId: "getRunLogs",
+      operationId: "getRunTranscript",
       tags: ["Runs"],
-      summary: "Get run logs",
+      summary: "Get a run's transcript",
       description:
-        'Get persisted log entries for a run, wrapped in the standard list envelope `{ object: "list", data, hasMore }`. Pass `?since=<id>` to receive only entries with `id > since` — the cursor used by the CLI\'s polling tail to bound per-poll payload growth, and the pagination cursor when combined with `?limit=`. Pass `?level=` to filter by minimum severity (`level=info` skips debug breadcrumbs). `limit` defaults to 1000 when omitted — the response is never unbounded; when more entries follow, `hasMore` is `true` and an RFC 5988 `Link: <…?since=<lastId>>; rel="next"` response header points at the next page. `id` is a monotonic int64 (one sequence across all runs, so consecutive entries of a run are not contiguous); invalid `since`/`level`/`limit` values fall back to the default rather than 400 so a stale cursor never breaks a polling tail. Rate-limited to 120/min per identity. Note: tool-result payloads inside `data` are truncated at write time by the runner (default 2048 bytes, operator-tunable via `TOOL_RESULT_BYTE_LIMIT`) — entries already persisted truncated cannot be recovered by this endpoint.',
+        "One page of the run's transcript, in order, wrapped in the standard list envelope `{ object: \"list\", data, hasMore }`: the system instructions its model was given (one `system` message, first), the user message that launched it (its task), the assistant messages, the tool messages and the steps the platform recorded. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel=\"next\"` header points at the next page. Entry ids increase along a transcript but are not contiguous (one sequence across every transcript). The same entries stream live on `GET /api/realtime/transcript?runId=`. A caller without `agents:read` in the run's space is not given the `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is given the `system` or `user` message, a reader of its content included, whereas `input` stays served to one. A reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task. Rate-limited to 120/min per identity.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
         {
-          name: "since",
+          name: "after",
           in: "query",
           required: false,
-          schema: { type: "integer", format: "int64", minimum: 0 },
+          schema: { type: "string", pattern: "^(0|[1-9][0-9]{0,15})$" },
           description:
-            'Return only log entries with `id > since`. Used by the CLI\'s `appstrate run` remote polling loop to fetch incremental tails without re-shipping the full history each poll, and as the cursor in the `Link; rel="next"` pagination header.',
-        },
-        {
-          name: "level",
-          in: "query",
-          required: false,
-          schema: { type: "string", enum: ["debug", "info", "warn", "error"] },
-          description:
-            "Minimum severity to include (`debug < info < warn < error`). `level=info` returns info, warn and error entries. Defaults to `debug` (everything).",
+            "Return only the entries after this entry id. Anything but a non-negative integer is a 400.",
         },
         {
           name: "limit",
           in: "query",
           required: false,
-          schema: { type: "integer", minimum: 1, maximum: 1000, default: 1000 },
-          description:
-            'Maximum number of entries to return. Defaults to 1000 when omitted. When more entries follow, the response carries a `Link; rel="next"` header whose URL re-uses `since` as the cursor — page with it to read longer histories.',
+          schema: { type: "integer", minimum: 1, maximum: 1000, default: 200 },
+          description: "Maximum number of entries to return. Defaults to 200.",
         },
       ],
       responses: {
         "200": {
-          description: "Log entries (list envelope)",
+          description: "Transcript entries (list envelope)",
           headers: {
             ...STD_RESPONSE_HEADERS,
             Link: { $ref: "#/components/headers/Link" },
@@ -1192,12 +1172,12 @@ const canonicalRunsPaths = {
                   object: { type: "string", enum: ["list"] },
                   data: {
                     type: "array",
-                    items: { $ref: "#/components/schemas/RunLog" },
+                    items: { $ref: "#/components/schemas/TranscriptEntry" },
                   },
                   hasMore: {
                     type: "boolean",
                     description:
-                      'True when more entries follow the current page (the server caps each page at `limit`, default 1000) — the `Link; rel="next"` header carries the next page\'s URL.',
+                      'True when more entries follow this page — the `Link; rel="next"` header carries the next page\'s URL.',
                   },
                 },
               },
@@ -1206,7 +1186,7 @@ const canonicalRunsPaths = {
         },
         "400": {
           $ref: "#/components/responses/ValidationError",
-          description: "`limit` outside its declared range (`param` names it).",
+          description: "`after` or `limit` malformed or out of range (`param` names it).",
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
@@ -1274,6 +1254,9 @@ const canonicalRunsPaths = {
                 modelCredentialId: null,
                 connection_overrides: null,
                 dependency_overrides: null,
+                origin_run_id: null,
+                origin_chat_session_id: null,
+                origin_tool_call_id: null,
                 user_name: "Pierre",
                 end_user_name: null,
                 api_key_name: null,
@@ -1321,12 +1304,13 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Create a remote-backed run (caller executes the agent)",
       description:
-        "Create a run whose agent process runs on the caller's host (CLI, GitHub Action, self-hosted runner) instead of inside a platform container. Returns ephemeral HMAC-signed sink credentials the caller plugs into `HttpSink` to stream `RunEvent`s back via `POST /api/runs/{id}/events`. The secret is returned exactly once and is never retrievable afterwards. Status lifecycle (`pending` → `running` → terminal) flows through the signed-event ingestion routes. Matches the quota/rate-limit gates of classic runs: `per_org_global_rate_per_min` and `max_concurrent_per_org` both apply.\n\nA remote runner addresses one connection per integration (its `api_call` tool carries no connection argument), so a run whose connection cascade binds several connections to an integration is refused with `409 missing_integration_connection` carrying one `remote_binds_one_connection` item per such integration (`field: integrations.<id>`): name one in `connection_overrides` or pick one with a member pin (a set an admin pin or an enforced org default imposes is bound whole and no override or member pin narrows it: only an admin changes it), or run the agent on the platform.\n\n**Permission:** `agents:run`; an `inline` source (a manifest the body carries) also requires `agents:write`. A caller missing either half is refused an `inline` source with `403 inline_run_not_allowed_in_space` (carrying `active_in_spaces`), the same refusal as `POST /api/runs/inline`; a `registry` source asks `agents:run` alone and keeps the plain `403 forbidden`." +
+        "Create a run whose agent process runs on the caller's host (CLI, GitHub Action, self-hosted runner) instead of inside a platform container. Returns ephemeral HMAC-signed sink credentials the caller plugs into `HttpSink` to stream `RunEvent`s back via `POST /api/runs/{id}/events`. The secret is returned exactly once and is never retrievable afterwards. Status lifecycle (`pending` → `running` → terminal) flows through the signed-event ingestion routes. Matches the quota/rate-limit gates of classic runs: `per_org_global_rate_per_min` and `max_concurrent_per_org` both apply.\n\nThe runner states the event protocol it speaks in `Appstrate-Runner-Protocol`, on this request and on every call to the run's sink (events, finalize, heartbeat, run MCP server); a missing or different version is refused with `400 runner_protocol_mismatch`, here before any run is created. The fix is `appstrate self-update`.\n\nA remote runner addresses one connection per integration (its `api_call` tool carries no connection argument), so a run whose connection cascade binds several connections to an integration is refused with `409 missing_integration_connection` carrying one `remote_binds_one_connection` item per such integration (`field: integrations.<id>`): name one in `connection_overrides` or pick one with a member pin (a set an admin pin or an enforced org default imposes is bound whole and no override or member pin narrows it: only an admin changes it), or run the agent on the platform.\n\n**Permission:** `agents:run`; an `inline` source (a manifest the body carries) also requires `agents:write`. A caller missing either half is refused an `inline` source with `403 inline_run_not_allowed_in_space` (carrying `active_in_spaces`), the same refusal as `POST /api/runs/inline`; a `registry` source asks `agents:run` alone and keeps the plain `403 forbidden`." +
         inlineDependencyAuthorization,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/AppstrateVersion" },
         { $ref: "#/components/parameters/IdempotencyKey" },
+        { $ref: "#/components/parameters/RunnerProtocol" },
       ],
       requestBody: {
         required: true,
@@ -1592,6 +1576,7 @@ const canonicalRunsPaths = {
           schema: { type: "string" },
           description: "`v1,<base64 hmac-sha256>`. Space-separated lists supported for rotation.",
         },
+        { $ref: "#/components/parameters/RunnerProtocolSink" },
       ],
       requestBody: {
         required: true,
@@ -1668,6 +1653,7 @@ const canonicalRunsPaths = {
         { name: "webhook-id", in: "header", required: true, schema: { type: "string" } },
         { name: "webhook-timestamp", in: "header", required: true, schema: { type: "string" } },
         { name: "webhook-signature", in: "header", required: true, schema: { type: "string" } },
+        { $ref: "#/components/parameters/RunnerProtocolSink" },
       ],
       requestBody: {
         required: true,
@@ -1779,6 +1765,7 @@ const canonicalRunsPaths = {
         { name: "webhook-id", in: "header", required: true, schema: { type: "string" } },
         { name: "webhook-timestamp", in: "header", required: true, schema: { type: "string" } },
         { name: "webhook-signature", in: "header", required: true, schema: { type: "string" } },
+        { $ref: "#/components/parameters/RunnerProtocolSink" },
       ],
       requestBody: {
         required: false,
@@ -1805,241 +1792,13 @@ const canonicalRunsPaths = {
             },
           },
         },
-        "401": runSinkUnauthorized,
-        "404": runSinkNotFound,
-        "410": runSinkGone,
-        "503": { $ref: "#/components/responses/EncryptionKeyUnavailable" },
-        "429": { $ref: "#/components/responses/RateLimited" },
-      },
-    },
-  },
-  "/api/runs/{id}/workspace": {
-    get: {
-      operationId: "fetchRunWorkspace",
-      "x-appstrate-space": { kind: "organization" },
-      tags: ["Runs"],
-      summary: "Fetch the run bundle archive (HMAC)",
-      description:
-        "Fetched by the agent runtime at startup to self-provision its `/workspace`. Returns the AFPS bundle (`agent-package.afps` = manifest + prompt + skills; itself a ZIP) verbatim — small and constant; the agent writes it straight to its workspace root. Input files are NOT bundled here; the agent fetches them separately and streams each to disk (`GET /api/runs/{id}/files`). This pull-based delivery means workspace correctness no longer depends on a shared run volume's driver (a tmpfs-backed `local` volume is not shared between the seed helper and the agent). Same Standard Webhooks HMAC auth as the event routes: the signature covers the empty GET body. A 404 means no bundle was provisioned, which the runtime treats as a fatal provisioning fault (the platform always uploads the agent package).",
-      parameters: [
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
-        { name: "webhook-id", in: "header", required: true, schema: { type: "string" } },
-        { name: "webhook-timestamp", in: "header", required: true, schema: { type: "string" } },
-        { name: "webhook-signature", in: "header", required: true, schema: { type: "string" } },
-      ],
-      security: [],
-      responses: {
-        "200": {
-          description: "Bundle archive (ZIP)",
-          content: {
-            "application/zip": {
-              schema: { type: "string", format: "binary" },
-            },
-          },
-        },
-        "401": runSinkUnauthorized,
-        "404": {
-          description: "`not_found` — no run with this id, or no workspace was provisioned for it.",
-          content: problemContent,
-        },
-        "410": runSinkGone,
-        "503": { $ref: "#/components/responses/EncryptionKeyUnavailable" },
-        "429": { $ref: "#/components/responses/RateLimited" },
-      },
-    },
-  },
-  "/api/runs/{id}/files": {
-    get: {
-      operationId: "fetchRunFilesManifest",
-      "x-appstrate-space": { kind: "organization" },
-      tags: ["Runs"],
-      summary: "List the run's input files (HMAC)",
-      description:
-        "Fetched by the agent runtime to enumerate the input files it must provision. Returns the manifest of files the run carries; the agent then fetches each via `GET /api/runs/{id}/files/{workspace_name}` and writes it to `workspace/files/<workspace_name>`. Each entry carries `name` (the file's human display name) and `workspace_name` (the unique single-segment filename to write on disk — the platform disambiguates colliding display names, e.g. `report.pdf`, `report-2.pdf`, so two files never overwrite each other). Same Standard Webhooks HMAC auth as the workspace route. A 404 means the run carries no input files (the common case), which the runtime treats as an empty file set — not a fault. A 400 `duplicate_file_name` means the stored manifest is malformed (two identical workspace names).",
-      parameters: [
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
-        { name: "webhook-id", in: "header", required: true, schema: { type: "string" } },
-        { name: "webhook-timestamp", in: "header", required: true, schema: { type: "string" } },
-        { name: "webhook-signature", in: "header", required: true, schema: { type: "string" } },
-      ],
-      security: [],
-      responses: {
-        "200": {
-          description: "Files manifest",
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                required: ["files"],
-                properties: {
-                  files: {
-                    type: "array",
-                    items: runFileManifestEntry,
-                  },
-                },
-              },
-            },
-          },
-        },
-        "400": {
-          description: "`duplicate_file_name` — the stored manifest has colliding workspace names",
-          content: problemContent,
-        },
-        "401": runSinkUnauthorized,
-        "404": {
-          description: "`not_found` — no run with this id, or it carries no input files.",
-          content: problemContent,
-        },
-        "410": runSinkGone,
-        "503": { $ref: "#/components/responses/EncryptionKeyUnavailable" },
-        "429": { $ref: "#/components/responses/RateLimited" },
-      },
-    },
-    post: {
-      operationId: "publishRunFile",
-      "x-appstrate-space": { kind: "organization" },
-      tags: ["Runs"],
-      summary: "Publish an agent-produced file (HMAC, streaming)",
-      description:
-        "Posted by the agent runtime — via the runner's `publish_file` tool or the end-of-run `outputs/` sweep — to store a file the agent produced as a durable `agent_output` file attached to the run. The raw file bytes are the request body (streamed straight to storage, up to `FILE_MAX_BYTES`, 100 MiB by default); metadata is carried in the `X-File-Name` and `Content-Type` headers. Same Standard Webhooks HMAC auth as the other run routes, verified over an EMPTY body (the bytes stream unbuffered; integrity is the returned sha256). Enforced synchronously: the per-file cap and per-run output budget cut the stream mid-flight (413, deleting any partial object); the org storage quota returns 403. Idempotent for sweep retries: an identical (run, sha256, name) upload returns the existing file with 200 instead of storing it twice. Requires the run to be `running` (409 `run_not_running` otherwise). Each `webhook-id` is single-use: because the signature covers an empty body, replaying a captured header set with different bytes is refused with 409 `message_replayed` (the runtime signs a fresh id per attempt, so retries are unaffected).",
-      parameters: [
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
-        {
-          name: "X-File-Name",
-          in: "header",
-          required: true,
-          schema: { type: "string" },
-          description:
-            "Display name for the file, percent-encoded with `encodeURIComponent` (an HTTP header value cannot carry a raw non-ASCII filename). The server decodes it strictly and returns 400 on a malformed encoding, then sanitises the decoded name (path separators, control characters and `..` collapsed, 255 chars max). A request without it is a 400.",
-        },
-        {
-          name: "Content-Type",
-          in: "header",
-          required: true,
-          schema: { type: "string" },
-          description: "MIME type of the file bytes.",
-        },
-        { name: "webhook-id", in: "header", required: true, schema: { type: "string" } },
-        { name: "webhook-timestamp", in: "header", required: true, schema: { type: "string" } },
-        { name: "webhook-signature", in: "header", required: true, schema: { type: "string" } },
-      ],
-      requestBody: {
-        required: true,
-        content: {
-          "application/octet-stream": {
-            schema: { type: "string", format: "binary" },
-          },
-        },
-      },
-      security: [],
-      responses: {
-        "201": {
-          description: "File stored",
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                required: ["id", "uri", "name", "mime", "size", "sha256"],
-                properties: {
-                  id: { type: "string" },
-                  uri: { type: "string", description: "`appfile://<id>` durable URI." },
-                  name: { type: "string" },
-                  mime: { type: "string" },
-                  size: { type: "integer" },
-                  sha256: { type: "string" },
-                },
-              },
-            },
-          },
-        },
-        "200": {
-          description:
-            "Idempotent replay — an identical (run, sha256, name) file already existed; the existing file is returned.",
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                required: ["id", "uri", "name", "mime", "size", "sha256"],
-                properties: {
-                  id: { type: "string" },
-                  uri: { type: "string" },
-                  name: { type: "string" },
-                  mime: { type: "string" },
-                  size: { type: "integer" },
-                  sha256: { type: "string" },
-                },
-              },
-            },
-          },
-        },
         "400": {
           description:
-            "X-File-Name missing or not a valid percent-encoded filename / Content-Type header missing / empty body",
+            "`runner_protocol_mismatch` — a remote run's runner sent no `Appstrate-Runner-Protocol`, or not this platform's.",
           content: problemContent,
         },
         "401": runSinkUnauthorized,
-        "403": {
-          description:
-            "`storage_limit_exceeded` — the write would overrun the organization's storage limit.",
-          content: problemContent,
-        },
         "404": runSinkNotFound,
-        "409": {
-          description:
-            "`run_not_running` — the run is not in `running` state. Or `message_replayed` — this " +
-            "`webhook-id` was already used for this run. Because the HMAC is verified over an " +
-            "EMPTY body, one captured header set would otherwise authenticate an unbounded " +
-            "number of DIFFERENT bodies inside the timestamp tolerance (distinct bytes defeat " +
-            "the (run, sha256, name) dedup), each spending the org quota and the run's file " +
-            "budget. The id is therefore single-use for `REMOTE_RUN_REPLAY_WINDOW_SECONDS`. " +
-            "The runtime signs a fresh `webhook-id` on every attempt, so retries are unaffected.",
-          content: problemContent,
-        },
-        "410": runSinkGone,
-        "503": { $ref: "#/components/responses/EncryptionKeyUnavailable" },
-        "413": {
-          description:
-            "`payload_too_large` — the file exceeds the per-file cap " +
-            "(`FILE_MAX_BYTES`) or the run's total output budget; the stream is cut " +
-            "mid-flight and any partial object deleted. Or `file_count_exceeded` — the run " +
-            "already holds `RUN_MAX_FILES` files. Distinct codes so a client can tell " +
-            '"one file too big" from "too many files".',
-          content: problemContent,
-        },
-        "429": { $ref: "#/components/responses/RateLimited" },
-      },
-    },
-  },
-  "/api/runs/{id}/files/{name}": {
-    get: {
-      operationId: "fetchRunFile",
-      "x-appstrate-space": { kind: "organization" },
-      tags: ["Runs"],
-      summary: "Fetch a single run input file (HMAC)",
-      description:
-        "Fetched by the agent runtime for each entry in the files manifest. The bytes are streamed straight from storage so neither the platform nor the agent buffers the whole file; the agent streams the response body to `files/{name}` on disk. Same Standard Webhooks HMAC auth as the workspace route. A 404 on a file the manifest listed is a fatal provisioning fault.",
-      parameters: [
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
-        { name: "name", in: "path", required: true, schema: { type: "string" } },
-        { name: "webhook-id", in: "header", required: true, schema: { type: "string" } },
-        { name: "webhook-timestamp", in: "header", required: true, schema: { type: "string" } },
-        { name: "webhook-signature", in: "header", required: true, schema: { type: "string" } },
-      ],
-      security: [],
-      responses: {
-        "200": {
-          description: "File bytes",
-          content: {
-            "application/octet-stream": {
-              schema: { type: "string", format: "binary" },
-            },
-          },
-        },
-        "401": runSinkUnauthorized,
-        "404": {
-          description: "`not_found` — no run with this id, or no input file of that name.",
-          content: problemContent,
-        },
         "410": runSinkGone,
         "503": { $ref: "#/components/responses/EncryptionKeyUnavailable" },
         "429": { $ref: "#/components/responses/RateLimited" },
@@ -2106,12 +1865,13 @@ const canonicalRunsPaths = {
       summary: "Run MCP server of a remote run (HMAC)",
       description:
         RUN_TOOLS_MCP_DESCRIPTION +
-        " Mounted here for the host executing a remote run. Same Standard Webhooks HMAC auth as the event routes, keyed on the run's sink secret: the signature covers the exact request body bytes, and each `webhook-id` is single-use (a replay answers 409 `message_replayed`). It holds as long as the sink is open, whatever the caller's session. A platform-origin run answers 404 (its sidecar serves these tools on `/internal/mcp`).",
+        " Mounted here for the host executing a remote run. Same Standard Webhooks HMAC auth as the event routes, keyed on the run's sink secret: the signature covers the exact request body bytes, and each `webhook-id` is single-use (a replay answers 409 `message_replayed`). It holds as long as the sink is open, whatever the caller's session. A platform-origin run answers 404 (the platform's own run loop calls these tools in-process).",
       parameters: [
         { name: "id", in: "path", required: true, schema: { type: "string" } },
         { name: "webhook-id", in: "header", required: true, schema: { type: "string" } },
         { name: "webhook-timestamp", in: "header", required: true, schema: { type: "string" } },
         { name: "webhook-signature", in: "header", required: true, schema: { type: "string" } },
+        { $ref: "#/components/parameters/RunnerProtocolSink" },
       ],
       security: [],
       requestBody: jsonRpcRequestBody,

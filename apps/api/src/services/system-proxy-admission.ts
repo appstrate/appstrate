@@ -111,7 +111,8 @@ export async function enforceSystemProxyAdmission(args: {
   //
   //   - `run-preflight-gates.ts` admits a run LAUNCH once (every run, whatever
   //     its credential source or execution plane). A platform-origin run's
-  //     inference then flows through the sidecar, never `/api/llm-proxy`.
+  //     inference then flows through its own mount (`/internal/llm-proxy`) or
+  //     straight to its subscription, never `/api/llm-proxy`.
   //   - This seam admits ONE raw proxy call, a distinct billable unit that
   //     mints its own `llm_usage` row (`source='proxy'`). It is never the
   //     continuation of the launch the preflight gate admitted.

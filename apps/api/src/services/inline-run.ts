@@ -14,6 +14,7 @@
  * catalog queries. Collisions are prevented by the 128-bit UUID payload.
  */
 
+import type { LaunchOrigin } from "@appstrate/core/module";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
@@ -129,7 +130,7 @@ export function buildShadowLoadedPackage(
  * A run only receives a file when the manifest declares a file input field
  * AND the `appfile://` URI is passed through the top-level `input` in THAT
  * field — the platform then streams the file into the workspace under
- * `files/` (the directory `runtime-pi/provision.ts` creates). An `appfile://`
+ * `files/` (where `packages/runner-pi/src/workspace-files.ts` places a run's input files). An `appfile://`
  * URI merely pasted into the sub-agent's prompt text — or dropped into a
  * non-file input field — is inert: the runtime has no way to fetch it, so the
  * run launches against dead URIs and the sub-agent silently sees nothing. The chat model has been observed doing exactly this.
@@ -377,13 +378,25 @@ export async function triggerInlineRun(params: {
   /** Parsed run input (file fields resolved) from `parseRequestInput`. */
   parsed: ParsedInput;
   apiKeyId?: string;
-  /** W3C `traceparent` of the spawning request — forwarded to the runtime. */
+  /** What launched the run in-process (`dispatchOrigin`). */
+  launchOrigin?: LaunchOrigin;
+  /** W3C `traceparent` of the spawning request — the parent of the run's execution span. */
   traceparent?: string;
 }): Promise<{ runId: string; packageId: string }> {
   // Before the shadow package below: nothing may be written while run capacity is starting.
   assertRunCapacityReady();
-  const { orgId, spaceId, actor, payerUserId, runId, preflight, parsed, apiKeyId, traceparent } =
-    params;
+  const {
+    orgId,
+    spaceId,
+    actor,
+    payerUserId,
+    runId,
+    preflight,
+    parsed,
+    apiKeyId,
+    launchOrigin,
+    traceparent,
+  } = params;
   const { manifest, prompt, modelIdOverride, launchOverrides } = preflight;
 
   // `parseRequestInput` already collapses an effectively-empty input to
@@ -431,6 +444,7 @@ export async function triggerInlineRun(params: {
       generationConfigOverride: parsed.generationConfigOverride ?? null,
       spaceId,
       apiKeyId,
+      launchOrigin,
       launchOverrides,
       traceparent,
       // The preflight's own memo, already seeded with the PINNED integration

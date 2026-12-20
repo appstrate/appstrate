@@ -3,28 +3,35 @@
 /**
  * A registry of fire-and-forget promises that graceful shutdown must still
  * await: `track` registers one until it settles, `drain` awaits every tracked
- * promise (including ones registered while draining) up to a cap.
+ * promise (including ones registered while draining) up to a cap. A promise
+ * tracked under a key can also be awaited on its own: `drain(timeoutMs, key)`.
  */
 export interface InFlightRegistry {
-  /** Register `promise` until it settles; returns it unchanged. */
-  track<T>(promise: Promise<T>): Promise<T>;
+  /** Register `promise` until it settles, under `key` when given; returns it unchanged. */
+  track<T>(promise: Promise<T>, key?: string): Promise<T>;
   size(): number;
-  /** `pending` = promises awaited; `drained` = false when the cap fired first. */
-  drain(timeoutMs: number): Promise<{ pending: number; drained: boolean }>;
+  /**
+   * Await the tracked promises (only those tracked under `key` when given).
+   * `pending` = promises awaited; `drained` = false when the cap fired first.
+   */
+  drain(timeoutMs: number, key?: string): Promise<{ pending: number; drained: boolean }>;
 }
 
 export function createInFlightRegistry(): InFlightRegistry {
-  const inFlight = new Set<Promise<unknown>>();
+  /** Each tracked promise, with the key it was tracked under (`null`: none). */
+  const inFlight = new Map<Promise<unknown>, string | null>();
+  const tracked = (key: string | undefined): Promise<unknown>[] =>
+    [...inFlight].filter(([, k]) => key === undefined || k === key).map(([promise]) => promise);
   return {
-    track(promise) {
-      inFlight.add(promise);
+    track(promise, key) {
+      inFlight.set(promise, key ?? null);
       // Both branches: a rejected `finally` chain would be an unhandled rejection.
       const untrack = () => void inFlight.delete(promise);
       promise.then(untrack, untrack);
       return promise;
     },
     size: () => inFlight.size,
-    async drain(timeoutMs) {
+    async drain(timeoutMs, key) {
       let awaited = 0;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeout = new Promise<"timeout">((resolve) => {
@@ -32,8 +39,7 @@ export function createInFlightRegistry(): InFlightRegistry {
         timer.unref?.();
       });
       try {
-        while (inFlight.size > 0) {
-          const pending = [...inFlight];
+        for (let pending = tracked(key); pending.length > 0; pending = tracked(key)) {
           awaited += pending.length;
           const outcome = await Promise.race([
             Promise.allSettled(pending).then(() => "settled" as const),

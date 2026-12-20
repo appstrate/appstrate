@@ -72,6 +72,7 @@ import {
 import { notFound } from "./lib/errors.ts";
 import { markFallback } from "./lib/route-requirements.ts";
 import { getPlatformOperations, registerPlatformApp } from "./lib/platform-app.ts";
+import { setInProcessRunTransport } from "./services/run-launcher/run-transport.ts";
 import { apiVersion } from "./middleware/api-version.ts";
 import { idempotencyGuard } from "./middleware/idempotency-guard.ts";
 import { requestDone } from "./middleware/request-done.ts";
@@ -158,7 +159,7 @@ app.get("/api/docs", swaggerUI({ url: "/api/openapi.json" }));
 // not need to ship the repo-root markdown file.
 const LLMS_TXT = `# Appstrate
 
-> Open-source platform for running autonomous AI agents in sandboxed Docker containers. This instance exposes a REST API documented in OpenAPI 3.1; the \`appstrate\` CLI is the recommended control plane for AI coding agents.
+> Open-source platform for running autonomous AI agents, with a sandboxed workspace (Docker containers or a Firecracker microVM) for the ones that execute code. This instance exposes a REST API documented in OpenAPI 3.1; the \`appstrate\` CLI is the recommended control plane for AI coding agents.
 
 ## Control this instance from a coding agent
 
@@ -441,6 +442,11 @@ app.get("/*", markFallback(createSpaFallbackHandler(buildAppConfigScript)));
 // documented operation onto its route and throws on one no route serves, so a
 // spec/route mismatch refuses the boot. In-process dispatch reads it too.
 registerPlatformApp(app);
+// An in-process run reaches its llm-proxy through this app, never over a socket.
+setInProcessRunTransport({
+  platform: async (request) => app.fetch(request),
+  provider: (request) => fetch(request),
+});
 
 // Start server — bind 0.0.0.0 so both IPv4 and IPv6 clients can connect
 export default {

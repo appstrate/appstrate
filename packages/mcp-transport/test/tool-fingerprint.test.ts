@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@modelcontextprotocol/client";
 import { toolDefinitionFingerprint } from "../src/tool-fingerprint.ts";
 
 const base: Tool = {
@@ -68,9 +68,9 @@ describe("toolDefinitionFingerprint", () => {
         _meta: { ui: 1, "dev.appstrate/integration": { id: "x" } },
       }),
     ).toBe(withMeta);
-    expect(toolDefinitionFingerprint({ ...base, _meta: { "dev.appstrate/api-call": true } })).toBe(
-      fp,
-    );
+    expect(
+      toolDefinitionFingerprint({ ...base, _meta: { "dev.appstrate/integration": { id: "x" } } }),
+    ).toBe(fp);
   });
 
   it("ignores icons and other extra fields", () => {

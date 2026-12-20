@@ -183,6 +183,7 @@ function seedRuns(
       undefined,
       undefined,
       undefined,
+      undefined,
       limit,
     );
   qc.setQueryData(key(undefined, 1), page(latest));
@@ -304,9 +305,10 @@ describe("« Activer » / « Désactiver » (spec §6.2)", () => {
       { readSpace },
     );
 
-  it("switches on the working space's placement where it is off, never where it runs", () => {
-    // Atelier holds it switched off; Studio runs it.
-    expect(placementProbe(false, "spc_a")).toContain("|activate|");
+  it("leaves « Activer » to the page's band where it is off, never offered where it runs", () => {
+    // Atelier holds it switched off: the band (`PackageOffHereAlert`) carries « Activer », the
+    // menu does not repeat it. Studio runs it.
+    expect(placementProbe(false, "spc_a")).not.toContain("|activate|");
     expect(placementProbe(false, "spc_b")).not.toContain("|activate|");
   });
 

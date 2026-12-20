@@ -20,7 +20,7 @@ import { credentialRevision } from "./integration-connections.ts";
 import { readIntegrationManifestForConnect } from "./integration-service.ts";
 import { refreshConnectionCredential } from "./integration-token-refresh.ts";
 import { listModelProviders } from "./model-providers/registry.ts";
-import { resolveOAuthTokenForSidecar } from "./model-providers/token-resolver.ts";
+import { resolveOAuthModelProviderToken } from "./model-providers/token-resolver.ts";
 
 const SCAN_QUEUE_NAME = "credential-refresh-scan";
 const SCAN_SCHEDULER_ID = "credential-refresh-scan";
@@ -194,7 +194,7 @@ async function claimModelCredentials(limit: number, now: Date): Promise<string[]
 /** The resolver is non-forced: it honours the lead and throws the 410 on a flagged credential. */
 async function refreshModelCredential(id: string, refused: Set<string>): Promise<void> {
   try {
-    await resolveOAuthTokenForSidecar(id);
+    await resolveOAuthModelProviderToken(id);
     logger.info("credential_refresh_model_ok", { credentialId: id });
   } catch (err) {
     if (

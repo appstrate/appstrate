@@ -29,15 +29,11 @@ import {
   TEST_OAUTH_MODEL_ID,
   TEST_OAUTH_PROVIDER_ID,
 } from "../../helpers/test-oauth-provider.ts";
-import {
-  createFakeOrchestrator,
-  waitForRunPipelineSettled,
-} from "../../helpers/run-connection-fixtures.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
 import { createOrgModel, setDefaultModel } from "../../../src/services/org-models.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
 
 const app = getTestApp(); // boots the model and provider registries
 
@@ -48,11 +44,9 @@ describe("schedule payer — organization credentials only", () => {
 
   beforeAll(() => {
     seedTestModelProviders();
-    _setOrchestratorForTesting(createFakeOrchestrator());
   });
 
   afterAll(() => {
-    _setOrchestratorForTesting(null);
     seedTestModelProviders();
   });
 

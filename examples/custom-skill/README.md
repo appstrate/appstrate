@@ -1,17 +1,17 @@
 # Custom Skill Example
 
-Demonstrates how to create a minimal Appstrate skill that extends the Pi Coding Agent with custom tools.
+Demonstrates how to create a minimal Appstrate skill: instructions the agent reads, with a companion file beside them.
 
 ## What is a Skill?
 
-A skill is a package that adds capabilities to the AI agent during agent runs. Skills are defined by a `SKILL.md` file (with YAML frontmatter) and one or more TypeScript extension files. At runtime, skills are injected into the agent container at `.pi/skills/{id}/`.
+A skill is a package of instructions the AI agent reads during agent runs. Skills are defined by a `SKILL.md` file (with YAML frontmatter) and the companion files it references. At run time, a skill's files are placed in the run's workspace at `.pi/skills/{id}/` when the run has one; otherwise the agent reads them by URI with its `read_resource` tool.
 
 ## File Structure
 
 ```
 custom-skill/
   SKILL.md       # Skill definition with YAML frontmatter
-  skill.ts       # Extension implementing the tool
+  skill.ts       # Companion file shipped beside SKILL.md
 ```
 
 ## How It Works
@@ -30,9 +30,9 @@ custom-skill/
      Use when the user asks for word statistics.
    ```
 
-2. **`skill.ts`** exports an extension factory compatible with the Pi Coding Agent SDK (`@earendil-works/pi-coding-agent`). The `execute` function receives tool call parameters and returns a result.
+2. **`skill.ts`** is a companion file: it is shipped with the skill and placed beside `SKILL.md`, where the agent can read it. The platform does not load it as a Pi extension, so it adds no tool: a run's tools come from its integrations.
 
-3. When an agent runs, the platform injects skill files into the agent container. The agent discovers available skills and can call their tools based on the agent prompt context.
+3. When an agent runs, the platform lists the available skills in the agent's prompt with each `description`, and the agent reads a skill's `SKILL.md` when the task calls for it.
 
 ## Packaging
 

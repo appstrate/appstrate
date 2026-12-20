@@ -5,7 +5,7 @@
 
 import { bumpVersion, compareVersionsDesc, isValidVersion } from "@appstrate/core/semver";
 import { CONNECTION_META_KEY } from "@appstrate/core/integration";
-import { getSource, setAllowUndeclaredTools } from "../components/integration-editor/utils";
+import { getSource } from "../components/integration-editor/utils";
 import type { paths } from "../api/schema";
 import { fileTextOperation, packageUpdateBody } from "./package-file-drafts";
 import {
@@ -347,16 +347,14 @@ export function docsChoice(state: {
 }
 
 /**
- * The draft save before the publish: the version, the tools choice, the identity the server
- * proposes where the draft's is empty, and the server's instructions as `INTEGRATION.md`. Trusting
- * every tool declares `allow_undeclared_tools`; the default declares nothing, so each tool the
- * server lists is reviewed in each space before an agent runs it. Declaring a tool trusts it by
- * name for good, which is why the wizard declares none.
+ * The draft save before the publish: the version, the identity the server proposes where the
+ * draft's is empty, and the server's instructions as `INTEGRATION.md`. It declares no tool: each
+ * tool the server lists follows the organization's admission rule, while declaring one would trust
+ * it by name for good.
  */
 export function toolsPublishBody(
   draft: Record<string, unknown>,
   choice: {
-    trustAll: boolean;
     version: string;
     /** The identity read's manifest; absent when it could not be read. */
     proposed?: Record<string, unknown>;
@@ -366,7 +364,7 @@ export function toolsPublishBody(
 ) {
   const identified = choice.proposed ? mergeServerIdentity(draft, choice.proposed).manifest : draft;
   return packageUpdateBody({
-    manifest: { ...setAllowUndeclaredTools(identified, choice.trustAll), version: choice.version },
+    manifest: { ...identified, version: choice.version },
     operations: choice.instructions
       ? [fileTextOperation(INTEGRATION_DOC, choice.instructions)]
       : choice.removeDocs

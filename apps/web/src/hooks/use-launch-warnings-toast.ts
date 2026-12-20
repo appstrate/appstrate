@@ -9,10 +9,12 @@ import { authStore } from "../stores/auth-store";
 import { useIntegrationNames } from "./use-integrations";
 import { useRowSpaceGrants } from "./use-permissions";
 import { useCanReach } from "./use-can-reach";
+import { useAppConfig } from "./use-app-config";
 import { splitPackageRef } from "../lib/package-paths";
 import {
   connectActionHref,
   launchWarningsToast,
+  skillScriptsToast,
   connectActionHelps,
   launchReadinessSpace,
   warnedIntegrationIds,
@@ -24,7 +26,7 @@ import { useCurrentOrgId, useCurrentSpaceId, useStudioPath } from "./use-scope";
 
 /**
  * Toasts which integrations a launch or schedule write starts without, once their names are
- * known (fire-and-forget). "Connecter" opens the agent's Configuration › Connexions in the launch's
+ * known (fire-and-forget), and which skills' scripts its runs cannot execute. "Connecter" opens the agent's Configuration › Connexions in the launch's
  * space (`connectActionHref`), when the tab can connect or choose there (readiness'
  * `can_add_connection`: the space may block member connections). `spaceId`: the space the launch or
  * schedule write named, `null` the working one.
@@ -35,6 +37,7 @@ export function useLaunchWarningsToast() {
   const integrationNames = useIntegrationNames();
   const grants = useRowSpaceGrants();
   const canReach = useCanReach();
+  const { localIntegrations } = useAppConfig().features;
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const workingSpaceId = useCurrentSpaceId();
@@ -61,6 +64,8 @@ export function useLaunchWarningsToast() {
     warnings: readonly LaunchWarning[],
     spaceId: string | null,
   ) => {
+    const skills = skillScriptsToast(warnings, localIntegrations);
+    if (skills) toast.warning(skills.message, { description: skills.description });
     // Checked first: a launch without warnings costs no name lookup.
     const integrationIds = warnedIntegrationIds(warnings);
     if (integrationIds.length === 0) return;

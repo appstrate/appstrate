@@ -3,7 +3,7 @@ title: Run Liveness and Timeouts
 description: How the platform detects runs that never started, stalled or ran out of time, and how it finishes them.
 ---
 
-A run that nobody watches can hang forever: a container that never boots, a model call that never returns, a remote runner that lost its network. Appstrate watches every run, platform-managed or remote, and always brings it to a terminal status.
+A run that nobody watches can hang forever: a sandbox that never boots, a model call that never returns, a remote runner that lost its network. Appstrate watches every run, platform-managed or remote, and always brings it to a terminal status.
 
 There is no way to pause a run and resume it later. A run is `pending`, `running`, or finished (see [Runs](/features/runs)).
 
@@ -16,7 +16,7 @@ Liveness is checked in two phases, the same split as a Kubernetes `startupProbe`
 | **Boot**  | Did the runner ever show up?    | `RUN_BOOT_DEADLINE_SECONDS`   | 300 s   |
 | **Stall** | Did a running runner go silent? | `RUN_STALL_THRESHOLD_SECONDS` | 60 s    |
 
-**Boot.** Until the runner emits its first event, the platform is still provisioning (pulling an image, creating the sandbox, starting the process). It vouches for the runner during this time, so a slow start is not mistaken for a crash. Each run gets a boot deadline (`boot_deadline_at`). A run that has not produced a first event by then fails with an error saying it never started executing.
+**Boot.** Until the runner emits its first event, the platform is still provisioning (waiting for a run slot, creating the sandbox when the run needs one, pulling an image). It vouches for the runner during this time, so a slow start is not mistaken for a crash. Each run gets a boot deadline (`boot_deadline_at`). A run that has not produced a first event by then fails with an error saying it never started executing.
 
 **Stall.** After the first event, the runner owns its liveness. It sends a heartbeat every `RUN_HEARTBEAT_INTERVAL_SECONDS` (15 s), and every event it streams counts as a heartbeat too. If the last heartbeat is older than the stall threshold, the run fails with its own error message. Keep the threshold at least three times the heartbeat interval.
 
@@ -43,7 +43,7 @@ A [remote run](/features/runs#remote-runs) streams signed events to a short-live
 ## Restarts and shutdown
 
 - On shutdown the API stops accepting new launches and waits up to 30 seconds for in-flight runs. While it waits it still serves what those runs send: model calls, events and the final result (Preview).
-- A run outlives a restart as long as its runner keeps reaching the API. At boot the platform fails only the runs a previous process left `running` or `pending` whose heartbeat is older than `RUN_STALL_THRESHOLD_SECONDS`, and cleans up their sandboxes.
+- A run the platform hosts does not outlive its process: on shutdown the platform fails the runs it still hosts or queues ("The platform stopped before this run finished"). A remote run outlives a restart as long as its runner keeps reaching the API. At boot the platform fails only the runs a previous process left `running` or `pending` whose heartbeat is older than `RUN_STALL_THRESHOLD_SECONDS`, and cleans up their sandboxes.
 - On Docker, the containers, network and volume of a run that finished under a different process than the one that launched it are removed within about two minutes (Preview).
 
 ## Operating it

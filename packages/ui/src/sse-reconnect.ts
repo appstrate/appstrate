@@ -7,9 +7,15 @@
  * a reconnection (a `429` past the per-principal stream cap, a `503` while the server drains)
  * closes for good and shows neither the status nor its `Retry-After`, and Safari reconnects one on
  * its own schedule.
+ *
+ * A stream that ends (a run's transcript, once the run is over) says so with a last frame named
+ * `end` ({@link SSE_END_EVENT}): the follow stops there, without reconnecting.
  */
 
 import { parseSseFrames, type SseFrame } from "@appstrate/core/sse";
+
+/** The name of a stream's last frame: what it streams is complete, nothing follows. */
+export const SSE_END_EVENT = "end";
 
 const BASE_DELAY_MS = 1000;
 const MAX_DELAY_MS = 30_000;
@@ -77,8 +83,8 @@ export interface SseStreamHandlers {
 }
 
 /**
- * Follow the SSE stream at `url` until `signal` aborts or the server refuses it (a 4xx other than
- * 429, or a 2xx that is not `text/event-stream`). Between attempts it waits {@link streamBackoff},
+ * Follow the SSE stream at `url` until `signal` aborts, the server refuses it (a 4xx other than
+ * 429, or a 2xx that is not `text/event-stream`) or it sends its `end` frame (handed to `onFrame`). Between attempts it waits {@link streamBackoff},
  * at least the stream's last `retry:` or the refusal's `Retry-After`. Resolves when it stops.
  */
 export async function followSseStream(
@@ -125,6 +131,10 @@ export async function followSseStream(
         for (const frame of frames) {
           if (frame.retry !== undefined) backoff.atLeast(frame.retry);
           handlers.onFrame(frame);
+          if (frame.event === SSE_END_EVENT) {
+            await reader.cancel().catch(() => {});
+            return "complete" as const;
+          }
         }
       }
     } finally {
@@ -136,7 +146,7 @@ export async function followSseStream(
   // A throw is retried like an ended stream.
   while (!signal.aborted) {
     const outcome = await connectOnce().catch(() => "failed" as const);
-    if (signal.aborted || outcome === "refused") return;
+    if (signal.aborted || outcome === "refused" || outcome === "complete") return;
     handlers.onRetry?.();
     await backoff.wait();
   }

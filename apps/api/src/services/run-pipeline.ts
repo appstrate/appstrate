@@ -5,20 +5,21 @@
  * Used by both the POST /run route and the scheduler's triggerScheduledRun.
  */
 
+import type { LaunchOrigin } from "@appstrate/core/module";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { logger } from "../lib/logger.ts";
 import {
   buildRunContext,
-  recordDroppedIntegrations,
-  recordDroppedGenerationSettings,
-  recordModelFallback,
+  droppedIntegrationSteps,
+  droppedGenerationSettingSteps,
+  modelFallbackSteps,
   type DroppedGenerationSetting,
   ModelNotConfiguredError,
   ModelCredentialMissingError,
 } from "./run-context-builder.ts";
 import type { DroppedIntegration, UnavailableSelectedTool } from "./integration-spawn-resolver.ts";
 import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
-import { createRun, appendRunLog, recordRunUnavailableTools } from "./state/runs.ts";
+import { createRun, recordRunUnavailableTools } from "./state/runs.ts";
 import { materializeRunUploads, type PendingUploadMaterialization } from "./files.ts";
 import { requireBoundModel, resolveModelCascade } from "./org-models.ts";
 import { loadCredentialBinding } from "./model-providers/credentials.ts";
@@ -28,7 +29,9 @@ import { validateAgentReadiness } from "./agent-readiness.ts";
 import { versionRefOf } from "./agent-version-resolver.ts";
 import {
   resolveRunConnectionsOrError,
+  sandboxMissingFor,
   type LaunchOverrides,
+  type ServedWithoutConnection,
 } from "./integration-connection-resolver.ts";
 import {
   assertIntegrationVersionsResolved,
@@ -37,14 +40,18 @@ import {
   type ResolvedIntegrationVersionMap,
 } from "./integration-service.ts";
 import { assertDependencyOverrideKeysDeclared } from "../lib/launch-schemas.ts";
-import type { ResolvedConnectionMap, RunIntegrationUnbound } from "@appstrate/core/integration";
+import {
+  type ResolvedConnectionMap,
+  type RunIntegrationUnbound,
+} from "@appstrate/core/integration";
 import { parseScopedName } from "@appstrate/core/naming";
 import type { ModelCost } from "@appstrate/core/module";
 import { mintSinkCredentials } from "../lib/mint-sink-credentials.ts";
 import { encrypt } from "@appstrate/connect";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import { getEnv } from "@appstrate/env";
-import { getOrchestrator } from "./orchestrator/index.ts";
+import { assertSandboxBackend } from "./orchestrator/sandbox-backends.ts";
+import { IN_PROCESS_PLATFORM_ORIGIN } from "./run-launcher/run-transport.ts";
 import { assertRunCapacityReady } from "./orchestrator/agent-runtime-readiness.ts";
 import { ApiError, type ResolutionFieldError } from "../lib/errors.ts";
 import type { LoadedPackage } from "../types/index.ts";
@@ -53,6 +60,7 @@ import type { ConnectOfferPolicy } from "../lib/connect-offer-policy.ts";
 import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
 import type { FileReference } from "./run-launcher/types.ts";
 import { preflightGateApiError, runPreflightGates } from "./run-preflight-gates.ts";
+import { skillScriptWarnings } from "./skill-scripts-warning.ts";
 import type { RunSize } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { runWithSpan } from "@appstrate/core/telemetry";
@@ -135,6 +143,8 @@ interface RunPipelineParams {
   spaceId: string;
   /** API key ID that triggered the run (if auth via API key). */
   apiKeyId?: string;
+  /** What launched the run in-process (`dispatchOrigin`); absent for every HTTP caller. */
+  launchOrigin?: LaunchOrigin;
   /**
    * The resolver's launch-override layer: the caller's per-integration
    * connection sets for THIS run (`run_override`, persisted on
@@ -143,9 +153,9 @@ interface RunPipelineParams {
    */
   launchOverrides?: LaunchOverrides | null;
   /**
-   * W3C `traceparent` to seed the run-execution trace tree with. Forwarded
-   * into the runtime so its outbound traffic becomes child spans of the
-   * platform's trace. Routes resolve this via `runTraceparent(c)`, which
+   * W3C `traceparent` to seed the run-execution trace tree with: the parent
+   * of the run's `appstrate.run.execute` span, which the run's loop runs
+   * inside. Routes resolve this via `runTraceparent(c)`, which
    * honors `OTEL_TRUST_INCOMING_TRACE`: the inbound header only when trusted,
    * otherwise the in-process SERVER span. Background runners (scheduler) leave
    * it unset.
@@ -214,6 +224,11 @@ export async function resolveRunPreflight(params: {
   connectOffers?: ConnectOfferPolicy | null;
   /** Request paths only, like `connectOffers`: forwarded to readiness verbatim. */
   launchSpaces?: LaunchSpacesLookup;
+  /**
+   * The run executes on a remote runner (`POST /api/runs/remote`), which has a workspace of its
+   * own: no `skill_scripts_need_sandbox`.
+   */
+  remoteRunner?: true;
   noServeWithoutConnection?: boolean;
 }): Promise<ResolutionFieldError[]> {
   const { agent, spaceId, orgId, actor } = params;
@@ -267,7 +282,7 @@ export async function resolveRunPreflight(params: {
     manifestCache: params.manifestCache,
   });
 
-  return validateAgentReadiness({
+  const warnings = await validateAgentReadiness({
     agent,
     versionRef: params.versionRef,
     orgId,
@@ -279,6 +294,16 @@ export async function resolveRunPreflight(params: {
     ...(params.launchSpaces ? { launchSpaces: params.launchSpaces } : {}),
     noServeWithoutConnection: params.noServeWithoutConnection,
   });
+  if (params.remoteRunner) return warnings;
+  return [
+    ...warnings,
+    ...(await skillScriptWarnings({
+      agentManifest: agent.manifest as Record<string, unknown>,
+      orgId,
+      dependencyOverrides: params.dependencyOverrides ?? null,
+      manifestCache,
+    })),
+  ];
 }
 
 /** The manifest memo seeded with the pinned integration manifests — see `resolveRunPreflight`. */
@@ -472,7 +497,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   // Its warnings repeat the preflight's; the run records them as `integrationsUnbound`.
   let resolvedConnections: ResolvedConnectionMap | null = null;
   let integrationsUnbound: RunIntegrationUnbound[] | undefined;
-  let servedWithoutConnection: string[] = [];
+  let servedWithoutConnection: ServedWithoutConnection[] = [];
   let connectionsMs = 0;
   // An actor-less run leaves the connection snapshot null (nothing to pin).
   // Scheduled actor-less runs that declare integrations never reach here —
@@ -502,10 +527,26 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     servedWithoutConnection = outcome.servedWithoutConnection;
   }
 
+  // A local integration the run carries has its tools in a sandbox: on an instance with no
+  // sandbox backend the run is refused here, before any write or credential decrypt. The refusals
+  // a member or an administrator can fix come first: a connection (the cascade above, which also
+  // decides what the run carries) and the organization's model (`model_not_configured`, raised by
+  // `buildRunContext`). A local integration the run starts without (nothing to bind, switched off
+  // in the space) needs no sandbox.
+  if (
+    modelCascade &&
+    (await sandboxMissingFor(
+      agent.manifest as Record<string, unknown>,
+      { resolved: resolvedConnections },
+      manifestCache,
+    ))
+  ) {
+    assertSandboxBackend();
+  }
+
   // --- Step 3: Build run context ---
   let context;
   let plan;
-  let agentPackage: Buffer | null;
   let versionLabel: string | null;
   let versionRef: string;
   let modelLabel: string;
@@ -513,8 +554,8 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   let modelCost: ModelCost | null;
   let generationConfig: ModelGenerationSettings;
   let runSize: RunSize;
-  // Declared integrations this run will start WITHOUT. Persisted as run logs
-  // after `createRun` below — the `run_logs.run_id` FK forbids writing them
+  // Declared integrations this run will start WITHOUT. Persisted as `warning` steps
+  // after `createRun` below — the `transcript_entries.run_id` FK forbids writing them
   // any earlier.
   let droppedIntegrations: DroppedIntegration[];
   let unavailableTools: UnavailableSelectedTool[];
@@ -526,7 +567,6 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     ({
       context,
       plan,
-      agentPackage,
       versionLabel,
       versionRef,
       modelLabel,
@@ -599,22 +639,14 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     throw err;
   }
 
-  // --- Step 4: Mint sink credentials ---
-  // Every run — platform and remote — uses the same signed-event
-  // protocol. The container reads `APPSTRATE_SINK_URL` +
-  // `APPSTRATE_SINK_SECRET` from its env and POSTs CloudEvents back;
-  // the platform's event-ingestion pipeline is the single writer.
-  //
-  // The base URL comes from the orchestrator — `APP_URL` is a public
-  // hostname meant for OAuth redirects and CLI clients, not for
-  // container-to-platform traffic. Docker orchestrator resolves to the
-  // platform's Docker-network hostname (bridge-internal, survives
-  // container renames); process orchestrator resolves to loopback.
+  // --- Step 4: Mint the run's sink secret ---
+  // Every run — platform and remote — goes through the same event ingestion, which opens a
+  // run's sink from its row: the loop this process hosts reaches it in-process
+  // (`openInProcessEventSink`), so only the secret is kept, never the URLs.
   const env = getEnv();
-  const sinkBaseUrl = await getOrchestrator().resolvePlatformApiUrl();
   const sinkCredentials = mintSinkCredentials({
     runId,
-    appUrl: sinkBaseUrl,
+    appUrl: IN_PROCESS_PLATFORM_ORIGIN,
     ttlSeconds: env.REMOTE_RUN_SINK_DEFAULT_TTL_SECONDS,
   });
 
@@ -648,6 +680,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         generationConfig,
         generationConfigOverride: params.generationConfigOverride ?? null,
         apiKeyId,
+        launchOrigin: params.launchOrigin,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
         dependencyOverrides: params.dependencyOverrides ?? null,
@@ -711,40 +744,17 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     totalMs: Date.now() - pipelineStart,
   });
 
-  // Platform-written progress breadcrumb — first feedback the run page can
-  // render, streamed live over the same run_logs pg_notify → SSE path the
-  // container's own breadcrumbs use (same type/event/level combo). Emitted
-  // right after the row exists so the UI shows something well before the
-  // container's first event (~1.3 s later). Best-effort: a failed breadcrumb
-  // must never fail the run.
-  void appendRunLog(
-    { orgId },
-    runId,
-    "progress",
-    "progress",
-    "run created · starting containers",
-    { platform: true },
-    "info",
-  ).catch((err) => {
-    logger.warn("failed to append platform progress log (run created)", {
-      runId,
-      error: getErrorMessage(err),
-    });
-  });
-
-  // Degradation marker — one run log per integration the agent declared but
-  // the run starts without (`warn`; `info` when a layer chose none), and
-  // per stored generation setting the model
-  // refuses. Without it a degraded run is indistinguishable from a healthy
-  // one: an agent that chose not to call a tool, a setting that took effect.
-  // Awaited (not fire-and-forget like the breadcrumbs above) so the marker is
-  // ordered BEFORE the container's own logs; it is the empty-array no-op on
-  // every healthy run, and it swallows its own write failures, so it can
-  // neither slow down nor fail a normal kickoff.
-  await recordDroppedIntegrations({ orgId }, runId, droppedIntegrations, integrationsUnbound);
+  // Degradation markers — one `warning` step per integration the agent declared but the run
+  // starts without (`warn`; `info` when a layer chose none), per stored generation setting the
+  // model refuses, and for a model pin that no longer loads. Without them a degraded run is
+  // indistinguishable from a healthy one. The loop stores them right after the message that
+  // launches the run, so its transcript opens on that message.
+  const launchSteps = [
+    ...droppedIntegrationSteps(droppedIntegrations, integrationsUnbound),
+    ...droppedGenerationSettingSteps(modelLabel, droppedGenerationSettings),
+    ...modelFallbackSteps(modelLabel, unavailablePinnedModelId),
+  ];
   await recordRunUnavailableTools(orgId, runId, unavailableTools);
-  await recordDroppedGenerationSettings({ orgId }, runId, modelLabel, droppedGenerationSettings);
-  await recordModelFallback({ orgId }, runId, modelLabel, unavailablePinnedModelId);
 
   // --- Step 6: Fire-and-forget execution ---
   executeAgentInBackground({
@@ -754,10 +764,9 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     agent,
     context,
     plan,
-    agentPackage,
     modelSource,
-    sinkCredentials,
     integrationsUnbound,
+    launchSteps,
   }).catch((err) => {
     logger.error("Unhandled error in background run", {
       runId,

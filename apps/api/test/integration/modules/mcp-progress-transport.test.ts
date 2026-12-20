@@ -7,7 +7,7 @@
  * other call keeps the plain JSON response.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -21,13 +21,15 @@ import {
 } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import {
-  createFakeOrchestrator,
   inlineAgentManifest,
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
+import {
+  setInProcessRunTransport,
+  type InProcessRunTransport,
+} from "../../../src/services/run-launcher/run-transport.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -76,31 +78,40 @@ function sseResult(text: string): JsonRpcEnvelope {
   return results[0]!;
 }
 
-// Runs exit only when the test opens the gate, so a tool call can be held
-// mid-wait; the rest of the fake orchestrator is inert.
-let openGate: () => void = () => {};
-let gate: Promise<void> = Promise.resolve();
-function holdRuns(): void {
-  gate = new Promise<void>((resolve) => {
-    openGate = resolve;
+let restoreSystemPackages: () => void;
+let restoreTransport: () => void = () => {};
+
+/**
+ * Holds the hosted loop of the run this test launches on its first model request, until
+ * `release`; the request is then refused, which ends the run at once. `reached` settles when the
+ * loop is held.
+ */
+function holdRunAtFirstModelCall() {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let arrived!: () => void;
+  const reached = new Promise<void>((resolve) => (arrived = resolve));
+  const previous: InProcessRunTransport = setInProcessRunTransport({
+    platform: async () => {
+      arrived();
+      await released;
+      return Response.json({ error: { message: "refused once released" } }, { status: 400 });
+    },
+    provider: (request) => previous.provider(request),
   });
+  restoreTransport = () => {
+    release();
+    setInProcessRunTransport(previous);
+    restoreTransport = () => {};
+  };
+  return { reached, release };
 }
 
-let restoreSystemPackages: () => void;
-
-beforeAll(() => {
-  _setOrchestratorForTesting({
-    ...createFakeOrchestrator(),
-    async waitForExit() {
-      await gate;
-      return 0;
-    },
-  });
-});
-
-afterAll(() => {
-  _setOrchestratorForTesting(null);
-});
+/** True when `text` carries a JSON-RPC result or error among its complete events. */
+const hasResult = (text: string) =>
+  sseMessages(text.slice(0, text.lastIndexOf("\n\n") + 1)).some(
+    (m) => m.result !== undefined || m.error !== undefined,
+  );
 
 beforeEach(async () => {
   await truncateAll();
@@ -112,7 +123,7 @@ beforeEach(async () => {
 
 // Launched runs are fire-and-forget: let them land before the next truncate.
 afterEach(async () => {
-  openGate();
+  restoreTransport();
   await waitForRunPipelineSettled();
   restoreSystemPackages();
 });
@@ -154,9 +165,9 @@ describe("mcp transport: SSE only when progress is asked for", () => {
 
 describe("mcp transport: progress on the wire", () => {
   // Waits one real heartbeat (15 s) on purpose: fake timers would stall the run pipeline.
-  it("streams the heartbeat's notifications/progress, with the caller's token, before the result", async () => {
+  it("streams the heartbeat's notifications/progress, with the caller's token, while the run is held", async () => {
     await seedDefaultOrgModel(ctx);
-    holdRuns();
+    const hold = holdRunAtFirstModelCall();
     const res = await app.request(
       mcpPath(headers),
       toolCall(
@@ -169,25 +180,30 @@ describe("mcp transport: progress on the wire", () => {
     const reader = res.body!.getReader();
     const decoder = new TextDecoder();
     let text = "";
-    // Complete events only: a chunk may end mid-line.
-    const hasBeat = () =>
-      sseMessages(text.slice(0, text.lastIndexOf("\n\n") + 1)).some(
-        (m) => m.method === "notifications/progress",
+    // The heartbeat's own line, not the launch notice sent at once. Complete events only: a
+    // chunk may end mid-line.
+    const isBeat = (m: ReturnType<typeof sseMessages>[number]) =>
+      m.method === "notifications/progress" &&
+      String((m as { params?: { message?: unknown } }).params?.message).startsWith(
+        "Waiting for run",
       );
+    const hasBeat = () => sseMessages(text.slice(0, text.lastIndexOf("\n\n") + 1)).some(isBeat);
 
-    // The run is held, so the first beat necessarily precedes the result.
+    await hold.reached;
+    // The run is held: the stream may carry its open comment and beats, never the result.
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
       text += decoder.decode(chunk.value, { stream: true });
       if (hasBeat()) break;
     }
     expect(hasBeat()).toBe(true);
-    openGate();
+    expect(hasResult(text)).toBe(false);
+    hold.release();
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
       text += decoder.decode(chunk.value, { stream: true });
     }
 
     const messages = sseMessages(text);
-    const beatAt = messages.findIndex((m) => m.method === "notifications/progress");
+    const beatAt = messages.findIndex(isBeat);
     const resultAt = messages.findIndex((m) => m.result !== undefined || m.error !== undefined);
     expect(beatAt).toBeGreaterThanOrEqual(0);
     expect(resultAt).toBeGreaterThan(beatAt);
@@ -199,9 +215,9 @@ describe("mcp transport: progress on the wire", () => {
 });
 
 describe("mcp transport: a held run_and_wait over a real socket", () => {
-  it("sends the headers and a first byte while the run is still going, then the result", async () => {
+  it("sends the headers and a first byte while the run is held, then the result", async () => {
     await seedDefaultOrgModel(ctx);
-    holdRuns();
+    const hold = holdRunAtFirstModelCall();
     // A real socket: `app.request` hands back the Response object whatever
     // Bun would put on the wire, and Bun sends headers with the first chunk.
     const server = Bun.serve({ port: 0, fetch: app.fetch });
@@ -226,19 +242,29 @@ describe("mcp transport: a held run_and_wait over a real socket", () => {
       const reader = res.body!.getReader();
       const first = new TextDecoder().decode((await reader.read()).value);
       expect(first).toStartWith(SSE_OPEN);
+      await hold.reached;
+      // Held: progress may come, the result may not.
+      let text = first;
+      const until = Bun.sleep(500).then(() => null);
+      let next = reader.read();
+      for (let chunk = await Promise.race([next, until]); chunk;) {
+        if (chunk.done) break;
+        text += new TextDecoder().decode(chunk.value);
+        next = reader.read();
+        chunk = await Promise.race([next, until]);
+      }
+      expect(hasResult(text)).toBe(false);
 
       // Only now may the run end: the tool was still waiting on it, and the
       // server it runs in must have outlived the handler's return.
-      openGate();
-      let text = first;
-      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      hold.release();
+      for (let chunk = await next; !chunk.done; chunk = await reader.read()) {
         text += new TextDecoder().decode(chunk.value);
       }
       const data = toolData(sseResult(text));
       expect(data.done).toBe(true);
       expect(data.id as string).toStartWith("run_");
     } finally {
-      openGate();
       await server.stop(true);
     }
   }, 30_000);

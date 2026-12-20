@@ -40,6 +40,7 @@ function failedQuery(data: ListEnvelope<EnrichedRun> | undefined): QueryClient {
     undefined,
     undefined,
     undefined,
+    undefined,
     25,
   );
   if (data) queryClient.setQueryData(key, { pages: [data], pageParams: [undefined] });
@@ -80,5 +81,36 @@ describe("RunList inside one agent", () => {
     expect(html).toContain('data-column="run"');
     expect(html).toContain(">#42<");
     expect(html).not.toContain("bg-identity-");
+  });
+});
+
+describe("RunList narrowed by the runs page's filters", () => {
+  it("reads the list of the chosen agent and period", () => {
+    const queryClient = new QueryClient();
+    const key = paginatedRunsKeys.list(
+      TEST_ORG.id,
+      "spc_a",
+      `/agents/${PACKAGE_ID}/runs`,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "7d",
+      undefined,
+      undefined,
+      undefined,
+      25,
+    );
+    queryClient.setQueryData(key, {
+      pages: [
+        { object: "list", data: [makeRun({ packageId: PACKAGE_ID })], total: 1, hasMore: false },
+      ],
+      pageParams: [undefined],
+    });
+    const html = renderInSpace(<RunList agent={PACKAGE_ID} period="7d" />, {
+      queryClient,
+      spanning: false,
+    });
+    expect(html).toContain(RUN_HREF);
   });
 });

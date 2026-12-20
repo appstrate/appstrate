@@ -147,7 +147,7 @@ async function cliPrompt(
       unavailable,
       integrationIds,
     ),
-  );
+  ).systemPrompt;
 }
 
 describe("--report local run — integrations bound to none", () => {
@@ -196,7 +196,7 @@ describe("--report local run — integrations bound to none", () => {
           unavailableIntegrations: unavailableIntegrations(WARNINGS),
         },
       ),
-    );
+    ).systemPrompt;
     expect(prompt).toContain("## Unavailable Integrations");
     expect(prompt).toContain(`- **${GMAIL}**: no connection is bound to this run`);
     expect(prompt).not.toContain(`- **${NOTION}**`);

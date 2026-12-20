@@ -72,7 +72,7 @@ const CALLERS = [
     from: '"../lib/blob-download"',
     calls: [
       'parseAs: "blob", }), `${stripScope(scope)}-${name}-${version}.afps`',
-      'parseAs: "blob", }); approvedTools = result.response.headers.get(APPROVED_TOOLS_HEADER); return result; }, `${stripScope(scope)}-${name}.afps-bundle`',
+      'parseAs: "blob", }), `${stripScope(scope)}-${name}.afps-bundle`',
     ],
   },
   {
@@ -88,6 +88,12 @@ const CALLERS = [
      * file, or any anchor forging, still fails.
      */
     allowedObjectUrls: ["return data ? URL.createObjectURL(data) : null;"],
+  },
+  {
+    // The Journal's JSON export: the run's transcript entries, serialised by the page.
+    file: "../run-detail/run-execution-view.tsx",
+    from: '"../../lib/blob-download"',
+    calls: ["triggerBlobDownload(json, filename)"],
   },
 ] as const;
 

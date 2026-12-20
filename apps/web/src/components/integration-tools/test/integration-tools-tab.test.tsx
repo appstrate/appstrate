@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "bun:test";
+import type { IntegrationManifestView } from "@appstrate/shared-types";
+import { installThemeEnv } from "../../../test/theme-env.ts";
+import type { ToolPolicy } from "../../../lib/integration-tool-policy.ts";
+import { toolSnapshot, type ToolSnapshot } from "../../../lib/integration-tool-snapshot.ts";
+
+installThemeEnv();
+
+const { i18nReady } = await import("../../../i18n.ts");
+const { renderInOrganization } = await import("../../../test/render.tsx");
+const { IntegrationToolsTab } = await import("../integration-tools-tab.tsx");
+
+await i18nReady;
+
+type PolicyTool = ToolPolicy["tools"][number];
+const tool = (name: string, part: Partial<PolicyTool> = {}): PolicyTool => ({
+  name,
+  description: `Tool ${name}`,
+  status: "available",
+  organization_status: "available",
+  origin: "declared",
+  modified: false,
+  approval: null,
+  block: null,
+  ...part,
+});
+
+const POLICY: ToolPolicy = {
+  tool_admission: "review",
+  listed: [],
+  approvals: [],
+  blocks: [],
+  tools: [
+    tool("list_notes"),
+    tool("create_note", { status: "pending", organization_status: "pending", origin: "listed" }),
+  ],
+};
+
+const manifest = (auths: Record<string, unknown>) =>
+  ({ auths }) as unknown as IntegrationManifestView;
+
+const SNAPSHOT = {
+  summary: {
+    connection_id: null,
+    listed_at: "2026-12-15T10:00:00.000Z",
+    truncated: false,
+    added: 1,
+    missing: 0,
+    modified: 0,
+  },
+  connectionLabel: null,
+  refreshBlock: "unpublished",
+  readWithoutConnection: false,
+  refreshWithoutConnection: false,
+} as const;
+
+const tab = ({
+  decides,
+  oauth,
+  policy = POLICY,
+  snapshot = SNAPSHOT,
+  forkable = false,
+  edit,
+}: {
+  decides: boolean;
+  oauth: boolean;
+  policy?: ToolPolicy;
+  snapshot?: ToolSnapshot;
+  forkable?: boolean;
+  edit?: Record<string, unknown>;
+}) =>
+  renderInOrganization(
+    <IntegrationToolsTab
+      packageId="@acme/notes"
+      detail={{
+        manifest: manifest(oauth ? { oauth: { type: "oauth2" } } : {}),
+        allow_undeclared_tools: false,
+      }}
+      policy={policy}
+      remote
+      snapshot={snapshot}
+      decides={decides}
+      forkable={forkable}
+      edit={edit && { manifest: edit, onChange: () => {} }}
+    />,
+  );
+
+/** The draft: an OAuth auth, `list_notes` declared with a scope, `draft_only` declared bare. */
+const DRAFT = {
+  auths: { oauth: { type: "oauth2" } },
+  tools_policy: {
+    list_notes: { required_scopes: { oauth: ["notes.read"] } },
+    draft_only: {},
+  },
+};
+const menuOf = (name: string) => `aria-label="Actions pour ${name}"`;
+
+describe("IntegrationToolsTab", () => {
+  it("tells whoever decides that agents wait for their decision", () => {
+    const html = tab({ decides: true, oauth: false });
+    expect(html).toContain("avant votre décision");
+    expect(html).not.toContain("avant la décision de l’organisation");
+  });
+
+  it("tells a reader who does not decide that agents wait for the organization", () => {
+    const html = tab({ decides: false, oauth: false });
+    expect(html).toContain("avant la décision de l’organisation");
+    expect(html).not.toContain("avant votre décision");
+  });
+
+  it("states the listing, a truncated one with its warning, and why it cannot be read again", () => {
+    const html = tab({
+      decides: true,
+      oauth: false,
+      snapshot: { ...SNAPSHOT, summary: { ...SNAPSHOT.summary, truncated: true } },
+    });
+    expect(html).toContain("2 outils listés par le serveur");
+    expect(html).toContain('data-testid="integration-tool-snapshot-truncated"');
+    expect(html).toMatch(
+      /<button[^>]*disabled=""[^>]*data-testid="integration-tool-snapshot-refresh"/,
+    );
+    expect(html).toContain("Publiez une version de l’intégration pour pouvoir lire le serveur.");
+  });
+
+  it("shows scopes only for an integration with an OAuth auth", () => {
+    const plain = tab({ decides: true, oauth: false });
+    expect(plain).not.toContain("Scopes requis");
+    expect(plain).not.toContain('data-testid="tool-requested-scopes"');
+    const oauth = tab({ decides: true, oauth: true });
+    expect(oauth).toContain("Scopes requis");
+    expect(oauth).toContain('data-testid="tool-requested-scopes"');
+  });
+
+  it("lets the draft's writer declare and edit scopes: the draft's tools and its toolbar menu", () => {
+    const html = tab({ decides: true, oauth: true, edit: DRAFT });
+    expect(html).toContain('data-testid="integration-tools-draft-note"');
+    expect(html).not.toContain("allow-undeclared-tools");
+    // A tool only the draft declares, scopes the draft gives, a callable tool it gives none.
+    expect(html).toMatch(/data-testid="tool-status-draft_only"[^>]*>Brouillon</);
+    expect(html).toContain("notes.read");
+    expect(html).toContain('aria-label="Déclarer les scopes de draft_only"');
+    // Every row offers its scopes to edit; the toolbar keeps « Ajouter » and « Déclarer tous ».
+    for (const name of ["list_notes", "create_note", "draft_only"]) {
+      expect(html).toContain(menuOf(name));
+    }
+    expect(html).toContain("data-page-actions-trigger");
+  });
+
+  it("gives a reader of someone else's package the scopes to ask for, without editing them", () => {
+    const html = tab({ decides: true, oauth: true, forkable: true });
+    expect(html).toContain('data-testid="integration-tools-without-permission"');
+    expect(html).toContain("Leurs scopes se déclarent dans le package");
+    expect(html).not.toContain("integration-tools-without-permission-edit-");
+    expect(html).not.toContain('data-testid="integration-tools-draft-note"');
+  });
+
+  describe("a server read without a connection", () => {
+    const CONNECTION = "11111111-1111-4111-8111-111111111111";
+    const OAUTH = { auths: { oauth: { type: "oauth2" } } } as unknown as IntegrationManifestView;
+    /** The snapshot the sheet builds: a reader reaching `connections`, the last listing through `listedWith`. */
+    const snapshotOf = (
+      manifest: IntegrationManifestView,
+      listedWith: string | null,
+      connections: { id: string; label: string }[] = [],
+    ) =>
+      toolSnapshot(
+        {
+          active: true,
+          manifest,
+          tool_snapshot: { ...SNAPSHOT.summary, connection_id: listedWith },
+          auths: [{ connections }],
+        },
+        "available",
+        true,
+      )!;
+    const LINE = "Lu sans connexion : un compte connecté peut voir d’autres outils.";
+    const ANONYMOUS_HINT =
+      "La lecture se fait sans connexion, avec la dernière version publiée de l’intégration.";
+    const HINT = "La lecture se fait avec la dernière version publiée de l’intégration.";
+
+    it("says a listing was read without a connection, and that the next read is too", () => {
+      const html = tab({ decides: true, oauth: true, snapshot: snapshotOf(OAUTH, null) });
+      expect(html).toContain('data-testid="integration-tool-snapshot-without-connection"');
+      expect(html).toContain(LINE);
+      expect(html).toContain(ANONYMOUS_HINT);
+      expect(html).not.toContain(HINT);
+    });
+
+    it("says nothing new for an unauthenticated integration", () => {
+      const html = tab({
+        decides: true,
+        oauth: false,
+        snapshot: snapshotOf({} as IntegrationManifestView, null),
+      });
+      expect(html).not.toContain(LINE);
+      expect(html).not.toContain(ANONYMOUS_HINT);
+      expect(html).toContain(HINT);
+    });
+
+    it("names the connection of a connected listing, read again through it", () => {
+      const html = tab({
+        decides: true,
+        oauth: true,
+        snapshot: snapshotOf(OAUTH, CONNECTION, [{ id: CONNECTION, label: "Compte de Léa" }]),
+      });
+      expect(html).toContain("Via la connexion « Compte de Léa »");
+      expect(html).not.toContain(LINE);
+      expect(html).toContain(HINT);
+      expect(html).not.toContain(ANONYMOUS_HINT);
+    });
+  });
+});

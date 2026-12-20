@@ -93,6 +93,11 @@ import profileRouter from "../../src/routes/profile.ts";
 import invitationsRouter from "../../src/routes/invitations.ts";
 import { createOAuthClientMetadataRouter } from "../../src/routes/oauth-client-metadata.ts";
 import welcomeRouter from "../../src/routes/welcome.ts";
+import {
+  inProcessRunTransport,
+  setInProcessRunTransport,
+} from "../../src/services/run-launcher/run-transport.ts";
+import { SYNTHETIC_SUBSCRIPTION_MODEL_BASE_URLS } from "./test-oauth-provider.ts";
 
 import type { AppstrateModule } from "@appstrate/core/module";
 import type { AppEnv } from "../../src/types/index.ts";
@@ -110,6 +115,34 @@ interface GetTestAppOptions {
 }
 
 let cachedApp: Hono<AppEnv> | null = null;
+
+/** The transport this helper last handed in-process runs; `null` before the first app. */
+let composedTransport: ReturnType<typeof inProcessRunTransport> | null = null;
+
+/**
+ * What an in-process run of this test process travels on, as production composes it: its run
+ * llm-proxy is the test app, re-entered through `app.fetch`. A synthetic subscription provider
+ * answers a refusal the model client does not retry, so the run ends at once, as it would on a
+ * subscription that serves no such model; any other provider is the network.
+ *
+ * The transport is one per process, so each `getTestApp()` call hands it the app it returns: a
+ * run launched through an app built for an explicit module list re-enters that app, whichever
+ * file ran before in the same process. A transport a test set itself is left in place.
+ */
+function composeInProcessRuns(app: Hono<AppEnv>): void {
+  if (composedTransport !== null && inProcessRunTransport() !== composedTransport) return;
+  setInProcessRunTransport({
+    platform: async (request) => app.fetch(request),
+    provider: async (request) =>
+      SYNTHETIC_SUBSCRIPTION_MODEL_BASE_URLS.some((base) => request.url.startsWith(`${base}/`))
+        ? Response.json(
+            { error: { message: "a synthetic test provider serves no model" } },
+            { status: 404 },
+          )
+        : fetch(request),
+  });
+  composedTransport = inProcessRunTransport();
+}
 
 // Initialize boot-time singletons that core routes depend on.
 initSystemIntegrations(); // SYSTEM_INTEGRATIONS — empty array in test; tests seed via initSystemIntegrations([...])
@@ -163,7 +196,10 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
   // merged vocabulary the line above just registered.
   setPrincipalPermissionsProviders(collectPrincipalPermissions(extraModules));
 
-  if (!explicit && cachedApp) return cachedApp;
+  if (!explicit && cachedApp) {
+    composeInProcessRuns(cachedApp);
+    return cachedApp;
+  }
 
   const app = new Hono<AppEnv>();
 
@@ -352,5 +388,6 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
   );
 
   if (!explicit) cachedApp = app;
+  composeInProcessRuns(app);
   return app;
 }

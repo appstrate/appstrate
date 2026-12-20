@@ -18,7 +18,7 @@ It is intended to double as the rationale for a future ADR.
 ## 1. Isolation wall — the coupling is shallow
 
 The Pi SDK is **not** a cross-cutting dependency. It is confined to the agent
-runner and its container image. The platform core, the billing module,
+runner, `@appstrate/runner-pi`. The platform core, the billing module,
 and the published `@appstrate/core` library import it **zero** times.
 
 ```
@@ -27,31 +27,30 @@ packages/module-billing (billing)   → 0 pi-* imports
 packages/core (@appstrate/core)→ 0 pi-* imports
 ```
 
-Agent runs execute the SDK inside a sandboxed container, and credentials are
-mediated by the sidecar (see `SIDECAR.md`). The API process reaches pi-ai only
-through `@appstrate/runner-pi`: the model registry and pricing (`pi-model.ts`,
-below) and the in-process chat engine, whose per-turn credential store
-(`InMemoryCredentialStore`) comes from the barrel.
+Agent runs execute the SDK in the API process
+(`apps/api/src/services/run-launcher/in-process.ts`), and the API process reaches
+it only through `@appstrate/runner-pi`: the run loop, the model registry and
+pricing (`pi-model.ts`, below) and the in-process chat engine, whose per-turn
+credential store (`InMemoryCredentialStore`) comes from the barrel. One file
+outside the platform imports it directly: the server of the `@appstrate/sandbox`
+system integration (`scripts/system-packages/integration-sandbox-1.0.1/server/index.ts`)
+builds its terminal and file tools from `@earendil-works/pi-coding-agent`, and the
+guard below does not cover it.
 
-The entire import surface, after this hardening, is **four barrel files**, `pi-model.ts` and `pi-payload.ts`:
+The platform's import surface, after this hardening, is **two barrel files**, `pi-model.ts` and `pi-payload.ts`:
 
-| Package                | Barrel                             | Symbols consumed                                                                                                                                                                                                                                                                                                                                                                               |
-| ---------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@appstrate/runner-pi` | `packages/runner-pi/src/pi-sdk.ts` | `unsafeSchema`, `InMemoryCredentialStore` (values), plus `createAgentSession`, `DefaultResourceLoader`, `SessionManager`, `SettingsManager` through the `loadPiCodingAgentSdk()` dynamic loader; `ExtensionAPI`, `ExtensionFactory`, `ModelRuntime`, `Api`, `KnownApi`, `Model`, `Transport`, `Message`, `AgentSessionEvent`, `AssistantMessageEvent`, `Usage` (types)                         |
-| `runtime-pi` (image)   | `runtime-pi/pi-sdk.ts`             | `unsafeSchema` (value); `ExtensionAPI`, `ExtensionFactory`, `Api`, `Model` (types)                                                                                                                                                                                                                                                                                                             |
-| `runtime-pi` (sidecar) | `runtime-pi/sidecar/pi-sdk.ts`     | `streamSimple` from the five `pi-ai/api/*` protocol entrypoints, `builtinProviders` from `pi-ai/providers/all` and `normalizeContext` (values, wrapped as `streamBacking`); `Api`, `AssistantMessage`, `AssistantMessageEvent`, `AssistantMessageEventStream`, `Context`, `Model`, `SimpleStreamOptions`, `ThinkingLevel`, `ToolCall`, `TranscriptContext`, `Usage`, `PiMessagesEvent` (types) |
-| `@appstrate/cli`       | `apps/cli/src/lib/pi-sdk.ts`       | `Api`, `Model` (types)                                                                                                                                                                                                                                                                                                                                                                         |
+| Package                | Barrel                             | Symbols consumed                                                                                                                                                                                                                                                                                                                                                       |
+| ---------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@appstrate/runner-pi` | `packages/runner-pi/src/pi-sdk.ts` | `unsafeSchema`, `InMemoryCredentialStore` (values), plus `createAgentSession`, `DefaultResourceLoader`, `SessionManager`, `SettingsManager` through the `loadPiCodingAgentSdk()` dynamic loader; `ExtensionAPI`, `ExtensionFactory`, `ModelRuntime`, `Api`, `KnownApi`, `Model`, `Transport`, `Message`, `AgentSessionEvent`, `AssistantMessageEvent`, `Usage` (types) |
+| `@appstrate/cli`       | `apps/cli/src/lib/pi-sdk.ts`       | `Api`, `Model` (types)                                                                                                                                                                                                                                                                                                                                                 |
 
 Every other module imports these symbols from its package-local barrel, never
 from the SDK directly — except `packages/runner-pi/src/pi-model.ts`, which imports
 Pi's model registry (`pi-ai/providers/all`) and the root `calculateCost` /
 `getSupportedThinkingLevels` to build and price every platform `Model` from Pi's
 record. It stays off the barrel so only `@appstrate/runner-pi/pi-model` consumers
-load the registry: the agent container, the sidecar, the CLI and the API process
-on every boot (model catalog, ledger pricing). Measured cost: ~14 ms to import;
-the sidecar bundle grows 1.55 → 2.15 MB. The sidecar barrel is the one exception: it
-imports `pi-ai/providers/all` itself to dispatch through the registry's providers,
-at no extra load cost since the sidecar already loads `pi-model`.
+load the registry: the CLI and the API process on every boot (model catalog,
+ledger pricing). Measured cost: ~14 ms to import.
 
 `packages/runner-pi/src/pi-payload.ts` is the other file off the barrel: it imports
 `streamSimple` from `pi-ai/compat` to capture the request body Pi builds for a model,
@@ -76,8 +75,8 @@ single-vendor dependency:
 grep -rn '"@earendil-works/pi-' --include=package.json . | grep -v node_modules
 ```
 
-The seven manifests carrying the pin: `package.json` (root), `apps/api`,
-`apps/cli`, `runtime-pi`, `runtime-pi/sidecar`, `packages/runner-pi`
+The six manifests carrying the pin: `package.json` (root), `apps/api`,
+`apps/cli`, `sandbox/sidecar`, `packages/runner-pi`
 (peer + dev), `packages/afps-runtime` (peer, optional). Combined with the
 committed `bun.lock`
 (integrity hashes), this blocks **silent minor/patch bumps** of a single-author
@@ -90,14 +89,14 @@ one-line override for them too.
 
 ### Single swap point (barrel) + ESLint guard
 
-Because the SDK is imported only through the four `pi-sdk.ts` barrels,
+Because the SDK is imported only through the two `pi-sdk.ts` barrels,
 `pi-model.ts` and `pi-payload.ts`, swapping the implementation is a change to those files alone — no
 agent logic moves.
 
 A `no-restricted-imports` rule in `eslint.config.mjs` forbids any direct
 `@earendil-works/pi-*` import (the whole vendor family — including subpaths) outside
 the barrels (the barrels, `pi-model.ts` and `pi-payload.ts` are exempted via `ignores`). The guard covers every
-declared SDK consumer tree: `packages/runner-pi/src`, `runtime-pi`, `apps/cli/src`,
+declared SDK consumer tree: `packages/runner-pi/src`, `sandbox`, `apps/cli/src`,
 `apps/api/src`, and `packages/afps-runtime/src`. `afps-runtime` is SDK-agnostic and
 imports zero pi-\* symbols today, so it has no barrel — the guard simply keeps it
 that way (a future direct import there fails `bun run check`). This keeps the
@@ -112,9 +111,7 @@ last-match-wins would otherwise clobber core's workspace-independence rule.
 
 A barrel-completeness test (`test/supply-chain-barrels.test.ts`) asserts each
 barrel's value surface is actually reachable at runtime — a missing re-export is a
-runtime crash the lint guard cannot catch. The sidecar barrel does not re-export
-its vendor symbols verbatim (it folds them into `streamBacking`), so the test
-drives that dispatcher once per alias backing shape instead. The `apps/cli` barrel
+runtime crash the lint guard cannot catch. The `apps/cli` barrel
 is pure type-only and has no case there. Type-only re-exports are covered by `tsc`
 on the barrels' real consumers.
 
@@ -158,8 +155,8 @@ An instance that must not read it sets `MODEL_CATALOG_URL=off`.
 | ------------------------------------------ | --------------------------------------------------------------------------------------- |
 | Pin a new upstream version                 | 1 line per declaring `package.json` + `bun install` (lockfile diff reviewed)            |
 | Substitute a drop-in fork (same API)       | 1 `package.json` `overrides` entry (see below) — **0 source edits**                     |
-| Substitute a fork with API drift           | edit the 4 barrel files to adapt re-exports; agent logic untouched                      |
-| Replace the SDK entirely with a new runner | re-implement behind the 4 barrels + the `Runner` interface in `@appstrate/afps-runtime` |
+| Substitute a fork with API drift           | edit the 2 barrel files to adapt re-exports; agent logic untouched                      |
+| Replace the SDK entirely with a new runner | re-implement behind the 2 barrels + the `Runner` interface in `@appstrate/afps-runtime` |
 
 The realistic emergency case (compromised/yanked package, maintainer
 abandonment) is the **drop-in fork**: one `overrides` line, no code change.
@@ -204,11 +201,11 @@ Then:
 ```sh
 bun install            # re-resolves the tree against the override
 bun run check          # tsc + eslint guard + prettier + verify:openapi
-bun test               # runner-pi / runtime-pi / cli suites
+bun test               # runner-pi / cli suites
 ```
 
 The fork must keep the symbols listed in the barrel table above. If the fork's
-API drifts, adapt the four `pi-sdk.ts` barrels (re-map names, wrap shapes) —
+API drifts, adapt the two `pi-sdk.ts` barrels (re-map names, wrap shapes) —
 that is the only place the rest of the codebase touches the SDK.
 
 For a fully air-gapped posture (vendored tarball or registry mirror), pair option

@@ -11,6 +11,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { _resetCacheForTesting } from "@appstrate/env";
 import { buildAppConfig, isSmtpConfigured } from "../../../src/lib/app-config.ts";
+import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
 
 const KEYS = [
   "AUTH_BOOTSTRAP_OWNER_EMAIL",
@@ -228,22 +229,24 @@ describe("isSmtpConfigured", () => {
 });
 
 describe("buildAppConfig — localIntegrations", () => {
-  const saved = process.env.RUN_ADAPTER;
-  afterEach(() => {
-    if (saved === undefined) delete process.env.RUN_ADAPTER;
-    else process.env.RUN_ADAPTER = saved;
-    _resetCacheForTesting();
-  });
+  const saved = process.env.SANDBOX_ADAPTER;
 
-  it("is false under the process adapter, which cannot isolate a runner", () => {
-    process.env.RUN_ADAPTER = "process";
+  function configure(adapter: string | undefined): void {
+    if (adapter === undefined) delete process.env.SANDBOX_ADAPTER;
+    else process.env.SANDBOX_ADAPTER = adapter;
     _resetCacheForTesting();
+    _setSandboxBackendForTesting(undefined);
+  }
+
+  afterEach(() => configure(saved));
+
+  it("is false on an instance without a sandbox backend", () => {
+    configure(undefined);
     expect(buildAppConfig().features.localIntegrations).toBe(false);
   });
 
-  it("is true under an adapter that isolates runners", () => {
-    process.env.RUN_ADAPTER = "docker";
-    _resetCacheForTesting();
+  it("is true on an instance with a sandbox backend", () => {
+    configure("docker");
     expect(buildAppConfig().features.localIntegrations).toBe(true);
   });
 });

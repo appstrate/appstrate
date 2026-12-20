@@ -3,13 +3,13 @@
 
 /**
  * How an integration's upstream tool reaches the agent, shared by every host that exposes MCP
- * tools to it (the sidecar's McpHost, the CLI's remote integrations): which upstream tools the
+ * tools to it (a hosted run's loop, the sidecar's McpHost, the CLI's remote integrations): which upstream tools the
  * agent's selection admits ({@link toolExclusion}), then the descriptor the model sees under the
  * exposed `{namespace}__{tool}` name ({@link exposeTool}).
  */
 
 import { allocateMcpToolName } from "@appstrate/core/naming";
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import {
   MAX_PARAMETER_DESCRIPTION_BYTES,
   MAX_TOOL_DESCRIPTION_BYTES,
@@ -19,9 +19,12 @@ import {
 } from "./sanitize.ts";
 import type { ToolIntegration } from "@appstrate/core/integration";
 import { TOOL_INTEGRATION_META_KEY } from "./tool-meta.ts";
+import type { AppstrateTool } from "./surface.ts";
 
-/** Why an upstream tool is not exposed by {@link exposeTool}. */
-export type ToolExposureExclusion = "name_collision";
+/** No free exposed name is left for the tool. */
+export interface ToolExposureExclusion {
+  exclusion: Extract<UnavailableToolReason, "name_collision">;
+}
 
 export interface ToolExposureOptions {
   /** Package id of the integration serving the tool (`@scope/name`). */
@@ -34,19 +37,19 @@ export interface ToolExposureOptions {
 /**
  * The descriptor the model sees for the upstream `tool` the selection admits, with the steps
  * sanitisation took to bring it within the schema budget (`reduced`, empty when none), or why it
- * is not exposed: left without a free name.
+ * is not exposed. Its definition was judged when its page was read (`readToolListPage`).
  */
 export function exposeTool(
-  tool: Tool,
+  tool: AppstrateTool,
   opts: ToolExposureOptions,
-): { descriptor: Tool; reduced: ToolDescriptorReduction[] } | { exclusion: ToolExposureExclusion } {
-  const { tool: sanitised, reduced } = sanitiseToolDescriptor(tool);
+): { descriptor: AppstrateTool; reduced: ToolDescriptorReduction[] } | ToolExposureExclusion {
   let name: string;
   try {
     name = allocateMcpToolName(opts.namespace, tool.name, opts.isTaken);
   } catch {
     return { exclusion: "name_collision" };
   }
+  const { tool: sanitised, reduced } = sanitiseToolDescriptor(tool);
   return {
     descriptor: withToolIntegration(
       exposedToolDescriptor(sanitised, opts.namespace, name),
@@ -61,7 +64,11 @@ export function exposeTool(
  * `descriptor` stamped with the integration tool it exposes. Name and title are untrusted server
  * text bound for the run log, hence sanitised; a name left empty stamps nothing.
  */
-export function withToolIntegration(descriptor: Tool, integrationId: string, upstream: Tool): Tool {
+export function withToolIntegration(
+  descriptor: AppstrateTool,
+  integrationId: string,
+  upstream: AppstrateTool,
+): AppstrateTool {
   const tool = sanitiseTextField(upstream.name, MAX_PARAMETER_DESCRIPTION_BYTES);
   if (!tool) return descriptor;
   const title = [upstream.title, upstream.annotations?.title]
@@ -97,7 +104,11 @@ export function toolExclusion(
  * tool exposed under anything but `{namespace}__{upstream name}` leads its description with the
  * upstream name, so the model can match the tool against the server's own documentation.
  */
-function exposedToolDescriptor(sanitised: Tool, namespace: string, name: string): Tool {
+function exposedToolDescriptor(
+  sanitised: AppstrateTool,
+  namespace: string,
+  name: string,
+): AppstrateTool {
   if (name === `${namespace}__${sanitised.name}`) return { ...sanitised, name };
   const upstreamName = JSON.stringify(
     sanitiseTextField(sanitised.name, MAX_PARAMETER_DESCRIPTION_BYTES),

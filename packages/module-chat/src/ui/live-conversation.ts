@@ -6,10 +6,10 @@
  */
 
 import * as React from "react";
-import type { UIMessage } from "ai";
+import type { ChatThreadMessage } from "./chat-thread.ts";
 
 export interface LiveConversation {
-  readonly messages: readonly UIMessage[];
+  readonly messages: readonly ChatThreadMessage[];
   /** Its last message is in flight. */
   readonly running: boolean;
 }

@@ -143,20 +143,20 @@ describe("analyzeComposeDefaults", () => {
   });
 
   it("does not flag an allowlisted var at its sanctioned default", () => {
-    // RUN_ADAPTER is allowlisted with yamlDefault "docker".
-    const content = "      - RUN_ADAPTER=${RUN_ADAPTER:-docker}";
+    // MIGRATIONS_ON_BOOT is allowlisted with yamlDefault "verify".
+    const content = "      - MIGRATIONS_ON_BOOT=${MIGRATIONS_ON_BOOT:-verify}";
     expect(analyzeComposeDefaults(content)).toEqual([]);
   });
 
   it("flags allowlist drift when an override's default changed", () => {
-    const content = "      - RUN_ADAPTER=${RUN_ADAPTER:-process}";
+    const content = "      - MIGRATIONS_ON_BOOT=${MIGRATIONS_ON_BOOT:-apply}";
     const findings = analyzeComposeDefaults(content);
     expect(findings).toHaveLength(1);
     expect(findings[0]).toMatchObject({
       kind: "allowlist-drift",
-      varName: "RUN_ADAPTER",
-      yamlDefault: "process",
-      expectedYamlDefault: ALLOWLIST.RUN_ADAPTER!.yamlDefault,
+      varName: "MIGRATIONS_ON_BOOT",
+      yamlDefault: "apply",
+      expectedYamlDefault: ALLOWLIST.MIGRATIONS_ON_BOOT!.yamlDefault,
     });
   });
 
@@ -209,12 +209,12 @@ describe("analyzeComposeDefaults", () => {
   });
 
   it("reports allowlist drift on a literal too, tagged as such", () => {
-    const findings = analyzeComposeDefaults("      RUN_ADAPTER: process");
+    const findings = analyzeComposeDefaults("      MIGRATIONS_ON_BOOT: apply");
     expect(findings).toHaveLength(1);
     expect(findings[0]).toMatchObject({
       kind: "allowlist-drift",
-      varName: "RUN_ADAPTER",
-      yamlDefault: "process",
+      varName: "MIGRATIONS_ON_BOOT",
+      yamlDefault: "apply",
       form: "literal",
     });
   });
@@ -223,7 +223,7 @@ describe("analyzeComposeDefaults", () => {
     const content = [
       "      - SOME_RANDOM_VAR=${SOME_RANDOM_VAR:-x}", // ignored
       `      - MODULES=\${MODULES:-${MODULES_DEFAULT}}`, // duplicate
-      "      - RUN_ADAPTER=${RUN_ADAPTER:-process}", // allowlist-drift
+      "      - MIGRATIONS_ON_BOOT=${MIGRATIONS_ON_BOOT:-apply}", // allowlist-drift
     ].join("\n");
     const findings = analyzeComposeDefaults(content);
     expect(findings.map((f) => [f.line, f.kind])).toEqual([
@@ -310,7 +310,7 @@ describe("rewriteStaleComposeDefaults", () => {
   });
 
   it("leaves allowlist-drift lines untouched (not the #513 class)", () => {
-    const content = "      - RUN_ADAPTER=${RUN_ADAPTER:-process}";
+    const content = "      - MIGRATIONS_ON_BOOT=${MIGRATIONS_ON_BOOT:-apply}";
     const result = rewriteStaleComposeDefaults(content);
     expect(result.changed).toBe(false);
     expect(result.applied).toEqual([]);

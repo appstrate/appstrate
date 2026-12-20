@@ -217,7 +217,8 @@ export function useScheduleFormDeps(
 ): { deps: ScheduleFormDeps | null; error: Error | null; denied: boolean } {
   const { data: agentDetail, error } = usePackageDetail("agent", packageId, { version });
   const { data: agentModel } = useAgentModel(packageId);
-  // The detail read gates itself: a caller who may not see the agent gets neither data nor error.
+  // A schedule is this space's: a caller who may not see the agent here is refused, whatever the
+  // detail (read from any space holding it) answers.
   const { can, ready } = usePermissions();
   const denied = !!packageId && ready && !packageSightPermissions("agent").some(can);
 

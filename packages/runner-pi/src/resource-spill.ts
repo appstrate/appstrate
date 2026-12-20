@@ -41,22 +41,26 @@
  * on the workspace tmpfs.
  */
 
-import { promises as fs } from "node:fs";
-import * as path from "node:path";
-import { resolveSafePath } from "@appstrate/afps-runtime/resolvers";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { resourceReadWithinLimits } from "@appstrate/core/mcp-result";
 import { extensionForMime } from "@appstrate/core/naming";
 import type { CallToolResult } from "@appstrate/mcp-transport";
 import { loadPiCodingAgentSdk } from "./pi-sdk.ts";
 import type { RuntimeEventEmitter } from "./runtime-event.ts";
+import { localWorkspacePort, type WorkspacePort } from "./workspace-port.ts";
 
 /** Workspace-relative directory spilled resources land in. */
 const SPILL_DIR = "resources";
 
 export interface ResourceSpillOptions {
   signal?: AbortSignal;
-  /** Workspace root — spilled files are written under `<workspace>/resources/`. */
-  workspace: string;
+  /**
+   * The workspace spilled files are written under `resources/`: a port, or the
+   * directory of this machine it stands for.
+   */
+  workspace: string | WorkspacePort;
   /** Tool call id — namespaces the spilled filename to avoid cross-call collisions. */
   toolCallId: string;
   /** Telemetry sink — emits `resource.spilled` per materialised file. */
@@ -76,7 +80,7 @@ export interface ResourceSpillOptions {
 }
 
 /** Per-call spill state: the options plus every workspace path already handed out. */
-type SpillContext = ResourceSpillOptions & { taken: Set<string> }; // lowercased paths
+type SpillContext = ResourceSpillOptions & { port: WorkspacePort; taken: Set<string> }; // lowercased paths
 
 type EmbeddedResource = {
   uri?: string;
@@ -115,7 +119,9 @@ export async function spillResourcesToWorkspace(
     return result;
   }
 
-  const ctx: SpillContext = { ...opts, taken: new Set() };
+  const port =
+    typeof opts.workspace === "string" ? localWorkspacePort(opts.workspace) : opts.workspace;
+  const ctx: SpillContext = { ...opts, port, taken: new Set() };
   const out: CallToolResult["content"] = [];
   let index = 0;
   for (const block of blocks) {
@@ -126,25 +132,19 @@ export async function spillResourcesToWorkspace(
         out.push(block);
         continue;
       }
-      const n = index;
-      const written = await writeSpill(ensureExtension(`image-${n}`, block.mimeType), bytes, ctx);
+      // Mislabelled bytes: the file takes the extension of what they really are.
+      const sniffed = await sniffImageMime(bytes);
+      const named =
+        sniffed && extensionForMime(sniffed) !== extensionForMime(block.mimeType)
+          ? sniffed
+          : block.mimeType;
+      const written = await writeSpill(ensureExtension(`image-${index}`, named), bytes, ctx);
       if (!written) {
         out.push(block);
         continue;
       }
       index++;
-      let rel = written.rel;
-      const sniffed = await sniffImageMime(written.abs);
-      if (sniffed && extensionForMime(sniffed) !== extensionForMime(block.mimeType)) {
-        // Mislabelled bytes: the file takes the extension of what it really is.
-        const sniffedRel = spillRel(ensureExtension(`image-${n}`, sniffed), ctx);
-        try {
-          await fs.rename(written.abs, await resolveSafePath(ctx.workspace, sniffedRel));
-          rel = sniffedRel;
-        } catch {
-          // Keep the declared name — the bytes are on disk either way.
-        }
-      }
+      const rel = written.rel;
       emitSpilled(undefined, rel, bytes, ctx);
       if (sniffed) out.push({ ...block, mimeType: sniffed });
       const text = sniffed
@@ -253,20 +253,18 @@ function spillRel(base: string, ctx: SpillContext): string {
 }
 
 /**
- * Write `bytes` to {@link spillRel}. Returns the workspace-relative and
- * absolute paths, or `null` on any failure.
+ * Write `bytes` to {@link spillRel} through the workspace port. Returns the
+ * workspace-relative path, or `null` on any failure.
  */
 async function writeSpill(
   base: string,
   bytes: Uint8Array,
   ctx: SpillContext,
-): Promise<{ rel: string; abs: string } | null> {
+): Promise<{ rel: string } | null> {
   const rel = spillRel(base, ctx);
   try {
-    const abs = await resolveSafePath(ctx.workspace, rel);
-    await fs.mkdir(path.dirname(abs), { recursive: true });
-    await fs.writeFile(abs, bytes);
-    return { rel, abs };
+    await ctx.port.write(rel, bytes, ctx.signal ? { signal: ctx.signal } : {});
+    return { rel };
   } catch {
     return null;
   }
@@ -290,13 +288,26 @@ function emitSpilled(
   });
 }
 
-/** Pi's own image sniffer on the written file; a sniff failure counts as unknown. */
-async function sniffImageMime(abs: string): Promise<string | null> {
+/** Bytes Pi's own image sniffer reads: the head of the file. */
+const IMAGE_SNIFF_BYTES = 4100;
+
+/**
+ * Pi's own image sniffer on `bytes`; a sniff failure counts as unknown. Pi
+ * sniffs a file, so the head is written to a private temporary file first:
+ * the workspace may be on another machine.
+ */
+async function sniffImageMime(bytes: Uint8Array): Promise<string | null> {
+  let dir: string | undefined;
   try {
     const { detectSupportedImageMimeTypeFromFile } = await loadPiCodingAgentSdk();
-    return await detectSupportedImageMimeTypeFromFile(abs);
+    dir = await mkdtemp(join(tmpdir(), "appstrate-sniff-"));
+    const file = join(dir, "head");
+    await writeFile(file, bytes.subarray(0, IMAGE_SNIFF_BYTES));
+    return await detectSupportedImageMimeTypeFromFile(file);
   } catch {
     return null;
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
 

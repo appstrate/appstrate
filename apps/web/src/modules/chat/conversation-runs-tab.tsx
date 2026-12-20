@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ActivityIcon, ChevronRightIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ACTIVE_RUN_STATUSES, type AgentListItem, type EnrichedRun } from "@appstrate/shared-types";
-import { ACTIVITY_CONTENT_CLASS } from "@appstrate/module-chat/activity-line";
+import { ACTIVITY_CONTENT_CLASS } from "@appstrate/ui/transcript/activity-line";
 import { RunLine } from "@appstrate/module-chat/run-line";
-import { runOutcomeText, visibleLogEntries } from "@appstrate/module-chat/run-events";
-import { runReadAccess, useRunLogStream } from "@appstrate/module-chat/run-log-stream";
+import { runOutcomeText } from "@appstrate/module-chat/run-events";
+import { runReadAccess, useRunStatus } from "@appstrate/module-chat/run-status";
 import type { RunStatus } from "@appstrate/core/run-status";
 import { cn } from "@appstrate/ui/cn";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
@@ -39,8 +39,9 @@ import { RunDetail } from "./conversation-run-detail";
 const ACTIVE = ACTIVE_RUN_STATUSES as ReadonlySet<string>;
 
 /**
- * One run on its two lines (`RunLine`), the disclosure of its detail. Open, the run is followed
- * over its own stream, and the list is read again once it ends so its result shows.
+ * One run on its two lines (`RunLine`), the disclosure of its detail. Open, the run's status is
+ * followed over its own stream, its transcript unfolds in the detail, and the list is read again
+ * once it ends so its result shows.
  */
 function RunDisclosure({
   run,
@@ -69,7 +70,7 @@ function RunDisclosure({
 }) {
   const { t } = useTranslation(["chat", "agents"]);
   const subId = useId();
-  const stream = useRunLogStream(
+  const stream = useRunStatus(
     open ? run.id : undefined,
     run.status,
     run.packageId ?? undefined,
@@ -85,7 +86,6 @@ function RunDisclosure({
   useEffect(() => {
     if (settledLate) onSettled();
   }, [settledLate, onSettled]);
-  const logs = useMemo(() => visibleLogEntries(stream.logs), [stream.logs]);
   const openItem = useOpenItem(open);
   // A remote run's process runs on its caller's host: the platform cannot signal it.
   const cancellable = active && run.runOrigin !== "remote" && canIn(run.spaceId, "runs:cancel");
@@ -141,12 +141,12 @@ function RunDisclosure({
             <>
               {agent ? (
                 <span className="pointer-events-auto flex">
-                  <IntegrationLogoStack integrations={agent.integrations} />
+                  <IntegrationLogoStack integrations={agent.integrations} tilesOnly />
                 </span>
               ) : null}
               {spanning ? (
                 <span className="text-muted-foreground flex text-xs">
-                  <SpaceTilesOf spaceIds={[run.spaceId]} tilesOnly />
+                  <SpaceTilesOf spaceIds={[run.spaceId]} tilesOnly interactive={false} />
                 </span>
               ) : null}
               <RunDuration
@@ -171,7 +171,6 @@ function RunDisclosure({
           run={run}
           status={status}
           error={error}
-          logs={logs}
           named={spanning}
           cancellable={cancellable}
           missing={missing}

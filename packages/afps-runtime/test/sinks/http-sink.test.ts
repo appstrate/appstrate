@@ -4,6 +4,10 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll } from "bun:test";
 import { HttpSink, runServiceUrl, sinkSiblingUrl } from "../../src/sinks/http-sink.ts";
 import { verify } from "../../src/events/signing.ts";
+import {
+  RUNNER_PROTOCOL_HEADER,
+  RUNNER_PROTOCOL_VERSION,
+} from "../../src/events/runner-protocol.ts";
 import type { RunEvent } from "@afps-spec/types";
 import type { TerminalRunResult } from "../../src/types/run-result.ts";
 
@@ -100,6 +104,7 @@ describe("HttpSink", () => {
     expect(req.headers["content-type"]).toBe("application/cloudevents+json");
     expect(req.headers["webhook-id"]).toBe("id_0001");
     expect(req.headers["webhook-timestamp"]).toBe("1714000000");
+    expect(req.headers[RUNNER_PROTOCOL_HEADER.toLowerCase()]).toBe(RUNNER_PROTOCOL_VERSION);
 
     const verified = verify({
       msgId: req.headers["webhook-id"]!,
@@ -174,6 +179,7 @@ describe("HttpSink", () => {
     expect(server.received).toHaveLength(1);
     const req = server.received[0]!;
     expect(req.url).toBe("/events/finalize");
+    expect(req.headers[RUNNER_PROTOCOL_HEADER.toLowerCase()]).toBe(RUNNER_PROTOCOL_VERSION);
     expect(JSON.parse(req.body)).toEqual(SAMPLE_RESULT);
   });
 
@@ -472,21 +478,19 @@ describe("HttpSink.abort", () => {
 
 describe("sinkSiblingUrl", () => {
   it("swaps the /events suffix for the endpoint", () => {
-    expect(sinkSiblingUrl("https://x.test/api/runs/run_1/events", "files")).toBe(
-      "https://x.test/api/runs/run_1/files",
+    expect(sinkSiblingUrl("https://x.test/api/runs/run_1/events", "mcp")).toBe(
+      "https://x.test/api/runs/run_1/mcp",
     );
   });
 
   it("throws on a URL that is not the events endpoint", () => {
-    expect(() => sinkSiblingUrl("https://x.test/api/runs/run_1/events/", "files")).toThrow(
-      "/events",
-    );
+    expect(() => sinkSiblingUrl("https://x.test/api/runs/run_1/events/", "mcp")).toThrow("/events");
   });
 });
 
 it("uses explicit links on a rewritten gateway and derives links for earlier platforms", () => {
   const endpoint = "https://gateway.test/rewrite/events-stream";
-  for (const name of ["mcp", "workspace", "files", "heartbeat"] as const) {
+  for (const name of ["mcp", "heartbeat"] as const) {
     const link = `https://gateway.test/other/${name}?run=123`;
     expect(runServiceUrl(endpoint, name, link)).toBe(link);
     expect(() => runServiceUrl(endpoint, name, "https://another.test/secret")).toThrow();

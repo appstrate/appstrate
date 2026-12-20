@@ -70,13 +70,13 @@ appstrate install --tier 0 --dir ~/demo-appstrate
 
 **Flags**
 
-| Flag             | Values                | Description                                                                                                                                                                                                                                           |
-| ---------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-t`, `--tier`   | `0\|1\|2\|3`          | Skip the interactive tier prompt.                                                                                                                                                                                                                     |
-| `-d`, `--dir`    | path                  | Install directory (default: `~/appstrate`).                                                                                                                                                                                                           |
-| `--run-adapter`  | `docker\|firecracker` | Agent execution backend (default `docker`). `firecracker` runs each agent in a microVM on a KVM host running the appstrate-runner daemon; Docker tiers only. Also `APPSTRATE_RUN_ADAPTER`. Writes `RUN_ADAPTER` / `MODULES` / `FIRECRACKER_RUNNER_*`. |
-| `--runner-url`   | url                   | Firecracker (remote): URL of an existing appstrate-runner daemon, e.g. `http://10.0.0.9:3100`. Implies the remote topology.                                                                                                                           |
-| `--runner-token` | token                 | Firecracker: shared bearer token for the runner daemon (default: generate one).                                                                                                                                                                       |
+| Flag                | Values                | Description                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-t`, `--tier`      | `0\|1\|2\|3`          | Skip the interactive tier prompt.                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `-d`, `--dir`       | path                  | Install directory (default: `~/appstrate`).                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `--sandbox-adapter` | `docker\|firecracker` | Sandbox backend (default `docker`), written as `SANDBOX_ADAPTER` on every Docker tier. `firecracker` starts each run's sandbox in a microVM on a KVM host running the appstrate-runner daemon, and also writes `MODULES` / `FIRECRACKER_RUNNER_*`. On tier 0 only an explicit `docker` is written (with no flag tier 0 has no backend and runs only agents with no local source); `firecracker` is refused there. Also `APPSTRATE_SANDBOX_ADAPTER`. |
+| `--runner-url`      | url                   | Firecracker (remote): URL of an existing appstrate-runner daemon, e.g. `http://10.0.0.9:3100`. Implies the remote topology.                                                                                                                                                                                                                                                                                                                         |
+| `--runner-token`    | token                 | Firecracker: shared bearer token for the runner daemon (default: generate one).                                                                                                                                                                                                                                                                                                                                                                     |
 
 **Tiers**
 
@@ -244,6 +244,8 @@ Diagnoses the local install: detects every `appstrate` on `$PATH`, deduplicates 
 appstrate doctor                      # human-readable report
 appstrate doctor --json               # machine-readable (for scripts / CI)
 ```
+
+With a local Docker-tier install it also reports the sandbox backend its `.env` names in `SANDBOX_ADAPTER`. None is a state, not an error: the instance then runs only agents with no local source, and refuses at launch a run that needs a sandbox.
 
 If a dual install is detected (e.g. curl-installed binary shadowed by a Bun-global one), the runtime warns once per realpath set; ack persisted at `~/.config/appstrate/dual-install-ack.json` re-arms whenever the set changes. Override with `APPSTRATE_FORCE_DUAL=1` to silence non-interactively.
 
@@ -760,10 +762,12 @@ Subset of curl's format string. Unknown variables pass through verbatim; `\n \r 
 
 Execute an agent. The shape of the target picks the execution mode:
 
-- **By package id** — `@scope/agent[@spec]`. Runs **remotely** by default: the CLI POSTs `/api/agents/{scope}/{name}/run` on the pinned instance (the same path as the dashboard "Run" button), then tails the run's logs and final status. Pass `--local` to run the agent in-process instead — the CLI then calls `GET /api/agents/{scope}/{name}/bundle` to download a deterministic `.afps-bundle`, verifies its SRI integrity in memory, and runs it via the Pi runner. The bundle is the run: `@draft` downloads the author's working copy as the ROOT with its skills at the published version their manifest range selects and its integrations at the version a run's freeze picks (the published version the pin selects, or the system package's) — the closure a server-side draft run resolves — so a local run and a run on the instance execute the same bytes, and a dependency no published version satisfies fails the download with the same `422 dependency_unresolved` the run answers. The bytes are never written to disk — every invocation re-fetches.
+- **By package id** — `@scope/agent[@spec]`. Runs **remotely** by default: the CLI POSTs `/api/agents/{scope}/{name}/run` on the pinned instance (the same path as the dashboard "Run" button), then polls the run to its final status, printing its transcript as it goes (read from `GET /api/runs/{id}/transcript` every few seconds, rendered as for a local run, an entry this CLI cannot read skipped with a warning) and, at the end, its token/cost line and result. A transcript that could not be read to the end is reported on stderr and makes the exit code non-zero, whatever the run's status. An instance older than that route (it answers `404` or `405` before serving a page) is warned about once on stderr: the run is shown without its transcript, and its status alone decides the exit code. Pass `--local` to run the agent in-process instead — the CLI then calls `GET /api/agents/{scope}/{name}/bundle` to download a deterministic `.afps-bundle`, verifies its SRI integrity in memory, and runs it via the Pi runner. The bundle is the run: `@draft` downloads the author's working copy as the ROOT with its skills at the published version their manifest range selects and its integrations at the version a run's freeze picks (the published version the pin selects, or the system package's) — the closure a server-side draft run resolves — so a local run and a run on the instance execute the same bytes, and a dependency no published version satisfies fails the download with the same `422 dependency_unresolved` the run answers. The bytes are never written to disk — every invocation re-fetches.
 - **By file path** — a local `.afps` or `.afps-bundle` file. Runs **locally**, in-process via the Pi runner, with the caller's shell, FS, and env. No network roundtrip for the bundle. `--remote` is rejected on a path target: the CLI does not upload local bundles to the instance.
 
 `--local` and `--remote` are mutually exclusive.
+
+A local run works in a temporary workspace with Pi's own terminal and file tools, under their unprefixed names (`bash`, `read`, `write`, `edit`, `grep`, `find`, `ls`). An integration that gives the run its workspace, such as `@appstrate/sandbox`, is therefore served by those tools: an agent that requires it runs locally, and the integration is never reported unavailable. On the platform the same tools are prefixed by the integration (`appstrate_sandbox__bash`, …) and run in the run's sandbox.
 
 ```sh
 # Run the latest version of an agent active in the pinned space
@@ -823,7 +827,7 @@ Exit codes on the signal path are the conventional POSIX ones (128 + signal numb
 | `--[no-]cancel-on-exit`                      | Remote runs only: whether SIGINT/SIGTERM/SIGHUP cancels the platform-side run. Default: on when stdin is a TTY and `--json` is not set (interactive Ctrl-C cancels), off otherwise — the CLI detaches and the run keeps going, like closing a dashboard tab.                                                                                                                                                                                                                                                                                    |
 | `--no-inherit`                               | Skip per-space run-config inheritance — flags + env vars + defaults only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `--json`                                     | Emit canonical RunEvents as JSONL on stdout, plus the CLI's own envelopes (below).                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `-v, --verbose`                              | Verbose tool-call output: pretty-print args + reveal full results (~2 KB). Honoured only in human mode (without `--json`). Env: `APPSTRATE_VERBOSE=1`.                                                                                                                                                                                                                                                                                                                                                                                          |
+| `-v, --verbose`                              | Verbose output: the launch prompt, the agent's reasoning, pretty-printed args and full results (~2 KB). Honoured only in human mode (without `--json`). Env: `APPSTRATE_VERBOSE=1`.                                                                                                                                                                                                                                                                                                                                                             |
 | `-q, --quiet`                                | Suppress per-tool output lines (name, args, result). Errors and final summary still print. Mutually exclusive with `--verbose`.                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 **`--json` envelopes**
@@ -839,17 +843,17 @@ Besides the canonical RunEvents, `--json` writes four envelopes of the CLI's own
 
 `warnings` holds the launch's items as the API returns them (`{ field, code, message, … }`), for the integrations the run starts without.
 
-**Tool-call rendering**
+**Transcript rendering**
 
-In human mode (no `--json`), each tool call surfaces as one to three lines:
+A run executed locally reports its transcript one settled entry at a time — a whole message, never token by token. `--json` writes each `appstrate.transcript.entry` event as it comes (`{ type, timestamp, runId, entry }`). In human mode the agent's text prints as `→` lines, errors and warnings as `⚠` lines on stderr, the `output` and published files as `✓` lines; the launch prompt and the agent's reasoning print only with `-v`. Each tool call surfaces as one to three lines, its response matched to it by the call id's last 8 characters:
 
 ```
-→ tool: bash
+→ tool: bash #c1d2e3f4
   args  command: "ls -la /tmp", timeout: 5000
-✓ result total 8 ↵ drwxr-xr-x 3 root ...
+✓ result #c1d2e3f4 total 8 ↵ drwxr-xr-x 3 root ...
 ```
 
-Defaults match the dashboard log viewer: args truncated at 200 chars, result preview at 100 chars (newlines collapsed to `↵`). Pass `-v` to pretty-print args as multi-line JSON and reveal the full ~2 KB result; pass `-q` to suppress tool lines entirely (errors + summary always print). The bridge truncates oversized results to ~2 KB before transport — a `__truncated: true` marker stays visible in either mode so silent data loss is impossible.
+Defaults: args truncated at 200 chars, result preview at 100 chars (newlines collapsed to `↵`). Pass `-v` to pretty-print args as multi-line JSON and reveal the full ~2 KB result; pass `-q` to suppress tool lines entirely (errors + summary always print). The bridge truncates oversized results to ~2 KB before transport — a `__truncated: true` marker stays visible in either mode so silent data loss is impossible.
 
 The full flag set is documented under `appstrate run --help`.
 
@@ -878,7 +882,7 @@ A run executed on the instance (`--remote`, the default for a package id) involv
 
 ### `appstrate runner`
 
-Install and manage the **Firecracker runner daemon** (`appstrate-runner`) on a KVM host. The daemon owns the privileged surface — KVM, TAP devices, nftables — and boots one microVM per run; the containerized platform stays a thin HTTP client (`RUN_ADAPTER=firecracker`, `FIRECRACKER_RUNNER_URL`/`_TOKEN`). This is the same control-plane / host-daemon split AWS, Fly.io, and E2B use. Architecture: [`../../docs/architecture/FIRECRACKER.md`](../../docs/architecture/FIRECRACKER.md).
+Install and manage the **Firecracker runner daemon** (`appstrate-runner`) on a KVM host. The daemon owns the privileged surface — KVM, TAP devices, nftables — and boots one microVM per run; the containerized platform stays a thin HTTP client (`SANDBOX_ADAPTER=firecracker`, `FIRECRACKER_RUNNER_URL`/`_TOKEN`). This is the same control-plane / host-daemon split AWS, Fly.io, and E2B use. Architecture: [`../../docs/architecture/FIRECRACKER.md`](../../docs/architecture/FIRECRACKER.md).
 
 Runs on a Linux KVM host (not macOS). Requires `/dev/kvm` and root (systemd).
 
@@ -902,7 +906,7 @@ appstrate runner logs -f                                        # journalctl -u 
 | `--host`         | Daemon bind address (default: `0.0.0.0`).                                             |
 | `-y`, `--yes`    | Skip prompts (requires `--platform-url`).                                             |
 
-Point the platform at the daemon by setting `RUN_ADAPTER=firecracker`, adding `firecracker` to `MODULES`, and exporting `FIRECRACKER_RUNNER_URL` / `FIRECRACKER_RUNNER_TOKEN` — or pass `--run-adapter firecracker` to `appstrate install`, which writes these for you.
+Point the platform at the daemon by setting `SANDBOX_ADAPTER=firecracker`, adding `firecracker` to `MODULES`, and exporting `FIRECRACKER_RUNNER_URL` / `FIRECRACKER_RUNNER_TOKEN` — or pass `--sandbox-adapter firecracker` to `appstrate install`, which writes these for you.
 
 ## Profiles
 

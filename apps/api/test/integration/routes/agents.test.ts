@@ -37,6 +37,7 @@ import {
 } from "../../../src/services/package-settings.ts";
 import { createVersionFromDraft } from "../../../src/services/package-versions.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { assertDbCount, expectDbViolation } from "../../helpers/assertions.ts";
 import { packages, packageVersions, runs, schedules, spacePackages } from "@appstrate/db/schema";
 import { addMemory, upsertPinned } from "../../../src/services/state/package-persistence.ts";
@@ -580,7 +581,9 @@ describe("Agents API", () => {
       expect(body.id).toBe("@myorg/default-installed");
     });
 
-    it("returns 404 from custom space when agent is not installed", async () => {
+    it("serves the content from a custom space where the agent is not placed, projected there", async () => {
+      // Homed in the default space, where the caller reads agents: the content read holds
+      // wherever the request enters; the custom space only decides the per-space projection.
       await seedAgent({ id: "@myorg/custom-hidden", orgId: ctx.orgId, createdBy: ctx.user.id });
 
       const customApp = await seedSpace({
@@ -593,7 +596,12 @@ describe("Agents API", () => {
         headers: { ...authHeaders(ctx), "X-Space-Id": customApp.id },
       });
 
-      expect(res.status).toBe(404);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        id: "@myorg/custom-hidden",
+        active: false,
+        availability: null,
+      });
     });
 
     it("returns 200 from custom space when agent is installed", async () => {
@@ -1791,6 +1799,7 @@ describe("Agents API", () => {
         in_force: { value: "m", source: "default" },
         default_size: "m",
         applied: false,
+        sandboxed: false,
         sizes: [
           { size: "s", memory_mb: 1024, cpu: 1, allowed: true, held_size: "s" },
           { size: "m", memory_mb: 2048, cpu: 2, allowed: true, held_size: "m" },
@@ -1798,6 +1807,34 @@ describe("Agents API", () => {
           { size: "xl", memory_mb: 8192, cpu: 4, allowed: false, held_size: "m" },
         ],
       });
+    });
+
+    it("reports a sandbox when the agent declares an integration with a local source", async () => {
+      const restore = await installRuntimeBoundSystemPackages();
+      try {
+        const declares = (manifest: unknown) => ({
+          ...(manifest as Record<string, unknown>),
+          dependencies: { integrations: { "@appstrate/sandbox": "^1.0.0" } },
+        });
+        const [row] = await db.select().from(packages).where(eq(packages.id, AGENT));
+        await db
+          .update(packages)
+          .set({ draftManifest: declares(row!.draftManifest) })
+          .where(eq(packages.id, AGENT));
+        for (const version of await db
+          .select()
+          .from(packageVersions)
+          .where(eq(packageVersions.packageId, AGENT))) {
+          await db
+            .update(packageVersions)
+            .set({ manifest: declares(version.manifest) })
+            .where(eq(packageVersions.id, version.id));
+        }
+        // This instance's backend applies no size, so the size stays unapplied either way.
+        expect(await (await get()).json()).toMatchObject({ sandboxed: true, applied: false });
+      } finally {
+        restore();
+      }
     });
 
     it("stores a size, answers the GET's shape, and the GET reflects it", async () => {

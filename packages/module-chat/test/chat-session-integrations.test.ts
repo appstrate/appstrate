@@ -21,7 +21,7 @@ import { seedPackage, seedRun } from "../../../apps/api/test/helpers/seed.ts";
 
 const app = getTestApp();
 
-function orgCall(ctx: TestContext, path: string, init: RequestInit = {}): Promise<Response> {
+async function orgCall(ctx: TestContext, path: string, init: RequestInit = {}): Promise<Response> {
   return app.request(`/api/orgs/${ctx.orgId}/chat${path}`, {
     ...init,
     headers: { ...orgOnlyHeaders(ctx), "Content-Type": "application/json" },
@@ -67,7 +67,7 @@ async function launchedRun(ctx: TestContext, chatSessionId: string): Promise<str
     spaceId: ctx.defaultSpaceId,
     userId: ctx.user.id,
     status: "success",
-    chatSessionId,
+    originChatSessionId: chatSessionId,
   });
   return run.id;
 }

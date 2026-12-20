@@ -16,11 +16,8 @@
  * model without writing back.
  *
  * Exposed as an external store (`useSyncExternalStore`) rather than React
- * state so the transport's per-request header builder can read the CURRENT
- * selection through a stable function: `useChat` recreates its `Chat` instance
- * only when the conversation id changes, so a transport rebuilt over fresh
- * state is silently ignored and every send would keep the model captured at
- * mount.
+ * state so a send reads the CURRENT selection through a stable function, without
+ * the conversation re-subscribing on every pick.
  */
 
 import {

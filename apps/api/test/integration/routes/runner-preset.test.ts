@@ -14,7 +14,9 @@
  * value stored behind a locked field, which is the editor's to set and the
  * launcher's neither to set nor to read (issue #1338).
  *
- * Everything else under `/api/agents/*` and `/api/packages/*` keeps its
+ * The other CONTENT doors (versions, files, a skill's detail) ask the read in a
+ * space where the package is placed and answer a runner the 404 of an absent id
+ * (#2689). Everything else under `/api/agents/*` and `/api/packages/*` keeps its
  * `agents:read` / `agents:write` / `skills:read` guard and answers a runner
  * 403 — including the import route, which is the "a runner cannot break my
  * skills" guarantee.
@@ -24,7 +26,7 @@
  * fixture look identical.
  */
 
-import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach } from "bun:test";
 import type { RunWireDto } from "@appstrate/shared-types";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
@@ -50,11 +52,7 @@ import { presetPermissions } from "../../../src/lib/permissions.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
 import { createOrgModel, setDefaultModel } from "../../../src/services/org-models.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
-import {
-  createFakeOrchestrator,
-  waitForRunPipelineSettled,
-} from "../../helpers/run-connection-fixtures.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 
 const app = getTestApp();
 
@@ -77,14 +75,6 @@ describe("runner preset", () => {
   let owner: TestContext;
   let runner: TestContext;
   let operator: TestContext;
-
-  beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
-  });
-
-  afterAll(() => {
-    _setOrchestratorForTesting(null);
-  });
 
   beforeEach(async () => {
     await truncateAll();
@@ -276,28 +266,28 @@ describe("runner preset", () => {
     expect(asOperator.skills.total).toBe(1);
   });
 
-  it("403s every other agent and package read", async () => {
+  it("404s every other content door and 403s every other agent and package read", async () => {
     const denied = [
-      // The packages-router agent surfaces: listing, versions, the file explorer.
-      { label: "packages agent list", path: "/api/packages/agents" },
-      { label: "versions", path: `${AGENT_DETAIL_PATH}/versions` },
-      { label: "versions info", path: `${AGENT_DETAIL_PATH}/versions/info` },
-      { label: "bundle export", path: `/api/agents/${AGENT_PATH}/bundle` },
-      { label: "files", path: `/api/packages/${AGENT_PATH}/files` },
+      // The content doors: no space where the package is placed grants the read.
+      { label: "versions", status: 404, path: `${AGENT_DETAIL_PATH}/versions` },
+      { label: "versions info", status: 404, path: `${AGENT_DETAIL_PATH}/versions/info` },
+      { label: "files", status: 404, path: `/api/packages/${AGENT_PATH}/files` },
       {
         label: "file content",
+        status: 404,
         path: `/api/packages/${AGENT_PATH}/files/content?path=prompt.md`,
       },
-      // The agent's config surfaces the run form does not read.
-      { label: "run size", path: `/api/agents/${AGENT_PATH}/run-size` },
-      // Other package types entirely.
-      { label: "skills", path: "/api/packages/skills" },
-      { label: "skill detail", path: `/api/packages/skills/${SKILL_ID}` },
+      { label: "skill detail", status: 404, path: `/api/packages/skills/${SKILL_ID}` },
+      // The listings, the execution export and the config surfaces the run form does not read.
+      { label: "packages agent list", status: 403, path: "/api/packages/agents" },
+      { label: "bundle export", status: 403, path: `/api/agents/${AGENT_PATH}/bundle` },
+      { label: "run size", status: 403, path: `/api/agents/${AGENT_PATH}/run-size` },
+      { label: "skills", status: 403, path: "/api/packages/skills" },
     ];
 
     for (const route of denied) {
       const res = await app.request(route.path, { headers: authHeaders(runner) });
-      expect(`${route.label}: ${res.status}`).toBe(`${route.label}: 403`);
+      expect(`${route.label}: ${res.status}`).toBe(`${route.label}: ${route.status}`);
       expect(await res.text()).not.toContain("Do not reveal this prompt");
     }
   });
@@ -824,9 +814,10 @@ describe("runner preset", () => {
     // The previewing owner, unpreviewed, still reads everything.
     expect(await agentDetail(owner)).toHaveProperty("prompt");
 
+    // The persona reads agents nowhere the agent is placed: the content door's 404.
     const versions = await app.request(`${AGENT_DETAIL_PATH}/versions`, {
       headers: authHeaders(owner, view),
     });
-    expect(versions.status).toBe(403);
+    expect(versions.status).toBe(404);
   });
 });

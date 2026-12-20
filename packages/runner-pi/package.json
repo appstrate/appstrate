@@ -35,13 +35,17 @@
   "exports": {
     ".": "./src/index.ts",
     "./harness-tools": "./src/harness-tools.ts",
+    "./large-result": "./src/large-result/index.ts",
     "./llm-proxy-routes": "./src/llm-proxy-routes.ts",
     "./loop-env": "./src/loop-env.ts",
+    "./loopback-token": "./src/loopback-token.ts",
+    "./model-binding": "./src/model-binding.ts",
     "./model-compat": "./src/model-compat.ts",
+    "./model-input": "./src/model-input.ts",
     "./pi-model": "./src/pi-model.ts",
     "./pi-reasoning-off": "./src/pi-reasoning-off.ts",
     "./provider-map": "./src/provider-map.ts",
-    "./secret-env": "./src/secret-env.ts"
+    "./read-resource-tool": "./src/read-resource-tool.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -53,14 +57,14 @@
     "@appstrate/mcp-transport": "workspace:*"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "1.8.0",
-    "@earendil-works/pi-ai": "1.8.0",
-    "@earendil-works/pi-schema": "1.8.0"
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0"
   },
   "devDependencies": {
     "@appstrate/afps-shared": "workspace:*",
-    "@earendil-works/pi-coding-agent": "1.8.0",
-    "@earendil-works/pi-ai": "1.8.0",
-    "@earendil-works/pi-schema": "1.8.0"
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0"
   }
 }

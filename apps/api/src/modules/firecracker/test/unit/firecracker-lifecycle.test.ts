@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Lifecycle tests for the FirecrackerOrchestrator's kill/cancel path —
- * the production stop flow (stopByRunId → killVm → SIGKILL), the
- * waitForExit fallback discrimination (nonce marker vs killed vs
- * crashed), and the orphan sweep's POSITIVE kill path (a recorded pid
- * that really IS a firecracker VMM must be killed — the existing tests
- * only cover the refusal side, so an always-false identity check would
+ * Lifecycle tests for the FirecrackerOrchestrator's kill/stop path — the
+ * production stop flow (stopSandbox → killVm → SIGKILL), the bounded reap of
+ * a VMM that never exits, and the orphan sweep's POSITIVE kill path (a
+ * recorded pid that really IS a firecracker VMM must be killed — the other
+ * tests only cover the refusal side, so an always-false identity check would
  * silently leak VMMs).
  *
  * No KVM: the "VMM" is a real host subprocess (sleep/sh), the API socket
@@ -22,32 +21,25 @@ import { join } from "node:path";
 import { FirecrackerOrchestrator } from "../../orchestrator.ts";
 import { fakeHostExec as fakeExec } from "../helpers/fake-host-exec.ts";
 import {
+  allocateSandbox,
   installFirecrackerDataDir,
   readyOrchestrator,
-  getVm as getVmInternal,
+  vmsOf,
 } from "../helpers/orchestrator-fixture.ts";
 
 type BunProcess = ReturnType<typeof Bun.spawn>;
 
 /**
- * Structural view of the orchestrator's private VmRecord — only the
- * fields the kill/wait contract reads. Accessed via Reflect, same
- * precedent as firecracker-orchestrator.test.ts (`initialized`,
- * allocator internals).
+ * Structural view of the orchestrator's private VmRecord — only the fields
+ * the kill contract reads. Accessed via Reflect, same precedent as
+ * firecracker-orchestrator.test.ts (`initialized`, allocator internals).
  */
 interface TestVmRecord {
   runId: string;
   runDir: string;
-  consolePath: string;
   apiSocketPath: string;
   proc: BunProcess | null;
   stopping: boolean;
-  exitNonce?: string;
-}
-
-/** Typed view over the shared Reflect accessor for this file's assertions. */
-function getVm(orch: FirecrackerOrchestrator, runId: string): TestVmRecord {
-  return getVmInternal<TestVmRecord>(orch, runId);
 }
 
 /** Real subprocesses standing in for VMMs — always reaped in afterEach. */
@@ -76,28 +68,25 @@ afterEach(async () => {
 });
 
 /**
- * Boundary + a real live subprocess as the "VMM". The boundary's
- * apiSocketPath (tmpdir, per createIsolationBoundary) has no listener,
- * so killVm's graceful SendCtrlAltDel fetch rejects fast and the stop
- * path exercises its SIGKILL fallback — exactly the aarch64/dead-socket
- * production branch.
+ * An allocated sandbox + a real live subprocess as the "VMM". The sandbox's
+ * apiSocketPath (tmpdir socket dir) has no listener, so killVm's graceful
+ * SendCtrlAltDel fetch rejects fast and the stop path exercises its SIGKILL
+ * fallback — exactly the aarch64/dead-socket production branch.
  */
 async function liveVm(
   orch: FirecrackerOrchestrator,
-  runId: string,
+  id: string,
   argv: string[] = ["sleep", "30"],
 ): Promise<TestVmRecord> {
-  await orch.createIsolationBoundary(runId);
-  const vm = getVm(orch, runId);
+  const vm = await allocateSandbox<TestVmRecord>(orch, id);
   const proc = Bun.spawn(argv);
   spawned.push(proc);
   vm.proc = proc;
-  vm.exitNonce = "0123456789abcdef0123456789abcdef";
   return vm;
 }
 
-describe("stopByRunId on a live VM", () => {
-  it("SIGKILLs the VMM when the graceful shutdown cannot reach it, and waitForExit reports 137", async () => {
+describe("stopSandbox on a live VM", () => {
+  it("SIGKILLs the VMM when the graceful shutdown cannot reach it, then releases the record", async () => {
     const { exec } = fakeExec();
     // Non-zero grace ON PURPOSE — this is the ONE test that must enter
     // `killVm`'s `graceSeconds > 0` block, so the SendCtrlAltDel PUT is
@@ -105,89 +94,20 @@ describe("stopByRunId on a live VM", () => {
     // fallback the test name describes is what we observe. The fixture
     // defaults to 0 so the D-state tests below stay fast; overriding here
     // costs ~1s and is the only way to cover the production path, whose
-    // real value is SIGTERM_GRACE_SECONDS = 5.
+    // real value is STOP_GRACE_SECONDS.
     const orch = readyOrchestrator(exec, { sigtermGraceSeconds: 1 });
     const vm = await liveVm(orch, "run_live");
     const proc = vm.proc!;
 
-    // Production ordering: pi.ts is already awaiting waitForExit when the
-    // cancel arrives.
-    const handle = { id: "fc-run_live-agent", runId: "run_live", role: "agent" as const };
-    const exitPromise = orch.waitForExit(handle);
+    await orch.stopSandbox("run_live");
 
-    const result = await orch.stopByRunId("run_live");
-
-    expect(result).toBe("stopped");
     expect(vm.stopping).toBe(true);
     // The process is actually dead — killed, not exited on its own.
     await proc.exited;
     expect(proc.signalCode).toBe("SIGKILL");
-    // No exit marker on the console + stopping=true → killed semantics.
-    expect(await exitPromise).toBe(137);
-  });
-
-  it("discriminates not_found from already_stopped", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    expect(await orch.stopByRunId("run_unknown")).toBe("not_found");
-
-    // Boundary exists but the VM never booted (proc still null).
-    await orch.createIsolationBoundary("run_never_booted");
-    expect(await orch.stopByRunId("run_never_booted")).toBe("already_stopped");
-  });
-});
-
-describe("waitForExit fallback discrimination", () => {
-  /** Boundary + an already-exited proc + a console we author ourselves. */
-  async function exitedVm(orch: FirecrackerOrchestrator, runId: string): Promise<TestVmRecord> {
-    await orch.createIsolationBoundary(runId);
-    const vm = getVm(orch, runId);
-    const proc = Bun.spawn(["sh", "-c", "exit 0"]);
-    spawned.push(proc);
-    await proc.exited;
-    vm.proc = proc;
-    vm.exitNonce = "feedfacefeedfacefeedfacefeedface";
-    return vm;
-  }
-
-  const handle = (runId: string) => ({ id: `fc-${runId}-agent`, runId, role: "agent" as const });
-
-  it("trusts the nonce-authenticated exit marker", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    const vm = await exitedVm(orch, "run_marker");
-    await writeFile(
-      vm.consolePath,
-      `[boot noise]\nworkload output\nAPPSTRATE_EXIT:${vm.exitNonce}:7\n`,
-    );
-    expect(await orch.waitForExit(handle("run_marker"))).toBe(7);
-  });
-
-  it("reports 137 when there is no marker and the run was being stopped", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    const vm = await exitedVm(orch, "run_killed");
-    await writeFile(vm.consolePath, "[boot noise]\nno marker here\n");
-    vm.stopping = true;
-    expect(await orch.waitForExit(handle("run_killed"))).toBe(137);
-  });
-
-  it("reports 1 when there is no marker and the run was NOT being stopped (crash)", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    const vm = await exitedVm(orch, "run_crashed");
-    await writeFile(vm.consolePath, "[boot noise]\nsupervisor never reported\n");
-    expect(await orch.waitForExit(handle("run_crashed"))).toBe(1);
-  });
-
-  it("ignores a forged marker carrying the wrong nonce", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    const vm = await exitedVm(orch, "run_forged");
-    // A workload printing a marker with a guessed nonce on the shared
-    // serial console must not be able to fake a clean exit.
-    await writeFile(vm.consolePath, "APPSTRATE_EXIT:deadbeefdeadbeefdeadbeefdeadbeef:0\n");
-    expect(await orch.waitForExit(handle("run_forged"))).toBe(1);
+    // The record and its run dir went with it.
+    expect(vmsOf(orch).has("run_live")).toBe(false);
+    expect(await Bun.file(join(vm.runDir, "state.json")).exists()).toBe(false);
   });
 });
 
@@ -245,8 +165,8 @@ describe("cleanupOrphans positive kill path", () => {
       const orch = readyOrchestrator(exec);
       const report = await orch.cleanupOrphans();
 
-      expect(report.workloads).toBe(1); // the kill was issued and counted
-      expect(report.isolationBoundaries).toBe(1);
+      expect(report.vmms).toBe(1); // the kill was issued and counted
+      expect(report.sandboxes).toBe(1);
       await decoy.exited;
       expect(decoy.signalCode).toBe("SIGKILL");
       // The rest of the run's residue is reclaimed too.
@@ -295,7 +215,7 @@ describe("cleanupOrphans positive kill path", () => {
       const orch = readyOrchestrator(exec);
       const report = await orch.cleanupOrphans();
 
-      expect(report.workloads).toBe(1); // found + killed via the socket path
+      expect(report.vmms).toBe(1); // found + killed via the socket path
       await decoy.exited;
       expect(decoy.signalCode).toBe("SIGKILL");
       expect(await Bun.file(join(runDir, "state.json")).exists()).toBe(false);
@@ -351,7 +271,7 @@ describe("cleanupOrphans positive kill path", () => {
       const orch = readyOrchestrator(exec);
       const report = await orch.cleanupOrphans();
 
-      expect(report.workloads).toBe(1);
+      expect(report.vmms).toBe(1);
       await decoy.exited;
       expect(decoy.signalCode).toBe("SIGKILL");
     },
@@ -395,7 +315,7 @@ describe("cleanupOrphans positive kill path", () => {
       const orch = readyOrchestrator(exec);
       const report = await orch.cleanupOrphans();
 
-      expect(report.workloads).toBe(0); // decoy untouched
+      expect(report.vmms).toBe(0); // decoy untouched
       expect(decoy.signalCode).toBe(null);
     },
   );
@@ -418,8 +338,8 @@ describe("cleanupOrphans positive kill path", () => {
     const orch = readyOrchestrator(exec);
     const report = await orch.cleanupOrphans();
 
-    expect(report.workloads).toBe(0); // nothing killed
-    expect(report.isolationBoundaries).toBe(1); // dir still reclaimed
+    expect(report.vmms).toBe(0); // nothing killed
+    expect(report.sandboxes).toBe(1); // dir still reclaimed
   });
 });
 
@@ -427,8 +347,7 @@ describe("bounded VMM reap after SIGKILL (D-state guard)", () => {
   it("clears losing graceful and reap timers after a prompt VMM exit", async () => {
     const { exec } = fakeExec();
     const orch = readyOrchestrator(exec);
-    await orch.createIsolationBoundary("run_prompt_exit");
-    const vm = getVm(orch, "run_prompt_exit");
+    const vm = await allocateSandbox<TestVmRecord>(orch, "run_prompt_exit");
     const proc = Bun.spawn(["sh", "-c", "exit 0"]);
     spawned.push(proc);
     await proc.exited;
@@ -469,11 +388,10 @@ describe("bounded VMM reap after SIGKILL (D-state guard)", () => {
     }
   });
 
-  it("stopByRunId returns even when the VMM never reaps", async () => {
+  it("stopSandbox returns even when the VMM never reaps", async () => {
     const { exec } = fakeExec();
     const orch = readyOrchestrator(exec);
-    await orch.createIsolationBoundary("run_dstate");
-    const vm = getVm(orch, "run_dstate");
+    const vm = await allocateSandbox<TestVmRecord>(orch, "run_dstate");
     // A VMM wedged in D-state ignores even SIGKILL: its `exited` promise
     // never settles. The kill path must time-box the reap (here shrunk
     // from the production 10s) instead of hanging cancel/teardown.
@@ -486,48 +404,20 @@ describe("bounded VMM reap after SIGKILL (D-state guard)", () => {
       exited: new Promise<number>(() => {}),
     } as unknown as BunProcess;
 
-    const result = await orch.stopByRunId("run_dstate");
-    expect(result).toBe("stopped");
+    await orch.stopSandbox("run_dstate");
+
     expect(vm.stopping).toBe(true);
+    // The abandoned reap still releases the record.
+    expect(vmsOf(orch).has("run_dstate")).toBe(false);
   });
 
-  it("waitForExit unblocks with killed semantics when the reap is abandoned (B-1)", async () => {
+  it("the failed-boot kill path is bounded too (startSandbox catch → destroyVm → killVm)", async () => {
+    // Direct unit of the same guarantee for the other waiter on a
+    // never-reaping VMM: killVm(vm, 0) returns within the (shrunk) reap
+    // bound instead of awaiting `exited` raw.
     const { exec } = fakeExec();
     const orch = readyOrchestrator(exec);
-    await orch.createIsolationBoundary("run_dstate_wait");
-    const vm = getVm(orch, "run_dstate_wait");
-    Reflect.set(orch, "vmmReapTimeoutMs", 50);
-    // `exited` NEVER settles — the production hang: pi.ts awaits
-    // waitForExit for the whole run, the timeout fires stopWorkload, the
-    // kill path gives up on the D-state VMM… and the old waitForExit kept
-    // awaiting `proc.exited` forever.
-    vm.proc = {
-      pid: 999_998,
-      exitCode: null,
-      signalCode: null,
-      kill() {},
-      exited: new Promise<number>(() => {}),
-    } as unknown as BunProcess;
-
-    const handle = {
-      id: "fc-run_dstate_wait-agent",
-      runId: "run_dstate_wait",
-      role: "agent" as const,
-    };
-    const exitPromise = orch.waitForExit(handle);
-    await orch.stopByRunId("run_dstate_wait");
-    // Must resolve (bounded), with the killed code — not hang.
-    expect(await exitPromise).toBe(137);
-  });
-
-  it("the failed-state-write kill path is bounded too (startWorkload catch → killVm)", async () => {
-    // Direct unit of the same guarantee for the second unbounded waiter
-    // the review flagged: killVm(vm, 0) on a never-reaping proc returns
-    // within the (shrunk) reap bound instead of awaiting `exited` raw.
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    await orch.createIsolationBoundary("run_dstate_kill");
-    const vm = getVm(orch, "run_dstate_kill");
+    const vm = await allocateSandbox<TestVmRecord>(orch, "run_dstate_kill");
     Reflect.set(orch, "vmmReapTimeoutMs", 50);
     vm.proc = {
       pid: 999_997,
@@ -536,9 +426,9 @@ describe("bounded VMM reap after SIGKILL (D-state guard)", () => {
       kill() {},
       exited: new Promise<number>(() => {}),
     } as unknown as BunProcess;
-    const killVm = Reflect.get(orch, "killVm") as (v: unknown, g: number) => Promise<void>;
+    const killVm = Reflect.get(orch, "killVm") as (v: unknown, g: number) => Promise<boolean>;
     const start = Date.now();
-    await killVm.call(orch, vm, 0);
+    expect(await killVm.call(orch, vm, 0)).toBe(false);
     expect(Date.now() - start).toBeLessThan(5_000);
   });
 });

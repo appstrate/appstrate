@@ -28,6 +28,13 @@ export function packageIdFilterParameter(rows: string, empty: "page" | "list") {
   };
 }
 
+/** `Appstrate-Runner-Protocol`: required on a remote run's launch, read on its sink calls. */
+const runnerProtocolHeader = {
+  name: "Appstrate-Runner-Protocol",
+  in: "header" as const,
+  schema: { type: "string" },
+};
+
 export const parameters = {
   Offset: {
     name: "offset",
@@ -57,6 +64,14 @@ export const parameters = {
     description:
       "Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`.",
     schema: { type: "string", maxLength: 200 },
+  },
+  RunFields: {
+    name: "fields",
+    in: "query" as const,
+    required: false,
+    description:
+      "Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`.",
+    schema: { type: "string", example: "id,status,started_at,duration" },
   },
   IfMatch: {
     name: "If-Match",
@@ -96,22 +111,13 @@ export const parameters = {
       "Organization ID. Required for cookie auth (EventSource cannot send X-Org-Id header). Not needed for API key auth (org resolved from key).",
     schema: { type: "string", format: "uuid" },
   },
-  Verbose: {
-    name: "verbose",
-    in: "query" as const,
-    required: false,
-    description:
-      "When true, include full payload with `result` and `data` fields. Default (false) strips large user-content fields for safer consumption by external agents.",
-    schema: { type: "boolean", default: false },
-  },
   SseChannels: {
     name: "channels",
     in: "query" as const,
     required: false,
     description:
-      "Comma-separated list of SSE channels to subscribe to (`run_update`, `run_log`, `run_metric`, `connection_update`, `chat_session_update`). " +
-      "Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default. " +
-      "Declaring only the channels you consume avoids fanning the `run_log` firehose out to a stream that discards it.",
+      "Comma-separated list of SSE channels to subscribe to (`run_update`, `run_metric`, `connection_update`, `chat_session_update`). " +
+      "Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default.",
     schema: { type: "string", example: "run_update,connection_update" },
   },
   AppstrateUser: {
@@ -129,6 +135,21 @@ export const parameters = {
     description:
       "API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version.",
     schema: { type: "string" },
+  },
+  RunnerProtocol: {
+    ...runnerProtocolHeader,
+    required: true,
+    description:
+      "The run event protocol the runner speaks (`RUNNER_PROTOCOL_VERSION`, `@appstrate/afps-runtime/events`). Any " +
+      "value but this platform's, or none, is refused with `400 runner_protocol_mismatch` before anything is written: " +
+      "update the CLI with `appstrate self-update`.",
+  },
+  RunnerProtocolSink: {
+    ...runnerProtocolHeader,
+    required: false,
+    description:
+      "The run event protocol the runner speaks. Required for a remote run (`run_origin: remote`): any value but this " +
+      "platform's, or none, is refused with `400 runner_protocol_mismatch`. Not read for a run the platform executes.",
   },
   IdempotencyKey: {
     name: "Idempotency-Key",

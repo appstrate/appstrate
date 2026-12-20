@@ -93,4 +93,25 @@ describe("fetchRunPage", () => {
       ["/api/orgs/{orgId}/runs", "@acme/reporter"],
     ]);
   });
+
+  it("sends the period as a start date counted back from the request, with the unread runs only", async () => {
+    const now = spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-16T12:00:00.000Z"));
+    try {
+      await fetchRunPage({
+        packageId: "@acme/reporter",
+        period: "7d",
+        unread: true,
+        acrossOrgId: null,
+        limit: 25,
+      });
+    } finally {
+      now.mockRestore();
+    }
+    const [, init] = get.mock.calls[0] as [string, { params: { query: Record<string, unknown> } }];
+    expect(init.params.query).toMatchObject({
+      packageId: "@acme/reporter",
+      start_date: "2026-12-09T12:00:00.000Z",
+      unread: true,
+    });
+  });
 });

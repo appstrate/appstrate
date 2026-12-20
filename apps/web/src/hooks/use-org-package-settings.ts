@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { $api, type paths } from "../api/client";
+import { $api, client, type paths } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
 import { invalidateOrgPackageSettings, invalidatePaths, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -15,6 +15,7 @@ import { useOrgOnlyScope } from "./use-org-scope";
 import { useSpansSpaces } from "./use-spans-spaces";
 import { usePermissions } from "./use-permissions";
 import { useSpacesFor } from "./use-space-action";
+import { useSpacesReset } from "./use-spaces-reset";
 
 const SETTINGS = "/api/org-packages/{scope}/{name}/settings";
 const RESET = "/api/org-packages/{scope}/{name}/settings/reset";
@@ -114,21 +115,17 @@ export function useResetOrgPackageSettings(
   type: PackageKind,
   target: ResetTarget,
 ): OverridesReset {
-  const qc = useQueryClient();
   const scope = useOrgOnlyScope();
   const path = splitPackageRef(packageId);
-  const mutation = $api.useMutation("post", RESET, {
-    onSuccess: (settings) => {
+  return useSpacesReset(
+    async (spaceIds) =>
+      (await client.POST(RESET, { params: { path }, body: resetBody(target, spaceIds) })).data!,
+    (qc, settings) => {
       qc.setQueryData(
         $api.queryOptions("get", SETTINGS, { params: { path, header: scope.header } }).queryKey,
         settings,
       );
-      PACKAGE_LEVELS[type].invalidate(qc);
+      return PACKAGE_LEVELS[type].invalidate(qc);
     },
-  });
-  return {
-    pendingIds: mutation.isPending ? (mutation.variables?.body.space_ids ?? []) : null,
-    reset: (spaceIds, onSuccess) =>
-      mutation.mutate({ params: { path }, body: resetBody(target, spaceIds) }, { onSuccess }),
-  };
+  );
 }

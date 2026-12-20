@@ -72,7 +72,7 @@ import type { SpaceScope } from "../lib/scope.ts";
 import { mapFetchErrorToTestResult } from "../lib/network-error.ts";
 import { getModelProvider, isOAuthModelProvider } from "./model-providers/registry.ts";
 import { listedModelIds } from "./model-providers/model-listing.ts";
-import { resolveOAuthTokenForSidecar } from "./model-providers/token-resolver.ts";
+import { resolveOAuthModelProviderToken } from "./model-providers/token-resolver.ts";
 import {
   MODEL_REASONING_LEVELS,
   ModelGenerationError,
@@ -1114,8 +1114,7 @@ export async function writeDefaultModel(
  * {@link loadModel}, consumed by the run-context-builder. Passed through to the
  * run executor verbatim as `AppstrateRunPlan.llmConfig`; the executor
  * only reads inference fields. `accountId` is set for OAuth credentials
- * whose provider hook surfaced an identity claim — the sidecar re-reads
- * it from the credential row on each request, so the executor ignores it.
+ * whose provider hook surfaced an identity claim; the executor ignores it.
  *
  * Inference fields (providerId, apiShape, …, cost) mirror
  * {@link ModelDefinition} so the env-driven and DB-driven paths feed the
@@ -1165,17 +1164,17 @@ export interface ResolvedModel extends Pick<
   /** Set on an unserved model of a configuration: which side's connections would serve it. */
   providedBy?: ModelConfigProvidedBy;
   /**
-   * Model-alias flag (LLM-gateway alias pattern). When true the run executor
-   * hands the sidecar the {@link aliasId} as the container's `MODEL_ID` and the
-   * sidecar swaps it for the real {@link modelId} on every inference call (and
-   * back on the response). The agent never sees the real backing model.
+   * Model-alias flag (LLM-gateway alias pattern). When true the run's loop names
+   * the model by {@link aliasId} and the platform LLM proxy swaps it for the real
+   * {@link modelId} on every inference call (and back on the response). The agent
+   * never sees the real backing model.
    */
   aliased: boolean;
   /**
    * Public alias id the user selected — `ModelDefinition.id` for system models,
    * the `org_models.id` (UUID) for DB rows. Distinct from {@link modelId} (the
    * real upstream id) only when {@link aliased} is true; otherwise equal in
-   * effect. Carried so the sidecar can rewrite real→alias in responses.
+   * effect. Carried so the LLM proxy can rewrite real→alias in responses.
    */
   aliasId: string;
   /**
@@ -1183,11 +1182,10 @@ export interface ResolvedModel extends Pick<
    * `extractTokenIdentity` hook. Consumed by the offline credential check
    * (`validateCredential` in testModelConfig); it is NOT injected as a
    * request header — any routing header (e.g. codex `chatgpt-account-id`)
-   * is emitted by pi-ai inside the container from the token/placeholder,
-   * and the sidecar only swaps the bearer.
+   * is emitted by pi-ai from the token, which the run's loop sends as is.
    */
   accountId?: string;
-  /** `model_provider_credentials` row id — passed to the sidecar so it can pull fresh OAuth tokens at request time. Unset for system (env-driven) keys and models no connection serves for the caller. */
+  /** `model_provider_credentials` row id — the run's loop reads fresh OAuth tokens from it at request time. Unset for system (env-driven) keys and models no connection serves for the caller. */
   credentialId?: string;
 }
 
@@ -2115,7 +2113,7 @@ export async function testModelConnection(orgId: string, modelDbId: string): Pro
   // tokens and persists needsReconnection on missing/revoked refresh tokens.
   if (model.credentialId && getModelProvider(model.providerId)?.authMode === "oauth2") {
     try {
-      const token = await resolveOAuthTokenForSidecar(model.credentialId, orgId);
+      const token = await resolveOAuthModelProviderToken(model.credentialId, orgId);
       return testModelConfig({
         ...model,
         apiKey: token.accessToken,

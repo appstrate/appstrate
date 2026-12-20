@@ -2,8 +2,8 @@
 
 /**
  * What a remote integration's tool catalog looked like when last listed, and what was decided about
- * it: the snapshot (one per integration target), the approvals of a tool's definition and the
- * blocks, each set for one space or for the whole organization.
+ * it: the snapshot (one per integration target), the organization's approvals of a tool's
+ * definition, and the blocks, each set for one space or for the whole organization.
  */
 
 import {
@@ -77,15 +77,15 @@ export const integrationToolSnapshots = pgTable(
 );
 
 /**
- * An approval of one tool definition, for one space or (`space_id` NULL) every space of the
- * organization. Several fingerprints per tool coexist (two instances behind a templated URL each
- * have their own definition approved).
+ * The organization's approval of one tool definition, holding in every space. Several fingerprints
+ * per tool coexist (two instances behind a templated URL each have their own definition approved).
+ * `approved_by` NULL: approved automatically when a listing was recorded (the integration's
+ * `tool_admission` rule, or a declared tool's first listing), or by a user since deleted.
  */
 export const integrationToolApprovals = pgTable(
   "integration_tool_approvals",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    spaceId: text("space_id"),
     orgId: uuid("org_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
@@ -99,15 +99,12 @@ export const integrationToolApprovals = pgTable(
     approvedAt: timestamp("approved_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
-    // MATCH SIMPLE: an organization row (NULL space) is held by the org FK alone.
-    foreignKey({
-      name: "integration_tool_approvals_space_org_fk",
-      columns: [table.spaceId, table.orgId],
-      foreignColumns: [spaces.id, spaces.orgId],
-    }).onDelete("cascade"),
-    unique("uq_integration_tool_approvals")
-      .on(table.orgId, table.spaceId, table.packageId, table.toolName, table.fingerprint)
-      .nullsNotDistinct(),
+    unique("uq_integration_tool_approvals").on(
+      table.orgId,
+      table.packageId,
+      table.toolName,
+      table.fingerprint,
+    ),
     // FK cascade on package delete (the unique constraint above leads with org_id).
     index("idx_integration_tool_approvals_package").on(table.packageId),
     // FK SET NULL on user delete.

@@ -22,7 +22,9 @@ import {
 import { collectSSEEvents } from "../../../apps/api/test/helpers/sse.ts";
 import { initRealtime } from "../../../apps/api/src/services/realtime.ts";
 import { notifySessionUpdate } from "../src/realtime.ts";
-import { claimTurn, persistClaimedUserMessage } from "../src/chat-stream.ts";
+import { claimTurn } from "../src/chat-stream.ts";
+import { storeUserEntry } from "../src/persistence.ts";
+import { transcriptService } from "./transcript-service.ts";
 
 import { NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
 const app = getTestApp();
@@ -102,17 +104,18 @@ describe("chat_session_update SSE fan-out", () => {
 
   it("signals a claimed turn once, not once per statement", async () => {
     // Every frame is a refetch of the conversation list on each of the owner's
-    // open pages. The claim marks the session generating and then writes the
-    // user message: one change as far as the list is concerned.
+    // open pages. The claim marks the session generating and then stores the
+    // user entry: one change as far as the list is concerned.
     const session = await createSession(ctx);
     const res = await openStream(ctx);
     await wait();
 
     await claimTurn(session.id, "strm_1", UNLIMITED_SCOPE, NO_SKILL_STATUS);
-    await persistClaimedUserMessage(session.id, "strm_1", {
-      id: "u1",
-      role: "user",
-      parts: [{ type: "text", text: "hello" }],
+    await storeUserEntry(transcriptService, {
+      orgId: ctx.orgId,
+      sessionId: session.id,
+      turnId: "strm_1",
+      entry: { kind: "message", role: "user", parts: [{ type: "text", content: "hello" }] },
     });
 
     // The helper rejects when fewer frames than asked arrive: asking for two

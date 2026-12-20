@@ -35,6 +35,7 @@ import {
   requireInlineComposeForInlineSource,
 } from "../middleware/guards.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
+import { requireRunnerProtocol } from "../lib/runner-protocol.ts";
 import {
   invalidRequest,
   notFound,
@@ -224,6 +225,9 @@ export function createRunsRemoteRouter() {
     rateLimit(getPlatformRunLimits().per_org_global_rate_per_min),
     requireInlineComposeForInlineSource(),
     requirePermission("agents", "run"),
+    // Before `idempotency()`, so a cached 201 is never replayed to a runner
+    // the platform would refuse, and before anything the handler writes.
+    requireRunnerProtocol,
     idempotency(),
     async (c) => {
       const body = await readJsonBody(c, CreateRemoteRunBodySchema);
@@ -371,6 +375,8 @@ export function createRunsRemoteRouter() {
             version: src.stage,
             dependencyOverrides,
           }),
+          // The run executes on the caller's machine, with its own tools.
+          remoteRunner: true,
           noServeWithoutConnection: true,
         });
       } else {
@@ -398,6 +404,8 @@ export function createRunsRemoteRouter() {
           // memo holds the versions the run will spawn.
           dependencyOverrides,
           noServeWithoutConnection: true,
+          // The run executes on the caller's machine, with its own tools.
+          remoteRunner: true,
           body: {
             manifest: src.manifest,
             prompt: src.prompt,

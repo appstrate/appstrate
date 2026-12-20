@@ -4,7 +4,12 @@ import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { TOOL_INTEGRATION_META_KEY, type CallToolResult } from "@appstrate/mcp-transport";
+import { validateToolArguments } from "@earendil-works/pi-ai";
+import {
+  exposeTool,
+  TOOL_INTEGRATION_META_KEY,
+  type CallToolResult,
+} from "@appstrate/mcp-transport";
 import { mcpToolForwardFactory, type McpToolForwardOptions } from "../src/mcp-forward.ts";
 import { integrationOf } from "../src/tool-integration.ts";
 
@@ -14,6 +19,7 @@ afterAll(() => fs.rm(workspace, { recursive: true, force: true }));
 interface Registered {
   name: string;
   description: string;
+  parameters: unknown;
   execute: (id: string, params: unknown, signal?: AbortSignal) => Promise<unknown>;
 }
 
@@ -43,6 +49,32 @@ function forward(result: CallToolResult, options: Partial<McpToolForwardOptions>
 const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
 
 describe("mcpToolForwardFactory", () => {
+  // Pi validates a call's arguments against `parameters` in the process that runs the loop.
+  it("registers a third-party tool with no regular expression for Pi to run", () => {
+    const exposed = exposeTool(
+      {
+        name: "search",
+        inputSchema: {
+          type: "object",
+          properties: { q: { type: "string", pattern: "^(a+)+$" } },
+          required: ["q"],
+        },
+      },
+      { integrationId: "@acme/docs", namespace: "docs", isTaken: () => false },
+    );
+    if ("exclusion" in exposed) throw new Error(exposed.exclusion);
+    const { tool } = forward(text("found"), { tool: exposed.descriptor });
+    // The pattern refuses this value: accepting it shows the validator never ran the pattern.
+    expect(
+      validateToolArguments(tool as never, {
+        type: "toolCall",
+        id: "call_1",
+        name: tool.name,
+        arguments: { q: "aaaaa!" },
+      }),
+    ).toEqual({ q: "aaaaa!" });
+  });
+
   it("forwards a call to the upstream name, between called and completed events", async () => {
     const { tool, calls, events } = forward(text("found"), { upstreamName: "search" });
     expect(tool.description).toBe("Integration tool: docs__search");
@@ -124,6 +156,16 @@ describe("mcpToolForwardFactory", () => {
       false,
     );
     expect(raw.structuredContent).toBeDefined();
+  });
+
+  it("hands the model a lone structuredContent as text, whatever its JSON value", async () => {
+    for (const value of [null, [{ n: 1 }], { ok: true }]) {
+      const { tool } = forward({ content: [], structuredContent: value } as never);
+      expect(await tool.execute("lone", {})).toEqual({
+        content: [{ type: "text", text: JSON.stringify(value) }],
+        details: value,
+      });
+    }
   });
 
   it("ends a call its plan refuses without reaching the server", async () => {

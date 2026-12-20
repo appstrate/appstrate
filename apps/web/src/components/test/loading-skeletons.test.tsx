@@ -16,6 +16,7 @@ import {
   RunDetailSkeleton,
   RunResultsSkeleton,
   ScheduleDetailSkeleton,
+  SettingsPageSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
   TextSkeleton,
@@ -182,10 +183,34 @@ describe("loading skeletons", () => {
     expect(page).not.toMatch(/<div class="max-md:hidden[ "]/);
   });
 
+  it("holds a settings page's head in its content: title, then the tab rows its address promises", () => {
+    const at = (path: string) => ({ initialEntries: [path], handle: routeHandleAt(path) });
+    const underline = "flex h-11 items-center gap-4";
+    const pills = "bg-muted inline-flex h-8";
+    // A rail's entry: its title's place alone.
+    const general = render(<SettingsPageSkeleton />, at("/o/acme/settings/general"));
+    expect(general).toContain("data-page-header");
+    expect(general).not.toContain("<h1");
+    expect(count(general, underline)).toBe(0);
+    // A space's: its constant title drawn, the space's pill, the row of its entries, an entry's own
+    // tabs as the lighter row under it.
+    const title = `>${i18n.t("settings:workspaceSettings.title")}</h1>`;
+    const members = render(<SettingsPageSkeleton />, at("/o/acme/s/spc_a/settings/members"));
+    expect(members).toContain(title);
+    expect(members).toContain("h-6 rounded-md border");
+    expect(count(members, underline)).toBe(1);
+    expect(count(members, pills)).toBe(0);
+    const endUsers = render(<SettingsPageSkeleton />, at("/o/acme/s/spc_a/settings/end-users"));
+    expect(endUsers).toContain(title);
+    expect(count(endUsers, underline)).toBe(1);
+    expect(count(endUsers, pills)).toBe(1);
+  });
+
   it("draws the dashboard's title row with the line under it", () => {
     const html = render(<DashboardSkeleton />);
     expect(html).toContain("data-page-header");
-    expect(html).toContain("mt-1 w-56");
+    // The line in `PageHeading`'s own description box, so the real line replaces it in place.
+    expect(html).toContain('mt-1 text-sm"><span class="relative block w-56');
   });
 
   it("holds a reader's read-only note, not a composer, in the chat", () => {
@@ -207,7 +232,9 @@ describe("loading skeletons", () => {
     );
   });
 
-  it("shares the writer's composer shape without waiting for the chat namespace", () => {
+  it("shares the writer's composer shape, the module's disclaimer once its namespace is loaded", async () => {
+    // Loaded here, not assumed absent: another file of the same process may already have loaded it.
+    await i18n.loadNamespaces("chat");
     const qc = new QueryClient();
     qc.setQueryData(["orgs"], [{ id: "org_writer", permissions: ["chat:write"] }]);
     try {
@@ -222,7 +249,7 @@ describe("loading skeletons", () => {
           <ConversationSkeleton
             label={i18n.t("common:loading")}
             placeholder={<Skeleton className="h-4 w-48" />}
-            disclaimer={<Skeleton className="mx-auto my-0.5 h-3 w-64" />}
+            disclaimer={i18n.t("chat:thread.disclaimer")}
           />,
         ),
       );
@@ -263,7 +290,8 @@ describe("detail page skeleton", () => {
       initialEntries: ["/o/acme/s/spc_a/agents/@acme/briefing#configuration"],
     });
     expect(count(html, "h-7 w-full")).toBe(
-      1 + agentConfigurationSections({ integrations: false, inputs: false }).length,
+      1 +
+        agentConfigurationSections({ integrations: false, inputs: false, sandboxed: true }).length,
     );
   });
 });

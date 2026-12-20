@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2025-2026 Appstrate
 
-/** The caller half of an `api_call`, prepared the same way by the platform proxy, the sidecar and the local CLI. */
+/** The caller half of an `api_call`, prepared the same way by the platform proxy and the local CLI. */
 
 import { InvalidHeaderValueError, isHttpFieldValue } from "@appstrate/afps-shared/delivery-http";
 import {

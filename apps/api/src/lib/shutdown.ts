@@ -22,7 +22,12 @@ import { drainAudits } from "../services/audit.ts";
 import { drainProxyMetering } from "../services/llm-proxy/metering.ts";
 import { stopRunWatchdog } from "../services/run-watchdog.ts";
 import { stopRuntimeImageWarmer } from "../services/orchestrator/runtime-image-warmer.ts";
-import { getOrchestrator } from "../services/orchestrator/index.ts";
+import { stopSandboxReconciler } from "../services/orchestrator/sandbox-reconciler.ts";
+import {
+  finalizeHostedRunsOnStop,
+  PLATFORM_STOP_FINALIZE_TIMEOUT_MS,
+} from "../services/run-loop/platform-stop.ts";
+import { closeRunGate, runsWaitingAtRunGate } from "../services/run-loop/run-gate.ts";
 import { stopUploadGc } from "../services/uploads.ts";
 import { stopFileGc } from "../services/files.ts";
 import { stopStorageDeletionWorker } from "../services/storage-deletion.ts";
@@ -41,14 +46,86 @@ const AUDIT_DRAIN_TIMEOUT_MS = 5_000;
  * single hung step means the connection teardown and `process.exit(0)` never
  * run, and the supervisor's SIGKILL is what actually ends the process.
  *
+ * It leaves room for the in-flight wait, then the finalisation of the runs
+ * this process still hosts, then 10s for the teardown that follows.
+ *
  * Must stay BELOW the supervisor's stop grace period, otherwise it can never
- * fire. `docker-compose.yml` sets `stop_grace_period: 45s` on the `appstrate`
- * service for exactly this reason — Docker's default is 10s, which is shorter
- * than the drain above and is what made the teardown unreachable. Operators
- * running outside that compose file (k8s `terminationGracePeriodSeconds`,
- * systemd `TimeoutStopSec`) need the same alignment.
+ * fire. Every shipped compose file sets `stop_grace_period: 65s` on the
+ * platform service for exactly this reason — Docker's default is 10s, which is
+ * shorter than the drain above and is what made the teardown unreachable.
+ * Operators running outside those compose files (k8s
+ * `terminationGracePeriodSeconds`, systemd `TimeoutStopSec`) need the same
+ * alignment.
  */
-const SHUTDOWN_DEADLINE_MS = 40_000;
+const SHUTDOWN_DEADLINE_MS = SHUTDOWN_TIMEOUT_MS + PLATFORM_STOP_FINALIZE_TIMEOUT_MS + 10_000;
+
+interface RunDrainSteps {
+  closeRunGate: () => void;
+  stopScheduleWorker: () => Promise<void>;
+  waitForRuns: () => Promise<void>;
+  finalizeHostedRuns: () => Promise<unknown>;
+  stopCancelSubscriber: () => Promise<void>;
+}
+
+/** The in-flight wait, then the LLM-proxy streams, both inside ONE window of `SHUTDOWN_TIMEOUT_MS`. */
+async function waitForRunsAndProxy(): Promise<void> {
+  const drainEndsAt = Date.now() + SHUTDOWN_TIMEOUT_MS;
+
+  const inFlight = getInFlightCount();
+  if (inFlight > 0) {
+    logger.info("Waiting for in-flight runs", {
+      count: inFlight,
+      timeoutMs: SHUTDOWN_TIMEOUT_MS,
+    });
+    // A run waiting at the closed gate never starts: the finalisation after the wait takes it.
+    const drained = await waitForInFlight(SHUTDOWN_TIMEOUT_MS, runsWaitingAtRunGate);
+    if (!drained) {
+      logger.warn("Shutdown timeout reached, forcing exit", {
+        remaining: getInFlightCount(),
+      });
+    }
+  }
+
+  // LLM proxy streams and their usage rows, AFTER the runs: a run being
+  // drained keeps opening streams until it ends, so an earlier drain could
+  // observe an empty registry between two of its calls and report done.
+  // Streams of other callers (API keys, chat) were open throughout and are
+  // awaited here for whatever is left of the window.
+  const proxy = await drainProxyMetering(Math.max(0, drainEndsAt - Date.now()));
+  if (!proxy.drained) {
+    logger.warn("Shutdown timeout reached with LLM proxy streams still open", {
+      pending: proxy.pending,
+    });
+  }
+}
+
+/**
+ * The runs' part of the shutdown, in its order. Exported for tests.
+ *
+ * Admission closes first: no queued run starts and no schedule fires only to be cut at the end
+ * of the wait (a BullMQ fire left unclaimed stays in Redis for the next process). The cancel
+ * subscriber stays up through the wait and the finalisation, so a cancel sent to another replica
+ * still reaches a loop this process hosts while it drains. After the wait, not before, the
+ * remaining runs are finalised and the sandbox backend is stopped: the backend serves the runs
+ * that may still finish, and the finalisation stops each remaining run's sandbox through it.
+ */
+export async function drainRuns(overrides: Partial<RunDrainSteps> = {}): Promise<void> {
+  const steps: RunDrainSteps = {
+    closeRunGate,
+    stopScheduleWorker: shutdownScheduleWorker,
+    waitForRuns: waitForRunsAndProxy,
+    finalizeHostedRuns: finalizeHostedRunsOnStop,
+    stopCancelSubscriber,
+    ...overrides,
+  };
+  steps.closeRunGate();
+  logger.info("Shutting down schedule worker...");
+  await steps.stopScheduleWorker();
+  await steps.waitForRuns();
+  logger.info("Finalising hosted runs, then stopping the sandbox backend...");
+  await steps.finalizeHostedRuns();
+  await steps.stopCancelSubscriber();
+}
 
 export function createShutdownHandler(): () => Promise<void> {
   let called = false;
@@ -73,49 +150,17 @@ export function createShutdownHandler(): () => Promise<void> {
     // idle, so the deadline still fires in the case it exists to cover.
     deadline.unref();
 
-    logger.info("Shutdown initiated, stopping container orchestrator...");
+    logger.info("Shutdown initiated");
     stopUploadGc();
     stopFileGc();
     stopStorageDeletionWorker();
-    await getOrchestrator().shutdown();
+    // Before the runs' drain, which ends by shutting the sandbox backend down.
+    await stopSandboxReconciler();
+    await drainRuns();
 
-    // Unsubscribe from cancel channel before draining to avoid processing
-    // stale cancel messages during shutdown
-    await stopCancelSubscriber();
-
-    // ONE window of SHUTDOWN_TIMEOUT_MS covers both waits below, so the
-    // drain as a whole stays inside SHUTDOWN_DEADLINE_MS.
-    const drainEndsAt = Date.now() + SHUTDOWN_TIMEOUT_MS;
-
-    const inFlight = getInFlightCount();
-    if (inFlight > 0) {
-      logger.info("Waiting for in-flight runs", {
-        count: inFlight,
-        timeoutMs: SHUTDOWN_TIMEOUT_MS,
-      });
-      const drained = await waitForInFlight(SHUTDOWN_TIMEOUT_MS);
-      if (!drained) {
-        logger.warn("Shutdown timeout reached, forcing exit", {
-          remaining: getInFlightCount(),
-        });
-      }
-    }
-
-    // LLM proxy streams and their usage rows, AFTER the runs: a run being
-    // drained keeps opening streams until it ends, so an earlier drain could
-    // observe an empty registry between two of its calls and report done.
-    // Streams of other callers (API keys, chat) were open throughout and are
-    // awaited here for whatever is left of the window.
-    const proxy = await drainProxyMetering(Math.max(0, drainEndsAt - Date.now()));
-    if (!proxy.drained) {
-      logger.warn("Shutdown timeout reached with LLM proxy streams still open", {
-        pending: proxy.pending,
-      });
-    }
-
-    // Drain window over. A run that outlived it is not stopped — its workload
-    // keeps running and reattaches to the next process — but this one no
-    // longer answers it.
+    // Drain over: every run this process hosted has ended or been finalised
+    // and its sandbox stopped, the sidecars' last reports included. A remote
+    // run, whose loop lives elsewhere, retries its sink against the successor.
     endShutdownDrain();
 
     logger.info("Stopping run watchdog...");
@@ -124,9 +169,6 @@ export function createShutdownHandler(): () => Promise<void> {
     // The pin containers themselves are durable and deliberately survive
     // this process — only the sweep timer stops.
     stopRuntimeImageWarmer();
-
-    logger.info("Shutting down schedule worker...");
-    await shutdownScheduleWorker();
 
     logger.info("Shutting down inline compaction worker...");
     await shutdownInlineCompactionWorker();

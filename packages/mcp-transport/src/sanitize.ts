@@ -16,8 +16,9 @@
  *
  * This module is the single defence applied to every third-party tool
  * before it reaches the agent's LLM. It is deliberately conservative:
- * we strip control characters, cap field lengths, and never trust
- * upstream content beyond the limits documented here.
+ * we strip control characters, cap field lengths, drop the keywords a
+ * validator would run as regular expressions, and never trust upstream
+ * content beyond the limits documented here.
  *
  * Limits:
  *   - Tool description ≤ 2048 bytes.
@@ -39,12 +40,10 @@
  *     that's a registry-boundary concern, enforced at publish time.
  */
 
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import {
-  API_CALL_TOOL_META_KEY,
-  API_UPLOAD_TOOL_META_KEY,
-  TOOL_INTEGRATION_META_KEY,
-} from "./tool-meta.ts";
+import type { CallToolResult } from "@modelcontextprotocol/client";
+import { isPlainObject } from "@appstrate/core/safe-json";
+import type { AppstrateTool } from "./surface.ts";
+import { TOOL_INTEGRATION_META_KEY } from "./tool-meta.ts";
 
 export const MAX_TOOL_DESCRIPTION_BYTES = 2048;
 export const MAX_PARAMETER_DESCRIPTION_BYTES = 512;
@@ -126,6 +125,11 @@ export function sanitiseTextField(value: unknown, maxBytes: number): string | un
   return truncateText(clean, maxBytes);
 }
 
+/** Server text quoted in a refusal's `detail`: one line, no hidden characters, bounded. */
+export function sanitiseDetail(text: string): string {
+  return sanitiseTextField(text.replace(/\s+/g, " "), MAX_PARAMETER_DESCRIPTION_BYTES) ?? "";
+}
+
 /**
  * Max nesting depth walked when sanitising a schema. A hostile server could
  * otherwise send a pathologically deep object (`{a:{a:{a:…}}}`) to overflow
@@ -162,28 +166,21 @@ function sanitiseSchemaDescriptions(schema: unknown, depth = 0): unknown {
   return out;
 }
 
-/** A first-party capability marker: stripped from an untrusted descriptor, never part of its fingerprint. */
+/** The first-party integration marker: stripped from an untrusted descriptor, never part of its fingerprint. */
 export function isToolMarkerMetaKey(key: string): boolean {
-  return (
-    key === API_CALL_TOOL_META_KEY ||
-    key === API_UPLOAD_TOOL_META_KEY ||
-    key === TOOL_INTEGRATION_META_KEY
-  );
+  return key === TOOL_INTEGRATION_META_KEY;
 }
 
 /**
- * Strip first-party capability markers from an untrusted tool descriptor while
- * preserving every unrelated metadata entry. The runtime treats these markers
- * as privileged routing claims: allowing a third-party MCP server to forge one
- * could make it impersonate the sidecar's credential proxy or upload sibling,
- * or report its calls as another integration's.
- *
- * `McpHost` deliberately bypasses {@link sanitiseToolDescriptor} for trusted
- * first-party tools, so genuine sidecar markers never pass through this filter.
+ * Strip the first-party integration marker from an untrusted tool descriptor
+ * while preserving every unrelated metadata entry. The runtime treats it as a
+ * privileged routing claim: a third-party MCP server forging it could report
+ * its calls as another integration's.
+ * A `_meta` that is not an object is dropped: the listing rule leaves it to this.
  */
-function sanitiseToolMeta(meta: Tool["_meta"]): Tool["_meta"] | undefined {
-  if (!meta) return undefined;
-  const out: NonNullable<Tool["_meta"]> = {};
+function sanitiseToolMeta(meta: AppstrateTool["_meta"]): AppstrateTool["_meta"] | undefined {
+  if (!isPlainObject(meta)) return undefined;
+  const out: NonNullable<AppstrateTool["_meta"]> = {};
   for (const [key, value] of Object.entries(meta)) {
     if (!isToolMarkerMetaKey(key)) out[key] = value;
   }
@@ -269,6 +266,48 @@ function stripSchemaDocumentation(schema: unknown, depth = 0): unknown {
   return out;
 }
 
+/**
+ * `schema` without `pattern` and `patternProperties`, at every schema position. A validator runs
+ * them as regular expressions on the value it checks, and the agent loop validates a tool call's
+ * arguments in the platform process, on the event loop every run shares: a third-party pattern
+ * that backtracks exponentially (`^(a+)+$`) would hold it for seconds on a 30-character argument.
+ * The server that declared them still enforces them.
+ *
+ * A dropped `pattern` is restated in its schema's `description`, for the model to follow.
+ * `additionalProperties` and `unevaluatedProperties` go with a dropped `patternProperties`: they
+ * would refuse the keys it admitted. Names under a {@link SCHEMA_MAP_KEYWORDS} keyword are not
+ * keywords (a property named `pattern` stays). Past {@link MAX_SCHEMA_DEPTH} a subtree becomes
+ * `{}`: no pattern reaches a validator unwalked.
+ */
+function withoutRegexKeywords(schema: unknown, depth = 0): unknown {
+  if (!isSchemaObject(schema)) return schema;
+  if (depth >= MAX_SCHEMA_DEPTH) return {};
+  const strip = (sub: unknown) => withoutRegexKeywords(sub, depth + 1);
+  const dropsKeyRules = "patternProperties" in schema;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === "pattern" || key === "patternProperties") continue;
+    if (dropsKeyRules && (key === "additionalProperties" || key === "unevaluatedProperties")) {
+      continue;
+    }
+    if (SCHEMA_MAP_KEYWORDS.has(key) && isSchemaObject(value)) {
+      out[key] = Object.fromEntries(Object.entries(value).map(([name, sub]) => [name, strip(sub)]));
+    } else if (SUBSCHEMA_KEYWORDS.has(key)) {
+      out[key] = Array.isArray(value) ? value.map(strip) : strip(value);
+    } else {
+      out[key] = value;
+    }
+  }
+  if (typeof schema.pattern === "string") {
+    const stated = `Pattern: ${schema.pattern}`;
+    out.description = sanitiseTextField(
+      typeof out.description === "string" ? `${out.description} ${stated}` : stated,
+      MAX_PARAMETER_DESCRIPTION_BYTES,
+    );
+  }
+  return out;
+}
+
 const encoder = new TextEncoder();
 
 /**
@@ -288,9 +327,10 @@ const INPUT_SCHEMA_WITHHELD_NOTE =
   "Input schema withheld, too large to show: the server validates the arguments.";
 
 /**
- * Sanitise a single MCP {@link Tool} descriptor. Returns a fresh copy —
- * never mutates the input — with all known injection vectors stripped
- * and length caps enforced.
+ * Sanitise a single MCP tool descriptor. Returns a fresh copy —
+ * never mutates the input — with all known injection vectors stripped,
+ * length caps enforced and no regular expression left in either schema
+ * ({@link withoutRegexKeywords}).
  *
  * The sanitised `inputSchema` and `outputSchema` share a budget of
  * {@link MAX_SCHEMA_SERIALISED_BYTES}. A descriptor over it is degraded, never
@@ -310,22 +350,24 @@ const INPUT_SCHEMA_WITHHELD_NOTE =
  * load-bearing — the MCP SDK client validates every result of a tool that
  * declares one — so a hostile or oversized `outputSchema` is not inert.
  */
-export function sanitiseToolDescriptor(tool: Tool): {
-  tool: Tool;
+export function sanitiseToolDescriptor(tool: AppstrateTool): {
+  tool: AppstrateTool;
   reduced: ToolDescriptorReduction[];
 } {
   let description = sanitiseTextField(tool.description, MAX_TOOL_DESCRIPTION_BYTES);
-  let inputSchema = sanitiseSchemaDescriptions(tool.inputSchema) as Tool["inputSchema"];
+  const sanitiseSchema = (schema: unknown) =>
+    withoutRegexKeywords(sanitiseSchemaDescriptions(schema));
+  let inputSchema = sanitiseSchema(tool.inputSchema) as AppstrateTool["inputSchema"];
   let outputSchema =
     tool.outputSchema === undefined
       ? undefined
-      : (sanitiseSchemaDescriptions(tool.outputSchema) as Tool["outputSchema"]);
+      : (sanitiseSchema(tool.outputSchema) as AppstrateTool["outputSchema"]);
   const reduced: ToolDescriptorReduction[] = [];
   if (!fitsSchemaBudget(inputSchema, outputSchema)) {
     // The output schema is the first to go: the input schema is reduced only as far as it must
     // fit on its own, and the output schema stays if it still fits beside the result.
     if (!fitsSchemaBudget(inputSchema)) {
-      inputSchema = stripSchemaDocumentation(inputSchema) as Tool["inputSchema"];
+      inputSchema = stripSchemaDocumentation(inputSchema) as AppstrateTool["inputSchema"];
       reduced.push("schema_documentation");
     }
     if (!fitsSchemaBudget(inputSchema)) {
@@ -346,7 +388,7 @@ export function sanitiseToolDescriptor(tool: Tool): {
   }
   const sanitisedMeta = sanitiseToolMeta(tool._meta);
   const { _meta: _untrustedMeta, outputSchema: _upstreamOutput, ...toolWithoutMeta } = tool;
-  const out: Tool = {
+  const out: AppstrateTool = {
     ...toolWithoutMeta,
     inputSchema,
     ...(outputSchema !== undefined ? { outputSchema } : {}),

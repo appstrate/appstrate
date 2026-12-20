@@ -24,6 +24,7 @@ import {
   inferInstalledTier,
   parseEnvFile,
   mergeEnv,
+  mergeUpgradeEnv,
   backupFiles,
   restoreBackups,
   cleanupBackups,
@@ -605,5 +606,57 @@ describe("inferInstalledTier", () => {
       await writeFile(join(dir, "docker-compose.yml"), text);
       expect(await inferInstalledTier(dir)).toBe(tier);
     }
+  });
+});
+
+/**
+ * An upgrade that names no backend keeps the one the install runs. The installs that predate
+ * `SANDBOX_ADAPTER` have no such key, so the fresh env's `docker` would otherwise be added by
+ * `mergeEnv` and move a Firecracker host to Docker without anyone naming it.
+ */
+describe("mergeUpgradeEnv — sandbox backend", () => {
+  /** What `generateEnvForTier` writes on a Docker tier when no backend was named. */
+  const fresh = { SANDBOX_ADAPTER: "docker", POSTGRES_PASSWORD: "fresh" };
+  const firecrackerHost = {
+    MODULES: "oidc,webhooks,mcp,core-providers,@appstrate/module-chat, firecracker",
+    FIRECRACKER_RUNNER_URL: "http://10.0.0.9:3100",
+    POSTGRES_PASSWORD: "kept",
+  };
+
+  it("keeps a Firecracker host on Firecracker when its .env has no SANDBOX_ADAPTER", () => {
+    const env = mergeUpgradeEnv(firecrackerHost, fresh, { keepInstalledBackend: true });
+    expect(env.SANDBOX_ADAPTER).toBe("firecracker");
+    expect(env.MODULES).toBe(firecrackerHost.MODULES);
+    expect(env.FIRECRACKER_RUNNER_URL).toBe("http://10.0.0.9:3100");
+    expect(env.POSTGRES_PASSWORD).toBe("kept");
+  });
+
+  it("names docker for any other Docker-tier host with no SANDBOX_ADAPTER", () => {
+    expect(
+      mergeUpgradeEnv({ POSTGRES_PASSWORD: "kept" }, fresh, { keepInstalledBackend: true })
+        .SANDBOX_ADAPTER,
+    ).toBe("docker");
+    expect(
+      mergeUpgradeEnv({ MODULES: "oidc,webhooks" }, fresh, { keepInstalledBackend: true })
+        .SANDBOX_ADAPTER,
+    ).toBe("docker");
+  });
+
+  it("keeps the SANDBOX_ADAPTER the .env already names, and reads an empty one as absent", () => {
+    expect(
+      mergeUpgradeEnv({ SANDBOX_ADAPTER: "firecracker" }, fresh, { keepInstalledBackend: true })
+        .SANDBOX_ADAPTER,
+    ).toBe("firecracker");
+    expect(
+      mergeUpgradeEnv({ ...firecrackerHost, SANDBOX_ADAPTER: " " }, fresh, {
+        keepInstalledBackend: true,
+      }).SANDBOX_ADAPTER,
+    ).toBe("firecracker");
+  });
+
+  it("leaves a named backend to the ordinary merge", () => {
+    expect(
+      mergeUpgradeEnv(firecrackerHost, fresh, { keepInstalledBackend: false }).SANDBOX_ADAPTER,
+    ).toBe("docker");
   });
 });

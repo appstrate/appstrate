@@ -11,6 +11,7 @@
 import type { InvalidateQueryFilters, Query, QueryClient } from "@tanstack/react-query";
 import type { paths } from "../api/schema";
 import type { SpaceKind } from "./space-filter";
+import type { RunPeriod } from "./run-period";
 
 type Id = string | null | undefined;
 
@@ -53,26 +54,14 @@ export function invalidateOrgPackageSettings(qc: QueryClient): Promise<unknown> 
   return invalidatePaths(qc, ["/api/org-packages/{scope}/{name}/settings"]);
 }
 
-/** Single run detail + its log list. Patched live by the run SSE stream. */
+/** Single run detail. Patched live by the run SSE stream. */
 export const runKeys = {
-  /** Prefix — every run-detail entry. Does NOT reach {@link runKeys.logs} (`["run"]` is not a prefix of `["run-logs", …]`); see {@link invalidateRunLogs}. */
+  /** Prefix — every run-detail entry. */
   all: ["run"] as const,
-  logsAll: ["run-logs"] as const,
   /** Prefix — every run-detail entry of one space. */
   inSpace: (orgId: Id, spaceId: Id) => ["run", orgId, spaceId] as const,
   detail: (orgId: Id, spaceId: Id, runId: Id) => ["run", orgId, spaceId, runId] as const,
-  logs: (orgId: Id, spaceId: Id, runId: Id) => ["run-logs", orgId, spaceId, runId] as const,
 };
-
-/**
- * Refetch one run's log list. The global terminal-status invalidation fires `runKeys.all` and
- * leaves this family alone, which costs more than a stale list: live SSE frames and the turns
- * table's per-turn breadcrumbs ride in this cache, so a frame arriving before stream teardown is
- * lost for good.
- */
-export function invalidateRunLogs(qc: QueryClient, orgId: Id, spaceId: Id, runId: Id) {
-  return qc.invalidateQueries({ queryKey: runKeys.logs(orgId, spaceId, runId) });
-}
 
 /** Refetch every cached run detail when the file's container is unknown at the call site: deleting a produced file changes `file_counts` (tab badge, single-file rule). */
 export function invalidateRunDetails(qc: QueryClient) {
@@ -94,6 +83,7 @@ export const paginatedRunsKeys = {
     kind: string | null | undefined,
     status: string | null | undefined,
     unread: boolean | undefined,
+    period: RunPeriod | undefined,
     spaceKind: SpaceKind | undefined,
     spaceIds: string | undefined,
     search: string | null | undefined,
@@ -103,7 +93,7 @@ export const paginatedRunsKeys = {
       "paginated-runs",
       orgId,
       spaceId,
-      { endpoint, user, kind, status, unread, spaceKind, spaceIds, search, limit },
+      { endpoint, user, kind, status, unread, period, spaceKind, spaceIds, search, limit },
     ] as const,
 };
 

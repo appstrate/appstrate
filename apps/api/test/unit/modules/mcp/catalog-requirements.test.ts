@@ -419,7 +419,6 @@ const TERMINAL_CATCH_ALLS: ReadonlyArray<{ route: string; why: string }> = [
     route: "ALL /api/runs/:id/mcp",
     why: "405 `Allow: POST` for every verb the POST route leaves",
   },
-  { route: "ALL /internal/mcp", why: "405 `Allow: POST` for every verb the POST route leaves" },
   { route: "ALL /api/credential-proxy/proxy", why: "forwards the caller's method upstream" },
 ];
 
@@ -470,15 +469,6 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
   { path: "/api/runs/{id}/events", why: "runner ingestion — HMAC `verifyRunSignature`" },
   { path: "/api/runs/{id}/events/*", why: "runner ingestion — HMAC `verifyRunSignature`" },
   // NOT `/api/runs/{id}*`: `sink/extend` carries `agents:run`.
-  {
-    path: "/api/runs/{id}/files",
-    why: "runner I/O — HMAC `verifyRunSignature` / `verifyRunUploadSignature`",
-  },
-  {
-    path: "/api/runs/{id}/files/*",
-    why: "runner I/O — HMAC `verifyRunSignature` / `verifyRunUploadSignature`",
-  },
-  { path: "/api/runs/{id}/workspace", why: "runner input — HMAC `verifyRunSignature`" },
   { path: "/api/oauth/logout", why: "ends the session its own cookie names" },
   { path: "/api/uploads/_content", why: "HMAC upload sink — skips the auth pipeline outright" },
   // Only with `@appstrate/module-billing` loaded (Postgres tiers): see PRESENT_ONLY_WITH_EE.
@@ -557,6 +547,10 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
     [["GET"], "/api/orgs/{orgId}/packages/skills"],
     [["GET"], "/api/orgs/{orgId}/packages/integrations"],
   ]),
+  ...rowDecided(
+    "`org-integrations:configure`, or `integrations:write` in the integration's home space (`mayDecideTools`), read in the handler",
+    [[["GET"], "/api/org-integrations/{scope}/{name}/tool-policy"]],
+  ),
   ...rowDecided("`gateSpacePackageWrite`: the per-type permission in the path's space", [
     [["POST"], "/api/spaces/{id}/packages"],
     [["PATCH", "DELETE"], "/api/spaces/{id}/packages/{scope}/{name}"],
@@ -566,6 +560,10 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
     [["GET"], "/api/realtime/runs/{id}"],
     [["GET"], "/api/realtime/agents/{packageId}/runs"],
   ]),
+  ...rowDecided(
+    "SSE: a run's transcript by `validateSSEAuth` and the run's read rule (`mayReadRun`); a conversation's by the dashboard session cookie alone and the `conversationAccess` hook",
+    [[["GET"], "/api/realtime/transcript"]],
+  ),
   ...rowDecided(
     "SSE: `validateChangeFeedAuth`, the dashboard session cookie alone; frames by org membership and audience",
     [[["GET"], "/api/realtime/changes"]],
@@ -616,13 +614,28 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
     "`<type>:share` in the package's home, plus `callerMayOffer` (an owner or admin session) for an axis; a system package takes `callerMayOffer` alone",
     [[["PUT"], "/api/packages/{scope}/{name}/access"]],
   ),
-  ...rowDecided("`loadFileExplorerPackage`: placement and `<type>:read`; a draft asks its home", [
-    [["GET"], "/api/packages/{scope}/{name}/files"],
-    [["GET"], "/api/packages/{scope}/{name}/files/content"],
-  ]),
-  ...rowDecided("placement, `<type>:read` and the org's copy restriction; a draft asks its home", [
-    [["GET"], "/api/packages/{scope}/{name}/{version}/download"],
-  ]),
+  ...rowDecided(
+    "`assertPackageContentRead`: `<type>:read` in a space where the package is placed; a draft asks its home",
+    [
+      [["GET"], "/api/packages/{scope}/{name}/files"],
+      [["GET"], "/api/packages/{scope}/{name}/files/content"],
+    ],
+  ),
+  ...rowDecided(
+    "`assertPackageContentRead` and the org's copy restriction; a draft asks its home",
+    [[["GET"], "/api/packages/{scope}/{name}/{version}/download"]],
+  ),
+  ...Object.values(PACKAGE_TYPE_ROUTE_SEGMENT).flatMap((segment) =>
+    rowDecided(
+      "`requirePackageContentRead`: the type's read in a space where the package is placed (an agent's detail at sight level)",
+      [
+        [["GET"], `/api/packages/${segment}/{scope}/{name}`],
+        [["GET"], `/api/packages/${segment}/{scope}/{name}/versions`],
+        [["GET"], `/api/packages/${segment}/{scope}/{name}/versions/info`],
+        [["GET"], `/api/packages/${segment}/{scope}/{name}/versions/{version}`],
+      ],
+    ),
+  ),
   ...Object.values(PACKAGE_TYPE_ROUTE_SEGMENT).flatMap((segment) =>
     rowDecided("`requirePackageInOrg()`: the type's write/delete permission in its home", [
       [["PATCH", "DELETE"], `/api/packages/${segment}/{scope}/{name}`],
@@ -705,10 +718,10 @@ describe("every /api/ operation has a readable requirement", () => {
   });
 
   it("allowlists a method, not the path: a guarded method there is still judged", () => {
-    // `PUT`/`DELETE` on a package are row-decided; `GET` on the same path is not.
-    expect(op("getAgentPackage").requirement.requirements).toEqual(["agents:read|agents:run"]);
-    expect(covers(NO_MOUNTED_GUARD, op("getAgentPackage"))).toBe(false);
-    expect(covers(NO_MOUNTED_GUARD, op("updateAgent"))).toBe(true);
+    // `POST` on a space's packages is row-decided; `GET` on the same path is not.
+    expect(op("listSpacePackages").requirement.targetSpaceRequirements).toEqual(["spaces:read"]);
+    expect(covers(NO_MOUNTED_GUARD, op("listSpacePackages"))).toBe(false);
+    expect(covers(NO_MOUNTED_GUARD, op("activatePackage"))).toBe(true);
   });
 });
 

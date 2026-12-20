@@ -52,22 +52,23 @@ Adding a built-in module is mechanical: drop a directory with `index.ts` and `te
 | Auth in tests | Real Better Auth sign-up → session cookie (not mock auth)           |
 | DB cleanup    | `DELETE FROM` in FK-safe order (not `TRUNCATE` — avoids deadlocks)  |
 
-**Temp files** go under `os.tmpdir()`: a preload (`ownTmpdir()`, `test/setup/temp-dirs.ts`) points it at one directory per process (`apst-<pid>`), removed after the last test file and swept by the next run when the process was killed. Bun reads `bunfig.toml` from the working directory only, so this holds from the repository root and the module directories (root preload) and from `apps/cli`, `packages/{core,afps-runtime,runner-pi}`, `runtime-pi`, `runtime-pi/sidecar` and `scripts/conformance` (light `test/setup/tmpdir-preload.ts`); elsewhere nothing redirects (`apps/api`, `packages/connect` and `packages/db` run from the root). Only a child started through `Bun.spawn` / `Bun.spawnSync` without an explicit `env` keeps the tmpdir bun started with; `node:child_process` and `Bun.$` children inherit the redirect.
+**Temp files** go under `os.tmpdir()`: a preload (`ownTmpdir()`, `test/setup/temp-dirs.ts`) points it at one directory per process (`apst-<pid>`), removed after the last test file and swept by the next run when the process was killed. Bun reads `bunfig.toml` from the working directory only, so this holds from the repository root and the module directories (root preload) and from `apps/cli`, `packages/{core,afps-runtime,runner-pi}`, `sandbox`, `sandbox/sidecar` and `scripts/conformance` (light `test/setup/tmpdir-preload.ts`); elsewhere nothing redirects (`apps/api`, `packages/connect` and `packages/db` run from the root). Only a child started through `Bun.spawn` / `Bun.spawnSync` without an explicit `env` keeps the tmpdir bun started with; `node:child_process` and `Bun.$` children inherit the redirect.
 
-Instead of `mock.module()` (banned, see root `AGENTS.md`), use dependency injection: optional `deps` parameter with production defaults, constructor injection, or function-parameter injection (runtime-pi pattern). For middleware that calls services (e.g. `requireAgent` → `getPackage`), use integration tests with real DB instead of mocking the service layer.
+Instead of `mock.module()` (banned, see root `AGENTS.md`), use dependency injection: optional `deps` parameter with production defaults, constructor injection, or function-parameter injection. For middleware that calls services (e.g. `requireAgent` → `getPackage`), use integration tests with real DB instead of mocking the service layer.
 
 ## Helpers (`apps/api/test/helpers/`)
 
-| Helper              | Purpose                                                                                                                                               |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app.ts`            | `getTestApp()` — full Hono replica (production middleware chain, no boot/Docker/scheduler)                                                            |
-| `auth.ts`           | `createTestUser/Org/Context()`, `authHeaders()`, `orgOnlyHeaders()` — real Better Auth sign-up. `authHeaders()` auto-injects `X-Space-Id`             |
-| `db.ts`             | `truncateAll()` — DELETE FROM all tables in FK-safe order                                                                                             |
-| `seed.ts`           | Factories: `seedPackage()`, `seedInstalledPackage()`, `seedRun()`, `seedApiKey()`, `seedSpace()`, `seedEndUser()`, … (space-scoped require `spaceId`) |
-| `assertions.ts`     | `assertDbHas/Missing/Count()`, `getDbRow()`                                                                                                           |
-| `redis.ts`          | `flushRedis()`, `closeRedis()`                                                                                                                        |
-| `sse.ts`            | SSE stream parsing                                                                                                                                    |
-| `oauth-server.ts`   | Mock OAuth2 provider                                                                                                                                  |
-| `run-logs-fault.ts` | `failRunLogsInsert()` / `clearRunLogsFault()` — trigger that fails `run_logs` INSERTs with a chosen SQLSTATE                                          |
+| Helper                | Purpose                                                                                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.ts`              | `getTestApp()` — full Hono replica (production middleware chain, no boot/Docker/scheduler)                                                            |
+| `auth.ts`             | `createTestUser/Org/Context()`, `authHeaders()`, `orgOnlyHeaders()` — real Better Auth sign-up. `authHeaders()` auto-injects `X-Space-Id`             |
+| `db.ts`               | `truncateAll()` — DELETE FROM all tables in FK-safe order                                                                                             |
+| `seed.ts`             | Factories: `seedPackage()`, `seedInstalledPackage()`, `seedRun()`, `seedApiKey()`, `seedSpace()`, `seedEndUser()`, … (space-scoped require `spaceId`) |
+| `assertions.ts`       | `assertDbHas/Missing/Count()`, `getDbRow()`                                                                                                           |
+| `redis.ts`            | `flushRedis()`, `closeRedis()`                                                                                                                        |
+| `sse.ts`              | SSE stream parsing                                                                                                                                    |
+| `oauth-server.ts`     | Mock OAuth2 provider                                                                                                                                  |
+| `transcript-fault.ts` | `failTranscriptInsert()` / `clearTranscriptFault()` — trigger that fails `transcript_entries` INSERTs with a chosen SQLSTATE                          |
+| `transcript.ts`       | `runTranscript()` / `runTranscriptRows()` — a run's stored transcript in append order; `warningSteps()` — its `warning` steps of one code             |
 
 To write a new test, copy the nearest existing one in the matching directory (unit = pure, integration = `getTestApp()` + `truncateAll()` + `createTestContext()`).

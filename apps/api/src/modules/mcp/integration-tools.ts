@@ -22,10 +22,13 @@
  */
 
 import { z } from "zod";
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { AppstrateRequestExtra, AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import type {
+  AppstrateRequestExtra,
+  AppstrateToolDefinition,
+  CallToolResult,
+  Tool,
+} from "@appstrate/mcp-transport";
 import { renderFieldPath } from "@appstrate/core/api-errors";
-import { parseIcon } from "@appstrate/core/appearance";
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { DispatchContext } from "./api-call-batch.ts";
 import { INTEGRATION_TOOLS_PATH } from "./catalog.ts";
@@ -37,7 +40,7 @@ import {
   type CallableTool,
 } from "./integration-tool-catalog.ts";
 import { withPresentation } from "./presentation.ts";
-import { manifestIcons } from "./tool-icons.ts";
+import { integrationSubject } from "../../services/tool-presentation.ts";
 import { MAX_SEARCH_LIMIT, rankByKeywords, searchScore } from "./search.ts";
 import {
   asRecord,
@@ -462,23 +465,15 @@ export async function searchIntegrationTools(
   };
 }
 
-/** The integration `id` as a presentation names and draws it. */
-function integrationSubject(
+/** The integration `id` as a presentation names and draws it, from the listing's identities. */
+function listedSubject(
   identities: CallableListing["integrations"],
   id: string,
 ): PresentationSubject {
-  const identity = identities.find((entry) => entry.integration_package_id === id);
-  const icon = identity?.icon;
-  const icons = manifestIcons(icon);
-  const parsed = parseIcon(icon);
-  return {
-    kind: "integration",
+  return integrationSubject(
     id,
-    ...(identity && { display_name: identity.display_name }),
-    ...(icons ? { icons } : {}),
-    // Only a token a surface draws from its own bundle; an image URL travels as `icons`.
-    ...(parsed && parsed.kind !== "url" ? { icon } : {}),
-  };
+    identities.find((entry) => entry.integration_package_id === id),
+  );
 }
 
 /** The integrations of `ids` (in order, each once) as a presentation names and draws them. */
@@ -486,7 +481,7 @@ function integrationSubjects(
   identities: CallableListing["integrations"],
   ids: readonly string[],
 ): PresentationSubject[] {
-  return [...new Set(ids)].map((id) => integrationSubject(identities, id));
+  return [...new Set(ids)].map((id) => listedSubject(identities, id));
 }
 
 /** The requests an `api_call` holds; none read when its arguments carry no non-empty `requests` array. */
@@ -508,7 +503,7 @@ function toolCallPresentation(
   tool: CallableTool,
   args: unknown,
 ): ToolPresentation {
-  const subject = integrationSubject(read.integrations, tool.integration_package_id);
+  const subject = listedSubject(read.integrations, tool.integration_package_id);
   if (tool.kind === "remote") {
     return { call: "remote_tool", title: tool.title || tool.remote_name, subject };
   }
@@ -524,7 +519,8 @@ function toolCallPresentation(
 
 /**
  * The tool named `name` among a listing read for it, or why none is: the refusal of a name that
- * lists none or several, or the problem of the remote server whose listing was refused.
+ * lists none or several, or the problem the listing answered for it (a remote server whose listing
+ * was refused, a tool the organization approved that the listing withholds, as the REST door refuses it).
  * `argument` is the argument that carried the name.
  */
 function resolveToolByName(
@@ -674,7 +670,8 @@ export function buildCallIntegrationToolTool(ctx: IntegrationToolContext): Appst
     }
     const found = resolveToolByName(read, call.data.tool, "tool");
     if ("unlisted" in found) {
-      // A remote server's listing was refused (connection, permission): the refusal says why.
+      // A remote server's listing was refused (connection, permission), or the tool is one the
+      // space approved that the listing withholds: the refusal says why.
       ctx.observe({
         tool: "call_integration_tool",
         durationMs: performance.now() - start,

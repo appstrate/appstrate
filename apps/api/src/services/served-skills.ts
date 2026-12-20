@@ -45,6 +45,7 @@ import { PACKAGE_MANIFEST_FILE } from "@appstrate/core/package-files";
 import type { AppEnv } from "../types/index.ts";
 import { ApiError } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
+import { listedPackageContentReads } from "../lib/package-access.ts";
 import {
   resolveSkillRead,
   type SkillDefinitionSelector,
@@ -279,11 +280,25 @@ export function servedSkillsContext(
           continue;
         for (const spaceId of row.spaceIds) placements.get(spaceId)!.push(row);
       }
+      // The content read of a space's listing: one statement for all its rows, once a read asks.
+      const reads = new Map<string, Promise<Set<string>>>();
+      const readsIn = (spaceId: string) => {
+        if (!reads.has(spaceId)) {
+          reads.set(spaceId, listedPackageContentReads(c, placements.get(spaceId)!, spaceId));
+        }
+        return reads.get(spaceId)!;
+      };
       return [...placements].flatMap(([spaceId, rows]) =>
         rows.map((row) => ({
           spaceId,
           packageId: row.id,
-          read: () => resolveSkillRead(c, bySpace.get(spaceId)!, row, definition),
+          read: async () =>
+            resolveSkillRead(
+              c,
+              bySpace.get(spaceId)!,
+              { ...row, contentRead: (await readsIn(spaceId)).has(row.id) },
+              definition,
+            ),
         })),
       );
     },

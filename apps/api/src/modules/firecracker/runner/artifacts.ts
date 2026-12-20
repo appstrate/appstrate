@@ -48,7 +48,7 @@ import { logger as defaultLogger } from "./logger.ts";
 
 /**
  * Guest-artifact compatibility version. Couples the daemon engine (config
- * drive layout, exit-marker protocol, in-guest supervisor contract) to the
+ * drive layout, in-guest supervisor contract, guest control surface) to the
  * artifacts it can boot. The published manifest carries the same number;
  * the resolver refuses a mismatch (a newer/older artifact set the running
  * daemon cannot drive).
@@ -57,7 +57,7 @@ import { logger as defaultLogger } from "./logger.ts";
  * OLD artifact, or an OLD daemon unable to boot a NEW artifact, i.e. any
  * change to the host↔guest contract:
  *   - config-drive schema (guest-config.ts GuestConfig shape / field names)
- *   - exit-marker protocol (nonce framing, console markers)
+ *   - the guest's control surface (control port, the address it admits)
  *   - kernel feature requirements the supervisor depends on (e.g. dropping
  *     or adding a required netfilter option)
  *   - rootfs layout the daemon assumes (init path, mount points, uids)
@@ -67,6 +67,12 @@ import { logger as defaultLogger } from "./logger.ts";
  * with the daemon that speaks N.
  *
  * History:
+ *   5 — the guest runs no agent: the config drive carries the sidecar env
+ *       and the sandbox id only (no agent env, no exit-marker nonce), the
+ *       supervisor waits on the sidecar or a stop, the guest admits the
+ *       daemon's relay on the control port from the host end of its /30
+ *       (`network.host_ip`), and the rootfs is built on the `pi` runner
+ *       image instead of the agent image.
  *   4 — integration runners run on their own uids (pool 1100-1163) with no
  *       direct egress: the guest firewall confines them to loopback and
  *       redirects their DNS to the sidecar, which needs nftables NAT +
@@ -81,7 +87,7 @@ import { logger as defaultLogger } from "./logger.ts";
  *       run without credentials).
  *   1 — initial config-drive contract.
  */
-export const GUEST_PROTOCOL_VERSION = 4;
+export const GUEST_PROTOCOL_VERSION = 5;
 
 /** GitHub Release download base for this repo (versioned + `latest`). */
 const DEFAULT_ARTIFACTS_BASE_URL = "https://github.com/appstrate/appstrate/releases";

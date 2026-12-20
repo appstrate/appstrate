@@ -31,6 +31,7 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
   addOrgMember,
@@ -187,7 +188,7 @@ describe("a placed-but-switched-off agent", () => {
     // thing in the same words.
     const res = await app.request("/api/runs/remote", {
       method: "POST",
-      headers: { ...headers(), "Content-Type": "application/json" },
+      headers: { ...headers(), "Content-Type": "application/json", ...RUNNER_PROTOCOL_HEADERS },
       body: JSON.stringify({
         source: { kind: "registry", packageId: OFF, stage: "draft" },
         spaceId: ctx.defaultSpaceId,
@@ -609,7 +610,7 @@ describe("an agent this space holds no placement for", () => {
       const got = await codeOf(await call());
       // The package routes answer through their own gates — the space-package
       // door via `assertCatalogPackageAccess`, the detail via
-      // `getPackageForRead` — with the vocabulary of a package rather than of
+      // its content read (`requirePackageContentRead`) — with the vocabulary of a package rather than of
       // an agent. Same status, same opacity.
       const expected =
         name === "putSpacePackage" || name === "getDetail" ? "not_found" : "agent_not_found";

@@ -8,13 +8,14 @@
  * (`remote-tools.ts`) and the editor's server sync (`integration-server-sync.ts`).
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   httpStatusOf,
+  invalidResultOf,
   isMcpOperationExchange,
   isRequestTimeout,
   jsonRpcErrorOf,
   type AppstrateMcpClient,
+  type AppstrateTool,
 } from "@appstrate/mcp-transport";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { partitionScopesByAuthCatalog } from "@appstrate/core/integration";
@@ -25,6 +26,7 @@ import {
   requiredScopesFromChallenge,
 } from "@appstrate/core/www-authenticate";
 import { templateHost } from "@appstrate/afps-runtime/resolvers";
+import type { LaunchOrigin } from "@appstrate/core/module";
 import type { Actor } from "../../lib/actor.ts";
 import { credentialMember, type CredentialStatus } from "../../lib/credential-status-header.ts";
 import { findCause } from "@appstrate/core/error-cause";
@@ -41,24 +43,48 @@ import { trackAudit } from "../audit.ts";
 import type { ProxyReach } from "../integration-connections.ts";
 import type { ResolvedIntegrationVersion } from "../integration-service.ts";
 import { getCredentialProxyLimits } from "../proxy-limits.ts";
-import { recordConnectionCalls, type ProxyCaller } from "./call-journal.ts";
+import {
+  recordConnectionCalls,
+  warnRunCallsNotJournaled,
+  type ConnectionCall,
+} from "./call-journal.ts";
 import { bodyReadError, proxyCall, ProxyCallError } from "./core.ts";
+import type { ProxyRunSelection } from "./integration-resolver.ts";
+import { inProcessOwnOrgMcpFetch } from "./own-mcp-endpoint.ts";
 
 interface McpOperationInput {
   scope: SpaceScope;
-  actor: Actor;
+  /** `null` only for a run with no actor left: its exchanges are not journaled. */
+  actor: Actor | null;
   integrationId: string;
-  caller: ProxyCaller;
+  /** Who issued the exchanges: a platform request's caller, or a run's (no request). */
+  caller: Pick<ConnectionCall, "apiKeyId" | "authMethod" | "chatSessionId" | "requestId">;
   deadline: AbortSignal;
+  /**
+   * The run a session open for its whole length belongs to: each of its operation exchanges is
+   * journaled as it ends ({@link operationJournal}).
+   */
+  runId?: string;
 }
 
-interface ProxiedMcpOperationInput extends McpOperationInput {
+type ProxiedMcpOperationInput = McpOperationInput & {
+  /** A credential is read for someone. */
+  actor: Actor;
   /** The connection, as a `connection_id` names it; the proxy selects one when omitted. */
   connectionId?: string;
-  reach: ProxyReach;
-  /** The version the exchange is authorized against; the latest published one when omitted. */
-  version?: ResolvedIntegrationVersion;
-}
+  /**
+   * What an exchange launches, read when it is sent: given, an exchange with this instance's own
+   * MCP endpoint is served in-process and carries it (`own-mcp-endpoint.ts`).
+   */
+  launchOrigin?: () => LaunchOrigin;
+} & (
+    | {
+        reach: ProxyReach;
+        /** The version the exchange is authorized against; the latest published one when omitted. */
+        version?: ResolvedIntegrationVersion;
+      }
+    | { run: ProxyRunSelection }
+  );
 
 /**
  * Per MCP exchange (a `tools/list` page or a tool result), bounded like an `api_call` body; the
@@ -66,8 +92,8 @@ interface ProxiedMcpOperationInput extends McpOperationInput {
  */
 const MAX_EXCHANGE_BYTES = 2 * 1024 * 1024;
 
-/** The bound an MCP answer is read under, on either path. */
-function exchangeBound(): number {
+/** The bound an MCP answer is read under, on every path: a remote server's, a sandbox's. */
+export function exchangeBound(): number {
   return Math.min(MAX_EXCHANGE_BYTES, getCredentialProxyLimits().max_response_bytes);
 }
 
@@ -102,15 +128,28 @@ class McpCredentialRejectedError extends Error {
 /** Bounds a server answering `nextCursor` forever with empty pages. */
 const MAX_LISTED_PAGES = 20;
 
-/** A server's `tools/list`, page by page, within the bounds above. */
+/**
+ * A server's `tools/list`, page by page, within the bounds above. `invalid` names the entries the
+ * listing rejected (`readToolListPage`), each logged with its reason.
+ */
 export async function listToolPages(
   client: AppstrateMcpClient,
   signal: AbortSignal,
-): Promise<{ tools: Tool[]; truncated: boolean }> {
-  const tools: Tool[] = [];
+  integrationId: string,
+): Promise<{ tools: AppstrateTool[]; truncated: boolean; invalid: string[] }> {
+  const tools: AppstrateTool[] = [];
+  const invalid: string[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MAX_LISTED_PAGES; page++) {
     const res = await client.listToolsPage({ ...(cursor ? { cursor } : {}), signal });
+    for (const { name, reason } of res.excluded) {
+      logger.warn("credential-proxy: MCP tool definition rejected", {
+        integrationId,
+        name: untrustedText(name),
+        reason,
+      });
+      invalid.push(name);
+    }
     for (const tool of res.tools) {
       // A name the platform cannot record (`observedToolNameSchema`) is dropped.
       if (observedToolNameSchema.safeParse(tool.name).success) tools.push(tool);
@@ -125,6 +164,7 @@ export async function listToolPages(
   return {
     tools: tools.slice(0, OBSERVED_TOOLS_MAX_COUNT),
     truncated: tools.length > OBSERVED_TOOLS_MAX_COUNT || !!cursor,
+    invalid,
   };
 }
 
@@ -147,6 +187,66 @@ interface JournalEntry {
 }
 
 /**
+ * The journal of a run's session: one row per operation exchange (a `tools/call`, a `tools/list`
+ * page) as it ends, the run named. A handshake exchange is kept aside, and journaled at the end
+ * only when the session never carried an operation (the last one that reached the server).
+ */
+function runSessionJournal(input: McpOperationInput, runId: string) {
+  let handshake: JournaledExchange | undefined;
+  let journaled = false;
+  let settled = false;
+  const { actor } = input;
+  const write = (row: JournaledExchange) => {
+    if (!actor) return warnRunCallsNotJournaled(runId, 1);
+    void trackAudit(
+      recordConnectionCalls([
+        {
+          ...input.caller,
+          ...row,
+          orgId: input.scope.orgId,
+          spaceId: input.scope.spaceId,
+          integrationId: input.integrationId,
+          actor,
+          runId,
+        },
+      ]),
+    );
+  };
+  return {
+    dispatch(method: string, target: string, operation: boolean): JournalEntry | null {
+      if (settled) return null;
+      const started = Date.now();
+      let reached: JournaledExchange | undefined;
+      return {
+        reached: (connectionId, outcome) => {
+          reached = {
+            connectionId,
+            method,
+            host: templateHost(target),
+            outcome,
+            durationMs: Date.now() - started,
+            calledAt: new Date(started),
+          };
+        },
+        ended: () => {
+          if (!reached) return;
+          if (!operation) handshake = reached;
+          else {
+            journaled = true;
+            write(reached);
+          }
+        },
+      };
+    },
+    settle(): void {
+      if (settled) return;
+      settled = true;
+      if (!journaled && handshake) write(handshake);
+    },
+  };
+}
+
+/**
  * The journal row of one operation: the last exchange of the operation itself (the `tools/call`,
  * a `tools/list` page) that reached the server, else the last exchange that did, whatever its
  * outcome (a timeout included); none when nothing reached it (a catalog served from cache, a
@@ -154,6 +254,7 @@ interface JournalEntry {
  * waits for an operation outliving its request; written once every exchange has ended.
  */
 function operationJournal(input: McpOperationInput) {
+  if (input.runId !== undefined) return runSessionJournal(input, input.runId);
   const entries: { reached?: JournaledExchange; operation: boolean; done: Promise<void> }[] = [];
   let release: (() => void) | undefined;
   let settled = false;
@@ -163,7 +264,8 @@ function operationJournal(input: McpOperationInput) {
       entries.findLast((entry) => entry.reached && entry.operation) ??
       entries.findLast((entry) => entry.reached)
     )?.reached;
-    if (!row) return;
+    // Outside a run every caller is someone: a null actor is a run's alone.
+    if (!row || !input.actor) return;
     await recordConnectionCalls([
       {
         ...input.caller,
@@ -301,6 +403,8 @@ function mcpOperation(
 export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperation {
   return mcpOperation(input, async ({ method, href, init, signal, reached, fail }) => {
     const maxResponseBytes = exchangeBound();
+    const inProcess =
+      input.launchOrigin && inProcessOwnOrgMcpFetch(href, input.scope.orgId, input.launchOrigin);
     let result;
     try {
       result = await proxyCall({
@@ -310,8 +414,9 @@ export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperati
         ...(input.connectionId ? { connectionId: input.connectionId } : {}),
         connectionNaming: "connection_id",
         mcpTransport: true,
-        reach: input.reach,
-        ...(input.version ? { version: input.version } : {}),
+        ...("run" in input
+          ? { run: input.run }
+          : { reach: input.reach, ...(input.version ? { version: input.version } : {}) }),
         integrationId: input.integrationId,
         method,
         target: href,
@@ -320,6 +425,7 @@ export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperati
         literalHeaders: true,
         maxResponseBytes,
         signal,
+        ...(inProcess ? { fetch: inProcess } : {}),
       });
     } catch (err) {
       if (err instanceof ProxyCallError && err.connectionId) reached(err.connectionId, err.code);
@@ -384,7 +490,7 @@ function answersRequest(data: string, id: string | number): boolean {
  * SDK swallows an event stream's error and would wait for its timeout. Once answered, or for a
  * notification, a broken stream only errors itself: what it answered stands.
  */
-function relayAnswer(
+export function relayAnswer(
   body: ReadableStream<Uint8Array> | null,
   opts: {
     request: RequestInit["body"];
@@ -554,28 +660,6 @@ export function untrustedText(text: string): string {
   return text.slice(0, MAX_UNTRUSTED_CHARS);
 }
 
-/**
- * A log record's fields that may carry server-authored values, each bounded whole: a string cut,
- * any other value serialised then cut.
- */
-export function untrustedFields(data: Record<string, unknown> | undefined): Record<string, string> {
-  if (!data) return {};
-  return Object.fromEntries(
-    Object.entries(data).map(([key, value]) => [
-      key,
-      untrustedText(typeof value === "string" ? value : serialised(value)),
-    ]),
-  );
-}
-
-function serialised(value: unknown): string {
-  try {
-    return JSON.stringify(value) ?? String(value);
-  } catch {
-    return String(value);
-  }
-}
-
 export function isCredentialRejection(err: unknown): boolean {
   const status = err instanceof McpCredentialRejectedError ? err.status : httpStatusOf(err);
   return status === 401 || status === 403;
@@ -732,6 +816,12 @@ export function mcpServerFailure(
           extensions: { mcp_error: mcpError },
           headers: protocolError,
         });
+  }
+  // The SDK's refusal of a malformed answer (a `tools/list` entry its schema rejects): its text,
+  // sanitised to one bounded line, names the member at fault.
+  const malformed = invalidResultOf(findCause(err, (e) => invalidResultOf(e) !== undefined));
+  if (malformed !== undefined) {
+    return gatewayFault(`${server} answered a malformed result: ${malformed}`, protocolError);
   }
   return gatewayFault(`${server} ${input.failed ?? "did not answer"}.`, protocolError);
 }

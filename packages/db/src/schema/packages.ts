@@ -15,7 +15,7 @@ import {
   check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import { packageTypeEnum, packageSourceEnum, RUN_SIZES } from "./enums.ts";
+import { packageTypeEnum, packageSourceEnum, RUN_SIZES, TOOL_ADMISSIONS } from "./enums.ts";
 import { user } from "./auth.ts";
 import { organizations } from "./organizations.ts";
 import { spaces } from "./spaces.ts";
@@ -33,7 +33,7 @@ function packageSettingsColumns() {
     generationConfig: jsonb("generation_config").$type<ModelGenerationSettings>(),
     /**
      * RETIRED — a run takes the instance's `PROXY_URL`. Only
-     * `scripts/migration/0073-retire-run-proxy-selection.ts` reads it; the follow-up release drops it.
+     * `scripts/migration/0075-retire-run-proxy-selection.ts` reads it; the follow-up release drops it.
      */
     proxyId: text("proxy_id"),
     // NULL runs the default size.
@@ -198,12 +198,18 @@ export const orgPackageSettings = pgTable(
       .references(() => packages.id, { onDelete: "cascade" }),
     ...packageSettingsColumns(),
     inputValues: jsonb("input_values").$type<Record<string, unknown>>().notNull().default({}),
+    // An integration only: its rule for undecided tools (`TOOL_ADMISSIONS`); NULL is `review`.
+    toolAdmission: text("tool_admission", { enum: TOOL_ADMISSIONS }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.orgId, table.packageId] }),
     index("idx_org_package_settings_package_id").on(table.packageId),
     runSizeValid("org_package_settings"),
+    check(
+      "org_package_settings_tool_admission_valid",
+      sql`tool_admission IS NULL OR tool_admission IN (${sql.raw(TOOL_ADMISSIONS.map((v) => `'${v}'`).join(", "))})`,
+    ),
   ],
 );
 

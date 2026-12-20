@@ -1,0 +1,408 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, it, expect } from "bun:test";
+import { CHAT_MESSAGE_MAX_BYTES } from "../src/chat-message.ts";
+import {
+  boundTranscriptEntry,
+  publicTranscriptEntrySchema,
+  runLaunchedStepDataSchema,
+  toPublicTranscriptEntry,
+  TRANSCRIPT_PART_BYTE_LIMIT,
+  TRANSCRIPT_USER_TEXT_BUDGET_FACTOR,
+  transcriptEntryBodySchema,
+  type TranscriptEntry,
+  type TranscriptEntryBody,
+} from "../src/transcript.ts";
+
+const assistant: TranscriptEntryBody = {
+  kind: "message",
+  role: "assistant",
+  parts: [
+    { type: "reasoning", content: "Let me look.", signature: "sig_opaque" },
+    { type: "text", content: "Looking it up." },
+    {
+      type: "tool_call",
+      id: "call_1",
+      name: "invoke_operation",
+      arguments: { agent: "@acme/report" },
+      presentation: {
+        call: "operation",
+        method: "POST",
+        subject: { kind: "agent", id: "@acme/report" },
+      },
+    },
+  ],
+  finish_reason: "tool_call",
+  model: "claude-sonnet",
+  usage: { input_tokens: 10, output_tokens: 5 },
+};
+
+const toolResponse: TranscriptEntryBody = {
+  kind: "message",
+  role: "tool",
+  parts: [
+    {
+      type: "tool_call_response",
+      id: "call_1",
+      response: { status: "success" },
+      is_error: false,
+      duration_ms: 1200,
+      acted_space_ids: ["spc_1"],
+    },
+  ],
+};
+
+const system: TranscriptEntryBody = {
+  kind: "message",
+  role: "system",
+  parts: [{ type: "text", content: "## System\nYou are an AI agent." }],
+};
+
+const parse = (value: unknown) => transcriptEntryBodySchema.safeParse(value);
+
+describe("transcriptEntryBodySchema", () => {
+  it("accepts each kind of entry", () => {
+    expect(parse(assistant).success).toBe(true);
+    expect(parse(toolResponse).success).toBe(true);
+    expect(
+      parse({
+        kind: "message",
+        role: "user",
+        parts: [
+          { type: "text", content: "Fais le rapport" },
+          { type: "file", uri: "appfile://file_abc", mime_type: "application/pdf", name: "a.pdf" },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      parse({ kind: "step", type: "reprompt", level: "info", data: { reason: "output" } }).success,
+    ).toBe(true);
+    expect(
+      parse({
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "reasoning", content: "", redacted: true, signature: "enc" }],
+        finish_reason: "cancelled",
+      }).success,
+    ).toBe(true);
+  });
+
+  it("refuses a part its role cannot carry", () => {
+    expect(
+      parse({ kind: "message", role: "user", parts: [{ type: "reasoning", content: "x" }] })
+        .success,
+    ).toBe(false);
+    expect(
+      parse({ kind: "message", role: "tool", parts: [{ type: "text", content: "x" }] }).success,
+    ).toBe(false);
+    expect(parse({ ...assistant, parts: [toolResponse.parts[0]] }).success).toBe(false);
+  });
+
+  it("refuses unknown fields, step types, levels and finish reasons", () => {
+    expect(parse({ ...assistant, extra: 1 }).success).toBe(false);
+    expect(parse({ ...assistant, finish_reason: "tool_calls" }).success).toBe(false);
+    expect(parse({ kind: "step", type: "turn", level: "info", data: {} }).success).toBe(false);
+    expect(parse({ kind: "step", type: "log", level: "notice", data: {} }).success).toBe(false);
+    // A run a call launched is the platform's `run_launched` step, never its response's.
+    const response = toolResponse.kind === "message" ? toolResponse.parts[0] : undefined;
+    expect(parse({ ...toolResponse, parts: [{ ...response, runId: "run_1" }] }).success).toBe(
+      false,
+    );
+  });
+
+  it("describes the run a call launched", () => {
+    const data = { tool_call_id: "call_1", runId: "run_1", spaceId: "spc_1", packageId: "@a/b" };
+    expect(runLaunchedStepDataSchema.safeParse(data).success).toBe(true);
+    expect(parse({ kind: "step", type: "run_launched", level: "info", data }).success).toBe(true);
+    expect(runLaunchedStepDataSchema.safeParse({ ...data, runId: "" }).success).toBe(false);
+  });
+
+  it("refuses a file that is not a platform reference", () => {
+    expect(
+      parse({
+        kind: "message",
+        role: "user",
+        parts: [{ type: "file", uri: "https://example.com/a.pdf", mime_type: "application/pdf" }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("refuses empty user and tool messages, and an entry with a position", () => {
+    expect(parse({ kind: "message", role: "user", parts: [] }).success).toBe(false);
+    expect(parse({ kind: "message", role: "tool", parts: [] }).success).toBe(false);
+    expect(parse({ ...toolResponse, id: "42" }).success).toBe(false);
+  });
+
+  it("refuses malformed usage", () => {
+    expect(parse({ ...assistant, usage: { input_tokens: -1 } }).success).toBe(false);
+  });
+
+  it("accepts system instructions as text parts only, never empty", () => {
+    expect(parse(system).success).toBe(true);
+    expect(
+      publicTranscriptEntrySchema.safeParse({ ...system, id: "1", turn_id: "run_1" }).success,
+    ).toBe(true);
+    expect(parse({ kind: "message", role: "system", parts: [] }).success).toBe(false);
+    expect(
+      parse({
+        kind: "message",
+        role: "system",
+        parts: [{ type: "file", uri: "appfile://file_abc", mime_type: "text/plain" }],
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("entry `message` key and served `turn_id`", () => {
+  it("accepts the streamed message's key on an assistant entry only, never empty", () => {
+    expect(parse({ ...assistant, message: "9f1c" }).success).toBe(true);
+    expect(parse({ ...assistant, message: "" }).success).toBe(false);
+    expect(parse({ ...toolResponse, message: "9f1c" }).success).toBe(false);
+  });
+
+  it("requires a turn on a served entry and keeps the key", () => {
+    const served = {
+      kind: "message",
+      role: "assistant",
+      parts: [{ type: "text", content: "hi" }],
+      id: "7",
+      message: "9f1c",
+    };
+    expect(publicTranscriptEntrySchema.safeParse(served).success).toBe(false);
+    const parsed = publicTranscriptEntrySchema.safeParse({ ...served, turn_id: "run_1" });
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data).toMatchObject({ turn_id: "run_1", message: "9f1c" });
+  });
+});
+
+describe("toPublicTranscriptEntry", () => {
+  it("strips every reasoning signature and keeps the rest", () => {
+    const entry: TranscriptEntry = {
+      ...assistant,
+      id: "7",
+      turn_id: "run_1",
+      parts: [
+        ...(assistant.kind === "message" ? assistant.parts : []),
+        { type: "reasoning", content: "", redacted: true, signature: "enc" },
+      ],
+    } as TranscriptEntry;
+    const served = toPublicTranscriptEntry(entry);
+    expect(JSON.stringify(served)).not.toContain("sig_opaque");
+    expect(JSON.stringify(served)).not.toContain('"signature"');
+    expect(publicTranscriptEntrySchema.safeParse(served).success).toBe(true);
+    expect(served).toMatchObject({ id: "7", turn_id: "run_1", finish_reason: "tool_call" });
+  });
+
+  it("refuses a signature in the public schema", () => {
+    expect(
+      publicTranscriptEntrySchema.safeParse({ ...assistant, id: "7", turn_id: "run_1" }).success,
+    ).toBe(false);
+  });
+
+  it("serves other entries as they are", () => {
+    const entry = { ...toolResponse, id: "8", turn_id: "run_1" } as TranscriptEntry;
+    expect(toPublicTranscriptEntry(entry)).toBe(entry);
+  });
+});
+
+describe("boundTranscriptEntry", () => {
+  const long = "é".repeat(100); // 200 bytes
+
+  it("bounds every part and keeps the structure", () => {
+    const bounded = boundTranscriptEntry(
+      {
+        kind: "message",
+        role: "assistant",
+        parts: [
+          { type: "reasoning", content: long, signature: "sig" },
+          { type: "text", content: long },
+          { type: "tool_call", id: "c", name: "t", arguments: { q: "x".repeat(500) } },
+        ],
+      },
+      64,
+    );
+    expect(parse(bounded).success).toBe(true);
+    if (bounded.kind !== "message" || bounded.role !== "assistant") throw new Error("shape");
+    const [reasoning, text, call] = bounded.parts;
+    const textHead = (text as { content: string }).content.split("…")[0]!;
+    expect(Buffer.byteLength(textHead)).toBeLessThanOrEqual(64);
+    expect(reasoning).toEqual({
+      type: "reasoning",
+      content: expect.stringContaining("…(truncated, 200 bytes)"),
+    });
+    expect(text).toMatchObject({
+      type: "text",
+      content: expect.stringContaining("…(truncated, 200 bytes)"),
+    });
+    expect(call).toMatchObject({
+      type: "tool_call",
+      id: "c",
+      arguments: { __truncated: true, limit: 64 },
+    });
+  });
+
+  it("keeps a reasoning signature when the content fits", () => {
+    const entry = assistant;
+    expect(boundTranscriptEntry(entry, 10_000)).toEqual(entry);
+  });
+
+  it("bounds tool responses, system and user text and step data values, key by key", () => {
+    const tool = boundTranscriptEntry(
+      {
+        ...toolResponse,
+        parts: [{ type: "tool_call_response", id: "c", response: "y".repeat(300), is_error: true }],
+      },
+      32,
+    );
+    expect(tool).toMatchObject({
+      parts: [
+        { id: "c", is_error: true, response: expect.stringContaining("truncated, 300 bytes") },
+      ],
+    });
+
+    const user = boundTranscriptEntry(
+      { kind: "message", role: "user", parts: [{ type: "text", content: long }] },
+      16,
+    );
+    expect(user).toMatchObject({
+      parts: [{ type: "text", content: expect.stringContaining("truncated") }],
+    });
+
+    const instructions = boundTranscriptEntry(
+      { kind: "message", role: "system", parts: [{ type: "text", content: long }] },
+      16,
+    );
+    expect(parse(instructions).success).toBe(true);
+    expect(instructions).toMatchObject({
+      role: "system",
+      parts: [{ type: "text", content: expect.stringContaining("truncated") }],
+    });
+
+    const step = boundTranscriptEntry(
+      { kind: "step", type: "log", level: "info", data: { message: "z".repeat(300), short: 1 } },
+      32,
+    );
+    expect(step).toMatchObject({
+      kind: "step",
+      data: { short: 1, message: expect.stringContaining("truncated") },
+    });
+    expect(parse(step).success).toBe(true);
+  });
+
+  it("bounding twice at the part budget keeps the original size", () => {
+    // A producer bounds each entry, and the store bounds it again with the same budget.
+    const entry: TranscriptEntryBody = {
+      kind: "message",
+      role: "assistant",
+      parts: [
+        { type: "text", content: "t".repeat(100_000) },
+        { type: "tool_call", id: "c", name: "t", arguments: { q: "q".repeat(100_000) } },
+      ],
+    };
+    const once = boundTranscriptEntry(entry, TRANSCRIPT_PART_BYTE_LIMIT);
+    if (once.kind !== "message" || once.role !== "assistant") throw new Error("shape");
+    expect((once.parts[0] as { content: string }).content).toEndWith("…(truncated, 100000 bytes)");
+    expect(boundTranscriptEntry(once, TRANSCRIPT_PART_BYTE_LIMIT)).toEqual(once);
+
+    const tool = boundTranscriptEntry(
+      {
+        ...toolResponse,
+        parts: [
+          { type: "tool_call_response", id: "c", response: "r".repeat(70_000), is_error: false },
+        ],
+      },
+      TRANSCRIPT_PART_BYTE_LIMIT,
+    );
+    expect(boundTranscriptEntry(tool, TRANSCRIPT_PART_BYTE_LIMIT)).toEqual(tool);
+  });
+
+  it("cuts a text over the part budget that only ends like a cut", () => {
+    const content = `${"u".repeat(70_000)}…(truncated, 99999 bytes)`;
+    const bounded = boundTranscriptEntry(
+      { kind: "message", role: "assistant", parts: [{ type: "text", content }] },
+      TRANSCRIPT_PART_BYTE_LIMIT,
+    );
+    expect(bounded).toMatchObject({
+      parts: [
+        {
+          content: `${"u".repeat(TRANSCRIPT_PART_BYTE_LIMIT)}…(truncated, ${Buffer.byteLength(content)} bytes)`,
+        },
+      ],
+    });
+  });
+});
+
+describe("boundTranscriptEntry, what a person wrote", () => {
+  const userText = (content: string): TranscriptEntryBody => ({
+    kind: "message",
+    role: "user",
+    parts: [{ type: "text", content }],
+  });
+  const contentOf = (entry: TranscriptEntryBody): string => {
+    if (entry.kind !== "message") throw new Error("shape");
+    return (entry.parts[0] as { content?: string; response?: string; instructions?: string })
+      .content!;
+  };
+
+  it("keeps a user text of 150 000 bytes whole at the part budget", () => {
+    const entry = userText("u".repeat(150_000));
+    expect(boundTranscriptEntry(entry, TRANSCRIPT_PART_BYTE_LIMIT)).toEqual(entry);
+  });
+
+  it("keeps a user text of the size a message is accepted at, and cuts one past it", () => {
+    const whole = userText("u".repeat(CHAT_MESSAGE_MAX_BYTES));
+    expect(boundTranscriptEntry(whole, TRANSCRIPT_PART_BYTE_LIMIT)).toEqual(whole);
+    const over = userText("u".repeat(CHAT_MESSAGE_MAX_BYTES + 1));
+    const cut = contentOf(boundTranscriptEntry(over, TRANSCRIPT_PART_BYTE_LIMIT));
+    expect(cut).toEndWith(`…(truncated, ${CHAT_MESSAGE_MAX_BYTES + 1} bytes)`);
+    expect(Buffer.byteLength(cut)).toBeLessThan(CHAT_MESSAGE_MAX_BYTES + 100);
+  });
+
+  it("still cuts an assistant text, a tool response and launch instructions at the part budget", () => {
+    const assistantCut = boundTranscriptEntry(
+      {
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "text", content: "a".repeat(150_000) }],
+      },
+      TRANSCRIPT_PART_BYTE_LIMIT,
+    );
+    expect(contentOf(assistantCut)).toEndWith("…(truncated, 150000 bytes)");
+    expect(Buffer.byteLength(contentOf(assistantCut))).toBeLessThan(
+      TRANSCRIPT_PART_BYTE_LIMIT + 100,
+    );
+
+    const tool = boundTranscriptEntry(
+      {
+        ...toolResponse,
+        parts: [
+          { type: "tool_call_response", id: "c", response: "r".repeat(150_000), is_error: false },
+        ],
+      },
+      TRANSCRIPT_PART_BYTE_LIMIT,
+    );
+    if (tool.kind !== "message" || tool.role !== "tool") throw new Error("shape");
+    expect(tool.parts[0]!.response as string).toEndWith("…(truncated, 150000 bytes)");
+
+    const launch = boundTranscriptEntry(
+      {
+        kind: "message",
+        role: "user",
+        parts: [
+          { type: "agent_launch", name: "run", title: "Run", instructions: "i".repeat(150_000) },
+        ],
+      },
+      TRANSCRIPT_PART_BYTE_LIMIT,
+    );
+    if (launch.kind !== "message" || launch.role !== "user") throw new Error("shape");
+    const instructions = (launch.parts[0] as { instructions: string }).instructions;
+    expect(instructions).toEndWith("…(truncated, 150000 bytes)");
+    expect(Buffer.byteLength(instructions)).toBeLessThan(TRANSCRIPT_PART_BYTE_LIMIT + 100);
+  });
+
+  it("is tied to the size a chat message is accepted at", () => {
+    expect(TRANSCRIPT_PART_BYTE_LIMIT * TRANSCRIPT_USER_TEXT_BUDGET_FACTOR).toBe(
+      CHAT_MESSAGE_MAX_BYTES,
+    );
+  });
+});

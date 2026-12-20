@@ -74,14 +74,14 @@ export const historicalChatMessageSchema = messageShape.superRefine((message, ct
   ),
 );
 
-export const chatThreadMessagesSchema = z
-  .array(messageShape)
-  .min(1, "messages must not be empty")
-  .superRefine((messages, ctx) => {
-    messages.forEach((message, i) =>
-      validateMessage(message, i === messages.length - 1, (path, reason) =>
-        ctx.addIssue({ code: "custom", path: [i, ...path], message: reason }),
-      ),
-    );
-    withByteCap(CHAT_MESSAGE_MAX_BYTES)(messages[messages.length - 1], ctx);
-  });
+/**
+ * The message a person sends to a conversation: one new user message, the turn's input. The
+ * conversation before it is the server's transcript, never resent.
+ */
+export const submittedChatMessageSchema = messageShape.superRefine((message, ctx) => {
+  const issue = (path: (string | number)[], reason: string) =>
+    ctx.addIssue({ code: "custom", path, message: reason });
+  if (message.role !== "user") issue(["role"], "The message sent is a user message.");
+  validateMessage(message, true, issue);
+  withByteCap(CHAT_MESSAGE_MAX_BYTES)(message, ctx);
+});

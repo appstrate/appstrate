@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, relative } from "node:path";
 import { CREDENTIAL_DEATH_CAUSES } from "@appstrate/core/sidecar-types";
 import type { ScheduleWireDto } from "@appstrate/shared-types";
+import { ARTIFACT_FAILURE_CODES, artifactFailureCodeKey } from "../../components/run-artifacts.ts";
 
 /**
  * These three guards read every source file of three workspaces on each run.
@@ -123,7 +124,16 @@ function sourceFiles(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-const SOURCES = SOURCE_ROOTS.flatMap((root) => sourceFiles(root));
+/**
+ * The API's session-less popups read `common.json` too (`apps/api/src/lib/popup-i18n.ts`): their
+ * call sites name `connectPopup.*` and `apiError.*` keys the SPA never references.
+ */
+const API_POPUP_SOURCES = [
+  join(REPO_ROOT, "apps/api/src/lib/oauth-popup-html.ts"),
+  join(REPO_ROOT, "apps/api/src/routes/integrations.ts"),
+];
+
+const SOURCES = [...SOURCE_ROOTS.flatMap((root) => sourceFiles(root)), ...API_POPUP_SOURCES];
 
 /** `t("key"` / `t('key'` / `t(`key`` — the opening quote must follow `t(`. */
 const T_CALL = /\bt\(\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1/g;
@@ -254,19 +264,21 @@ describe("t() keys", () => {
  * alone. Kept alphabetical.
  */
 const DYNAMIC_KEY_PREFIXES = [
-  "agents:integrationWizard.tools.mode.", // components/integration-wizard/tools-step.tsx — t(`…mode.${option.value}.label`)
   "apiError.", // lib/mutation-error.ts — refusalMessage(), one key per server refusal code
   "chat:skills.load.live.", // packages/module-chat/src/ui/skill-load.tsx — one live line per load state
   "chat:skills.state.refused.", // packages/module-chat/src/ui/skills-picker.tsx — one per refusal
-  "chat:tool.name.", // packages/module-chat/src/ui/tool-presentation.ts — showCall(), one per MCP tool
-  "chat:tool.tag.", // packages/module-chat/src/ui/tool-presentation.ts — showCall(), one per OpenAPI tag (tied to the catalog by apps/api mcp presentation.test.ts)
-  "chat:tool.verb.", // packages/module-chat/src/ui/tool-presentation.ts — showCall(), one per HTTP method
+  "chat:tool.name.", // packages/ui/src/transcript/tool-presentation.ts — showCall(), one per MCP tool
+  "chat:tool.tag.", // packages/ui/src/transcript/tool-presentation.ts — showCall(), one per OpenAPI tag (tied to the catalog by apps/api mcp presentation.test.ts)
+  "chat:tool.verb.", // packages/ui/src/transcript/tool-presentation.ts — showCall(), one per HTTP method
+  "chat:transcript.error_category.", // packages/ui/src/transcript/transcript-rows.ts — stepText(), one per model error category
+  "chat:transcript.role.", // packages/ui/src/transcript/message-block.tsx — t(`transcript.role.${role}`)
   "common:status.", // components/status-badge.tsx — t(`status.${status}`)
   "settings:creation.chat.draft.", // lib/creation-handoff.ts — buildChatCreationDraft(), one per package type
   "settings:creation.title.", // components/creation-handoff-modal.tsx — one per package type
   "files:type.", // components/document-columns.tsx, components/file-artifact.tsx — t(`type.${mimeKind(…)}`)
   "agents:integrationEditor.discover.warning.", // components/integration-editor/discovery-warnings.tsx — one key per warning code
   "agents:serverRead.blocked.", // components/integration-editor/server-read-control.tsx — one per block reason
+  "agents:serverRead.blockedIn.", // components/integration-editor/server-read-control.tsx — the reasons naming the space
   "integration.admin.creation.", // components/integration-detail/access-rules-section.tsx
   "integration.admin.default.connection.", // components/integration-detail/integration-default-section.tsx — forced / default
   "integration.admin.usage.", // components/integration-detail/integration-default-section.tsx — t(`integration.admin.usage.${mode}Help`)
@@ -275,8 +287,7 @@ const DYNAMIC_KEY_PREFIXES = [
   "integration.connect.handoff.", // components/integration-connect/handoff-steps.tsx — stepLabel()/stepNote()
   "integration.structure.type.", // components/package-detail/integration-structure.tsx
   "integrations.source.", // components/integration-source-label.tsx — one per source_kind
-  "log.level.", // components/log-viewer.tsx — t(`log.level.${value}`)
-  "log.type.", // components/log-viewer.tsx — t(`log.type.${value}`)
+  "log.kind.", // components/run-detail/run-execution-view.tsx — t(`log.kind.${value}`), one per TRANSCRIPT_FILTERS
   "models.generation.levels.", // packages/ui — model-generation-labels.ts buildGenerationLabels()
   "notifications.credentialCause.", // lib/notification-row.ts — one per credential_needs_reconnection cause
   "oauthClients.scopeLabels.", // modules/oidc/components/oauth-client-form-modal.tsx
@@ -435,6 +446,17 @@ describe("credential death causes", () => {
       const common = bundle.get("common")!;
       for (const cause of CREDENTIAL_DEATH_CAUSES) {
         expect(common[`notifications.credentialCause.${cause}`]).toBeTruthy();
+      }
+    }
+  });
+});
+
+describe("artifact failure codes", () => {
+  it("each have a sentence in en and fr", () => {
+    for (const bundle of [en, fr]) {
+      const agents = bundle.get("agents")!;
+      for (const code of ARTIFACT_FAILURE_CODES) {
+        expect(agents[artifactFailureCodeKey(code)]).toBeTruthy();
       }
     }
   });

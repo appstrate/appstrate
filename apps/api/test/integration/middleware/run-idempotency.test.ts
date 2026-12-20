@@ -6,6 +6,7 @@ import { runs } from "@appstrate/db/schema";
 import { db } from "@appstrate/db/client";
 import { assertDbCount } from "../../helpers/assertions.ts";
 import { getTestApp } from "../../helpers/app.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
   authHeaders,
@@ -20,16 +21,18 @@ import {
   storeIdempotencyResult,
 } from "../../../src/lib/idempotency.ts";
 import {
-  createFakeOrchestrator,
   inlineAgentManifest,
   seedConnectionTestIntegration,
   seedDefaultOrgModel,
   seedIntegrationConnection,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
+import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 
 const app = getTestApp();
+
+/** The instance's sandbox backend for these launches: their agents declare a local integration. */
+let fakeSandbox: FakeSandbox | undefined;
 beforeEach(truncateAll);
 
 const WARNING = {
@@ -103,7 +106,8 @@ describe("run replay respects current permissions on the real test application",
     ]) {
       const crossRoute = await app.request(alternate, {
         method: "POST",
-        headers: { ...authHeaders(owner), "Idempotency-Key": key },
+        // The protocol header lets `/api/runs/remote` reach its idempotency check.
+        headers: { ...authHeaders(owner), "Idempotency-Key": key, ...RUNNER_PROTOCOL_HEADERS },
         body: "{}",
       });
       expect(crossRoute.status).toBe(422);
@@ -181,8 +185,10 @@ describe("run replay respects current permissions on the real test application",
 });
 
 describe("a refused launch is not stored", () => {
-  beforeAll(() => _setOrchestratorForTesting(createFakeOrchestrator()));
-  afterAll(() => _setOrchestratorForTesting(null));
+  beforeAll(() => {
+    fakeSandbox = useFakeSandboxBackend();
+  });
+  afterAll(() => fakeSandbox?.close());
   afterEach(waitForRunPipelineSettled);
 
   it("judges a retry with the same key again, and launches once the connection exists", async () => {
@@ -229,8 +235,10 @@ describe("a refused launch is not stored", () => {
 });
 
 describe("a launch key belongs to the caller that sent it", () => {
-  beforeAll(() => _setOrchestratorForTesting(createFakeOrchestrator()));
-  afterAll(() => _setOrchestratorForTesting(null));
+  beforeAll(() => {
+    fakeSandbox = useFakeSandboxBackend();
+  });
+  afterAll(() => fakeSandbox?.close());
   afterEach(waitForRunPipelineSettled);
 
   it("launches a run of its own for another member sending the same key and body", async () => {

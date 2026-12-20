@@ -80,13 +80,9 @@ describe("mergeServerIdentity", () => {
 });
 
 describe("serverReadAvailability", () => {
-  const ok = {
-    unauthenticated: false,
-    mayProxy: true,
-    hasConnection: true,
-    connectionOptional: false,
-  };
-  const remote = { kind: "remote", transport: "streamable-http" };
+  const ok = { unauthenticated: false, mayProxy: true, hasConnection: true };
+  const remote = { kind: "remote", url: "https://mcp.acme.test/mcp", transport: "streamable-http" };
+  const templated = { ...remote, url: "https://{$variable.tenant}.acme.test/mcp" };
 
   it("is null for a source that is not remote", () => {
     expect(serverReadAvailability({ kind: "local" }, ok)).toBeNull();
@@ -94,30 +90,32 @@ describe("serverReadAvailability", () => {
   });
 
   it("blocks SSE whatever the access", () => {
-    expect(serverReadAvailability({ kind: "remote", transport: "sse" }, ok)).toBe("sse");
+    expect(serverReadAvailability({ ...remote, transport: "sse" }, ok)).toBe("sse");
   });
 
   it("needs no proxy right nor connection when the draft declares no auths", () => {
-    expect(
-      serverReadAvailability(remote, {
-        unauthenticated: true,
-        mayProxy: false,
-        hasConnection: false,
-        connectionOptional: false,
-      }),
-    ).toBe("available");
+    const access = { unauthenticated: true, mayProxy: false, hasConnection: false };
+    expect(serverReadAvailability(remote, access)).toBe("available");
+    expect(serverReadAvailability(templated, access)).toBe("available");
   });
 
-  it("blocks without the proxy right, then without a connection", () => {
+  it("blocks an authenticated read without the proxy right, with or without a connection", () => {
     expect(serverReadAvailability(remote, { ...ok, mayProxy: false })).toBe("no_permission");
-    expect(serverReadAvailability(remote, { ...ok, hasConnection: false })).toBe("no_connection");
+    expect(serverReadAvailability(remote, { ...ok, mayProxy: false, hasConnection: false })).toBe(
+      "no_permission",
+    );
+  });
+
+  it("reads a static URL without a connection: the server is listed anonymously", () => {
+    expect(serverReadAvailability(remote, { ...ok, hasConnection: false })).toBe("available");
     expect(serverReadAvailability(remote, ok)).toBe("available");
   });
 
-  it("reads an optional connection's server without a connection, never without the proxy right", () => {
-    const optional = { ...ok, hasConnection: false, connectionOptional: true };
-    expect(serverReadAvailability(remote, optional)).toBe("available");
-    expect(serverReadAvailability(remote, { ...optional, mayProxy: false })).toBe("no_permission");
+  it("needs a connection only when the URL renders from a connection's variables", () => {
+    expect(serverReadAvailability(templated, { ...ok, hasConnection: false })).toBe(
+      "no_connection",
+    );
+    expect(serverReadAvailability(templated, ok)).toBe("available");
   });
 });
 

@@ -384,8 +384,13 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     return new URL(res.headers.get("Location")!);
   }
 
+  /** The callback page's text, read in English (it renders in the reader's language). */
   const callbackText = async (url: URL | string) =>
-    (await app.request(typeof url === "string" ? url : url.pathname + url.search)).text();
+    (
+      await app.request(typeof url === "string" ? url : url.pathname + url.search, {
+        headers: { "Accept-Language": "en" },
+      })
+    ).text();
 
   beforeEach(async () => {
     setEnv("APP_URL", PUBLIC_APP_URL);

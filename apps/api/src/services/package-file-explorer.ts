@@ -2,20 +2,15 @@
 
 // Which package, and which definition of it, a file-explorer read serves —
 // one answer for the files routes, the detail page and MCP `skill://` reads.
-// Authorization (`<type>:read`) stays with each caller.
+// Authorization (the content read) stays with each caller.
 
 import type { Context } from "hono";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages } from "@appstrate/db/schema";
 import type { AppEnv } from "../types/index.ts";
-import type { SpaceScope } from "../lib/scope.ts";
 import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
-import {
-  assertDraftSelectorAllowed,
-  defaultDefinitionSelector,
-  isPackageReadableInSpace,
-} from "../lib/package-access.ts";
+import { assertDraftSelectorAllowed, defaultDefinitionSelector } from "../lib/package-access.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import type { PackageFileSource } from "./package-files.ts";
 
@@ -25,12 +20,11 @@ import type { PackageFileSource } from "./package-files.ts";
  */
 export type FileExplorerPackage = PackageFileSource & { source: string };
 
-/** Visibility only: `null` when not reachable from this space or not in the org. */
+/** The row of an org-or-system package, `null` when absent; the caller has decided access. */
 export async function findFileExplorerPackage(
-  scope: SpaceScope,
+  orgId: string,
   packageId: string,
 ): Promise<FileExplorerPackage | null> {
-  if (!(await isPackageReadableInSpace(scope.spaceId, packageId))) return null;
   const [pkg] = await db
     .select({
       id: packages.id,
@@ -41,7 +35,7 @@ export async function findFileExplorerPackage(
       draftContent: packages.draftContent,
     })
     .from(packages)
-    .where(and(eq(packages.id, packageId), orgOrSystemFilter(scope.orgId), notEphemeralFilter()))
+    .where(and(eq(packages.id, packageId), orgOrSystemFilter(orgId), notEphemeralFilter()))
     .limit(1);
   return pkg ?? null;
 }
@@ -76,16 +70,19 @@ export async function findFileExplorerPackage(
  * projection asks the same question from a different query
  * (`buildPackageDetailDto`) and must get it from this function rather than
  * from a second spelling of it.
+ *
+ * `enters`: the space a read addresses (a `skill://` URI's), the reach its content read used.
  */
 export async function resolveFileExplorerVersion(
   c: Context<AppEnv>,
   pkg: Pick<FileExplorerPackage, "id" | "source">,
   explicit: string | undefined,
+  enters?: string,
 ): Promise<string | undefined> {
-  await assertDraftSelectorAllowed(c, pkg.id, explicit);
+  await assertDraftSelectorAllowed(c, pkg.id, explicit, enters);
   if (pkg.source === "system") return undefined;
   if (explicit) return explicit;
-  const { selector } = await defaultDefinitionSelector(c, pkg);
+  const { selector } = await defaultDefinitionSelector(c, pkg, enters);
   return selector === VERSION_SELECTOR_DRAFT ? undefined : "latest";
 }
 

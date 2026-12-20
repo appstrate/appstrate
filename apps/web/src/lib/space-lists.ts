@@ -7,11 +7,16 @@
 
 import { chatActsIn } from "@appstrate/core/chat-contract";
 import { ALL_SPACES, type StudioSpace } from "./addresses";
-import { grantsRoute, ROUTE_ACCESS, type RoutePath } from "./route-access";
+import { grantsRoute, readsAcrossSpaces, ROUTE_ACCESS, type RoutePath } from "./route-access";
 
 /** Only `member` access enters: scoping to a listed `access: "none"` space 403s every request. */
 export function isSpaceEnterable(space: { access: string }): boolean {
   return space.access === "member";
+}
+
+/** The order the switcher lists spaces in: the personal space first. */
+export function personalFirst(a: { personal?: boolean }, b: { personal?: boolean }): number {
+  return Number(Boolean(b.personal)) - Number(Boolean(a.personal));
 }
 
 /**
@@ -168,14 +173,15 @@ const spansSpaces = (path: RoutePath) => accessOf(path).spansSpaces === true;
 
 /**
  * In « Tous les espaces » a route spanning spaces (the chat, a list, a row) opens where some space
- * admits it. `undefined` elsewhere and before the listing answers: the working space decides.
+ * admits it; a package's page (`readsAcrossSpaces`) does in a space too. `undefined` elsewhere and
+ * before the listing answers: the working space decides.
  */
 export function spanningRouteVerdict(
   path: RoutePath,
   spaces: readonly ListedSpace[] | undefined,
   spanning: boolean,
 ): "granted" | "denied" | undefined {
-  const spans = spanning && (spansSpaces(path) || ofList(path));
+  const spans = readsAcrossSpaces(path) || (spanning && (spansSpaces(path) || ofList(path)));
   // An `open` route (a file) is granted by its own declaration.
   if (!spans || !spaces || !accessOf(path).anyOf) return undefined;
   const admits = routeAdmits(path);
@@ -202,11 +208,14 @@ export function connectionRowConfigures(
   return grantedForRow(spaces, conn.space?.id ?? null, "integrations:configure");
 }
 
-/** For a page whose address names no organization: judged by that organization's listing alone. */
+/**
+ * For a page whose address names no organization: judged by that organization's listing alone, in
+ * any of its spaces for a package's page (`readsAcrossSpaces`).
+ */
 export function opensInScope(
   path: RoutePath,
   spaces: readonly ListedSpace[] | undefined,
   spaceId: string | null,
 ): boolean {
-  return admittedIn(spaces, spaceId, routeAdmits(path));
+  return admittedIn(spaces, readsAcrossSpaces(path) ? null : spaceId, routeAdmits(path));
 }

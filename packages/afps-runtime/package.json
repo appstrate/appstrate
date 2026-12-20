@@ -53,6 +53,7 @@
     "./bundle": "./src/bundle/index.ts",
     "./runner": "./src/runner/index.ts",
     "./resolvers": "./src/resolvers/index.ts",
+    "./resolvers/upload": "./src/resolvers/upload/index.ts",
     "./conformance": "./src/conformance/index.ts"
   },
   "scripts": {
@@ -65,14 +66,14 @@
     "@afps-spec/types": "^0.1.0",
     "@appstrate/afps-shared": "workspace:*",
     "file-type": "^22.3.0",
-    "fflate": "^0.8.3",
+    "fflate": "^0.8.4",
     "mustache": "^4.2.0",
     "semver": "^7.8.4",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "1.8.0",
-    "@earendil-works/pi-ai": "1.8.0"
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0"
   },
   "peerDependenciesMeta": {
     "@earendil-works/pi-coding-agent": {

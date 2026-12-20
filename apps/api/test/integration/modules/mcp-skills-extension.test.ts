@@ -47,7 +47,7 @@ import {
 } from "../../../src/services/package-items/config.ts";
 // By path, as `mcp-read-skill.test.ts` does: the minting secret is process-local
 // to the module instance whose auth strategy the app registered.
-import { mintMcpLoopbackToken } from "../../../../../packages/module-chat/src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import type { InjectedSkills } from "@appstrate/core/chat-contract";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
 
@@ -190,7 +190,7 @@ describe("skills/list and resources/read", () => {
     const pinned = await call(inSpace(ownerHeaders(), owner.defaultSpaceId), "resources/read", {
       uri: teamUri(),
     });
-    expect(pinned.error?.code).toBe(-32002);
+    expect(pinned.error?.code).toBe(-32602);
   });
 
   it("reads each space of an org-wide connection with the permissions held there", async () => {
@@ -199,7 +199,7 @@ describe("skills/list and resources/read", () => {
       [teamB.id]: ["mcp:read"],
     });
     expect(await listUris(headers)).toEqual([toneUri()]);
-    expect((await call(headers, "resources/read", { uri: teamUri() })).error?.code).toBe(-32002);
+    expect((await call(headers, "resources/read", { uri: teamUri() })).error?.code).toBe(-32602);
     expect((await call(headers, "skills/get", { uri: teamUri() })).error?.code).toBe(-32602);
   });
 
@@ -211,7 +211,11 @@ describe("skills/list and resources/read", () => {
       [owner.defaultSpaceId]: ["mcp:read"],
       [teamB.id]: ["mcp:read", "skills:read"],
     });
-    expect((await listUris(readsB)).sort()).toEqual([toneInB, teamUri()].sort());
+    // Its `skills:read` in B, where the skill is placed, reads it whatever space the URI names
+    // (#2689): the first space listing it is the home, and that URI reads.
+    expect((await listUris(readsB)).sort()).toEqual([toneUri(), teamUri()].sort());
+    const readFromHome = await call(readsB, "resources/read", { uri: toneUri() });
+    expect((readFromHome.result?.contents as Array<{ uri: string }>)[0]!.uri).toBe(toneUri());
     // The URI of a space whose copy is not listed still reads it there.
     const read = await call(ownerHeaders(), "resources/read", { uri: toneInB });
     expect((read.result?.contents as Array<{ uri: string }>)[0]!.uri).toBe(toneInB);
@@ -220,10 +224,46 @@ describe("skills/list and resources/read", () => {
     ).toMatchObject({ uri: toneInB });
   });
 
+  it("reads a skill only at the URI of a space where it is placed", async () => {
+    const teamAtDefault = teamUri().replace(teamB.id, owner.defaultSpaceId);
+    expect((await call(ownerHeaders(), "resources/read", { uri: teamAtDefault })).error?.code).toBe(
+      -32602,
+    );
+    expect((await call(ownerHeaders(), "skills/get", { uri: teamAtDefault })).error?.code).toBe(
+      -32602,
+    );
+  });
+
+  it.skipIf(process.env.TEST_TIER !== "0")(
+    "keeps the skills/list query count constant, whether a listed space grants the read or not",
+    async () => {
+      const none = await guest({ [owner.defaultSpaceId]: ["mcp:read"] });
+      // Reads the skills active in the default space through B, where they are placed switched off.
+      const viaB = await guest({
+        [owner.defaultSpaceId]: ["mcp:read"],
+        [teamB.id]: ["mcp:read", "skills:read"],
+      });
+      const seed = async (i: number) => {
+        await seedPublishedSkill(`@skillsext/test-${i}`, `test-${i}`, owner.defaultSpaceId);
+        await seedSpacePackage(teamB.id, `@skillsext/test-${i}`, { enabled: false });
+      };
+      const measure = async (headers: Record<string, string>, size: number) => {
+        const list = async () => expect(await listUris(headers)).toHaveLength(size);
+        await list();
+        return countTestSelects(list);
+      };
+      await seed(0);
+      // TEAM, active in B, and the skill read through its placement in B.
+      const one = [await measure(none, 0), await measure(viaB, 2)];
+      for (let i = 1; i < 10; i++) await seed(i);
+      expect([await measure(none, 0), await measure(viaB, 11)]).toEqual(one);
+    },
+  );
+
   it("lists and reads nothing without skills:read", async () => {
     const headers = await guest({ [owner.defaultSpaceId]: ["mcp:read"] });
     expect(await listUris(headers)).toEqual([]);
-    expect((await call(headers, "resources/read", { uri: toneUri() })).error?.code).toBe(-32002);
+    expect((await call(headers, "resources/read", { uri: toneUri() })).error?.code).toBe(-32602);
   });
 });
 
@@ -384,10 +424,29 @@ describe("skills/get on a draft", () => {
     expect(readerList.filter((e) => e.uri.includes("/skillsext/"))).toEqual([]);
   });
 
+  it("serves an author the drafts of each space a credential bound to a set reaches", async () => {
+    const token = mintMcpLoopbackToken({
+      userId: owner.user.id,
+      email: owner.user.email,
+      name: owner.user.name,
+      orgId: owner.orgId,
+      orgRole: "owner",
+      permissions: [...new Set([...orgPermissions("owner"), ...presetPermissions("admin")])],
+      spaceIds: [owner.defaultSpaceId, teamB.id],
+    });
+    const bound = { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId };
+    // The write authority deciding the draft is judged in the space the URI names, as the read.
+    for (const uri of [draftUri(), `skill://${teamB.id}/skillsext/team@draft/team/SKILL.md`]) {
+      const read = await call(bound, "resources/read", { uri });
+      expect([uri, read.error]).toEqual([uri, undefined]);
+      expect((read.result?.contents as Array<{ text: string }>)[0]!.text).toContain("Draft body");
+    }
+  });
+
   it("refuses the draft to a reader who cannot write the package", async () => {
     const headers = await guest({ [owner.defaultSpaceId]: ["mcp:read", "skills:read"] });
     expect((await call(headers, "skills/get", { uri: draftUri() })).error?.code).toBe(-32602);
-    expect((await call(headers, "resources/read", { uri: draftUri() })).error?.code).toBe(-32002);
+    expect((await call(headers, "resources/read", { uri: draftUri() })).error?.code).toBe(-32602);
   });
 });
 
@@ -470,6 +529,9 @@ describe("served skills of the package API (`appstrate code sync`)", () => {
     expect(body.data.map((e) => e.uri)).toContain(toneUri());
     expect(body.data.map((e) => e.uri)).not.toContain(teamUri());
     expect((await rest(ownerHeaders(), archivePath(teamUri()))).status).toBe(404);
+    // The skill read in Team B, at the URI of a space that does not place it.
+    const teamHere = teamUri().replace(teamB.id, owner.defaultSpaceId);
+    expect((await rest(ownerHeaders(), archivePath(teamHere))).status).toBe(404);
   });
 
   it("serves an archive only for the canonical SKILL.md URI of a skill in the space", async () => {
@@ -567,7 +629,7 @@ describe("served skills of the package API (`appstrate code sync`)", () => {
     const secretUri = `skill://${other.defaultSpaceId}/skillsother/secret/secret/SKILL.md`;
     expect((await call(ownerHeaders(), "skills/get", { uri: secretUri })).error?.code).toBe(-32602);
     expect((await call(ownerHeaders(), "resources/read", { uri: secretUri })).error?.code).toBe(
-      -32002,
+      -32602,
     );
     const listed = (await call(ownerHeaders(), "skills/list", {})).result?.skills as Entry[];
     expect(listed.map((e) => e.uri)).not.toContain(secretUri);
@@ -639,7 +701,7 @@ describe("skills/get and resources/read in a chat turn", () => {
 
   async function expectRefused(headers: Record<string, string>, uri: string): Promise<void> {
     expect((await call(headers, "skills/get", { uri })).error?.code).toBe(-32602);
-    expect((await call(headers, "resources/read", { uri })).error?.code).toBe(-32002);
+    expect((await call(headers, "resources/read", { uri })).error?.code).toBe(-32602);
   }
 
   it("serves the injected published version without skills:read, and refuses its draft", async () => {
@@ -875,5 +937,22 @@ describe("search across spaces", () => {
     const outside = await search(bound, { kinds: ["agent"], space_id: third.id });
     expect(outside.isError).toBe(true);
     expect(outside.data.code).toBe("unknown_space");
+
+    // A `skill://` read enters the space its URI names when the set holds it: each space of the
+    // set serves its skill, whichever one the call entered.
+    for (const uri of [toneUri(), teamUri()]) {
+      const read = await call(bound, "resources/read", { uri });
+      expect((read.result?.contents as Array<{ uri: string }> | undefined)?.[0]?.uri).toBe(uri);
+    }
+    // A URI naming a space outside the set widens nothing: neither the skill placed there alone,
+    // nor one of the set's skills placed there too, which the owner reads in that space.
+    await seedSpacePackage(third.id, TEAM);
+    for (const uri of [
+      `skill://${third.id}/skillsext/third/third/SKILL.md`,
+      teamUri().replace(teamB.id, third.id),
+    ]) {
+      expect((await call(bound, "resources/read", { uri })).error?.code).toBe(-32602);
+      expect((await call(ownerHeaders(), "resources/read", { uri })).error).toBeUndefined();
+    }
   });
 });

@@ -1,26 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Chat file attachments (Phase 1) — the composer→file pipeline.
- *
- * Covers the module-side lifecycle end to end against the real platform:
- *  - an `upload://` file part materializes into a chat-session-scoped file
- *    and the part is rewritten to the stable `appfile://` URI, both in memory
- *    and once persisted into `chat_messages.content`;
+ * Chat file attachments — the composer→file pipeline, end to end against the real platform:
+ *  - an `upload://` file part materializes into a chat-session-scoped file and the stored user
+ *    entry carries the stable `appfile://` URI;
  *  - the retired `document://` URI scheme is refused (#1177);
  *  - an `appfile://` belonging to another user is rejected (container ACL);
- *  - file parts flatten to the model-facing `[Attached file: …]` block in
- *    both the transcript builder and the shared serializer;
+ *  - a file part reads as its `[Attached file: …]` pointer line for the model (`userModelText`);
  *  - a quota rejection surfaces as the platform's RFC 9457 error, not a crash.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { files, uploads, chatSessions, chatMessages } from "@appstrate/db/schema";
+import { files, uploads, chatSessions } from "@appstrate/db/schema";
 import { uploadStream } from "@appstrate/db/storage";
 import { _resetCacheForTesting } from "@appstrate/env";
-import type { UIMessage } from "ai";
 import { getTestApp } from "../../../apps/api/test/helpers/app.ts";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import {
@@ -31,10 +26,8 @@ import {
 } from "../../../apps/api/test/helpers/auth.ts";
 import { createUpload } from "../../../apps/api/src/services/uploads.ts";
 import { readChatAttachment, resolveChatAttachment } from "../../../apps/api/src/services/files.ts";
-import { materializeUserAttachments, messagesWithAttachmentsAsText } from "../src/attachments.ts";
-import { loadPiCodingAgentSdk } from "@appstrate/runner-pi";
-import { buildStructuredPiTurn } from "../src/pi-chat/structured-session.ts";
-import { persistUserMessage } from "../src/persistence.ts";
+import { userEntryOf, type SubmittedMessage } from "../src/user-entry.ts";
+import { userModelText } from "../src/pi-chat/transcript-session.ts";
 import { ensurePersonalSpaceFor } from "../../../apps/api/src/services/spaces.ts";
 
 // Boot the platform app once (registers routes, storage, DB) — this test drives
@@ -73,8 +66,8 @@ async function createSession(orgId: string, spaceId: string, userId: string): Pr
   return id;
 }
 
-/** A one-part user UIMessage carrying a file attachment URI. */
-function fileMessage(id: string, uri: string, name: string, mime = "text/plain"): UIMessage {
+/** A submitted message carrying a file attachment URI. */
+function fileMessage(id: string, uri: string, name: string, mime = "text/plain"): SubmittedMessage {
   return {
     id,
     role: "user",
@@ -82,7 +75,17 @@ function fileMessage(id: string, uri: string, name: string, mime = "text/plain")
       { type: "text", text: "Résume ce document" },
       { type: "file", url: uri, mediaType: mime, filename: name },
     ],
-  } as UIMessage;
+  } as SubmittedMessage;
+}
+
+/** The `appfile://` the message's file part was stored as, in its user entry. */
+async function storedFileUri(
+  message: SubmittedMessage,
+  resolve: (uri: string) => ReturnType<typeof resolveChatAttachment>,
+): Promise<string> {
+  const { entry } = await userEntryOf(message, null, resolve);
+  const part = entry.parts.find((p) => p.type === "file") as { uri: string };
+  return part.uri;
 }
 
 /**
@@ -120,30 +123,29 @@ describe("chat attachments", () => {
     scope = { orgId: ctx.orgId, spaceId: personal.id, teamSpaceId: ctx.defaultSpaceId };
   });
 
-  it("materializes an upload:// part into a session-scoped file and rewrites it to appfile://", async () => {
+  it("stores an upload:// part as a session-scoped file the user entry names", async () => {
     const bytes = new TextEncoder().encode("a real pdf-ish payload");
     const sessionId = await createSession(ctx.orgId, ctx.defaultSpaceId, ctx.user.id);
     const uploadId = await stageUpload(scope, ctx.user.id, "rapport.txt", bytes);
 
-    const message = fileMessage("m1", `upload://${uploadId}`, "rapport.txt");
-    const rewritten = await materializeUserAttachments(
-      message,
+    const { entry, uploads } = await userEntryOf(
+      fileMessage("m1", `upload://${uploadId}`, "rapport.txt"),
+      null,
       resolverFor(scope, ctx.user.id, sessionId),
     );
 
-    // The in-memory part is rewritten to appfile:// + carries the size.
-    const filePart = rewritten.parts.find((p) => p.type === "file") as {
-      url: string;
-      providerMetadata?: { appstrate?: { size?: number; spaceId?: string } };
-    };
-    expect(filePart.url.startsWith("appfile://")).toBe(true);
-    expect(filePart.providerMetadata?.appstrate?.size).toBe(bytes.byteLength);
-    // The space it lives in travels with it: a download after the working space changes reads there.
-    expect(filePart.providerMetadata?.appstrate?.spaceId).toBe(scope.spaceId);
+    // The entry names the stored file, with its size; never the upload.
+    const filePart = entry.parts.find((p) => p.type === "file") as { uri: string; size?: number };
+    expect(filePart.uri.startsWith("appfile://")).toBe(true);
+    expect(filePart.size).toBe(bytes.byteLength);
+    const fileId = filePart.uri.slice("appfile://".length);
+    // The composer learns what its upload became, and the space it lives in.
+    expect(uploads).toEqual([
+      { uri: `upload://${uploadId}`, file: { id: fileId, spaceId: scope.spaceId } },
+    ]);
 
     // A durable file row exists, anchored to the chat session, attributed
     // to its owner, purpose user_upload.
-    const fileId = filePart.url.slice("appfile://".length);
     const [file] = await db.select().from(files).where(eq(files.id, fileId));
     expect(file).toBeDefined();
     expect(file!.chatSessionId).toBe(sessionId);
@@ -151,17 +153,6 @@ describe("chat attachments", () => {
     expect(file!.userId).toBe(ctx.user.id);
     expect(file!.purpose).toBe("user_upload");
     expect(file!.size).toBe(bytes.byteLength);
-
-    // Persisted chat message stores ONLY the appfile:// URI (never upload://).
-    await persistUserMessage(sessionId, rewritten);
-    const [stored] = await db
-      .select({ content: chatMessages.content })
-      .from(chatMessages)
-      .where(and(eq(chatMessages.sessionId, sessionId), eq(chatMessages.messageId, "m1")));
-    const storedPart = (stored!.content as { parts: { type: string; url?: string }[] }).parts.find(
-      (p) => p.type === "file",
-    );
-    expect(storedPart!.url).toBe(`appfile://${fileId}`);
   });
 
   it("refuses the retired document:// scheme", async () => {
@@ -175,14 +166,10 @@ describe("chat attachments", () => {
     const uploadId = await stageUpload(scope, ctx.user.id, "vieux.txt", bytes);
     const resolve = resolverFor(scope, ctx.user.id, sessionId);
 
-    const canonical = (
-      (
-        await materializeUserAttachments(
-          fileMessage("m1", `upload://${uploadId}`, "vieux.txt"),
-          resolve,
-        )
-      ).parts.find((p) => p.type === "file") as { url: string }
-    ).url;
+    const canonical = await storedFileUri(
+      fileMessage("m1", `upload://${uploadId}`, "vieux.txt"),
+      resolve,
+    );
     const fileId = canonical.slice("appfile://".length);
 
     await expect(resolve(`document://${fileId}`)).rejects.toThrow(/upload:\/\/' or 'appfile:\/\//);
@@ -196,50 +183,38 @@ describe("chat attachments", () => {
     const bytes = new TextEncoder().encode("owner-only file");
     const sessionA = await createSession(ctx.orgId, ctx.defaultSpaceId, ctx.user.id);
     const uploadId = await stageUpload(scope, ctx.user.id, "a.pdf", bytes);
-    const [ownFile] = (
-      await materializeUserAttachments(
-        fileMessage("mA", `upload://${uploadId}`, "a.pdf"),
-        resolverFor(scope, ctx.user.id, sessionA),
-      )
-    ).parts.filter((p) => p.type === "file") as { url: string }[];
+    const ownFile = await storedFileUri(
+      fileMessage("mA", `upload://${uploadId}`, "a.pdf"),
+      resolverFor(scope, ctx.user.id, sessionA),
+    );
 
     // User B (same org, different user) cannot resolve A's file.
     const userB = await createTestUser();
     await addOrgMember(ctx.orgId, userB.id, "member");
     const sessionB = await createSession(ctx.orgId, ctx.defaultSpaceId, userB.id);
 
-    await expect(resolverFor(scope, userB.id, sessionB)(ownFile!.url)).rejects.toMatchObject({
+    await expect(resolverFor(scope, userB.id, sessionB)(ownFile)).rejects.toMatchObject({
       status: 404,
     });
   });
 
-  it("flattens file parts into the model-facing attachment block (both paths)", async () => {
+  it("shows the model the stored file's pointer line, with its size", async () => {
     const bytes = new TextEncoder().encode("x".repeat(2_400_000));
     const sessionId = await createSession(ctx.orgId, ctx.defaultSpaceId, ctx.user.id);
     const uploadId = await stageUpload(scope, ctx.user.id, "rapport.txt", bytes);
-    const rewritten = await materializeUserAttachments(
+    const { entry } = await userEntryOf(
       fileMessage("m1", `upload://${uploadId}`, "rapport.txt"),
+      null,
       resolverFor(scope, ctx.user.id, sessionId),
     );
-    const fileId = (rewritten.parts.find((p) => p.type === "file") as { url: string }).url;
+    const fileUri = (entry.parts.find((p) => p.type === "file") as { uri: string }).uri;
 
-    // Shared serializer: file part → a single text part with the block.
-    const [asText] = messagesWithAttachmentsAsText([rewritten]);
-    const textParts = asText!.parts.filter((p) => p.type === "text") as { text: string }[];
-    const block = textParts.map((p) => p.text).join("\n");
-    expect(block).toContain(`[Attached file: rapport.txt — ${fileId} — text/plain`);
+    const block = userModelText(
+      { id: "1", parts: entry.parts },
+      { fileDelivery: { image: false, pdf: false }, sent: new Map() },
+    ).join("\n");
+    expect(block).toContain(`[Attached file: rapport.txt — ${fileUri} — text/plain`);
     expect(block).toContain("2.3 MB");
-    expect(asText!.parts.some((p) => p.type === "file")).toBe(false);
-
-    // Pi structured projection surfaces the same block in the current prompt.
-    const { estimateTokens } = await loadPiCodingAgentSdk();
-    const turn = buildStructuredPiTurn(
-      [rewritten],
-      { api: "openai-completions", provider: "openai", model: "attachment-test" },
-      { estimateTokens, baseTokens: 0, fileDelivery: { image: false, pdf: false } },
-    );
-    expect(turn.prompt).toContain(fileId);
-    expect(turn.prompt).toContain("[Attached file: rapport.txt");
   });
 
   it("rejects an attachment URI that is neither upload:// nor appfile:// (e.g. https://)", async () => {
@@ -261,8 +236,9 @@ describe("chat attachments", () => {
     _resetCacheForTesting();
     try {
       await expect(
-        materializeUserAttachments(
+        userEntryOf(
           fileMessage("m1", `upload://${uploadId}`, "big.pdf"),
+          null,
           resolverFor(scope, ctx.user.id, sessionId),
         ),
       ).rejects.toMatchObject({ status: 403, code: "storage_limit_exceeded" });

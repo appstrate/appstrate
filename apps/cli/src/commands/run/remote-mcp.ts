@@ -7,8 +7,8 @@
  * Such an integration injects no credential, so the CLI reaches its server directly: one
  * connection per integration, `tools/list`, the agent's effective selection
  * (`integrations_configuration.<id>.tools`, else `default_tools`) and `hidden_tools` applied to
- * the upstream names, then one Pi tool per admitted tool, named `{ns}__{tool}` exactly as the
- * platform sidecar's McpHost names it, in one allocation with the run's `api_call` tools.
+ * the upstream names, then one Pi tool per admitted tool, named `{ns}__{tool}` exactly as a run
+ * the platform executes names it, in one allocation with the run's `api_call` tools.
  * Admission and descriptors follow the platform's rules (`toolExclusion`, `exposeTool`) before
  * they reach the model; each tool spills its resources to the run's workspace and reports its
  * calls as events.
@@ -38,7 +38,12 @@ import {
   type IntegrationRef,
 } from "@appstrate/afps-runtime/resolvers";
 import { UNAVAILABLE_INTEGRATION_REASONS, type Bundle } from "@appstrate/afps-runtime/bundle";
-import { signFresh, type SignedEnvelopeHeaders } from "@appstrate/afps-runtime/events";
+import {
+  RUNNER_PROTOCOL_HEADER,
+  RUNNER_PROTOCOL_VERSION,
+  signFresh,
+  type SignedEnvelopeHeaders,
+} from "@appstrate/afps-runtime/events";
 import { renderUrlTemplate } from "@appstrate/afps-shared/connection-variables";
 import { guardedFetchChain, SsrfBlockedError } from "@appstrate/afps-shared/guarded-fetch";
 import {
@@ -62,7 +67,8 @@ import {
   mcpFetch,
   toolExclusion,
   type AppstrateMcpClient,
-  type Tool,
+  type AppstrateTool,
+  type ExcludedTool as ExcludedToolListing,
   type ToolDescriptorReduction,
 } from "@appstrate/mcp-transport";
 import {
@@ -78,8 +84,10 @@ export interface RemoteMcpExtensions {
   integrationIds: ReadonlySet<string>;
   /** Integrations the run starts without: `reason` worded for the prompt, `detail` the cause. */
   unavailable: UnavailableIntegration[];
-  /** Tools exposed with a descriptor cut to fit the schema budget, as the sidecar reports them. */
+  /** Tools exposed with a descriptor cut to fit the schema budget. */
   reducedTools: ReducedTool[];
+  /** Tools the selection admits that are not exposed, as the sidecar reports them. */
+  excludedTools: ExcludedTool[];
   /** Closes every connection opened; the run's cleanup calls it once. */
   close(): Promise<void>;
 }
@@ -96,6 +104,15 @@ interface ReducedTool {
   /** Exposed name. */
   name: string;
   reduced: ToolDescriptorReduction[];
+}
+
+interface ExcludedTool {
+  namespace: string;
+  originalName: string;
+  reason: "invalid_definition" | "name_collision";
+  detail?: string;
+  /** Named by the agent's selection, not admitted by its `"*"` wildcard. */
+  selected: boolean;
 }
 
 /** The run's MCP server on the instance it reports to, and the run secret signing its requests. */
@@ -145,6 +162,7 @@ export async function buildRemoteMcpExtensions(
   const integrationIds = new Set<string>();
   const unavailable: UnavailableIntegration[] = [];
   const reducedTools: ReducedTool[] = [];
+  const excludedTools: ExcludedTool[] = [];
   const clients: AppstrateMcpClient[] = [];
   const toolNames = new Set(opts.takenToolNames);
   // `{namespace}__{body}`: a normalised namespace never holds `__`.
@@ -171,8 +189,21 @@ export async function buildRemoteMcpExtensions(
         unavailable.push({ id: outcome.ref.name, ...outcome.unavailable });
         continue;
       }
-      const { ref, target, client, tools } = outcome;
+      const { ref, target, client, tools, excluded } = outcome;
       const namespace = allocateMcpToolNamespace(normaliseMcpToolNamespace(ref.name), namespaces);
+      const exclude = (originalName: string, reason: ExcludedTool["reason"], detail?: string) =>
+        excludedTools.push({
+          namespace,
+          originalName,
+          reason,
+          ...(detail === undefined ? {} : { detail }),
+          selected: target.allowlist !== null,
+        });
+      for (const { name, reason } of excluded) {
+        if (!toolExclusion(name, target.allowlist, target.hidden)) {
+          exclude(name, "invalid_definition", reason);
+        }
+      }
       const before = factories.length;
       for (const tool of tools) {
         if (toolExclusion(tool.name, target.allowlist, target.hidden)) continue;
@@ -181,7 +212,10 @@ export async function buildRemoteMcpExtensions(
           namespace,
           isTaken: (name) => toolNames.has(name),
         });
-        if ("exclusion" in exposure) continue;
+        if ("exclusion" in exposure) {
+          exclude(tool.name, exposure.exclusion);
+          continue;
+        }
         toolNames.add(exposure.descriptor.name);
         if (exposure.reduced.length > 0) {
           reducedTools.push({
@@ -228,6 +262,7 @@ export async function buildRemoteMcpExtensions(
     integrationIds,
     unavailable,
     reducedTools,
+    excludedTools,
     close: async () => {
       await Promise.all(clients.map((client) => client.close().catch(() => {})));
     },
@@ -243,7 +278,8 @@ type ConnectionOutcome =
       ref: IntegrationRef;
       target: Exclude<RemoteTarget, Unavailability>;
       client: AppstrateMcpClient;
-      tools: Tool[];
+      tools: AppstrateTool[];
+      excluded: ExcludedToolListing[];
     };
 
 /** The signature headers of one request, computed over the exact body it sends. */
@@ -254,8 +290,6 @@ type RemoteTarget =
       url: string;
       /** Set for the run's own MCP server only: no other target is sent a credential. */
       signRequest?: RequestSigner;
-      /** `legacy` for the run's own MCP server, built by `createMcpServer`: no era probe. */
-      era?: "legacy";
       allowlist: ReadonlySet<string> | null;
       hidden: ReadonlySet<string>;
     }
@@ -301,7 +335,7 @@ function remoteTarget(
     }
     const { url, runSecret } = runToolsMcp;
     const signRequest: RequestSigner = (body) => signFresh({ body, secret: runSecret });
-    return { url, signRequest, era: "legacy", ...filters };
+    return { url, signRequest, ...filters };
   }
 
   const source = getRemoteSource(manifest);
@@ -318,7 +352,7 @@ function remoteTarget(
   if (source.transport !== "streamable-http") {
     return {
       reason: UNAVAILABLE_INTEGRATION_REASONS.resolve_error,
-      detail: "the CLI speaks Streamable HTTP only; an SSE server is reached by the sidecar alone",
+      detail: "the CLI speaks Streamable HTTP only",
     };
   }
   return { url, ...filters };
@@ -326,9 +360,12 @@ function remoteTarget(
 
 /** One connection and its complete `tools/list`, or the reason the integration is unavailable. */
 async function connectAndList(
-  { url, signRequest, era }: { url: string; signRequest?: RequestSigner; era?: "legacy" },
+  { url, signRequest }: { url: string; signRequest?: RequestSigner },
   opts: BuildRemoteMcpExtensionsOptions,
-): Promise<{ client: AppstrateMcpClient; tools: Tool[] } | Unavailability> {
+): Promise<
+  | { client: AppstrateMcpClient; tools: AppstrateTool[]; excluded: ExcludedToolListing[] }
+  | Unavailability
+> {
   const declaredHost = new URL(url).hostname;
   const guardedFetch = mcpFetch(async (input, init) => {
     const { response } = await guardedFetchChain(
@@ -350,7 +387,6 @@ async function connectAndList(
       fetch: guardedFetch,
       clientInfo: CLIENT_INFO,
       signal,
-      ...(era ? { era } : {}),
     });
   } catch (err) {
     return {
@@ -362,8 +398,7 @@ async function connectAndList(
     };
   }
   try {
-    const { tools } = await client.listTools({ signal });
-    return { client, tools };
+    return { client, ...(await client.listTools({ signal })) };
   } catch (err) {
     await client.close().catch(() => {});
     return { reason: UNAVAILABLE_INTEGRATION_REASONS.resolve_error, detail: getErrorMessage(err) };
@@ -381,5 +416,7 @@ function signed(
   if (typeof init?.body !== "string") return init;
   const headers = new Headers(init.headers);
   for (const [name, value] of Object.entries(signRequest(init.body))) headers.set(name, value);
+  // Only the run's own MCP server signs: it is a sink call of the run.
+  headers.set(RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION);
   return { ...init, headers };
 }

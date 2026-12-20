@@ -35,7 +35,7 @@
  * ## Identities, not just keys
  *
  * Most buckets store one object per row, so the identity IS the key. The
- * `run-workspace` bucket stores several objects per run (bundle, manifest, and
+ * `run-workspace` bucket stores several objects per run (the manifest and
  * one object per input file whose names live inside the manifest, not in
  * any table). Its descriptor therefore maps an object key back to its owning
  * runId and diffs against the set of live run ids. `identityOf` returning
@@ -109,15 +109,13 @@ function inBucketKey(storageKey: string, bucket: string): string | null {
 }
 
 /**
- * Which run owns a `run-workspace` object. Two key shapes exist:
- * `{runId}.afps` (the bundle) and `{runId}/…` (`manifest.json` plus the run's
- * input objects under `{runId}/files/<name>`, see `runWorkspaceFileKey`).
+ * Which run owns a `run-workspace` object. One key shape exists: `{runId}/…`
+ * (`manifest.json` plus the run's input objects under `{runId}/files/<name>`,
+ * see `runWorkspaceFileKey`).
  */
 export function runWorkspaceOwner(key: string): string | null {
   const slash = key.indexOf("/");
-  if (slash > 0) return key.slice(0, slash);
-  if (key.endsWith(".afps")) return key.slice(0, -".afps".length) || null;
-  return null;
+  return slash > 0 ? key.slice(0, slash) : null;
 }
 
 /**
@@ -181,7 +179,7 @@ export function orphanScanBuckets(): OrphanScanBucket[] {
     },
     {
       bucket: RUN_WORKSPACE_BUCKET,
-      describes: "runs.id (bundle + manifest + input files per run)",
+      describes: "runs.id (manifest + input files per run)",
       // File names live inside the manifest object, not in any table, so
       // the known-set is the set of live run ids and each object is matched by
       // the run prefix it sits under.

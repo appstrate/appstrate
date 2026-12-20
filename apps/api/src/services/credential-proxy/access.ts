@@ -41,8 +41,8 @@ function reachOf(
  * The reach of a call outside a run: `usable` under `credential-proxy:call`, `own` under
  * `call-own` alone. Throws `403 credential_proxy_closed` when the space's admin closed the proxy
  * outside a run (`spaces.credential_proxy_open`), whatever the caller's role, org owners and
- * admins included. A run's calls never come here: the platform's reach their connections through
- * the sidecar, a remote run's are bounded by {@link authorizeProxyCall}.
+ * admins included. A run's calls never come here: the platform's reach their connections from
+ * its own loop, a remote run's are bounded by {@link authorizeProxyCall}.
  */
 export function reachOutsideRun(
   permissions: ReadonlySet<string>,
@@ -114,8 +114,8 @@ export async function authorizeProxyCall(input: {
 /**
  * The run a proxy call borrows from: the actor's own, in flight (`requireAttributableRun`), and
  * executed by the caller (`run_origin = 'remote'`). A run the platform executes reaches its
- * connections from inside its sandbox, through the sidecar: lending them here would hand them to
- * whoever launched it, outside that sandbox.
+ * connections from its own loop: lending them here would hand them to whoever launched it,
+ * outside that run.
  */
 export async function requireCallerRun(input: {
   orgId: string;

@@ -6,12 +6,12 @@
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import type { WorkloadSpec } from "@appstrate/core/platform-types";
 import { and, eq } from "drizzle-orm";
 import {
   auditEvents,
   integrationConnections,
   orgPackageSettings,
+  packages,
   runs,
   spacePackages,
 } from "@appstrate/db/schema";
@@ -41,11 +41,9 @@ import {
   localIntegrationManifest,
   httpHeaderDelivery,
 } from "../../helpers/integration-manifests.ts";
-import {
-  createFakeOrchestrator,
-  waitForRunPipelineSettled,
-} from "../../helpers/run-connection-fixtures.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { getApiKeyAllowedScopes } from "../../../src/lib/permissions.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
@@ -58,7 +56,7 @@ import {
 import { usableInSpace } from "../../../src/services/connection-reach.ts";
 import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
+import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 
 const app = getTestApp();
 
@@ -75,23 +73,16 @@ let ctx: TestContext;
 let modelA: string;
 let modelB: string;
 
-// The agent workloads launched, to read the resources a run size gave them.
-const workloads: WorkloadSpec[] = [];
+// The sandboxes the runs started, to read the resources a run size gave them.
+let sandboxes: FakeSandbox;
 beforeAll(() => {
-  const fake = createFakeOrchestrator();
-  _setOrchestratorForTesting({
-    ...fake,
-    createWorkload: (spec, boundary) => {
-      workloads.push(spec);
-      return fake.createWorkload(spec, boundary);
-    },
-  });
+  sandboxes = useFakeSandboxBackend();
 });
-afterAll(() => _setOrchestratorForTesting(null));
+afterAll(() => sandboxes.close());
 
 beforeEach(async () => {
   await truncateAll();
-  workloads.length = 0;
+  sandboxes.starts.length = 0;
   ctx = await createTestContext({ orgSlug: "acme" });
   const configId = await seedModelConfigFor(ctx.orgId, "openai");
   await createApiKeyCredential({
@@ -427,13 +418,13 @@ describe("every space inherits the organization's level", () => {
     });
 
   /** The agent workload of the run, once the launch has created it. */
-  async function agentWorkload(runId: string) {
+  async function runSandbox(runId: string) {
     for (let i = 0; i < 200; i++) {
-      const spec = workloads.find((w) => w.runId === runId && w.role === "agent");
+      const spec = sandboxes.starts.find((start) => start.id === runId);
       if (spec) return spec;
       await Bun.sleep(10);
     }
-    throw new Error(`no agent workload for ${runId}`);
+    throw new Error(`no sandbox for ${runId}`);
   }
 
   it("launches a run, fires a schedule and answers the run-config with the org's settings", async () => {
@@ -468,13 +459,41 @@ describe("every space inherits the organization's level", () => {
     });
     expect(res.status, await res.clone().text()).toBe(200);
 
+    // A run with no local integration starts no sandbox: nothing to size.
     const run = await launchedRun();
     expect(run.modelId).toBe(modelB);
     expect(run.generationConfig).toEqual({ reasoning_level: "low" });
-    expect((await agentWorkload(run.id)).resources).toEqual({
-      memoryBytes: 1024 * 1024 * 1024,
-      nanoCpus: 1_000_000_000,
-    });
+    await waitForRunPipelineSettled();
+    expect(sandboxes.starts.filter((start) => start.id === run.id)).toEqual([]);
+
+    // Declaring the sandbox sizes the run: its sandbox takes the organization's size.
+    const restore = await installRuntimeBoundSystemPackages();
+    try {
+      const [row] = await db
+        .select({ m: packages.draftManifest })
+        .from(packages)
+        .where(eq(packages.id, AGENT));
+      await db
+        .update(packages)
+        .set({
+          draftManifest: {
+            ...(row!.m as Record<string, unknown>),
+            dependencies: { integrations: { "@appstrate/sandbox": "^1.0.0" } },
+            integrations_configuration: { "@appstrate/sandbox": { required: true } },
+          },
+        })
+        .where(eq(packages.id, AGENT));
+      const sized = await launchedRun();
+      expect(sized.modelId).toBe(modelB);
+      expect(sized.generationConfig).toEqual({ reasoning_level: "low" });
+      expect((await runSandbox(sized.id)).resources).toEqual({
+        memoryBytes: 1024 * 1024 * 1024,
+        nanoCpus: 1_000_000_000,
+      });
+      await waitForRunPipelineSettled();
+    } finally {
+      restore();
+    }
   });
 
   it("merges input values field by field at launch", async () => {

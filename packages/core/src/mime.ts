@@ -10,10 +10,8 @@
  * The implementations live in `@appstrate/afps-shared/mime` so the outbound
  * HTTP engine in `@appstrate/afps-runtime` (which ships with the standalone
  * `afps` CLI and must NOT take a runtime dependency on `@appstrate/core`)
- * reaches the exact same media-type set as the platform upload-sniff policy
- * and the sidecar's `api_call` classifier. Before this move the runtime kept a
- * hand-copy guarded by a parity test; the copy drifted three times regardless,
- * once classifying XLSX as XML and corrupting every OOXML download.
+ * reaches the exact same media-type set as the platform's upload-sniff policy
+ * and its `api_call` classifier.
  *
  * See `@appstrate/afps-shared/mime` for the full contract, including why
  * `application/octet-stream` is deliberately absent from the text set.
@@ -37,8 +35,7 @@ export {
  * True for an `image/*` mime — the only content any surface renders as a
  * thumbnail (the file tiles, the chat attachment chips).
  *
- * Lives here, not in the web shell, for the same reason
- * `PUBLISHED_FILE_LOG_EVENT` lives in `@appstrate/core/file-uri`: two
+ * Lives here, not in the web shell, because two
  * independent renderers of the same file rows — the shell's file surfaces and
  * the chat module's attachment chips — must agree on which rows get a
  * thumbnail, and each kept its own verbatim copy of the predicate. The shell's

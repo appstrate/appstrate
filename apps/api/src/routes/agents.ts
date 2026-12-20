@@ -28,7 +28,12 @@ import {
   type SpacePackageSettings,
 } from "../services/package-settings.ts";
 import { changedInputFields, recordSettingsChanges } from "../services/package-settings-audit.ts";
-import { resolveAgentRunVersion } from "../services/agent-version-resolver.ts";
+import {
+  resolveAgentRunVersion,
+  selectorlessAgentManifest,
+} from "../services/agent-version-resolver.ts";
+import { readPublishedIntegrationManifests } from "../services/integration-service.ts";
+import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { asRecord } from "@appstrate/core/safe-json";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
 import { requireActiveAgent, requireAgent, requireAgentOrInlineRun } from "../middleware/guards.ts";
@@ -41,8 +46,6 @@ import { ApiError, forbidden, invalidRequest, notFound } from "../lib/errors.ts"
 import { readJsonBody } from "@appstrate/core/request-body";
 import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import { getSpaceScope } from "../lib/scope.ts";
-import { serializeStringListOfLists } from "@appstrate/core/structured-fields";
-import { selectedApprovedTools } from "../services/integration-tool-policy.ts";
 import { callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { loadSchedule } from "../services/scheduler.ts";
 import { resolveAgentConnectionReadiness } from "../services/integration-pins-service.ts";
@@ -68,9 +71,13 @@ import {
 import { toBundleApiError } from "../services/run-launcher/bundle-error-mapping.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
-import { describeRunSizes, runSizeSchema } from "../services/run-limits.ts";
-import { getExecutionMode } from "../infra/mode.ts";
-import { orchestratorAgentResources } from "../services/orchestrator/registry.ts";
+import {
+  describeRunSizes,
+  getPlatformRunLimits,
+  runIsSized,
+  runSizeSchema,
+} from "../services/run-limits.ts";
+import { sandboxBackendResources } from "../services/orchestrator/sandbox-backends.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
 export const agentRunSizeSchema = z.object({ run_size: runSizeSchema.nullable() }).strict();
@@ -323,13 +330,24 @@ function modelSetting({ space, organization }: SettingLevels) {
   };
 }
 
-/** The run-size resource of the agent in the space; `in_force` is the size a run gets, held under the operator ceiling. */
-function runSizeSetting({ space, organization }: SettingLevels) {
+/**
+ * The run-size resource of the agent in the space; `in_force` is the size a run gets, held under the
+ * operator ceiling, and `applied` whether a run of the manifest a launch without a version runs is
+ * sized at all.
+ */
+async function runSizeSetting(
+  agentId: string,
+  orgId: string,
+  { space, organization }: SettingLevels,
+) {
+  const manifest = await selectorlessAgentManifest(agentId);
+  const declared = manifest ? parseManifestIntegrations(manifest).map((entry) => entry.id) : [];
+  const { manifests } = await readPublishedIntegrationManifests(declared, orgId);
   return {
     run_size: space.runSize,
     organization: { run_size: organization.runSize },
     in_force: scalarsInForce(space, organization).run_size,
-    ...describeRunSizes(orchestratorAgentResources(getExecutionMode())),
+    ...describeRunSizes(sandboxBackendResources(), getPlatformRunLimits(), runIsSized(manifests)),
   };
 }
 
@@ -453,7 +471,10 @@ export function createAgentsRouter() {
     requireAgent(),
     async (c) => {
       const agent = c.get("package");
-      return c.json(runSizeSetting(await readSettingLevels(getSpaceScope(c), agent.id)));
+      const scope = getSpaceScope(c);
+      return c.json(
+        await runSizeSetting(agent.id, scope.orgId, await readSettingLevels(scope, agent.id)),
+      );
     },
   );
 
@@ -480,7 +501,7 @@ export function createAgentsRouter() {
         },
       ]);
 
-      return c.json(runSizeSetting(levels));
+      return c.json(await runSizeSetting(agent.id, scope.orgId, levels));
     },
   );
 
@@ -744,7 +765,6 @@ export function createAgentsRouter() {
       // between bundle download and run creation).
       let versionLabel: string;
       let bytes: Uint8Array;
-      let approvedTools: [integrationId: string, tool: string][];
       try {
         let bundle;
         if (useDraft) {
@@ -784,10 +804,6 @@ export function createAgentsRouter() {
         // serialised, so this route is not a looser door to the same content
         // the package file explorer and `download` guard.
         await requireBundleDependencyReadPermissions(c, bundle, { orgId, accessible });
-        approvedTools = await selectedApprovedTools(
-          scope,
-          bundle.packages.get(bundle.root)!.manifest,
-        );
         // Serialization stays inside the try: `writeBundleToBuffer` re-validates
         // the assembled map and raises the same `BundleError` family, so leaving
         // it outside would keep that throw on the untyped path.
@@ -838,13 +854,6 @@ export function createAgentsRouter() {
           "Content-Disposition": `attachment; filename="${safeName}.afps-bundle.zip"`,
           "X-Bundle-Integrity": wireIntegrity,
           "X-Bundle-Version": versionLabel,
-          // Tools that run here only because this space approved them: the archive does not carry
-          // that approval, so the importer is told which ones to review. A header, not archive
-          // metadata: it depends on this space, and the archive stays byte-identical per version.
-          // An RFC 9651 List of Inner Lists `("@scope/name" "tool")`.
-          ...(approvedTools.length > 0
-            ? { "Appstrate-Space-Approved-Tools": serializeStringListOfLists(approvedTools) }
-            : {}),
         },
       });
     },

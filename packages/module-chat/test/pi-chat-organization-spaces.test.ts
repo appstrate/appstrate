@@ -11,15 +11,24 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { isToolUIPart, type UIMessage } from "ai";
-import { loadPiCodingAgentSdk, type Api, type ExtensionAPI } from "@appstrate/runner-pi";
+import {
+  createTranscriptDriver,
+  loadPiCodingAgentSdk,
+  type Api,
+  type ExtensionAPI,
+} from "@appstrate/runner-pi";
+import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 
 import { ACTIVE_SPACES_META_KEY, OPERATION_SPACES_META_KEY } from "@appstrate/core/mcp-spaces";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { platformMcpUrl } from "../src/platform-mcp.ts";
 import { buildPlatformMcpTools, type TurnSpaces } from "../src/pi-chat/mcp-tools.ts";
-import { buildStructuredPiTurn, type PiHistoryModel } from "../src/pi-chat/structured-session.ts";
-import { streamedMessage, toolCallEvents } from "./pi-turn.ts";
+import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
+import { chatToolResponse } from "../src/pi-chat/tool-response.ts";
+import {
+  buildConversationHistory,
+  type PiHistoryModel,
+} from "../src/pi-chat/transcript-session.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
 
 /** Nothing listens here: a hop that escapes the injected fetch throws. */
@@ -76,7 +85,6 @@ function transcript(searchKinds?: string[]) {
     invokedSpaces?: string[];
     remote?: Record<string, unknown>;
   } = {};
-  const chunks: unknown[] = [];
   const launches: Array<{ spaceHeader: string | null; body: string }> = [];
   const polls: Array<string | null> = [];
   const toolCalls: unknown[] = [];
@@ -213,7 +221,7 @@ function transcript(searchKinds?: string[]) {
   }) as typeof fetch;
 
   const lookups: string[] = [];
-  return { fetch: fetchImpl, events, launches, polls, toolCalls, lookups, answers, chunks };
+  return { fetch: fetchImpl, events, launches, polls, toolCalls, lookups, answers };
 }
 
 function organizationOf(
@@ -243,13 +251,10 @@ async function tools(
   scope: Partial<Pick<TurnSpaces, "originSpaceId" | "spaces">> = {},
 ) {
   const built = await buildPlatformMcpTools({
+    largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
     url: platformMcpUrl(ORIGIN, "org_1"),
     headers: { authorization: "Bearer loopback", "x-org-id": "org_1" },
     organization: { ...organizationOf(transport, failingTouch), ...scope },
-    writeChunk: (chunk) => {
-      transport.events.push("chunk");
-      transport.chunks.push(chunk);
-    },
     fileDelivery: { image: false, pdf: false },
     signal: new AbortController().signal,
     turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0 },
@@ -258,12 +263,46 @@ async function tools(
   const registered: RegisteredTool[] = [];
   const pi = { registerTool: (tool: RegisteredTool) => registered.push(tool) } as ExtensionAPI;
   for (const factory of built.extensionFactories) factory(pi);
-  return { built, tool: (name: string) => registered.find((tool) => tool.name === name)! };
+  return {
+    built,
+    names: registered.map((tool) => tool.name),
+    tool: (name: string) => registered.find((tool) => tool.name === name)!,
+  };
 }
 
 const text = (result: { content: Array<{ text: string }> }) => result.content[0]!.text;
 
-const USER: UIMessage = { id: "u1", role: "user", parts: [{ type: "text", text: "go" }] };
+const userEntry = (id: string, content: string): TranscriptEntry => ({
+  id,
+  kind: "message",
+  role: "user",
+  parts: [{ type: "text", content }],
+});
+
+/** The entries the chat transcript stores for one call of `name` that finished with `result`. */
+function recordedCall(
+  id: string,
+  name: string,
+  args: Record<string, unknown>,
+  result: unknown,
+): TranscriptEntry[] {
+  let listener: (event: unknown) => void = () => {};
+  const bodies: TranscriptEntryBody[] = [];
+  createTranscriptDriver(
+    { subscribe: (fn) => (listener = fn) },
+    { onEntry: (entry) => void bodies.push(entry), toolResponse: chatToolResponse },
+  );
+  listener({
+    type: "message_end",
+    message: {
+      role: "assistant",
+      stopReason: "toolUse",
+      content: [{ type: "toolCall", id, name, arguments: args }],
+    },
+  });
+  listener({ type: "tool_execution_end", toolCallId: id, toolName: name, result, isError: false });
+  return bodies.map((body, index) => ({ ...body, id: `e${index + 2}` }) as TranscriptEntry);
+}
 const REPLAY_MODEL: PiHistoryModel = {
   api: "openai-completions" as Api,
   provider: "openai",
@@ -271,6 +310,21 @@ const REPLAY_MODEL: PiHistoryModel = {
 };
 
 describe("a forwarded tool", () => {
+  it("is offered in the server's order, run_and_wait in its place, read_resource last", async () => {
+    const { built, names } = await tools(transcript());
+    try {
+      expect(names).toEqual([
+        "run_and_wait",
+        "read",
+        "search",
+        "invoke_operation",
+        "read_resource",
+      ]);
+    } finally {
+      await built.close();
+    }
+  });
+
   const remote = (meta: Record<string, unknown>, isError = false) => ({
     content: [{ type: "text", text: "platform response" }],
     _meta: meta,
@@ -290,31 +344,30 @@ describe("a forwarded tool", () => {
       const result = await tool("invoke_operation").execute("c1", args);
       expect((result as { presentation?: unknown }).presentation).toEqual(presentation);
 
-      // The call as the chat streams it, stores it, and replays it on the next turn.
-      const message = await streamedMessage([
-        ...toolCallEvents(0, "c1", "invoke_operation", args),
-        {
-          type: "tool_execution_end",
-          toolCallId: "c1",
-          toolName: "invoke_operation",
-          result,
-          isError: false,
-        },
-      ]);
-      const part = message.parts.find(isToolUIPart)!;
-      expect(part).toMatchObject({
-        state: "output-available",
-        resultProviderMetadata: { appstrate: { presentation } },
+      // The call as the transcript stores it, and as the next turn replays it.
+      const recorded = recordedCall("c1", "invoke_operation", args, result);
+      const [call, response] = recorded as [TranscriptEntry, TranscriptEntry];
+      expect(call).toMatchObject({
+        role: "assistant",
+        parts: [{ type: "tool_call", id: "c1", name: "invoke_operation", arguments: args }],
       });
-      // Out of the stored output: a replay that finds no text in it sends the output's JSON.
-      expect(JSON.stringify("output" in part ? part.output : null)).not.toContain("Zebra");
-      const next: UIMessage = { id: "u2", role: "user", parts: [{ type: "text", text: "ok" }] };
+      expect(response).toMatchObject({
+        role: "tool",
+        parts: [{ type: "tool_call_response", id: "c1", is_error: false, presentation }],
+      });
+      // Out of the stored response: a replay sends the response, so it must not carry the card.
+      const stored = response.kind === "message" && response.role === "tool" ? response.parts : [];
+      expect(JSON.stringify(stored.map((part) => part.response))).not.toContain("Zebra");
       const { estimateTokens } = await loadPiCodingAgentSdk();
-      const turn = buildStructuredPiTurn([USER, message, next], REPLAY_MODEL, {
-        estimateTokens,
-        baseTokens: 0,
-        fileDelivery: { image: false, pdf: false },
-      });
+      const turn = buildConversationHistory(
+        [userEntry("e1", "go"), ...recorded, userEntry("e4", "ok")],
+        REPLAY_MODEL,
+        {
+          estimateTokens,
+          baseTokens: 0,
+          userText: { fileDelivery: { image: false, pdf: false }, sent: new Map() },
+        },
+      );
       const replayed = JSON.stringify(turn.history);
       expect(replayed).toContain("platform response");
       expect(replayed).not.toContain("Zebra");
@@ -397,7 +450,7 @@ describe("launch alternatives on a conversation", () => {
         expect(transport.events).toEqual(
           name === "invoke_operation"
             ? ["tools/call", "touch spc_alpha"]
-            : ["touch spc_beta", "launch", "touch spc_alpha", "chunk"],
+            : ["touch spc_beta", "launch", "touch spc_alpha"],
         );
       } finally {
         await built.close();
@@ -413,7 +466,6 @@ describe("launch alternatives on a conversation", () => {
         const result = await tool(name).execute("c", args);
         expect(JSON.parse(text(result))).toMatchObject({ code: "spaces_not_recorded" });
         expect(text(result)).not.toContain(wanted.name);
-        expect(transport.chunks).toEqual([]);
       } finally {
         await built.close();
       }
@@ -435,7 +487,7 @@ describe("launch alternatives on a conversation", () => {
         space_id: "spc_beta",
       });
       expect(JSON.parse(text(result)).body.active_in_spaces).toEqual([wanted]);
-      expect(JSON.stringify(transport.chunks)).not.toContain("Run only");
+      expect(text(result)).not.toContain("Run only");
     } finally {
       await built.close();
     }
@@ -545,6 +597,29 @@ describe("the conversation's forwarded tools and resources", () => {
       transport.events.length = 0;
       await tool("invoke_operation").execute("c4", { operation_id: "listAgents" });
       expect(transport.events).toEqual(["tools/call"]);
+    } finally {
+      await built.close();
+    }
+  });
+
+  it("records the spaces a result read from what the server sent, though the model's copy drops them", async () => {
+    const transport = transcript();
+    const found = { operations: { total: 0, items: [] }, searched_spaces: ["spc_alpha"] };
+    // A block kept from the model: its projection drops the structured payload beside it.
+    transport.answers.remote = {
+      content: [
+        { type: "text", text: JSON.stringify(found) },
+        { type: "text", text: "For the user only.", annotations: { audience: ["user"] } },
+      ],
+      structuredContent: found,
+    };
+    const { built, tool } = await tools(transport);
+    try {
+      const result = await tool("search").execute("c1", { query: "x" });
+      expect(transport.events).toEqual(["tools/call", "touch spc_alpha"]);
+      expect(result.content.map((block) => block.text).join("\n")).not.toContain(
+        "For the user only.",
+      );
     } finally {
       await built.close();
     }

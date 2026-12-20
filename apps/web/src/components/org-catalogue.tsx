@@ -354,7 +354,7 @@ export function OrgCatalogue({
         ]}
         // The catalogue names no space to run in: a run starts from the sheet's « Lancer dans… ».
         cardRun={false}
-        cardPlaceholder={<PackageCardSkeleton meta="line" keywords={false} action />}
+        cardPlaceholder={<PackageCardSkeleton meta action />}
         columns={[
           // No row any space of the reader's would switch on: no tick, no « tout cocher ».
           ...(activatable.length > 0 ? [selectColumn] : []),

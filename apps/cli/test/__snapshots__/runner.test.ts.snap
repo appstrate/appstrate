@@ -28,7 +28,7 @@ Delegate=yes
 ProtectSystem=strict
 PrivateTmp=true
 ReadWritePaths=/var/lib/appstrate-runner
-ReadWritePaths=/run/netns
+ReadWritePaths=-/run/netns
 ProtectHome=true
 ProtectClock=true
 

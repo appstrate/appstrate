@@ -4,8 +4,8 @@
  * Platform-synthesised terminals must recover the structured deliverable the
  * agent already emitted (issue #1020).
  *
- * The `output` tool's payload is persisted at emit time as a `run_logs` row
- * (`type='result'`, `event='output'`), but `runs.result` is written only at
+ * The `output` tool's payload is persisted at emit time as an `output` step of
+ * the run's transcript, but `runs.result` is written only at
  * finalize from the RunResult the runner posts. On every path where the
  * runner never posts its own finalize — user cancel, timeout, container
  * crash, stall watchdog, boot orphan sweep — the platform synthesises an
@@ -21,9 +21,10 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { runs } from "@appstrate/db/schema";
+import { runs, transcriptEntries } from "@appstrate/db/schema";
 import { encrypt } from "@appstrate/connect";
-import { sign } from "@appstrate/afps-runtime/events";
+import { sign, TRANSCRIPT_ENTRY_EVENT, transcriptStep } from "@appstrate/afps-runtime/events";
+import { boundTranscriptEntry, TRANSCRIPT_PART_BYTE_LIMIT } from "@appstrate/core/transcript";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
@@ -74,23 +75,20 @@ async function seedRunWithSink(ctx: TestContext, packageId: string): Promise<str
 }
 
 /**
- * Emit `output` through the real signed ingestion endpoint — the same path
- * the sidecar's `output` tool takes — so the tests exercise the row shape
- * production actually writes rather than a hand-built one.
+ * Emit an `output` step through the real signed ingestion endpoint — the path
+ * the runner's `output` tool takes — so the tests exercise the entry shape
+ * production actually writes rather than a hand-built row.
  */
-async function emitOutput(
-  runId: string,
-  data: Record<string, unknown> | undefined,
-  sequence: number,
-): Promise<void> {
+async function emitOutput(runId: string, output: unknown, sequence: number): Promise<void> {
+  const step = transcriptStep("output", "info", output === undefined ? {} : { output });
   const body = JSON.stringify({
     specversion: "1.0",
-    type: "output.emitted",
+    type: TRANSCRIPT_ENTRY_EVENT,
     source: `/afps/runs/${runId}`,
     id: `msg_${crypto.randomUUID()}`,
     time: new Date().toISOString(),
     datacontenttype: "application/json",
-    data: data === undefined ? {} : { data },
+    data: { entry: step },
     sequence,
   });
   const res = await app.request(`/api/runs/${runId}/events`, {
@@ -177,7 +175,7 @@ describe("platform-synthesised terminals — emitted `output` recovery", () => {
 
   it("several emissions — the last row (highest id) wins", async () => {
     // `output` is replace-on-emit, so the newest row is the payload the agent
-    // meant to deliver; `run_logs.id` is the append-only ordering key.
+    // meant to deliver; the entry id is the append-only ordering key.
     const runId = await seedRunWithSink(ctx, agentId);
     await emitOutput(runId, { attempt: 1 }, 1);
     await emitOutput(runId, { attempt: 2 }, 2);
@@ -196,9 +194,8 @@ describe("platform-synthesised terminals — emitted `output` recovery", () => {
     });
   });
 
-  it("an output row with a null payload does not become a truthy empty object", async () => {
-    // Defensive: the sink writes `data: null` when the event carried none.
-    // Recovering that as `{}` would fabricate a deliverable the agent never
+  it("an output step with no payload does not become a truthy empty object", async () => {
+    // Defensive: recovering a missing payload as `{}` would fabricate a deliverable the agent never
     // produced (and, on a success terminal, would read as "output was called").
     const runId = await seedRunWithSink(ctx, agentId);
     await emitOutput(runId, undefined, 1);
@@ -209,6 +206,34 @@ describe("platform-synthesised terminals — emitted `output` recovery", () => {
     });
     expect(res.status).toBe(200);
 
+    expect((await readRun(runId)).result).toBeNull();
+  });
+
+  it("a truncated last output is not recovered, nor is an earlier full one", async () => {
+    // A marker is not the deliverable, and an older emission is not what the agent meant to
+    // deliver last: the run ends with no recovered output rather than a wrong one.
+    const runId = await seedRunWithSink(ctx, agentId);
+    await emitOutput(runId, { attempt: 1 }, 1);
+    const huge = { text: "x".repeat(TRANSCRIPT_PART_BYTE_LIMIT * 2) };
+    const bounded = boundTranscriptEntry(
+      transcriptStep("output", "info", { output: huge }),
+      TRANSCRIPT_PART_BYTE_LIMIT,
+    );
+    await db.insert(transcriptEntries).values({
+      runId,
+      orgId: ctx.orgId,
+      turnId: runId,
+      kind: "step",
+      entry: bounded,
+    });
+
+    const res = await app.request(`/api/runs/${runId}/cancel`, {
+      method: "POST",
+      headers: authHeaders(ctx),
+    });
+    expect(res.status).toBe(200);
+
+    expect(JSON.stringify(bounded)).toContain('"__truncated":true');
     expect((await readRun(runId)).result).toBeNull();
   });
 
@@ -283,7 +308,7 @@ describe("platform-synthesised terminals — emitted `output` recovery", () => {
     // RunResult that already holds a runner-supplied output. That statement is
     // authoritative — recovery fills in what is missing, it never overrules.
     const runId = await seedRunWithSink(ctx, agentId);
-    await emitOutput(runId, { fromRunLogs: true }, 1);
+    await emitOutput(runId, { fromTranscript: true }, 1);
 
     const run = (await getRunSinkContext(runId))!;
     const result: TerminalRunResult = { ...emptyRunResult(), status: "success" };

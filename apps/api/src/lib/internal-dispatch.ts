@@ -34,6 +34,7 @@
  */
 
 import type { Context } from "hono";
+import type { LaunchOrigin } from "@appstrate/core/module";
 import { setRowTargetChecker } from "@appstrate/core/permissions";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
@@ -67,10 +68,12 @@ export function isInternalDispatch(headers: Headers): boolean {
 }
 
 /**
- * The `c.env` key of an in-process dispatch confined to one space. Only `dispatchInProcess` passes
- * an env holding it, so it cannot be forged; read through {@link dispatchPin}.
+ * The `c.env` keys of an in-process dispatch's server-side context. Only `dispatchInProcess` passes
+ * an env holding them, so a request cannot forge them; read through {@link dispatchPin} and
+ * {@link dispatchOrigin}.
  */
 const DISPATCH_PIN = Symbol("appstrate.dispatchPin");
+const DISPATCH_ORIGIN = Symbol("appstrate.dispatchOrigin");
 
 /** The space a dispatch is confined to; `endpoint`: the space-pinned endpoint's org, when the pin is its. */
 export interface DispatchPin {
@@ -78,15 +81,33 @@ export interface DispatchPin {
   endpoint?: { orgId: string };
 }
 
-/** The `app.fetch` env of a dispatch confined to `pin.spaceId`. */
-export function dispatchPinEnv(pin: DispatchPin): Record<symbol, DispatchPin> {
-  return { [DISPATCH_PIN]: pin };
+/** What an in-process dispatch carries beside its request. */
+export interface DispatchContext {
+  pin?: DispatchPin | undefined;
+  /** What launched the runs the request creates (`runs.origin_*`). */
+  origin?: LaunchOrigin | undefined;
+}
+
+/** The `app.fetch` env of a dispatch; `undefined` when it carries nothing. */
+export function dispatchEnv(context: DispatchContext): Record<symbol, unknown> | undefined {
+  const { pin, origin } = context;
+  if (pin === undefined && origin === undefined) return undefined;
+  return {
+    ...(pin !== undefined ? { [DISPATCH_PIN]: pin } : {}),
+    ...(origin !== undefined ? { [DISPATCH_ORIGIN]: origin } : {}),
+  };
 }
 
 /** The pin of this request when it is a confined dispatch. */
 export function dispatchPin(c: Context): DispatchPin | undefined {
   const env = c.env as Record<symbol, DispatchPin | undefined> | undefined;
   return env?.[DISPATCH_PIN];
+}
+
+/** What launched this request's runs, when an in-process caller said so. Never set over HTTP. */
+export function dispatchOrigin(c: Context): LaunchOrigin | undefined {
+  const env = c.env as Record<symbol, LaunchOrigin | undefined> | undefined;
+  return env?.[DISPATCH_ORIGIN];
 }
 
 /** A row-addressed route can determine its target only after authorizing the row.

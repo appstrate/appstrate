@@ -15,10 +15,8 @@
  * connection is decrypted is `selectAccessibleConnection`'s call: a member of the
  * `X-Run-Id` run's bound set, else one {@link listConnectionsOutsideRun} lists.
  *
- * Both this path and the in-container sidecar path
- * (`api-call-credentials.ts`) build the payload via the shared
- * `buildProxyCredentialsPayload` helper in `@appstrate/connect`, so the
- * payload shape and injection contract cannot drift between them.
+ * The payload is built by `buildProxyCredentialsPayload` (`@appstrate/connect`),
+ * the one definition of its shape and injection contract.
  */
 
 import {
@@ -44,6 +42,7 @@ import { notFound, type ResolutionFieldError } from "../../lib/errors.ts";
 import type { ConnectOfferPolicy } from "../../lib/connect-offer-policy.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import { attachConnectOffers } from "../connect/preflight-connect-offer.ts";
+import { requireAttributableRun } from "../state/runs.ts";
 import { requireCallerRun } from "./access.ts";
 import {
   assertIntegrationActive,
@@ -59,11 +58,7 @@ import {
   type RunBoundSelection,
 } from "../integration-connections.ts";
 import { renderRemoteSource } from "../integration-manifest-helpers.ts";
-import {
-  apiCallBlocks,
-  loadToolSpacePolicy,
-  toolBlockedInSpace,
-} from "../integration-tool-catalog.ts";
+import { apiCallBlocks, loadToolPolicy, toolBlockedInSpace } from "../integration-tool-catalog.ts";
 import { listSpaceDefaultsForResolver } from "../space-integration-defaults-service.ts";
 import { listActivePackages } from "../space-packages.ts";
 import type { ConnectionVariables } from "../connect/connection-variables.ts";
@@ -74,7 +69,7 @@ import {
 } from "../integration-service.ts";
 import { refreshConnectionCredential } from "../integration-token-refresh.ts";
 import {
-  isRuntimeBoundIntegration,
+  isPartOfRun,
   isUnauthenticatedIntegration,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
@@ -115,6 +110,28 @@ export function runBoundSelection(input: {
     boundSet: async () => (await callerRun()).resolvedConnections?.[integrationId] ?? [],
     frozenVersion: async () =>
       (await callerRun()).resolvedIntegrationVersions?.[integrationId] ?? null,
+  };
+}
+
+/**
+ * A run the platform executes, read from its own row (org- and space-filtered) at each use: the
+ * run reaches the snapshot it bound at kickoff, and only it, while it is in flight
+ * (`requireAttributableRun`, the predicate every run door applies): a finished run lends nothing.
+ * The caller has already checked the integration against the run's definition
+ * (`run-integration-access.ts`).
+ */
+export function platformRunSelection(input: {
+  orgId: string;
+  spaceId: string;
+  runId: string;
+  integrationId: string;
+}): ProxyRunSelection {
+  const { orgId, spaceId, runId, integrationId } = input;
+  const run = () => requireAttributableRun({ orgId, runId, spaceId });
+  return {
+    id: runId,
+    boundSet: async () => (await run()).resolvedConnections?.[integrationId] ?? [],
+    frozenVersion: async () => (await run()).resolvedIntegrationVersions?.[integrationId] ?? null,
   };
 }
 
@@ -200,7 +217,7 @@ export async function resolveIntegrationProxyCredentials(
   // The space's policy refuses before anything is refreshed: a refused call must not touch the credential.
   const policy = input.mcpTransport
     ? null
-    : await loadToolSpacePolicy(
+    : await loadToolPolicy(
         { orgId: input.orgId, spaceId: input.spaceId },
         input.integrationId,
         manifest,
@@ -364,12 +381,12 @@ export interface ConnectionOutsideRun {
 
 /**
  * The integrations a call outside a run considers: those of the organization (system ones
- * included) active in the space, less the ones bound to the runtime, whose tools exist only
- * inside a run.
+ * included) active in the space, less the ones part of the run itself (`isPartOfRun`: bound to the
+ * runtime, or the run's workspace), whose tools exist only inside a run.
  */
 export async function activeIntegrationIds(scope: SpaceScope): Promise<string[]> {
   return (await listActivePackages(scope.orgId, [scope.spaceId], "integration"))
-    .filter((row) => !isRuntimeBoundIntegration(row.draftManifest))
+    .filter((row) => !isPartOfRun(row.draftManifest))
     .map((row) => row.id);
 }
 
@@ -624,8 +641,7 @@ function declaredUrisOf(manifest: IntegrationManifest, authKey: string): readonl
 
 /**
  * Map an integration auth's decrypted fields + `delivery.http` plan into a
- * {@link ProxyCredentialsPayload}. Mirrors the sidecar's
- * `api-call-credentials.ts:toPayload`.
+ * {@link ProxyCredentialsPayload}.
  */
 function buildPayloadFromFields(
   manifest: IntegrationManifest,

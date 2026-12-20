@@ -50,20 +50,17 @@ export function placementIn(placement: CataloguePlacement, spaceId: string): Pla
   return placement.inactiveIn.includes(spaceId) ? "inactive" : null;
 }
 
-/** The space to read a package's detail FROM: the server answers only where it is placed. Home first, then any holder. */
+/**
+ * The space to read a package's detail FROM: every space the reader enters answers its content
+ * (RBAC spec §6.8), so the working one; with none, its home, then any holder.
+ */
 export function detailSpace(
   placement: CataloguePlacement,
   spaces: readonly { id: string }[],
   current: string | null,
 ): string | undefined {
-  if (placement.here) return current ?? undefined;
+  if (current) return current;
   const reachable = (id: string | null) =>
     id && spaces.some((space) => space.id === id) ? id : undefined;
-  return (
-    reachable(placement.homeSpaceId) ??
-    placement.activeIn[0] ??
-    placement.inactiveIn[0] ??
-    current ??
-    undefined
-  );
+  return reachable(placement.homeSpaceId) ?? placement.activeIn[0] ?? placement.inactiveIn[0];
 }

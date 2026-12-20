@@ -57,10 +57,11 @@ export function emptyOrgSettings(): OrgPackageSettings {
   };
 }
 
+/** The run settings of the organization's level; the tool rule (`tool_admission`) is not one of them. */
 type StoredOrgField = Exclude<
   keyof typeof orgPackageSettings.$inferSelect,
-  // `proxyId` is RETIRED: script 0073 empties it, the follow-up release drops it.
-  "orgId" | "packageId" | "updatedAt" | "proxyId"
+  // `proxyId` is RETIRED: script 0075 empties it, the follow-up release drops it.
+  "orgId" | "packageId" | "updatedAt" | "toolAdmission" | "proxyId"
 >;
 
 /** Each settings column of `org_package_settings` and its field; a new column fails to compile without one. */
@@ -323,16 +324,21 @@ export function orgLayerOf(row: {
   };
 }
 
+type SettingLevels = { space: SpacePackageSettings; organization: OrgPackageSettings };
+
+/** Both levels at their defaults: what a package nobody configured runs with. */
+export function emptySettingLevels(): SettingLevels {
+  return { space: { ...emptyOrgSettings(), locked: [] }, organization: emptyOrgSettings() };
+}
+
 /** {@link readPackageSettingLayers} with an absent row read as the level's defaults: what an editor shows. */
 export async function readSettingLevels(
   scope: SpaceScope,
   packageId: string,
-): Promise<{ space: SpacePackageSettings; organization: OrgPackageSettings }> {
+): Promise<SettingLevels> {
   const { space, organization } = await readPackageSettingLayers(scope, packageId);
-  return {
-    space: space ?? { ...emptyOrgSettings(), locked: [] },
-    organization: organization ?? emptyOrgSettings(),
-  };
+  const empty = emptySettingLevels();
+  return { space: space ?? empty.space, organization: organization ?? empty.organization };
 }
 
 /** The settings a package runs with in the space; another organization's package yields defaults. */

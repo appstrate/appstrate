@@ -12,8 +12,11 @@ export type PendingDatabase = { execute(query: SQL): PromiseLike<unknown> };
 export interface PendingDataScript {
   /** Repo-relative path of the one-off script in `scripts/migration/` (`.ts` or `.sql`). */
   script: string;
-  /** The drizzle migration whose application opened the window, e.g. `"0089"`. */
-  after: string;
+  /**
+   * What opened the window: the drizzle migration whose application did (`{ migration: "0089" }`),
+   * or `"upgrade"` when the release ships no migration and its first boot opens it.
+   */
+  opens: { migration: string } | "upgrade";
   /** Rows the script still has to fix on `database`; `0` once it has run (or never had to). */
   pending(database: PendingDatabase): Promise<number>;
   /** What is broken until the script runs. Shown to the operator verbatim. */
@@ -46,8 +49,8 @@ export interface RetiredProxyItem {
 }
 
 /**
- * What `scripts/migration/0073-retire-run-proxy-selection.ts` retires, in its order, which it
- * imports: the `0073` entry counts exactly what the script clears. Deleted with that entry.
+ * What `scripts/migration/0075-retire-run-proxy-selection.ts` retires, in its order, which it
+ * imports: the `0075` entry counts exactly what the script clears. Deleted with that entry.
  */
 export const RETIRED_RUN_PROXY_SELECTION: readonly RetiredProxyItem[] = [
   { table: "org_proxies", column: "id", kind: "rows", touch: false },
@@ -67,7 +70,7 @@ export const RETIRED_RUN_PROXY_SELECTION: readonly RetiredProxyItem[] = [
   { table: "audit_events", column: "after", kind: "audit-url", touch: false },
 ];
 
-/** The row-level condition of `r`: what `0073 --apply` removes. */
+/** The row-level condition of `r`: what `0075 --apply` removes. */
 export function retiredProxyWhere(r: RetiredProxyItem): string {
   switch (r.kind) {
     case "rows":
@@ -84,6 +87,51 @@ export function retiredProxyWhere(r: RetiredProxyItem): string {
 }
 
 /**
+ * What `scripts/migration/0071-declare-sandbox.ts` writes and selects, which it imports: the
+ * `0071` entry counts exactly what the script rewrites. Deleted with that entry.
+ */
+export const SANDBOX_DECLARATION = {
+  /** The integration every agent stored before the release declares, required, and its range. */
+  id: "@appstrate/sandbox",
+  range: "^1.0.0",
+  /**
+   * Over `packages p` and the manifest column `m` of `p` or of one of its versions: an agent
+   * manifest that does not declare the sandbox, required, while the release has never served this
+   * database. Its first boot syncs the sandbox system package (`syncSystemPackagesToDb`, after
+   * this guard), so once that row exists the window is closed for good: whatever is saved or
+   * imported afterwards is an author's choice nothing counts or rewrites. An agent is the
+   * package's `type` (the agent index and every package door key on it; a write keeps the
+   * manifest's `type` equal to it); an inline run's shadow (`ephemeral`) is no agent of anyone's.
+   * A NULL column (a package with no draft) holds no manifest; any other non-object is one the
+   * script reports malformed and leaves, so it is counted until fixed by hand.
+   */
+  undeclared(m: string): SQL {
+    const id = SANDBOX_DECLARATION.id;
+    const col = sql.raw(m);
+    return sql`(p.type = 'agent' AND NOT p.ephemeral AND ${col} IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM packages sb WHERE sb.id = ${id} AND sb.source = 'system')
+      AND NOT COALESCE(
+        jsonb_typeof(${col} -> 'dependencies' -> 'integrations' -> ${id}::text) = 'string'
+          AND ${col} -> 'integrations_configuration' -> ${id}::text -> 'required' = 'true'::jsonb,
+        false))`;
+  },
+};
+
+/**
+ * What `scripts/migration/0074-unified-transcript.ts` selects, which it imports: the `0074` entry
+ * counts exactly what the script converts. Deleted with that entry.
+ */
+export const UNIFIED_TRANSCRIPT = {
+  /**
+   * Over `chat_sessions s`: a conversation the chat stored as `chat_messages` that holds no
+   * transcript entry yet. One the script cannot convert keeps no entry, so it stays counted until
+   * fixed by hand; one that converts to nothing loses its `chat_messages` rows, so it is not.
+   */
+  unconverted: sql`(EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.id)
+    AND NOT EXISTS (SELECT 1 FROM transcript_entries t WHERE t.chat_session_id = s.id))`,
+};
+
+/**
  * Transitional boot refusals: one entry per one-off data script that must run before the
  * platform serves. Deleting an entry and its test case is the whole removal
  * (`docs/NO_TRANSITIONAL_CODE.md` §4).
@@ -95,7 +143,7 @@ export function retiredProxyWhere(r: RetiredProxyItem): string {
 export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   {
     script: "scripts/migration/0048-fold-package-shares.ts",
-    after: "0100",
+    opens: { migration: "0100" },
     pending: (database) =>
       count(database, sql`SELECT count(*)::int AS pending FROM package_shares`),
     consequence:
@@ -106,7 +154,7 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   },
   {
     script: "scripts/migration/0062-model-configs.ts",
-    after: "0119",
+    opens: { migration: "0119" },
     // EXACTLY what `0062` fills: a connection or an organization model with no configuration.
     pending: (database) =>
       count(
@@ -124,9 +172,52 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "`model_provider_credentials.base_url_override`, `org_models.provider_id` and `org_models.credential_id`.",
   },
   {
-    script: "scripts/migration/0073-retire-run-proxy-selection.ts",
-    after: "0134",
-    // `RETIRED_RUN_PROXY_SELECTION`, each with `retiredProxyWhere`: what `0073` clears.
+    script: "scripts/migration/0071-declare-sandbox.ts",
+    opens: "upgrade",
+    // The manifests `0071` rewrites (`SANDBOX_DECLARATION`), malformed ones included.
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT ((SELECT count(*) FROM packages p
+            WHERE ${SANDBOX_DECLARATION.undeclared("p.draft_manifest")})
+          + (SELECT count(*) FROM package_versions v JOIN packages p ON p.id = v.package_id
+            WHERE ${SANDBOX_DECLARATION.undeclared("v.manifest")}))::int AS pending`,
+      ),
+    consequence:
+      "Stored agents do not declare `@appstrate/sandbox`: an agent written before this release " +
+      "relies on its terminal and file tools (`bash`, `read`, `write`, `edit`, `grep`, `find`, " +
+      "`ls`) and its workspace, which a run now has only when its agent declares that " +
+      "integration. Until the script runs, such an agent runs without them.",
+    removeWhen:
+      "the release after the one that ships `0071`: delete this entry, `SANDBOX_DECLARATION`, " +
+      "their test case and the script.",
+  },
+  {
+    script: "scripts/migration/0074-unified-transcript.ts",
+    opens: { migration: "0136" },
+    // The conversations `0074` converts (`UNIFIED_TRANSCRIPT`).
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT count(*)::int AS pending FROM chat_sessions s
+          WHERE ${UNIFIED_TRANSCRIPT.unconverted}`,
+      ),
+    consequence:
+      "Conversations not converted to the transcript (migration 0136 " +
+      "applied, `0074` not). Until it runs, a conversation stored before this release " +
+      "opens empty, its next turn starts with no memory of it, and its read state points nowhere.",
+    removeWhen:
+      "the release after the one that ships `0074`: delete this entry, `UNIFIED_TRANSCRIPT`, " +
+      "their test case, the script and the scripts it imports and folds (`0055`, `0061`, `0067`, " +
+      "`0072` and their tests), `readAppstrateToolPartMetadata` (`@appstrate/core/chat-turn-metadata`) " +
+      "and `seedRunLog` (`apps/api/test/helpers/seed.ts`), the `chatMessages`, `runLogs` and " +
+      "`ChatMessageContent` declarations (`packages/db/src/schema`), then drop `chat_messages` and " +
+      "`run_logs` by a drizzle migration.",
+  },
+  {
+    script: "scripts/migration/0075-retire-run-proxy-selection.ts",
+    opens: "upgrade",
+    // `RETIRED_RUN_PROXY_SELECTION`, each with `retiredProxyWhere`: what `0075` clears.
     pending: (database) =>
       count(
         database,
@@ -142,13 +233,17 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "release reads none of it: every run leaves through `PROXY_URL` (or none), the choices " +
       "silently ignored, and a stored audit url may carry a proxy's credentials in clear.",
     removeWhen:
-      "the release after the one that ships `0073`: delete this entry, " +
+      "the release after the one that ships `0075`: delete this entry, " +
       "`RETIRED_RUN_PROXY_SELECTION`, `retiredProxyWhere`, `RETIRED_PROXY_PERMISSIONS` and their " +
-      "test, and script `0073` with them (it imports them), and add the drizzle migration " +
-      'scripts/migration/README.md gives in "0073", with the RETIRED declarations of the TS ' +
+      "test, and script `0075` with them (it imports them), and add the drizzle migration " +
+      'scripts/migration/README.md gives in "0075", with the RETIRED declarations of the TS ' +
       "schema, the `org_proxies` entry of `ENCRYPTED_COLUMNS` and `proxyId` in `StoredOrgField`.",
   },
 ];
+
+function opensLabel(opens: PendingDataScript["opens"]): string {
+  return opens === "upgrade" ? "on upgrading to this release" : `after drizzle ${opens.migration}`;
+}
 
 function commandFor(script: string, embeddedDataDir: string | null): string {
   if (script.endsWith(".sql")) return `apply ${script} to this database`;
@@ -252,7 +347,7 @@ export async function assertNoPendingDataScripts(
     const pending = counts[i]!;
     if (pending === 0) return;
     lines.push(
-      `- ${entry.script} (after drizzle ${entry.after}): ${pending} pending. ` +
+      `- ${entry.script} (${opensLabel(entry.opens)}): ${pending} pending. ` +
         `${entry.consequence} To clear it: ${commandFor(entry.script, embeddedDataDir)}.`,
     );
   });

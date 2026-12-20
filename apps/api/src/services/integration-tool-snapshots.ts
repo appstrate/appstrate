@@ -6,10 +6,13 @@
  * needs the tools a server offered, not only the ones it offers right now.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { and, eq, isNull } from "drizzle-orm";
 import { OBSERVED_TOOLS_MAX_COUNT } from "@appstrate/core/sidecar-types";
-import { sanitiseToolDescriptor, toolDefinitionFingerprint } from "@appstrate/mcp-transport";
+import {
+  sanitiseToolDescriptor,
+  toolDefinitionFingerprint,
+  type AppstrateTool,
+} from "@appstrate/mcp-transport";
 import { db } from "@appstrate/db/client";
 import {
   integrationToolSnapshots,
@@ -17,6 +20,7 @@ import {
   type ToolSnapshotEntry,
 } from "@appstrate/db/schema";
 import { trackAudit } from "./audit.ts";
+import { admitListedTools } from "./integration-tool-admission.ts";
 import { scheduleToolReviewNotifications } from "./integration-tool-review.ts";
 
 /** Past this many serialised bytes of definitions in one snapshot, the rest keep only their identity. */
@@ -44,10 +48,12 @@ const targetMatches = ({ orgId, packageId, connectionId }: SnapshotTarget) =>
  * the names that appeared and the names whose definition changed.
  *
  * The previous row is read under a row lock, so two listings of one target merge one after the
- * other, never over each other.
+ * other, never over each other. Once recorded, the listing's tools are offered to the
+ * organization's admission ({@link admitListedTools}), then the organization is asked to review
+ * what is new or changed and still waits for a decision.
  */
 export async function recordToolSnapshot(
-  input: SnapshotTarget & { tools: readonly Tool[]; truncated: boolean },
+  input: SnapshotTarget & { tools: readonly AppstrateTool[]; truncated: boolean },
 ): Promise<{ added: string[]; changed: string[] }> {
   const now = new Date();
   const listed = new Map<string, { fingerprint: string; definition: ToolDefinition }>();
@@ -128,17 +134,20 @@ export async function recordToolSnapshot(
           !(known.definition === null && entry.definition !== null)
         );
       });
+    // What this listing returned, as stored (a definition past the size cap is kept as null).
+    const shown = tools.filter((entry) => listed.has(entry.name));
     if (sameSet) {
       await tx.update(integrationToolSnapshots).set({ listedAt: now }).where(targetMatches(input));
-      return { added, changed };
+      return { added, changed, shown };
     }
 
     await tx
       .update(integrationToolSnapshots)
       .set({ listedAt: now, truncated: input.truncated, tools })
       .where(targetMatches(input));
-    return { added, changed };
+    return { added, changed, shown };
   });
+  await admitListedTools({ orgId: input.orgId, packageId: input.packageId, tools: result.shown });
   const names = [...result.added, ...result.changed];
   // Off the listing's path: the fan-out reads policies and reach of every space, and logs its own
   // failures. Tracked so shutdown (and a test) can flush it.
@@ -152,5 +161,5 @@ export async function recordToolSnapshot(
       }),
     );
   }
-  return result;
+  return { added: result.added, changed: result.changed };
 }

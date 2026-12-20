@@ -69,7 +69,7 @@ echo '{"input": {"query": "hello"}}' \
 appstrate api GET '/api/runs/run_cm1abc123def456?wait=true'
 ```
 
-The realtime SSE stream (`GET /api/realtime/runs/{id}`) is not reachable with the CLI's session credential: it authenticates with a browser cookie or an API key in `?token=`, and does not read the `Authorization` bearer the CLI sends. Read logs with `GET /api/runs/{id}/logs` instead (recipe below).
+The realtime SSE streams (`GET /api/realtime/runs/{id}`, `GET /api/realtime/transcript`) are not reachable with the CLI's session credential: they authenticate with a browser cookie or an API key in `?token=`, and do not read the `Authorization` bearer the CLI sends. Page through the run's transcript with `GET /api/runs/{id}/transcript` instead (recipe below) — what `appstrate run --remote` does to print a run as it goes.
 
 ## Rules of engagement
 
@@ -193,12 +193,13 @@ appstrate api GET /api/credential-proxy/proxy \
 appstrate api GET '/api/runs?status=success&limit=20' | jq '.data[]'
 ```
 
-**Tail run logs:**
+**Tail a run's transcript** (its messages, tool calls and steps, in order):
 
 ```sh
-appstrate api GET '/api/runs/run_xyz/logs?level=info' | jq '.data[]'
-# Next poll: only the entries after the last `id` you printed.
-appstrate api GET '/api/runs/run_xyz/logs?level=info&since=<last-id>' | jq '.data[]'
+appstrate api GET '/api/runs/run_xyz/transcript' | jq '.data[]'
+# Next poll: only the entries after the last `id` you printed. `hasMore: true`
+# means a full page: ask for the next one at once.
+appstrate api GET '/api/runs/run_xyz/transcript?after=<last-id>' | jq '.data[]'
 ```
 
 **Replace an API key** (there is no rotate: create the new key, switch to it, revoke the old one):
@@ -223,6 +224,7 @@ If you hit any of the following, stop and surface the issue to the human instead
 - `404 Space '<id>' not found in this organization` — stale space pin from a previous org. Run `appstrate space switch` under the current org.
 - `404 not found` on an operationId that `openapi list` shows — the instance version is older than the CLI. Ask the human to upgrade.
 - `This CLI is not registered on the target instance` — version incompatibility; do not patch around it.
+- `400 runner_protocol_mismatch` from `appstrate run` — the CLI reports runs in another protocol version than the instance. Ask the human to run `appstrate self-update`; if the CLI is already current, the instance is older than the CLI and must be upgraded.
 
 ## Pointers
 

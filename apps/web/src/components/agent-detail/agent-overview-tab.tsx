@@ -12,14 +12,14 @@ import {
   useAgentRunsInFlightAcross,
 } from "../../hooks/use-paginated-runs";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
-import { useSpacesFor } from "../../hooks/use-space-action";
+import { useAgentReach } from "../../hooks/use-agent-reach";
 import { useStudioPath } from "../../hooks/use-scope";
 import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 import { useAgentMemories, useAgentPinned } from "../../hooks/use-persistence";
 import { RunStatusBadge } from "../status-badge";
 import { formatDateField } from "../../lib/format-date";
 import { ScheduledAt } from "../scheduled-at";
-import { latestMemoryDate } from "../../lib/agent-overview";
+import { AGENT_RUN_PARAMS, counterQuery, latestMemoryDate } from "../../lib/agent-overview";
 import { runRest } from "../../lib/addresses";
 import { linkedSpacePath } from "../../lib/across-spaces";
 import { agentConfigurationHref } from "../../lib/settings-section-href";
@@ -64,7 +64,13 @@ export function AgentOverviewTab({
 }
 
 /** What the agent is, read-only: its description and what it uses. */
-function AgentDefinitionCard({ packageId, detail }: { packageId: string; detail: AgentDetail }) {
+export function AgentDefinitionCard({
+  packageId,
+  detail,
+}: {
+  packageId: string;
+  detail: AgentDetail;
+}) {
   const { t } = useTranslation(["agents", "common"]);
   const packagePath = usePackagePagePath();
   const skills = detail.dependencies.skills ?? [];
@@ -152,13 +158,11 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
   const activeScheduleCount = schedules?.filter((schedule) => schedule.enabled).length;
   const latestMemory = pinned && memories ? latestMemoryDate(pinned, memories) : undefined;
 
-  const destination = (hash: string, key?: string, value?: string) => {
-    const search = new URLSearchParams(location.search);
-    if (hash === "#runs") search.delete("agentRunStatus");
-    if (hash === "#memory") search.delete("agentMemory");
-    if (key && value) search.set(key, value);
-    return { pathname: location.pathname, search: searchOf(search), hash };
-  };
+  const destination = (hash: "#runs" | "#memory", filter?: readonly [string, string]) => ({
+    pathname: location.pathname,
+    search: searchOf(counterQuery(location.search, hash, filter)),
+    hash,
+  });
   const memoryTo =
     (pinned?.length ?? 0) + (memories?.length ?? 0) > 0 ? destination("#memory") : undefined;
 
@@ -245,7 +249,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 (runningRuns ?? 0) > 0
-                  ? { to: destination("#runs", "agentRunStatus", "running") }
+                  ? { to: destination("#runs", [AGENT_RUN_PARAMS.status, "running"]) }
                   : undefined
               }
             />
@@ -283,7 +287,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 pinned && pinned.length > 0
-                  ? { to: destination("#memory", "agentMemory", "pinned") }
+                  ? { to: destination("#memory", ["agentMemory", "pinned"]) }
                   : undefined
               }
             />
@@ -296,7 +300,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 memories && memories.length > 0
-                  ? { to: destination("#memory", "agentMemory", "archive") }
+                  ? { to: destination("#memory", ["agentMemory", "archive"]) }
                   : undefined
               }
             />
@@ -331,9 +335,9 @@ function StatValueSkeleton({ size = "md" }: { size?: "md" | "sm" }) {
 export function AgentOverviewSkeleton() {
   const { t } = useTranslation(["agents", "common"]);
   const spanning = useSpansSpaces();
-  // The page's own verdict before the detail gives the placements it is judged among: without
-  // `agents:read` the Aperçu is the role's notice, not the definition.
-  const fullRead = useSpacesFor({ permission: "agents:read" }).offered;
+  // The page's own guess before the detail answers: without `agents:read` the Aperçu is the role's
+  // notice, not the definition.
+  const { fullRead } = useAgentReach();
   const { scope, name } = useParams<{ scope: string; name: string }>();
   if (!fullRead) return <Skeleton className="h-[3.25rem] w-full rounded-lg" />;
   return (

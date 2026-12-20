@@ -16,8 +16,6 @@ export interface CardItem {
   description?: string | null;
   type: PackageType;
   source?: "system" | "local";
-  /** The version the space runs, drawn as a mono badge on the card. */
-  version?: string | null;
   runningRuns?: number;
   keywords?: string[];
   usedByAgents?: number;
@@ -48,7 +46,6 @@ export function agentCardItem(agent: AgentListItem): CardItem {
     description: agent.description ?? null,
     type: "agent",
     source: agent.source,
-    version: agent.version,
     runningRuns: agent.running_runs,
     keywords: agent.keywords,
     unreadCount: agent.unread_count,
@@ -85,7 +82,6 @@ export function packageCardItem(row: PackageIndexRow, type: PackageType): CardIt
     description: row.description ?? null,
     type,
     source: row.source,
-    version: row.version,
     keywords: row.keywords ?? undefined,
     usedByAgents: row.used_by_agents,
     autoInstalled: row.auto_installed,

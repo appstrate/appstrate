@@ -1,0 +1,729 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Appstrate
+
+/**
+ * Runs an agent's loop in this process: every run. Its events, usage and terminal go through the
+ * run's ingestion; `execute-background.ts` maps the {@link InProcessRunResult}.
+ *
+ * The model reaches nothing of the host: no Pi built-in tool, no skill directory, no file it
+ * could write. Its tools are its integrations' (in-process tool sources), `read_resource` over
+ * the run's own documents (`run-loop/bundle-resources.ts`) when it has no sandbox to read them
+ * in, and `output` when the agent declares an output schema. A run with a local integration gets
+ * a sandbox from the instance's sandbox backend (`run-loop/sandbox-session.ts`), started with
+ * its tool sources and stopped when the loop ends, whatever the ending: its local tools run
+ * there, and its workspace, when it has one, is reached through the sandbox's gateway.
+ */
+
+import { and, eq } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
+import { runs } from "@appstrate/db/schema";
+import { getEnv } from "@appstrate/env";
+import { getErrorMessage } from "@appstrate/core/errors";
+import { parseManifestIntegrations } from "@appstrate/core/dependencies";
+import {
+  REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
+  isDeadOAuthCredentialStatus,
+} from "@appstrate/core/sidecar-types";
+import { readDeclaredOutputSchema } from "@appstrate/afps-shared/output-schema";
+import { readToolIntegration } from "@appstrate/mcp-transport";
+import type { ExecutionContext } from "@appstrate/afps-runtime/types";
+import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
+import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
+import {
+  PLATFORM_MODEL_TRANSPORT,
+  PiRunner,
+  RUN_LLM_PROXY_MOUNT,
+  placeRunFiles,
+  tokenRequestAuth,
+  type PiRunnerOptions,
+  type RunInputFile,
+  type WorkspacePort,
+} from "@appstrate/runner-pi";
+import {
+  createPiOAuthModelBinding,
+  createPiProxyModelBinding,
+} from "@appstrate/runner-pi/model-binding";
+import { createLargeResultStore, type LargeResultOwner } from "@appstrate/runner-pi/large-result";
+import {
+  READ_RESOURCE_TOOL,
+  largeResultFinisher,
+  readResourceToolFactory,
+} from "@appstrate/runner-pi/read-resource-tool";
+import { logger } from "../../lib/logger.ts";
+import { actorFromIds } from "../../lib/actor.ts";
+import { isBlockedEgressUrl } from "../../lib/egress-host-guard.ts";
+import { refreshRunOAuthToken, resolveRunOAuthToken } from "../model-providers/token-resolver.ts";
+import { ApiError } from "../../lib/errors.ts";
+import type { OAuthToken } from "../model-providers/credentials.ts";
+import { registerHostedRun } from "../run-tracker.ts";
+import { startRunHeartbeat } from "../run-heartbeat.ts";
+import { acquireRunSlot, runGateStats } from "../run-loop/run-gate.ts";
+import { openInProcessEventSink } from "../run-loop/in-process-sink.ts";
+import { orderedRunSink, type OrderedRunSink } from "./transcript-order.ts";
+import { openTranscriptLive, type TranscriptLiveHost } from "../transcript-live.ts";
+import { recordRunStep, type TranscriptStep } from "../state/transcript.ts";
+import { readRunStatus } from "../state/runs.ts";
+import {
+  openRunToolSources,
+  type RunToolHost,
+  type RunToolSources,
+} from "../run-loop/tool-sources/index.ts";
+import {
+  createRunResourceResolver,
+  describeRunResources,
+  listRunInputFiles,
+} from "../run-loop/bundle-resources.ts";
+import { buildPlatformPrompt } from "./prompt-builder.ts";
+import { IN_PROCESS_PLATFORM_ORIGIN, inProcessRunTransport } from "./run-transport.ts";
+import { LLM_FIRST_RESPONSE_TIMEOUT_MS, LLM_STREAM_IDLE_TIMEOUT_MS } from "../llm-proxy/helpers.ts";
+import { assertSandboxBackend, getSandboxBackend } from "../orchestrator/sandbox-backends.ts";
+import {
+  bundleManifestOf,
+  deferredWorkspacePort,
+  openSandboxSession,
+  releaseSandbox,
+  SandboxStoppedError,
+  specsProvideWorkspace,
+  type SandboxHealthWatch,
+  type SandboxSession,
+} from "../run-loop/sandbox-session.ts";
+import { downloadRunFileStream } from "../run-workspace-storage.ts";
+import { workspacePublisher, type WorkspacePublisher } from "../run-loop/workspace-publish.ts";
+import { providesWorkspace } from "@appstrate/core/integration";
+import { assertOauthRunNotAliased, resolveCredentialDelivery } from "./subscription-run-policy.ts";
+import type { AppstrateRunPlan } from "./types.ts";
+import type { SandboxBackend } from "@appstrate/core/platform-types";
+
+/**
+ * Bytes of large tool results this process keeps: per run or chat, and for all of them. A
+ * result past either bound is cut instead of kept (`spillTextIfOverBudget`).
+ */
+const LARGE_RESULT_MAX_BYTES_PER_OWNER = 64 * 1024 * 1024;
+const LARGE_RESULT_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
+
+const largeResults = createLargeResultStore({
+  maxBytesPerOwner: LARGE_RESULT_MAX_BYTES_PER_OWNER,
+  maxTotalBytes: LARGE_RESULT_MAX_TOTAL_BYTES,
+});
+
+/**
+ * Grace added to `plan.timeout` before the platform's safety net aborts a loop that did not end
+ * by itself (the runner enforces `plan.timeout` from the moment its loop starts, boot excluded).
+ * Derived from `RUN_BOOT_DEADLINE_SECONDS`: that is the platform's answer to "how long may
+ * provisioning take", a sandbox's start included.
+ */
+function platformTimeoutBootGraceMs(): number {
+  return getEnv().RUN_BOOT_DEADLINE_SECONDS * 1000;
+}
+
+/**
+ * Thrown before the loop starts when the model's base URL targets a network range the platform's
+ * egress guard refuses (loopback, private, link-local, internal names) and
+ * `EGRESS_ALLOW_INTERNAL_HOSTS` does not list its host. The message lands in `runs.error`,
+ * readable by run readers: an aliased model's host is never named, since the alias exists to
+ * hide its backing.
+ */
+class LlmBaseUrlBlockedError extends Error {
+  constructor(baseUrl: string, aliased: boolean) {
+    const host = aliased ? null : (URL.parse(baseUrl)?.hostname ?? "(unparseable URL)");
+    super(
+      host
+        ? `The model's base URL targets a blocked network range (host "${host}"). The ` +
+            `platform reaches a private or local model endpoint only when ` +
+            `EGRESS_ALLOW_INTERNAL_HOSTS lists its host. Add "${host}" to ` +
+            `EGRESS_ALLOW_INTERNAL_HOSTS, or point the model at a public endpoint.`
+        : `The model's base URL targets a blocked network range. The platform ` +
+            `reaches a private or local model endpoint only when ` +
+            `EGRESS_ALLOW_INTERNAL_HOSTS lists its host.`,
+    );
+    this.name = "LlmBaseUrlBlockedError";
+  }
+}
+
+/** How a loop ended, for its caller to name the run's terminal. */
+export interface InProcessRunResult {
+  /** The platform's safety net aborted the loop past `plan.timeout` and its grace. */
+  timedOut: boolean;
+  /**
+   * The caller's signal fired: the platform asked for this stop (cancel, watchdog, platform
+   * stop), which then owns the run's terminal.
+   */
+  stopRequested: boolean;
+}
+
+/** The tool a sandbox's workspace file is read with: its integration's `read`, when selected. */
+const SANDBOX_READ_TOOL = "read";
+
+/** How long a finished loop waits for the events still queued to its sink. */
+const SINK_DRAIN_BUDGET_MS = 10_000;
+
+/** `pending`, unless `budgetMs` passes first. */
+async function drainWithin(pending: Promise<void>, budgetMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, budgetMs);
+  });
+  try {
+    await Promise.race([pending, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Resolves `null` once `signal` is aborted (at once when it already is). */
+function abortedSignal(signal: AbortSignal): Promise<null> {
+  return new Promise((resolve) => {
+    if (signal.aborted) resolve(null);
+    else signal.addEventListener("abort", () => resolve(null), { once: true });
+  });
+}
+
+/** What a required integration that did not start fails its run with. */
+function requiredFailure(integrationId: string, error: unknown): Error {
+  return error instanceof SandboxStoppedError
+    ? error
+    : new RequiredIntegrationUnavailableError(integrationId, error);
+}
+
+/** A required integration that did not start: the run stops, naming it. */
+class RequiredIntegrationUnavailableError extends Error {
+  constructor(
+    readonly integrationId: string,
+    cause: unknown,
+  ) {
+    super(`Required integration '${integrationId}' failed to start: ${getErrorMessage(cause)}`);
+    this.name = "RequiredIntegrationUnavailableError";
+  }
+}
+
+/** What a test replaces; production leaves every field unset. */
+export interface InProcessRunDeps {
+  /** Builds the runner from its options (a test swaps the model for a scripted one). */
+  createRunner?: (options: PiRunnerOptions) => PiRunner;
+  /** The subscription token of an OAuth model's credential, refreshed when near its expiry. */
+  resolveOAuthToken?: (credentialId: string, orgId: string) => Promise<OAuthToken>;
+  /** A new token for that credential, after the provider refused the last one. */
+  refreshOAuthToken?: (credentialId: string, orgId: string) => Promise<OAuthToken>;
+  /** How the run's sandbox is checked alive (`openSandboxSession`'s default otherwise). */
+  sandboxHealth?: Partial<SandboxHealthWatch>;
+  /** How long a workspace request answered `workspace_busy` is resent (`openSandboxSession`'s default otherwise). */
+  workspaceBusyRetryMs?: number;
+  /** The loop's heartbeat pump (`startRunHeartbeat` otherwise). */
+  startHeartbeat?: (runId: string) => { stop(): void };
+}
+
+interface InProcessRunInput {
+  runId: string;
+  orgId: string;
+  spaceId: string;
+  context: ExecutionContext;
+  plan: AppstrateRunPlan;
+  /** The run's signal (`trackRun`): aborted by cancel and the stall watchdog. */
+  signal: AbortSignal;
+  /**
+   * Flips the run to `running` and announces it; called once the run holds a slot. False when
+   * the flip wrote nothing (the run was finalised meanwhile): the loop does not start.
+   */
+  start: () => Promise<boolean>;
+  /** Grace added to `plan.timeout` before the safety net aborts the loop. */
+  timeoutBootGraceMs?: number;
+  /** The launch's `warning` steps: stored right after the message that launches the run. */
+  launchSteps?: readonly TranscriptStep[];
+  deps?: InProcessRunDeps;
+}
+
+interface RunHostRow {
+  packageId: string | null;
+  versionRef: string;
+  userId: string | null;
+  endUserId: string | null;
+  apiKeyId: string | null;
+  runOrigin: RunToolHost["runOrigin"];
+  resolvedConnections: RunToolHost["resolvedConnections"];
+  resolvedIntegrationVersions: RunToolHost["resolvedIntegrationVersions"];
+}
+
+async function loadRunHost(input: InProcessRunInput): Promise<RunToolHost | null> {
+  const [row] = (await db
+    .select({
+      packageId: runs.packageId,
+      versionRef: runs.versionRef,
+      userId: runs.userId,
+      endUserId: runs.endUserId,
+      apiKeyId: runs.apiKeyId,
+      runOrigin: runs.runOrigin,
+      resolvedConnections: runs.resolvedConnections,
+      resolvedIntegrationVersions: runs.resolvedIntegrationVersions,
+    })
+    .from(runs)
+    .where(and(eq(runs.id, input.runId), eq(runs.orgId, input.orgId)))) as RunHostRow[];
+  if (!row?.packageId) return null;
+  return {
+    id: input.runId,
+    orgId: input.orgId,
+    spaceId: input.spaceId,
+    packageId: row.packageId,
+    versionRef: row.versionRef,
+    userId: row.userId,
+    endUserId: row.endUserId,
+    apiKeyId: row.apiKeyId,
+    // `null` once its user or end-user is deleted: its integrations then read no credential.
+    actor: actorFromIds(row.userId, row.endUserId),
+    runOrigin: row.runOrigin,
+    resolvedConnections: row.resolvedConnections,
+    resolvedIntegrationVersions: row.resolvedIntegrationVersions,
+  };
+}
+
+/**
+ * The model the loop calls, and how: the run llm-proxy for a key, re-entered in process; the
+ * subscription directly, under the llm-proxy's stream bounds. `fail` ends the loop with an error
+ * the binding met on a model request.
+ */
+async function bindModel(
+  input: InProcessRunInput,
+  deps: InProcessRunDeps,
+  fail: (error: unknown) => void,
+) {
+  const { llmConfig } = input.plan;
+  const delivery = resolveCredentialDelivery(llmConfig);
+  assertOauthRunNotAliased({
+    isOauthCredential: delivery.route === "sidecar",
+    aliased: !!llmConfig.aliased,
+    providerId: llmConfig.providerId,
+  });
+  if (isBlockedEgressUrl(llmConfig.baseUrl)) {
+    throw new LlmBaseUrlBlockedError(llmConfig.baseUrl, !!llmConfig.aliased);
+  }
+  const listed = { pi_provider: llmConfig.piProvider, pi_dialect: llmConfig.dialect };
+  const transport = inProcessRunTransport();
+  if (delivery.route === "sidecar") {
+    // The token is held in this loop's memory (Pi's in-memory provider config and this
+    // closure) and is never handed to a tool. Its usage is the runner's own row, written once
+    // at finalize (`inference_route = 'sidecar'`).
+    // The run's own door: its pin, its organization and its payer are checked at each read.
+    const resolveToken =
+      deps.resolveOAuthToken ?? ((id: string) => resolveRunOAuthToken(input.runId, id));
+    const refreshToken =
+      deps.refreshOAuthToken ?? ((id: string) => refreshRunOAuthToken(input.runId, id));
+    const { credentialId } = delivery;
+    // A token this run can never have ends the loop with the door's error: a dead credential
+    // (410) or a refusal of the run's door (its pin, organization or payer: 403; a credential
+    // gone or not an OAuth one: 404). Any other failure (502, 503) only fails the request.
+    const auth = tokenRequestAuth({
+      read: () => resolveToken(credentialId, input.orgId),
+      refresh: () => refreshToken(credentialId, input.orgId),
+      isDead: (error) =>
+        error instanceof ApiError &&
+        (isDeadOAuthCredentialStatus(error.status) || error.status === 403 || error.status === 404),
+      onDead: fail,
+    });
+    // Pi only needs a key to count the provider as configured: every request carries the
+    // credential `auth` gives it, which shapes it too (an Anthropic subscription is recognised
+    // by its token). The first is resolved on the first request.
+    const binding = createPiOAuthModelBinding(
+      {
+        modelId: llmConfig.modelId,
+        apiShape: llmConfig.apiShape,
+        baseUrl: llmConfig.baseUrl,
+        cost: llmConfig.cost ?? null,
+        contextWindow: llmConfig.contextWindow ?? null,
+        maxTokens: llmConfig.maxTokens ?? null,
+        reasoning: llmConfig.reasoning ?? false,
+        input: llmConfig.input ?? null,
+        credentialId,
+        accessToken: "subscription",
+      },
+      listed,
+    );
+    // The operator's bounds of this process's model streams (`LLM_PROXY_*_TIMEOUT_MS`), the
+    // llm-proxy's own.
+    const modelRequests: PiRunnerOptions["modelRequests"] = {
+      fetch: transport.provider,
+      auth,
+      bounds: {
+        firstResponseMs: LLM_FIRST_RESPONSE_TIMEOUT_MS,
+        idleMs: LLM_STREAM_IDLE_TIMEOUT_MS,
+      },
+    };
+    return { model: binding.model, apiKey: binding.runtimeApiKey, extensions: [], modelRequests };
+  }
+  // Every call is metered by the llm-proxy (`source = 'proxy'`), which serves the run's
+  // pinned model whatever id the request names; the runner writes no row of its own.
+  const binding = createPiProxyModelBinding({
+    model: {
+      ...listed,
+      id: llmConfig.aliased ? llmConfig.aliasId : llmConfig.modelId,
+      apiShape: llmConfig.apiShape,
+      ...(llmConfig.generation ? { generation: llmConfig.generation } : {}),
+      input: llmConfig.input ?? null,
+      contextWindow: llmConfig.contextWindow ?? null,
+      maxTokens: llmConfig.maxTokens ?? null,
+      reasoning: llmConfig.reasoning ?? null,
+      cost: llmConfig.cost ?? null,
+    },
+    origin: IN_PROCESS_PLATFORM_ORIGIN,
+    mintBearer: () => input.plan.runToken,
+    mount: RUN_LLM_PROXY_MOUNT,
+    dispatch: transport.platform,
+  });
+  if (!binding) {
+    throw new Error(`The run llm-proxy serves no '${llmConfig.apiShape}' model`);
+  }
+  return {
+    model: binding.model,
+    apiKey: binding.runtimeApiKey,
+    extensions: [binding.authExtension],
+    modelRequests: { fetch: binding.dispatch },
+  };
+}
+
+/** Required integrations of the run's root manifest. */
+function requiredIntegrationIds(plan: AppstrateRunPlan): Set<string> {
+  const manifest = plan.bundle.packages.get(plan.bundle.root)?.manifest ?? {};
+  return new Set(
+    parseManifestIntegrations(manifest)
+      .filter((entry) => entry.required === true)
+      .map((entry) => entry.id),
+  );
+}
+
+/** The run's input files, opened from the run's storage when they are placed. */
+function runInputFiles(runId: string, plan: AppstrateRunPlan): RunInputFile[] {
+  return (plan.files ?? []).map((file) => ({
+    workspaceName: file.workspaceName,
+    open: async () => {
+      const stream = await downloadRunFileStream(runId, file.workspaceName);
+      if (!stream) throw new Error(`Input file ${file.workspaceName} is missing from storage`);
+      return stream;
+    },
+  }));
+}
+
+export async function runAgentInProcess(input: InProcessRunInput): Promise<InProcessRunResult> {
+  const { runId, orgId, spaceId, plan } = input;
+  const deps = input.deps ?? {};
+  const stopped: InProcessRunResult = { timedOut: false, stopRequested: true };
+  const bootGraceMs = input.timeoutBootGraceMs ?? platformTimeoutBootGraceMs();
+
+  // One controller for the loop: the run's own signal, the safety net, a required integration
+  // that fails and a subscription token that cannot be resolved all end it.
+  const loop = new AbortController();
+  const forward = () => loop.abort(input.signal.reason);
+  if (input.signal.aborted) return stopped;
+  input.signal.addEventListener("abort", forward, { once: true });
+
+  const unregister = registerHostedRun(runId);
+  const owner: LargeResultOwner = { orgId, spaceId, kind: "run", id: runId };
+  let slot: { release(): void } | undefined;
+  let heartbeat: { stop(): void } | undefined;
+  let sources: Pick<RunToolSources, "required" | "close"> | undefined;
+  // The run's sandbox while it starts or runs: stopped before the run's release.
+  let sandbox: { opening: Promise<SandboxSession>; backend: SandboxBackend } | undefined;
+  // The run's sandbox once it has opened: a sandbox still starting has served no call.
+  let openedSandbox: SandboxSession | undefined;
+  // The run's published files, when its sandbox gives it a workspace.
+  let publisher: WorkspacePublisher | undefined;
+  let safetyNet: ReturnType<typeof setTimeout> | undefined;
+  let live: TranscriptLiveHost | undefined;
+  let ordered: OrderedRunSink | undefined;
+  let timedOut = false;
+  // The error that ended the loop from inside: the run fails with it.
+  let loopFailure: Error | undefined;
+  const fail = (error: unknown) => {
+    loopFailure ??= error instanceof Error ? error : new Error(getErrorMessage(error));
+    loop.abort(loopFailure);
+  };
+
+  /** How a loop that opened ends: stopped by its caller, failed, or run to its end or its timeout. */
+  const ended = (): InProcessRunResult => {
+    if (input.signal.aborted) return stopped;
+    if (loopFailure) throw loopFailure;
+    return { timedOut, stopRequested: false };
+  };
+
+  try {
+    const stats = runGateStats();
+    if (stats.active >= stats.max) logger.info("run queued at the run gate", { runId, ...stats });
+    try {
+      slot = await acquireRunSlot(runId, loop.signal);
+    } catch (err) {
+      if (loop.signal.aborted) return stopped;
+      throw err;
+    }
+    // Whoever finalised the run while it waited (the watchdog of another replica, a cancel)
+    // owns its terminal: the loop does not start.
+    const status = await readRunStatus({ orgId }, runId);
+    if (status !== "pending") {
+      logger.info("run left pending while queued — its loop does not start", { runId, status });
+      return stopped;
+    }
+
+    // A cancel landing between the read above and the flip keeps the run's terminal: nothing
+    // of the loop opens (no sink, no tool source, no subscription refresh).
+    if (!(await input.start()) || loop.signal.aborted) {
+      logger.info("run stopped before its flip to running — its loop does not start", { runId });
+      return stopped;
+    }
+    // The run's start, which its `runtime_ready` step counts from.
+    const launchedAt = Date.now();
+    live = await openTranscriptLive({ runId }, runId);
+    const opened = orderedRunSink(await openInProcessEventSink(runId), runId, {
+      ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
+      live,
+    });
+    ordered = opened;
+    // What `outputs/` holds is published first, its `file_published` steps ahead of the
+    // terminal; the pump beats through it, however long it takes. The calls the sandbox's
+    // sidecar journaled are drained next, still before the terminal: the platform takes them
+    // only from a `running` run. The loop's own terminal then closes the sink: the pump stops
+    // just before, so a tick landing between the two does not read the closed sink as a run
+    // finalised elsewhere.
+    const sink = {
+      ...opened,
+      async finalize(result: TerminalRunResult) {
+        try {
+          // One order, whatever the runner's result: an abort (a stop, the timeout, a required
+          // failure raised mid-loop) wins and its own path names the terminal; then a required
+          // source that did not become ready; then the runner's result. The abort is looked at
+          // after each wait, the last time right before the terminal is written.
+          if (result.status === "success" && sources) {
+            const unready = await Promise.race([sources.required, abortedSignal(loop.signal)]);
+            if (unready && !loop.signal.aborted) {
+              // The run then ends as one a required source's failure aborts mid-loop: nothing is
+              // finalized here, and the failure thrown below is the run's whole outcome.
+              loopFailure ??= requiredFailure(unready.integrationId, unready.error);
+              return;
+            }
+          }
+          if (loop.signal.aborted) return;
+          const artifacts = publisher
+            ? await publisher.sweep((step) => opened.handle(transcriptEntryEvent(runId, step)))
+            : null;
+          // Bounded, and it never rejects: a failed drain does not hold the terminal back.
+          await openedSandbox?.flushCalls();
+          if (loop.signal.aborted) return;
+          heartbeat?.stop();
+          await opened.finalize(artifacts ? { ...result, artifacts } : result);
+        } finally {
+          heartbeat?.stop();
+        }
+      },
+    };
+    heartbeat = (deps.startHeartbeat ?? startRunHeartbeat)(runId);
+    safetyNet = setTimeout(
+      () => {
+        timedOut = true;
+        loop.abort(new Error(`Run timed out after ${plan.timeout}s`));
+      },
+      plan.timeout * 1000 + bootGraceMs,
+    );
+
+    const specs = plan.integrations ?? [];
+    const host = await loadRunHost(input);
+    if (!host && specs.length > 0) {
+      throw new Error(`Run ${runId} has no row its integrations could act for`);
+    }
+    const budget = largeResults.open(owner, {
+      ...(plan.llmConfig.contextWindow != null
+        ? { contextWindowTokens: plan.llmConfig.contextWindow }
+        : {}),
+      ...(plan.llmConfig.contextWindow != null && plan.llmConfig.maxTokens != null
+        ? { reserveTokens: plan.llmConfig.maxTokens }
+        : {}),
+    });
+    const required = requiredIntegrationIds(plan);
+    const locals = specs.filter((spec) => spec.sourceKind === "local");
+    // An invariant of the launch's verdict (`sandboxMissingFor`, `run-pipeline.ts`): a run
+    // carrying a local integration was refused there on an instance with no sandbox backend.
+    if (locals.length > 0) assertSandboxBackend();
+    const backend = locals.length > 0 ? getSandboxBackend() : null;
+    const workspace: WorkspacePort | null =
+      backend && specsProvideWorkspace(plan.bundle, locals)
+        ? deferredWorkspacePort(
+            () => sandbox?.opening ?? Promise.reject(new Error("The run's sandbox did not start")),
+          )
+        : null;
+    if (workspace)
+      publisher = workspacePublisher({ id: runId, orgId, spaceId }, workspace, loop.signal);
+    const sourcesStart = Date.now();
+    const openedSources =
+      host && specs.length > 0
+        ? await openRunToolSources({
+            host,
+            specs,
+            requiredIntegrationIds: required,
+            signal: loop.signal,
+            emit: sink.emit,
+            connectDeadlineMs: REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
+            ...(plan.servedWithoutConnection
+              ? { servedWithoutConnection: plan.servedWithoutConnection }
+              : {}),
+            finishResult: largeResultFinisher(
+              budget,
+              workspace ? { workspace: { port: workspace, runId, emit: sink.emit } } : {},
+            ),
+            // A sandbox lost mid-run fails the run with its own error; anything else, as an
+            // integration that did not start.
+            // A source ended by the loop's own abort (a stop, the timeout) did not fail.
+            onRequiredFailure: (integrationId, error) => {
+              if (!loop.signal.aborted) fail(requiredFailure(integrationId, error));
+            },
+            workspace,
+            ...(backend
+              ? {
+                  startSandbox: (localSpecs) => {
+                    const opening = openSandboxSession({
+                      runId,
+                      plan,
+                      specs: localSpecs,
+                      signal: loop.signal,
+                      backend,
+                      connectDeadlineMs: REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
+                      bootGraceMs,
+                      ...(deps.sandboxHealth ? { health: deps.sandboxHealth } : {}),
+                      ...(deps.workspaceBusyRetryMs !== undefined
+                        ? { workspaceBusyRetryMs: deps.workspaceBusyRetryMs }
+                        : {}),
+                    }).then(async (session) => {
+                      if (!session.workspace) return session;
+                      // The skills, integration docs and input files, where scripts and the read
+                      // tool find them, before anything of the run reaches the sandbox.
+                      try {
+                        await placeRunFiles(
+                          session.workspace,
+                          { bundle: plan.bundle, inputs: runInputFiles(runId, plan) },
+                          loop.signal,
+                        );
+                      } catch (err) {
+                        await session.stop();
+                        throw err;
+                      }
+                      return session;
+                    });
+                    sandbox = { opening, backend };
+                    void opening.then(
+                      (session) => {
+                        openedSandbox = session;
+                      },
+                      () => {},
+                    );
+                    return opening;
+                  },
+                  sandboxReadinessMs: bootGraceMs,
+                }
+              : {}),
+          })
+        : null;
+    const sourcesMs = Date.now() - sourcesStart;
+    sources = openedSources ?? undefined;
+    // Stopped while its tool sources opened: no prompt is built, no model bound.
+    if (loop.signal.aborted) return ended();
+
+    // The sandbox's read tool the agent selected, when its integration gives the run a workspace.
+    const readToolName = workspace
+      ? (openedSources?.announced.find(
+          ({ integrationId, definition }) =>
+            providesWorkspace(bundleManifestOf(plan.bundle, integrationId)) &&
+            readToolIntegration(definition.descriptor)?.tool === SANDBOX_READ_TOOL,
+        )?.definition.descriptor.name ?? null)
+      : null;
+    const resources = { runId, bundle: plan.bundle, files: plan.files ?? [] };
+    const { systemPrompt, task } = buildPlatformPrompt(
+      input.context,
+      plan,
+      readToolName
+        ? { sandboxReadTool: readToolName }
+        : { readTool: READ_RESOURCE_TOOL, uploads: listRunInputFiles(resources) },
+    );
+    const bound = await bindModel(input, deps, fail);
+    const outputSchema = readDeclaredOutputSchema(
+      plan.bundle.packages.get(plan.bundle.root)?.manifest,
+    );
+    const options: PiRunnerOptions = {
+      model: bound.model,
+      apiKey: bound.apiKey,
+      ...(plan.llmConfig.cost ? {} : { unpriced: true }),
+      ...(plan.llmConfig.contextWindow == null ? { contextWindowAssumed: true as const } : {}),
+      systemPrompt,
+      task,
+      ...(workspace && publisher
+        ? { workspace: { port: workspace, readToolName }, fileUploader: publisher.uploader }
+        : { noWorkspace: true }),
+      transport: PLATFORM_MODEL_TRANSPORT,
+      extensionFactories: [
+        ...(openedSources?.factories ?? []),
+        // The run's documents by URI, unless the prompt points at the sandbox's read tool.
+        ...(readToolName
+          ? []
+          : [
+              readResourceToolFactory({
+                description: describeRunResources(resources),
+                resolve: createRunResourceResolver(resources, largeResults, owner),
+              }),
+            ]),
+        ...bound.extensions,
+      ],
+      modelRequests: bound.modelRequests,
+      launch: { startedAt: launchedAt, phases: { tool_sources_ms: sourcesMs } },
+      ...(outputSchema ? { outputSchema } : {}),
+      ...(plan.generationConfig?.temperature != null
+        ? { temperature: plan.generationConfig.temperature }
+        : {}),
+      ...(plan.generationConfig?.reasoning_level != null
+        ? { thinkingLevel: plan.generationConfig.reasoning_level }
+        : {}),
+      modelRetry: getEnv().MODEL_RETRY_ENABLED,
+      modelCompaction: getEnv().MODEL_COMPACTION_ENABLED,
+      toolResultByteLimit: getEnv().TOOL_RESULT_BYTE_LIMIT,
+      onDelta: live.delta,
+    };
+    const runner = deps.createRunner ? deps.createRunner(options) : new PiRunner(options);
+
+    try {
+      await runner.run({
+        bundle: plan.bundle,
+        context: { ...input.context, timeoutSeconds: plan.timeout },
+        eventSink: sink,
+        signal: loop.signal,
+      });
+    } catch (err) {
+      // An aborted loop is not finalized by the runner: whoever aborted it names the terminal.
+      if (!loop.signal.aborted) throw err;
+    }
+    return ended();
+  } finally {
+    input.signal.removeEventListener("abort", forward);
+    // A run that never recorded its launch message still keeps its launch's warnings.
+    if (ordered) {
+      await ordered.flushHeld();
+      // Still queued when a cancel lands (the last assistant text, the output step): stored
+      // before the run's release, which is what lets the cancel's finalize close the sink.
+      await drainWithin(ordered.drain(), SINK_DRAIN_BUDGET_MS);
+    } else for (const step of input.launchSteps ?? []) await recordRunStep({ orgId }, runId, step);
+    await live?.close().catch((err) => {
+      logger.warn("in-process run: closing its live transcript failed", {
+        runId,
+        error: getErrorMessage(err),
+      });
+    });
+    if (safetyNet) clearTimeout(safetyNet);
+    heartbeat?.stop();
+    // Ends what may still be open under the loop's signal (a tool call, a remote session).
+    if (!loop.signal.aborted) loop.abort();
+    await sources?.close().catch((err) => {
+      logger.warn("in-process run: closing tool sources failed", {
+        runId,
+        error: getErrorMessage(err),
+      });
+    });
+    // The sandbox goes before the run's release: a stop waiting on the release finds it gone.
+    // Its stop drains the call journal once more: delivered for a run still `running` (a failed
+    // or timed-out loop gets its terminal after this block), refused past a terminal something
+    // else wrote first (a cancel, the watchdog, the platform stopping).
+    if (sandbox) await releaseSandbox(sandbox.opening, sandbox.backend, runId);
+    slot?.release();
+    largeResults.dispose(owner);
+    unregister();
+  }
+}

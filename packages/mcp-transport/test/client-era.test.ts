@@ -8,19 +8,15 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { InMemoryTransport, SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import { setCacheClock } from "@appstrate/core/cache";
 import {
+  connectMcpClient,
   createMcpHttpClient,
-  createMcpServer,
   httpStatusOf,
-  wrapClient,
   type AppstrateMcpClient,
+  type AppstrateTool,
   type AppstrateToolDefinition,
-  type Tool,
 } from "../src/index.ts";
 import {
   handlerFetch,
@@ -235,41 +231,15 @@ describe("createMcpHttpClient — protocol eras", () => {
     }
   });
 
-  it("a 401 on the probe is fatal, even with retry", async () => {
+  it("a 401 on the probe fails the connect at once", async () => {
     let calls = 0;
     const fetch = (async () => {
       calls += 1;
       return new Response("no", { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
     }) as unknown as typeof globalThis.fetch;
-    const caught = await createMcpHttpClient(freshUrl(), {
-      fetch,
-      retry: { deadlineMs: 5_000, baseMs: 1, capMs: 2 },
-    }).catch((err: unknown) => err);
+    const caught = await createMcpHttpClient(freshUrl(), { fetch }).catch((err: unknown) => err);
     expect(caught).toBeInstanceOf(Error);
     expect(calls).toBe(1);
-  });
-
-  it("retries a probe that hits a refused connection", async () => {
-    let calls = 0;
-    const working = handlerFetch(modernMcpHandler({ tools: [echo] }));
-    const fetch = (async (input: Request | string | URL, init?: RequestInit) => {
-      calls += 1;
-      if (calls === 1) {
-        const err = new TypeError("Unable to connect");
-        (err as { cause?: unknown }).cause = { code: "ConnectionRefused" };
-        throw err;
-      }
-      return working(input as Request, init);
-    }) as typeof globalThis.fetch;
-    const client = await createMcpHttpClient(freshUrl(), {
-      fetch,
-      retry: { deadlineMs: 5_000, baseMs: 1, capMs: 2 },
-    });
-    try {
-      expect(client.getProtocol()?.era).toBe("modern");
-    } finally {
-      await client.close();
-    }
   });
 });
 
@@ -367,17 +337,6 @@ describe("createMcpHttpClient — inconclusive probes and the era cache", () => 
     });
   }
 
-  it("era: legacy connects with initialize, no probe", async () => {
-    const { fetch, seen } = recorded(legacyMcpHandler({ tools: [echo] }));
-    const client = await createMcpHttpClient(freshUrl(), { fetch, era: "legacy" });
-    try {
-      expect(methods(seen)[0]).toBe("initialize");
-      expect(methods(seen)).not.toContain("server/discover");
-    } finally {
-      await client.close();
-    }
-  });
-
   it("era: modern connects with server/discover alone", async () => {
     const { fetch, seen } = recorded(modernMcpHandler({ tools: [echo] }));
     const client = await createMcpHttpClient(freshUrl(), { fetch, era: "modern" });
@@ -424,32 +383,6 @@ describe("createMcpHttpClient — inconclusive probes and the era cache", () => 
     );
     expect(caught).toBe(fault);
     expect(posted).toEqual(["server/discover"]);
-  });
-
-  it("era: modern retries a 5xx probe like any transient connect failure", async () => {
-    let failing = true;
-    const modern = modernMcpHandler({ tools: [echo] });
-    const { fetch, seen } = recorded((request) =>
-      failing ? Promise.resolve(new Response("down", { status: 503 })) : modern(request),
-    );
-    const client = await createMcpHttpClient(freshUrl(), {
-      fetch,
-      era: "modern",
-      retry: {
-        deadlineMs: 5_000,
-        baseMs: 1,
-        capMs: 2,
-        onRetry: () => {
-          failing = false;
-        },
-      },
-    });
-    try {
-      expect(client.getProtocol()?.era).toBe("modern");
-      expect(methods(seen)).toEqual(["server/discover", "server/discover"]);
-    } finally {
-      await client.close();
-    }
   });
 
   it("era: modern fails on a legacy-only server, never sends initialize nor remembers it", async () => {
@@ -563,7 +496,7 @@ describe("createMcpHttpClient — tools/list", () => {
     }
   });
 
-  it("excludes a tool with an invalid x-mcp-header on a modern connection, and says so", async () => {
+  it("excludes a tool with an invalid x-mcp-header in either era: the run's client is on 2026-07-28", async () => {
     const bad: AppstrateToolDefinition = {
       descriptor: {
         name: "bad",
@@ -584,31 +517,23 @@ describe("createMcpHttpClient — tools/list", () => {
         },
       },
     };
-    const warnings: string[] = [];
-    const modern = recorded(modernMcpHandler({ tools: [echo, bad, numeric] }));
-    const client = await createMcpHttpClient(freshUrl(), {
-      fetch: modern.fetch,
-      onWarning: (message) => warnings.push(message),
-    });
-    try {
-      expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["echo"]);
-      expect(warnings).toHaveLength(2);
-      expect(warnings.join(" ")).toContain("bad");
-      expect(warnings.join(" ")).toContain("number-param");
-    } finally {
-      await client.close();
-    }
-    // A legacy connection carries no per-request headers: the rule does not bind there.
-    const legacy = recorded(legacyMcpHandler({ tools: [echo, bad, numeric] }));
-    const old = await createMcpHttpClient(freshUrl(), { fetch: legacy.fetch });
-    try {
-      expect((await old.listTools()).tools.map((t) => t.name)).toEqual([
-        "echo",
-        "bad",
-        "number-param",
-      ]);
-    } finally {
-      await old.close();
+    for (const handler of [modernMcpHandler, legacyMcpHandler]) {
+      const client = await createMcpHttpClient(freshUrl(), {
+        fetch: recorded(handler({ tools: [echo, bad, numeric] })).fetch,
+      });
+      try {
+        const listed = await client.listTools();
+        expect(listed.tools.map((t) => t.name)).toEqual(["echo"]);
+        expect(listed.excluded).toEqual([
+          { name: "bad", reason: "region: x-mcp-header 'Bad Header' is not an RFC 9110 token" },
+          {
+            name: "number-param",
+            reason: "n: x-mcp-header is only permitted on primitive-typed properties",
+          },
+        ]);
+      } finally {
+        await client.close();
+      }
     }
   });
 
@@ -670,19 +595,6 @@ describe("createMcpHttpClient — convergence of the era fallback", () => {
     const caught = await createMcpHttpClient(freshUrl(), { fetch }).catch((err: unknown) => err);
     expect(httpStatusOf(caught)).toBe(503);
     expect(methods(seen)).toEqual(["server/discover", "initialize"]);
-  });
-
-  it("lets the retry loop ride a modern server's transient probe 5xx", async () => {
-    const { fetch } = recorded(flakyProbe(1, modernMcpHandler({ tools: [echo] })));
-    const client = await createMcpHttpClient(freshUrl(), {
-      fetch,
-      retry: { deadlineMs: 5_000, baseMs: 1, capMs: 2 },
-    });
-    try {
-      expect(client.getProtocol()?.era).toBe("modern");
-    } finally {
-      await client.close();
-    }
   });
 
   it("re-probes from the cached path through the same fallback (no internal error leaks)", async () => {
@@ -1068,39 +980,108 @@ describe("tool outputs are validated against the listed outputSchema", () => {
   });
 });
 
-describe("tools/list pagination on every SDK line", () => {
-  const paged = (n: number): AppstrateToolDefinition[] =>
-    Array.from({ length: n }, (_, i) => ({
-      descriptor: {
-        name: `p${i}`,
-        inputSchema: { type: "object" as const },
-        outputSchema: { type: "object" as const, required: ["ok"] },
-      },
-      handler: async () => ({ content: [] }),
-    }));
+/**
+ * A 2025-era server answering raw JSON-RPC in memory, as a local integration may over stdio:
+ * `answer(method, params)` is each result but `initialize`'s. The SDK server would refuse to send
+ * some of these results itself.
+ */
+async function rawServer(
+  answer: (method: string, params: { cursor?: string } | undefined) => unknown,
+): Promise<AppstrateMcpClient> {
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  serverTransport.onmessage = (message) => {
+    const { id, method, params } = message as {
+      id?: number;
+      method: string;
+      params?: { cursor?: string };
+    };
+    if (id === undefined) return;
+    const result =
+      method === "initialize"
+        ? {
+            protocolVersion: "2025-11-25",
+            capabilities: { tools: {} },
+            serverInfo: { name: "raw", version: "1.0.0" },
+          }
+        : answer(method, params);
+    void serverTransport.send({ jsonrpc: "2.0", id, result } as never);
+  };
+  await serverTransport.start();
+  return connectMcpClient(clientTransport);
+}
 
-  /** A v1 in-process server one tool per page, whose calls answer an output outside the schema. */
-  async function pagedPair(defs: AppstrateToolDefinition[]) {
-    const server = createMcpServer(defs);
-    server.setRequestHandler(ListToolsRequestSchema, async (request) => {
-      const start = Number(request.params?.cursor ?? 0);
-      return {
-        tools: defs.slice(start, start + 1).map((d) => d.descriptor),
-        ...(start + 1 < defs.length ? { nextCursor: String(start + 1) } : {}),
-      };
-    });
-    server.setRequestHandler(CallToolRequestSchema, async () => ({
-      content: [],
-      structuredContent: { nope: true },
-    }));
-    const client = new Client({ name: "paged-test", version: "0.0.0" });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-    return wrapClient(client, { close: () => server.close() });
+describe("connectMcpClient: a 2025 server listing 2026-07-28 definitions", () => {
+  const ARRAY = { type: "array", items: { type: "number" } };
+  const LISTED = [
+    { name: "plain", inputSchema: { type: "object" } },
+    { name: "array_out", inputSchema: { type: "object" }, outputSchema: ARRAY },
+    { name: "boolean_out", inputSchema: { type: "object" }, outputSchema: true },
+    { name: "missing_ref", inputSchema: { type: "object" }, outputSchema: { $ref: "#/$defs/No" } },
+  ];
+
+  async function connect(structured: () => unknown) {
+    const client = await rawServer((method) =>
+      method === "tools/list"
+        ? { tools: LISTED }
+        : { content: [], structuredContent: structured() },
+    );
+    return { client };
   }
 
-  it("wrapClient lists every page and validates the outputs of tools from each", async () => {
-    const client = await pagedPair(paged(3));
+  it("lists every tool whose outputSchema compiles, whatever its root", async () => {
+    const { client } = await connect(() => null);
+    try {
+      expect(client.getProtocol()?.era).toBe("legacy");
+      const listed = await client.listTools();
+      expect(listed.tools as unknown).toEqual(LISTED.slice(0, 2));
+      expect(listed.excluded.map(({ name }) => name)).toEqual(["boolean_out", "missing_ref"]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("refuses a non-object structuredContent, which the 2025 result shape forbids, for that call only", async () => {
+    let answer: unknown = [1, 2];
+    const { client } = await connect(() => answer);
+    try {
+      await client.listTools();
+      await expect(client.callTool({ name: "array_out" })).rejects.toThrow(
+        /Invalid result for tools\/call/,
+      );
+      answer = { any: "object" };
+      expect((await client.callTool({ name: "plain" })).structuredContent).toEqual({
+        any: "object",
+      });
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+describe("tools/list pagination", () => {
+  const tool = (cursor: number) => ({
+    name: `p${cursor}`,
+    inputSchema: { type: "object" },
+    outputSchema: { type: "object", required: ["ok"] },
+  });
+
+  /** One tool per page, whose calls answer an output outside the schema. */
+  const paged = (n: number) =>
+    rawServer((method, params) => {
+      if (method !== "tools/list") return { content: [], structuredContent: { nope: true } };
+      const start = Number(params?.cursor ?? 0);
+      return {
+        tools: [tool(start)],
+        ...(start + 1 < n ? { nextCursor: String(start + 1) } : {}),
+      };
+    });
+
+  /** Every page holds one tool and names `next(cursor)`. */
+  const endless = (next: (cursor: string | undefined) => string) =>
+    rawServer((_method, params) => ({ tools: [tool(0)], nextCursor: next(params?.cursor) }));
+
+  it("lists every page and validates the outputs of tools from each", async () => {
+    const client = await paged(3);
     try {
       expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["p0", "p1", "p2"]);
       for (const name of ["p0", "p2"]) {
@@ -1113,21 +1094,8 @@ describe("tools/list pagination on every SDK line", () => {
     }
   });
 
-  /** A v1 in-process server whose every page holds one tool and names `next(cursor)`. */
-  async function endlessPair(next: (cursor: string | undefined) => string) {
-    const server = createMcpServer(paged(1));
-    server.setRequestHandler(ListToolsRequestSchema, async (request) => ({
-      tools: paged(1).map((d) => d.descriptor),
-      nextCursor: next(request.params?.cursor),
-    }));
-    const client = new Client({ name: "endless-test", version: "0.0.0" });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-    return wrapClient(client, { close: () => server.close() });
-  }
-
   it("refuses a server repeating its cursor, with no partial list", async () => {
-    const client = await endlessPair(() => "same");
+    const client = await endless(() => "same");
     try {
       await expect(client.listTools()).rejects.toThrow("tools/list repeated its cursor 'same'");
     } finally {
@@ -1136,11 +1104,72 @@ describe("tools/list pagination on every SDK line", () => {
   });
 
   it("refuses a server still paginating past 64 pages, with no partial list", async () => {
-    const client = await endlessPair((cursor) => String(Number(cursor ?? 0) + 1));
+    const client = await endless((cursor) => String(Number(cursor ?? 0) + 1));
     try {
       await expect(client.listTools()).rejects.toThrow("tools/list did not end within 64 pages");
     } finally {
       await client.close();
+    }
+  });
+
+  const many = (n: number): AppstrateToolDefinition[] =>
+    Array.from({ length: n }, (_, i) => ({
+      descriptor: { name: `p${i}`, inputSchema: { type: "object" as const } },
+      handler: async () => ({ content: [] }),
+    }));
+
+  /** An in-process server whose every page holds `tools(page)` and names the next page. */
+  function pagesPair(tools: (page: number) => AppstrateToolDefinition[], pages: number) {
+    return rawServer((method, params) => {
+      if (method !== "tools/list") return { content: [] };
+      const page = Number(params?.cursor ?? 0);
+      return {
+        tools: tools(page).map((d) => d.descriptor),
+        ...(page + 1 < pages ? { nextCursor: String(page + 1) } : {}),
+      };
+    });
+  }
+
+  it("refuses a listing past 1000 tools, and accepts one of exactly 1000", async () => {
+    const at = await pagesPair(() => many(250), 4);
+    try {
+      expect((await at.listTools()).tools).toHaveLength(1000);
+    } finally {
+      await at.close();
+    }
+    const past = await pagesPair((page) => many(page === 4 ? 1 : 250), 5);
+    try {
+      await expect(past.listTools()).rejects.toThrow("tools/list holds more than 1000 tools");
+    } finally {
+      await past.close();
+    }
+  });
+
+  it("refuses a listing past 8 MiB of descriptors, with no partial list", async () => {
+    // One tool per page, each with a 600 KiB description: 14 pages pass 8 MiB.
+    const big = (page: number): AppstrateToolDefinition[] => [
+      {
+        descriptor: {
+          name: `b${page}`,
+          description: "x".repeat(600 * 1024),
+          inputSchema: { type: "object" as const },
+        },
+        handler: async () => ({ content: [] }),
+      },
+    ];
+    const client = await pagesPair(big, 20);
+    try {
+      await expect(client.listTools()).rejects.toThrow(
+        `tools/list holds more than ${8 * 1024 * 1024} bytes of descriptors`,
+      );
+    } finally {
+      await client.close();
+    }
+    const fits = await pagesPair(big, 13);
+    try {
+      expect((await fits.listTools()).tools).toHaveLength(13);
+    } finally {
+      await fits.close();
     }
   });
 
@@ -1170,11 +1199,11 @@ describe("a tools/list refresh installs its definitions only once complete", () 
       answer: { ok: true } as unknown,
       page2: async (): Promise<"ok" | "fail"> => "ok",
     };
-    const page = async (cursor: unknown): Promise<{ tools: Tool[]; nextCursor?: string }> => {
+    const page = async (
+      cursor: unknown,
+    ): Promise<{ tools: AppstrateTool[]; nextCursor?: string }> => {
       if (cursor === undefined) {
-        const outputSchema = (
-          state.refreshing ? { type: "object" } : strict
-        ) as Tool["outputSchema"];
+        const outputSchema = state.refreshing ? { type: "object" } : strict;
         return {
           tools: [{ name: "typed", inputSchema: { type: "object" }, outputSchema }],
           nextCursor: "1",
@@ -1218,26 +1247,9 @@ describe("a tools/list refresh installs its definitions only once complete", () 
     return { client, state };
   }
 
-  async function inProcess() {
-    const { state, page } = catalogue();
-    const server = createMcpServer([echo]);
-    server.setRequestHandler(ListToolsRequestSchema, async (request) =>
-      page(request.params?.cursor),
-    );
-    server.setRequestHandler(CallToolRequestSchema, async () => ({
-      content: [],
-      structuredContent: state.answer as Record<string, unknown>,
-    }));
-    const legacy = new Client({ name: "refresh-test", version: "0.0.0" });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    await Promise.all([server.connect(serverTransport), legacy.connect(clientTransport)]);
-    return { client: wrapClient(legacy, { close: () => server.close() }), state };
-  }
-
   const lines: [string, () => Promise<{ client: AppstrateMcpClient; state: State }>][] = [
     ["modern HTTP", () => overHttp("modern")],
     ["legacy HTTP", () => overHttp("legacy")],
-    ["wrapClient (v1)", inProcess],
   ];
 
   for (const [line, connect] of lines) {

@@ -18,8 +18,7 @@
 
 import { describe, it, expect } from "bun:test";
 import path from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SubprocessTransport } from "../src/index.ts";
+import { connectMcpClient, SubprocessTransport } from "../src/index.ts";
 
 const ECHO_FIXTURE = path.resolve(import.meta.dir, "fixtures/echo-server.ts");
 
@@ -42,9 +41,7 @@ function spawnTransport(opts: Partial<ConstructorParameters<typeof SubprocessTra
 
 describe("SubprocessTransport — happy path", () => {
   it("connects, lists tools, and calls echo end-to-end via the SDK Client", async () => {
-    const transport = spawnTransport();
-    const client = new Client({ name: "test", version: "0.0.0" });
-    await client.connect(transport);
+    const client = await connectMcpClient(spawnTransport());
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name)).toEqual(["echo"]);
@@ -142,8 +139,7 @@ describe("SubprocessTransport — failure surfaces", () => {
     const transport = spawnTransport({
       onStderrLine: (line) => stderrLines.push(line),
     });
-    const client = new Client({ name: "test", version: "0.0.0" });
-    await client.connect(transport);
+    const client = await connectMcpClient(transport);
     try {
       const result = await client.callTool({ name: "echo", arguments: { msg: "x" } });
       // Make sure normal flow works.
@@ -163,7 +159,7 @@ describe("SubprocessTransport — failure surfaces", () => {
  * containment, because the child runs on this process's uid and can read
  * this process's environ (`/proc/<ppid>/environ`) whatever we pass it.
  * The boundary lives in the spawner — see
- * `runtime-pi/sidecar/integration-runtime-adapter-process.ts`.
+ * `sandbox/sidecar/integration-runtime-adapter-process.ts`.
  */
 describe("SubprocessTransport — env hygiene (allowlist on what is handed over)", () => {
   it("does NOT propagate non-allowlisted env vars to the subprocess", async () => {
@@ -235,8 +231,7 @@ describe("SubprocessTransport — rate limits", () => {
     const transport = spawnTransport({
       onStderrLine: (line) => stderrLines.push(line),
     });
-    const client = new Client({ name: "test", version: "0.0.0" });
-    await client.connect(transport);
+    const client = await connectMcpClient(transport);
     try {
       // The fixture floods 1000 stderr lines; the transport's
       // rate-limiter will shed some. We just assert at least one was
@@ -252,4 +247,55 @@ describe("SubprocessTransport — rate limits", () => {
       await client.close();
     }
   });
+});
+
+describe("SubprocessTransport — an answer over the line cap", () => {
+  /**
+   * A stdio server whose `big` tool answers `size` characters, its id first (as Python's SDK
+   * writes it) or last (as the TypeScript SDK does), and whose `small` tool answers "ok".
+   */
+  const server = (idFirst: boolean) => `
+for await (const line of console) {
+  const msg = JSON.parse(line);
+  if (msg.id === undefined) continue;
+  const send = (result) => {
+    const body = ${idFirst}
+      ? { jsonrpc: "2.0", id: msg.id, result }
+      : { result, jsonrpc: "2.0", id: msg.id };
+    process.stdout.write(JSON.stringify(body) + "\\n");
+  };
+  if (msg.method === "initialize") {
+    send({ protocolVersion: msg.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "big", version: "1" } });
+  } else if (msg.method === "tools/list") {
+    send({ tools: [{ name: "big", inputSchema: { type: "object" } }, { name: "small", inputSchema: { type: "object" } }] });
+  } else if (msg.method === "tools/call") {
+    const text = msg.params.name === "big" ? "x".repeat(msg.params.arguments.size) : "ok";
+    send({ content: [{ type: "text", text }] });
+  }
+}
+`;
+
+  for (const idFirst of [true, false]) {
+    for (const size of [4 * 1024, 512 * 1024]) {
+      it(`answers the call an error at once (${size} characters, id ${idFirst ? "first" : "last"}), and the next call works`, async () => {
+        const transport = new SubprocessTransport({
+          command: "bun",
+          args: ["-e", server(idFirst)],
+          maxLineBytes: 1024,
+        });
+        const client = await connectMcpClient(transport);
+        try {
+          const started = Date.now();
+          await expect(
+            client.callTool({ name: "big", arguments: { size } }, { timeoutMs: 30_000 }),
+          ).rejects.toThrow("exceeds the 1024-byte message cap");
+          expect(Date.now() - started).toBeLessThan(5_000);
+          const small = await client.callTool({ name: "small", arguments: {} });
+          expect(small.content).toEqual([{ type: "text", text: "ok" }]);
+        } finally {
+          await client.close();
+        }
+      });
+    }
+  }
 });

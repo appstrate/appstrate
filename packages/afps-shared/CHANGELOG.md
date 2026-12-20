@@ -16,6 +16,12 @@ consumer's publish rather than the first user's `npm install`.
 
 ### Added
 
+- **`mcpNamespaceSlot(requested, held)`** (`mcp-naming`): the namespace a run's host gives an
+  upstream registered under `requested` (its integration id), given the namespaces earlier
+  registrations hold: the one the id already holds, so its other connections and its `api_call`
+  share it, else its normalised form with the first free `_2`…`_999` suffix. The sidecar's
+  `McpHost` and a run hosted in the API process allocate through it, so both expose the same
+  tool names for the same plan.
 - **`parseUpstreamProxyUrl(raw)`** (`upstream-proxy`): parses the instance's upstream egress
   proxy (`PROXY_URL`, `http://[user:pass@]host[:port]` only) into its host, port, origin and
   `Basic` `Proxy-Authorization`, or a refusal reason that never quotes the value. The

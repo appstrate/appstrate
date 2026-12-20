@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { UIMessage } from "ai";
+import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { INLINE_RUN_HINT, type TurnPdfInput } from "./native-pdf.ts";
 import type { ChatAttachmentRead, ChatAttachmentContent } from "@appstrate/core/chat-contract";
 import { isRasterImageMime } from "@appstrate/core/mime";
@@ -34,8 +34,11 @@ export const ATTACHMENT_IMAGE_BUDGET_BYTES =
 const RECENT_USER_MESSAGES = 3;
 
 /** Rebuild recent image inputs from their ACL-checked files, newest turn first. */
+type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
+type FilePart = Extract<UserEntry["parts"][number], { type: "file" }>;
+
 export async function loadAttachmentImages(
-  messages: readonly UIMessage[],
+  messages: readonly Pick<UserEntry, "id" | "parts" | "kind" | "role">[],
   read: (uri: string, maxBytes: number) => Promise<ChatAttachmentContent | null>,
   signal: AbortSignal,
 ): Promise<AttachmentImages> {
@@ -52,7 +55,7 @@ export async function loadAttachmentImages(
     turns++;
     const uris = new Set(
       message.parts.flatMap((part) =>
-        part.type === "file" && isRasterImageMime(part.mediaType) ? [part.url] : [],
+        part.type === "file" && isRasterImageMime(part.mime_type) ? [part.uri] : [],
       ),
     );
     const images = new Map<string, PiImageContent>();
@@ -88,16 +91,17 @@ export type ReadAttachment = (
  * with the durable pointer, which checks the caller's current permissions again.
  */
 export async function readPromptPdfs(
-  message: UIMessage | undefined,
+  parts: readonly UserEntry["parts"][number][],
   pdfInput: TurnPdfInput,
   read: ReadAttachment | undefined,
   signal: AbortSignal,
 ): Promise<Map<string, string>> {
   const receipts = new Map<string, string>();
-  if (message?.role !== "user") return receipts;
-  for (const part of message.parts) {
-    if (part.type !== "file" || part.mediaType !== "application/pdf" || receipts.has(part.url))
-      continue;
+  const pdfs = parts.filter(
+    (part): part is FilePart => part.type === "file" && part.mime_type === "application/pdf",
+  );
+  for (const part of pdfs) {
+    if (receipts.has(part.uri)) continue;
     signal.throwIfAborted();
     let note = `PDF content unavailable (unreadable or over the inline limit). ${INLINE_RUN_HINT}`;
     // A model that reads no PDF says so for every one; the per-message cap applies only when it does.
@@ -107,14 +111,14 @@ export async function readPromptPdfs(
       note = `PDF omitted: at most ${FILES_PER_KIND_PER_MESSAGE} per message. ${INLINE_RUN_HINT}`;
     } else if (read) {
       try {
-        const file = await read(part.url, {
+        const file = await read(part.uri, {
           kind: "pdf",
           maxBytes: RESOURCE_BLOB_MAX_BYTES,
           signal,
         });
         if (file) {
           const pdf = pdfInput.add({
-            name: part.filename ?? "attachment.pdf",
+            name: part.name ?? "attachment.pdf",
             data: Buffer.from(file.bytes).toString("base64"),
           });
           note = "reference" in pdf ? pdf.reference : pdf.note;
@@ -126,7 +130,7 @@ export async function readPromptPdfs(
         });
       }
     }
-    receipts.set(part.url, note);
+    receipts.set(part.uri, note);
   }
   return receipts;
 }

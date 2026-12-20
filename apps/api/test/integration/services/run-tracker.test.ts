@@ -177,6 +177,14 @@ describe("waitForInFlight", () => {
     expect(result).toBe(false);
   });
 
+  it("does not wait for the runs it is told are parked at the closed run gate", async () => {
+    trackAndRecord("run_wait-parked");
+    const started = Date.now();
+    expect(await waitForInFlight(5_000, () => ["run_wait-parked"])).toBe(true);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(await waitForInFlight(100, () => [])).toBe(false);
+  });
+
   it("returns true once all runs are untracked before timeout", async () => {
     trackAndRecord("run_wait-drain");
 

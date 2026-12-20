@@ -17,15 +17,22 @@ const AGENT_CONFIGURATION_SECTIONS = [
 export interface AgentDeclares {
   integrations: boolean;
   inputs: boolean;
+  /** The agent runs in a sandbox (`GET …/run-size` `sandboxed`): the run size sizes it. */
+  sandboxed: boolean;
 }
 
-export function agentDeclares(detail: {
-  dependencies: { integrations: readonly unknown[] };
-  input: Parameters<typeof hasInputFields>[0];
-}): AgentDeclares {
+/** `sandboxed`: the server's answer, true until it is known. */
+export function agentDeclares(
+  detail: {
+    dependencies: { integrations: readonly unknown[] };
+    input: Parameters<typeof hasInputFields>[0];
+  },
+  sandboxed: boolean,
+): AgentDeclares {
   return {
     integrations: detail.dependencies.integrations.length > 0,
     inputs: hasInputFields(detail.input),
+    sandboxed,
   };
 }
 
@@ -33,7 +40,8 @@ export function agentConfigurationSections(declares: AgentDeclares) {
   return AGENT_CONFIGURATION_SECTIONS.filter(
     (item) =>
       (item.id !== "connections" || declares.integrations) &&
-      (item.id !== "inputs" || declares.inputs),
+      (item.id !== "inputs" || declares.inputs) &&
+      (item.id !== "size" || declares.sandboxed),
   );
 }
 

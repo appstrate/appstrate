@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The run MCP server (`services/run-tools-mcp.ts`) on its two mounts:
- * `POST /internal/mcp` (run token) and `POST /api/runs/{id}/mcp` (the run's
- * sink signature, remote runs only).
+ * The run MCP server (`services/run-tools-mcp.ts`): what each `@appstrate/platform`
+ * tool does, and its mount `POST /api/runs/{id}/mcp` (the run's sink signature,
+ * remote runs only).
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -11,17 +11,19 @@ import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { encrypt } from "@appstrate/connect";
+import { createMcpHttpClient } from "@appstrate/mcp-transport";
 import { sign } from "@appstrate/afps-runtime/events";
 import {
   notifications,
   organizationMembers,
   packagePersistence,
   packages,
-  runLogs,
   runs,
 } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { truncateAll } from "../../helpers/db.ts";
+import { runTranscript, runTranscriptRows } from "../../helpers/transcript.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../helpers/mcp.ts";
 import {
@@ -38,20 +40,33 @@ import {
 } from "../../../src/services/state/package-persistence.ts";
 import { signRunToken } from "../../../src/lib/run-token.ts";
 import { errorHandler } from "../../../src/middleware/error-handler.ts";
-import { createInternalRouter } from "../../../src/routes/internal.ts";
 import { createRunsEventsRouter } from "../../../src/routes/runs-events.ts";
 import type { AppEnv } from "../../../src/types/index.ts";
+import { verifyRunToken } from "../../../src/lib/verify-run-token.ts";
+import { serveRunMcp } from "../../../src/services/run-tools-mcp.ts";
 
 const app = getTestApp();
 
-/** Both mounts with a budget of 2 requests a minute, so a test reaches 429 on its third call. */
+/** The remote mount with a budget of 2 requests a minute, so a test reaches 429 on its third call. */
 function limitedApp(): Hono<AppEnv> {
   const limited = new Hono<AppEnv>();
   limited.onError(errorHandler);
-  limited.route("/internal", createInternalRouter(2));
   limited.route("/api", createRunsEventsRouter(2));
   return limited;
 }
+
+/**
+ * The run MCP server behind a run token, for the tests of what each tool does with a platform
+ * run: the server is the remote mount's (`serveRunMcp`), the run named by its token. Neither door
+ * is under test through it: the remote mount has its own describe below.
+ */
+const TOOLS_PATH = "/run-mcp";
+const toolsApp = new Hono<AppEnv>();
+toolsApp.onError(errorHandler);
+toolsApp.post(TOOLS_PATH, async (c) => {
+  const { runId, run } = await verifyRunToken(c);
+  return serveRunMcp(c, { ...run, id: runId });
+});
 
 interface ToolResult {
   structuredContent?: Record<string, unknown>;
@@ -67,7 +82,7 @@ async function rpc(
   headers: HeadersFor,
   method: string,
   params: Record<string, unknown> = {},
-  target: Hono<AppEnv> = app,
+  target: Hono<AppEnv> = path === TOOLS_PATH ? toolsApp : app,
 ): Promise<{ status: number; envelope: JsonRpcEnvelope & { code?: string } }> {
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });
   const res = await target.request(path, {
@@ -112,7 +127,7 @@ describe("run MCP server", () => {
     await seedAgent({ id: pkgId, orgId: ctx.orgId, createdBy: ctx.user.id });
   });
 
-  const path = "/internal/mcp";
+  const path = TOOLS_PATH;
   const bearer = (runId: string) => ({ Authorization: `Bearer ${signRunToken(runId)}` });
 
   function seedRunningRun(overrides: Partial<Parameters<typeof seedRun>[0]> = {}) {
@@ -126,35 +141,7 @@ describe("run MCP server", () => {
     });
   }
 
-  describe("POST /internal/mcp", () => {
-    it("returns 401 without a run token", async () => {
-      const { status } = await rpc(path, {}, "tools/list");
-      expect(status).toBe(401);
-    });
-
-    it("returns 401 with a forged run token", async () => {
-      const run = await seedRunningRun();
-      const forged = `${run.id}.${"0".repeat(64)}`;
-      const { status } = await rpc(path, { Authorization: `Bearer ${forged}` }, "tools/list");
-      expect(status).toBe(401);
-    });
-
-    it("accepts a lowercase `bearer` scheme on the run token", async () => {
-      const run = await seedRunningRun();
-      const { status } = await rpc(
-        path,
-        { Authorization: `bearer ${signRunToken(run.id)}` },
-        "tools/list",
-      );
-      expect(status).toBe(200);
-    });
-
-    it("returns 403 when the run is not running", async () => {
-      const done = await seedRunningRun({ status: "success" });
-      const { status } = await rpc(path, bearer(done.id), "tools/list");
-      expect(status).toBe(403);
-    });
-
+  describe("the platform tools", () => {
     // The shipped manifest is the catalog an author selects from; the server is what a run
     // gets. Neither may name a tool the other does not.
     it("lists exactly the tools the shipped `@appstrate/platform` manifest declares", async () => {
@@ -189,21 +176,20 @@ describe("run MCP server", () => {
       }
     });
 
-    it("`log` appends a progress run log at call time", async () => {
+    it("`log` appends a `log` step at call time", async () => {
       const run = await seedRunningRun();
       const result = await callTool(path, bearer(run.id), "log", {
         level: "warn",
         message: "halfway there",
       });
       expect(result.isError).toBeUndefined();
-      const rows = await db.select().from(runLogs).where(eq(runLogs.runId, run.id));
+      const rows = await runTranscriptRows(run.id);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
         orgId: ctx.orgId,
-        type: "progress",
-        event: "log",
-        message: "halfway there",
-        level: "warn",
+        turnId: run.id,
+        kind: "step",
+        entry: { kind: "step", type: "log", level: "warn", data: { message: "halfway there" } },
       });
     });
 
@@ -221,33 +207,10 @@ describe("run MCP server", () => {
         expect(result.isError).toBe(true);
         expect(result.content[0]!.text).toContain(`${tool}: invalid arguments`);
       }
-      expect(await db.select().from(runLogs).where(eq(runLogs.runId, run.id))).toHaveLength(0);
+      expect(await runTranscript(run.id)).toHaveLength(0);
       expect(
         await db.select().from(packagePersistence).where(eq(packagePersistence.runId, run.id)),
       ).toHaveLength(0);
-    });
-
-    it("refuses a JSON-RPC batch with 400 `-32600`", async () => {
-      const run = await seedRunningRun();
-      const message = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
-      const res = await app.request(path, {
-        method: "POST",
-        headers: {
-          ...bearer(run.id),
-          "content-type": "application/json",
-          Accept: MCP_ACCEPT,
-        },
-        body: JSON.stringify([message, { ...message, id: 2 }]),
-      });
-      expect(res.status).toBe(400);
-      const envelope = (await res.json()) as JsonRpcEnvelope;
-      expect(envelope.error?.code).toBe(-32600);
-    });
-
-    it("answers 405 with `Allow: POST` to a GET", async () => {
-      const res = await app.request(path, { method: "GET", headers: { Accept: MCP_ACCEPT } });
-      expect(res.status).toBe(405);
-      expect(res.headers.get("Allow")).toBe("POST");
     });
 
     it("`note` and `pin` write at call time, in the run's org, space and actor", async () => {
@@ -305,8 +268,8 @@ describe("run MCP server", () => {
       expect(memories.map((r) => r.spaceId)).toEqual([space.id, space.id]);
       const sent = await db.select().from(notifications).where(eq(notifications.runId, run.id));
       expect(sent.map((r) => r.spaceId)).toEqual([space.id]);
-      // A run log has no space column: it belongs to the run, which lives in that space.
-      expect(await db.select().from(runLogs).where(eq(runLogs.runId, run.id))).toHaveLength(1);
+      // A transcript entry has no space column: it belongs to the run, which lives in that space.
+      expect(await runTranscript(run.id)).toHaveLength(1);
 
       const history = await callTool(path, bearer(run.id), "run_history", {
         fields: ["checkpoint"],
@@ -720,24 +683,6 @@ describe("run MCP server", () => {
       };
       expect(body.data).toEqual([expect.objectContaining({ id: first.id, checkpoint: safe })]);
     });
-
-    it("answers 429 past the per-minute budget of one run", async () => {
-      const run = await seedRunningRun();
-      const limited = limitedApp();
-      for (let i = 0; i < 2; i++) {
-        expect((await rpc(path, bearer(run.id), "tools/list", {}, limited)).status).toBe(200);
-      }
-      expect((await rpc(path, bearer(run.id), "tools/list", {}, limited)).status).toBe(429);
-    });
-
-    it("keeps one budget per run: another run is served after one hits 429", async () => {
-      const run = await seedRunningRun();
-      const other = await seedRunningRun();
-      const limited = limitedApp();
-      for (let i = 0; i < 3; i++) await rpc(path, bearer(run.id), "tools/list", {}, limited);
-      expect((await rpc(path, bearer(run.id), "tools/list", {}, limited)).status).toBe(429);
-      expect((await rpc(path, bearer(other.id), "tools/list", {}, limited)).status).toBe(200);
-    });
   });
 
   describe("`notify`", () => {
@@ -873,6 +818,7 @@ describe("run MCP server", () => {
           "webhook-id": headers["webhook-id"],
           "webhook-timestamp": headers["webhook-timestamp"],
           "webhook-signature": headers["webhook-signature"],
+          ...RUNNER_PROTOCOL_HEADERS,
         };
       };
 
@@ -892,8 +838,7 @@ describe("run MCP server", () => {
         message: "from the CLI",
       });
       expect(result.isError).toBeUndefined();
-      const rows = await db.select().from(runLogs).where(eq(runLogs.runId, run.id));
-      expect(rows.map((r) => r.message)).toEqual(["from the CLI"]);
+      expect(await runTranscript(run.id)).toMatchObject([{ data: { message: "from the CLI" } }]);
 
       await callTool(path(run.id), signed(SECRET), "note", { content: "CLI fact" });
       const [memory] = await db
@@ -954,6 +899,26 @@ describe("run MCP server", () => {
       expect(res.status).toBe(400);
       const envelope = (await res.json()) as JsonRpcEnvelope;
       expect(envelope.error?.code).toBe(-32600);
+    });
+
+    it("serves a 2026-07-28 client", async () => {
+      const run = await seedRemoteRun();
+      const client = await createMcpHttpClient(`http://localhost${path(run.id)}`, {
+        fetch: (async (_input: URL | string, init?: RequestInit) => {
+          const body = typeof init?.body === "string" ? init.body : "";
+          const headers = new Headers(init?.headers);
+          for (const [name, value] of Object.entries(signed(SECRET)(body))) {
+            headers.set(name, value);
+          }
+          return app.request(path(run.id), { ...init, headers });
+        }) as typeof fetch,
+      });
+      try {
+        expect(client.getProtocol()?.era).toBe("modern");
+        expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("log");
+      } finally {
+        await client.close();
+      }
     });
 
     it("returns 401 without signature headers", async () => {
