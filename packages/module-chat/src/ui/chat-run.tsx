@@ -4,10 +4,9 @@
  * A run the conversation launched, as the thread draws it: the shared nested run
  * (`NestedRunBlock`, its transcript unfolding under it), with what the chat says of it. Its live
  * status (the run's own stream, `useRunStatus`), the agent's name and glyph, the run page's link,
- * the files it produced under it, re-read each time its transcript announces one (the one file of
- * a run the user watched end opens by itself),
- * the spark while the turn waits on it, the context panel's reveal anchor. A live run the reader
- * may not read says so rather than running forever.
+ * the files it produced under it, re-read each time its transcript announces one (a file opens
+ * only when the reader clicks it), the spark while the turn waits on it, the context panel's
+ * reveal anchor. A live run the reader may not read says so rather than running forever.
  */
 
 import * as React from "react";
@@ -21,14 +20,11 @@ import { useCanIn, useChatHost } from "./runtime-context.ts";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
 import { runReadAccess, useRunStatus } from "./use-run-status.ts";
 import {
-  autoPresentFile,
   extractRunFiles,
-  isRunAutoPresentEligible,
   mergeRunFiles,
   runStatusLineKey,
   type ChatRunFile,
 } from "./run-events.ts";
-import { callPhase } from "./chat-call.ts";
 import { FileAttachment } from "./file-attachment.tsx";
 import { AgentGlyph } from "./agent-glyph.tsx";
 import { useKnownAgent } from "./use-chat-commands.ts";
@@ -59,7 +55,7 @@ export function ChatRunBlock({
   waitedOn: boolean;
 }) {
   const { item, call } = props;
-  const { t, openFile, runHref } = useChatHost();
+  const { t, runHref } = useChatHost();
   const canIn = useCanIn();
   const runId = call.runId ?? undefined;
   const { spaceId } = call;
@@ -81,22 +77,6 @@ export function ChatRunBlock({
     () => mergeRunFiles(initialFiles, live.producedFiles),
     [initialFiles, live.producedFiles],
   );
-
-  // A run that mounted settled belongs to history: never let old runs fight over the panel. One
-  // the reader watched end opens its one file, once.
-  const [autoPresentEligible] = React.useState(() =>
-    isRunAutoPresentEligible(callPhase(item), call.status),
-  );
-  const presented = React.useMemo(
-    () => autoPresentFile({ files, status, sweepDone: live.sweepDone }),
-    [files, status, live.sweepDone],
-  );
-  const hasPresented = React.useRef(false);
-  React.useEffect(() => {
-    if (!autoPresentEligible || !runId || !presented || hasPresented.current) return;
-    hasPresented.current = true;
-    openFile({ id: presented.id, name: presented.name, ...(spaceId && { spaceId }) });
-  }, [autoPresentEligible, openFile, presented, runId, spaceId]);
 
   const agent = useKnownAgent(live.packageId ? { packageId: live.packageId, spaceId } : undefined);
   const title = agent?.title ?? label ?? t("run.fallbackLabel");

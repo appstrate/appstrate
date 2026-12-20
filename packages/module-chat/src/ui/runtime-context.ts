@@ -131,10 +131,9 @@ export function useSelectConversation(): SelectConversation | null {
 }
 
 /**
- * Presents a file through the host's in-app viewer. The same small interface
- * serves direct clicks and the automatic presentation of a run's single produced
- * file. The host does not need to know why it was called: both interactions
- * select the file in the same conversation context panel.
+ * Presents a file through the host's in-app viewer, in the conversation context panel, when the
+ * reader clicks one of the chat's files. The chat never calls it on its own: a run's produced
+ * files are listed, and the reader picks.
  *
  * The module owns no preview component — dependency direction is web →
  * module-chat, so the host injects an opener and the chat delegates to it.

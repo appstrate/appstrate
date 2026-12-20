@@ -35,10 +35,9 @@ import { unwrapMcpResult } from "@appstrate/core/mcp-result";
  * A line mounted with a TERMINAL `initialStatus` (a `run_and_wait` result, or a
  * reopened conversation whose launch call carries the final status) has nothing
  * to tail: the run will never emit another `run_update`, and a stream would
- * only cost a connection and a duplicate `/api/files` read on the snapshot frame. Without a tail the
- * one-shot `/api/runs/:id` read owns the completion signal (it handles
- * `!willTail && terminal`), so the evidence rule (`shouldRaiseSweepDone`) is
- * the same either way.
+ * only cost a connection and a duplicate `/api/files` read on the snapshot frame. Without a tail
+ * the one-shot `/api/runs/:id` read fires the produced-file read instead (it handles
+ * `!willTail && terminal`).
  *
  * `hasSseContext` is "an SSE URL could be built" (the org and space are known).
  */
@@ -47,18 +46,6 @@ export function shouldOpenLiveTail(args: {
   hasSseContext: boolean;
 }): boolean {
   return args.hasSseContext && !isTerminalRunStatus(args.initialStatus);
-}
-
-/**
- * Automatic artefacts belong to a call that mounted live, never to completed
- * history. Capture this result once at line mount; later phase changes must not
- * revoke a live line's eligibility before its final file event arrives.
- */
-export function isRunAutoPresentEligible(
-  phase: "pending" | "running" | "success" | "error",
-  initialStatus: string | null | undefined,
-): boolean {
-  return (phase === "pending" || phase === "running") && !isTerminalRunStatus(initialStatus);
 }
 
 /**
@@ -198,10 +185,8 @@ export interface ChatRunFile {
  * Display name AND download filename for a file that carries none. The sink
  * writes `name: null` whenever the emitter omitted it
  * (`appstrate-event-sink.ts` → `file.published`), so a nameless frame is
- * reachable, not hypothetical. Dropping such a frame would be the worse
- * failure by far: the count of produced files IS the auto-present rule, so one
- * missing file turns a two-file run into a single-file run and opens the wrong
- * thing. A chip with a generic label still opens, still downloads, and — once
+ * reachable, not hypothetical. Dropping such a frame would hide a file the run
+ * produced. A chip with a generic label still opens, still downloads, and — once
  * the run is terminal — is relabelled by the authoritative `/api/files` read.
  *
  * Attachments, run results and the model-facing file reference use the same fallback.
@@ -267,12 +252,8 @@ interface ProducedFileList {
    * The server holds rows beyond this page (`hasMore` on the list envelope).
    * The route clamps `limit` to 100 and exposes no cursor field — paging is
    * `startingAfter=<last id>` — so a run that produced more than 100 files is
-   * silently truncated here unless the caller says so.
-   *
-   * This does NOT endanger the auto-present rule: a truncated page holds at
-   * least 100 entries, never exactly 1, so {@link autoPresentFile} answers
-   * `undefined` either way. It is a display concern only — do not build a
-   * pager for it.
+   * silently truncated here unless the caller says so. A display concern
+   * only — do not build a pager for it.
    */
   hasMore: boolean;
 }
@@ -283,11 +264,9 @@ interface ProducedFileList {
  * the AUTHORITATIVE set.
  *
  * Returns `undefined` — NOT an empty page — when `payload` is not a list
- * envelope at all (an error body, a truncated response, anything unparseable).
- * The two are opposite kinds of answer and the completion signal turns on
- * telling them apart: an envelope listing zero rows is a run that produced
- * nothing, which is a complete answer; a body that is not an envelope is no
- * answer at all. See {@link shouldRaiseSweepDone}.
+ * envelope at all (an error body, a truncated response, anything unparseable):
+ * an envelope listing zero rows is a run that produced nothing, a body that is
+ * not an envelope is no answer at all.
  *
  * Which rows count is `isFileProducedByRun` (`@appstrate/core/file-uri`), the
  * one predicate the run page's Outcome pane and the server-side
@@ -310,69 +289,6 @@ export function producedFilesFromFileList(
     if (file) out.push(file);
   }
   return { files: out, hasMore: envelope?.hasMore === true };
-}
-
-/**
- * How one of the reads the completion signal depends on turned out.
- * `"not-attempted"` is not a failure: it says this settle path never claimed
- * that read in the first place.
- */
-export type SweepRead = "ok" | "failed" | "not-attempted";
-
-/**
- * Should `sweepDone` — "this run's produced-file set is complete and
- * trustworthy" — be raised, given how the reads that back the claim turned out?
- *
- * The invariant, and the whole reason this is a function and not an inlined
- * `finally`: **no evidence, no flag; and no flag means nothing is presented,
- * never an error and never a spinner.** A read that merely FINISHED is not
- * evidence: a swallowed 500 from `/api/files` raising it would open the first
- * of a two-file run's files.
- *
- *  - `status` must be terminal: `sweepDone` says the read finished, the status
- *    says the run is over. Both are required.
- *  - `producedFileRead` must be `"ok"`: the response was 2xx AND the payload
- *    parsed as the list envelope. An envelope listing ZERO files IS `"ok"` —
- *    a run that produced nothing is a legitimate, complete answer.
- */
-export function shouldRaiseSweepDone(args: {
-  status: string | null | undefined;
-  producedFileRead: SweepRead;
-}): boolean {
-  return isTerminalRunStatus(args.status) && args.producedFileRead === "ok";
-}
-
-/**
- * The derived auto-present rule. Nothing the agent declares takes
- * part in it: the run either produced exactly ONE file — which is then opened
- * for the user — or it did not, and the line just lists what there is.
- *
- *  - 0 produced files  → nothing to present.
- *  - exactly 1         → that one.
- *  - N > 1             → nothing; the user picks from the chips.
- *
- * Gated on a SETTLED run because a run that publishes three files emits them one
- * at a time: a mid-stream count of 1 is not the final count, and opening on it
- * would auto-present the first of three.
- *
- * "Settled" is asserted by a POSITIVE signal, `sweepDone` — raised by
- * `useRunStatus` only after it has actually completed the authoritative
- * `GET /api/files` read of the run's produced-file set. The absence of a live tail is NOT that signal and
- * must not be used as one: the hook's `live` starts `false` and only turns true
- * on the SSE handshake, which loses a race against the two plain GETs the same
- * effect fires, and stays false forever when no SSE can be opened at all. Under
- * a `!live` gate both cases read as "settled" on a set nothing ever completed.
- *
- * Terminal status is still required on top: `sweepDone` says the read finished,
- * the status says the run is over.
- */
-export function autoPresentFile(args: {
-  files: readonly ChatRunFile[];
-  status: RunStatus | undefined;
-  sweepDone: boolean;
-}): ChatRunFile | undefined {
-  if (!isTerminalRunStatus(args.status) || !args.sweepDone) return undefined;
-  return args.files.length === 1 ? args.files[0] : undefined;
 }
 
 /**

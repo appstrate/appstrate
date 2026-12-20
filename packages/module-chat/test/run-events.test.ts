@@ -4,18 +4,15 @@ import { describe, expect, it } from "bun:test";
 import { runProducedFilesPath } from "@appstrate/core/run-and-wait-client";
 import { fileURLToPath } from "node:url";
 import {
-  autoPresentFile,
   requestInSpace,
   buildRunSseUrl,
   extractRunFiles,
-  isRunAutoPresentEligible,
   mergeRunFiles,
   orgSpaceFromHeaders,
   parseRunResource,
   parseRunUpdateFrame,
   producedFilesFromFileList,
   shouldOpenLiveTail,
-  shouldRaiseSweepDone,
   resolveAttachmentContent,
   runFailureMessage,
   runOutcomeText,
@@ -31,7 +28,7 @@ describe("shouldOpenLiveTail", () => {
 
   it("does not open the tail for a line mounted on a terminal status (negative control)", () => {
     // A `run_and_wait` result / reopened conversation: nothing more will be
-    // emitted, the one-shot `/api/runs/:id` read owns `sweepDone`.
+    // emitted, the one-shot `/api/runs/:id` read fires the produced-file read.
     expect(shouldOpenLiveTail({ initialStatus: "success", hasSseContext: true })).toBe(false);
     expect(shouldOpenLiveTail({ initialStatus: "failed", hasSseContext: true })).toBe(false);
     expect(shouldOpenLiveTail({ initialStatus: "timeout", hasSseContext: true })).toBe(false);
@@ -45,12 +42,7 @@ describe("shouldOpenLiveTail", () => {
 });
 
 describe("run-events helpers", () => {
-  it("keys a run's status line, and auto-presents only a run seen in flight", () => {
-    expect(isRunAutoPresentEligible("pending", "pending")).toBe(true);
-    expect(isRunAutoPresentEligible("running", "running")).toBe(true);
-    expect(isRunAutoPresentEligible("success", "success")).toBe(false);
-    expect(isRunAutoPresentEligible("running", "success")).toBe(false);
-
+  it("keys a run's status line", () => {
     // Keys, not sentences — the host translator renders them (no literal text
     // ships from this module).
     expect(runStatusLineKey("success")).toBe("run.status.success");
@@ -259,56 +251,6 @@ describe("run-events helpers", () => {
 });
 
 /**
- * The derived presentation rule (issue #1177). The count of files the run PRODUCED
- * is the whole rule — nothing the model says takes part in it.
- */
-describe("autoPresentFile", () => {
-  const file = (id: string): { id: string; uri: string; name: string } => ({
-    id,
-    uri: `appfile://${id}`,
-    name: `${id}.md`,
-  });
-  /** A settled run: terminal status, and the produced-file sweep completed. */
-  const settled = { status: "success" as const, sweepDone: true };
-
-  it("presents nothing when the run produced no file", () => {
-    expect(autoPresentFile({ files: [], ...settled })).toBeUndefined();
-  });
-
-  it("presents the single produced file, with nothing declared by the agent", () => {
-    expect(autoPresentFile({ files: [file("file_1")], ...settled })).toEqual(file("file_1"));
-  });
-
-  it("presents nothing when the run produced several files — the user picks", () => {
-    const three = [file("file_1"), file("file_2"), file("file_3")];
-    expect(autoPresentFile({ files: three, ...settled })).toBeUndefined();
-  });
-
-  it("waits for the run to settle: a mid-stream count of 1 is not the final count", () => {
-    // Same first file, four moments of the same run. Only the last one — the
-    // terminal status WITH the produced-file sweep completed — may present
-    // anything.
-    const one = [file("file_1")];
-    expect(autoPresentFile({ files: one, status: "running", sweepDone: false })).toBeUndefined();
-    expect(autoPresentFile({ files: one, status: undefined, sweepDone: false })).toBeUndefined();
-    // Terminal, but the sweep that would reveal files 2 and 3 has not landed.
-    // This is the window in which the one-shot `GET /runs/:id` answers
-    // `success` while the SSE is still handshaking: terminal alone is not "settled".
-    expect(autoPresentFile({ files: one, status: "success", sweepDone: false })).toBeUndefined();
-    expect(autoPresentFile({ files: one, status: "success", sweepDone: true })).toEqual(
-      file("file_1"),
-    );
-  });
-
-  it("still presents the single file of a run that failed", () => {
-    // A failed run that nonetheless published one file has a result to show.
-    expect(autoPresentFile({ files: [file("file_1")], status: "failed", sweepDone: true })).toEqual(
-      file("file_1"),
-    );
-  });
-});
-
-/**
  * The authoritative produced-file source (issue #1177 follow-up). The log
  * window is capped and ascending, so the end-of-run publication frames of a
  * chatty run fall outside it; `GET /api/files?runId=…` is the source that
@@ -337,9 +279,8 @@ describe("producedFilesFromFileList", () => {
 
   it("reports a truncated page instead of hiding it", () => {
     // The route clamps `limit` to 100 and answers `hasMore` with no cursor
-    // field. Discarding it would truncate a >100-file run's chips row silently.
-    // It never endangers the auto-present rule — a truncated page holds at
-    // least 100 rows, never exactly 1 — so surfacing it is the whole fix.
+    // field. Discarding it would truncate a >100-file run's chips row silently,
+    // so surfacing it is the whole fix.
     const payload = { object: "list", data: [row({ id: "file_a" })], hasMore: true };
     expect(producedFilesFromFileList(payload, "run_1")?.hasMore).toBe(true);
   });
@@ -347,9 +288,8 @@ describe("producedFilesFromFileList", () => {
   it("drops a file the run only CONSUMED, even though it is `agent_output`", () => {
     // `GET /api/files?runId=X` answers the run's whole container: a file
     // chained in from an earlier run via `appfile://` is listed here and still
-    // carries `purpose: "agent_output"` — it was produced by that earlier run.
-    // Counting it would make a one-file run look like a two-file run and
-    // silently switch the auto-present rule off.
+    // carries `purpose: "agent_output"` — it was produced by that earlier run,
+    // and listing it under this run would misattribute it.
     const payload = {
       data: [
         row({ id: "file_in", runId: "run_0" }),
@@ -362,11 +302,10 @@ describe("producedFilesFromFileList", () => {
     ]);
   });
 
-  it("answers `undefined` on a malformed or errored payload — no evidence at all", () => {
-    // Union-never-subtract: nothing is added to the line, which stays on its
-    // log-derived chips. And `undefined` is NOT an empty page: the completion
-    // signal turns on telling "the run produced nothing" apart from "the read
-    // did not answer" (see `shouldRaiseSweepDone`).
+  it("answers `undefined` on a malformed or errored payload", () => {
+    // Union-never-subtract: nothing is added to the line, which keeps the
+    // files it already lists. And `undefined` is NOT an empty page: "the run
+    // produced nothing" and "the read did not answer" stay distinct.
     expect(producedFilesFromFileList(undefined, "run_1")).toBeUndefined();
     expect(producedFilesFromFileList({ error: "boom" }, "run_1")).toBeUndefined();
     expect(producedFilesFromFileList({ data: "nope" }, "run_1")).toBeUndefined();
@@ -381,84 +320,27 @@ describe("producedFilesFromFileList", () => {
   });
 });
 
-/**
- * A publication frame with no name. The sink writes `name: null` whenever the
- * emitter omitted one (`appstrate-event-sink.ts` → `file.published`), so this
- * is a shape that exists on the wire, not a hypothetical.
- */
-/**
- * The completion signal the auto-present rule waits on.
- *
- * The decision itself — "given how the authoritative read and the log sweep
- * turned out, and the run status, may the flag be raised?" — is
- * `shouldRaiseSweepDone`, and it is tested here against real inputs, failures
- * included. Grepping the hook's SOURCE TEXT cannot pin it: such assertions pass
- * unchanged for a hook that swallows a 500 from `/api/files` and raises the flag anyway.
- */
-describe("shouldRaiseSweepDone", () => {
-  const settled = { status: "success", producedFileRead: "ok" } as const;
-
-  it("raises the flag when the run is over and the authoritative read answered", () => {
-    expect(shouldRaiseSweepDone(settled)).toBe(true);
-  });
-
-  it("refuses to settle when the authoritative read did not answer", () => {
-    // THE defect this rule exists for. `/api/files` answering 500 or 401 is an
-    // ordinary transient failure, and the read that swallowed it still
-    // "finished" — which is not the same as having produced evidence.
-    expect(shouldRaiseSweepDone({ ...settled, producedFileRead: "failed" })).toBe(false);
-    expect(shouldRaiseSweepDone({ ...settled, producedFileRead: "not-attempted" })).toBe(false);
-  });
-
-  it("never settles a run that is not over", () => {
-    // A mid-stream count of 1 is not the final count: a run publishing three
-    // files emits them one at a time.
-    expect(shouldRaiseSweepDone({ ...settled, status: "running" })).toBe(false);
-    expect(shouldRaiseSweepDone({ ...settled, status: undefined })).toBe(false);
-  });
-});
-
 const hook = await Bun.file(
   fileURLToPath(new URL("../src/ui/use-run-status.ts", import.meta.url)),
 ).text();
 
 /**
- * The two guards that survive as source-text greps. There is NO DOM harness in
- * this repo (no jsdom, no happy-dom, no testing-library), so `useRunStatus`
- * cannot be instantiated and these two facts have no other observer.
- *
- * Two different rules apply below, because the two cases are not the same kind
- * of assertion.
- *
- * A NEGATIVE grep ("this string is absent") is the honest one, and it is all
- * the first case uses: it fails on the thing coming back and cannot pass by
- * luck of formatting.
+ * A source-text guard. There is NO DOM harness in this repo (no jsdom, no
+ * happy-dom, no testing-library), so `useRunStatus` cannot be instantiated.
  *
  * A POSITIVE grep is admissible only when it claims REACHABILITY and nothing
- * more, with the invariant itself asserted directly beside it — which is the
- * exact shape of the second case: the `toContain` says only "the hook calls the
- * shared path builder", and what that builder must produce is then asserted on
- * its own return value, two lines down. A positive grep that carries the invariant itself
- * is inadmissible: pinning a whole unwrapped call expression breaks on a prettier rewrap and
- * passes for a call whose result is discarded, and a token already present elsewhere in the
- * file passes whatever the defect.
+ * more, with the invariant itself asserted directly beside it: the `toContain`
+ * says only "the hook calls the shared path builder", and what that builder
+ * must produce is then asserted on its own return value, two lines down.
  */
 describe("useRunStatus source guards", () => {
-  it("exposes no liveness flag anything could mistake for settlement", () => {
-    // A flag set on the SSE handshake loses the race against the two plain GETs fired in
-    // the same tick, and never flips when no SSE is opened. Nothing but a grep can see it.
-    expect(hook).not.toContain("setLive");
-    expect(hook).not.toContain("es.onopen");
-  });
-
   it("reads the produced-file set from the authoritative endpoint, filtered", () => {
     // Two halves, because neither alone can see the whole claim. The hook does
     // not spell the URL out — it and `fetchRunFiles` share one builder — so
     // the invariant itself is asserted directly on that builder, and only the
     // fact that the hook REACHES it stays a grep: without a DOM harness nothing
     // can observe the call. Dropping `purpose` (or the `runId` this list is
-    // keyed on) would list files the run merely CONSUMED and silently switch
-    // the auto-present rule off.
+    // keyed on) would list files the run merely CONSUMED as its own.
     expect(hook).toContain("runProducedFilesPath(runId)");
     const path = runProducedFilesPath("run_abc");
     expect(path).toContain("purpose=agent_output");
