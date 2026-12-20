@@ -8,10 +8,14 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
 import type { ModelProviderDefinition } from "@appstrate/core/module";
-import { registerModelProvider } from "../../src/services/model-providers/registry.ts";
+import {
+  registerModelProviders,
+  resetModelProviders,
+} from "../../src/services/model-providers/registry.ts";
 import { testModelConfig } from "../../src/services/org-models.ts";
 import { listServedModels } from "../../src/services/model-providers/model-listing.ts";
 import coreProvidersModule from "../../src/modules/core-providers/index.ts";
+import { seedTestModelProviders } from "../helpers/model-providers.ts";
 
 // Pi's OpenCode Go records back the featured ids.
 const CATALOG = "opencode-go";
@@ -50,8 +54,15 @@ let server: ReturnType<typeof Bun.serve>;
 let baseUrl: string;
 
 beforeAll(() => {
-  registerModelProvider(def(PUBLIC_ID, { publicModelListing: true }));
-  registerModelProvider(def(PRIVATE_ID, {}));
+  // Two providers of one family register only beside that family's own provider, so this file
+  // registers it: its registry holds what it reads, whichever file ran before it.
+  const coreProviders = coreProvidersModule.modelProviders!() as ModelProviderDefinition[];
+  resetModelProviders();
+  registerModelProviders([
+    coreProviders.find((p) => p.providerId === CATALOG)!,
+    def(PUBLIC_ID, { publicModelListing: true }),
+    def(PRIVATE_ID, {}),
+  ]);
   server = Bun.serve({
     port: 0,
     fetch: async (req) => {
@@ -72,6 +83,7 @@ beforeAll(() => {
 });
 
 afterAll(async () => {
+  seedTestModelProviders();
   await server.stop(true);
 });
 
