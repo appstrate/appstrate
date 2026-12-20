@@ -23,7 +23,7 @@
  */
 
 import { describeModelFailure } from "@appstrate/core/model-error";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, type RunResultPayload } from "@appstrate/db/schema";
 import { TERMINAL_RUN_EVENT_TYPES } from "@appstrate/db/run-status";
@@ -35,7 +35,7 @@ import {
   type TerminalRunResult,
 } from "@appstrate/afps-runtime/runner";
 import { getErrorMessage } from "@appstrate/core/errors";
-import type { TerminalRunStatus } from "@appstrate/core/run-status";
+import { activeRunStatusValues, type TerminalRunStatus } from "@appstrate/core/run-status";
 import { logger } from "../lib/logger.ts";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { rowValueErrorCode, type Tx } from "../lib/db-helpers.ts";
@@ -48,10 +48,13 @@ import {
   recordRunTerminal,
   recordFilePartialPublication,
 } from "@appstrate/core/telemetry";
-import { persistRunEvent, writeRunnerLedgerRow } from "./run-launcher/appstrate-event-sink.ts";
+import {
+  persistRunEvent,
+  runUsageSnapshot,
+  writeRunnerLedgerRow,
+} from "./run-launcher/appstrate-event-sink.ts";
 import { awaitRunProxyMetering } from "./llm-proxy/metering.ts";
 import {
-  updateRun,
   computeRunSpend,
   isServedByLlmProxy,
   readIntegrationsUnbound,
@@ -934,7 +937,11 @@ async function persistEventAndAdvance(
   // event's CAS would tolerate without retrying the dropped one.
   const scope = { orgId: run.orgId, spaceId: run.spaceId };
   const firstEvent = run.lastEventSequence === 0;
-  const claim = (write: (tx: Tx) => Promise<unknown>) =>
+  // The claim is the transaction's ONE write of the run row, so it carries everything the event
+  // changes there. Postgres re-checks every foreign key of a row its own transaction already
+  // wrote: a second UPDATE would wait, holding the run, for a row the run references (its
+  // launcher, its model credential), whose deletion waits for the run to clear the reference.
+  const claim = (write: (tx: Tx) => Promise<unknown>, usage: TokenUsage | null = null) =>
     db.transaction(async (tx) => {
       const rows = await tx
         .update(runs)
@@ -943,36 +950,42 @@ async function persistEventAndAdvance(
         // close the sink between that read and this commit. Putting the
         // closure check inside the CAS WHERE makes a lost race a no-op —
         // a closed run can never gain new events or be flipped back to
-        // `running` by the firstEvent branch below.
-        .set({ lastEventSequence: sequence, lastHeartbeatAt: new Date() })
+        // `running`.
+        .set({
+          lastEventSequence: sequence,
+          lastHeartbeatAt: new Date(),
+          // No runner emits `run.started`, so the first ingested sequence flips
+          // pending → running regardless of type. Terminal status is owned by
+          // finalizeRun and never left, as in `updateRun`.
+          ...(firstEvent
+            ? {
+                status: sql`CASE WHEN ${inArray(runs.status, [...activeRunStatusValues])}
+                  THEN 'running'::run_status ELSE ${runs.status} END`,
+              }
+            : {}),
+          ...(usage ? { tokenUsage: usage } : {}),
+        })
         .where(and(eq(runs.id, run.id), isNull(runs.sinkClosedAt), predicate))
         .returning({ id: runs.id });
       if (rows.length === 0) return false;
 
       await write(tx);
-
-      // No runner emits `run.started`, so flip status → running on the
-      // first ingested sequence regardless of type. Terminal status is
-      // owned by finalizeRun. (`updateRun` additionally enforces the
-      // monotone status invariant — a terminal run can never re-enter
-      // `running` even from paths that bypass this CAS.)
-      if (firstEvent) {
-        await updateRun(scope, run.id, { status: "running" }, tx);
-      }
       return true;
     });
 
   let claimed: boolean;
   try {
-    claimed = await claim((tx) =>
-      persistRunEvent(tx, scope, run.id, event, {
-        writeLedger: true,
-        modelSource: run.modelSource,
-        payerUserId: run.payerUserId,
-        modelCredentialId: run.modelCredentialId,
-        inferenceRoute: run.inferenceRoute,
-        modelCost: run.modelCost,
-      }),
+    claimed = await claim(
+      (tx) =>
+        persistRunEvent(tx, scope, run.id, event, {
+          writeLedger: true,
+          modelSource: run.modelSource,
+          payerUserId: run.payerUserId,
+          modelCredentialId: run.modelCredentialId,
+          inferenceRoute: run.inferenceRoute,
+          modelCost: run.modelCost,
+        }),
+      runUsageSnapshot(event),
     );
   } catch (err) {
     // A row-value failure (22xxx/23514) replays identically and would wedge the stream:

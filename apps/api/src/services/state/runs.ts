@@ -1014,17 +1014,8 @@ export async function createFailedRun(
 export async function updateRun(
   scope: SpaceScope,
   id: string,
-  updates: {
-    status?: string;
-    tokenUsage?: Record<string, unknown>;
-  },
-  executor: Db = db,
+  updates: { status: RunStatus },
 ): Promise<boolean> {
-  const set: Record<string, unknown> = {};
-
-  if (updates.status !== undefined) set.status = updates.status;
-  if (updates.tokenUsage !== undefined) set.tokenUsage = updates.tokenUsage;
-
   // Monotone status invariant, enforced in the WHERE (not read-then-write):
   // a run that reached a terminal status (success|failed|timeout|cancelled)
   // can never be flipped back to an active one. Without this guard a late
@@ -1032,16 +1023,13 @@ export async function updateRun(
   // a finished run. Terminal → terminal updates stay allowed; only updates
   // that SET an active status are constrained to rows still active.
   const extra: SQL[] = [eq(runs.id, id)];
-  if (
-    updates.status !== undefined &&
-    (activeRunStatusValues as readonly string[]).includes(updates.status)
-  ) {
+  if (ACTIVE_RUN_STATUSES.has(updates.status)) {
     extra.push(inArray(runs.status, [...activeRunStatusValues]));
   }
 
-  const written = await executor
+  const written = await db
     .update(runs)
-    .set(set)
+    .set({ status: updates.status })
     .where(
       scopedWhere(runs, {
         orgId: scope.orgId,
