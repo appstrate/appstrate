@@ -13,7 +13,7 @@ This is the single instruction file for this directory: every coding agent reads
 > - Run cost tracking → `docs/architecture/RUN_COST.md`
 > - Observability (OpenTelemetry) → `docs/architecture/OBSERVABILITY.md`
 > - Casing policy → `docs/CASING_CONVENTIONS.md`
-> - Quality-gate forensics (the knip false red, in full) → `docs/QUALITY_GATE.md`
+> - Quality-gate forensics (the knip false red and the comment-line `codecov/patch` red, in full) → `docs/QUALITY_GATE.md`
 > - Test tiers, preload, conventions and DB isolation (full guide) → `.claude/skills/testing/SKILL.md`
 > - Per-area guides (and which is not one) → § "Per-area guides" below
 
@@ -396,6 +396,7 @@ refuted, and the two shapes of `ignore*` that qualify) live in **`docs/QUALITY_G
 | a backgrounded `cmd > log; echo $?` reports 0           | that is the exit code of `echo`                                                                        | read the `Tasks: N/M` line in the log, not the reported status    |
 | `bun test` passes but types are broken                  | tests do not typecheck                                                                                 | re-run `tsc` after any mechanical rename                          |
 | `codecov/patch` is red                                  | coverage arrives from two jobs; the status is computed after the first and recomputed after the second | wait for the `integration` upload before drawing any conclusion   |
+| `codecov/patch` is red, the misses are comments         | a function a test loaded but never ran reports every line of its body, comments too, as missed         | read Codecov's per-line report first: `docs/QUALITY_GATE.md`      |
 | a PR shows "no checks reported"                         | usually `mergeable: CONFLICTING`, not a slow CI                                                        | `gh pr view <n> --json mergeable,mergeStateStatus`                |
 
 ## Testing
