@@ -400,6 +400,13 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     loop.abort(loopFailure);
   };
 
+  /** How a loop that opened ends: stopped by its caller, failed, or run to its end or its timeout. */
+  const ended = (): InProcessRunResult => {
+    if (input.signal.aborted) return stopped;
+    if (loopFailure) throw loopFailure;
+    return { timedOut, stopRequested: false };
+  };
+
   try {
     const stats = runGateStats();
     if (stats.active >= stats.max) logger.info("run queued at the run gate", { runId, ...stats });
@@ -552,7 +559,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           })
         : null;
     sources = openedSources ?? undefined;
-    if (loopFailure) throw loopFailure;
+    // Stopped while its tool sources opened: no prompt is built, no model bound.
+    if (loop.signal.aborted) return ended();
 
     // The sandbox's read tool the agent selected, when its integration gives the run a workspace.
     const readToolName = workspace
@@ -622,9 +630,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       // An aborted loop is not finalized by the runner: whoever aborted it names the terminal.
       if (!loop.signal.aborted) throw err;
     }
-    if (input.signal.aborted) return stopped;
-    if (loopFailure) throw loopFailure;
-    return { timedOut, stopRequested: false };
+    return ended();
   } finally {
     input.signal.removeEventListener("abort", forward);
     if (safetyNet) clearTimeout(safetyNet);

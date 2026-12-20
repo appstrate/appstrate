@@ -1049,6 +1049,80 @@ describe("the readiness wait of a local source", () => {
   });
 });
 
+describe("a local source beside another integration of its sandbox", () => {
+  it("is not ready while the other still starts: the sidecar serves no tool until all settled", async () => {
+    const SLOW = {
+      ...SPEC,
+      integrationId: "@acme/slow",
+      namespace: "slow",
+    } as IntegrationSpawnSpec;
+    let slow: "starting" | "ready" = "starting";
+    fake = startFakeSandbox({
+      tools: { [LOCAL]: [{ name: "exec" }] },
+      state: (spec) => ({ state: spec.namespace === "slow" ? slow : "ready" }),
+    });
+    const opening = openSandboxSession({
+      runId: RUN_ID,
+      plan: {
+        bundle: bundle(),
+        runToken: "run-token",
+        proxyUrl: null,
+        timeout: 60,
+        resources: defaultTestAgentResources(),
+        llmConfig: { contextWindow: null, maxTokens: null } as AppstrateRunPlan["llmConfig"],
+      },
+      specs: [SPEC, SLOW],
+      signal: new AbortController().signal,
+      backend: fake.backend,
+      connectDeadlineMs: 2_000,
+      bootGraceMs: 0,
+      health: { intervalMs: 60_000 },
+    });
+    opening.then((s) => sessions.push(s)).catch(() => {});
+    const source = localToolSource({
+      spec: SPEC,
+      run: { id: RUN_ID, orgId: "org", runOrigin: "platform" },
+      required: false,
+      session: opening,
+      snapshot: null,
+      signal: new AbortController().signal,
+      readinessDeadlineMs: 5_000,
+      onLost: () => {},
+    });
+
+    expect(await within(source.ready, 400)).toBe("pending");
+    slow = "ready";
+    expect((await source.ready).map((d) => d.descriptor.name)).toEqual(["shell__exec"]);
+  });
+});
+
+describe("a local source whose run stops while its sandbox starts", () => {
+  it("stops waiting at once, before the start returns", async () => {
+    const { promise: started, resolve } = Promise.withResolvers<void>();
+    const run = new AbortController();
+    const { fake, opening } = open({ holdStart: started }, {}, run.signal);
+    const source = localToolSource({
+      spec: SPEC,
+      run: { id: RUN_ID, orgId: "org", runOrigin: "platform" },
+      required: true,
+      session: opening,
+      snapshot: null,
+      signal: run.signal,
+      readinessDeadlineMs: 5_000,
+      onLost: () => {},
+    });
+    run.abort(new Error("cancelled"));
+
+    expect(await within(source.ready.catch(String), 400)).toContain("cancelled");
+    expect(await within(source.call("shell__exec", {}).catch(String), 400)).toContain("cancelled");
+    expect(fake.stops).toEqual([]);
+
+    resolve();
+    await opening.catch(() => {});
+    expect(fake.stops).toEqual([RUN_ID]);
+  });
+});
+
 describe("what a local source announces of its sidecar's report", () => {
   /** A descriptor named `name`, stamped as the upstream tool `upstream` of `integrationId`. */
   const stamped = (name: string, upstream: string, integrationId = LOCAL): Tool =>
