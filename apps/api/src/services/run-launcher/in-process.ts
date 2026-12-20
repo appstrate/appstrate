@@ -629,6 +629,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         )?.definition.descriptor.name ?? null)
       : null;
     const resources = { runId, bundle: plan.bundle, files: plan.files ?? [] };
+    // Only which tool reads the run's documents: the prompt reads the sandbox off the plan.
     const { systemPrompt, task } = buildPlatformPrompt(
       input.context,
       plan,

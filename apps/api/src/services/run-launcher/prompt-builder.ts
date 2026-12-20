@@ -41,25 +41,38 @@ import {
   sandboxBackendAppliesWorkspaceTmpfsCap,
   sandboxBackendResources,
 } from "../orchestrator/sandbox-backends.ts";
-import { bundleManifestOf, sandboxResources } from "../run-loop/sandbox-session.ts";
+import {
+  bundleManifestOf,
+  sandboxResources,
+  specsProvideWorkspace,
+} from "../run-loop/sandbox-session.ts";
 
-/** A run whose documents are read by URI with `readTool`, its files listed by URI. */
-interface NoSandboxPrompt {
+/**
+ * The run's documents are read by URI with `readTool`: it has no tool that reads a file of a
+ * workspace. `uploads` lists its input files by URI, for the run with no workspace to hold them.
+ */
+interface UriReading {
   readTool: string;
   uploads: PromptViewUpload[];
 }
 
-/** A run whose skills, docs and files sit in its sandbox's workspace, read with this tool. */
-interface SandboxPrompt {
+/** The agent selected this read tool of its sandbox: documents are read in the workspace. */
+interface WorkspaceReading {
   sandboxReadTool: string;
 }
 
+/**
+ * `reading` says which tool reads the run's documents, and nothing of whether the run has a
+ * sandbox: that is read from the plan ({@link specsProvideWorkspace}, as the launcher does), so
+ * a sandbox is described whatever tools the agent selected in it.
+ */
 export function buildPlatformPrompt(
   context: ExecutionContext,
   plan: AppstrateRunPlan,
-  reading: NoSandboxPrompt | SandboxPrompt,
+  reading: UriReading | WorkspaceReading,
 ): PlatformPrompt {
-  const noSandbox = "readTool" in reading ? reading : null;
+  const byUri = "readTool" in reading ? reading : null;
+  const noSandbox = byUri && !specsProvideWorkspace(plan.bundle, localSpecs(plan)) ? byUri : null;
   // Where `placeRunFiles` (`@appstrate/runner-pi`) writes each input file in the workspace.
   const uploads = noSandbox
     ? noSandbox.uploads
@@ -88,7 +101,12 @@ export function buildPlatformPrompt(
     availableIntegrationIds: spawnedIds,
     ...(noSandbox
       ? { noSandboxReadTool: noSandbox.readTool }
-      : { sandboxReadTool: (reading as SandboxPrompt).sandboxReadTool, ...sandboxMachine(plan) }),
+      : {
+          ...(byUri
+            ? { sandboxUriReadTool: byUri.readTool }
+            : { sandboxReadTool: (reading as WorkspaceReading).sandboxReadTool }),
+          ...sandboxMachine(plan),
+        }),
     ...(unavailableIntegrations.length > 0 ? { unavailableIntegrations } : {}),
   });
 
@@ -117,7 +135,7 @@ export function buildPlatformPrompt(
  * A backend that declares none of it states none of it: a fact it does not apply is not told.
  */
 function sandboxMachine(plan: AppstrateRunPlan) {
-  const locals = (plan.integrations ?? []).filter((spec) => spec.sourceKind === "local");
+  const locals = localSpecs(plan);
   const runner = locals.find((spec) =>
     providesWorkspace(bundleManifestOf(plan.bundle, spec.integrationId)),
   );
@@ -136,6 +154,11 @@ function sandboxMachine(plan: AppstrateRunPlan) {
       : {}),
     ...(plan.sandboxEgress ? { sandboxEgress: plan.sandboxEgress } : {}),
   };
+}
+
+/** The integrations of the run that start in its sandbox. */
+function localSpecs(plan: AppstrateRunPlan) {
+  return (plan.integrations ?? []).filter((spec) => spec.sourceKind === "local");
 }
 
 /** One entry per integration id, its causes joined (a set drops one entry per connection). */
