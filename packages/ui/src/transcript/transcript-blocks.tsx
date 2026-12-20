@@ -10,7 +10,7 @@
 import * as React from "react";
 import { cn } from "../cn.ts";
 import { ActivityGroup, type ActivityGroupProps } from "./activity-group.tsx";
-import { MessageBlock } from "./message-block.tsx";
+import { LogBlock, MessageBlock } from "./message-block.tsx";
 import { NestedRunBlock, type NestedRunBlockProps } from "./nested-run.tsx";
 import { ReasoningBlock } from "./reasoning-block.tsx";
 import { runCallOf } from "./run-call.ts";
@@ -20,6 +20,7 @@ import { SystemInstructionsBlock } from "./system-instructions-block.tsx";
 import { ToolCallLine, type ToolCallLineProps } from "./tool-call-line.tsx";
 import {
   activityRunning,
+  isAgentLog,
   itemHoldsEntry,
   openBlocks,
   type ActivityBlock,
@@ -151,7 +152,7 @@ export function blockRenderer(
         return line(item, slots?.run ? slots.run(props, isTail) : <NestedRunBlock {...props} />);
       }
       case "step":
-        return line(item, <StepRow item={item} />);
+        return line(item, isAgentLog(item) ? <LogBlock item={item} /> : <StepRow item={item} />);
     }
   };
 

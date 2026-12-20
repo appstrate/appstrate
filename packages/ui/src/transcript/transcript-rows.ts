@@ -332,9 +332,21 @@ export function nestedRunItems(
   );
 }
 
-/** A step folds among its neighbours unless it warns or fails. */
+/**
+ * What the agent told its user through its `log` tool, the one producer of a `log` step: its words,
+ * drawn as its text is (`LogBlock`), where the other steps are the run's own record.
+ */
+export function isAgentLog(item: TranscriptItem): boolean {
+  return item.kind === "step" && item.step.type === "log";
+}
+
+/** A step folds among its neighbours unless it warns, fails or is the agent's words. */
 function foldable(item: TranscriptItem): item is StepItem {
-  return item.kind === "step" && (item.step.level === "info" || item.step.level === "debug");
+  return (
+    item.kind === "step" &&
+    !isAgentLog(item) &&
+    (item.step.level === "info" || item.step.level === "debug")
+  );
 }
 
 /** A call naming a run is the run's own block (`nested-run.tsx`), never a step of an activity. */
@@ -583,11 +595,11 @@ export type TranscriptFilter = (typeof TRANSCRIPT_FILTERS)[number];
 function matchesFilter(item: TranscriptItem, filter: TranscriptFilter): boolean {
   switch (filter) {
     case "messages":
-      return item.kind === "message" || item.kind === "reasoning";
+      return item.kind === "message" || item.kind === "reasoning" || isAgentLog(item);
     case "tools":
       return item.kind === "tool";
     case "steps":
-      return item.kind === "step";
+      return item.kind === "step" && !isAgentLog(item);
     case "warnings":
       return itemLevel(item) === "warn";
     case "errors":

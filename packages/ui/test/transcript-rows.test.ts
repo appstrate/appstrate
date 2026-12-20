@@ -204,7 +204,7 @@ describe("transcriptBlocks", () => {
       response("3", "a"),
       response("4", "c", true),
       step("5", "runtime_ready", "info"),
-      step("6", "log", "info", { message: "one" }),
+      step("6", "retry", "info", { message: "one" }),
       step("7", "warning", "warn", { message: "careful" }),
       step("8", "log", "debug", { message: "lone" }),
       assistant("9", [{ type: "text", content: "done" }]),
@@ -226,7 +226,45 @@ describe("transcriptBlocks", () => {
       "message",
     ]);
     const steps = blocks[4] as { items: StepItem[] };
-    expect(steps.items.map((item) => item.step.type)).toEqual(["runtime_ready", "log"]);
+    expect(steps.items.map((item) => item.step.type)).toEqual(["runtime_ready", "retry"]);
+  });
+
+  it("never folds what the agent told its user, whatever stands around it", () => {
+    const told = transcriptItems(
+      [
+        step("1", "runtime_ready", "info"),
+        step("2", "log", "info", { message: "Starting." }),
+        step("3", "log", "info", { message: "Halfway." }),
+        step("4", "runtime_ready", "info"),
+        step("5", "retry", "info", { message: "again" }),
+      ],
+      [],
+      { running: false },
+    );
+    const blocks = transcriptBlocks(told, { fold: true });
+    expect(blocks.map((block) => block.kind)).toEqual(["step", "step", "step", "steps"]);
+    expect(blocks.slice(0, 3).map((block) => block.id)).toEqual(["1", "2", "3"]);
+  });
+
+  it("counts what the agent told its user among the messages, not the system steps", () => {
+    const told = transcriptItems(
+      [step("1", "log", "warn", { message: "Slow source." }), step("2", "runtime_ready", "info")],
+      [],
+      { running: false },
+    );
+    expect(transcriptCounts(told)).toEqual({
+      messages: 1,
+      tools: 0,
+      steps: 1,
+      warnings: 1,
+      errors: 0,
+    });
+    const keep = (filter: "messages" | "steps") =>
+      filterTranscriptItems(told, { filters: [filter], query: "", locale: "en", t }).map(
+        (item) => item.id,
+      );
+    expect(keep("messages")).toEqual(["1"]);
+    expect(keep("steps")).toEqual(["2"]);
   });
 
   it("folds nothing when asked not to", () => {
