@@ -206,6 +206,73 @@ describe("showCall — a call that reached an integration", () => {
   });
 });
 
+describe("showCall — a sandbox call", () => {
+  const sandboxCall = (tool: string, args: unknown, id = "@appstrate/sandbox") =>
+    showCall(
+      {
+        toolName: `appstrate_sandbox__${tool}`,
+        args,
+        presentation: {
+          call: "remote_tool",
+          title: tool,
+          subject: { kind: "integration", id, display_name: "Sandbox" },
+        },
+      },
+      t,
+    );
+
+  it("reads as the command's description, the command beside it", () => {
+    expect(
+      sandboxCall("bash", { command: "bun install", description: " Installe les\n dépendances " }),
+    ).toMatchObject({ label: "Installe les dépendances", idText: "bun install" });
+  });
+
+  it("names the tool when the command has no description", () => {
+    for (const description of [undefined, "", "  ", 3]) {
+      expect(sandboxCall("bash", { command: "ls -la", description })).toMatchObject({
+        label: "Sandbox · bash",
+        idText: "ls -la",
+      });
+    }
+  });
+
+  it("never shows a description without its command", () => {
+    const shown = sandboxCall("bash", { description: "Installe les dépendances" });
+    expect(shown.label).toBe("Sandbox · bash");
+    expect(shown.idText).toBeUndefined();
+  });
+
+  it("shows a command's first line, telling when more follow", () => {
+    expect(sandboxCall("bash", { command: "\ncat > a.txt <<EOF\nhello\nEOF\n" }).idText).toBe(
+      "cat > a.txt <<EOF …",
+    );
+    expect(sandboxCall("bash", { command: "pwd\n" }).idText).toBe("pwd");
+  });
+
+  it("identifies a file tool by its pattern, else its path", () => {
+    expect(sandboxCall("read", { path: "src/a.ts" })).toMatchObject({
+      label: "Sandbox · read",
+      idText: "src/a.ts",
+    });
+    expect(sandboxCall("grep", { pattern: "TODO", path: "src" }).idText).toBe("TODO");
+    expect(sandboxCall("ls", {}).idText).toBeUndefined();
+  });
+
+  it("reads no argument of another integration's tool", () => {
+    const shown = sandboxCall("bash", { command: "ls", description: "Rien" }, "@acme/shell");
+    expect(shown.label).toBe("Sandbox · bash");
+    expect(shown.idText).toBeUndefined();
+  });
+
+  it("identifies Pi's own tools the same way in a run the CLI executes", () => {
+    expect(showCall({ toolName: "bash", args: { command: "pwd" } }, t)).toMatchObject({
+      label: "bash",
+      idText: "pwd",
+    });
+    expect(showCall({ toolName: "read", args: { path: "a.txt" } }, t).idText).toBe("a.txt");
+  });
+});
+
 describe("showCall — any other tool", () => {
   it("names a call by its own tool and arguments until a presentation lands", () => {
     expect(

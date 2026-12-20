@@ -2,7 +2,7 @@
 
 /**
  * The `@appstrate/sandbox` MCP server: its tools are the Pi SDK's, announced as the SDK announces
- * them, and a path argument never leaves the workspace (`..`, absolute paths, `~`, symlinks).
+ * them (`bash` with one more parameter), and a path argument never leaves the workspace (`..`, absolute paths, `~`, symlinks).
  *
  * Lives in `scripts/test/` beside the other system-package server suites (see
  * `github-git-mcp.test.ts` for why not inside the package or the API suite).
@@ -93,10 +93,17 @@ describe("tools/list", () => {
     ls: pi.createLsToolDefinition,
   };
 
-  it("announces the SDK's seven tools, with its descriptions and parameter schemas", async () => {
+  it("announces the SDK's seven tools as the SDK does, `bash` taking an optional description", async () => {
     const response = await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" });
     const tools = (response as { result: { tools: { name: string }[] } }).result.tools;
     expect(tools.map((tool) => tool.name)).toEqual([...SANDBOX_TOOL_NAMES]);
+    const bash = tools.find((tool) => tool.name === "bash") as unknown as {
+      inputSchema: { properties: Record<string, unknown>; required: string[] };
+    };
+    const { description, ...sdkProperties } = bash.inputSchema.properties;
+    expect(description).toMatchObject({ type: "string" });
+    expect(bash.inputSchema.required).toEqual(["command"]);
+    bash.inputSchema = { ...bash.inputSchema, properties: sdkProperties };
     for (const tool of tools) {
       const definition = sdk[tool.name]!(workspace);
       expect(JSON.parse(JSON.stringify(tool))).toEqual(
@@ -146,6 +153,9 @@ describe("the tools on the workspace", () => {
 
   it("runs bash in the workspace", async () => {
     expect(text(await call("bash", { command: "pwd" }))).toContain(workspace);
+    expect(
+      text(await call("bash", { command: "pwd", description: "Affiche le dossier" })),
+    ).toContain(workspace);
   });
 
   it("aborts a running command on notifications/cancelled and answers nothing", async () => {
