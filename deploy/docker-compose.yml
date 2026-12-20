@@ -129,7 +129,7 @@ services:
   # (`drizzle.ee_migrations`) — so there is no second migrate service.
 
   appstrate-migrate:
-    image: ghcr.io/appstrate/appstrate:${APPSTRATE_VERSION:-1.0.0-beta.76}
+    image: ghcr.io/appstrate/appstrate:${APPSTRATE_VERSION:-1.0.0-beta.77}
     restart: "no"
     command: ["bun", "packages/db/src/migrate.ts"]
     environment:
@@ -142,7 +142,7 @@ services:
   # MIGRATIONS_DATA_SCRIPTS=apply-disposable-data, which only a deployment with disposable data
   # sets (staging, docs/deployment/STAGING.md). Production runs them deliberately.
   appstrate-data-scripts:
-    image: ghcr.io/appstrate/appstrate:${APPSTRATE_VERSION:-1.0.0-beta.76}
+    image: ghcr.io/appstrate/appstrate:${APPSTRATE_VERSION:-1.0.0-beta.77}
     restart: "no"
     command: ["bun", "apps/api/src/apply-data-scripts.ts"]
     env_file:
@@ -156,7 +156,7 @@ services:
   # ── Runtime image pull (ensure images are cached before app starts) ──
 
   appstrate-sidecar:
-    image: ghcr.io/appstrate/appstrate-sidecar:${APPSTRATE_VERSION:-1.0.0-beta.76}
+    image: ghcr.io/appstrate/appstrate-sidecar:${APPSTRATE_VERSION:-1.0.0-beta.77}
     entrypoint: ["true"]
     restart: "no"
 
@@ -165,39 +165,39 @@ services:
   # `@appstrate/sandbox`. Pre-pulled so the first integration boot does not
   # block on — or fail at — a cold pull.
   appstrate-mcp-runner-pi:
-    image: ghcr.io/appstrate/appstrate-mcp-runner-pi:${APPSTRATE_VERSION:-1.0.0-beta.76}
+    image: ghcr.io/appstrate/appstrate-mcp-runner-pi:${APPSTRATE_VERSION:-1.0.0-beta.77}
     entrypoint: ["true"]
     restart: "no"
 
   appstrate-mcp-runner-node:
-    image: ghcr.io/appstrate/appstrate-mcp-runner-node:${APPSTRATE_VERSION:-1.0.0-beta.76}
+    image: ghcr.io/appstrate/appstrate-mcp-runner-node:${APPSTRATE_VERSION:-1.0.0-beta.77}
     entrypoint: ["true"]
     restart: "no"
 
   appstrate-mcp-runner-python:
-    image: ghcr.io/appstrate/appstrate-mcp-runner-python:${APPSTRATE_VERSION:-1.0.0-beta.76}
+    image: ghcr.io/appstrate/appstrate-mcp-runner-python:${APPSTRATE_VERSION:-1.0.0-beta.77}
     entrypoint: ["true"]
     restart: "no"
 
   appstrate-mcp-runner-bun:
-    image: ghcr.io/appstrate/appstrate-mcp-runner-bun:${APPSTRATE_VERSION:-1.0.0-beta.76}
+    image: ghcr.io/appstrate/appstrate-mcp-runner-bun:${APPSTRATE_VERSION:-1.0.0-beta.77}
     entrypoint: ["true"]
     restart: "no"
 
   appstrate-mcp-runner-uv:
-    image: ghcr.io/appstrate/appstrate-mcp-runner-uv:${APPSTRATE_VERSION:-1.0.0-beta.76}
+    image: ghcr.io/appstrate/appstrate-mcp-runner-uv:${APPSTRATE_VERSION:-1.0.0-beta.77}
     entrypoint: ["true"]
     restart: "no"
 
   appstrate-mcp-runner-binary:
-    image: ghcr.io/appstrate/appstrate-mcp-runner-binary:${APPSTRATE_VERSION:-1.0.0-beta.76}
+    image: ghcr.io/appstrate/appstrate-mcp-runner-binary:${APPSTRATE_VERSION:-1.0.0-beta.77}
     entrypoint: ["true"]
     restart: "no"
 
   # ── Main application ────────────────────────────────────────────────
 
   appstrate:
-    image: ghcr.io/appstrate/appstrate:${APPSTRATE_VERSION:-1.0.0-beta.76}
+    image: ghcr.io/appstrate/appstrate:${APPSTRATE_VERSION:-1.0.0-beta.77}
     # Browser traffic reaches port 3000 through the Coolify proxy and needs no
     # host port. This mapping serves the remote run-plane
     # (SANDBOX_ADAPTER=firecracker): microVM guests have no DNS and reach the
@@ -251,13 +251,13 @@ services:
       # Without these the sidecar falls back to bare `appstrate-*:latest` tags
       # and tries to pull them from Docker Hub, so every local integration dies
       # at boot.
-      - SIDECAR_IMAGE=ghcr.io/appstrate/appstrate-sidecar:${APPSTRATE_VERSION:-1.0.0-beta.76}
-      - RUNNER_IMAGE_PI=ghcr.io/appstrate/appstrate-mcp-runner-pi:${APPSTRATE_VERSION:-1.0.0-beta.76}
-      - RUNNER_IMAGE_NODE=ghcr.io/appstrate/appstrate-mcp-runner-node:${APPSTRATE_VERSION:-1.0.0-beta.76}
-      - RUNNER_IMAGE_PYTHON=ghcr.io/appstrate/appstrate-mcp-runner-python:${APPSTRATE_VERSION:-1.0.0-beta.76}
-      - RUNNER_IMAGE_BUN=ghcr.io/appstrate/appstrate-mcp-runner-bun:${APPSTRATE_VERSION:-1.0.0-beta.76}
-      - RUNNER_IMAGE_UV=ghcr.io/appstrate/appstrate-mcp-runner-uv:${APPSTRATE_VERSION:-1.0.0-beta.76}
-      - RUNNER_IMAGE_BINARY=ghcr.io/appstrate/appstrate-mcp-runner-binary:${APPSTRATE_VERSION:-1.0.0-beta.76}
+      - SIDECAR_IMAGE=ghcr.io/appstrate/appstrate-sidecar:${APPSTRATE_VERSION:-1.0.0-beta.77}
+      - RUNNER_IMAGE_PI=ghcr.io/appstrate/appstrate-mcp-runner-pi:${APPSTRATE_VERSION:-1.0.0-beta.77}
+      - RUNNER_IMAGE_NODE=ghcr.io/appstrate/appstrate-mcp-runner-node:${APPSTRATE_VERSION:-1.0.0-beta.77}
+      - RUNNER_IMAGE_PYTHON=ghcr.io/appstrate/appstrate-mcp-runner-python:${APPSTRATE_VERSION:-1.0.0-beta.77}
+      - RUNNER_IMAGE_BUN=ghcr.io/appstrate/appstrate-mcp-runner-bun:${APPSTRATE_VERSION:-1.0.0-beta.77}
+      - RUNNER_IMAGE_UV=ghcr.io/appstrate/appstrate-mcp-runner-uv:${APPSTRATE_VERSION:-1.0.0-beta.77}
+      - RUNNER_IMAGE_BINARY=ghcr.io/appstrate/appstrate-mcp-runner-binary:${APPSTRATE_VERSION:-1.0.0-beta.77}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
