@@ -616,7 +616,6 @@ describe("integration multi-client", () => {
         access: { all_team_spaces: true, space_ids: [] },
         system_client_ref: SYSTEM_ID,
       });
-      expect(listed.clients[0]).not.toHaveProperty("default_in_space_ids");
       expect(listed.default).toEqual({ client_ref: adoptionId, inherited: true });
       expect(listed.org_default_ref).toBe(adoptionId);
     });

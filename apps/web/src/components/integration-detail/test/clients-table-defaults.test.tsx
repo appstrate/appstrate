@@ -35,6 +35,7 @@ function renderTable({
   permissions = ORG_MANAGER,
   personalState,
   enforced = false,
+  ownChoices = [],
 }: {
   overview: boolean;
   loaded?: boolean;
@@ -46,6 +47,8 @@ function renderTable({
   personalState?: "active" | "inactive" | "none";
   /** The organization enforces its default. */
   enforced?: boolean;
+  /** The spaces holding a choice of their own, by the client each chose. */
+  ownChoices?: { id: string; value: string }[];
 }) {
   const queryClient = memberSpaceClient([
     { ...testSpace("spc_a", permissions), personal: personalState !== undefined },
@@ -83,7 +86,9 @@ function renderTable({
     automatic: level === "space" ? automatic : null,
     org_default_ref: "org_a",
     default_enforced: enforced,
-    ...(level === "org" ? { off_default: { space_count: 1, connection_count: 2 } } : {}),
+    ...(level === "org"
+      ? { overrides: ownChoices.map((space) => ({ ...space, name: space.id, can_reset: true })) }
+      : {}),
     data: clients,
   });
   if (loaded) {
@@ -190,6 +195,28 @@ describe("the default-client fields", () => {
     expect(html).toMatch(
       /aria-checked="true"[^>]*data-testid="enforce-org-client-primary"|data-testid="enforce-org-client-primary"[^>]*aria-checked="true"/,
     );
+  });
+
+  it("names the spaces holding their own choice under the organization's field, as its other settings", () => {
+    const pill = 'data-testid="overrides-pill"';
+    expect(renderTable({ overview: true })).not.toContain(pill);
+    const html = renderTable({ overview: true, ownChoices: [{ id: "spc_b", value: "sp_1" }] });
+    expect(html).toContain(pill);
+    expect(html).toContain("Réécrit dans 1 espace");
+  });
+
+  it("while enforced, says the spaces' choices are ignored, and still offers them", () => {
+    const html = renderTable({
+      overview: true,
+      enforced: true,
+      ownChoices: [
+        { id: "spc_a", value: "sp_1" },
+        { id: "spc_b", value: "sp_9" },
+      ],
+    });
+    expect(html).toContain('data-testid="overrides-pill"');
+    expect(html).toContain("Choix ignorés dans 2 espaces");
+    expect(html).not.toContain("Réécrit dans");
   });
 
   it("waits with one field per field to come, plus the organization's heading", () => {

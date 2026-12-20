@@ -1402,6 +1402,8 @@
   "levelOverrides.blockedIn_other": "Réservé aux administrateurs dans {{count}} espaces",
   "levelOverrides.toolBlockedIn_one": "Bloqué dans {{count}} espace",
   "levelOverrides.toolBlockedIn_other": "Bloqué dans {{count}} espaces",
+  "levelOverrides.ignoredIn_one": "Choix ignoré dans {{count}} espace",
+  "levelOverrides.ignoredIn_other": "Choix ignorés dans {{count}} espaces",
   "levelOverrides.sameAsOrganization": "Même valeur que l’organisation",
   "levelOverrides.reset": "Rétablir",
   "levelOverrides.resetIn": "Rétablir la valeur de l’organisation dans {{space}}",

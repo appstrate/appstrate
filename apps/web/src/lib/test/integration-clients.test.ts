@@ -11,6 +11,7 @@ import {
   clientRows,
   defaultBadges,
   defaultClient,
+  enforcementImpact,
   automaticClient,
   initialClientOrigin,
   integrationClientModalRef,
@@ -35,17 +36,21 @@ const CREATED: Record<string, string> = {
 };
 
 /** A client reaching only its integration's home, unless `over` widens it. */
-function client(ref: string, over: ClientOverrides = {}, spaceIds?: string[]): IntegrationClient {
+function client(ref: string, over: ClientOverrides = {}): IntegrationClient {
   return integrationClient(ref, {
-    ...(spaceIds ? { default_in_space_ids: spaceIds } : {}),
     createdAt: CREATED[ref] ?? "2026-01-01T00:00:00.000Z",
     ...over,
   });
 }
 
 /** A client reaching every space of the organization, present and future. */
-function everywhere(ref: string, over: ClientOverrides = {}, spaceIds?: string[]) {
-  return client(ref, { all_team_spaces: true, ...over }, spaceIds);
+function everywhere(ref: string, over: ClientOverrides = {}) {
+  return client(ref, { all_team_spaces: true, ...over });
+}
+
+/** An org list's `overrides`: each space of `spaceIds` chose the client `ref`. */
+function choosing(ref: string, spaceIds: string[]) {
+  return spaceIds.map((id) => ({ id, name: id, value: ref, can_reset: true }));
 }
 
 /** The list envelope's defaults; with `inherited` the space follows the org default `ref`. */
@@ -162,11 +167,12 @@ describe("clientRows", () => {
           default_enforced: enforced,
         },
         {
-          clients: [everywhere("every_a"), client("here_1", {}, ["spc_here"])],
+          clients: [everywhere("every_a"), client("here_1")],
           default: { client_ref: "every_a", inherited: false },
           automatic: null,
           org_default_ref: "every_a",
           default_enforced: enforced,
+          overrides: choosing("here_1", ["spc_here"]),
         },
       ).map((row) => defaultBadges(row, "spc_here"));
 
@@ -198,15 +204,38 @@ describe("clientRows", () => {
     const rows = clientRows(
       { clients: [everywhere("every_a")], ...DEFS("every_a", true) },
       {
-        clients: [everywhere("every_a", {}, ["spc_1", "spc_2"])],
+        clients: [everywhere("every_a")],
         default: { client_ref: "every_a", inherited: false },
         automatic: null,
         org_default_ref: "every_a",
         default_enforced: false,
+        overrides: choosing("every_a", ["spc_1", "spc_2"]),
       },
     );
 
     expect(rows[0]).toMatchObject({ orgDefault: true, defaultSpaceIds: ["spc_1", "spc_2"] });
+  });
+
+  it("counts what enforcing the org default sets aside: other clients' spaces and connections", () => {
+    const orgList = {
+      clients: [
+        everywhere("every_a", { connection_count: 4 }),
+        client("here_1", { connection_count: 2 }),
+        client("here_2", { connection_count: 3 }),
+        // A machine client is no choice of an admin: its connections are not counted.
+        client("dcr", { connection_count: 7, auto_provisioned: true }),
+      ],
+      default: { client_ref: "every_a", inherited: false },
+      automatic: null,
+      org_default_ref: "every_a",
+      default_enforced: false,
+      overrides: [...choosing("here_1", ["spc_1", "spc_2"]), ...choosing("every_a", ["spc_3"])],
+    };
+    expect(enforcementImpact(orgList)).toEqual({ spaces: 2, connections: 5 });
+    expect(enforcementImpact({ ...orgList, overrides: undefined })).toEqual({
+      spaces: 0,
+      connections: 5,
+    });
   });
 
   it("counts connections from whichever list carries the row first, the org list's org-wide count", () => {
@@ -242,11 +271,12 @@ describe("defaultBadges", () => {
     clientRows(
       { clients: [everywhere("every_a")], ...DEFS("every_a", inherited, "every_a") },
       {
-        clients: [everywhere("every_a", {}, spaceIds)],
+        clients: [everywhere("every_a")],
         default: { client_ref: "every_a", inherited: false },
         automatic: null,
         org_default_ref: "every_a",
         default_enforced: false,
+        overrides: choosing("every_a", spaceIds),
       },
     )[0]!;
 
@@ -279,11 +309,12 @@ describe("defaultBadges", () => {
     const row = clientRows(
       { clients: [everywhere("every_a")], ...DEFS("every_a", false, null) },
       {
-        clients: [everywhere("every_a", {}, ["spc_w"])],
+        clients: [everywhere("every_a")],
         default: null,
         automatic: null,
         org_default_ref: null,
         default_enforced: false,
+        overrides: choosing("every_a", ["spc_w"]),
       },
     )[0]!;
 

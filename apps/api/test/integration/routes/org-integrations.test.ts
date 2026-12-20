@@ -109,7 +109,6 @@ interface Descriptor {
   client_ref: string;
   client_id: string;
   all_team_spaces: boolean;
-  default_in_space_ids?: string[];
 }
 
 /** The access that reaches every space of the organization: the org-default-eligible reach. */
@@ -119,6 +118,7 @@ interface ClientList {
   data: Descriptor[];
   default: { client_ref: string; inherited: boolean } | null;
   org_default_ref: string | null;
+  overrides: { id: string; name: string; value: string; can_reset: boolean }[];
 }
 
 const ORG_BASE = "/api/org-integrations/@myorg/gmail";
@@ -353,7 +353,7 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
     const b = await createOrgClient("org-b");
     // `a` became the org default: the default space it is registered in inherits it, and so does
     // every other space, with no choice of its own.
-    expect((await listOrg()).find((c) => c.client_ref === a)?.default_in_space_ids).toEqual([]);
+    expect((await orgEnvelope()).overrides).toEqual([]);
 
     const chosen = await putDefault(SPACE_BASE, spaceJson, b);
     expect(chosen.status).toBe(200);
@@ -367,12 +367,9 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
     // The org default itself did not move; the org list says who chose what.
     const orgList = await orgEnvelope();
     expect(orgList.org_default_ref).toBe(a);
-    expect(orgList.data.find((c) => c.client_ref === a)).toMatchObject({
-      default_in_space_ids: [],
-    });
-    expect(orgList.data.find((c) => c.client_ref === b)).toMatchObject({
-      default_in_space_ids: [ctx.defaultSpaceId],
-    });
+    expect(orgList.overrides).toMatchObject([
+      { id: ctx.defaultSpaceId, value: b, can_reset: true },
+    ]);
     const connect = await app.request(`${SPACE_BASE}/auths/google/connect/oauth2`, {
       method: "POST",
       headers: spaceJson,
@@ -393,7 +390,7 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
       after: { clientRef: null, level: "space" },
       spaceId: ctx.defaultSpaceId,
     });
-    expect((await listOrg()).every((c) => c.default_in_space_ids!.length === 0)).toBe(true);
+    expect((await orgEnvelope()).overrides).toEqual([]);
   });
 
   it("the org list names no space the caller cannot see: another member's personal space", async () => {
@@ -403,8 +400,8 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
     const personal = (await personalOf(member)).id;
     await seedSpaceClientChoice(personal, "@myorg/gmail", "google", b);
     expect((await putDefault(SPACE_BASE, spaceJson, b)).status).toBe(200);
-    expect((await listOrg()).find((c) => c.client_ref === b)?.default_in_space_ids).toEqual([
-      ctx.defaultSpaceId,
+    expect((await orgEnvelope()).overrides.map((space) => [space.id, space.value])).toEqual([
+      [ctx.defaultSpaceId, b],
     ]);
   });
 

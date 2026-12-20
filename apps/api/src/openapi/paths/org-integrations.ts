@@ -291,8 +291,8 @@ export const orgIntegrationsPaths = {
         "own default is never stored for it: it is resolved when read (the space's choice, else the " +
         "organization default reaching it, else the one client reaching it; see the space list's " +
         "`default` and `automatic`), and `automatic` is always `null` here. " +
-        "`default_in_space_ids` names, per client, the spaces " +
-        "the caller can see that explicitly chose it. Secrets are never returned. Only oauth2 auths " +
+        "`overrides` names the spaces the caller can see that hold a choice of their own, each " +
+        "with the client it chose. Secrets are never returned. Only oauth2 auths " +
         "whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine " +
         "client of an auto-provisioned auth is not chosen by an admin; " +
         `any other auth is a 400. ${PERMISSION_NOTE}`,
@@ -360,8 +360,9 @@ export const orgIntegrationsPaths = {
         "enforcement through another client stores nothing when it completes. The enforcement " +
         "follows the default when another client becomes it, and leaves with it when the default " +
         "is deleted or narrowed. The choices the spaces hold are kept and apply again once " +
-        "released. Connections other clients minted are left as they are and keep refreshing: " +
-        "`off_default` on the client list counts them. Returns the refreshed client list. " +
+        "released (`overrides` on the client list names them). Connections other clients minted " +
+        "are left as they are and keep refreshing: each client's `connection_count` counts its " +
+        "own. Returns the refreshed client list. " +
         `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, authKeyParam],
       requestBody: jsonBody(defaultClientEnforcementBodySchema),
@@ -384,6 +385,35 @@ export const orgIntegrationsPaths = {
             },
           },
         },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/reset": {
+    post: {
+      operationId: "resetOrgIntegrationDefaultClientSpaces",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Return spaces to the organization default OAuth client of an integration auth",
+      description:
+        "In each space of `space_ids`, one transaction for all: the space's own choice of a default " +
+        "client for this auth is dropped, as `PUT /api/integrations/{packageId}/auths/{authKey}/default-client` " +
+        "with `client_ref: null` drops it there, and audited as that door audits it. The space then " +
+        "resolves its default when read. A named space holding no choice is left as is, and audits " +
+        "nothing. Allowed while the organization enforces its default. Refused whole, nothing " +
+        "written, as `resetOrgPackageSpaceSettings` is: a space the caller does not see is a 404, " +
+        "one where the caller lacks `integrations:configure` a 403 (the `can_reset` of `overrides`). " +
+        `Returns the refreshed client list. ${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+      parameters: [...packageParams, authKeyParam],
+      requestBody: resetRequestBody,
+      responses: {
+        "200": {
+          description: "The organization's OAuth clients, with the overrides left",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: integrationClientsListSchema } },
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
       },
     },
   },

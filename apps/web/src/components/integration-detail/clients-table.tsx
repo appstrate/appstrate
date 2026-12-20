@@ -35,6 +35,7 @@ import { useInOwnPersonalSpace } from "../../hooks/use-current-space";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { SettingRow, SettingsGroup } from "../settings/setting-row";
 import { SaveFeedback } from "../settings/save-feedback";
+import { OverridesPill } from "../settings/overrides-pill";
 import { DefaultClientField, type DefaultClientOption } from "./default-client-field";
 import { ClientAccessDialog } from "./client-access-dialog";
 import { useIntegrationClientColumns } from "./integration-columns";
@@ -45,6 +46,7 @@ import {
   clientDisplayName,
   clientRows,
   defaultClient,
+  enforcementImpact,
   adoptableSystemClientRefs,
   automaticClient,
   orgDefaultChoices,
@@ -66,6 +68,7 @@ import {
   useIntegrationClients,
   useSetSpaceDefaultIntegrationClient,
   useSetOrgDefaultIntegrationClient,
+  useResetSpaceDefaultClients,
   useSetOrgDefaultClientEnforcement,
   useCreateIntegrationOAuthClient,
   useUpdateIntegrationOAuthClient,
@@ -445,6 +448,7 @@ export function ClientsTable({
   const setSpaceDefault = useSetSpaceDefaultIntegrationClient();
   const setOrgDefault = useSetOrgDefaultIntegrationClient();
   const setEnforcement = useSetOrgDefaultClientEnforcement();
+  const resetChoices = useResetSpaceDefaultClients(packageId, authKey);
   const [confirmEnforce, setConfirmEnforce] = useState(false);
   const deleteClient = useDeleteIntegrationOAuthClient();
   const [newTarget, setNewTarget] = useState<RegisterTarget | null>(null);
@@ -464,7 +468,8 @@ export function ClientsTable({
   // The organization enforces its default: a space chooses none, and no client is registered short
   // of every team space.
   const enforced = (spaceList ?? orgList)?.default_enforced ?? false;
-  const offDefault = orgList?.off_default;
+  const impact = orgList && enforcementImpact(orgList);
+  const ownChoices = orgList?.overrides ?? [];
   const loading = (!listsOrg && spaceClients.isLoading) || (readsOrg && orgClients.isLoading);
   const inUse = defaultClient(spaceList);
   const spaceChoices = spaceDefaultChoices(rows);
@@ -647,6 +652,27 @@ export function ClientsTable({
               })
             }
             testId={`org-default-client-${authKey}`}
+            note={
+              ownChoices.length > 0 && (
+                <OverridesPill
+                  type="integration"
+                  overrides={ownChoices}
+                  organization={{
+                    value: orgList.org_default_ref,
+                    label: orgDefaultRow
+                      ? clientDisplayName(orgDefaultRow.client)
+                      : t("integration.clients.orgDefault.none"),
+                  }}
+                  format={(ref) => {
+                    const chosen = orgList.clients.find((client) => client.client_ref === ref);
+                    return chosen ? clientDisplayName(chosen) : ref;
+                  }}
+                  // Enforced, a space's choice applies nowhere: kept, and still returned from here.
+                  summaryKey={enforced ? "levelOverrides.ignoredIn" : undefined}
+                  reset={resetChoices}
+                />
+              )
+            }
           />
           {orgDefaultRow && (
             <SettingRow
@@ -790,15 +816,11 @@ export function ClientsTable({
           )
         }
       >
-        {offDefault && (
+        {impact && (
           <ul className="text-muted-foreground flex list-disc flex-col gap-1 pl-5 text-sm">
+            <li>{t("integration.clients.enforce.confirmSpaces", { count: impact.spaces })}</li>
             <li>
-              {t("integration.clients.enforce.confirmSpaces", { count: offDefault.space_count })}
-            </li>
-            <li>
-              {t("integration.clients.enforce.confirmConnections", {
-                count: offDefault.connection_count,
-              })}
+              {t("integration.clients.enforce.confirmConnections", { count: impact.connections })}
             </li>
           </ul>
         )}

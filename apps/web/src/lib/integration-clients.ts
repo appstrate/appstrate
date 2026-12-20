@@ -34,7 +34,7 @@ export interface ClientRow {
   spaceChoice: boolean;
   /** It is the organization default. */
   orgDefault: boolean;
-  /** The spaces that chose it, as the org list reads them; empty when the caller cannot read it. */
+  /** The spaces that chose it, from the org list's `overrides`; empty when the caller cannot read it. */
   defaultSpaceIds: readonly string[];
 }
 
@@ -68,6 +68,7 @@ export function clientRows(
   const spaceChoiceRef = spaceList?.default?.inherited ? null : spaceList?.default?.client_ref;
   const orgDefaultRef = (orgList ?? spaceList)?.org_default_ref ?? null;
   const enforced = (orgList ?? spaceList)?.default_enforced ?? false;
+  const choices = enforced ? [] : (orgList?.overrides ?? []);
   const rows = new Map<string, ClientRow>();
   for (const client of [...(orgList?.clients ?? []), ...(spaceList?.clients ?? [])]) {
     if (rows.has(client.client_ref)) continue;
@@ -76,7 +77,9 @@ export function clientRows(
       reachesHere: here.has(client.client_ref),
       spaceChoice: client.client_ref === spaceChoiceRef,
       orgDefault: client.client_ref === orgDefaultRef,
-      defaultSpaceIds: enforced ? [] : (client.default_in_space_ids ?? []),
+      defaultSpaceIds: choices
+        .filter((space) => space.value === client.client_ref)
+        .map((space) => space.id),
     });
   }
   return [...rows.values()].sort(
@@ -84,6 +87,23 @@ export function clientRows(
       a.client.createdAt.localeCompare(b.client.createdAt) ||
       a.client.client_ref.localeCompare(b.client.client_ref),
   );
+}
+
+/**
+ * What enforcing the organization default sets aside, from its list: the spaces whose own choice
+ * names another client, and the connections another registered client minted.
+ */
+export function enforcementImpact(orgList: IntegrationClientList): {
+  spaces: number;
+  connections: number;
+} {
+  const other = (ref: string) => ref !== orgList.org_default_ref;
+  return {
+    spaces: (orgList.overrides ?? []).filter((space) => other(space.value)).length,
+    connections: orgList.clients
+      .filter((client) => !client.auto_provisioned && other(client.client_ref))
+      .reduce((sum, client) => sum + client.connection_count, 0),
+  };
 }
 
 export type DefaultBadge = { kind: "org" } | { kind: "space"; spaceId: string; working: boolean };

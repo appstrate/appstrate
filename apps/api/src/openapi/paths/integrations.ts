@@ -687,23 +687,27 @@ export const integrationClientsListSchema = {
       description:
         "Whether the organization enforces its default (`PUT /api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement`). While `true`, a connect in any space uses the organization default, whatever the space chose: `default` and `automatic` name it on a space list, and a space's choice of a default, a `client_ref` naming another client on a connect, and the registration of a client short of every team space are each refused with 409 `oauth_client_enforced`. The choices the spaces already hold are kept and apply again once released.",
     },
-    off_default: {
-      type: "object",
+    overrides: {
+      type: "array",
       description:
-        "Organization lists only, when the organization has a default: what enforcing it overrides, counted across every space of the organization, the ones the caller cannot see included.",
-      required: ["space_count", "connection_count"],
-      properties: {
-        space_count: {
-          type: "integer",
-          description: "The spaces whose own choice names another client.",
-        },
-        connection_count: {
-          type: "integer",
-          description:
-            "The connections of this auth another registered client minted. Enforcement leaves them as they are: it holds for new connections and reconnects.",
+        "Organization lists only: the spaces the caller can see that hold a choice of their own (another member's personal space is never named), by name, as every organization setting lists its overriding spaces. A space inheriting the organization default is not listed. While the organization enforces its default (`default_enforced`), these stored choices are kept and apply nowhere. `POST /api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/reset` drops them.",
+      items: {
+        ...namedSpaceSchema,
+        required: [...namedSpaceSchema.required, "value", "can_reset"],
+        properties: {
+          ...namedSpaceSchema.properties,
+          value: {
+            type: "string",
+            format: "uuid",
+            description: "The `client_ref` of the client the space chose.",
+          },
+          can_reset: {
+            type: "boolean",
+            description:
+              "The caller holds `integrations:configure` in the space: the reset takes it.",
+          },
         },
       },
-      additionalProperties: false,
     },
     default: {
       type: ["object", "null"],
@@ -765,12 +769,6 @@ export const integrationClientsListSchema = {
               "The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`.",
           },
           ...clientFingerprintAndRefreshErrorProps,
-          default_in_space_ids: {
-            type: "array",
-            items: { type: "string" },
-            description:
-              "Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed. While the organization enforces its default (`default_enforced`), these stored choices are kept and apply nowhere.",
-          },
           auto_provisioned: { type: "boolean" },
           has_client_secret: { type: "boolean" },
           token_endpoint_auth_method: {

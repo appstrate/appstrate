@@ -68,7 +68,6 @@ import {
   inArray,
   isNotNull,
   isNull,
-  ne,
   or,
   sql,
   arrayOverlaps,
@@ -165,6 +164,7 @@ import { inIds } from "../lib/sql-lists.ts";
 import { schedulesNamingAny } from "./schedules-naming-connection.ts";
 import { assertSpaceInScope } from "./space-lookup.ts";
 import { lockPlaceablePackage, updateSpacePackage } from "./space-packages.ts";
+import { placementRowsWhere } from "./org-package-settings.ts";
 import { recordReachChange, recordSystemReachChange } from "./audit.ts";
 import type { Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
@@ -2172,8 +2172,7 @@ export async function recordClientRefreshError(
  * A client that can connect an integration auth, as the UI lists it; never its secret. The public
  * wire client under its list handle (`client_ref`), its `access` as `PUT …/access` takes it, the
  * writes the caller may make on it, whether the adopted platform client is still provided, and the
- * connections it minted. `default_in_space_ids`: organization lists only, the spaces the caller
- * sees that chose it as their own default.
+ * connections it minted.
  */
 type IntegrationClientDescriptor = Omit<
   IntegrationOAuthClient,
@@ -2183,7 +2182,6 @@ type IntegrationClientDescriptor = Omit<
   available: boolean;
   auto_provisioned: boolean;
   connection_count: number;
-  default_in_space_ids?: string[];
 };
 
 /** An opaque, stable display fingerprint of a system client_id, which is a deployment secret. */
@@ -2204,25 +2202,14 @@ interface IntegrationClientList {
   org_default_ref: string | null;
   /** The organization enforces its default: every space connects through it, whatever it chose. */
   default_enforced: boolean;
-  /**
-   * Organization lists with a default only: what enforcing it overrides, across every space of
-   * the organization, seen by the caller or not.
-   */
-  off_default?: OffDefaultCounts;
-}
-
-/** The spaces whose own choice names another client, and the connections other clients minted. */
-interface OffDefaultCounts {
-  space_count: number;
-  connection_count: number;
 }
 
 /**
  * The OAuth clients `scope` sees, secrets omitted, oldest-first; with `reconnect`, only those the
  * reconnect accepts: reaching every space it names, and {@link meetsReconnectTeamAxis}. `default`: on a space list the space's default
- * ({@link resolveSpaceDefault}), on an organization list the org default. Chosen spaces and an
- * organization list's `default_in_space_ids` name only the spaces among `spacesSeen`.
- * Auto-provisioned clients are listed for deletion, never as the default.
+ * ({@link resolveSpaceDefault}), on an organization list the org default. Chosen spaces name only
+ * the spaces among `spacesSeen`. Auto-provisioned clients are listed for deletion, never as the
+ * default.
  */
 export async function listIntegrationClients(
   scope: ClientListScope,
@@ -2255,9 +2242,6 @@ export async function listIntegrationClients(
     scope.orgId,
     listed.map((c) => c.id),
   );
-  const chosenBy = isSpaceScope(scope)
-    ? null
-    : await spacesChoosing(scope, packageId, authKey, spacesSeen);
   // Every client reaching every space reaches `scope` too, so `manual` holds them all.
   const fullReach = new Set(
     manual.filter((c) => c.access.allTeamSpaces && !c.systemClientUnavailable).map((c) => c.id),
@@ -2269,7 +2253,6 @@ export async function listIntegrationClients(
       defaultInUse(c, fullReach),
       counts.get(c.id) ?? 0,
       spacesSeen,
-      chosenBy ? (chosenBy.get(c.id) ?? []) : undefined,
     ),
   );
   // A default the filter excludes is no choice for the reconnect it serves.
@@ -2285,49 +2268,7 @@ export async function listIntegrationClients(
     automatic: keptAutomatic ? { client_ref: keptAutomatic.id } : null,
     org_default_ref: orgDefault?.id ?? null,
     default_enforced: orgDefault?.defaultEnforced ?? false,
-    ...(!isSpaceScope(scope) && orgDefault
-      ? { off_default: await countOffDefault(scope, packageId, authKey, orgDefault.id) }
-      : {}),
   };
-}
-
-/**
- * Across every space of the organization, counts only: the spaces whose stored choice names a
- * client of the auth other than `defaultId`, and the connections another manual client minted.
- */
-async function countOffDefault(
-  org: OrgScope,
-  packageId: string,
-  authKey: string,
-  defaultId: string,
-): Promise<OffDefaultCounts> {
-  const others = and(
-    orgAuthClients(org.orgId, packageId, authKey),
-    eq(integrationOauthClients.autoProvisioned, false),
-    ne(integrationOauthClients.id, defaultId),
-  );
-  const [[choosing], [minted]] = await Promise.all([
-    db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(spacePackages)
-      .innerJoin(
-        integrationOauthClients,
-        and(
-          others,
-          sql`${integrationOauthClients.id}::text = ${spacePackages.oauthClientDefaults} ->> ${authKey}::text`,
-        ),
-      )
-      .where(eq(spacePackages.packageId, packageId)),
-    db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(integrationConnections)
-      .innerJoin(
-        integrationOauthClients,
-        and(others, sql`${integrationOauthClients.id}::text = ${integrationConnections.clientRef}`),
-      )
-      .where(eq(integrationConnections.orgId, org.orgId)),
-  ]);
-  return { space_count: choosing?.count ?? 0, connection_count: minted?.count ?? 0 };
 }
 
 /** Of `clients`, those reaching every space of `spaceIds`. */
@@ -2345,16 +2286,19 @@ async function clientsReachingEvery<C extends { id: string }>(
   return clients.filter((c) => (reached.get(c.id)?.length ?? 0) === among.length);
 }
 
-/** Per client id, the spaces among `spacesSeen` whose own choice for the auth names it. */
-async function spacesChoosing(
+/**
+ * The spaces among `spaceIds` holding a choice of their own for the auth, each with the client it
+ * names: what an organization's client list answers as `overrides`.
+ */
+export async function listSpaceClientChoices(
   org: OrgScope,
   packageId: string,
   authKey: string,
-  spacesSeen: ReadonlySet<string>,
-): Promise<Map<string, string[]>> {
-  if (spacesSeen.size === 0) return new Map();
-  const rows = await db
-    .select({ clientId: integrationOauthClients.id, spaceId: spacePackages.spaceId })
+  spaceIds: readonly string[],
+): Promise<{ spaceId: string; clientRef: string }[]> {
+  if (spaceIds.length === 0) return [];
+  return db
+    .select({ spaceId: spacePackages.spaceId, clientRef: integrationOauthClients.id })
     .from(spacePackages)
     .innerJoin(
       integrationOauthClients,
@@ -2364,14 +2308,8 @@ async function spacesChoosing(
       ),
     )
     .where(
-      and(eq(spacePackages.packageId, packageId), inArray(spacePackages.spaceId, [...spacesSeen])),
-    )
-    .orderBy(asc(spacePackages.spaceId));
-  const byClient = new Map<string, string[]>();
-  for (const row of rows) {
-    byClient.set(row.clientId, [...(byClient.get(row.clientId) ?? []), row.spaceId]);
-  }
-  return byClient;
+      and(eq(spacePackages.packageId, packageId), inArray(spacePackages.spaceId, [...spaceIds])),
+    );
 }
 
 /** Per client id, the connections of the organization it minted (`client_ref`). */
@@ -2397,7 +2335,6 @@ function describeClient(
   inUse: boolean,
   connectionCount: number,
   seen: ReadonlySet<string>,
-  defaultInSpaceIds?: string[],
 ): IntegrationClientDescriptor {
   const {
     id,
@@ -2412,7 +2349,6 @@ function describeClient(
     available: !client.systemClientUnavailable,
     auto_provisioned: client.autoProvisioned,
     connection_count: connectionCount,
-    ...(defaultInSpaceIds ? { default_in_space_ids: defaultInSpaceIds } : {}),
   };
 }
 
@@ -2503,6 +2439,48 @@ export async function setSpaceDefaultIntegrationClient(
       { oauthClientDefault: { authKey, clientId: clientRef } },
       { tx },
     );
+  });
+}
+
+/**
+ * Drop the own choice of each space of `spaceIds` for the auth, as that space's `client_ref: null`
+ * does, in one transaction: a client writer's first three locks, then the placement rows in space
+ * id order. Answers the spaces that held one; allowed while the organization enforces its default.
+ */
+export async function resetSpaceDefaultClients(
+  org: OrgScope,
+  integrationId: string,
+  authKey: string,
+  spaceIds: readonly string[],
+  seen: ReadonlySet<string>,
+): Promise<string[]> {
+  await assertListScope(org, integrationId, authKey);
+  if (await homeIsUnseenPersonalSpace(org.orgId, integrationId, seen)) {
+    throw notFound(`Integration '${integrationId}' not found`);
+  }
+  return db.transaction(async (tx) => {
+    await lockClientWriteScope(tx, org.orgId, integrationId, authKey, "share");
+    const held = await tx
+      .select({ spaceId: spacePackages.spaceId })
+      .from(spacePackages)
+      .where(
+        and(
+          placementRowsWhere(org.orgId, integrationId, spaceIds),
+          sql`${spacePackages.oauthClientDefaults} ->> ${authKey}::text IS NOT NULL`,
+        ),
+      )
+      .orderBy(spacePackages.spaceId)
+      .for("update");
+    const reset = held.map((row) => row.spaceId);
+    if (reset.length === 0) return reset;
+    await tx
+      .update(spacePackages)
+      .set({
+        oauthClientDefaults: sql`${spacePackages.oauthClientDefaults} - ${authKey}::text`,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(spacePackages.packageId, integrationId), inIds(spacePackages.spaceId, reset)));
+    return reset;
   });
 }
 

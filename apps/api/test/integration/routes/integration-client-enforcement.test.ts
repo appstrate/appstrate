@@ -4,7 +4,8 @@
  * The organization enforces its default OAuth client
  * (`PUT /api/org-integrations/.../default-client/enforcement`): every space connects through it,
  * whatever door and credential start the connect, no space chooses another, and no client short of
- * every team space is registered.
+ * every team space is registered. The organization's list names the spaces holding a choice of
+ * their own, and `POST …/default-client/reset` drops the named ones.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -30,6 +31,7 @@ import {
   WHOLE_ORG_ACCESS,
 } from "../../helpers/seed.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { personalOf } from "../../helpers/personal-space.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import {
   httpHeaderDelivery,
@@ -76,6 +78,33 @@ const connect = (door: "oauth2" | "session", headers: Record<string, string>, bo
   send("POST", `${SPACE_BASE}/connect/${door}`, headers, body);
 
 const codeOf = async (res: Response) => ((await res.json()) as { code: string }).code;
+
+interface OrgClientList {
+  data: { client_ref: string; connection_count: number }[];
+  default_enforced: boolean;
+  overrides: { id: string; name: string; value: string; can_reset: boolean }[];
+}
+
+/** The spaces of an organization list holding their own choice: `[space, client, can_reset]`. */
+const choicesOf = (list: OrgClientList) =>
+  list.overrides.map((space) => [space.id, space.value, space.can_reset]).sort();
+
+const resetChoices = (spaceIds: string[], headers = orgOnlyHeaders(ctx)) =>
+  send("POST", `${ORG_BASE}/default-client/reset`, headers, { space_ids: spaceIds });
+
+/** The set-default audit rows of the organization: `[space, after]`. */
+const setDefaultAudits = async () =>
+  (
+    await db
+      .select({ spaceId: auditEvents.spaceId, after: auditEvents.after })
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.orgId, ctx.orgId),
+          eq(auditEvents.action, "integration.default_client.set"),
+        ),
+      )
+  ).map((row) => [row.spaceId, row.after]);
 
 const stateClient = async (res: Response) =>
   (await oauthStateStore.get(((await res.json()) as { state: string }).state))?.integration
@@ -135,25 +164,87 @@ beforeEach(async () => {
   await seedSpaceClientChoice(ctx.defaultSpaceId, INTEGRATION, AUTH, homeClient);
 });
 
+describe("returning spaces to the organization's client", () => {
+  it("drops the named spaces' choices, audits each as its own door, and answers the list", async () => {
+    const other = await seedSpace({ orgId: ctx.orgId, name: "Other" });
+    await seedSpaceClientChoice(other.id, INTEGRATION, AUTH, orgOther);
+    // A named space holding no choice is left as is, and audits nothing.
+    const inheriting = await seedSpace({ orgId: ctx.orgId, name: "Inheriting" });
+
+    const res = await resetChoices([other.id, inheriting.id]);
+    expect(res.status).toBe(200);
+    expect(choicesOf((await res.json()) as OrgClientList)).toEqual([
+      [ctx.defaultSpaceId, homeClient, true],
+    ]);
+    expect(await spaceClientChoice(other.id, INTEGRATION, AUTH)).toBeUndefined();
+    expect(await spaceClientChoice(ctx.defaultSpaceId, INTEGRATION, AUTH)).toBe(homeClient);
+    expect(await setDefaultAudits()).toEqual([[other.id, { clientRef: null, level: "space" }]]);
+  });
+
+  it("is allowed while the organization enforces its default", async () => {
+    await enforce(true);
+    const res = await resetChoices([ctx.defaultSpaceId]);
+    expect(res.status).toBe(200);
+    expect((await res.json()) as OrgClientList).toMatchObject({
+      default_enforced: true,
+      overrides: [],
+    });
+    expect(await spaceClientChoice(ctx.defaultSpaceId, INTEGRATION, AUTH)).toBeUndefined();
+  });
+
+  it("refuses the whole request when a space is not one the caller sees (404)", async () => {
+    const member = await memberHolding(ctx, ["integrations:configure"]);
+    // Another member's personal space is never one the caller sees.
+    const personal = await personalOf(member);
+    for (const unseen of ["spc_unknown", personal.id]) {
+      const res = await resetChoices([ctx.defaultSpaceId, unseen]);
+      expect(res.status).toBe(404);
+    }
+    expect(await spaceClientChoice(ctx.defaultSpaceId, INTEGRATION, AUTH)).toBe(homeClient);
+    expect(await setDefaultAudits()).toEqual([]);
+  });
+
+  it("asks org-integrations:configure (403 for a space administrator)", async () => {
+    const member = await memberHolding(ctx, ["integrations:configure", "integrations:connect"]);
+    const res = await resetChoices([ctx.defaultSpaceId], orgOnlyHeaders(member));
+    expect(res.status).toBe(403);
+    expect(await spaceClientChoice(ctx.defaultSpaceId, INTEGRATION, AUTH)).toBe(homeClient);
+  });
+
+  it("refuses a body that is not exactly { space_ids } (400)", async () => {
+    for (const body of [{}, { space_ids: [] }, { space_ids: [ctx.defaultSpaceId], all: true }]) {
+      const res = await send("POST", `${ORG_BASE}/default-client/reset`, orgOnlyHeaders(ctx), body);
+      expect(res.status).toBe(400);
+    }
+  });
+});
+
 describe("enforcing and releasing", () => {
-  it("enforces the org default, reports what it overrides, and audits the write", async () => {
+  it("enforces the org default, keeps naming the spaces' own choices, and audits the write", async () => {
     const other = await seedSpace({ orgId: ctx.orgId, name: "Other" });
     await seedSpaceClientChoice(other.id, INTEGRATION, AUTH, orgOther);
     await seedConnection(homeClient);
+    const ownChoices = [
+      [ctx.defaultSpaceId, homeClient, true],
+      [other.id, orgOther, true],
+    ].sort();
 
     const before = await send("GET", `${ORG_BASE}/clients`, orgOnlyHeaders(ctx));
-    expect(await before.json()).toMatchObject({
-      default_enforced: false,
-      off_default: { space_count: 2, connection_count: 1 },
-    });
+    const listedBefore = (await before.json()) as OrgClientList;
+    expect(listedBefore.default_enforced).toBe(false);
+    expect(choicesOf(listedBefore)).toEqual(ownChoices);
+    // What enforcing sets aside is read from the list: the connections each client minted.
+    expect(listedBefore.data.find((c) => c.client_ref === homeClient)?.connection_count).toBe(1);
 
     const res = await enforce(true);
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({
+    const enforced = (await res.json()) as OrgClientList;
+    expect(enforced).toMatchObject({
       default: { client_ref: orgDefault, inherited: false },
       default_enforced: true,
-      off_default: { space_count: 2, connection_count: 1 },
     });
+    // Enforced, the stored choices are kept, and still named.
+    expect(choicesOf(enforced)).toEqual(ownChoices);
     const [audit] = await db
       .select({ after: auditEvents.after, spaceId: auditEvents.spaceId })
       .from(auditEvents)
@@ -174,8 +265,8 @@ describe("enforcing and releasing", () => {
       default: { client_ref: orgDefault, inherited: true },
       default_enforced: true,
     });
-    // What enforcing overrides is the organization's to read.
-    expect(listed).not.toHaveProperty("off_default");
+    // The spaces holding their own choice are the organization's to read.
+    expect(listed).not.toHaveProperty("overrides");
     expect(await spaceClientChoice(ctx.defaultSpaceId, INTEGRATION, AUTH)).toBe(homeClient);
   });
 

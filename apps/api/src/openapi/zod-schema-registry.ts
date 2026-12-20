@@ -729,6 +729,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     description: "Enforce or release the org-level default OAuth client of an integration auth",
   },
   {
+    method: "POST",
+    path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/reset",
+    jsonSchema: toJsonSchema(orgIntegrationResetSchema),
+    description: "Return spaces to the organization default OAuth client of an integration auth",
+  },
+  {
     method: "PUT",
     path: "/api/org-integrations/{scope}/{name}/tool-policy/admission",
     jsonSchema: toJsonSchema(setToolAdmissionSchema),

@@ -12,6 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@appstrate/ui/components/select";
+import type { ReactNode } from "react";
 import { SaveFeedback } from "../settings/save-feedback";
 import { SettingRow } from "../settings/setting-row";
 
@@ -32,6 +33,7 @@ export function DefaultClientField({
   mutation,
   onSelect,
   testId,
+  note,
 }: {
   label: string;
   description: string;
@@ -44,12 +46,15 @@ export function DefaultClientField({
   mutation: { isPending: boolean; isSuccess: boolean; isError: boolean };
   onSelect: (value: string) => void;
   testId: string;
+  /** Under the control: the spaces holding their own choice, on the organization's field. */
+  note?: ReactNode;
 }) {
   const current = options.find((option) => option.value === value)?.label ?? placeholder ?? "";
   return (
     <SettingRow
       label={label}
       description={description}
+      note={note}
       status={
         canWrite && (
           <SaveFeedback
