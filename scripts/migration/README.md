@@ -18,6 +18,68 @@ Preserve the target backup for recovery. Run the RBAC and package-home backfills
 schema boundaries, and run `0014` before `0016`. The optional `0015` provisions
 personal spaces for existing members who have not returned since the upgrade.
 
+## Release beta.77 — order of operations
+
+A deployment upgrading from `v1.0.0-beta.76` to `v1.0.0-beta.77` follows this order once. The order
+only: each step's detail, counts and rollback are in its `Detail` section below and in the root
+`CHANGELOG.md` (Operators). Where each command runs: "Where each command runs" under "Release
+beta.67" below; the `deploy/` form this release needs is at the end of this section.
+
+**Before the deploy, on the running release:**
+
+1. Under `SANDBOX_ADAPTER=docker`, check the host's Docker Engine: 29.7.1 or newer
+   (`docker version`). Under `firecracker`, the `appstrate-runner` daemon is upgraded in the same
+   window as the platform.
+2. `0075` dry run with the release's image, read-only: the instance's `PROXY_URL` and
+   `SYSTEM_PROXIES`, and every stored proxy, choice and grant `--apply` will clear ("Detail — Run
+   proxy selection retired", step 1).
+3. Set the environment the release reads: `SANDBOX_ADAPTER` (`docker`, or `firecracker` with its
+   module; it has no default, and `RUN_ADAPTER` is not read), `PROXY_URL` as an `http://` URL or
+   unset, `SYSTEM_PROXIES` removed.
+4. A Compose install takes the release's `docker-compose.yml`, not only its `APPSTRATE_VERSION`:
+   the previous file pulls `appstrate-pi`, which the release does not publish.
+
+**The window — the app stays stopped from step 1 to step 7:**
+
+1. Drain the runs (a run in flight at the stop is ended `failed`, not resumed), stop the app and
+   `pg_dump` the platform database (drizzle `0135` is one-way).
+2. `0073` dry run, then `--apply` unless both counts are 0, **before the migrations**: drizzle
+   `0135` drops the column it reads, and refuses to apply while a row it deletes remains.
+3. Run the migrations alone: drizzle `0135` to `0138`.
+4. `0071` dry run, then `--apply`.
+5. `0074` dry run, then `--apply`. The dry run converts every conversation and rolls back, so it
+   takes as long as the apply; `--apply` commits by batches and resumes where it stopped.
+6. `0075` dry run (it exits 1 while anything is left to clear), then `--apply`.
+7. Start the app. It refuses to boot, naming the script, while `0071`, `0074` or `0075` has work
+   left.
+
+On an embedded database the platform applies the migrations itself: run `0073` with the platform
+stopped, start it (it migrates, then stops itself on `0071`), run steps 4 to 6, start it again.
+
+**After the deploy:** remove `RUN_ADAPTER`, `PI_IMAGE` and the sidecar variables the release no
+longer reads from the environment (root `CHANGELOG.md`, Operators). `0072` is not run: `0074`
+applies its rewrite to every row it converts.
+
+**`deploy/` (Coolify), upgrading from beta.76:** the stopped application container's environment
+is refused as it stands. It carries the `APP_VERSION` its own image baked (`v1.0.0-beta.76`, which
+overrides the release image's) and `SIDECAR_IMAGE` at that tag, and no `RUNNER_IMAGE_PI`: the
+environment schema's version contract (platform, `SIDECAR_IMAGE`, `RUNNER_IMAGE_PI`) refuses it, and
+a script exits before it opens the database. Leave out what the previous image baked and its
+`SIDECAR_IMAGE`, and name the release's pair:
+
+```sh
+docker run --rm --network container:<postgres container> \
+  --env-file <(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' <app container> \
+    | grep -vE '^(PATH|BUN_[A-Z_]+|APP_VERSION|GIT_SHA|SIDECAR_IMAGE|SYSTEM_PROXIES)=') \
+  -e SIDECAR_IMAGE=ghcr.io/appstrate/appstrate-sidecar:1.0.0-beta.77 \
+  -e RUNNER_IMAGE_PI=ghcr.io/appstrate/appstrate-mcp-runner-pi:1.0.0-beta.77 \
+  ghcr.io/appstrate/appstrate:1.0.0-beta.77 bun scripts/migration/<script>.ts
+```
+
+`SYSTEM_PROXIES` is left out because that container still carries the value it was created with,
+whatever step 3 removed from the resource: with it, the `0075` dry run of step 6 would keep naming
+the key. `bun packages/db/src/migrate.ts` runs the same way for step 3.
+
 ## Release beta.67 — order of operations
 
 `v1.0.0-beta.67` shipped with this order, and production ran it on 2026-10-14 (counts in the Log
@@ -54,7 +116,8 @@ Where each command runs:
   `DATABASE_URL` must name that postgres:
   `docker run --rm --network container:<postgres container> --env-file <(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' <app container>) ghcr.io/appstrate/appstrate:<version> bun scripts/migration/<script>.ts`,
   and `bun packages/db/src/migrate.ts` the same way for the migrations. The release runbook holds
-  the exact form.
+  the exact form. Upgrading from beta.76, that environment needs two changes first: "Release
+  beta.77" above.
 - **Embedded database** (tier 0, no `DATABASE_URL`): from the platform's directory, with the
   database named, `PGLITE_DATA_DIR=./data/pglite bun scripts/migration/<script>.ts` (the `.env`'s
   value if it sets one), the platform stopped: PGlite opens in one process at a time. With neither
