@@ -18,7 +18,7 @@ import { ChatHostProvider, ChatTransportProvider } from "../src/ui/runtime-conte
 import { Thread } from "../src/ui/thread.tsx";
 import { createMessageQueue } from "../src/ui/message-queue.ts";
 import { forgetRevealedToolCalls, revealThreadItem } from "../src/ui/reveal-tool-call.ts";
-import { setActivityAutoOpenEnabled } from "../src/ui/activity-auto-open-store.ts";
+import { setActivityAutoOpenEnabled } from "@appstrate/ui/transcript/activity-auto-open";
 import { transportOf } from "./fake-request.ts";
 import { testHost } from "./test-host.ts";
 import {
@@ -111,8 +111,8 @@ describe("a settled reply", () => {
 
   it("folds consecutive system steps into one group, and shows a warning on its own", () => {
     const html = render([
-      stepEntry("e_s1", "log", { message: "un" }),
-      stepEntry("e_s2", "log", { message: "deux" }),
+      stepEntry("e_s1", "retry", { message: "un" }),
+      stepEntry("e_s2", "retry", { message: "deux" }),
       stepEntry("e_s3", "warning", { message: "attention" }, "warn"),
       assistantEntry("e_a", "fin"),
       turnEndEntry("e_end"),
@@ -237,6 +237,23 @@ describe("a run the reply launched", () => {
     expect(html).toContain('/agents/@acme/digest/runs/run_1"');
     // The record itself draws no line: no system step of the turn.
     expect(html).not.toContain("run_launched");
+  });
+
+  it("follows the reader's choice like the activity: folded in flight, open for who follows the work", () => {
+    const entries = [
+      assistantEntry("e_a", [runCall("c_run")]),
+      stepEntry("e_l", "run_launched", {
+        tool_call_id: "c_run",
+        runId: "run_1",
+        spaceId: "spc_1",
+        packageId: "@acme/digest",
+      }),
+    ];
+    const folded = render(entries, { running: true });
+    expect(folded).toContain('aria-expanded="false"');
+    expect(folded).not.toContain('aria-expanded="true"');
+    setActivityAutoOpenEnabled(true);
+    expect(render(entries, { running: true })).toContain('aria-expanded="true"');
   });
 
   it("says a launch that started no run failed", () => {

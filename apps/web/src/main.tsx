@@ -22,6 +22,7 @@ import { primeSpaceList } from "./hooks/use-spaces";
 import { clearChunkReloadFlag, reloadOnceForChunkError } from "./lib/chunk-reload";
 import { warmChunk, warmupPending } from "./lib/chunk-warmup";
 import "./stores/theme-store";
+import "./stores/activity-auto-open-store";
 import "./styles.css";
 
 // A failed dynamic-import preload is typically a stale hashed chunk after a redeploy:

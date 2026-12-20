@@ -9,6 +9,7 @@
 import * as React from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "../cn.ts";
+import { useActivityAutoOpenEnabled } from "./activity-auto-open.ts";
 import type { AgentGlyph } from "./subject-glyph.tsx";
 import { scrollPlan } from "./transcript-scroll.ts";
 import { blockRenderer, type BlockRendering, type TranscriptSlots } from "./transcript-blocks.tsx";
@@ -109,15 +110,11 @@ export function TranscriptView({
     return () => element.removeEventListener("scroll", onScroll);
   }, [followTail, onFollowTailChange]);
 
-  const renderBlock = blockRenderer(blocks, {
-    open,
-    onOpenChange,
-    running,
-    focusEntryId,
-    itemActions,
-    agentGlyph,
-    slots,
-  });
+  const renderBlock = blockRenderer(
+    blocks,
+    { open, onOpenChange, running, focusEntryId, itemActions, agentGlyph, slots },
+    useActivityAutoOpenEnabled(),
+  );
 
   return (
     // Virtualised lines mount as the list scrolls: a live region would announce them as new.
@@ -165,7 +162,7 @@ export function TranscriptBlocks({
   className,
   ...state
 }: BlockRendering & { blocks: readonly TranscriptBlock[]; className?: string }) {
-  const render = blockRenderer(blocks, state);
+  const render = blockRenderer(blocks, state, useActivityAutoOpenEnabled());
   return (
     <div className={className}>
       {/* Keyed by place: blocks only grow at the tail, and a block's id changes when its first

@@ -47,7 +47,8 @@ export const LOCAL_STORAGE_KEYS = {
   chatGeneration: { zone: "chat", key: "generation" },
   chatContextAllSpaces: { zone: "chat", key: "contextAllSpaces", scope: "user" },
   chatInlineRunModel: { zone: "chat", key: "inlineRunModel", scope: "user" },
-  chatActivityAutoOpen: { zone: "chat", key: "activityAutoOpen", scope: "user" },
+  /** Read wherever a transcript is drawn; stored in the zone of the chat, its first reader. */
+  activityAutoOpen: { zone: "chat", key: "activityAutoOpen", scope: "user" },
 } as const satisfies Record<string, LocalStorageEntry>;
 
 /** Every `sessionStorage` key the app writes, in the same format. */

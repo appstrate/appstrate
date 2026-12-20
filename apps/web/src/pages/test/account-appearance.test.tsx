@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Appearance tab: its chat group (following the turn's activity) shows only where the chat
- * module is on, its switch reading the preference, on by default.
+ * The Appearance tab: its activity group (following the work as it happens) reads the preference,
+ * off by default, with or without the chat module: a run's Journal follows it too.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -13,7 +13,7 @@ import { installThemeEnv } from "../../test/theme-env.ts";
 installThemeEnv({ location: { origin: "http://localhost" } });
 
 const { AccountAppearancePage } = await import("../account/appearance.tsx");
-const { setActivityAutoOpenEnabled } = await import("@appstrate/module-chat/preferences");
+const { setActivityAutoOpenEnabled } = await import("@appstrate/ui/transcript/activity-auto-open");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
 
@@ -35,9 +35,9 @@ function switchTag(html: string): string {
 afterEach(() => setActivityAutoOpenEnabled(false));
 
 describe("AccountAppearancePage", () => {
-  it("offers to follow the turn's activity in the chat, off by default", () => {
+  it("offers to follow the activity in progress, off by default", () => {
     const html = page(true);
-    expect(html).toContain("Déplier l'activité pendant le tour");
+    expect(html).toContain("Déplier l'activité en cours");
     expect(switchTag(html)).toContain('aria-checked="false"');
   });
 
@@ -46,9 +46,9 @@ describe("AccountAppearancePage", () => {
     expect(switchTag(page(true))).toContain('aria-checked="true"');
   });
 
-  it("draws no chat group without the chat module", () => {
+  it("offers it without the chat module too: a run's Journal follows it", () => {
     const html = page(false);
-    expect(html).not.toContain("Déplier l'activité pendant le tour");
-    expect(html).not.toContain('role="switch"');
+    expect(html).toContain("Déplier l'activité en cours");
+    expect(switchTag(html)).toContain('aria-checked="false"');
   });
 });

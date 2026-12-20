@@ -9,9 +9,9 @@
  * created package, skill read); a run is followed live (`ChatRunBlock`); the running activity
  * holds the turn's status region and clock.
  *
- * An activity opens as the reader sets it; left alone, while it is the one the turn is on when
- * the reader follows the turn (`activity-auto-open-store.ts`), and when the context panel reveals
- * one of its calls.
+ * An activity opens as the reader sets it and when the context panel reveals one of its calls;
+ * left alone, it follows the transcript's own rule (`openBlocks`), the one a run's Journal and a
+ * nested run follow.
  */
 
 import * as React from "react";
@@ -41,7 +41,6 @@ import {
   useRevealAnchor,
   useRevealedToolCalls,
 } from "./reveal-tool-call.ts";
-import { useActivityAutoOpenEnabled } from "./activity-auto-open-store.ts";
 import { CallBreakout } from "./call-breakouts.tsx";
 import { callSpaceOf } from "./chat-call.ts";
 import { CallSpace } from "./call-space.tsx";
@@ -138,25 +137,20 @@ export function ChatReply() {
   );
 
   const [readerOpen, setReaderOpen] = React.useState<Record<string, boolean>>({});
-  const autoOpen = useActivityAutoOpenEnabled();
   const { opened } = useRevealedToolCalls();
   const open = React.useMemo(() => {
-    const state: Record<string, boolean> = {};
+    // What the reader set, by block or item id: the rest follows the transcript's own rule.
+    const state: Record<string, boolean> = { ...readerOpen };
     for (const block of blocks) {
-      if (block.kind !== "activity" && block.kind !== "steps") continue;
-      const revealed = callIdsOf(block).some((id) => opened.has(id));
-      state[block.id] =
-        (readerOpen[block.id] ?? (autoOpen && running && block === tail)) || revealed;
+      if (callIdsOf(block).some((id) => opened.has(id))) state[block.id] = true;
     }
     for (const item of items) {
       // A reasoning reads open while it is written; the reader's click takes it. A call (a run
       // among them) keeps its own default until the reader toggles it.
       if (item.kind === "reasoning") state[item.id] = readerOpen[item.id] ?? item.live;
-      else if (item.kind === "tool" && readerOpen[item.id] !== undefined)
-        state[item.id] = readerOpen[item.id]!;
     }
     return state;
-  }, [blocks, items, readerOpen, autoOpen, running, tail, opened]);
+  }, [blocks, items, readerOpen, opened]);
   const onOpenChange = React.useCallback(
     (id: string, next: boolean) => {
       setReaderOpen((prev) => ({ ...prev, [id]: next }));
