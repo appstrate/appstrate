@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useId, useLayoutEffect } from "react";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  bindChatPreferencesUser,
   setActivityAutoOpenEnabled,
   useActivityAutoOpenEnabled,
-} from "@appstrate/module-chat/preferences";
+} from "@appstrate/ui/transcript/activity-auto-open";
 import { Label } from "@appstrate/ui/components/label";
 import { Switch } from "@appstrate/ui/components/switch";
 import { OptionSelect } from "@/components/app-ui/option-select";
@@ -14,22 +13,17 @@ import { useTheme } from "../../stores/theme-store";
 import { useUpdateLanguage } from "../../hooks/use-profile";
 import { SettingsGroup, SettingRow } from "../../components/settings/setting-row";
 import { SaveFeedback } from "../../components/settings/save-feedback";
-import { useAppConfig } from "../../hooks/use-app-config";
-import { useAuth } from "../../hooks/use-auth";
 
 /**
- * Following the turn's activity in the chat: a preference of this user on this device, so it is
- * bound here too, the dialog opening over pages that do not mount the chat.
+ * Following the work as it happens, in the chat and in a run alike: a preference of this user on
+ * this device (`stores/activity-auto-open-store.ts` binds the user).
  */
-function ChatActivitySetting() {
+function ActivitySetting() {
   const { t } = useTranslation("settings");
   const id = useId();
-  const { user } = useAuth();
-  const userId = user?.id ?? null;
-  useLayoutEffect(() => bindChatPreferencesUser(userId), [userId]);
   const enabled = useActivityAutoOpenEnabled();
   return (
-    <SettingsGroup title={t("account.chat")}>
+    <SettingsGroup title={t("account.activity")}>
       <SettingRow
         variant="toggle"
         label={
@@ -49,7 +43,6 @@ export function AccountAppearancePage() {
   const { t, i18n } = useTranslation(["settings", "common"]);
   const { theme, setTheme } = useTheme();
   const updateLanguage = useUpdateLanguage();
-  const { features } = useAppConfig();
 
   return (
     <>
@@ -96,7 +89,7 @@ export function AccountAppearancePage() {
           )}
         </SettingRow>
       </SettingsGroup>
-      {features.chat ? <ChatActivitySetting /> : null}
+      <ActivitySetting />
     </>
   );
 }

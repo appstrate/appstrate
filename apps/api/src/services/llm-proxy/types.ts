@@ -11,7 +11,7 @@
 
 /**
  * Principal that minted the proxy call — mirrors credential-proxy. A `run` is a
- * platform run's own sidecar, authenticated by its run token; its model is the
+ * platform run's own loop, authenticated by its run token; its model is the
  * one the run launched with, served by the credential frozen at launch.
  */
 export type LlmProxyPrincipal =

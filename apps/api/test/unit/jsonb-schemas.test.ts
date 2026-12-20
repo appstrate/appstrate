@@ -2,8 +2,6 @@
 
 import { describe, it, expect } from "bun:test";
 import {
-  boundRunLogData,
-  runLogDataSchema,
   packagePersistenceContentSchema,
   inputValuesSchema,
   inputSettingsSchema,
@@ -103,56 +101,6 @@ describe("inputSettingsSchema (16 KB cap)", () => {
       false,
     );
     expect(inputSettingsSchema.safeParse({ values: {} }).success).toBe(false);
-  });
-});
-
-describe("runLogDataSchema (regression — 32 KB cap)", () => {
-  it("rejects payloads larger than 32 KB", () => {
-    expect(runLogDataSchema.safeParse(payloadLargerThan(32 * KB)).success).toBe(false);
-  });
-});
-
-describe("boundRunLogData — a run log row is cut to fit, never dropped", () => {
-  const fits = (data: Record<string, unknown>) => runLogDataSchema.safeParse(data).success;
-
-  it("returns a payload under the cap as is", () => {
-    const data = { tool: "read", args: { path: "a" } };
-    expect(boundRunLogData(data)).toBe(data);
-  });
-
-  it("keeps every key and cuts the oversized value with the tool-result marker", () => {
-    const data = {
-      tool: "write",
-      toolCallId: "c1",
-      args: { path: "big.txt", content: "a".repeat(40 * KB) },
-    };
-    const bounded = boundRunLogData(data);
-    expect(fits(bounded)).toBe(true);
-    expect(bounded.tool).toBe("write");
-    expect(bounded.toolCallId).toBe("c1");
-    expect(bounded.args).toMatchObject({ __truncated: true, reason: "size" });
-    expect((bounded.args as { preview: string }).preview).toStartWith('{"path":"big.txt"');
-  });
-
-  it("cuts an oversized string value with its own marker", () => {
-    const bounded = boundRunLogData({ event: "x", text: "b".repeat(40 * KB) });
-    expect(fits(bounded)).toBe(true);
-    expect(bounded.event).toBe("x");
-    expect(bounded.text as string).toEndWith(`…(truncated, ${40 * KB} bytes)`);
-  });
-
-  it("cuts only the values it must, largest first", () => {
-    const data = { a: "x".repeat(20 * KB), b: "y".repeat(20 * KB), small: "z".repeat(512) };
-    const bounded = boundRunLogData(data);
-    expect(fits(bounded)).toBe(true);
-    expect(bounded.small).toBe(data.small);
-    expect([bounded.a, bounded.b].filter((v) => v !== data.a && v !== data.b)).toHaveLength(1);
-  });
-
-  it("falls back to one marker of the whole payload when no value cut can fit it", () => {
-    const bounded = boundRunLogData(payloadLargerThan(64 * KB));
-    expect(fits(bounded)).toBe(true);
-    expect(bounded).toMatchObject({ __truncated: true, reason: "size" });
   });
 });
 

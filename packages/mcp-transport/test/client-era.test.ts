@@ -231,41 +231,15 @@ describe("createMcpHttpClient — protocol eras", () => {
     }
   });
 
-  it("a 401 on the probe is fatal, even with retry", async () => {
+  it("a 401 on the probe fails the connect at once", async () => {
     let calls = 0;
     const fetch = (async () => {
       calls += 1;
       return new Response("no", { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
     }) as unknown as typeof globalThis.fetch;
-    const caught = await createMcpHttpClient(freshUrl(), {
-      fetch,
-      retry: { deadlineMs: 5_000, baseMs: 1, capMs: 2 },
-    }).catch((err: unknown) => err);
+    const caught = await createMcpHttpClient(freshUrl(), { fetch }).catch((err: unknown) => err);
     expect(caught).toBeInstanceOf(Error);
     expect(calls).toBe(1);
-  });
-
-  it("retries a probe that hits a refused connection", async () => {
-    let calls = 0;
-    const working = handlerFetch(modernMcpHandler({ tools: [echo] }));
-    const fetch = (async (input: Request | string | URL, init?: RequestInit) => {
-      calls += 1;
-      if (calls === 1) {
-        const err = new TypeError("Unable to connect");
-        (err as { cause?: unknown }).cause = { code: "ConnectionRefused" };
-        throw err;
-      }
-      return working(input as Request, init);
-    }) as typeof globalThis.fetch;
-    const client = await createMcpHttpClient(freshUrl(), {
-      fetch,
-      retry: { deadlineMs: 5_000, baseMs: 1, capMs: 2 },
-    });
-    try {
-      expect(client.getProtocol()?.era).toBe("modern");
-    } finally {
-      await client.close();
-    }
   });
 });
 
@@ -409,32 +383,6 @@ describe("createMcpHttpClient — inconclusive probes and the era cache", () => 
     );
     expect(caught).toBe(fault);
     expect(posted).toEqual(["server/discover"]);
-  });
-
-  it("era: modern retries a 5xx probe like any transient connect failure", async () => {
-    let failing = true;
-    const modern = modernMcpHandler({ tools: [echo] });
-    const { fetch, seen } = recorded((request) =>
-      failing ? Promise.resolve(new Response("down", { status: 503 })) : modern(request),
-    );
-    const client = await createMcpHttpClient(freshUrl(), {
-      fetch,
-      era: "modern",
-      retry: {
-        deadlineMs: 5_000,
-        baseMs: 1,
-        capMs: 2,
-        onRetry: () => {
-          failing = false;
-        },
-      },
-    });
-    try {
-      expect(client.getProtocol()?.era).toBe("modern");
-      expect(methods(seen)).toEqual(["server/discover", "server/discover"]);
-    } finally {
-      await client.close();
-    }
   });
 
   it("era: modern fails on a legacy-only server, never sends initialize nor remembers it", async () => {
@@ -647,19 +595,6 @@ describe("createMcpHttpClient — convergence of the era fallback", () => {
     const caught = await createMcpHttpClient(freshUrl(), { fetch }).catch((err: unknown) => err);
     expect(httpStatusOf(caught)).toBe(503);
     expect(methods(seen)).toEqual(["server/discover", "initialize"]);
-  });
-
-  it("lets the retry loop ride a modern server's transient probe 5xx", async () => {
-    const { fetch } = recorded(flakyProbe(1, modernMcpHandler({ tools: [echo] })));
-    const client = await createMcpHttpClient(freshUrl(), {
-      fetch,
-      retry: { deadlineMs: 5_000, baseMs: 1, capMs: 2 },
-    });
-    try {
-      expect(client.getProtocol()?.era).toBe("modern");
-    } finally {
-      await client.close();
-    }
   });
 
   it("re-probes from the cached path through the same fallback (no internal error leaks)", async () => {
@@ -1174,6 +1109,67 @@ describe("tools/list pagination", () => {
       await expect(client.listTools()).rejects.toThrow("tools/list did not end within 64 pages");
     } finally {
       await client.close();
+    }
+  });
+
+  const many = (n: number): AppstrateToolDefinition[] =>
+    Array.from({ length: n }, (_, i) => ({
+      descriptor: { name: `p${i}`, inputSchema: { type: "object" as const } },
+      handler: async () => ({ content: [] }),
+    }));
+
+  /** An in-process server whose every page holds `tools(page)` and names the next page. */
+  function pagesPair(tools: (page: number) => AppstrateToolDefinition[], pages: number) {
+    return rawServer((method, params) => {
+      if (method !== "tools/list") return { content: [] };
+      const page = Number(params?.cursor ?? 0);
+      return {
+        tools: tools(page).map((d) => d.descriptor),
+        ...(page + 1 < pages ? { nextCursor: String(page + 1) } : {}),
+      };
+    });
+  }
+
+  it("refuses a listing past 1000 tools, and accepts one of exactly 1000", async () => {
+    const at = await pagesPair(() => many(250), 4);
+    try {
+      expect((await at.listTools()).tools).toHaveLength(1000);
+    } finally {
+      await at.close();
+    }
+    const past = await pagesPair((page) => many(page === 4 ? 1 : 250), 5);
+    try {
+      await expect(past.listTools()).rejects.toThrow("tools/list holds more than 1000 tools");
+    } finally {
+      await past.close();
+    }
+  });
+
+  it("refuses a listing past 8 MiB of descriptors, with no partial list", async () => {
+    // One tool per page, each with a 600 KiB description: 14 pages pass 8 MiB.
+    const big = (page: number): AppstrateToolDefinition[] => [
+      {
+        descriptor: {
+          name: `b${page}`,
+          description: "x".repeat(600 * 1024),
+          inputSchema: { type: "object" as const },
+        },
+        handler: async () => ({ content: [] }),
+      },
+    ];
+    const client = await pagesPair(big, 20);
+    try {
+      await expect(client.listTools()).rejects.toThrow(
+        `tools/list holds more than ${8 * 1024 * 1024} bytes of descriptors`,
+      );
+    } finally {
+      await client.close();
+    }
+    const fits = await pagesPair(big, 13);
+    try {
+      expect((await fits.listTools()).tools).toHaveLength(13);
+    } finally {
+      await fits.close();
     }
   });
 

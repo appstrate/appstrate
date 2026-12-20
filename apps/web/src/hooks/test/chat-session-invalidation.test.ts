@@ -29,6 +29,11 @@ const detailKey = (id: string) => [
   "/api/orgs/{orgId}/chat/sessions/{id}",
   { params: { path: { orgId: "org_1", id } } },
 ];
+const transcriptKey = (id: string) => [
+  "get",
+  "/api/orgs/{orgId}/chat/sessions/{id}/transcript",
+  { params: { path: { orgId: "org_1", id } } },
+];
 const integrationsKey = (id: string) => [
   "get",
   "/api/orgs/{orgId}/chat/sessions/{id}/integrations",
@@ -57,6 +62,12 @@ describe("matchesChatSessionQuery", () => {
   it("scopes the session detail to the frame's session", () => {
     expect(matchesChatSessionQuery(detailKey("chs_a"), "chs_a")).toBe(true);
     expect(matchesChatSessionQuery(detailKey("chs_b"), "chs_a")).toBe(false);
+  });
+
+  it("scopes the stored transcript to the frame's session", () => {
+    expect(matchesChatSessionQuery(transcriptKey("chs_a"), "chs_a")).toBe(true);
+    expect(matchesChatSessionQuery(transcriptKey("chs_b"), "chs_a")).toBe(false);
+    expect(matchesChatSessionQuery(transcriptKey("chs_b"), undefined)).toBe(true);
   });
 
   it("scopes the integrations a session reached to the frame's session", () => {

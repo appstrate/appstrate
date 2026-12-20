@@ -10,7 +10,7 @@ import type {
   ConversationToolCall,
   ConversationTools,
 } from "@appstrate/module-chat/conversation-tools";
-import { ActivityId, ActivityLead, FailedGlyph } from "@appstrate/module-chat/activity-line";
+import { ActivityId, ActivityLead, FailedGlyph } from "@appstrate/ui/transcript/activity-line";
 import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { MimeIcon } from "@appstrate/ui/components/mime-icon";
@@ -460,7 +460,7 @@ export function ConversationSummary({
   const { t } = useTranslation("chat");
   const now = useNowTick();
   const query = useSessionDetail(conversationId, { enabled: active });
-  const { tools } = useConversationTools(conversationId, active);
+  const { tools, messages } = useConversationTools(conversationId, active);
   const { tabs } = useConversationTabs("summary");
   const shows = (tab: ConversationSidebarTab) => tabs.some(({ id }) => id === tab);
   const seeAll = (tab: ConversationSidebarTab) => () => dispatch({ type: "select-tab", tab });
@@ -478,7 +478,7 @@ export function ConversationSummary({
   const session = query.data;
   const title = session.title || t("context.summary.untitled");
   const gist = [
-    t("context.summary.messages", { count: session.messages.length }),
+    t("context.summary.messages", { count: messages?.length ?? 0 }),
     session.generating ? t("context.summary.generating") : null,
     formatRelativeTime(session.updatedAt, now, "long"),
   ].filter(Boolean);

@@ -15,20 +15,22 @@
  *   1. `resolveIntegrationSpawns` returns every drop on `dropped[]` with a
  *      machine-readable `reason` (the resolver stays free of DB writes, so it
  *      remains testable without a run row).
- *   2. `recordDroppedIntegrations` turns each entry into ONE `warn` `run_logs`
- *      row — the marker the run page / API reads back. It runs after
- *      `createRun` because `run_logs.run_id` is a hard FK.
+ *   2. `droppedIntegrationSteps` turns each entry into ONE `warning` step of
+ *      the run's transcript — the marker the run page reads back. It runs after
+ *      `createRun` because `transcript_entries.run_id` is a hard FK.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { and, eq } from "drizzle-orm";
-import { integrationConnections, runLogs } from "@appstrate/db/schema";
+import { eq } from "drizzle-orm";
+import { integrationConnections } from "@appstrate/db/schema";
+import { warningSteps } from "../../helpers/transcript.ts";
+import { recordRunStep } from "../../../src/services/state/transcript.ts";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 
 import type { DroppedIntegration } from "../../../src/services/integration-spawn-resolver.ts";
 import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import {
-  recordDroppedIntegrations,
+  droppedIntegrationSteps,
   INTEGRATION_DROPPED_EVENT,
 } from "../../../src/services/run-context-builder.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
@@ -339,7 +341,19 @@ describe("resolveIntegrationSpawns — dropped[] degradation marker", () => {
   });
 });
 
-describe("recordDroppedIntegrations — run_logs marker", () => {
+/** The steps the launch hands its loop, stored as the loop stores them. */
+async function recordDroppedIntegrations(
+  scope: { orgId: string },
+  runId: string,
+  dropped: readonly DroppedIntegration[],
+  unbound: Parameters<typeof droppedIntegrationSteps>[1] = [],
+): Promise<void> {
+  for (const step of droppedIntegrationSteps(dropped, unbound)) {
+    await recordRunStep(scope, runId, step);
+  }
+}
+
+describe("droppedIntegrationSteps — warning step", () => {
   let ctx: TestContext;
 
   beforeEach(async () => {
@@ -366,31 +380,26 @@ describe("recordDroppedIntegrations — run_logs marker", () => {
 
     await recordDroppedIntegrations({ orgId: ctx.orgId }, runId, dropped);
 
-    const rows = await db
-      .select()
-      .from(runLogs)
-      .where(and(eq(runLogs.runId, runId), eq(runLogs.event, INTEGRATION_DROPPED_EVENT)));
+    const rows = await warningSteps(runId, INTEGRATION_DROPPED_EVENT);
 
     expect(rows).toHaveLength(2);
     for (const row of rows) {
-      // `warn` is inside the run_logs CHECK domain, so the row is durable and
-      // the UI can style it as a degradation rather than a debug breadcrumb.
+      // `warn`: the UI styles it as a degradation rather than a debug breadcrumb.
       expect(row.level).toBe("warn");
-      expect(row.type).toBe("system");
     }
 
-    const first = rows.find((r) => r.data?.integrationId === INTEG);
+    const first = rows.find((r) => r.data.integration_id === INTEG);
     expect(first).toBeDefined();
-    expect(first!.data!.reason).toBe("not_active");
+    expect(first!.data.reason).toBe("not_active");
     // The message is what an operator reads on the run page — it must name the
     // integration, not just the reason code.
     expect(first!.message).toContain(INTEG);
     expect(first!.message).toContain("not_active");
 
-    const second = rows.find((r) => r.data?.integrationId === "@droporg/other");
+    const second = rows.find((r) => r.data.integration_id === "@droporg/other");
     expect(second).toBeDefined();
-    expect(second!.data!.reason).toBe("resolve_error");
-    expect(second!.data!.detail).toBe("boom");
+    expect(second!.data.reason).toBe("resolve_error");
+    expect(second!.data.detail).toBe("boom");
     expect(second!.message).toContain("boom");
   });
 
@@ -401,12 +410,9 @@ describe("recordDroppedIntegrations — run_logs marker", () => {
       { integrationId: INTEG, reason: "no_tools_selected" },
     ]);
 
-    const [row] = await db
-      .select()
-      .from(runLogs)
-      .where(and(eq(runLogs.runId, runId), eq(runLogs.event, INTEGRATION_DROPPED_EVENT)));
+    const [row] = await warningSteps(runId, INTEGRATION_DROPPED_EVENT);
     expect(row!.level).toBe("info");
-    expect(row!.data!.reason).toBe("no_tools_selected");
+    expect(row!.data.reason).toBe("no_tools_selected");
   });
 
   it("words an `unbound` drop as a missing binding, at `info` only when a layer chose none", async () => {
@@ -426,18 +432,15 @@ describe("recordDroppedIntegrations — run_logs marker", () => {
       ],
     );
 
-    const rows = await db
-      .select()
-      .from(runLogs)
-      .where(and(eq(runLogs.runId, runId), eq(runLogs.event, INTEGRATION_DROPPED_EVENT)));
-    const byId = new Map(rows.map((r) => [r.data?.integrationId, r]));
+    const rows = await warningSteps(runId, INTEGRATION_DROPPED_EVENT);
+    const byId = new Map(rows.map((r) => [r.data.integration_id, r]));
     expect(byId.get(INTEG)!.level).toBe("warn");
-    expect(byId.get(INTEG)!.data!.code).toBe("must_choose_connection");
+    expect(byId.get(INTEG)!.data.unbound_code).toBe("must_choose_connection");
     expect(byId.get(INTEG)!.message).toBe(
       `integration '${INTEG}' has no connection bound to this run (must_choose_connection) — its tools are unavailable to this run`,
     );
     expect(byId.get(chosen)!.level).toBe("info");
-    expect(byId.get(chosen)!.data!.reason).toBe("unbound");
-    expect(byId.get(chosen)!.data!.code).toBe("integration_unbound");
+    expect(byId.get(chosen)!.data.reason).toBe("unbound");
+    expect(byId.get(chosen)!.data.unbound_code).toBe("integration_unbound");
   });
 });

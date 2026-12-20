@@ -16,10 +16,11 @@
 import { z } from "zod";
 import { getEnv } from "@appstrate/env";
 import type {
-  OrchestratorAgentResourceCapabilities,
+  SandboxResourceCapabilities,
   WorkloadResources,
 } from "@appstrate/core/platform-types";
 import { RUN_SIZES, type RunSize } from "@appstrate/db/schema";
+import { runnerGrants } from "./runner-grants.ts";
 import { invalidRequest } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import { formatZodIssues } from "../lib/zod-format.ts";
@@ -188,7 +189,7 @@ export interface AgentResourceAllocation {
 export interface ResolvedAgentResources {
   /** The size's allocation, its CPU held under the backend's own ceiling. */
   readonly effective: AgentResourceAllocation;
-  readonly semantics?: OrchestratorAgentResourceCapabilities["semantics"];
+  readonly semantics?: SandboxResourceCapabilities["semantics"];
   readonly writableRootTmpfsPercent?: number;
   readonly workload: WorkloadResources;
 }
@@ -216,12 +217,12 @@ export function assertRunSizeAllowed(
 /** What a run of `size` gets on this backend: the size's pair, its CPU held under the backend's own ceiling. */
 function runSizeAllocation(
   size: RunSize,
-  backendCapabilities: OrchestratorAgentResourceCapabilities | undefined,
+  backendCapabilities: SandboxResourceCapabilities | undefined,
 ): AgentResourceAllocation {
   const { memoryMb, cpu } = RUN_SIZE_ALLOCATIONS[size];
   return {
     memoryMb,
-    cpu: Math.min(cpu, backendCapabilities?.maxAgentCpu ?? Number.POSITIVE_INFINITY),
+    cpu: Math.min(cpu, backendCapabilities?.maxCpu ?? Number.POSITIVE_INFINITY),
   };
 }
 
@@ -237,6 +238,8 @@ export function effectiveRunSize(
 export interface RunSizeSettings {
   readonly default_size: RunSize;
   readonly applied: boolean;
+  /** Whether a run of the agent has a machine to size ({@link runIsSized}). */
+  readonly sandboxed: boolean;
   readonly sizes: readonly {
     readonly size: RunSize;
     readonly memory_mb: number;
@@ -248,17 +251,31 @@ export interface RunSizeSettings {
 }
 
 /**
- * What a run gets of none, whether the backend applies sizes at all, and every size of the
- * catalogue with its allocation and whether the operator ceiling allows it. The size in force is
- * the resource's `in_force` (`scalarsInForce`).
+ * Whether a run of an agent declaring these integrations (id → manifest) gets a machine to size:
+ * one of them is granted a sized runner ({@link runnerGrants}: a system package whose manifest
+ * declares `_meta["dev.appstrate/runner"].sized`). A run without one has its loop in the platform
+ * process and its other runners unsized, which no size applies to.
+ */
+export function runIsSized(manifests: Iterable<readonly [string, unknown]>): boolean {
+  for (const [id, manifest] of manifests) if (runnerGrants(id, manifest).sized) return true;
+  return false;
+}
+
+/**
+ * What a run gets of none, whether a run of the agent is sized at all (the backend applies sizes
+ * and the run has a machine, {@link runIsSized}), and every size of the catalogue with its
+ * allocation and whether the operator ceiling allows it. The size in force is the resource's
+ * `in_force` (`scalarsInForce`).
  */
 export function describeRunSizes(
-  backendCapabilities: OrchestratorAgentResourceCapabilities | undefined,
+  backendCapabilities: SandboxResourceCapabilities | undefined,
   policy: AgentResourcePolicy = getPlatformRunLimits(),
+  sized = true,
 ): RunSizeSettings {
   return {
     default_size: effectiveRunSize(null, policy),
-    applied: backendCapabilities !== undefined,
+    applied: backendCapabilities !== undefined && sized,
+    sandboxed: sized,
     sizes: RUN_SIZES.map((size) => {
       const { memoryMb, cpu } = runSizeAllocation(size, backendCapabilities);
       return {
@@ -277,12 +294,12 @@ export function describeRunSizes(
  * the backend's capabilities.
  *
  * The returned `workload` is the only byte/nanoCPU conversion and is carried
- * unchanged on the run plan to the orchestrator.
+ * unchanged on the run plan to the sandbox backend.
  */
 export function resolveAgentResources(
   configuredSize: RunSize | null | undefined,
   policy: AgentResourcePolicy,
-  backendCapabilities?: OrchestratorAgentResourceCapabilities,
+  backendCapabilities?: SandboxResourceCapabilities,
 ): ResolvedAgentResources {
   const effective = runSizeAllocation(
     effectiveRunSize(configuredSize, policy),

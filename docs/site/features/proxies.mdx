@@ -3,7 +3,7 @@ title: Proxies
 description: Route the outbound traffic of agent runs through your own HTTP proxy, for fixed egress IPs, corporate gateways or per-agent routing.
 ---
 
-A **proxy** is an outbound HTTP proxy that the run's sidecar sends agent traffic through. Agents can still reach Gmail, Slack or any web resource, but the connection leaves through the proxy you chose.
+A **proxy** is an outbound HTTP proxy that a run's outbound calls go through. Agents can still reach Gmail, Slack or any web resource, but the connection leaves through the proxy you chose.
 
 Typical reasons:
 
@@ -14,7 +14,7 @@ Typical reasons:
 
 ## How it is applied
 
-Every run has a sidecar that mediates outbound requests (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)). When a proxy resolves for the run, the platform hands its URL to that sidecar, which tunnels the agent's HTTP and HTTPS requests through it with `CONNECT`. Without a proxy the sidecar connects directly. In both cases the SSRF protections (private ranges, DNS rebinding, redirects) still apply, and credentials are still injected by the sidecar and never exposed to the agent.
+When a proxy resolves for the run, the platform sends the run's `api_call` requests through it, and hands its URL to the run's sidecar when the run has a sandbox, which tunnels the HTTP and HTTPS requests of its local integrations through it with `CONNECT` (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)). A remote MCP server is reached directly. Without a proxy every call connects directly. In both cases the SSRF protections (private ranges, DNS rebinding, redirects) still apply, and credentials are still injected by the platform or the sidecar and never exposed to the agent.
 
 ## Managing proxies
 

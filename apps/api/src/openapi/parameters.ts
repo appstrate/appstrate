@@ -111,22 +111,13 @@ export const parameters = {
       "Organization ID. Required for cookie auth (EventSource cannot send X-Org-Id header). Not needed for API key auth (org resolved from key).",
     schema: { type: "string", format: "uuid" },
   },
-  Verbose: {
-    name: "verbose",
-    in: "query" as const,
-    required: false,
-    description:
-      "When true, include full payload with `result` and `data` fields. Default (false) strips large user-content fields for safer consumption by external agents.",
-    schema: { type: "boolean", default: false },
-  },
   SseChannels: {
     name: "channels",
     in: "query" as const,
     required: false,
     description:
-      "Comma-separated list of SSE channels to subscribe to (`run_update`, `run_log`, `run_metric`, `connection_update`, `chat_session_update`). " +
-      "Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default. " +
-      "Declaring only the channels you consume avoids fanning the `run_log` firehose out to a stream that discards it.",
+      "Comma-separated list of SSE channels to subscribe to (`run_update`, `run_metric`, `connection_update`, `chat_session_update`). " +
+      "Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default.",
     schema: { type: "string", example: "run_update,connection_update" },
   },
   AppstrateUser: {

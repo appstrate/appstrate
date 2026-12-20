@@ -2,15 +2,12 @@
 
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { canReadRuns } from "@appstrate/core/permissions";
-import { client, type components } from "../api/client";
+import { client } from "../api/client";
 import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { usePermissions } from "./use-permissions";
 import { paginatedRunsKeys, runKeys } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";
 import type { EnrichedRun, ListEnvelope } from "@appstrate/shared-types";
-
-/** Wire shape of a persisted log row: `createdAt` is an ISO string, unlike shared-types `RunLog` (Date). */
-type RunLogEntry = components["schemas"]["RunLog"];
 
 /** Every run read below guards on `requireRunsRead`. */
 function useCanReadRuns(): boolean {
@@ -47,34 +44,6 @@ export function useRun(runId: string | undefined) {
         }
       }
       return undefined;
-    },
-    enabled: canRead && !!runId && !!spaceId,
-  });
-}
-
-export function useRunLogs(runId: string | undefined) {
-  const orgId = useCurrentOrgId();
-  const spaceId = useCurrentSpaceId();
-  const canRead = useCanReadRuns();
-  return useQuery({
-    // Key pinned: run-detail appends live SSE log frames into this cache.
-    queryKey: runKeys.logs(orgId, spaceId, runId),
-    // Pages at 1000 rows via `hasMore` + `since=<lastId>`; walked to the end so the tail (final
-    // output) stays visible. Capped at 20 pages (~20k rows) against pathological runs.
-    queryFn: async () => {
-      const logs: RunLogEntry[] = [];
-      let since: number | undefined;
-      for (let page = 0; page < 20; page++) {
-        const { data: envelope } = await client.GET("/api/runs/{id}/logs", {
-          params: { path: { id: runId! }, query: { since }, header: scopeHeader({ spaceId }) },
-        });
-        if (!envelope) break;
-        logs.push(...envelope.data);
-        const last = envelope.data[envelope.data.length - 1];
-        if (!envelope.hasMore || !last) break;
-        since = last.id;
-      }
-      return logs;
     },
     enabled: canRead && !!runId && !!spaceId,
   });

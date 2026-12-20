@@ -1,30 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useMemo } from "react";
-import { useSessionDetail } from "@appstrate/module-chat/unread";
 import { useLiveConversation } from "@appstrate/module-chat/live-conversation";
+import { useStoredConversation } from "@appstrate/module-chat/stored-conversation";
 import {
   conversationTools,
   type ConversationToolCall,
   type ConversationToolStatus,
 } from "@appstrate/module-chat/conversation-tools";
-import { showCall, type ShownCall } from "@appstrate/module-chat/tool-presentation";
+import { showCall, type ShownCall } from "@appstrate/ui/transcript/tool-presentation";
 import { useChatTranslate } from "./use-chat-runtime";
 
 /**
- * The conversation's calls: as the open chat holds them (`useLiveConversation`), the turn in
- * flight included, else as the server stores them. `tools` is `undefined` until either answers,
+ * The conversation's messages: as the open chat holds them (`useLiveConversation`), the turn in
+ * flight included, else as the server stores them. `messages` is `undefined` until either answers,
  * `null` when the server holds no such conversation; `error` only while nothing is held.
  */
-export function useConversationTools(conversationId: string | null, active: boolean) {
+export function useConversationMessages(conversationId: string | null, active: boolean) {
   const live = useLiveConversation(conversationId, active);
-  const query = useSessionDetail(conversationId, { enabled: active && live === undefined });
-  const session = query.data;
-  const tools = useMemo(() => {
-    if (live) return conversationTools(live.messages, { running: live.running });
-    return session === undefined ? undefined : session && conversationTools(session.messages);
-  }, [live, session]);
-  return { tools, error: tools === undefined ? query.error : null };
+  const stored = useStoredConversation(conversationId, active && live === undefined);
+  const messages = live ? live.messages : stored.messages;
+  return {
+    messages,
+    running: live?.running ?? false,
+    error: messages === undefined ? stored.error : null,
+  };
+}
+
+/** The conversation's calls, beside the messages they are read from ({@link useConversationMessages}). */
+export function useConversationTools(conversationId: string | null, active: boolean) {
+  const { messages, running, error } = useConversationMessages(conversationId, active);
+  const tools = useMemo(
+    () =>
+      messages === undefined ? undefined : messages && conversationTools(messages, { running }),
+    [messages, running],
+  );
+  return { tools, messages, error };
 }
 
 /** The call as its line in the thread shows it (`showCall`): label, target, what it acted on. */
@@ -42,5 +53,4 @@ export function actsInSeveralSpaces(calls: readonly ConversationToolCall[]): boo
 export const TOOL_STATUS_LABEL: Record<Exclude<ConversationToolStatus, "success">, string> = {
   running: "context.tools.status.running",
   error: "context.tools.status.error",
-  denied: "context.tools.status.denied",
 };

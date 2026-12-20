@@ -230,12 +230,15 @@ export const runs = pgTable(
     apiKeyId: text("api_key_id").references(() => apiKeys.id, {
       onDelete: "set null",
     }),
-    /**
-     * Chat session that launched this run, when it came from `run_and_wait`.
-     * This is first-class relationship data: the chat context sidebar filters
-     * runs and their files by it without parsing messages or JSON metadata.
-     */
-    chatSessionId: text("chat_session_id"),
+    // What launched the run through the platform: a chat conversation's tool call, or a run's
+    // call to the Appstrate MCP server. Filled at creation from the server-side context of the
+    // in-process dispatch (`dispatchOrigin`, apps/api), never from a request a client writes;
+    // a launch from REST, the CLI or an external MCP client leaves all three NULL. At most one
+    // origin (CHECK below). The tool call id is written only beside an origin and outlives it: the
+    // origin FKs SET NULL on delete, which a CHECK pairing the two would refuse.
+    originChatSessionId: text("origin_chat_session_id"),
+    originRunId: text("origin_run_id"),
+    originToolCallId: text("origin_tool_call_id"),
     metadata: jsonb("metadata").$type<Record<string, unknown>>(),
     // Per-run dependency version overrides. Shape:
     // { "@scope/skill": "draft" | "<semver|dist-tag>" }. Run-scoped escape
@@ -283,12 +286,11 @@ export const runs = pgTable(
     // Set at creation alongside the sink (`RUN_BOOT_DEADLINE_SECONDS`).
     //
     // Split rationale (mirrors Kubernetes `startupProbe` vs `livenessProbe`):
-    // between run creation and the runner's first event the run is being
-    // provisioned BY THE PLATFORM — image pull, boundary create, container
-    // boot — and no runner exists yet to heartbeat. The provisioner attests
-    // liveness on its behalf (`recordBootHeartbeat`), which would otherwise
-    // let a wedged provisioner keep a run alive forever; this column is the
-    // ceiling on that attestation. After the first event the ordinary
+    // a loop the platform hosts beats for itself from the moment it waits for
+    // a run slot (`startRunHeartbeat`, services/run-heartbeat.ts), through its
+    // sandbox start, before any event exists — a heartbeat that would
+    // otherwise let a wedged start keep a run alive forever; this column is
+    // the ceiling on that phase. After the first event the ordinary
     // `last_heartbeat_at` stall rule owns liveness and this column is inert.
     bootDeadlineAt: timestamp("boot_deadline_at", { withTimezone: true }),
     // CLI-provided execution environment metadata (os, cli version, git sha,
@@ -315,8 +317,9 @@ export const runs = pgTable(
     runnerKind: text("runner_kind"),
     /**
      * The `model_provider_credentials` row this run is allowed to fetch
-     * tokens for (via `/internal/oauth-token/:credentialId`). Snapshotted
-     * at run creation time. Stamped for every platform-origin run whose
+     * tokens for (`resolveRunOAuthToken` in `apps/api`'s
+     * `services/model-providers/token-resolver.ts`). Snapshotted at run
+     * creation time. Stamped for every platform-origin run whose
      * non-aliased model resolves to a DB credential, OAuth or API key. Null
      * for aliased models, remote-origin runs and scheduler synthesis
      * pre-resolution.
@@ -381,9 +384,14 @@ export const runs = pgTable(
     index("idx_runs_model_credential_id")
       .on(table.modelCredentialId)
       .where(sql`${table.modelCredentialId} IS NOT NULL`),
-    index("idx_runs_chat_session_started")
-      .on(table.chatSessionId, table.startedAt)
-      .where(sql`${table.chatSessionId} IS NOT NULL`),
+    // « Which runs did this conversation / this run launch », newest first; also the FK
+    // SET NULL scans. Partial: most runs have no origin.
+    index("idx_runs_origin_chat_session_started")
+      .on(table.originChatSessionId, table.startedAt)
+      .where(sql`${table.originChatSessionId} IS NOT NULL`),
+    index("idx_runs_origin_run_started")
+      .on(table.originRunId, table.startedAt)
+      .where(sql`${table.originRunId} IS NOT NULL`),
     index("idx_runs_org_id").on(table.orgId),
     // Referenced target of the composite tenant-integrity FK on
     // `llm_usage(run_id, org_id)` (CRIT-07): Postgres needs a unique index
@@ -407,16 +415,22 @@ export const runs = pgTable(
       .where(
         sql`${table.bootDeadlineAt} IS NOT NULL AND ${table.sinkClosedAt} IS NULL AND ${table.lastEventSequence} = 0`,
       ),
-    // Tenant-integrity FK for the launching conversation. The live migration
-    // uses PostgreSQL's column-list `SET NULL (chat_session_id)` so deleting a
-    // session detaches the run without trying to null the NOT-NULL org_id.
+    // Tenant-integrity FKs for what launched the run. The live migration uses PostgreSQL's
+    // column-list `SET NULL (origin_chat_session_id)` / `SET NULL (origin_run_id)` so deleting the
+    // origin detaches the run without trying to null the NOT-NULL org_id.
     // Drizzle cannot express that column list; see the analogous llm_usage FKs.
     foreignKey({
-      name: "runs_chat_session_id_org_id_fk",
-      columns: [table.chatSessionId, table.orgId],
+      name: "runs_origin_chat_session_id_org_id_fk",
+      columns: [table.originChatSessionId, table.orgId],
       foreignColumns: [chatSessions.id, chatSessions.orgId],
     }).onDelete("set null"),
+    foreignKey({
+      name: "runs_origin_run_id_org_id_fk",
+      columns: [table.originRunId, table.orgId],
+      foreignColumns: [table.id, table.orgId],
+    }).onDelete("set null"),
     check("runs_at_most_one_actor", sql`NOT (user_id IS NOT NULL AND end_user_id IS NOT NULL)`),
+    check("runs_at_most_one_origin", sql`origin_run_id IS NULL OR origin_chat_session_id IS NULL`),
     // Invariant: an open sink row (has an expires_at) must have a secret to
     // verify against. Enforced for every origin so platform and remote share
     // the same ingestion code path without any conditional branches.
@@ -473,6 +487,11 @@ export const runs = pgTable(
   ],
 );
 
+/**
+ * A run's events as runs recorded them before the transcript (`transcript_entries`), kept one
+ * release for the data script `scripts/migration/0074-unified-transcript.ts`, which empties it;
+ * nothing else reads or writes it. The following release drops it.
+ */
 export const runLogs = pgTable(
   "run_logs",
   {
@@ -493,8 +512,6 @@ export const runLogs = pgTable(
   (table) => [
     index("idx_run_logs_lookup").on(table.runId, table.id),
     index("idx_run_logs_org_id").on(table.orgId),
-    // `level` has a fixed domain in the app (appendRunLog) but `type` is
-    // intentionally open-ended (progress/event kinds modules invent freely).
     check("run_logs_level_valid", sql`level IN ('debug', 'info', 'warn', 'error')`),
   ],
 );

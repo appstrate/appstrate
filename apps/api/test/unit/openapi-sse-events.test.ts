@@ -9,6 +9,7 @@
 import { describe, it, expect } from "bun:test";
 import { z } from "zod";
 import { tokenUsageSchema } from "@appstrate/core/token-usage";
+import { TRANSCRIPT_STREAM_EVENT_SCHEMAS } from "@appstrate/core/transcript";
 import { REALTIME_EVENT_SCHEMAS } from "@appstrate/shared-types";
 import { buildOpenApiSpec } from "../../src/openapi/index.ts";
 import { ORG_STREAM_CHANNELS, REALTIME_CHANNELS } from "../../src/services/realtime.ts";
@@ -29,9 +30,15 @@ const streams = Object.fromEntries(
   }),
 );
 
+/** Every named frame's Zod schema, the transcript stream's beside the channel streams'. */
+const EVENT_SCHEMAS: Record<string, z.ZodType> = {
+  ...REALTIME_EVENT_SCHEMAS,
+  ...TRANSCRIPT_STREAM_EVENT_SCHEMAS,
+};
+
 /** The conversion, written out apart from the spec's own helper. */
-function zodDerived(event: keyof typeof REALTIME_EVENT_SCHEMAS): Record<string, unknown> {
-  const { $schema: _dialect, ...schema } = z.toJSONSchema(REALTIME_EVENT_SCHEMAS[event], {
+function zodDerived(event: string): Record<string, unknown> {
+  const { $schema: _dialect, ...schema } = z.toJSONSchema(EVENT_SCHEMAS[event]!, {
     io: "output",
     unrepresentable: ({ zodSchema }) =>
       zodSchema === tokenUsageSchema.out ? { $ref: "#/components/schemas/TokenUsage" } : "throw",
@@ -52,6 +59,7 @@ describe("SSE event schemas in the OpenAPI spec", () => {
       "/api/realtime/agents/{packageId}/runs": space,
       "/api/orgs/{orgId}/realtime": [...ORG_STREAM_CHANNELS].sort(),
       "/api/realtime/changes": ["request_done", "resource_change"],
+      "/api/realtime/transcript": ["delta", "entry", "partial", "settled"],
     });
   });
 
@@ -60,15 +68,12 @@ describe("SSE event schemas in the OpenAPI spec", () => {
     for (const events of Object.values(streams)) {
       for (const [event, ref] of Object.entries(events ?? {})) {
         const name = ((ref as { $ref: string }).$ref ?? "").replace("#/components/schemas/", "");
-        expect([event, spec.components.schemas[name]]).toEqual([
-          event,
-          zodDerived(event as keyof typeof REALTIME_EVENT_SCHEMAS),
-        ]);
+        expect([event, spec.components.schemas[name]]).toEqual([event, zodDerived(event)]);
         published.add(event);
       }
     }
     // No event of the wire union goes undocumented.
-    expect([...published].sort()).toEqual(Object.keys(REALTIME_EVENT_SCHEMAS).sort());
+    expect([...published].sort()).toEqual(Object.keys(EVENT_SCHEMAS).sort());
   });
 
   it("refers only to component schemas the spec defines", () => {

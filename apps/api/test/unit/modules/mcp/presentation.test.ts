@@ -12,7 +12,7 @@ import {
 import { getCatalog } from "../../../../src/modules/mcp/catalog.ts";
 import { collectModuleOpenApi } from "../../../../../../scripts/lib/module-openapi.ts";
 import { presentTools, withPresentation } from "../../../../src/modules/mcp/presentation.ts";
-import { manifestIcons } from "../../../../src/modules/mcp/tool-icons.ts";
+import { manifestIcons } from "../../../../src/services/tool-presentation.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 
 // The catalog reads the platform app's operations.

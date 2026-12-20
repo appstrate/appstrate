@@ -74,7 +74,7 @@ If in doubt about whether your research complies with this policy, contact us at
 
 # Appstrate Security Architecture
 
-Appstrate executes AI agent code inside ephemeral Docker containers with full access to bash, curl, and arbitrary tools. Users connect sensitive services — Gmail, ClickUp, Brevo, Google Calendar — via OAuth or API keys. The central security challenge is: **how do you give an AI agent the ability to call authenticated APIs without ever exposing credentials to the agent itself?**
+Appstrate runs AI agents that can be given a terminal: the commands a model writes run inside an ephemeral sandbox, with full access to bash, curl, and arbitrary tools. Users connect sensitive services — Gmail, ClickUp, Brevo, Google Calendar — via OAuth or API keys. The central security challenge is: **how do you give an AI agent the ability to call authenticated APIs without ever exposing credentials to the agent itself?**
 
 This document describes Appstrate's defense-in-depth approach, the threat model it addresses, and how each layer maps to industry standards.
 
@@ -90,7 +90,7 @@ This document describes Appstrate's defense-in-depth approach, the threat model 
 - [Threat Model](#threat-model)
 - [Architecture Overview](#architecture-overview)
 - [Layer 1 — Network Isolation](#layer-1--network-isolation)
-- [Layer 2 — Credential Brokering via Sidecar Proxy](#layer-2--credential-brokering-via-sidecar-proxy)
+- [Layer 2 — Credential Brokering](#layer-2--credential-brokering)
 - [Layer 3 — URL Authorization](#layer-3--url-authorization)
 - [Layer 4 — Container Hardening](#layer-4--container-hardening)
 - [Layer 5 — Platform Authentication](#layer-5--platform-authentication)
@@ -123,86 +123,92 @@ The OWASP Top 10 for LLM Applications (2025) classifies these under **LLM01 (Pro
 
 ## Architecture Overview
 
-Each run creates an isolated, ephemeral environment with two containers and a dedicated network:
+A run's agent loop runs inside the platform API process (`apps/api/src/services/run-launcher/in-process.ts`): it calls the model, and serves the tools that need no sandbox (`{ns}__api_call`, a remote MCP server's tools, the `@appstrate/platform` tools) itself (`apps/api/src/services/run-loop/tool-sources/`). A run gets an isolated, ephemeral sandbox only when its agent declares a local integration; `@appstrate/sandbox`, which gives the model a terminal and files, is one. Under Docker, the sandbox is a dedicated network, a sidecar and one runner container per local integration:
 
 ```
-                    Platform API (host)
-                         |
-                    [host.docker.internal]
-                         |
-    ╔════════════════════╧════════════════════════╗
+    Platform API process
+    ┌──────────────────────────────────────────────┐
+    │ Run loop: model calls, api_call, remote MCP, │
+    │ @appstrate/platform tools                    │
+    │ credentials injected here, never handed to   │
+    │ the model                                    │
+    └──────────────────────┬───────────────────────┘
+                           │ x-appstrate-sidecar-auth
+                           │ (per sandbox)
+    ╔══════════════════════╧══════════════════════╗
     ║  Docker Network: appstrate-exec-{runId}      ║
-    ║  (custom bridge, per-run, ephemeral)         ║
+    ║  (internal bridge, per-run, ephemeral)       ║
     ║                                             ║
     ║  ┌───────────────────────┐                  ║
     ║  │   Sidecar Container   │                  ║
     ║  │   alias: "sidecar"    │                  ║
     ║  │                       │                  ║
-    ║  │ - RUN_TOKEN        ✓  │ ← host access    ║
-    ║  │ - PLATFORM_API_URL ✓  │ ← ExtraHosts     ║
-    ║  │ - Fetches credentials │                  ║
-    ║  │ - Validates URLs      │                  ║
-    ║  │ - Substitutes vars    │                  ║
-    ║  │ - Returns response    │                  ║
+    ║  │ - RUN_TOKEN        ✓  │ ← egress network ║
+    ║  │ - PLATFORM_API_URL ✓  │                  ║
+    ║  │ - Spawns the runners  │                  ║
+    ║  │ - Fetches a local     │                  ║
+    ║  │   runner's credential │                  ║
+    ║  │ - Egress listeners    │                  ║
     ║  └──────────▲────────────┘                  ║
     ║             │                               ║
     ║  ┌──────────┴────────────┐                  ║
-    ║  │   Agent Container     │                  ║
-    ║  │   alias: "agent"      │                  ║
+    ║  │   Runner Containers   │                  ║
+    ║  │   (one per local      │                  ║
+    ║  │    integration)       │                  ║
     ║  │                       │                  ║
-    ║  │ - NO RUN_TOKEN        │ ← no host access ║
-    ║  │ - NO PLATFORM_API_URL │ ← no ExtraHosts  ║
-    ║  │ - NO credentials      │                  ║
-    ║  │ - NO SIDECAR_URL      │ ← not in the     ║
-    ║  │ - NO SIDECAR_AUTH_    │   agent's env    ║
-    ║  │      TOKEN            │                  ║
-    ║  │ - Runs LLM agent code │                  ║
+    ║  │ - NO RUN_TOKEN        │ ← no route out   ║
+    ║  │ - NO sidecar token    │   but the        ║
+    ║  │ - bash, files: the    │   sidecar's      ║
+    ║  │   @appstrate/sandbox  │   listeners      ║
+    ║  │   runner, which holds │                  ║
+    ║  │   no credential       │                  ║
     ║  └───────────────────────┘                  ║
     ╚═════════════════════════════════════════════╝
 ```
 
-**What the agent can reach:** The sidecar container. The sidecar URL is handed to `runtime-pi/entrypoint.ts` at boot to (a) build the typed Pi tools (`{ns}__api_call` and every `{ns}__{tool}` of the run's integrations — see [How the agent makes authenticated API calls](#how-the-agent-makes-authenticated-api-calls) for the naming), and (b) configure the Pi SDK's chat-completion endpoint (`MODEL_BASE_URL=${SIDECAR_URL}/llm`). `SIDECAR_URL` **and** `SIDECAR_AUTH_TOKEN` (like the run's sink credentials) are never in the environment of the process running the agent: the container's first process, `runtime-pi/launcher.ts`, starts the entrypoint without them and hands them over on its stdin, and both processes are non-dumpable, so no process of the agent uid can read them from its environment or through `/proc/<pid>/{environ,mem,fd}`. Withholding the URL removes only the convenience (`NO_PROXY` still names the sidecar host); withholding the per-run bearer is what removes the capability. Full design: `docs/architecture/SIDECAR.md`. Authenticated provider traffic flows exclusively through the typed MCP tools; the SDK's own completion traffic flows through the sidecar's `/llm/*` proxy, which forwards an API-key model's calls to the platform LLM proxy with the run token (the key never leaves the API process) and swaps an OAuth subscription's placeholder bearer for the real token. The agent never holds a real LLM or provider key.
+**What the model's commands can reach:** the runner's own listeners at the sidecar. Every route out of a runner crosses one: a runner whose integration has a connection reaches what that connection's rendered `authorized_uris` allow, and a `network: "proxy"` runner (system packages only; `@appstrate/sandbox` declares it) reaches public destinations through a forward proxy of its own, which refuses every internal address, the platform API included. The sidecar's control port answers only the per-sandbox `x-appstrate-sidecar-auth` token, which the platform holds and no runner does. Full design: `docs/architecture/SIDECAR.md`.
 
-**What the agent cannot reach:** The platform API, the host machine, other run networks, the internet (except through the sidecar proxy), environment variables containing tokens, **or the sidecar URL itself** (never in the agent's environment).
+**What the model's commands cannot reach:** the platform API, the host machine, other run networks, the run token, the model's credential, or a connection's credential, which only the runner of that connection's own local integration receives.
 
 ---
 
 ## Layer 1 — Network Isolation
 
-**Files:** `apps/api/src/services/run-launcher/pi.ts`, `apps/api/src/services/orchestrator/docker-orchestrator.ts`, `apps/api/src/services/docker.ts`
+**Files:** `apps/api/src/services/orchestrator/docker-run-resources.ts`, `apps/api/src/services/orchestrator/docker-sandbox-backend.ts`, `sandbox/sidecar/integration-runtime-adapter-docker.ts`
 
-Each run creates a dedicated Docker bridge network (`appstrate-exec-{runId}`). Two containers are placed on this network:
+Each sandbox gets a dedicated internal Docker network (`appstrate-exec-{runId}`):
 
-- **Sidecar** — created with `extraHosts: ["host.docker.internal:host-gateway"]`, enabling it to reach the platform API on the host.
-- **Agent** — created with **no** `extraHosts` and **no** default bridge connection. The only DNS name it can resolve is `sidecar`.
+- **Sidecar** — created on the platform's shared egress network, then joined to the run network under the alias `sidecar`. It alone reaches the platform API.
+- **Runners** — attached to the run network only. Their one way out is a listener of the sidecar, bounded by their connection's rendered `authorized_uris` (`docs/architecture/SIDECAR.md`, "Runner egress allowlist").
 
 ```typescript
-// Agent container — custom network ONLY, no host access
-const containerId = await createContainer(runId, containerEnv, {
-  image: PI_RUNTIME_IMAGE,
-  adapterName: "pi",
-  networkId, // isolated per-run network
-  networkAlias: "agent", // no extraHosts = no route to host
+// docker-run-resources.ts — the run network has no route out
+docker.createNetwork(networkName, {
+  internal: true,
+  labels: {
+    "appstrate.run": runId,
+    [SANDBOX_DEADLINE_LABEL]: String(options.deadline),
+  },
 });
 ```
 
-**Why this matters:** Even if the agent discovers internal URLs or tokens via prompt injection, it has **no network route** to reach them. DNS resolution for `host.docker.internal` fails. Direct IP connections to the host are blocked by the bridge network configuration.
+**Why this matters:** Even if model-written code discovers internal URLs or tokens via prompt injection, it has **no network route** to reach them: the run network is internal, and the forward proxy of a `network: "proxy"` runner refuses internal addresses. Runners of one run can still reach each other over the run network; `docs/architecture/SIDECAR.md` states that residual.
 
 **Standard:** This implements the network segmentation controls described in **NIST SP 800-190** (Application Container Security Guide) Section 4.4, and the micro-segmentation principle from **NIST SP 800-207** (Zero Trust Architecture).
 
 ---
 
-## Layer 2 — Credential Brokering via Sidecar MCP Server
+## Layer 2 — Credential Brokering
 
-**Files:** `runtime-pi/sidecar/mcp.ts`, `runtime-pi/sidecar/credential-proxy.ts`, `apps/api/src/routes/internal.ts`
+**Files:** `apps/api/src/services/run-loop/tool-sources/api-source.ts`, `apps/api/src/services/credential-proxy/`, `sandbox/sidecar/integration-credentials-source.ts`, `apps/api/src/routes/internal.ts`
 
-Credentials are **never** passed to the agent container — not as environment variables, not as files, not as API responses. The agent invokes a typed MCP tool, and the sidecar injects credentials transparently before forwarding to the upstream API.
+Credentials are **never** passed to the model — not in its context, not in the environment of the sandbox where its commands run. An `api_call` is served by the platform: the credential is injected in the API process, for the call. Only the runner of a local integration receives a credential, its own connection's, which the sidecar delivers (in the runner's environment or through a per-run MITM proxy that injects it); the `@appstrate/sandbox` runner, where the model's commands run, has no connection.
 
 ### How the agent makes authenticated API calls
 
-The agent talks to the sidecar exclusively over the **Model Context Protocol** (Streamable HTTP, stateless JSON-RPC) at `POST /mcp`. The tool surface is registered as Pi tools at container boot (`runtime-pi/mcp/direct.ts`). The agent has no bash-level visibility into the sidecar URL — `SIDECAR_URL` is never in the environment of the process that runs the agent (the launcher hands it and the other run-scoped secrets to the entrypoint over stdin; see the isolation section above).
+The model calls typed tools the run loop exposes (`apps/api/src/services/run-loop/tool-sources/`). There is no shell-level path to a credential.
 
-The outbound-call tool is **namespaced per integration**: an integration with namespace `gmail` exposes `gmail__api_call` (and `gmail__api_upload` when its auth declares `upload_protocols`). There is no global call tool — the namespace is what binds a call to one integration's credentials and one authorization allowlist. (The pre-AFPS `provider_call` tool was removed; two prompt tests assert the name never reappears in an agent prompt.) Alongside them the sidecar exposes the tools the agent selects from its integrations as `{ns}__{tool}`; those of `@appstrate/platform` (`appstrate_platform__run_history`, …), when the agent declares it, are forwarded to the platform's run MCP server.
+The outbound-call tool is **namespaced per integration**: an integration with namespace `gmail` exposes `gmail__api_call` (and `gmail__api_upload` when its auth declares `upload_protocols` and the run has a workspace). There is no global call tool — the namespace is what binds a call to one integration's credentials and one authorization allowlist. (The pre-AFPS `provider_call` tool was removed; two prompt tests assert the name never reappears in an agent prompt.) Alongside them the run exposes the tools the agent selects from its integrations as `{ns}__{tool}`: a remote server's through the credential proxy, a local one's through the sidecar's `/mcp`; those of `@appstrate/platform` (`appstrate_platform__run_history`, …), when the agent declares it, are served by the platform's run MCP server.
 
 ```ts
 // What the agent actually calls (not curl, not bash)
@@ -214,45 +220,44 @@ gmail__api_call({
 appstrate_platform__run_history({ limit: 5, fields: ["state"] });
 ```
 
-Inside the sidecar, the MCP `tools/call` handler delegates to the pure `executeApiCall` helper in `runtime-pi/sidecar/credential-proxy.ts`, which:
+An `api_call` is checked against the run's access rule (`run-integration-access.ts`), then sent through the credential proxy's core (`proxyCall`) on the run's bound connection, which:
 
-1. **Fetches credentials** from the platform API (`GET /internal/integration-credentials/:scope/:name`) using its `RUN_TOKEN`
+1. **Resolves** the connection and its credential, in the API process
 2. **Substitutes** `{{token}}` placeholders with the real OAuth access token in headers and URL
 3. **Validates** the resolved URL against `authorized_uris` (see [Layer 3](#layer-3--url-authorization))
 4. **Forwards** the request to the target API with real credentials
-5. **Returns** the response as a structured MCP result — body inline (text under 32 KB) or as a `resource_link` block backed by the run-scoped blob cache
+5. **Returns** the response as a structured MCP result — text inline, or a `resource_link` the loop reads back on demand when it is binary or large
 
 ### What the agent sees vs. what is transmitted
 
 | Component   | Agent sees                                                           | Wire (to target API)                   |
 | ----------- | -------------------------------------------------------------------- | -------------------------------------- |
-| Tool call   | `{ns}__api_call({ method, target })`                                 | `POST http://sidecar:8080/mcp`         |
+| Tool call   | `{ns}__api_call({ method, target })`                                 | — (served in the platform process)     |
 | URL         | `https://gmail.googleapis.com/...`                                   | `https://gmail.googleapis.com/...`     |
 | Auth header | (not supplied — injected server-side)                                | `Bearer ya29.a0AfH6SM...` (real token) |
 | Response    | MCP `CallToolResult` — text body or `resource_link` for binary/large | —                                      |
-| Credentials | Never                                                                | Substituted by sidecar                 |
-| Sidecar URL | Never (not in the agent's environment)                               | —                                      |
+| Credentials | Never                                                                | Substituted by the platform            |
 
 ### Credential access is scoped and audited
 
-The platform API (`/internal/integration-credentials/{scope}/{name}`) enforces additional controls:
+The platform enforces additional controls, on an `api_call` and on the credential fetch a sidecar makes for a local runner (`/internal/integration-credentials/{scope}/{name}`):
 
 - **Run must be active** — tokens for completed/failed runs are rejected (`internal.ts`)
 - **Integration must be declared and installed** — `assertAgentDeclaresIntegration` rejects any integration absent from the running agent's `dependencies.integrations`, and a second check rejects one that is not active in the run's space. An agent cannot reach credentials it did not declare.
 - **Access is logged** — every credential fetch is recorded with run ID, integration package ID, and the resolved auth/delivery-plan counts
-- **Connection health is a heuristic, not a control** — the consecutive-401 count that flags an unrefreshable connection `needs_reconnection` (`INTEGRATION_REFRESH_MAX_FAILURES`) moves with whatever an allowed caller sends: a member whose run binds a shared connection (through the platform proxy for a remote run, through the sidecar otherwise) can provoke 401s on an allowlisted endpoint until the owner must reconnect, and a 2xx from an allowlisted endpoint that ignores auth resets the count. A 401 on the MCP handshake of a remote MCP server flags the connection at once: a server that wrongly answers 401 to `initialize` flags a sound connection, which its owner must reconnect. The count is consecutive as reported: a run ends only the streaks it knows of, so rejections counted by other runs or by the platform proxy are not ended by this run's successes
-- **A personal model connection is held by its owner; a personal key goes only to its configuration's endpoint** — the sidecar's token door (`/internal/oauth-token/{credentialId}`) gives a subscription's token only to a platform run pinned to that credential: a personal one only to a run whose payer owns it (every other run, API-key runs included, gets 403), an organization one to any run of the organization pinned to it. The token stays in the sidecar and never enters the agent container. A personal API key goes only to the endpoint of the model configuration it joins, which an administrator fixed (`model_configs.base_url`, changeable only while the configuration has no connection): a member never chooses where their own secret is sent. Ownership, creation and reconnection: `docs/architecture/RBAC_PERMISSIONS_SPEC.md` §3.7. Whom a credential serves: `docs/architecture/MODEL_ALIASES.md`, "Who pays". What an organization subscription means for the vendor's terms: `docs/architecture/SUBSCRIPTION_COMPLIANCE.md` §1.5.
+- **Connection health is a heuristic, not a control** — the consecutive-401 count that flags an unrefreshable connection `needs_reconnection` (`INTEGRATION_REFRESH_MAX_FAILURES`) moves with whatever an allowed caller sends: a member whose run binds a shared connection (through the credential proxy, or through the sidecar for a local runner) can provoke 401s on an allowlisted endpoint until the owner must reconnect, and a 2xx from an allowlisted endpoint that ignores auth resets the count. The count is consecutive as reported: a run ends only the streaks it knows of, so rejections counted by other runs or by the platform proxy are not ended by this run's successes
+- **A personal model connection is held by its owner; a personal key goes only to its configuration's endpoint** — the run loop's token door (`resolveRunOAuthToken`, `services/model-providers/token-resolver.ts`) gives a subscription's token only to a run pinned to that credential: a personal one only to a run whose payer owns it (every other run, API-key runs included, gets 403), an organization one to any run of the organization pinned to it. The token stays in the platform process and never enters a sandbox. A personal API key goes only to the endpoint of the model configuration it joins, which an administrator fixed (`model_configs.base_url`, changeable only while the configuration has no connection): a member never chooses where their own secret is sent. Ownership, creation and reconnection: `docs/architecture/RBAC_PERMISSIONS_SPEC.md` §3.7. Whom a credential serves: `docs/architecture/MODEL_ALIASES.md`, "Who pays". What an organization subscription means for the vendor's terms: `docs/architecture/SUBSCRIPTION_COMPLIANCE.md` §1.5.
 
 ### Credentials used from outside the sandbox
 
 **Files:** `apps/api/src/routes/credential-proxy.ts`, `apps/api/src/services/credential-proxy/`
 
-A caller that is not a platform sandbox — a remote runner executing a run (`appstrate run`), a script, a code agent over MCP — reaches a connection through the platform credential proxy (`/api/credential-proxy/proxy`), which injects the credential server-side and returns the upstream's response. The secret never leaves the platform on this path either. What bounds it:
+A caller outside the platform — a remote runner executing a run (`appstrate run`), a script, a code agent over MCP — reaches a connection through the platform credential proxy (`/api/credential-proxy/proxy`), which injects the credential server-side and returns the upstream's response. The secret never leaves the platform on this path either. What bounds it:
 
 - **Bearer only.** An API key or an OIDC-issued JWT; a cookie session is refused, so a page a logged-in user visits cannot trigger an upstream call.
-- **Two permissions; `credential-proxy:call` implies `credential-proxy:call-own`.** A call made for a run (`X-Run-Id`) requires `credential-proxy:call` and that the run be the caller's own, in flight, and executed by the caller: a run the platform executes keeps its connections inside its sandbox, and naming it here is a `403`. Launching runs (`agents:run`) does not open this path, since a run can bind a connection a colleague shared, and neither does `credential-proxy:call-own`. A call outside a run requires either permission. Who holds each: `docs/architecture/RBAC_PERMISSIONS_SPEC.md` §3.4.
+- **Two permissions; `credential-proxy:call` implies `credential-proxy:call-own`.** A call made for a run (`X-Run-Id`) requires `credential-proxy:call` and that the run be the caller's own, in flight, and executed by the caller: a run the platform executes uses its connections inside the platform, and naming it here is a `403`. Launching runs (`agents:run`) does not open this path, since a run can bind a connection a colleague shared, and neither does `credential-proxy:call-own`. A call outside a run requires either permission. Who holds each: `docs/architecture/RBAC_PERMISSIONS_SPEC.md` §3.4.
 - **Outside a run, the caller's own connections, and with `credential-proxy:call` those usable in the space.** A caller holding `credential-proxy:call-own` alone reaches their own connections, and an integration under an enforced organization default is not reachable to them outside a run at all (`403 call_permission_required`). A caller holding `credential-proxy:call` reaches the connections usable in the space, their own and those shared into it, through the resolver's cascade without pins, organization defaults enforced and soft applied: the rows a run in the space binds for that caller. A shared connection is used when the call names it or an organization default designates it, never by fallback, and an enforced default binds only its own members. A connection out of the caller's reach, named, answers as an id that does not exist does (`404 credential_not_found`, or `400 connection_not_in_org_default` under an enforced default), so the answer cannot be used to find a colleague's connection.
-- **The same URL policy as the sidecar** (Layer 3): `authorized_uris`, the exfiltration guard and the SSRF tiers, on the target and on every redirect hop.
+- **The same URL policy as a run's `api_call`** (Layer 3): `authorized_uris`, the exfiltration guard and the SSRF tiers, on the target and on every redirect hop.
 - **What describes the platform's own inbound request is never sent upstream.** The proxy sends upstream neither a header of the platform's own inbound request, the caller's platform credential included (`packages/connect/src/platform-request-headers.ts` is the authority for the names), nor one of its own control headers. An upstream's `Set-Cookie` is kept in a server-side jar and never relayed.
 - **The connection listing carries no credential value.** The answer of `GET /api/credential-proxy/connections` reaches a model's context over MCP: an `authorized_uris` entry templated on a credential field is returned as the manifest declares it, and the caller names the field as a placeholder the proxy fills in server-side.
 - **Every call that may have sent a credential, and every MCP operation reaching an unauthenticated server outside a run or in the server sync, is journaled** (`connection_calls`): who acted, with which connection and key, for which run, the method, host and outcome. An MCP operation (a remote server's listing, a typed tool's call, the server sync) is one row however many exchanges it took, and never none once one of them may have sent the credential, a refused handshake included. The connection's owner reads the calls made with it, and a holder of `integrations:configure` those made in their space, connectionless ones included. The journal is a record, not a control: it is written best-effort and covers this proxy and that direct path only.
@@ -286,7 +291,7 @@ Environment variables are the most common credential delivery mechanism in conta
 2. **LLM context contains env vars** — many agent frameworks log or include environment context in the LLM conversation
 3. **Credentials persist in container metadata** — `docker inspect` reveals all env vars even after the container exits
 
-The sidecar pattern ensures credentials exist only in the sidecar's memory, for the duration of a single HTTP request.
+Brokering keeps a credential in the platform's memory for the duration of a call, and in a sandbox only inside the runner of its own local integration.
 
 **Standard:** This architecture follows the **sidecar proxy pattern** as defined by Microsoft Azure Architecture Patterns and operationalized by the CNCF ecosystem (Envoy, Istio, SPIFFE/SPIRE). The credential injection model mirrors Envoy's Secret Discovery Service (SDS) — credentials are delivered to the proxy infrastructure, never to the application. OWASP's Kubernetes Top 10 (K08:2022) explicitly documents this pattern: _"a sidecar container authenticates with the secrets manager, retrieves the secret"_ without exposing it to the application container.
 
@@ -294,9 +299,9 @@ The sidecar pattern ensures credentials exist only in the sidecar's memory, for 
 
 ## Layer 3 — URL Authorization
 
-**Files:** `runtime-pi/sidecar/api-call-credentials.ts`, `runtime-pi/sidecar/mcp.ts`, `apps/api/src/services/integration-credentials-resolver.ts`
+**Files:** `packages/afps-runtime/src/resolvers/api-call-engine.ts`, `apps/api/src/services/credential-proxy/`, `apps/api/src/services/integration-credentials-resolver.ts`
 
-Every outbound request through the sidecar is validated against an allowlist of authorized URL patterns. This prevents an agent from using valid credentials to call unintended endpoints.
+Every outbound request made with a connection's credential is validated against an allowlist of authorized URL patterns. This prevents an agent from using valid credentials to call unintended endpoints.
 
 ### How it works
 
@@ -310,7 +315,7 @@ Each integration auth declares `authorized_uris` — either explicitly in the ag
 }
 ```
 
-Every `api_call` path (the sidecar, the platform credential proxy, `appstrate run`) validates the fully-resolved URL (after `{{variable}}` substitution) against the patterns rendered for the connection **before** making the request, and again on every redirect hop (`fetchApiCall`, `packages/afps-runtime/src/resolvers/api-call-engine.ts`):
+Every `api_call` path (a run's `api_call` and the platform credential proxy, which share one core, and `appstrate run`) validates the fully-resolved URL (after `{{variable}}` substitution) against the patterns rendered for the connection **before** making the request, and again on every redirect hop (`fetchApiCall`, `packages/afps-runtime/src/resolvers/api-call-engine.ts`):
 
 ```typescript
 const inAllowlist = (url: URL) => authorizedUris.some((p) => matchesAuthorizedUriSpec(p, url.href));
@@ -318,7 +323,7 @@ const inAllowlist = (url: URL) => authorizedUris.some((p) => matchesAuthorizedUr
 
 `matchesAuthorizedUriSpec` (`packages/afps-shared/src/authorized-uris.ts`) compares the target with its userinfo and fragment stripped and fails closed on a target that does not parse. In a pattern, `*` matches within one path segment and `**` any substring, except in the host, where no wildcard crosses the `/` that ends it; a scheme glob matches scheme characters only. A redirect to an origin the allowlist does not name loses the credential, and an https→http hop always does.
 
-**Unauthorized requests are refused with a 403-class error that names the declared entries** (never a rendered one, which may be a secret). The platform proxy answers `403 unauthorized_target`; the sidecar's `api_call` tool error carries:
+**Unauthorized requests are refused with a 403-class error that names the declared entries** (never a rendered one, which may be a secret). The platform proxy answers `403 unauthorized_target`; the refusal's message reads:
 
 ```text
 Integration "gmail": URL not in authorized_uris allowlist. Allowed: https://gmail.googleapis.com/*, https://www.googleapis.com/upload/*
@@ -334,59 +339,41 @@ Without URL authorization, an agent with Gmail OAuth credentials could call any 
 
 ## Layer 4 — Container Hardening
 
-**Files:** `runtime-pi/Dockerfile`, `runtime-pi/sidecar/Dockerfile`, `apps/api/src/services/docker.ts`
+**Files:** `sandbox/runners/*/Dockerfile`, `sandbox/sidecar/Dockerfile`, `apps/api/src/services/docker.ts`, `sandbox/sidecar/integration-runtime-adapter-docker.ts`
 
 ### Non-root execution
 
-Both containers run as non-root users:
+Every container of a sandbox runs as a non-root user:
 
 ```dockerfile
-# Agent container (runtime-pi/Dockerfile)
-RUN useradd -m -s /bin/bash pi
-USER pi
+# Runner container (sandbox/runners/pi/Dockerfile)
+USER runner:runner
 
-# Sidecar container (runtime-pi/sidecar/Dockerfile)
-USER bun
+# Sidecar container (sandbox/sidecar/Dockerfile)
+USER nobody:nobody
 ```
 
-### Image contents — bundle only, no raw source tree
-
-The agent image ships a single pre-bundled `/runtime/dist/entrypoint.js`. The TypeScript sources it was built from (`runtime-pi/*.ts`, `runtime-pi/mcp/`, and the `@appstrate/*` workspace packages) exist only in the build stage and are not copied into the runtime stage, so the raw source tree — the build inputs — is absent from the sandbox.
-
-**Readable platform code is still present, and this is not a confidentiality boundary.** The bundle is not minified: it keeps identifiers, string literals (`/integrations/boot-report`, `/mcp`, `SIDECAR_URL`), and a `// packages/core/src/…` banner above each inlined module, so it names the source tree it came from. Anything described as "removed" here means the raw `.ts` files and the comments in them, never the logic. This document is public and describes the sidecar design in more detail than those comments ever did — anyone auditing Appstrate can read all of it.
-
-What it changes is what an agent can read _without leaving the sandbox_. The agent container has no egress except through the sidecar, so it cannot fetch this page. Previously a confused agent that read `/runtime` could reconstruct the credential-injection design from source comments and act on that reconstruction. Removing the prose rationale is defence in depth against agent confusion and low-effort prompt injection — it removes a convenient local hint, not a secret.
+Runners are created with `--cap-drop ALL`, `--security-opt no-new-privileges` and `--user` set to the runner uid, whatever their image says. The sidecar runs as root only when it must reach the Docker engine, to spawn the runners or serve a workspace, with the socket mounted and `CapDrop: ["ALL"]` kept (`sidecarSocketOverrides`, `apps/api/src/services/orchestrator/docker-run-resources.ts`).
 
 ### Resource limits
 
 Docker resource constraints prevent resource exhaustion attacks:
 
-| Container | Memory | CPU      |
-| --------- | ------ | -------- |
-| Agent     | 1 GB   | 2 vCPUs  |
-| Sidecar   | 256 MB | 0.5 vCPU |
+| Container                           | Memory       | CPU          | Processes |
+| ----------------------------------- | ------------ | ------------ | --------- |
+| Sidecar                             | 256 MB       | 0.5 vCPU     | —         |
+| Sized runner (`@appstrate/sandbox`) | the run size | the run size | 256       |
+| Other runners                       | 256 MB       | —            | 128       |
 
 ```typescript
-// docker.ts — enforced at container creation
-const DEFAULT_MEMORY = 1024 * 1024 * 1024; // 1 GB
-const DEFAULT_NANO_CPUS = 2_000_000_000; // 2 vCPUs
+// apps/api/src/services/orchestrator/constants.ts
+export const SIDECAR_MEMORY_BYTES = 256 * 1024 * 1024;
+export const SIDECAR_NANO_CPUS = 500_000_000;
 ```
 
 ### Ephemeral containers
 
-Containers are created, executed, and destroyed per run. No persistent state survives between runs. The `finally` block in `pi.ts` ensures cleanup even on errors:
-
-```typescript
-finally {
-  if (sidecarContainerId) {
-    await stopContainer(sidecarContainerId).catch(log);
-    await removeContainer(sidecarContainerId).catch(log);
-  }
-  if (networkId) {
-    await removeNetwork(networkId).catch(log);
-  }
-}
-```
+A sandbox is created for its run and removed after it. The loop's `finally` closes its tool sources, which flushes the sandbox's call journal and stops the sandbox (`stopSandboxBounded`, `apps/api/src/services/run-loop/sandbox-session.ts`). A sandbox the platform lost does not outlive its run: the sidecar ends itself at the sandbox's lifetime ceiling, the Docker backend enforces the same deadline from the host, the sandbox reconciler stops the sandbox of a finished run, and boot removes what a previous process left.
 
 ### Container labeling
 
@@ -448,24 +435,24 @@ const membership = await db
 if (!membership[0]) return c.json({ error: "FORBIDDEN" }, 403);
 ```
 
-### Run tokens (container-to-host)
+### Run tokens (sandbox-to-platform)
 
-Internal endpoints (`/internal/*`) use the run ID as a bearer token. This token is:
+Internal endpoints (`/internal/*`) take the run token as a bearer: the run id signed with `RUN_TOKEN_SECRET` (HMAC, `lib/run-token.ts`). A sandbox's sidecar holds it; a runner does not. This token is:
 
+- **Verified before any database read** — a token the platform did not sign is a `401`
 - **Time-bound** — only valid while the run status is `running`
 - **Scope-limited** — only grants access to credentials for services declared in the agent manifest
 - **Single-use per run** — tied to a specific run record in the database
 
 ```typescript
-// internal.ts — credential endpoint
-const rows = await db
-  .select({ packageId: runs.packageId, status: runs.status, orgId: runs.orgId })
-  .from(runs)
-  .where(eq(runs.id, runId))
-  .limit(1);
-
-if (!rows[0] || rows[0].status !== "running") {
-  return c.json({ error: "Invalid or expired run token" }, 401);
+// lib/verify-run-token.ts
+const runId = parseSignedToken(rawToken);
+if (!runId) {
+  throw unauthorized("Invalid run token");
+}
+// … the run row is read by that id …
+if (run.status !== "running") {
+  throw forbidden("Run is not running");
 }
 ```
 
@@ -559,7 +546,7 @@ Four properties matter for the threat model:
 
 ### Orphaned run recovery
 
-On platform startup, any runs left in `pending` or `running` state from a previous crash are listed and finalized through `synthesiseFinalize` → `finalizeRun`. Routing through the canonical terminal-state pipeline (rather than a direct `UPDATE`) ensures the `onRunStatusChange` event fires for every orphan, so billing and observability modules see the exact same lifecycle whether a run terminated cleanly, was cancelled, timed out, or was killed by a server crash. This also prevents stale run tokens from remaining valid:
+On platform startup, any runs left in `pending` or `running` state from a previous crash are listed and finalized through `synthesiseFinalize` → `finalizeRun`, with the error a stopping process sets on the runs it still hosts (`PLATFORM_STOPPED_RUN_ERROR`, `services/run-loop/platform-stop.ts`). Routing through the canonical terminal-state pipeline (rather than a direct `UPDATE`) ensures the `onRunStatusChange` event fires for every orphan, so billing and observability modules see the exact same lifecycle whether a run terminated cleanly, was cancelled, timed out, or was killed by a server crash. This also prevents stale run tokens from remaining valid:
 
 ```typescript
 // boot.ts — startup
@@ -567,7 +554,7 @@ const orphanIds = await listOrphanRunIds();
 for (const runId of orphanIds) {
   await synthesiseFinalize(runId, {
     status: "failed",
-    error: { message: "Server restarted while run was in progress. Please retry." },
+    error: { message: PLATFORM_STOPPED_RUN_ERROR },
   });
 }
 ```
@@ -584,15 +571,15 @@ Data access uses a **two-tier isolation model**: all resources are scoped by `or
 
 Belonging to the org is not enough to enter one of its spaces: the same middleware then resolves the caller's role in that space from the `space_members` row (or from the org role, or from an `open` space's default) and refuses when there is none — 403 `not_a_space_member`, or 404 for a `private` space, which must not confirm its own existence to a non-member. So the second tier filters rows by `spaceId` **and** gates entry to the space, and a `guest` reaches exactly the spaces someone put them in.
 
-| Table               | Scoping     | SELECT        | INSERT                  | UPDATE                  | DELETE                  |
-| ------------------- | ----------- | ------------- | ----------------------- | ----------------------- | ----------------------- |
-| `runs`              | Org + Space | Space members | Own user + space member | —                       | —                       |
-| `run_logs`          | Org         | Org members   | Org members             | —                       | —                       |
-| `space_packages`    | Space       | Space members | Space admins            | Space admins            | Space admins            |
-| `packages`          | Org         | Org members   | Org admins              | Org admins              | Org admins              |
-| `package_schedules` | Org + Space | Space members | Own user + space member | Own user + space member | Own user + space member |
-| `webhooks`          | Org + Space | Space admins  | Space admins            | Space admins            | Space admins            |
-| `api_keys`          | Org + Space | Space admins  | Space admins            | —                       | Space admins            |
+| Table                | Scoping                       | SELECT                             | INSERT                                    | UPDATE                  | DELETE                  |
+| -------------------- | ----------------------------- | ---------------------------------- | ----------------------------------------- | ----------------------- | ----------------------- |
+| `runs`               | Org + Space                   | Space members                      | Own user + space member                   | —                       | —                       |
+| `transcript_entries` | Org + its run or conversation | Readers of its run or conversation | The run's loop or the conversation's turn | —                       | —                       |
+| `space_packages`     | Space                         | Space members                      | Space admins                              | Space admins            | Space admins            |
+| `packages`           | Org                           | Org members                        | Org admins                                | Org admins              | Org admins              |
+| `package_schedules`  | Org + Space                   | Space members                      | Own user + space member                   | Own user + space member | Own user + space member |
+| `webhooks`           | Org + Space                   | Space admins                       | Space admins                              | Space admins            | Space admins            |
+| `api_keys`           | Org + Space                   | Space admins                       | Space admins                              | —                       | Space admins            |
 
 Credential connections carry the same model with a per-actor owner on top, so they get their own row:
 
@@ -677,7 +664,7 @@ Representative limits, all read from the route registrations:
 | `PUT /api/uploads` (signed upload sink)                                                     | 60/minute                                               | Per IP              |
 | `POST /api/auth/bootstrap/redeem`                                                           | 5/minute                                                | Per IP              |
 | `POST /api/models/test` · `/api/model-provider-credentials/test` · `/api/proxies/{id}/test` | 5/minute                                                | Per user or API key |
-| `GET /api/runs/{id}/logs` · `GET /api/files/{id}/content`                                   | 120/minute                                              | Per user or API key |
+| `GET /api/runs/{id}/transcript` · `GET /api/files/{id}/content`                             | 120/minute                                              | Per user or API key |
 
 The two limits in parentheses are the schema defaults; both are operator-tunable through the `INLINE_RUN_LIMITS` / `PLATFORM_RUN_LIMITS` JSON env vars (`apps/api/src/services/run-limits.ts`).
 
@@ -685,37 +672,38 @@ Package **creation** — `POST /api/packages/{agents|skills|integrations}`, the 
 
 ### Run timeout
 
-Every run has a configurable timeout (default defined in agent manifest). On timeout, both the agent and sidecar containers are forcibly stopped:
+Every run has a timeout. The runner enforces it from the moment its loop starts; past it plus a boot grace, the platform's safety net aborts the loop (`apps/api/src/services/run-launcher/in-process.ts`), and the loop's end stops the run's sandbox:
 
 ```typescript
-const timeoutHandle = setTimeout(() => {
-  timedOut = true;
-  stopContainer(containerId).catch(() => {});
-  for (const id of options.stopOnTimeout ?? []) {
-    stopContainer(id).catch(() => {});
-  }
-}, timeoutMs);
+safetyNet = setTimeout(
+  () => {
+    timedOut = true;
+    loop.abort(new Error(`Run timed out after ${plan.timeout}s`));
+  },
+  plan.timeout * 1000 + bootGraceMs,
+);
 ```
 
 ### Graceful shutdown
 
-On SIGTERM/SIGINT, the platform:
+On SIGTERM/SIGINT, the platform (`apps/api/src/lib/shutdown.ts`):
 
-1. Stops accepting new run requests (503)
-2. Stops the cron scheduler
+1. Refuses new mutating requests (`503 shutting_down`), except on the run-scoped surfaces a hosted loop or a sandbox still needs
+2. Closes the run gate and stops the cron scheduler
 3. Waits up to 30 seconds for in-flight runs to complete
-4. Forces exit if timeout is exceeded
+4. Finalises every run it still hosts or queues as `failed`, with an error asking to retry, and stops their sandboxes (`finalizeHostedRunsOnStop`, 10 s cap)
 
 ### Run cancellation
 
-Running runs can be cancelled via API. The cancel handler verifies organization ownership before aborting:
+Running runs can be cancelled via API (`POST /api/runs/{id}/cancel`, `runs:cancel`). A run the caller may not read is a `404`. The handler aborts the run, waits (bounded) for its workload to stop, then finalises it:
 
 ```typescript
-if (run.org_id !== orgId) {
-  return c.json({ error: "FORBIDDEN" }, 403);
-}
 abortRun(runId);
-await stopContainer(containerId);
+const stopped = await stopWorkloadAndWait(runId);
+await synthesiseFinalize(runId, {
+  status: "cancelled",
+  error: { message: "Cancelled by user" },
+});
 ```
 
 ### Structured logging
@@ -724,22 +712,11 @@ All backend operations use structured JSON logging (`lib/logger.ts`). Credential
 
 ### Response size limits
 
-The sidecar truncates API responses at 50 KB to prevent memory exhaustion from large responses:
-
-```typescript
-const MAX_RESPONSE_SIZE = 50_000;
-const truncated = responseText.length > MAX_RESPONSE_SIZE;
-```
+An `api_call` response past the credential proxy's size limit is cut, the result saying so, and a text result over the run's inline budget is kept out of the model's context: the agent receives it as a file of its workspace, or, without a workspace, as a link it reads by range (`docs/architecture/SIDECAR.md`). Through the MCP server, an external client's `api_call` body is cut at 32 KiB by default and one result carries at most 256 KiB; the platform's chat, recognised by the bearer the platform mints for it and never by a value a client sends, has larger bounds of its own (`apps/api/src/modules/mcp/result-bounds.ts`). A result the platform cut says what it left out, also under `_meta["dev.appstrate/result-note"]`.
 
 ### Error message sanitization
 
-Error messages from the sidecar use the **original** URL template (with `{{variable}}` placeholders), not the resolved URL containing real credential values:
-
-```typescript
-// Safe: returns "Request to https://api.example.com?key={{api_key}} failed"
-// NOT: "Request to https://api.example.com?key=sk-live-abc123... failed"
-error: `Request to ${targetUrl} failed: ${err.message}`,
-```
+A refused `api_call` names the declared `authorized_uris` entries, never a rendered one, which may hold a secret, and a redirect host carrying a substituted credential is redacted (`redactCredentialHost`, `packages/afps-runtime/src/resolvers/api-call-engine.ts`).
 
 ---
 
@@ -747,13 +724,13 @@ error: `Request to ${targetUrl} failed: ${err.message}`,
 
 ### NIST SP 800-190 — Application Container Security Guide
 
-| Recommendation             | Appstrate Implementation                              |
-| -------------------------- | ----------------------------------------------------- |
-| Run containers as non-root | `USER pi` / `USER bun` in Dockerfiles                 |
-| Set resource limits        | Memory and CPU limits on all containers               |
-| Segment container networks | Per-run bridge network with no host access for agents |
-| Use immutable containers   | Ephemeral containers destroyed after each run         |
-| Minimize container images  | `bun:1-slim` base, production-only dependencies       |
+| Recommendation             | Appstrate Implementation                            |
+| -------------------------- | --------------------------------------------------- |
+| Run containers as non-root | `USER runner` / `USER nobody` in Dockerfiles        |
+| Set resource limits        | Memory and CPU limits on all containers             |
+| Segment container networks | Per-run internal network, runner egress via sidecar |
+| Use immutable containers   | Ephemeral containers destroyed after each run       |
+| Minimize container images  | `bun:1-slim` base, production-only dependencies     |
 
 ### NIST SP 800-207 — Zero Trust Architecture
 
@@ -782,16 +759,16 @@ error: `Request to ${targetUrl} failed: ${err.message}`,
 | **AC-4** Information Flow Enforcement       | Network isolation, sidecar proxy, credential brokering                                                                        |
 | **AC-6** Least Privilege                    | Agent has zero credentials, scoped URL authorization, admin guards                                                            |
 | **AU-3** Content of Audit Records           | Structured JSON logging with run context                                                                                      |
-| **SC-7** Boundary Protection                | Docker bridge network, no host access for agents                                                                              |
+| **SC-7** Boundary Protection                | Internal per-run network, no host access for runners                                                                          |
 | **SC-28** Protection of Information at Rest | Credentials encrypted via AES-256-GCM in PostgreSQL (versioned `v1:<kid>:<base64>` envelope + multi-key keyring for rotation) |
 
 ### CIS Docker Benchmark v1.8.0
 
 | Section                 | Status    | Notes                                                     |
 | ----------------------- | --------- | --------------------------------------------------------- |
-| 4.1 Non-root user       | Compliant | `USER pi` / `USER bun`                                    |
-| 5.10 Memory limits      | Compliant | 1 GB agent, 256 MB sidecar                                |
-| 5.11 CPU limits         | Compliant | 2 vCPU agent, 0.5 vCPU sidecar                            |
+| 4.1 Non-root user       | Compliant | `USER runner` / `USER nobody`                             |
+| 5.10 Memory limits      | Compliant | Run size or 256 MB per runner, 256 MB sidecar             |
+| 5.11 CPU limits         | Compliant | Run size for the sized runner, 0.5 vCPU sidecar           |
 | 5.13 Container labeling | Compliant | `appstrate.run`, `appstrate.adapter`, `appstrate.managed` |
 | 5.15 Host network mode  | Compliant | Custom bridge networks, no `--network host`               |
 
@@ -823,7 +800,7 @@ Recent research (2024-2025) on AI agent security validates Appstrate's architect
 
 > _"With appropriate sandbox configurations, agents successfully defended against all LLM-generated attacks."_
 
-This paper demonstrates that alignment training alone is insufficient to secure AI agents, and that **sandbox-based access control on local resources is necessary**. Appstrate's network-isolated containers with zero credential access implement exactly this recommendation.
+This paper demonstrates that alignment training alone is insufficient to secure AI agents, and that **sandbox-based access control on local resources is necessary**. Appstrate runs the model's commands in a network-isolated sandbox that holds no credential, which implements this recommendation.
 
 **Reference:** arXiv:2406.08689
 
@@ -835,13 +812,13 @@ Introduces **AgentBound**, the first access control framework for MCP servers. C
 
 ### "Fault-Tolerant Sandboxing for AI Coding Agents" (2025)
 
-Presents a policy-based interception layer for autonomous coding agents, achieving **100% interception rate for high-risk commands** with only 14.5% performance overhead. Appstrate's sidecar proxy functions as a similar interception layer — all outbound API calls must pass through it, enabling policy enforcement (URL authorization) and credential injection.
+Presents a policy-based interception layer for autonomous coding agents, achieving **100% interception rate for high-risk commands** with only 14.5% performance overhead. Appstrate's credential proxy and the sidecar's egress listeners function as a similar interception layer — every outbound call of a run passes through one of them, enabling policy enforcement (URL authorization) and credential injection.
 
 **Reference:** arXiv:2512.12806
 
 ### "CELLMATE: Sandboxing Browser AI Agents" (Meng et al., UC San Diego, 2024)
 
-Documents real exploits against production AI agents (Perplexity's Comet, OpenAI's Operator) involving **credential and session leakage**. Identifies the "lethal trifecta" of _ambient privilege + untrusted input + tool access_. Appstrate eliminates ambient privilege by ensuring credentials never enter the agent's address space.
+Documents real exploits against production AI agents (Perplexity's Comet, OpenAI's Operator) involving **credential and session leakage**. Identifies the "lethal trifecta" of _ambient privilege + untrusted input + tool access_. Appstrate eliminates ambient privilege by ensuring credentials never enter the model's context nor the sandbox where its commands run.
 
 **Reference:** arXiv:2512.12594
 

@@ -59,6 +59,7 @@ import { SCOPE_TOKEN_RE } from "./www-authenticate.ts";
 import { isToolsWildcard, TOOLS_WILDCARD, type ManifestIntegrationEntry } from "./dependencies.ts";
 import {
   getMcpServerWorkspaceMount,
+  workspaceMountCollision,
   MCP_SERVER_APPSTRATE_META_KEY,
   MCP_SERVER_RUNTIME_CAPABILITIES,
   MCP_SERVER_RUNTIMES,
@@ -172,9 +173,8 @@ export function platformToolName(tool: string): string {
 }
 
 /**
- * The integration tool a run's tool call reached, as recorded on the tool's `appstrate.progress`
- * events (`data.integration`) and stamped by the host on the descriptor it exposes
- * (`_meta["dev.appstrate/integration"]`).
+ * The integration tool a run's tool call reached, as stamped by the host on the descriptor it
+ * exposes (`_meta["dev.appstrate/integration"]`).
  */
 export interface ToolIntegration {
   /** Integration package id (`@scope/name`). */
@@ -218,18 +218,118 @@ export function isRuntimeBoundIntegration(manifest: unknown): boolean {
 }
 
 /**
- * WRITE-path refusal of {@link PLATFORM_META_KEY} on a package the platform did not ship. The
- * caller applies it to every non-system manifest it stores.
+ * `_meta` key a local integration's runner reads for what it takes from the run itself. Shape:
+ * `{ sized?: boolean; network?: "proxy" }`. `sized: true` asks for the run's size (`run_size`);
+ * `network: "proxy"` asks for outbound access through the sidecar's forward proxy. Only a system
+ * package may declare either ({@link findRuntimeBinding}).
+ */
+export const RUNNER_META_KEY = "dev.appstrate/runner";
+
+/** The runner declaration under {@link RUNNER_META_KEY}, or `undefined` when there is none. */
+function runnerMeta(manifest: unknown): Record<string, unknown> | undefined {
+  if (!isPlainObject(manifest) || !isPlainObject(manifest._meta)) return undefined;
+  const runner = manifest._meta[RUNNER_META_KEY];
+  return isPlainObject(runner) ? runner : undefined;
+}
+
+/** Does this integration's runner ask for the run's size (`_meta["dev.appstrate/runner"].sized`)? */
+export function declaresSizedRunner(manifest: unknown): boolean {
+  return runnerMeta(manifest)?.sized === true;
+}
+
+/**
+ * Does this integration's runner ask for outbound access through the sidecar's forward proxy
+ * (`_meta["dev.appstrate/runner"].network: "proxy"`)? Any other value asks for nothing.
+ */
+export function requestsProxyNetwork(manifest: unknown): boolean {
+  return runnerMeta(manifest)?.network === "proxy";
+}
+
+/**
+ * Does this integration give the run its workspace: it mounts the workspace
+ * (`_meta["dev.appstrate/workspace"]`, parsed by {@link getMcpServerWorkspaceMount}) AND its runner
+ * is the run's machine (`_meta["dev.appstrate/runner"].sized`)? A runner that only mounts the
+ * workspace to act on it (a git client) does not give the agent one. THE predicate for "this
+ * integration is the run's sandbox": callers ask it, never the package id.
+ */
+export function providesWorkspace(manifest: unknown): boolean {
+  if (!declaresSizedRunner(manifest)) return false;
+  try {
+    // The mount the sidecar gives the runner: a malformed one is no workspace.
+    return getMcpServerWorkspaceMount(manifest as unknown as IntegrationManifest) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Is this integration part of the run itself: bound to the runtime ({@link isRuntimeBoundIntegration})
+ * or giving the run its workspace ({@link providesWorkspace})? The platform activates such a SYSTEM
+ * integration in every space without a row and counts its tool definitions as approved by the
+ * release.
+ */
+export function isPartOfRun(manifest: unknown): boolean {
+  return isRuntimeBoundIntegration(manifest) || providesWorkspace(manifest);
+}
+
+/**
+ * WRITE-path refusal of what only a package the platform ships may declare: {@link PLATFORM_META_KEY}
+ * (the run's own tools) and a runner's `network` and `sized` requests under {@link RUNNER_META_KEY}
+ * (outbound access through the sidecar's forward proxy, the run's size). The caller applies it to
+ * every non-system manifest it stores.
  */
 export function findRuntimeBinding(manifest: unknown): { path: IssuePath; message: string }[] {
-  return isRuntimeBoundIntegration(manifest)
-    ? [
-        {
-          path: ["_meta", PLATFORM_META_KEY],
-          message: `_meta["${PLATFORM_META_KEY}"] is reserved for system packages`,
-        },
-      ]
-    : [];
+  const issues: { path: IssuePath; message: string }[] = [];
+  if (isRuntimeBoundIntegration(manifest)) {
+    issues.push({
+      path: ["_meta", PLATFORM_META_KEY],
+      message: `_meta["${PLATFORM_META_KEY}"] is reserved for system packages`,
+    });
+  }
+  const runner = runnerMeta(manifest);
+  for (const key of ["network", "sized"] as const) {
+    if (runner?.[key] === undefined) continue;
+    issues.push({
+      path: ["_meta", RUNNER_META_KEY, key],
+      message: `_meta["${RUNNER_META_KEY}"].${key} is reserved for system packages`,
+    });
+  }
+  return issues;
+}
+
+/**
+ * WRITE-path refusal of a workspace mount (`_meta["dev.appstrate/workspace"].mount`) that overlaps
+ * a path the sidecar writes into the runner or a system path ({@link workspaceMountCollision}),
+ * the manifest's own `delivery.files` paths included. A malformed declaration is the schema's to
+ * report. The sidecar refuses to start such a runner, for a manifest stored before this rule.
+ */
+export function findWorkspaceMountCollisions(
+  manifest: unknown,
+): { path: IssuePath; message: string }[] {
+  let mount;
+  try {
+    mount = getMcpServerWorkspaceMount(manifest as unknown as IntegrationManifest);
+  } catch {
+    return [];
+  }
+  if (mount === undefined) return [];
+  const auths = (manifest as { auths?: unknown }).auths;
+  const files = Object.values(isPlainObject(auths) ? auths : {}).flatMap((auth) => {
+    const delivery = isPlainObject(auth) ? auth.delivery : undefined;
+    const declared = isPlainObject(delivery) ? delivery.files : undefined;
+    return isPlainObject(declared) ? Object.keys(declared) : [];
+  });
+  const collision = workspaceMountCollision(mount.mount, files);
+  if (collision === null) return [];
+  return [
+    {
+      path: ["_meta", MCP_SERVER_WORKSPACE_META_KEY, "mount"],
+      message:
+        `workspace mount "${mount.mount}" overlaps "${collision}": a workspace mount may not ` +
+        `equal, contain or sit under a path the sidecar writes into the runner (its code, the run ` +
+        `CA, a delivery.files credential) or a system path`,
+    },
+  ];
 }
 
 /**
@@ -237,7 +337,7 @@ export function findRuntimeBinding(manifest: unknown): { path: IssuePath; messag
  * `_meta["dev.appstrate/api"].auths.{key}.upload_protocols`. This is an open
  * string array of *reserved* values: producers MAY emit other
  * (reverse-DNS-qualified) values and consumers MUST tolerate them. The
- * runtime-pi upload adapters use this list to recognise the well-known
+ * upload adapters of `@appstrate/afps-runtime/resolvers/upload` use this list to recognise the well-known
  * protocols; non-reserved values flow through as opaque strings.
  */
 export const RESERVED_INTEGRATION_UPLOAD_PROTOCOLS = [
@@ -1136,8 +1236,8 @@ export const API_CALL_TOOL_NAME = SHARED_API_CALL_TOOL_NAME;
 
 /**
  * Tool name the chunked/resumable upload capability is exposed under (before
- * the sidecar's `{namespace}__` prefix). Companion of {@link API_CALL_TOOL_NAME}:
- * the sidecar advertises it for every api_call auth whose
+ * the run's `{namespace}__` prefix). Companion of {@link API_CALL_TOOL_NAME}:
+ * a run's loop advertises it for every api_call auth whose
  * `_meta["dev.appstrate/api"].auths.{key}.upload_protocols` is non-empty, and
  * the agent-side Pi extension drives it by dispatching each chunk through the
  * sibling `api_call` tool.
@@ -1148,9 +1248,8 @@ export const API_UPLOAD_TOOL_NAME = SHARED_API_UPLOAD_TOOL_NAME;
  * Derive the `api_upload` companion name from an api_call tool name:
  * `api_call` → `api_upload`, `api_call__{authToken}` →
  * `api_upload__{authToken}`.
- * This MUST stay in lockstep with the sidecar's own derivation
- * (`runtime-pi/sidecar/mcp.ts` → `makeApiUploadTool`) so the platform catalog
- * and the runtime advertise the same pair. Runtime dispatch resolves the
+ * The platform catalog and a run's loop (`apiUploadToolDescriptor`,
+ * `@appstrate/afps-runtime/resolvers/upload`) both name the pair through it. Runtime dispatch resolves the
  * sibling from trusted `_meta` identity within the tool's host namespace.
  */
 export function apiUploadToolNameFor(apiCallToolName: string): string {
@@ -2146,6 +2245,7 @@ export type MissingIntegrationConnectionCode =
 export const READINESS_ERROR_CODES = [
   ...CONNECTION_RESOLUTION_ERROR_CODES,
   "agent_not_active",
+  "sandbox_backend_missing",
 ] as const;
 
 export type ReadinessErrorCode = (typeof READINESS_ERROR_CODES)[number];
@@ -2277,6 +2377,16 @@ export const CONNECTION_RESOLUTION_WARNING_CODES = [
 )[];
 
 export type ConnectionResolutionWarningCode = (typeof CONNECTION_RESOLUTION_WARNING_CODES)[number];
+
+/**
+ * The launch warning codes about the run itself rather than an integration's connections, in the
+ * same `warnings[]`. `skill_scripts_need_sandbox` (`field: skills.<id>`): a skill of the agent
+ * ships scripts and no declared integration gives the run a workspace ({@link providesWorkspace})
+ * to execute them in.
+ */
+export const RUN_LAUNCH_WARNING_CODES = ["skill_scripts_need_sandbox"] as const;
+
+export type RunLaunchWarningCode = (typeof RUN_LAUNCH_WARNING_CODES)[number];
 
 /** An integration a run starts without, or serves without a credential. */
 export interface ConnectionResolutionWarning extends Pick<

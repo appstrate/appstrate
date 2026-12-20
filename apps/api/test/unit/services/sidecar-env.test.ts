@@ -11,88 +11,37 @@ describe("applySpecToSidecarEnv", () => {
       proxyUrl: "http://proxy.local:8080",
       modelContextWindow: 200_000,
       modelMaxTokens: 8_192,
-      llm: {
-        authMode: "platform",
-        apiShape: "openai-completions",
-        baseUrl: "https://api.openai.com",
-      },
       integrations: [{ id: "gmail" } as never],
     };
 
-    // Mirror the two orchestrators' distinct base envs.
+    // Mirror the two backends' distinct base envs (docker, firecracker).
     const dockerEnv: Record<string, string> = { PORT: "8080", RUN_ID: "run_1" };
-    const processEnv: Record<string, string> = {
-      PORT: "53110",
+    const guestEnv: Record<string, string> = {
+      PORT: "8080",
       INTEGRATION_RUNTIME_ADAPTER: "process",
     };
 
     applySpecToSidecarEnv(spec, dockerEnv);
-    applySpecToSidecarEnv(spec, processEnv);
+    applySpecToSidecarEnv(spec, guestEnv);
 
     // The spec-driven keys must be byte-identical across both targets.
     const specKeys = [
       "PROXY_URL",
       "MODEL_CONTEXT_WINDOW",
       "MODEL_MAX_TOKENS",
-      "PI_BASE_URL",
-      "PI_LLM_PLATFORM_API_SHAPE",
       "INTEGRATIONS_TO_SPAWN_JSON",
     ];
     for (const key of specKeys) {
-      expect(dockerEnv[key]).toBe(processEnv[key]);
+      expect(dockerEnv[key]).toBe(guestEnv[key]);
     }
 
     expect(dockerEnv.PROXY_URL).toBe("http://proxy.local:8080");
     expect(dockerEnv.MODEL_CONTEXT_WINDOW).toBe("200000");
     expect(dockerEnv.MODEL_MAX_TOKENS).toBe("8192");
-    expect(dockerEnv.PI_BASE_URL).toBe("https://api.openai.com");
 
-    // Base-env keys are left untouched (orchestrator-local responsibility).
+    // Base-env keys are left untouched (backend-local responsibility).
     expect(dockerEnv.RUN_ID).toBe("run_1");
-    expect(processEnv.INTEGRATION_RUNTIME_ADAPTER).toBe("process");
-  });
-
-  it("ships the (non-forging) oauth llm config as JSON instead of platform vars", () => {
-    const spec: SidecarLaunchSpec = {
-      runToken: "rt_test",
-      llm: {
-        authMode: "oauth",
-        baseUrl: "https://api.anthropic.com",
-        credentialId: "cred_1",
-      } as unknown as SidecarLaunchSpec["llm"],
-    };
-    const env: Record<string, string> = {};
-    applySpecToSidecarEnv(spec, env);
-
-    expect(env.PI_LLM_OAUTH_CONFIG_JSON).toBe(JSON.stringify(spec.llm));
-    expect(env.PI_BASE_URL).toBeUndefined();
-    expect(env.PI_LLM_PLATFORM_API_SHAPE).toBeUndefined();
-  });
-
-  it("ships the platform llm route as a shape, the model's endpoint and a swap", () => {
-    const modelSwap = {
-      alias: "appstrate-medium",
-      real: "deepseek-chat",
-      clientApiShape: "pi-messages" as const,
-      backingApiShape: "openai-completions" as const,
-      backing: { providerId: "deepseek", dialect: null, input: ["text"] },
-    };
-    const spec: SidecarLaunchSpec = {
-      runToken: "rt_test",
-      llm: {
-        authMode: "platform",
-        apiShape: "openai-completions",
-        baseUrl: "https://api.deepseek.com",
-        modelSwap,
-      },
-    };
-    const env: Record<string, string> = {};
-    applySpecToSidecarEnv(spec, env);
-
-    expect(env.PI_LLM_PLATFORM_API_SHAPE).toBe("openai-completions");
-    expect(env.PI_MODEL_SWAP_JSON).toBe(JSON.stringify(modelSwap));
-    expect(env.PI_BASE_URL).toBe("https://api.deepseek.com");
-    expect(env.PI_LLM_OAUTH_CONFIG_JSON).toBeUndefined();
+    expect(guestEnv.INTEGRATION_RUNTIME_ADAPTER).toBe("process");
   });
 
   it("omits keys for absent optional fields", () => {
@@ -104,5 +53,30 @@ describe("applySpecToSidecarEnv", () => {
     expect(env.INTEGRATIONS_TO_SPAWN_JSON).toBeUndefined();
     expect(env.CONNECT_LOGIN_JSON).toBeUndefined();
     expect(env.CONNECT_RESULT_KEY).toBeUndefined();
+    expect(env.SIDECAR_WORKSPACE_JSON).toBeUndefined();
+    expect(env.SIDECAR_RUNNER_RESOURCES_JSON).toBeUndefined();
+    expect(env.SIDECAR_NAMESPACES).toBeUndefined();
+    expect(env.SIDECAR_MAX_LIFETIME_SECONDS).toBeUndefined();
+  });
+
+  it("serialises the workspace, the run size and the namespace mode under the sidecar's names", () => {
+    const spec: SidecarLaunchSpec = {
+      runToken: "rt_test",
+      workspace: { kind: "docker-archive", container: "c1", volume: "v1", root: "/workspace" },
+      runnerResources: { memoryBytes: 1024, nanoCpus: 500_000_000 },
+      namespaces: "given",
+    };
+    const env: Record<string, string> = {};
+    applySpecToSidecarEnv(spec, env);
+
+    expect(JSON.parse(env.SIDECAR_WORKSPACE_JSON!)).toEqual(spec.workspace);
+    expect(JSON.parse(env.SIDECAR_RUNNER_RESOURCES_JSON!)).toEqual(spec.runnerResources);
+    expect(env.SIDECAR_NAMESPACES).toBe("given");
+  });
+
+  it("serialises the lifetime as whole seconds", () => {
+    const env: Record<string, string> = {};
+    applySpecToSidecarEnv({ runToken: "rt_test", maxLifetimeSeconds: 4200 }, env);
+    expect(env.SIDECAR_MAX_LIFETIME_SECONDS).toBe("4200");
   });
 });

@@ -6,8 +6,7 @@
  * impossible; otherwise send, and the provider decides. A field that is not known never blocks.
  */
 
-/** What a model of unknown modalities (an alias, a custom model) is sent: images included. */
-export const UNKNOWN_INPUT_MODALITIES = ["text", "image"] as const;
+import { UNKNOWN_INPUT_MODALITIES } from "@appstrate/runner-pi/model-input";
 
 export interface WireParts {
   text: string;

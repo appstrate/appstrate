@@ -14,6 +14,7 @@ import { describe, it, expect, afterEach } from "bun:test";
 import type { AppstrateRequestExtra } from "@appstrate/mcp-transport";
 import { withImpliedPermissions } from "@appstrate/core/permissions";
 import { readToolPresentation } from "@appstrate/core/mcp-presentation";
+import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
 import {
   FORWARDED_AUTH_HEADERS,
   type Dispatch,
@@ -217,7 +218,7 @@ function makeTools(
     authorizeBundle: async () => {},
     placeRootAs: async () => null,
     requestId: "req_test",
-    followRunLogs: () => () => {},
+    followRunTranscript: () => () => {},
   };
   const tools = toolsFor(ctx, proxyAcceptsCredential);
   const byName = new Map(tools.map((tool) => [tool.descriptor.name, tool]));
@@ -1854,6 +1855,8 @@ describe("call_integration_tool — a result past the budget", () => {
     expect(result._meta).toEqual({
       "dev.appstrate/truncated": true,
       "dev.appstrate/relayed": true,
+      // The closing note, also where a reader of a result kept out of context finds it.
+      [RESULT_NOTE_META_KEY]: texts[3],
       ...SEARCH_STAMP,
     });
     expect(jsonBytes(result)).toBeLessThanOrEqual(BUDGET);

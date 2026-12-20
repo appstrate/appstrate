@@ -37,7 +37,7 @@ The runner can reach only the host and port of the connection. The host must be 
 
 ## Connect a host
 
-Appstrate never asks you for a private key. The platform generates the ed25519 key pair itself: the private half is stored with the connection's credentials, delivered to the runner as a file, never shown and never given to the agent's container. Reconnecting the same host, port and account reuses the existing pair, so the key already installed on the host keeps working. A changed host, port or account gets a new pair.
+Appstrate never asks you for a private key. The platform generates the ed25519 key pair itself: the private half is stored with the connection's credentials, delivered to the runner as a file, never shown and never given to the model. Reconnecting the same host, port and account reuses the existing pair, so the key already installed on the host keeps working. A changed host, port or account gets a new pair.
 
 <Steps>
 <Step>

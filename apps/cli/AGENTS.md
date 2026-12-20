@@ -69,7 +69,7 @@ echo '{"input": {"query": "hello"}}' \
 appstrate api GET '/api/runs/run_cm1abc123def456?wait=true'
 ```
 
-The realtime SSE stream (`GET /api/realtime/runs/{id}`) is not reachable with the CLI's session credential: it authenticates with a browser cookie or an API key in `?token=`, and does not read the `Authorization` bearer the CLI sends. Read logs with `GET /api/runs/{id}/logs` instead (recipe below).
+The realtime SSE streams (`GET /api/realtime/runs/{id}`, `GET /api/realtime/transcript`) are not reachable with the CLI's session credential: they authenticate with a browser cookie or an API key in `?token=`, and do not read the `Authorization` bearer the CLI sends. Page through the run's transcript with `GET /api/runs/{id}/transcript` instead (recipe below) — what `appstrate run --remote` does to print a run as it goes.
 
 ## Rules of engagement
 
@@ -193,12 +193,13 @@ appstrate api GET /api/credential-proxy/proxy \
 appstrate api GET '/api/runs?status=success&limit=20' | jq '.data[]'
 ```
 
-**Tail run logs:**
+**Tail a run's transcript** (its messages, tool calls and steps, in order):
 
 ```sh
-appstrate api GET '/api/runs/run_xyz/logs?level=info' | jq '.data[]'
-# Next poll: only the entries after the last `id` you printed.
-appstrate api GET '/api/runs/run_xyz/logs?level=info&since=<last-id>' | jq '.data[]'
+appstrate api GET '/api/runs/run_xyz/transcript' | jq '.data[]'
+# Next poll: only the entries after the last `id` you printed. `hasMore: true`
+# means a full page: ask for the next one at once.
+appstrate api GET '/api/runs/run_xyz/transcript?after=<last-id>' | jq '.data[]'
 ```
 
 **Replace an API key** (there is no rotate: create the new key, switch to it, revoke the old one):

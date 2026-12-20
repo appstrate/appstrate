@@ -23,8 +23,9 @@ import {
 } from "./chat-skills.ts";
 import { DirectiveChip } from "./directive-chip.tsx";
 import { useChatHost } from "./runtime-context.ts";
-import type { ToolPartProps } from "./tool-uis.tsx";
-import { deriveToolPhase } from "./tool-result.ts";
+import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
+import { asRecordOrNull } from "@appstrate/core/safe-json";
+import { callPhase } from "./chat-call.ts";
 import { useChatCommands } from "./use-chat-commands.ts";
 import { useConversationSkillsContext } from "./use-conversation-skills.ts";
 
@@ -33,8 +34,6 @@ const CHIP_CLASS: Record<SkillLoadState, string | undefined> = {
   read: undefined,
   error: "text-muted-foreground border-dashed bg-transparent",
 };
-
-type ResourceReadProps = ToolPartProps;
 
 /**
  * Pins the skill read to the conversation, or unpins it: a toggle offered once the server holds the
@@ -86,13 +85,13 @@ function PinToggle({ skill }: { skill: { packageId: string; name: string } }) {
 
 function SkillLoad({
   skill,
-  props,
+  item,
 }: {
   skill: { packageId: string; name: string };
-  props: ResourceReadProps;
+  item: ToolCallItem;
 }) {
   const { t } = useChatHost();
-  const phase = deriveToolPhase(props);
+  const phase = callPhase(item);
   const state = skillLoadState(phase);
   return (
     <div data-testid="skill-load" data-phase={phase} data-state={state} className="my-1 text-sm">
@@ -123,7 +122,7 @@ function SkillLoad({
 }
 
 /** The chip of the skill a read loaded, in view under its group's line; nothing for any other read. */
-export function SkillReadBreakout(props: ResourceReadProps) {
-  const skill = skillLoadOf(props.args);
-  return skill ? <SkillLoad skill={skill} props={props} /> : null;
+export function SkillReadBreakout({ item }: { item: ToolCallItem }) {
+  const skill = skillLoadOf(asRecordOrNull(item.arguments) ?? undefined);
+  return skill ? <SkillLoad skill={skill} item={item} /> : null;
 }

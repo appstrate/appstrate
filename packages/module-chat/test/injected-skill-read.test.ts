@@ -28,6 +28,7 @@ import {
 import { mcpRpc } from "../../../apps/api/test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../apps/api/test/helpers/platform-app.ts";
 import { buildPlatformMcpTools, connectPlatformMcp } from "../src/pi-chat/mcp-tools.ts";
+import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import type { ExtensionAPI } from "@appstrate/runner-pi";
 import { MODERN_PROTOCOL_VERSION } from "@appstrate/mcp-transport/testing";
 import { db } from "@appstrate/db/client";
@@ -38,7 +39,7 @@ import { platformMcpUrl } from "../src/platform-mcp.ts";
 import { buildCallerContextBlock } from "../src/prompt.ts";
 import { turnCapabilities } from "../src/capabilities.ts";
 import { turnPermissions } from "../src/turn-permissions.ts";
-import { mintMcpLoopbackToken } from "../src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { createHash } from "node:crypto";
 import { unzipArtifact } from "@appstrate/core/zip";
 import { reachableSpace } from "./reachable-space.ts";
@@ -313,6 +314,7 @@ describe("`read_resource` in a discovery turn, over the turn's own bearer", () =
       { skillDiscovery: true },
     );
     const turn = await buildPlatformMcpTools({
+      largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
       url: platformMcpUrl("http://localhost", owner.orgId),
       headers: {
         Authorization: `Bearer ${mintMcpLoopbackToken({
@@ -329,7 +331,6 @@ describe("`read_resource` in a discovery turn, over the turn's own bearer", () =
       organization: inertTurnSpaces([
         { id: owner.defaultSpaceId, name: "Default", role: "admin", permissions: [] },
       ]),
-      writeChunk: () => {},
       fileDelivery: { image: false, pdf: false },
       signal: new AbortController().signal,
       turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0 },

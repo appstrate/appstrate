@@ -38,8 +38,7 @@ import type { AppEnv } from "../types/index.ts";
 /**
  * Does this principal read the whole space's runs? Named for the question, not
  * for the permission string, so the SSE auth result's `canReadEveryRun` and the
- * subscriber filter's `readAll` each keep the name their own neighbours gave
- * them (`canReadDebugLogs`, `isAdmin`) while asking this one predicate.
+ * subscriber filter's `readAll` ask this one predicate.
  */
 export function canReadEveryRun(permissions: ReadonlySet<string>): boolean {
   return permissions.has("runs:read-all");

@@ -215,3 +215,128 @@ export async function waitForAppstrate(appUrl: string, timeoutMs = 120_000): Pro
     );
   }
 }
+
+/** The start of the refusal the platform logs while a release's data scripts are pending. */
+const PENDING_DATA_SCRIPTS_REFUSAL = "Pending one-off data script(s):";
+
+/**
+ * The data scripts the platform's last refusal names (`assertNoPendingDataScripts`, logged as
+ * its boot failure), by repository path, or `null` when `logs` hold no such refusal.
+ */
+export function parsePendingDataScripts(logs: string): string[] | null {
+  const at = logs.lastIndexOf(PENDING_DATA_SCRIPTS_REFUSAL);
+  if (at === -1) return null;
+  const scripts = [...logs.slice(at).matchAll(/- (scripts\/migration\/[\w.-]+\.ts) \(/g)].map(
+    (match) => match[1]!,
+  );
+  return scripts.length > 0 ? [...new Set(scripts)] : null;
+}
+
+/**
+ * How a migration's refusal names a data script this release's image carries (the `RAISE
+ * EXCEPTION` of a `packages/db/drizzle` migration that needs the script run first).
+ */
+const RUN_WITH_THIS_RELEASE =
+  /\brun (scripts\/migration\/[\w.-]+\.ts) --apply with this release\b/g;
+
+/**
+ * The data scripts a migration refused on, by repository path, read from what the `migrate`
+ * service printed, or `null` when `output` holds no such refusal. A refusal that names a script
+ * at an earlier release's tag, or a `.sql` file, is none: this release's image cannot clear it.
+ *
+ * The error also quotes the statement that failed, whose `RAISE EXCEPTION` lines hold a
+ * refusal's words whatever made the statement fail: those lines are not a raised message.
+ */
+export function parseMigrationRefusalDataScripts(output: string): string[] | null {
+  const scripts = output
+    .split("\n")
+    .filter((line) => !line.includes("RAISE EXCEPTION"))
+    .flatMap((line) => [...line.matchAll(RUN_WITH_THIS_RELEASE)].map((match) => match[1]!));
+  return scripts.length > 0 ? [...new Set(scripts)] : null;
+}
+
+/**
+ * The data scripts the `appstrate` service refused to boot on, read from its last logs, or
+ * `null` when it did not stop on that refusal.
+ */
+export async function pendingDataScriptsRefusal(
+  dir: string,
+  projectName: string,
+): Promise<string[] | null> {
+  const res = await runCommand(
+    "docker",
+    [
+      "compose",
+      "--project-name",
+      projectName,
+      "logs",
+      "--no-log-prefix",
+      "--tail",
+      "500",
+      "appstrate",
+    ],
+    { cwd: dir },
+  );
+  if (!res.ok) return null;
+  return parsePendingDataScripts(`${res.stdout}\n${res.stderr}`);
+}
+
+/**
+ * What the `service` container of the project printed since it last started, or `null` when it
+ * cannot be read. Compose starts a one-shot service's container again on the next `up`, and its
+ * log keeps the earlier runs.
+ */
+async function lastRunOutput(
+  dir: string,
+  projectName: string,
+  service: string,
+): Promise<string | null> {
+  const ps = await runCommand(
+    "docker",
+    ["compose", "--project-name", projectName, "ps", "--all", "--quiet", service],
+    { cwd: dir },
+  );
+  const container = ps.stdout.trim().split(/\s+/)[0];
+  if (!ps.ok || !container) return null;
+  const started = await runCommand("docker", [
+    "inspect",
+    "--format",
+    "{{.State.StartedAt}}",
+    container,
+  ]);
+  if (!started.ok) return null;
+  const logs = await runCommand("docker", ["logs", "--since", started.stdout.trim(), container]);
+  return logs.ok ? `${logs.stdout}\n${logs.stderr}` : null;
+}
+
+/**
+ * The data scripts the last run of the `migrate` service refused on
+ * (`parseMigrationRefusalDataScripts`), or `null` when it did not stop on such a refusal.
+ */
+export async function migrationRefusalDataScripts(
+  dir: string,
+  projectName: string,
+): Promise<string[] | null> {
+  const output = await lastRunOutput(dir, projectName, "migrate");
+  return output === null ? null : parseMigrationRefusalDataScripts(output);
+}
+
+/** Stop the `appstrate` service, leaving the rest of the stack up for its data scripts. */
+export async function stopAppstrateService(dir: string, projectName: string): Promise<void> {
+  const res = await runCommand(
+    "docker",
+    ["compose", "--project-name", projectName, "stop", "appstrate"],
+    { cwd: dir, stdio: "inherit" },
+  );
+  if (!res.ok)
+    throw new Error(`docker compose stop appstrate failed with exit code ${res.exitCode}`);
+}
+
+/** The commands that run `scripts` with this release's image, then start the platform. */
+export function dataScriptCommands(projectName: string, scripts: readonly string[]): string[] {
+  const run = `docker compose --project-name ${projectName} run --rm --no-deps appstrate bun`;
+  return [
+    ...scripts.flatMap((script) => [`${run} ${script}`, `${run} ${script} --apply`]),
+    `docker compose --project-name ${projectName} up -d`,
+  ];
+}

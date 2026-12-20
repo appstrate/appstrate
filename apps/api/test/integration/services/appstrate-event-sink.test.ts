@@ -2,19 +2,18 @@
 
 /**
  * Tests for {@link persistRunEvent} — the stateless write-through used by
- * the ingestion hot path. Covers the run_logs fan-out for every routed
- * event type, the `runs.tokenUsage` snapshot, and the `llm_usage` ledger
+ * the ingestion hot path. Covers the transcript entries it appends (and
+ * refuses), the `runs.tokenUsage` snapshot, and the `llm_usage` ledger
  * row (including the fail-closed `writeLedger` default).
  *
- * Incremental reduction belongs to the runtime’s `foldEvent` and
- * are covered by `packages/afps-runtime/test/sinks/reducer-sink.test.ts`;
- * the reducer-plus-persist composition a read-back consumer writes is
- * covered end-to-end by `parity-e2e.test.ts`.
+ * Incremental reduction belongs to the runtime’s `foldEvent`, covered by
+ * `packages/afps-runtime/test/sinks/reducer-sink.test.ts`.
  */
 
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { truncateAll } from "../../helpers/db.ts";
+import { runTranscriptRows } from "../../helpers/transcript.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedAgent, seedRun } from "../../helpers/seed.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
@@ -27,8 +26,9 @@ import { _resetRunMetricBroadcasterForTests } from "../../../src/services/run-me
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { ModelCost } from "@appstrate/core/module";
 import { db } from "@appstrate/db/client";
-import { runLogs, llmUsage, runs } from "@appstrate/db/schema";
-import { eq, and, asc } from "drizzle-orm";
+import { llmUsage, runs } from "@appstrate/db/schema";
+import { transcriptEntryEvent, transcriptStep } from "@appstrate/afps-runtime/events";
+import { eq, and } from "drizzle-orm";
 
 describe("persistRunEvent", () => {
   let ctx: TestContext;
@@ -70,103 +70,74 @@ describe("persistRunEvent", () => {
     return persistRunEvent(db, { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, runId, e, opts);
   }
 
-  async function loadLogs() {
-    return db
-      .select()
-      .from(runLogs)
-      .where(and(eq(runLogs.runId, runId), eq(runLogs.orgId, ctx.orgId)))
-      .orderBy(asc(runLogs.id));
-  }
-
-  it("ignores malformed diagnostic fields and retains the event at its default level", async () => {
+  it("appends a transcript entry with the run as owner and turn", async () => {
+    const step = transcriptStep("output", "info", { output: { a: 1 } });
+    await persist(transcriptEntryEvent(runId, step));
     await persist(
-      event("appstrate.progress", {
-        message: { text: "wrong" },
-        data: ["not a record"],
-        level: "future",
+      transcriptEntryEvent(runId, {
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "text", content: "done" }],
       }),
     );
-    expect(await loadLogs()).toMatchObject([
-      { event: "progress", message: null, data: null, level: "debug" },
+
+    const rows = await runTranscriptRows(runId);
+    expect(rows).toMatchObject([
+      { orgId: ctx.orgId, runId, chatSessionId: null, turnId: runId, kind: "step", entry: step },
+      { runId, turnId: runId, kind: "message", entry: { role: "assistant" } },
     ]);
   });
 
-  it("output.emitted → one result/output run_log row per emission", async () => {
-    await persist(event("output.emitted", { data: { a: 1, b: 2 } }));
-    await persist(event("output.emitted", { data: { b: 3, c: 4 } }));
+  it("replaces an invalid entry with an event_rejected warning step", async () => {
+    await persist({
+      ...transcriptEntryEvent(runId, transcriptStep("log", "info", { message: "x" })),
+      entry: { kind: "step", type: "not-a-step", level: "info", data: {} },
+    });
 
-    const outputLogs = (await loadLogs()).filter((l) => l.event === "output");
-    expect(outputLogs).toHaveLength(2);
-    expect(outputLogs[0]!.type).toBe("result");
-    expect(outputLogs[0]!.data).toEqual({ a: 1, b: 2 });
-    expect(outputLogs[1]!.data).toEqual({ b: 3, c: 4 });
+    const rows = await runTranscriptRows(runId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.entry).toMatchObject({
+      kind: "step",
+      type: "warning",
+      level: "warn",
+      data: { code: "event_rejected", event_type: "appstrate.transcript.entry" },
+    });
   });
 
-  // The `report` runtime tool was removed in favour of durable `outputs/`
-  // files. A stale runner still emitting its event must be dropped by
-  // the dispatcher's `default:` branch — no run_logs row, no throw.
-  it("drops the retired report.appended event entirely", async () => {
-    await persist(event("report.appended", { content: "# First" }));
+  it("refuses a run_launched step from a runner: the platform records launches", async () => {
+    await persist(
+      transcriptEntryEvent(
+        runId,
+        transcriptStep("run_launched", "info", {
+          tool_call_id: "call_1",
+          runId: "run_forged",
+          spaceId: ctx.defaultSpaceId,
+          packageId: agentId,
+        }),
+      ),
+    );
 
-    expect(await loadLogs()).toHaveLength(0);
+    const rows = await runTranscriptRows(runId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.entry).toMatchObject({
+      kind: "step",
+      type: "warning",
+      data: { code: "event_rejected" },
+    });
   });
 
-  // `file.published` / `fileId` is the ONE published-file spelling. The
-  // pre-#1177 `document.published` / `document_id` twin is gone from the sink.
-  //
-  // `persistRunEvent` is the PLATFORM-side sink — a separate artifact from the
-  // runtime image, reached over HTTP by whatever image the operator happens to
-  // have launched — so a version boundary exists across it.
-  //
-  // What makes the drop safe across that boundary is the image-tag rule plus
-  // the event's own precondition. `findRuntimeImageTagMismatch`, enforced by
-  // the env schema at boot, refuses to start a platform whose `APP_VERSION`
-  // disagrees with either runtime image tag. Where that rule is blind — its own
-  // carve-outs (see `@appstrate/core/image-ref`), and containers already
-  // running when the platform restarted, which a boot check cannot see at all —
-  // a pre-#1177 container still cannot reach here with the retired name: it
-  // emits `document.published` only after a SUCCESSFUL
-  // `POST /api/runs/:id/documents`, and that route 404s now. The dispatcher's
-  // `default:` drop is the backstop for a forged event, not the argument for
-  // removing the case.
-  it("ingests file.published and drops the retired document.published", async () => {
-    await persist(
-      event("file.published", {
-        fileId: "file_canonical",
-        name: "a.md",
-        mime: "text/markdown",
-        size: 3,
-      }),
-    );
-    await persist(
-      event("document.published", {
-        document_id: "file_retired",
-        name: "b.md",
-        mime: "text/markdown",
-        size: 3,
-      }),
-    );
-
-    const fileLogs = (await loadLogs()).filter((l) => l.event === "file");
-    expect(fileLogs).toHaveLength(1);
-    expect(fileLogs[0]!.type).toBe("result");
-    expect((fileLogs[0]!.data as { file_id: string }).file_id).toBe("file_canonical");
-  });
-
-  it("maps appstrate.progress into progress run_logs with message/data/level", async () => {
-    await persist(
-      event("appstrate.progress", {
-        message: "Tool: read_file",
-        data: { tool: "read_file", args: { path: "/x" } },
-        level: "info",
-      }),
-    );
-
-    const progressLogs = (await loadLogs()).filter((l) => l.type === "progress");
-    expect(progressLogs).toHaveLength(1);
-    expect(progressLogs[0]!.message).toBe("Tool: read_file");
-    expect(progressLogs[0]!.data).toEqual({ tool: "read_file", args: { path: "/x" } });
-    expect(progressLogs[0]!.level).toBe("info");
+  // Runners send only transcript entries and metrics; anything else (a retired type, a
+  // third party's) is sequenced by ingestion and writes nothing here.
+  it("writes nothing for any other event type", async () => {
+    for (const type of [
+      "report.appended",
+      "appstrate.progress",
+      "appstrate.error",
+      "output.emitted",
+    ]) {
+      await persist(event(type, { message: "x", data: { a: 1 } }));
+    }
+    expect(await runTranscriptRows(runId)).toHaveLength(0);
   });
 
   // ---------------------------------------------------------------------
@@ -813,20 +784,5 @@ describe("persistRunEvent", () => {
       expect(row!.costUsd).toBeCloseTo(0.5, 9);
       expect(row!.inputTokens).toBe(0);
     });
-  });
-
-  it("appstrate.error → system/adapter_error run_log + the message is returned", async () => {
-    // Only `appstrate.error` returns non-null: that return value is how the
-    // ingestion path caches the last adapter error for the run.
-    expect(await persist(event("output.emitted", { data: {} }))).toBeNull();
-
-    expect(await persist(event("appstrate.error", { message: "OOM killed" }))).toBe("OOM killed");
-    expect(await persist(event("appstrate.error", { message: "boom" }))).toBe("boom");
-
-    const systemLogs = (await loadLogs()).filter((l) => l.type === "system");
-    expect(systemLogs).toHaveLength(2);
-    expect(systemLogs[0]!.event).toBe("adapter_error");
-    expect(systemLogs[0]!.message).toBe("OOM killed");
-    expect(systemLogs[0]!.level).toBe("error");
   });
 });

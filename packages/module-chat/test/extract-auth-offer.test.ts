@@ -14,6 +14,7 @@ import {
 import { runAndWaitSteps } from "@appstrate/core/run-and-wait-client";
 import { toPiToolResult } from "../src/pi-chat/mcp-tools.ts";
 import { splitConnectPayload } from "../src/connect-offer.ts";
+import { assistantEntry, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
 const BODY = { auth_url: "https://accounts.google.com/o/oauth2/v2/auth?x=1", state: "abc-123" };
 const OFFER = { connect_url: "https://app/api/integrations/connect/start?token=t" };
@@ -282,29 +283,48 @@ describe("connectedSince", () => {
 });
 
 describe("offerTaken", () => {
-  const resume = (packageId: string) => ({
-    role: "user",
-    content: [{ type: "text", text: "connected" }],
-    metadata: { appstrate: { resume: { packageId } } },
-  });
-  const offer = { role: "assistant", content: [] };
+  /** The turn whose reply drew the offer: the user's message, then the reply. */
+  const offerTurn = (id: string) => [
+    userEntry(`${id}_ask`, "Bonjour"),
+    assistantEntry(id, "Connecte Gmail."),
+    turnEndEntry(`${id}_end`),
+  ];
+  /** The user entry a connect card sends once its connection lands. */
+  const resume = (id: string, packageId: string) =>
+    userEntry(id, [
+      { type: "text", content: "connected" },
+      { type: "integration_resumed", packageId },
+    ]);
+  /** The reply's index in `messages`. */
+  const at = (messages: readonly { id: string }[], id: string) =>
+    messages.findIndex((message) => message.id === `reply:${id}_ask`);
 
   it("is taken once a resume turn for its package follows the offer's message", () => {
-    expect(offerTaken([offer, resume("@appstrate/gmail")], 0, "@appstrate/gmail")).toBe(true);
+    const messages = threadOf([...offerTurn("a1"), resume("r1", "@appstrate/gmail")]);
+    expect(offerTaken(messages, at(messages, "a1"), "@appstrate/gmail")).toBe(true);
   });
 
   it("stays open after an EARLIER resume: one more connection to a connected integration", () => {
-    const messages = [offer, resume("@appstrate/gmail"), offer];
-    expect(offerTaken(messages, 2, "@appstrate/gmail")).toBe(false);
+    const messages = threadOf([
+      ...offerTurn("a1"),
+      resume("r1", "@appstrate/gmail"),
+      turnEndEntry("r1_end"),
+      ...offerTurn("a2"),
+    ]);
+    expect(offerTaken(messages, at(messages, "a2"), "@appstrate/gmail")).toBe(false);
   });
 
   it("ignores another package's resume, a plain user turn and an assistant message", () => {
-    const plain = { role: "user", content: [{ type: "text", text: "hello" }] };
-    const echoed = { ...resume("@appstrate/gmail"), role: "assistant" };
-    expect(
-      offerTaken([offer, resume("@appstrate/slack"), plain, echoed], 0, "@appstrate/gmail"),
-    ).toBe(false);
-    expect(offerTaken([offer, resume("@appstrate/gmail")], 0, undefined)).toBe(false);
+    const messages = threadOf([
+      ...offerTurn("a1"),
+      resume("r1", "@appstrate/slack"),
+      userEntry("u2", "hello"),
+      assistantEntry("a3", "@appstrate/gmail"),
+      turnEndEntry("a3_end"),
+    ]);
+    expect(offerTaken(messages, at(messages, "a1"), "@appstrate/gmail")).toBe(false);
+    const taken = threadOf([...offerTurn("a1"), resume("r1", "@appstrate/gmail")]);
+    expect(offerTaken(taken, at(taken, "a1"), undefined)).toBe(false);
   });
 });
 

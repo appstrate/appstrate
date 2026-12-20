@@ -1,30 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { runFailureMessage, type VisibleLogEntry } from "@appstrate/module-chat/run-events";
+import { runFailureMessage } from "@appstrate/module-chat/run-events";
+import { transcriptBlocks, transcriptItems } from "@appstrate/ui/transcript/rows";
+import { TranscriptView } from "@appstrate/ui/transcript/transcript-view";
+import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { RunStatus } from "@appstrate/core/run-status";
 import { Button } from "@appstrate/ui/components/button";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { ErrorState } from "../../components/page-states";
-import { TextSkeleton } from "../../components/loading-skeletons";
+import { JournalRowsSkeleton, TextSkeleton } from "../../components/loading-skeletons";
 import { RunCostReadout } from "../../components/run-cost-readout";
 import { StructuredOutputBody } from "../../components/run-detail/run-results-view";
+import { RunTranscriptScope } from "../../components/run-detail/run-execution-view";
 import type { components } from "../../api/client";
 import { useFiles } from "../../hooks/use-files";
 import { useCancelRun } from "../../hooks/use-mutations";
 import { useRunPageHref } from "../../hooks/use-run-page-href";
+import { TranscriptReadError } from "../../components/transcript-read-error";
+import { useRunTranscriptIn } from "../../hooks/use-run-transcript";
 import { producedRunFiles } from "../../lib/files";
 import { readShown } from "./use-conversation-lists";
 import { ConversationFileRow } from "./conversation-file-row";
 import { ShowInThreadAction } from "./show-in-thread-action";
 import type { StoredSidebarFile } from "./conversation-sidebar-state";
 
-/** How close to its end, in pixels, the log counts as read to the bottom. */
-const LOG_BOTTOM_SLACK = 8;
+/** The height the run's transcript scrolls in, under its detail's other sections. */
+const TRANSCRIPT_HEIGHT = 288;
+
+/** The box the run's transcript is drawn in, and its rows on their way. */
+const TRANSCRIPT_BOX_CLASS = "bg-muted/40 rounded-md py-1";
 
 /** A section of an open run's detail: a small heading (under the tab's) over its content. */
 function DetailSection({ title, children }: { title: string; children: ReactNode }) {
@@ -68,45 +77,76 @@ function RunFiles({
   );
 }
 
-/** The run's log, following its last line while the reader is at its bottom. */
-function RunLog({ logs }: { logs: VisibleLogEntry[] }) {
+/**
+ * The run's transcript, live while it runs, drawn as its page's Journal draws it: its steps,
+ * activities and the runs it launched, by the same rule; it follows its tail while the reader is
+ * at its bottom.
+ */
+function RunTranscript({ run, running }: { run: EnrichedRun; running: boolean }) {
   const { t } = useTranslation("chat");
-  const ref = useRef<HTMLOListElement>(null);
-  const atBottom = useRef(true);
-  useEffect(() => {
-    const list = ref.current;
-    if (list && atBottom.current) list.scrollTop = list.scrollHeight;
-  }, [logs.length]);
+  const transcript = useRunTranscriptIn(run.id, run.spaceId);
+  const items = useMemo(
+    () => transcriptItems(transcript.entries, transcript.live, { running }),
+    [transcript.entries, transcript.live, running],
+  );
+  const blocks = useMemo(() => transcriptBlocks(items, { fold: true }), [items]);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [followTail, setFollowTail] = useState(running);
+  const failed = transcript.status === "error";
+  if (failed && items.length === 0) {
+    return (
+      <TranscriptReadError
+        error={transcript.error}
+        onRetry={transcript.retry}
+        retrying={transcript.retrying}
+        partial={false}
+        compact
+      />
+    );
+  }
+  if (items.length === 0) {
+    return transcript.status === "loading" ? (
+      <DetailSection title={t("context.runs.log")}>
+        <JournalRowsSkeleton rows={3} className={TRANSCRIPT_BOX_CLASS} />
+      </DetailSection>
+    ) : null;
+  }
   return (
-    <ol
-      ref={ref}
-      tabIndex={0}
-      aria-label={t("context.runs.log")}
-      onScroll={(event) => {
-        const list = event.currentTarget;
-        atBottom.current =
-          list.scrollHeight - list.scrollTop - list.clientHeight <= LOG_BOTTOM_SLACK;
-      }}
-      className="bg-muted/40 focus-visible:ring-ring max-h-48 overflow-y-auto rounded-md p-2 font-mono text-xs focus-visible:ring-2 focus-visible:outline-none"
-    >
-      {logs.map((line) => (
-        <li key={line.id} className="break-words">
-          {line.text}
-        </li>
-      ))}
-    </ol>
+    <DetailSection title={t("context.runs.log")}>
+      {failed ? (
+        <TranscriptReadError
+          error={transcript.error}
+          onRetry={transcript.retry}
+          retrying={transcript.retrying}
+          partial
+        />
+      ) : null}
+      <RunTranscriptScope run={run}>
+        <TranscriptView
+          blocks={blocks}
+          open={open}
+          onOpenChange={(id, next) => setOpen((prev) => ({ ...prev, [id]: next }))}
+          running={running}
+          followTail={followTail}
+          onFollowTailChange={setFollowTail}
+          aria-label={t("context.runs.log")}
+          className={TRANSCRIPT_BOX_CLASS}
+          style={{ maxHeight: TRANSCRIPT_HEIGHT }}
+          initialHeight={TRANSCRIPT_HEIGHT}
+        />
+      </RunTranscriptScope>
+    </DetailSection>
   );
 }
 
 /**
  * An open run's detail, each section only when it has something to say: its actions, its error,
- * its result, its files, its log (live while it runs), then its model and cost.
+ * its result, its files, its transcript (live while it runs), then its model and cost.
  */
 export function RunDetail({
   run,
   status,
   error,
-  logs,
   named,
   cancellable,
   missing,
@@ -116,7 +156,6 @@ export function RunDetail({
   run: EnrichedRun;
   status: RunStatus;
   error: string | undefined;
-  logs: VisibleLogEntry[];
   named: boolean;
   cancellable: boolean;
   missing: boolean;
@@ -173,11 +212,7 @@ export function RunDetail({
         </DetailSection>
       ) : null}
       <RunFiles run={run} named={named} onSelectFile={onSelectFile} />
-      {logs.length > 0 ? (
-        <DetailSection title={t("context.runs.log")}>
-          <RunLog logs={logs} />
-        </DetailSection>
-      ) : null}
+      <RunTranscript run={run} running={!isTerminalRunStatus(status)} />
       {meta ? (
         <p className="text-muted-foreground flex flex-wrap gap-x-1.5 text-xs">
           {run.model_label ? <span>{run.model_label}</span> : null}

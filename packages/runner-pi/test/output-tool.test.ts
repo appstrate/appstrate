@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { offeredTools, runAgainstStub, stubGatewayModel } from "./helpers.ts";
+import { entriesOf, offeredTools, runAgainstStub, stubGatewayModel } from "./helpers.ts";
 
 describe("PiRunner — output tool", () => {
   it("offers no `output` without an output schema", async () => {
@@ -26,10 +26,10 @@ describe("PiRunner — output tool", () => {
     });
   });
 
-  // The runner stamps `runId` and `timestamp` on a harness event (the reducer
-  // copies `timestamp` into RunResult, where the finalize endpoint requires a
-  // number), and the call settles its write before the run finalizes.
-  it("emits `output.emitted` stamped with the run id and a timestamp", async () => {
+  // The accepted `output` is the run's result, and the call settles its step
+  // before the run finalizes. The transcript opens on the launch prompt and ends on the call's
+  // response: the request the run's stop aborted records nothing.
+  it("records an `output` step and folds the output into the run result", async () => {
     let calls = 0;
     const { sink } = await runAgainstStub({
       model: stubGatewayModel("openai-completions"),
@@ -58,15 +58,34 @@ describe("PiRunner — output tool", () => {
         );
       },
     });
-    const emitted = sink.events.filter((event) => event.type === "output.emitted");
-    expect(emitted).toEqual([
-      {
-        type: "output.emitted",
-        data: { ok: true },
-        runId: "run_test",
-        timestamp: expect.any(Number),
-      },
+    expect(sink.events.some((event) => event.type === "output.emitted")).toBe(false);
+    const entries = entriesOf(sink.events);
+    expect(entries.slice(0, 2)).toEqual([
+      { kind: "message", role: "system", parts: [{ type: "text", content: "Answer briefly." }] },
+      { kind: "message", role: "user", parts: [{ type: "text", content: "Say done." }] },
     ]);
+    expect(entries.map((e) => (e.kind === "step" ? e.type : e.role))).toEqual([
+      "system",
+      "user",
+      "runtime_ready",
+      "assistant",
+      "output",
+      "tool",
+    ]);
+    // The run's own stop after `output` aborts the request Pi had started: no message, no failure.
+    expect(entries.find((e) => e.kind === "step" && e.type === "output")).toEqual({
+      kind: "step",
+      type: "output",
+      level: "info",
+      data: { output: { ok: true } },
+    });
+    expect(entries[3]).toMatchObject({
+      parts: [
+        { type: "tool_call", id: "call_1", name: "output", arguments: { data: { ok: true } } },
+      ],
+      finish_reason: "tool_call",
+    });
+    expect(sink.finalized?.status).toBe("success");
     expect(sink.finalized?.output).toEqual({ ok: true });
   });
 });

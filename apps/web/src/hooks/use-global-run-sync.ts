@@ -36,7 +36,7 @@ import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 /**
  * Which queries a `chat_session_update` for `sessionId` must refetch: the session list always;
- * the session detail, the integrations it reached and the organization's file list only when keyed
+ * the session detail, its stored transcript, the integrations it reached and the organization's file list only when keyed
  * on this session (a conversation's files span its spaces, so they are read on the organization
  * route). `sessionId` undefined (unparsable frame, reconnect) → all: a missed signal must never
  * leave a stale sidebar.
@@ -50,6 +50,7 @@ export function matchesChatSessionQuery(
   if (method !== "get") return false;
   if (
     path === "/api/orgs/{orgId}/chat/sessions/{id}" ||
+    path === "/api/orgs/{orgId}/chat/sessions/{id}/transcript" ||
     path === "/api/orgs/{orgId}/chat/sessions/{id}/integrations"
   ) {
     return sessionId === undefined || readPathId(init) === sessionId;
@@ -234,7 +235,7 @@ export function orgRunKeys(orgId: string): readonly (readonly unknown[])[] {
   ];
 }
 
-/** Refetch the run families after a gap. Run LOGS are absent on purpose: a refetch drops the breadcrumbs run-detail appends. */
+/** Refetch the run families after a gap. */
 function reconcileRunQueries(qc: QueryClient, orgId: string) {
   for (const queryKey of [runKeys.all, ...orgRunKeys(orgId)]) {
     qc.invalidateQueries({ queryKey }, KEEP_IN_FLIGHT);
@@ -340,7 +341,7 @@ export function handleSSEMessage(
 }
 
 /**
- * The channels the caller can receive, never the `run_log` firehose; connections reach the cache
+ * The channels the caller can receive; connections reach the cache
  * through the change feed (`use-change-feed.ts`). An effect dep: a new set reopens the stream. Exported for its test. */
 export function globalStreamChannels(caller: { readsRuns: boolean; readsChat: boolean }): string {
   return [

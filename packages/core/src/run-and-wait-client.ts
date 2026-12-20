@@ -184,7 +184,9 @@ export const INLINE_MANIFEST_RULE =
   "run whose selection omits `log` cannot write its own progress entries, whatever its `prompt` asks. " +
   "A complete deterministic manifest may override every field, including " +
   "a strict `output.schema`; the run has the `output` tool exactly when its manifest declares " +
-  "a non-empty `output.schema`.";
+  "a non-empty `output.schema`. The run has a workspace (shell commands, files to read and " +
+  "write, a skill's scripts) only when `dependencies.integrations` names `@appstrate/sandbox` " +
+  "or another integration with a local source: declare it whenever the task needs one.";
 
 /**
  * Turn the concise manifest accepted by `run_and_wait` into the one canonical
@@ -898,9 +900,8 @@ const RUN_PRODUCED_FILES_PAGE_LIMIT = 100;
  * A builder rather than a literal because two independent callers issue the
  * exact same request and must keep issuing the SAME one: {@link fetchRunFiles}
  * below (the `run_and_wait` tool result the model reads) and the chat module's
- * run card (`module-chat/src/ui/use-run-log-stream.ts`), which reconciles its
- * log-derived file chips against this authoritative list once the run goes
- * terminal. Two hand-built copies of the query string is how one of them
+ * run block (`module-chat/src/ui/use-run-status.ts`), which reads its file
+ * chips from this list once the run goes terminal. Two hand-built copies of the query string is how one of them
  * quietly starts reading a different set than the other.
  *
  * `purpose=agent_output` narrows but does not decide: the route answers the

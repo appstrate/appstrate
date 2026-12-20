@@ -283,6 +283,8 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
     "ResolutionFieldError narrowed to the 409 resolution codes; canonical type in @appstrate/core/api-errors, no shared-type",
   ConnectionResolutionWarning:
     "ResolutionFieldError narrowed to the warning codes; canonical type in @appstrate/core/api-errors, no shared-type",
+  RunLaunchWarning:
+    "ResolutionFieldError narrowed to RUN_LAUNCH_WARNING_CODES (@appstrate/core/integration) on `field: skills.<id>`; a `warnings[]` item, no shared-type",
   MissingIntegrationConnectionProblem:
     "ProblemDetail narrowed to `missing_integration_connection`; RFC 9457 envelope, never read through a shared-type",
   AgentNotActiveInSpaceProblem:
@@ -294,7 +296,7 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   ActiveInSpaces:
     "`active_in_spaces` extension of the launch and inline-run refusals, built by lib/launch-spaces.ts; never read through a shared-type",
   LaunchWarnings:
-    "`warnings` envelope merged by allOf into the launch success bodies; its items are ConnectionResolutionWarning, no shared-type",
+    "`warnings` envelope merged by allOf into the launch success bodies; its items are ConnectionResolutionWarning or RunLaunchWarning, no shared-type",
   ActivationWarnings:
     "`warnings` envelope merged by allOf into the activation and share success bodies (PackageAccess carries it inline); its items are ActivationWarning, no shared-type",
   ActivationWarning:
@@ -323,7 +325,6 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   AccessGrant: "OIDC access-grants wire; no shared-type (SPA uses the generated spec type)",
   OrgAccessGrant: "OIDC access-grants wire; no shared-type (SPA uses the generated spec type)",
   OAuthClientWithSecret: "OIDC client-create wire; no shared-type",
-  OAuthTokenResponse: "internal credential-proxy wire; mirrors @appstrate/core/sidecar-types",
   IntegrationCredentialsResponse: "sidecar↔platform credential-proxy wire; no SPA consumer",
   User: "Better-Auth-shaped minimal user; no shared-type",
   ProfileBatchItem: "profiles/batch list item; SPA uses the generated spec type",
@@ -344,15 +345,12 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   // the generated spec type, not the shared-type.
   UserProfile:
     "shared-type is the Drizzle profiles row (Date, displayName); wire is the joined {id,language,email,name} resource",
-  RunLog:
-    "shared-type RunLog has createdAt:Date; wire is an ISO string — SPA consumes the generated spec type",
   // @appstrate/module-chat wire DTOs. The module owns no tables of its own as a
   // shared-type export (chat_sessions/chat_messages are core schema), and these
   // are hand-shaped wire envelopes (ISO timestamps, opaque message content) the
   // chat UI consumes via the generated spec type — not a Drizzle shared-type.
   ChatSession:
     "module-chat wire DTO; ISO timestamps, no shared-type (UI uses the generated spec type)",
-  ChatMessage: "module-chat opaque history-node wire DTO; no shared-type",
   ChatCommands: "module-chat wire DTO; the composer's `/` menu, no shared-type",
   ChatSessionIntegration:
     "module-chat wire DTO; an integration a conversation reached, no shared-type",

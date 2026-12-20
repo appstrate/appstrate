@@ -6,8 +6,8 @@ node_modules
 # tree carries only the released `system-packages/*.afps` bundles.
 local-test-packages/
 apps/api/test/integration/services/connect-e2e.test.ts
-runtime-pi/sidecar/test/integrations-boot-connect-tool-e2e.test.ts
-runtime-pi/sidecar/test/run-connect-once-e2e.test.ts
+sandbox/sidecar/test/integrations-boot-connect-tool-e2e.test.ts
+sandbox/sidecar/test/run-connect-once-e2e.test.ts
 
 # output
 out
@@ -44,7 +44,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 # Finder (MacOS) folder config
 .DS_Store
 
-# Python runner artifacts (runtime-pi/runners/* build their venv in-tree)
+# Python runner artifacts (sandbox/runners/* build their venv in-tree)
 .venv/
 __pycache__/
 

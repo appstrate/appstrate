@@ -31,7 +31,7 @@ GET /reports/sales?from=2026-09-01&to=2026-09-30   with Cookie: SESSIONID=...
 
 The integration declares a **declarative login** (`connect.login`). When someone connects, the platform sends one `POST /login` with the fields they typed, reads the `SESSIONID` cookie from the answer and stores only that cookie, encrypted, as the connection's credential. The password is used once and not stored. The login is a single request, with no cookie jar and no redirect following, so a login that first reads a CSRF token, takes several steps or needs JavaScript cannot be written this way.
 
-At run time the agent calls the integration's `api_call` tool. The run's sidecar checks the URL against the integration's `authorized_uris`, adds `Cookie: SESSIONID=...` and returns the page. The agent sees neither the password nor the cookie. See [How integrations work](/integrations/how-integrations-work) for the model behind this.
+At run time the agent calls the integration's `api_call` tool. The platform checks the URL against the integration's `authorized_uris`, adds `Cookie: SESSIONID=...` and returns the page. The agent sees neither the password nor the cookie. See [How integrations work](/integrations/how-integrations-work) for the model behind this.
 
 ## Prerequisites
 
@@ -124,7 +124,7 @@ What each part does:
 - `connect.login.request` is the one request the platform sends. Each `{{name}}` is replaced by the field of the same name that the user typed.
 - `success_criteria` says what success looks like. Without criteria only a `2xx` counts, so declare the `302` the app sends. A wrong password returns `200` with the form again, and the connection is refused. A criterion is one `<expression> == <value>` comparison, with a string value in single quotes (`$response.body#/status == 'ok'`).
 - `outputs` names what to keep from the answer: here the value of the `SESSIONID` cookie in `Set-Cookie`. Only the outputs are stored, and each becomes a credential field, `{$credential.session_id}`.
-- `delivery.http` says how the sidecar sends it: a `Cookie` header. `in: "header"` is the only placement implemented today, and the import refuses `in: "cookie"`.
+- `delivery.http` says how the platform sends it: a `Cookie` header. `in: "header"` is the only placement implemented today, and the import refuses `in: "cookie"`.
 - `authorized_uris` lists the only URLs that may receive the cookie and the login request. It must be literal when the auth declares `connect`, so write one integration per intranet host.
 - `_meta["dev.appstrate/api"]` gives the integration its `api_call` tool.
 

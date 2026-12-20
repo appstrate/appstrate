@@ -2,21 +2,14 @@
 
 /**
  * `src/ui/tool-presentation.ts` (how a call is named, in the thread and the context panel),
- * and what counts as a lookup (`conversation-tools.ts`): `isPanelLookup`, `activityGroupOf`,
- * `endsInActivity`.
+ * and what the panel counts as a lookup (`conversation-tools.ts`, `isPanelLookup`).
  */
 
 import { describe, it, expect } from "bun:test";
 import { BookOpenIcon, EyeIcon, FileTextIcon, PlugIcon, Trash2Icon, ZapIcon } from "lucide-react";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
-import { callPresentation, showCall, subjectIconSrc } from "../src/ui/tool-presentation.ts";
-import {
-  activityGroupOf,
-  endsInActivity,
-  endsInRunningStandaloneCall,
-  isPanelLookup,
-  runLineHoldsTurnStatus,
-} from "../src/ui/conversation-tools.ts";
+import { showCall, subjectIconSrc } from "@appstrate/ui/transcript/tool-presentation";
+import { isPanelLookup } from "../src/ui/conversation-tools.ts";
 
 /** The FR bundle's verbs and tags; a key it lacks shows its default value, else the key. */
 const FR: Record<string, string> = {
@@ -61,25 +54,6 @@ const integrationCall = (args: Record<string, unknown>, presentation: ToolPresen
     },
     t,
   );
-
-describe("callPresentation", () => {
-  it("reads the presentation off the result's provider metadata", () => {
-    const presentation = { call: "caller", subject: { kind: "user", id: "u1" } };
-    expect(callPresentation({ resultProviderMetadata: { appstrate: { presentation } } })).toEqual(
-      presentation,
-    );
-  });
-
-  it("is undefined for a part without one, or a malformed one", () => {
-    expect(callPresentation({ state: "input-available" })).toBeUndefined();
-    expect(
-      callPresentation({
-        resultProviderMetadata: { appstrate: { presentation: { title: "List agents" } } },
-      }),
-    ).toBeUndefined();
-    expect(callPresentation(undefined)).toBeUndefined();
-  });
-});
 
 describe("showCall — an operation", () => {
   it("names it « domain · verb », identified by its id", () => {
@@ -301,111 +275,27 @@ describe("showCall — any other tool", () => {
 });
 
 describe("isPanelLookup", () => {
-  const stamped = { appstrate: { lookup: true } };
   const presented = (method: string): ToolPresentation => ({ call: "operation", method });
 
   it("is a call stamped a lookup that has not failed", () => {
     for (const standing of ["running", "success"] as const) {
-      expect(isPanelLookup(stamped, undefined, standing)).toBe(true);
+      expect(isPanelLookup(true, undefined, standing)).toBe(true);
     }
-    expect(isPanelLookup(stamped, undefined, "error")).toBe(false);
-    expect(isPanelLookup(stamped, undefined, "denied")).toBe(false);
+    expect(isPanelLookup(true, undefined, "error")).toBe(false);
   });
 
-  it("is a call presented as a read (GET, HEAD), unless it failed or was denied", () => {
-    expect(isPanelLookup(undefined, presented("GET"), "success")).toBe(true);
-    expect(isPanelLookup(undefined, presented("head"), "success")).toBe(true);
-    expect(isPanelLookup(undefined, presented("GET"), "error")).toBe(false);
-    expect(isPanelLookup(undefined, presented("GET"), "denied")).toBe(false);
+  it("is a call presented as a read (GET, HEAD), unless it failed", () => {
+    expect(isPanelLookup(false, presented("GET"), "success")).toBe(true);
+    expect(isPanelLookup(false, presented("head"), "success")).toBe(true);
+    expect(isPanelLookup(false, presented("GET"), "error")).toBe(false);
     for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
-      expect(isPanelLookup(undefined, presented(method), "success")).toBe(false);
+      expect(isPanelLookup(false, presented(method), "success")).toBe(false);
     }
   });
 
   it("is never an unstamped call presented without a read", () => {
-    expect(isPanelLookup(undefined, undefined, "success")).toBe(false);
-    expect(isPanelLookup({ appstrate: { lookup: false } }, presented("POST"), "success")).toBe(
-      false,
-    );
-    expect(isPanelLookup({ appstrate: { spaceId: "spc_a" } }, undefined, "success")).toBe(false);
-  });
-});
-
-describe("activityGroupOf", () => {
-  const read = {
-    type: "tool-call",
-    toolName: "search",
-    providerMetadata: { appstrate: { lookup: true } },
-  };
-
-  it("makes reasoning and every tool call one activity group, a lookup or not", () => {
-    expect(activityGroupOf({ type: "reasoning" })).toEqual(["group-activity", "group-reasoning"]);
-    expect(activityGroupOf(read)).toEqual(["group-activity"]);
-    expect(activityGroupOf({ type: "tool-call", toolName: "invoke_operation" })).toEqual([
-      "group-activity",
-    ]);
-    expect(activityGroupOf({ type: "text" })).toBeNull();
-  });
-
-  it("leaves a call whose card is its whole display out of any group", () => {
-    expect(activityGroupOf({ type: "tool-call", toolName: "run_and_wait" })).toBeNull();
-  });
-
-  it("decides on the tool's name alone: a result or a failure moves nothing", () => {
-    expect(activityGroupOf({ ...read, status: { type: "complete" }, isError: true })).toEqual([
-      "group-activity",
-    ]);
-  });
-});
-
-describe("endsInActivity", () => {
-  const read = { type: "tool-call", toolName: "search", toolCallId: "a" };
-
-  it("is true when the last part belongs to an activity group", () => {
-    expect(endsInActivity([read])).toBe(true);
-    expect(endsInActivity([{ type: "text" }, { type: "reasoning" }])).toBe(true);
-  });
-
-  it("is false for an empty message, a text tail, or a card of its own", () => {
-    expect(endsInActivity([])).toBe(false);
-    expect(endsInActivity([read, { type: "text" }])).toBe(false);
-    expect(endsInActivity([read, { type: "tool-call", toolName: "run_and_wait" }])).toBe(false);
-  });
-});
-
-describe("the run line holding the turn's status region", () => {
-  const run = {
-    type: "tool-call",
-    toolName: "run_and_wait",
-    toolCallId: "r",
-    status: { type: "running" },
-  };
-  const done = { ...run, status: { type: "complete" }, result: { ok: true } };
-  const read = { type: "tool-call", toolName: "search", toolCallId: "a" };
-
-  it("endsInRunningStandaloneCall: the last part is a standalone call still in progress", () => {
-    expect(endsInRunningStandaloneCall([run])).toBe(true);
-    expect(endsInRunningStandaloneCall([read, run])).toBe(true);
-    expect(endsInRunningStandaloneCall([done])).toBe(false);
-    expect(endsInRunningStandaloneCall([run, { type: "text" }])).toBe(false);
-    expect(endsInRunningStandaloneCall([read])).toBe(false);
-    expect(endsInRunningStandaloneCall([])).toBe(false);
-  });
-
-  it("is true only for a running message ending on this call", () => {
-    const ctx = { messageRunning: true };
-    expect(runLineHoldsTurnStatus([run], "r", ctx)).toBe(true);
-    expect(runLineHoldsTurnStatus([read, run], "r", ctx)).toBe(true);
-    // Not the message's running turn.
-    expect(runLineHoldsTurnStatus([run], "r", { ...ctx, messageRunning: false })).toBe(false);
-    // Not the last part.
-    expect(runLineHoldsTurnStatus([run, { type: "text" }], "r", ctx)).toBe(false);
-    expect(runLineHoldsTurnStatus([run, read], "r", ctx)).toBe(false);
-    // Another run's line.
-    expect(runLineHoldsTurnStatus([run], "other", ctx)).toBe(false);
-    expect(runLineHoldsTurnStatus([run], undefined, ctx)).toBe(false);
-    // The call settled: the loading line is back.
-    expect(runLineHoldsTurnStatus([done], "r", ctx)).toBe(false);
+    expect(isPanelLookup(false, undefined, "success")).toBe(false);
+    expect(isPanelLookup(false, presented("POST"), "success")).toBe(false);
   });
 });
 

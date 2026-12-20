@@ -112,7 +112,7 @@ describe("readDocumentedVars", () => {
     const real = readDocumentedVars(realDoc());
     expect(real.size).toBeGreaterThan(100);
     expect(real.has("MODULES")).toBe(true);
-    expect(real.has("RUN_ADAPTER")).toBe(true);
+    expect(real.has("SANDBOX_ADAPTER")).toBe(true);
   });
 });
 

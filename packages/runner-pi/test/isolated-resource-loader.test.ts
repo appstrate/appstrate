@@ -2,11 +2,12 @@
 
 /**
  * A Pi session built by the platform sees only what the platform gives it. On
- * the host (`RUN_ADAPTER=process`, the CLI) Pi would otherwise read whoever
- * runs the process: `~/.agents/skills`, the `agentDir` resource directories and
- * context files, and `.agents/skills` / `AGENTS.md` in every ancestor of the
- * working directory. Each fixture below seeds one of those, under a temporary
- * `HOME`, next to a skill the platform materialised in the workspace.
+ * a host (a loop in the platform's own process, `appstrate run`) Pi would
+ * otherwise read whoever runs the process: `~/.agents/skills`, the `agentDir`
+ * resource directories and context files, and `.agents/skills` / `AGENTS.md`
+ * in every ancestor of the working directory. Each fixture below seeds one of
+ * those, under a temporary `HOME`, next to a skill the platform materialised in
+ * the workspace.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -130,8 +131,11 @@ describe("createIsolatedResourceLoader", () => {
     expect(loader.getAppendSystemPrompt()).toEqual([]);
     expect(loader.getSystemPrompt()).toBe("Platform prompt");
     expect(loader.getExtensions().errors).toEqual([]);
-    // The given extension plus the inline-image budget every loader carries.
-    expect(loader.getExtensions().extensions).toHaveLength(2);
+    // The given extension plus the image decode guard and the inline-image budget every loader carries.
+    expect(loader.getExtensions().extensions).toHaveLength(3);
+    expect(
+      loader.getExtensions().extensions.filter((ext) => ext.handlers.has("tool_result")),
+    ).toHaveLength(1);
     expect(await Bun.file(seeded().extensionMarker).exists()).toBe(false);
   });
 

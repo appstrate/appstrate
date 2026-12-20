@@ -44,6 +44,7 @@ import {
   CONNECTION_SCOPE_FITS,
   INSUFFICIENT_SCOPES_REMEDIES,
   CONNECTION_RESOLUTION_WARNING_CODES,
+  RUN_LAUNCH_WARNING_CODES,
   READINESS_ERROR_CODES,
   CONNECT_FLOW_CODES,
   INTEGRATION_MANIFEST_FAILURE_CODES,
@@ -243,7 +244,7 @@ export const CREDENTIAL_PROXY_OPEN_DESCRIPTION =
   "`call_integration_tool`). `false` answers those routes " +
   "`403 credential_proxy_closed` and withholds those tools, for every role, organization owners " +
   "and admins included. Runs keep their connections: a run the platform executes reaches them " +
-  "through its sidecar, a remote run (`X-Run-Id`) its bound ones. Closing it does not stop a " +
+  "from its own loop, a remote run (`X-Run-Id`) its bound ones. Closing it does not stop a " +
   "member who may launch an inline run from having an agent make the call inside that run; " +
   "that is governed by the inline-run permission of the member's role. Default `true`.";
 
@@ -465,7 +466,7 @@ export const schemas = {
       field: { type: "string" },
       code: {
         type: "string",
-        description: `On a connection-resolution item (\`field: integrations.<id>\`) one of ${CONNECTION_RESOLUTION_ERROR_CODES.map((c) => `\`${c}\``).join(", ")} — the extras below are keyed on it — or one of ${INTEGRATION_MANIFEST_FAILURE_CODES.map((c) => `\`${c}\``).join(", ")} (the declared integration's manifest could not be loaded; no extras), or, on \`POST /api/runs/remote\` only, \`remote_binds_one_connection\` (the cascade binds several connections to an integration, and a remote runner addresses one per integration; no extras). On a launch response's \`warnings[]\` item, one of ${CONNECTION_RESOLUTION_WARNING_CODES.map((c) => `\`${c}\``).join(", ")} (see ConnectionResolutionWarning). On a refused launch override key (\`field: connection_overrides.<id>\` or \`dependency_overrides.<id>\`), one of ${OVERRIDE_REFUSAL_CODES.map((c) => `\`${c}\``).join(", ")}. On any other validation item, the validator's own code.`,
+        description: `On a connection-resolution item (\`field: integrations.<id>\`) one of ${CONNECTION_RESOLUTION_ERROR_CODES.map((c) => `\`${c}\``).join(", ")} — the extras below are keyed on it — or one of ${INTEGRATION_MANIFEST_FAILURE_CODES.map((c) => `\`${c}\``).join(", ")} (the declared integration's manifest could not be loaded; no extras), or, on \`POST /api/runs/remote\` only, \`remote_binds_one_connection\` (the cascade binds several connections to an integration, and a remote runner addresses one per integration; no extras). On a launch response's \`warnings[]\` item, one of ${[...CONNECTION_RESOLUTION_WARNING_CODES, ...RUN_LAUNCH_WARNING_CODES].map((c) => `\`${c}\``).join(", ")} (see ConnectionResolutionWarning and RunLaunchWarning). On a refused launch override key (\`field: connection_overrides.<id>\` or \`dependency_overrides.<id>\`), one of ${OVERRIDE_REFUSAL_CODES.map((c) => `\`${c}\``).join(", ")}. On any other validation item, the validator's own code.`,
       },
       message: { type: "string" },
       title: {
@@ -772,6 +773,19 @@ export const schemas = {
       },
     ],
   },
+  RunLaunchWarning: {
+    description:
+      "A launch warning about the run rather than an integration, on `field: skills.<id>`: `skill_scripts_need_sandbox`, a skill of the agent ships scripts and no declared integration gives the run a workspace to execute them in (declare `@appstrate/sandbox`). The run starts; the skill's scripts are unavailable to it.",
+    allOf: [
+      { $ref: "#/components/schemas/ResolutionFieldError" },
+      {
+        type: "object",
+        properties: {
+          code: extensibleEnum(RUN_LAUNCH_WARNING_CODES),
+        },
+      },
+    ],
+  },
   // `allOf`-merged into every launch success body.
   LaunchWarnings: {
     type: "object",
@@ -780,8 +794,13 @@ export const schemas = {
       warnings: {
         type: "array",
         description:
-          "Declared, non-required integrations the run starts without, and the integrations it serves without a credential (`integration_served_without_connection`, required or not; a run registered with `POST /api/runs/remote` serves none without a credential: it answers `not_connected`, a 409 when required). Always present. A `required` integration in any other of these states is a 409 instead.",
-        items: { $ref: "#/components/schemas/ConnectionResolutionWarning" },
+          "Declared, non-required integrations the run starts without, the skills whose scripts it cannot execute (`skill_scripts_need_sandbox`), and the integrations it serves without a credential (`integration_served_without_connection`, required or not; a run registered with `POST /api/runs/remote` serves none without a credential: it answers `not_connected`, a 409 when required). Always present. A `required` integration in any other of these states is a 409 instead.",
+        items: {
+          oneOf: [
+            { $ref: "#/components/schemas/ConnectionResolutionWarning" },
+            { $ref: "#/components/schemas/RunLaunchWarning" },
+          ],
+        },
       },
     },
   },
@@ -1831,6 +1850,9 @@ export const schemas = {
       "modelCredentialId",
       "connection_overrides",
       "dependency_overrides",
+      "origin_run_id",
+      "origin_chat_session_id",
+      "origin_tool_call_id",
       "user_name",
       "end_user_name",
       "api_key_name",
@@ -2098,7 +2120,7 @@ export const schemas = {
         type: ["string", "null"],
         enum: [...runOriginValues, null],
         description:
-          "Which runner drives this run: 'platform' (server-managed Docker container) or 'remote' (caller's host via signed events).",
+          "Which runner drives this run: 'platform' (the platform hosts the agent loop) or 'remote' (caller's host via signed events).",
       },
       contextSnapshot: {
         type: ["object", "null"],
@@ -2121,6 +2143,21 @@ export const schemas = {
         description:
           'Per-run dependency version overrides. Flat map: `{ "@scope/skill": "draft" | "<semver|dist-tag>" }`. A `"draft"` value means the run consumed a dependency\'s mutable working copy — so it is NOT reproducible from `version_ref` alone. Null when the run resolved the manifest pins verbatim against published versions.',
         additionalProperties: { type: "string" },
+      },
+      origin_run_id: {
+        type: ["string", "null"],
+        description:
+          "The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller.",
+      },
+      origin_chat_session_id: {
+        type: ["string", "null"],
+        description:
+          "The chat conversation whose tool call launched this run. Null when the conversation is deleted, and see `origin_run_id`.",
+      },
+      origin_tool_call_id: {
+        type: ["string", "null"],
+        description:
+          "The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin.",
       },
       connections_used: {
         type: ["array", "null"],
@@ -2171,28 +2208,6 @@ export const schemas = {
           },
         },
       },
-    },
-  },
-  RunLog: {
-    type: "object",
-    required: ["id", "runId", "type", "level", "createdAt"],
-    properties: {
-      id: { type: "integer", format: "int64" },
-      runId: { type: "string" },
-      orgId: { type: "string" },
-      type: { type: "string" },
-      level: {
-        type: "string",
-        enum: ["debug", "info", "warn", "error"],
-        description: "Log severity level. Non-admin users only receive info, warn, and error logs.",
-      },
-      // `event` / `message` / `data` are nullable columns on `run_logs`
-      // (no NOT NULL) — a breadcrumb may carry only a message, only structured
-      // data, or only an event kind. Mirror that on the wire.
-      event: { type: ["string", "null"] },
-      message: { type: ["string", "null"] },
-      data: { type: ["object", "null"] },
-      createdAt: { type: "string", format: "date-time" },
     },
   },
   Schedule: {
@@ -2803,24 +2818,6 @@ export const schemas = {
       },
     },
   },
-  OAuthTokenResponse: {
-    type: "object",
-    description:
-      "Resolved access token returned by `GET /internal/oauth-token/{id}` and `POST .../refresh`. Carries only the fields that change per refresh — provider invariants (baseUrl, …) live in the sidecar's boot-time `LlmProxyOauthConfig`. Wire-equivalent to the `OAuthTokenResponse` TS interface in `@appstrate/core/sidecar-types`.",
-    required: ["access_token", "expiresAt"],
-    properties: {
-      access_token: { type: "string" },
-      expiresAt: {
-        type: ["integer", "null"],
-        description: "Epoch milliseconds. null when expiry is unknown.",
-      },
-      account_id: {
-        type: "string",
-        description:
-          "Abstract account/tenant identifier surfaced by the provider's `extractTokenIdentity` hook. Omitted when the provider surfaced none. The sidecar's identity layer (keyed by providerId from the boot config) decides which routing header to echo it as.",
-      },
-    },
-  },
   IntegrationCredentialsResponse: {
     type: "object",
     description:
@@ -3031,12 +3028,12 @@ export const schemas = {
       blocks_run: {
         type: "boolean",
         description:
-          "True iff `POST /api/agents/{scope}/{name}/run` would refuse — a connection the resolver rejects (409), or the agent being switched off in this space (404 `agent_not_active_in_space`). Equivalently: `errors` is non-empty.",
+          "True iff `POST /api/agents/{scope}/{name}/run` would refuse — a connection the resolver rejects (409), the agent being switched off in this space (404 `agent_not_active_in_space`), or a local integration the run carries on an instance with no sandbox backend (409 `sandbox_backend_missing`). Equivalently: `errors` is non-empty.",
       },
       errors: {
         type: "array",
         description:
-          'What blocks the run. The integration portion of the 409 envelope (same `field: integrations.<id>` shape as ProblemDetail.errors), plus, FIRST when it applies, `{ field: "agent", code: "agent_not_active" }` — the space has switched the agent off, so the run doors answer `404 agent_not_active_in_space` while this read answers 200 and says why. The remedy is `POST /api/spaces/{id}/packages`. Shares the single ResolutionFieldError component so the shape can\'t drift from the 409 error items.',
+          'What blocks the run. The integration portion of the 409 envelope (same `field: integrations.<id>` shape as ProblemDetail.errors), plus, FIRST when it applies, `{ field: "agent", code: "agent_not_active" }` — the space has switched the agent off, so the run doors answer `404 agent_not_active_in_space` while this read answers 200 and says why. The remedy is `POST /api/spaces/{id}/packages`. Last, `{ field: "sandbox", code: "sandbox_backend_missing" }` when the run would carry a local integration (bound, or needing no connection, and active here) and this instance has no sandbox backend: the launch answers `409 sandbox_backend_missing` once its connections resolve. Shares the single ResolutionFieldError component so the shape can\'t drift from the 409 error items.',
         items: {
           allOf: [
             { $ref: "#/components/schemas/ResolutionFieldError" },

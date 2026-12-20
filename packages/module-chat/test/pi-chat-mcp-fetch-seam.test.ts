@@ -20,6 +20,7 @@
 import { describe, expect, it } from "bun:test";
 import type { ExtensionAPI } from "@appstrate/runner-pi";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
+import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 
@@ -133,6 +134,7 @@ function buildTurn(
   extra?: Pick<Parameters<typeof buildPlatformMcpTools>[0], "inlineRunModel">,
 ) {
   return buildPlatformMcpTools({
+    largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
     ...extra,
     url: MCP_URL,
     headers: { authorization: "Bearer loopback", "x-org-id": "org_1" },
@@ -144,7 +146,6 @@ function buildTurn(
         permissions: ["mcp:read", "mcp:invoke", "agents:run", "agents:write", "runs:read"],
       },
     ]),
-    writeChunk: () => {},
     fileDelivery: { image: false, pdf: false },
     signal: new AbortController().signal,
     turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0 },

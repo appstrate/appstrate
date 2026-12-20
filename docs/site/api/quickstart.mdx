@@ -123,10 +123,10 @@ curl "$APPSTRATE_URL/api/runs/$RUN_ID?wait=true" \
 }
 ```
 
-For what the agent did along the way, read the logs:
+For what the agent did along the way, read its transcript:
 
 ```bash
-curl "$APPSTRATE_URL/api/runs/$RUN_ID/logs" \
+curl "$APPSTRATE_URL/api/runs/$RUN_ID/transcript" \
   -H "Authorization: Bearer $APPSTRATE_KEY"
 ```
 
@@ -136,13 +136,13 @@ curl "$APPSTRATE_URL/api/runs/$RUN_ID/logs" \
 
 ### Stream a run instead
 
-Server-Sent Events push status changes, log entries, and cost updates as they happen. The key goes in a query parameter, because `EventSource` cannot send headers. Open the stream right after you launch the run:
+Server-Sent Events push status changes and cost updates as they happen. The key goes in a query parameter, because `EventSource` cannot send headers. Open the stream right after you launch the run:
 
 ```bash
 curl -N "$APPSTRATE_URL/api/realtime/runs/$RUN_ID?token=$APPSTRATE_KEY"
 ```
 
-You receive `run_update`, `run_log`, and `run_metric` events. Past log lines are not replayed. See [Realtime](/features/realtime).
+You receive `run_update` and `run_metric` events. To follow what the agent writes and does, open its transcript, `GET /api/realtime/transcript?runId=$RUN_ID&token=$APPSTRATE_KEY`, which sends the entries already stored first. See [Realtime](/features/realtime).
 
 </Step>
 

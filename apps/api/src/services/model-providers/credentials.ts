@@ -40,11 +40,7 @@ import {
   resolveConnectionConfig,
 } from "../model-configs.ts";
 import { getModelProvider } from "./registry.ts";
-import type {
-  CredentialDeathCause,
-  ModelApiShape,
-  OAuthTokenResponse,
-} from "@appstrate/core/sidecar-types";
+import type { CredentialDeathCause, ModelApiShape } from "@appstrate/core/sidecar-types";
 import { announceCredentialNeedsReconnection } from "../credential-reconnection.ts";
 import { recordAudit, trackAudit } from "../audit.ts";
 import type { ModelProviderDefinition, ModelProviderIdentity } from "@appstrate/core/module";
@@ -176,7 +172,7 @@ interface ApiKeyBlob {
   apiKey: string;
 }
 
-/** Resolved OAuth access token; {@link serializeOAuthTokenResponse} maps it to the wire. */
+/** Resolved OAuth access token. */
 export interface OAuthToken {
   accessToken: string;
   /** Epoch ms. `null` = unknown expiry. */
@@ -240,13 +236,6 @@ export function pickOAuthToken(source: OAuthToken): OAuthToken {
   return accountId !== undefined
     ? { accessToken, expiresAt, accountId }
     : { accessToken, expiresAt };
-}
-
-/** JSON boundary of `/internal/oauth-token/:id(/refresh)`. */
-export function serializeOAuthTokenResponse(token: OAuthToken): OAuthTokenResponse {
-  return token.accountId !== undefined
-    ? { access_token: token.accessToken, expiresAt: token.expiresAt, account_id: token.accountId }
-    : { access_token: token.accessToken, expiresAt: token.expiresAt };
 }
 
 /**

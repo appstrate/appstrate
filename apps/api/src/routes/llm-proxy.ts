@@ -23,8 +23,9 @@
  * Subscription shapes are NOT served here:
  *   - OAuth-subscription models (`claude-code`, `codex`) never flow through this
  *     proxy. Chat drives them via the in-process Pi engine
- *     (packages/module-chat/src/pi-chat/engine.ts); runs get the token via the
- *     sidecar's verbatim bearer-swap. In both paths `pi-ai` emits the provider's
+ *     (packages/module-chat/src/pi-chat/engine.ts); a run's loop, hosted by the
+ *     platform, reads its token through the run's OAuth door and calls the provider
+ *     itself. In both paths `pi-ai` emits the provider's
  *     own subscription request shape — the platform forges nothing. See
  *     docs/architecture/SUBSCRIPTION_COMPLIANCE.md.
  *   - The generic gateway (`proxyLlmCall`) therefore refuses an
@@ -42,8 +43,9 @@
  *     (default 10 MiB).
  *
  * A platform run on an API-key model — platform-provided or the org's own —
- * reaches the same pipeline at `/internal/llm-proxy/<api>/*` with its run token —
- * see {@link createRunLlmProxyRouter}.
+ * reaches the same pipeline at `/internal/llm-proxy/<api>/*` with its run token,
+ * dispatched in process by the loop this platform hosts and answered 404 to any
+ * request over a socket — see {@link createRunLlmProxyRouter}.
  *
  * Observability:
  *   - `X-Run-Id` request header (optional) pins
@@ -62,7 +64,8 @@ import { logger } from "../lib/logger.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { bodyLimit } from "../middleware/body-limit.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
-import { invalidRequest, forbidden } from "../lib/errors.ts";
+import { invalidRequest, forbidden, notFound } from "../lib/errors.ts";
+import { isInProcessDispatch } from "../services/run-launcher/run-transport.ts";
 import { assertBearerOnly, bearerCaller } from "../lib/bearer-only.ts";
 import { proxyStatusMarker } from "../lib/proxy-status.ts";
 import { LLM_PROXY_ROUTES, llmProxyUrlPath, type ProxiedApiShape } from "@appstrate/runner-pi";
@@ -122,14 +125,21 @@ export function createLlmProxyRouter() {
 }
 
 /**
- * A platform run's own inference, at `RUN_LLM_PROXY_MOUNT`, called by its
- * sidecar with the run token. Serves the run's pinned model whatever the body
+ * A platform run's own inference, at `RUN_LLM_PROXY_MOUNT`, called with the run
+ * token by the loop this process hosts, through its in-process transport
+ * (`services/run-launcher/run-transport.ts`). Serves the run's pinned model whatever the body
  * names. Rate-limited by the `/internal/*` limiter; the body cap below is the
  * only one (`index.ts` exempts the mount from the global cap).
  */
 export function createRunLlmProxyRouter() {
   const router = new Hono<AppEnv>();
   const limits = getLlmProxyLimits();
+  // Served only to this process's own loops: the same path over a socket, run token or not,
+  // is a route that does not exist.
+  router.use("/*", async (c, next) => {
+    if (!isInProcessDispatch(c.req.raw)) throw notFound("Not found");
+    return next();
+  });
   router.use("/*", proxyStatusMarker());
   router.use("/*", bodyLimit(limits.max_request_bytes));
 

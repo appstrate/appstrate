@@ -19,7 +19,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions } from "@appstrate/db/schema";
 import { pinnedSkillsOf } from "../src/persistence.ts";
-import { setActiveStream } from "../src/resumable.ts";
+import { setActiveStream } from "../src/turn-claim.ts";
 import { NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
 
 const app = getTestApp();

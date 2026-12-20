@@ -64,14 +64,10 @@ export const USER_MESSAGE_CLASS =
 
 /**
  * The assistant's turn, sized like the user's bubble: by pointer (the markdown sizes its own
- * prose: `MARKDOWN_PROSE_CLASS`).
+ * prose: `TRANSCRIPT_PROSE_CLASS`, `@appstrate/ui/transcript/transcript-markdown`).
  */
 export const ASSISTANT_MESSAGE_CLASS =
   "text-foreground text-base desktop-pointer:text-sm leading-relaxed";
-
-/** Rendered markdown: the body, inline code and code blocks follow the message size, by pointer. */
-export const MARKDOWN_PROSE_CLASS =
-  "prose prose-base desktop-pointer:prose-sm dark:prose-invert max-w-none break-words [&_code]:text-[0.85em] [&_pre>code]:text-[1em] [&_pre]:rounded-md [&_pre]:p-3 [&_pre]:text-sm desktop-pointer:[&_pre]:text-xs";
 
 /**
  * The conversation's side padding. The host's context panel floats over the thread's right side and

@@ -61,7 +61,7 @@ provision:
         tar -xzf /tmp/firecracker.tgz -C /tmp
         install -m 0755 "/tmp/release-${FC_VERSION}-${ARCH}/firecracker-${FC_VERSION}-${ARCH}" /usr/local/bin/firecracker
         # The jailer ships in the same tarball — the smoke boots jailed
-        # VMMs (FIRECRACKER_JAILER=on is the orchestrator default).
+        # VMMs (FIRECRACKER_JAILER=on is the engine default).
         install -m 0755 "/tmp/release-${FC_VERSION}-${ARCH}/jailer-${FC_VERSION}-${ARCH}" /usr/local/bin/jailer
         rm -rf "/tmp/release-${FC_VERSION}-${ARCH}" /tmp/firecracker.tgz
       fi

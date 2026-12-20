@@ -13,7 +13,6 @@ import {
   profiles,
   user,
   runs,
-  runLogs,
   packages,
   orgInvitations,
   notifications,
@@ -1238,8 +1237,6 @@ export async function deleteOrganization(orgId: string): Promise<void> {
     storageJobs.push(...(await orgPackageStorageDeletionJobs(tx, orgId, "org_deleted")));
     await enqueueStorageDeletion(tx, storageJobs);
 
-    // run_logs → runs (cascade exists, but org_id FK needs manual delete)
-    await tx.delete(runLogs).where(eq(runLogs.orgId, orgId));
     await tx.delete(runs).where(eq(runs.orgId, orgId));
     // Org-scoped tables (package_schedules, org_models, model_provider_credentials,
     // and module-owned tables like webhooks) cascade via their orgId FK —

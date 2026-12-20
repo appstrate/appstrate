@@ -10,31 +10,31 @@
  * single-writer persistence path as every other chat message.
  *
  * What is asserted here:
- *   - the launching session is recorded on `runs.chat_session_id` without
- *     clobbering unrelated run metadata;
+ *   - the launching session (`runs.origin_chat_session_id`) is detached when
+ *     its conversation is deleted;
  *   - the notice is posted exactly ONCE, even on a replayed terminal event;
  *   - nothing is posted while a turn is live on that session (that turn is the
- *     writer, and it is the one reporting the result);
+ *     writer, and it is the one reporting the result), even one that starts
+ *     while the notice is being written (external PostgreSQL only); the guard
+ *     itself is `notice-single-writer.test.ts`;
  *   - nothing is posted for a run that produced no file, nor for a run that
  *     was never launched from a chat session.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { asc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { chatMessages, chatSessions, files, runs } from "@appstrate/db/schema";
+import { chatSessions, files, runs, transcriptEntries } from "@appstrate/db/schema";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
 import { seedPackage, seedRun } from "../../../apps/api/test/helpers/seed.ts";
-import {
-  reconcileChatRun,
-  runNoticeMessageId,
-  runNoticeText,
-  stampChatSessionOnRun,
-} from "../src/run-reconcile.ts";
-import { runAndWaitStepsWithinTurnBudget } from "../src/run-budget.ts";
-import { CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
-import type { RunAndWaitStep } from "@appstrate/core/run-and-wait-client";
+import { describeRequiresPostgres } from "../../../apps/api/test/helpers/tier.ts";
+import { reconcileChatRun as reconcile, runNoticeText } from "../src/run-reconcile.ts";
+import { runNoticeTurnId } from "../src/persistence.ts";
+import { transcriptService } from "./transcript-service.ts";
+
+const reconcileChatRun = (input: { runId: string; orgId: string }) =>
+  reconcile({ ...input, transcript: transcriptService });
 
 describe("orphaned chat run reconciliation", () => {
   let ctx: TestContext;
@@ -47,30 +47,22 @@ describe("orphaned chat run reconciliation", () => {
     packageId = pkg.id;
   });
 
-  async function createSession(overrides: { activeStreamId?: string | null } = {}) {
+  async function createSession() {
     const id = `chs_${crypto.randomUUID().replace(/-/g, "")}`;
-    await db.insert(chatSessions).values({
-      id,
-      orgId: ctx.orgId,
-      userId: ctx.user.id,
-      title: null,
-      activeStreamId: overrides.activeStreamId ?? null,
-    });
+    await db
+      .insert(chatSessions)
+      .values({ id, orgId: ctx.orgId, userId: ctx.user.id, title: null });
     return id;
   }
 
-  async function createRun(
-    chatSessionId: string | null,
-    metadata: Record<string, unknown> | null = null,
-  ) {
+  async function createRun(chatSessionId: string | null) {
     const run = await seedRun({
       packageId,
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       userId: ctx.user.id,
       status: "success",
-      ...(chatSessionId ? { chatSessionId } : {}),
-      ...(metadata ? { metadata } : {}),
+      ...(chatSessionId ? { originChatSessionId: chatSessionId } : {}),
     });
     return run.id;
   }
@@ -96,40 +88,23 @@ describe("orphaned chat run reconciliation", () => {
     return id;
   }
 
+  /** The conversation's messages: a notice is one, closed by a `turn_end` step. */
   async function messages(sessionId: string) {
-    return db
-      .select({ messageId: chatMessages.messageId, content: chatMessages.content })
-      .from(chatMessages)
-      .where(eq(chatMessages.sessionId, sessionId))
-      .orderBy(asc(chatMessages.seq));
+    const entries = await transcriptService.list(ctx.orgId, sessionId, { limit: 100 });
+    return entries.filter((entry) => entry.kind === "message");
   }
 
   async function sessionRow(sessionId: string) {
     const [row] = await db
       .select({
         updatedAt: chatSessions.updatedAt,
-        lastAssistantSeq: chatSessions.lastAssistantSeq,
+        lastAnswerEntryId: chatSessions.lastAnswerEntryId,
       })
       .from(chatSessions)
       .where(eq(chatSessions.id, sessionId))
       .limit(1);
     return row!;
   }
-
-  it("records the launching session without clobbering run metadata", async () => {
-    const sessionId = await createSession();
-    const runId = await createRun(null, { degraded_integrations: ["@acme/gmail"] });
-
-    await stampChatSessionOnRun(runId, ctx.orgId, sessionId);
-
-    const [row] = await db
-      .select({ chatSessionId: runs.chatSessionId, metadata: runs.metadata })
-      .from(runs)
-      .where(eq(runs.id, runId))
-      .limit(1);
-    expect(row?.chatSessionId).toBe(sessionId);
-    expect(row?.metadata).toEqual({ degraded_integrations: ["@acme/gmail"] });
-  });
 
   it("links the notice into the run's space", async () => {
     const session = await createSession();
@@ -138,7 +113,7 @@ describe("orphaned chat run reconciliation", () => {
     await reconcileChatRun({ runId: run, orgId: ctx.orgId });
     const [notice] = await messages(session);
     // The whole link, from its `](`: the stored notice names the organization by its id.
-    expect(JSON.stringify(notice!.content)).toContain(
+    expect(JSON.stringify(notice)).toContain(
       `](/o/${ctx.orgId}/s/${ctx.defaultSpaceId}/agents/${packageId}/runs/${run})`,
     );
   });
@@ -150,7 +125,7 @@ describe("orphaned chat run reconciliation", () => {
     await db.delete(chatSessions).where(eq(chatSessions.id, sessionId));
 
     const [row] = await db
-      .select({ id: runs.id, chatSessionId: runs.chatSessionId })
+      .select({ id: runs.id, chatSessionId: runs.originChatSessionId })
       .from(runs)
       .where(eq(runs.id, runId))
       .limit(1);
@@ -166,23 +141,28 @@ describe("orphaned chat run reconciliation", () => {
 
     const rows = await messages(sessionId);
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.messageId).toBe(runNoticeMessageId(runId));
-    const content = rows[0]!.content as { role: string; parts: Array<{ text?: string }> };
-    expect(content.role).toBe("assistant");
-    expect(content.parts[0]?.text).toContain(runId);
-    expect(content.parts[0]?.text).toContain("report.html");
+    // The notice is an assistant message of a turn of its own, one per run.
+    const notice = rows[0] as { role?: string; parts?: Array<{ content?: string }> };
+    const [stored] = await db
+      .select({ turnId: transcriptEntries.turnId })
+      .from(transcriptEntries)
+      .where(eq(transcriptEntries.chatSessionId, sessionId));
+    expect(stored!.turnId).toBe(runNoticeTurnId(runId));
+    expect(notice.role).toBe("assistant");
+    expect(notice.parts?.[0]?.content).toContain(runId);
+    expect(notice.parts?.[0]?.content).toContain("report.html");
 
     // The session is now flagged unread, so the sidebar surfaces the delivery.
     const [session] = await db
       .select({
-        lastAssistantSeq: chatSessions.lastAssistantSeq,
-        lastReadSeq: chatSessions.lastReadSeq,
+        lastAnswerEntryId: chatSessions.lastAnswerEntryId,
+        lastReadEntryId: chatSessions.lastReadEntryId,
       })
       .from(chatSessions)
       .where(eq(chatSessions.id, sessionId))
       .limit(1);
-    expect(session!.lastAssistantSeq).not.toBeNull();
-    expect(session!.lastReadSeq).toBeNull();
+    expect(session!.lastAnswerEntryId).not.toBeNull();
+    expect(session!.lastReadEntryId).toBeNull();
   });
 
   it("does not double-post on a replayed terminal event", async () => {
@@ -197,25 +177,10 @@ describe("orphaned chat run reconciliation", () => {
 
     const rows = await messages(sessionId);
     expect(rows).toHaveLength(1);
-    // …and the replay must not have TOUCHED the row it found either. The
-    // watermark would have survived an upsert anyway — the conflict path
-    // returns the EXISTING row's `seq` and `touchSession` advances
-    // `lastAssistantSeq` by `GREATEST`, so it cannot move — which is why the
-    // discriminating assertion is `updatedAt`. That IS re-stamped by a rewrite,
-    // and `chat_sessions` is listed `desc(updatedAt)`: a replayed
-    // reconciliation would jump the conversation to the top of its owner's
-    // sidebar with nothing new in it.
+    // …and the replay must not have touched the session either: `chat_sessions` is listed
+    // `desc(updatedAt)`, so a replay would lift the conversation to the top with nothing new.
     const after = await sessionRow(sessionId);
     expect(after.updatedAt).toEqual(before.updatedAt);
-  });
-
-  it("stays silent while a turn is live on the session", async () => {
-    const sessionId = await createSession({ activeStreamId: "stream_live" });
-    const runId = await createRun(sessionId);
-    await publishFile(runId, "report.html");
-
-    await expect(reconcileChatRun({ runId, orgId: ctx.orgId })).resolves.toBe(false);
-    expect(await messages(sessionId)).toHaveLength(0);
   });
 
   it("stays silent when the run produced nothing", async () => {
@@ -245,6 +210,75 @@ describe("orphaned chat run reconciliation", () => {
     ).resolves.toBe(false);
     expect(await messages(sessionId)).toHaveLength(0);
   });
+
+  describeRequiresPostgres("persistNotice vs a turn starting in the gap", () => {
+    /**
+     * The interleaving itself, driven from a second connection.
+     *
+     * The test transaction takes the session row's lock — standing in for the
+     * turn that is about to claim it — and only THEN starts the reconciliation,
+     * which runs its whole read phase unobstructed (a plain `SELECT` does not
+     * wait on a row lock) and blocks on the write path. The turn then starts
+     * inside that window and commits.
+     *
+     * With the guard in the same statement as the write, Postgres re-checks the
+     * predicate against the row the turn just wrote and the notice is refused.
+     */
+    it("cannot interleave a notice with a turn that starts mid-write", async () => {
+      const sessionId = await createSession();
+      const runId = await createRun(sessionId);
+      await publishFile(runId, "report.html");
+
+      let pending: Promise<boolean> | undefined;
+      await db.transaction(async (tx) => {
+        await tx
+          .select({ id: chatSessions.id })
+          .from(chatSessions)
+          .where(eq(chatSessions.id, sessionId))
+          .limit(1)
+          .for("update");
+
+        pending = reconcileChatRun({ runId, orgId: ctx.orgId });
+        // Swallow here so a rejection during the window is not an unhandled
+        // rejection; the assertion below still sees it.
+        void pending.catch(() => {});
+        // Let the reconciliation reach the write path and block on the lock.
+        await Bun.sleep(250);
+
+        // The turn starts IN THE GAP — this is the whole point of the test.
+        await tx
+          .update(chatSessions)
+          .set({ activeStreamId: "strm_live" })
+          .where(eq(chatSessions.id, sessionId));
+      });
+
+      expect(await pending).toBe(false);
+      expect(await messages(sessionId)).toHaveLength(0);
+    });
+
+    it("posts when no turn claims the session in the window", async () => {
+      // Control for the same harness: identical interleaving, minus the turn.
+      const sessionId = await createSession();
+      const runId = await createRun(sessionId);
+      await publishFile(runId, "report.html");
+
+      let pending: Promise<boolean> | undefined;
+      await db.transaction(async (tx) => {
+        await tx
+          .select({ id: chatSessions.id })
+          .from(chatSessions)
+          .where(eq(chatSessions.id, sessionId))
+          .limit(1)
+          .for("update");
+        pending = reconcileChatRun({ runId, orgId: ctx.orgId });
+        void pending.catch(() => {});
+        await Bun.sleep(250);
+      });
+
+      expect(await pending).toBe(true);
+      expect(await messages(sessionId)).toHaveLength(1);
+    });
+  });
 });
 
 const PAGE = { orgId: "acme", spaceId: "spc_a" };
@@ -273,94 +307,6 @@ describe("run notice text", () => {
     });
     expect(text).not.toContain("/agents/");
     expect(text).toContain("`run_abc`");
-  });
-});
-
-describe("run_and_wait links the launched run to its session", () => {
-  const NOW = 1_800_000_000_000;
-  const clientOpts = {
-    origin: "https://test.local",
-    headers: {},
-    fetch: (async () => {
-      throw new Error("must not reach the platform");
-    }) as unknown as typeof fetch,
-  };
-
-  async function* twoSteps(): AsyncGenerator<RunAndWaitStep> {
-    yield { payload: { id: "run_linked", status: "pending", done: false } };
-    yield { payload: { id: "run_linked", status: "success", done: true } };
-  }
-
-  it("stamps once, off the preliminary step (before the run can finish)", async () => {
-    const links: Array<[string, string, string]> = [];
-    const steps: RunAndWaitStep[] = [];
-    for await (const step of runAndWaitStepsWithinTurnBudget(
-      { kind: "inline", manifest: {}, prompt: "go" },
-      {
-        ...clientOpts,
-        budget: {
-          turnDeadlineAt: NOW + CHAT_TURN_DEADLINE_MS,
-          chatSessionId: "chs_1",
-          orgId: "org_1",
-          now: () => NOW,
-        },
-      },
-      twoSteps as never,
-      async (runId, orgId, chatSessionId) => {
-        links.push([runId, orgId, chatSessionId]);
-      },
-    )) {
-      steps.push(step);
-      // Recorded on the FIRST step, not only at the end.
-      if (steps.length === 1) expect(links).toEqual([["run_linked", "org_1", "chs_1"]]);
-    }
-    expect(links).toEqual([["run_linked", "org_1", "chs_1"]]);
-  });
-
-  it("stamps nothing for an ephemeral turn (no session to report into)", async () => {
-    const links: string[] = [];
-    for await (const _step of runAndWaitStepsWithinTurnBudget(
-      { kind: "inline", manifest: {}, prompt: "go" },
-      {
-        ...clientOpts,
-        budget: {
-          turnDeadlineAt: NOW + CHAT_TURN_DEADLINE_MS,
-          chatSessionId: null,
-          orgId: "org_1",
-          now: () => NOW,
-        },
-      },
-      twoSteps as never,
-      async (runId) => {
-        links.push(runId);
-      },
-    )) {
-      void _step;
-    }
-    expect(links).toEqual([]);
-  });
-
-  it("stamps nothing when the budget refused the launch (no run exists)", async () => {
-    const links: string[] = [];
-    for await (const _step of runAndWaitStepsWithinTurnBudget(
-      { kind: "inline", manifest: {}, prompt: "go" },
-      {
-        ...clientOpts,
-        budget: {
-          turnDeadlineAt: NOW + 1_000,
-          chatSessionId: "chs_1",
-          orgId: "org_1",
-          now: () => NOW,
-        },
-      },
-      twoSteps as never,
-      async (runId) => {
-        links.push(runId);
-      },
-    )) {
-      void _step;
-    }
-    expect(links).toEqual([]);
   });
 });
 

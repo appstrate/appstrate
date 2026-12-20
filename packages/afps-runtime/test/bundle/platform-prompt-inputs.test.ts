@@ -103,7 +103,7 @@ describe("buildPlatformPromptInputs", () => {
     const skill = pkg("@acme/s1@1.0.0", { type: "skill", name: "skill-one" });
     const inputs = buildPlatformPromptInputs(bundleOf(root, mcp, skill), ctx());
     // Skills are announced by the runner from SKILL.md, never by this prompt.
-    expect(renderPlatformPrompt(inputs)).not.toContain("skill-one");
+    expect(renderPlatformPrompt(inputs).systemPrompt).not.toContain("skill-one");
   });
 
   it("applies scalar overrides verbatim (platformName, timeoutSeconds)", () => {
@@ -145,7 +145,7 @@ describe("buildPlatformPromptInputs", () => {
       },
       { "server/index.js": "//" },
     );
-    const prompt = renderPlatformPrompt(
+    const { systemPrompt: prompt, task } = renderPlatformPrompt(
       buildPlatformPromptInputs(bundleOf(root, mcp), ctx(), { platformName: "Test" }),
     );
     expect(prompt).toContain("running on the Test platform");
@@ -153,7 +153,7 @@ describe("buildPlatformPromptInputs", () => {
     // local-server tools are advertised via MCP tools/list — not in the prompt.
     expect(prompt).not.toContain("### Tools");
     expect(prompt).toContain("## Output Format");
-    expect(prompt).toContain("Do the thing.");
+    expect(task).toBe("Do the thing.");
   });
 
   it("omits section-driving fields when the bundle has none", () => {
@@ -172,7 +172,7 @@ describe("buildPlatformPromptInputs", () => {
     );
     const inputs = buildPlatformPromptInputs(bundleOf(root), ctx());
     expect(inputs.outputSchema).toBeUndefined();
-    expect(renderPlatformPrompt(inputs)).not.toContain("## Output Format");
+    expect(renderPlatformPrompt(inputs).systemPrompt).not.toContain("## Output Format");
   });
 
   it("overrides never leak context — caller-supplied context always wins", () => {
@@ -279,7 +279,7 @@ describe("buildPlatformPromptInputs integrations", () => {
       { id: "@appstrate/vapi", location: ".pi/integrations/@appstrate/vapi/INTEGRATION.md" },
     ]);
     expect("availableIntegrationIds" in inputs).toBe(false);
-    const prompt = renderPlatformPrompt(inputs);
+    const prompt = renderPlatformPrompt(inputs).systemPrompt;
     expect(prompt).toContain("<name>@appstrate/vapi</name>");
     expect(prompt).not.toContain("<name>@appstrate/gmail</name>");
     expect(prompt).toContain("- **@appstrate/gmail**: it is switched off");
@@ -288,7 +288,7 @@ describe("buildPlatformPromptInputs integrations", () => {
   it("lists no integration when availableIntegrationIds is absent", () => {
     const inputs = buildPlatformPromptInputs(bundle, ctx());
     expect(inputs.integrations).toEqual([]);
-    expect(renderPlatformPrompt(inputs)).not.toContain("### Integrations");
+    expect(renderPlatformPrompt(inputs).systemPrompt).not.toContain("### Integrations");
   });
 
   it("never inlines INTEGRATION.md, however large, only its location", () => {
@@ -300,7 +300,7 @@ describe("buildPlatformPromptInputs integrations", () => {
     );
     const prompt = renderPlatformPrompt(
       buildPlatformPromptInputs(big, ctx(), { availableIntegrationIds: ["@appstrate/vapi"] }),
-    );
+    ).systemPrompt;
     expect(prompt).not.toContain(marker);
     expect(prompt).toContain(
       "<location>.pi/integrations/@appstrate/vapi/INTEGRATION.md</location>",

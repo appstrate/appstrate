@@ -91,6 +91,7 @@
     "./token-usage": "./src/token-usage.ts",
     "./token-budget": "./src/token-budget.ts",
     "./sidecar-types": "./src/sidecar-types.ts",
+    "./ustar": "./src/ustar.ts",
     "./model-swap": "./src/model-swap.ts",
     "./model-generation": "./src/model-generation.ts",
     "./pairing-token": "./src/pairing-token.ts",
@@ -104,7 +105,6 @@
     "./chat-turn-metadata": "./src/chat-turn-metadata.ts",
     "./model-error": "./src/model-error.ts",
     "./bearer": "./src/bearer.ts",
-    "./oauth-bearer-swap": "./src/oauth-bearer-swap.ts",
     "./url": "./src/url.ts",
     "./run-and-wait-client": "./src/run-and-wait-client.ts",
     "./run-status": "./src/run-status.ts",
@@ -115,7 +115,10 @@
     "./mcp-spaces": "./src/mcp-spaces.ts",
     "./me-context": "./src/me-context.ts",
     "./realtime-url": "./src/realtime-url.ts",
-    "./model-selectable": "./src/model-selectable.ts"
+    "./model-selectable": "./src/model-selectable.ts",
+    "./bounded-content": "./src/bounded-content.ts",
+    "./transcript": "./src/transcript.ts",
+    "./transcript-page": "./src/transcript-page.ts"
   },
   "dependencies": {
     "@afps-spec/schema": "^0.14.0",

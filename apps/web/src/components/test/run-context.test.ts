@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import type { RunTurnRow } from "../log-utils.ts";
+import type { RunTurnRow } from "../../lib/run-transcript-facts.ts";
 import { readRunContext } from "../run-context.ts";
 
 const WINDOW = 200_000;

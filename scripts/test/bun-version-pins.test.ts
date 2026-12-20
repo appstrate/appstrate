@@ -22,7 +22,7 @@ const BUN_PIN = /oven\/bun:(\d+\.\d+(?:\.\d+)?)/g;
 const BUN_REF = /oven\/bun[:@][^\s"'`]*/g;
 const EXACT_PIN = /^oven\/bun:\d+\.\d+\.\d+(?:-[a-z]+)?$/;
 /** The one floating ref: the user runner image follows Bun's major on purpose. */
-const FLOATING = "runtime-pi/runners/bun/Dockerfile oven/bun:1-alpine";
+const FLOATING = "sandbox/runners/bun/Dockerfile oven/bun:1-alpine";
 
 const read = (file: string) => readFileSync(join(REPO_ROOT, file), "utf-8");
 
@@ -53,8 +53,8 @@ describe("Bun version pins", () => {
     const files = new Set(pins.map((p) => p.at.split(":")[0]));
     for (const file of [
       "Dockerfile",
-      "runtime-pi/Dockerfile",
-      "runtime-pi/sidecar/Dockerfile",
+      "sandbox/sidecar/Dockerfile",
+      "sandbox/runners/pi/Dockerfile",
       ".devcontainer/devcontainer.json",
     ]) {
       expect(files).toContain(file);

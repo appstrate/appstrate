@@ -52,6 +52,7 @@ import {
 import { buildShadowLoadedPackage, generateShadowPackageId } from "./inline-run.ts";
 import { getInlineRunLimits } from "./run-limits.ts";
 import { validateAgentReadiness, collectAgentReadiness } from "./agent-readiness.ts";
+import { skillScriptWarnings } from "./skill-scripts-warning.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
 import { toLaunchOverrides, type LaunchOverrides } from "./integration-connection-resolver.ts";
@@ -112,6 +113,11 @@ export async function runInlinePreflight(params: {
    */
   dependencyOverrides?: Record<string, string> | null;
   noServeWithoutConnection?: boolean;
+  /**
+   * The run executes on a remote runner (`POST /api/runs/remote`), which has a workspace of its
+   * own: no `skill_scripts_need_sandbox`.
+   */
+  remoteRunner?: true;
 }): Promise<InlineRunPreflightResult> {
   const { orgId, spaceId, actor, body, mode = "fail-fast" } = params;
 
@@ -310,6 +316,17 @@ export async function runInlinePreflight(params: {
       });
       push(readiness.errors);
       warnings = readiness.warnings;
+    }
+    if (!params.remoteRunner) {
+      warnings = [
+        ...warnings,
+        ...(await skillScriptWarnings({
+          agentManifest: manifest as Record<string, unknown>,
+          orgId,
+          dependencyOverrides: params.dependencyOverrides ?? null,
+          manifestCache,
+        })),
+      ];
     }
   }
 

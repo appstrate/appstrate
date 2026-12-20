@@ -14,9 +14,8 @@ import type { PricingStatus } from "./pricing-status.ts";
  * notification — a trigger would only see one row at a time and
  * couldn't sum across the run.
  *
- * Snake-case keys mirror the existing `run_update` / `run_log_insert`
- * channels so the realtime subscriber's snake-to-camel mapper handles
- * all three identically.
+ * Snake-case keys mirror the `run_update` channel so the realtime
+ * subscriber's snake-to-camel mapper handles both identically.
  */
 export interface RunMetricNotifyPayload {
   /** The run id (matches `subscriber.filter.runId`). */
@@ -290,7 +289,8 @@ function resourceTriggerArgs(entry: ResourceTable): string {
 }
 
 /**
- * Install the NOTIFY trigger functions and triggers: runs, run_logs, integration_connections
+ * Install the NOTIFY trigger functions and triggers: runs, transcript_entries
+ * (`transcript_entry_insert`), integration_connections
  * (`connection_update`), the change-feed tables of {@link RESOURCE_TABLES}, `org_members`
  * (`membership_change`), the grant tables of {@link AUTHZ_TABLES} (`authz_change`) and the
  * credential tables of {@link CREDENTIAL_TABLES} (`credential_revoked`).
@@ -346,7 +346,7 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
         -- Postgres' 8 000-BYTE limit, else pg_notify raises and aborts the
         -- finalize transaction — orphaning the run in 'running'. 2 000 bytes
         -- is ample for a surfaced error message; the full text lives in
-        -- run_logs. Every other value here is an id, an enum or a timestamp.
+        -- the run's transcript. Every other value here is an id, an enum or a timestamp.
         'error', notify_text_budget(NEW.error, 2000),
         -- The classified model failure (the run's model_error); its sentence is
         -- bounded like error above, the rest is an enum and an integer.
@@ -364,45 +364,18 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
     $$ LANGUAGE plpgsql
   `);
 
-  // Trigger function for run log inserts
+  // Trigger function for transcript entry inserts. Ids only: an entry can be far over the
+  // 8 000-byte NOTIFY ceiling, so a subscriber reads the row by id. Who may read the owner is
+  // decided when the stream opens, never per frame.
   await db.execute(drizzleSql`
-    CREATE OR REPLACE FUNCTION notify_run_log_insert()
+    CREATE OR REPLACE FUNCTION notify_transcript_entry_insert()
     RETURNS TRIGGER AS $$
-    DECLARE
-      _space_id text;
-      _user_id text;
-      _end_user_id text;
     BEGIN
-      -- The run actor rides along with its space: the SSE fan-out gates each
-      -- log frame on runs:read-all OR ownership, and run_logs itself carries
-      -- no actor column to decide that from.
-      SELECT space_id, user_id, end_user_id
-        INTO _space_id, _user_id, _end_user_id
-        FROM runs WHERE id = NEW.run_id;
-      PERFORM pg_notify('run_log_insert', json_build_object(
+      PERFORM pg_notify('transcript_entry_insert', json_build_object(
         'id', NEW.id,
-        'run_id', NEW.run_id,
         'org_id', NEW.org_id,
-        'space_id', _space_id,
-        'user_id', _user_id,
-        'end_user_id', _end_user_id,
-        -- Payload budget: pg_notify raises above 8 000 BYTES, and it raises
-        -- INSIDE this trigger, so an over-long frame aborts the run_logs INSERT
-        -- rather than merely losing a frame. Every free-form column is bounded
-        -- in bytes: message carries agent output, and type / event are
-        -- open-ended by design (modules invent their own progress kinds).
-        -- 100 + 400 + 2 000 plus the 5 000-byte data cap, the fixed keys, the
-        -- ids, the two actor columns and the timestamp stay under the ceiling.
-        'type', notify_text_budget(NEW.type, 100),
-        'level', NEW.level,
-        'event', notify_text_budget(NEW.event, 400),
-        'message', notify_text_budget(NEW.message, 2000),
-        'data', CASE
-          WHEN NEW.data IS NULL THEN NULL
-          WHEN octet_length(NEW.data::text) <= 5000 THEN NEW.data
-          ELSE '"[payload too large]"'::jsonb
-        END,
-        'created_at', to_char(NEW.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+        'run_id', NEW.run_id,
+        'chat_session_id', NEW.chat_session_id
       )::text);
       RETURN NEW;
     END;
@@ -479,12 +452,12 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
 
   await db.execute(drizzleSql`
     DO $$ BEGIN
-      IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'run_logs_notify_trigger') THEN
-        DROP TRIGGER run_logs_notify_trigger ON run_logs;
+      IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'transcript_entries_notify_trigger') THEN
+        DROP TRIGGER transcript_entries_notify_trigger ON transcript_entries;
       END IF;
-      CREATE TRIGGER run_logs_notify_trigger
-        AFTER INSERT ON run_logs
-        FOR EACH ROW EXECUTE FUNCTION notify_run_log_insert();
+      CREATE TRIGGER transcript_entries_notify_trigger
+        AFTER INSERT ON transcript_entries
+        FOR EACH ROW EXECUTE FUNCTION notify_transcript_entry_insert();
     END $$;
   `);
 

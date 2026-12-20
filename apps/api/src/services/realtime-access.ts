@@ -14,10 +14,12 @@ import { canReadRuns } from "@appstrate/core/permissions";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
-import type { RunLogEvent } from "@appstrate/shared-types";
-import { addSubscriber, removeSubscriber, REALTIME_CHANNELS } from "./realtime.ts";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { REALTIME_CHANNELS } from "./realtime.ts";
+import { runTranscriptWithheld, type TranscriptWithheld } from "./state/transcript.ts";
+import { startTranscriptStream } from "./transcript-stream.ts";
 import type { RealtimeChannel } from "./realtime.ts";
-import { canReadEveryRun, readsRun } from "../lib/run-visibility.ts";
+import { readsRun } from "../lib/run-visibility.ts";
 import type { Permission } from "../lib/permissions.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { logger } from "../lib/logger.ts";
@@ -47,7 +49,6 @@ export const CHAT_READ_PERMISSION = "chat:read" as Permission;
  */
 const CHANNEL_REQUIREMENTS: Record<RealtimeChannel, (caller: RealtimeCaller) => boolean> = {
   run_update: readsRuns,
-  run_log: readsRuns,
   run_metric: readsRuns,
   connection_update: (caller) => caller.ceilingAllows("integrations:read"),
   chat_session_update: (caller) => caller.permissions.has(CHAT_READ_PERMISSION),
@@ -65,13 +66,8 @@ export function subscribedChannels(
   );
 }
 
-/**
- * May this caller follow `runId`? A run it may not read answers `false`, so the
- * caller refuses it like the HTTP run routes do (404). A run id with no row
- * answers `true`: a stream opened the moment a launch fires may precede the
- * row, and the fan-out's run-read gate still filters every frame of it.
- */
-export async function mayFollowRun(caller: RealtimeCaller, runId: string): Promise<boolean> {
+/** Does the caller's run read rule (RBAC spec §3.4) admit `runId`? `null`: no row in its space. */
+async function runReadVerdict(caller: RealtimeCaller, runId: string): Promise<boolean | null> {
   const [row] = await db
     .select({ userId: runs.userId, endUserId: runs.endUserId })
     .from(runs)
@@ -83,54 +79,79 @@ export async function mayFollowRun(caller: RealtimeCaller, runId: string): Promi
       ),
     )
     .limit(1);
-  return !row || readsRun(caller.permissions, caller.actor, row);
+  return row ? readsRun(caller.permissions, caller.actor, row) : null;
 }
 
 /**
- * Deliver the `run_log` frames of `runId` to `onLog` until the returned
- * function is called. Same gates as the SSE run stream — {@link subscribedChannels}
- * and {@link mayFollowRun} — with debug-level lines excluded. The subscriber
- * registers once the visibility check resolves; stopping before that registers
- * nothing. Every API instance LISTENs to the shared PostgreSQL, so the frames
- * arrive whichever instance the run's logs are written from.
+ * May this caller follow `runId`? A run it may not read answers `false`, so the
+ * caller refuses it like the HTTP run routes do (404). A run id with no row
+ * answers `true`: a stream opened the moment a launch fires may precede the
+ * row, and the fan-out's run-read gate still filters every frame of it.
  */
-export function followRunLogs(
+export async function mayFollowRun(caller: RealtimeCaller, runId: string): Promise<boolean> {
+  return (await runReadVerdict(caller, runId)) !== false;
+}
+
+/**
+ * May this caller read `runId`'s transcript? A run read, and the run's read rule, as
+ * `GET /api/runs/{id}` applies it: a run id with no row in the caller's space answers `false`.
+ */
+export async function mayReadRun(caller: RealtimeCaller, runId: string): Promise<boolean> {
+  return readsRuns(caller) && (await runReadVerdict(caller, runId)) === true;
+}
+
+/**
+ * Deliver `runId`'s transcript entries to `onEntry`, from its first, until the returned function is
+ * called or the run ends (the stream stops itself after its last entry), as the API serves them (no reasoning signature): the transcript stream's own order
+ * ({@link startTranscriptStream}), so no entry written before the follow started is missed. The
+ * run's read rule ({@link mayReadRun}) is asked once, before anything is delivered; stopping
+ * before it answered starts nothing. Every API instance LISTENs to the shared PostgreSQL, so the
+ * entries arrive whichever instance stores them.
+ */
+export function followRunTranscript(
   caller: RealtimeCaller,
   runId: string,
-  onLog: (log: RunLogEvent) => void,
-  mayFollow: (caller: RealtimeCaller, runId: string) => Promise<boolean> = mayFollowRun,
+  onEntry: (entry: PublicTranscriptEntry) => void,
+  deps: {
+    mayRead?: (caller: RealtimeCaller, runId: string) => Promise<boolean>;
+    withheld?: (caller: RealtimeCaller, runId: string) => Promise<TranscriptWithheld>;
+    start?: typeof startTranscriptStream;
+  } = {},
 ): () => void {
-  const subId = `run-log-${runId}-${crypto.randomUUID().slice(0, 8)}`;
-  const channels = subscribedChannels(caller, new Set(["run_log"]));
+  const mayRead = deps.mayRead ?? mayReadRun;
+  const withheldFor =
+    deps.withheld ??
+    ((who: RealtimeCaller, id: string) => runTranscriptWithheld(who.scope, id, who.permissions));
+  const start = deps.start ?? startTranscriptStream;
   let stopped = false;
-  if (channels.size > 0) {
-    void mayFollow(caller, runId)
-      .then((allowed) => {
-        if (!allowed || stopped) return;
-        addSubscriber({
-          id: subId,
-          filter: {
-            runId,
-            orgId: caller.scope.orgId,
-            spaceId: caller.scope.spaceId,
-            isAdmin: false,
-            readAll: canReadEveryRun(caller.permissions),
-            ...(caller.actor.type === "end_user"
-              ? { endUserId: caller.actor.id }
-              : { userId: caller.actor.id }),
-            channels,
-          },
-          send: (evt) => {
-            if (evt.event === "run_log") onLog(evt.data);
-          },
-        });
-      })
-      .catch((err: unknown) => {
-        logger.warn("realtime: run log follow failed", { runId, error: getErrorMessage(err) });
+  let stopStream: (() => Promise<void>) | undefined;
+  void mayRead(caller, runId)
+    .then(async (allowed) => {
+      if (!allowed || stopped) return;
+      const withheld = await withheldFor(caller, runId);
+      if (stopped) return;
+      const stop = await start({
+        id: `run-transcript-${runId}-${crypto.randomUUID().slice(0, 8)}`,
+        scope: { orgId: caller.scope.orgId },
+        owner: { runId },
+        withheld,
+        afterId: undefined,
+        send: (frame) => {
+          if (frame.event === "entry" && !stopped) onEntry(frame.data);
+        },
+        drained: async () => {},
+        onFailure: () => {
+          logger.warn("realtime: run transcript follow stopped on a failed read", { runId });
+        },
       });
-  }
+      if (stopped) await stop();
+      else stopStream = stop;
+    })
+    .catch((err: unknown) => {
+      logger.warn("realtime: run transcript follow failed", { runId, error: getErrorMessage(err) });
+    });
   return () => {
     stopped = true;
-    removeSubscriber(subId);
+    void stopStream?.();
   };
 }

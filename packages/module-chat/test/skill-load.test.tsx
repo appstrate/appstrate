@@ -17,6 +17,7 @@ import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "../src/skills.ts";
 import { ChatHostProvider, ChatTransportProvider } from "../src/ui/runtime-context.ts";
 import { skillLoadOf, type StoredSkills } from "../src/ui/chat-skills.ts";
 import { SkillReadBreakout } from "../src/ui/skill-load.tsx";
+import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import {
   ConversationSkillsProvider,
   type ConversationSkillsState,
@@ -75,7 +76,28 @@ function render(
   /** The read skill's listed size in the commands catalogue; `undefined`: not listed. */
   bytes?: number | null,
 ): string {
-  const props = { type: "tool-call", toolCallId: "call_1", toolName: "read_resource", ...part };
+  const item: ToolCallItem = {
+    kind: "tool",
+    id: "tool:call_1",
+    entryId: "e_call",
+    responseEntryId: part.result === undefined ? null : "e_response",
+    callId: "call_1",
+    name: part.toolName ?? "read_resource",
+    arguments: part.args,
+    lookup: false,
+    ...(part.result === undefined
+      ? {}
+      : {
+          response: {
+            type: "tool_call_response" as const,
+            id: "call_1",
+            response: part.result,
+            is_error: part.isError === true,
+          },
+        }),
+    state: part.status.type === "running" ? "running" : part.isError ? "error" : "success",
+    live: false,
+  };
   const qc = new QueryClient();
   if (bytes !== undefined) {
     qc.setQueryData(["packages", "chat-commands", "org_1", null], {
@@ -89,9 +111,7 @@ function render(
         <ChatTransportProvider value={transport}>
           <ConversationSkillsProvider value={conversation}>
             <MessageProvider message={MESSAGE} index={0}>
-              <SkillReadBreakout
-                {...(props as unknown as Parameters<typeof SkillReadBreakout>[0])}
-              />
+              <SkillReadBreakout item={item} />
             </MessageProvider>
           </ConversationSkillsProvider>
         </ChatTransportProvider>

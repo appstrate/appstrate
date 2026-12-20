@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Formatting helpers for tool-call events rendered by the human
- * console sink.
+ * Formatting helpers for the tool calls and tool responses of the
+ * transcript, rendered by the human console sink.
  *
  * Kept separate from `sink.ts` so the verbosity / truncation logic can
- * be unit-tested in isolation and stays at structural parity with the
- * web log viewer (`apps/web/src/components/log-utils.ts → formatToolArgs`).
+ * be unit-tested in isolation.
  *
  * Two distinct concerns live here:
  *
@@ -21,16 +20,53 @@
  *      `__truncated: true` marker; this layer adds a per-mode preview
  *      length on top of that hard cap so default output stays readable
  *      and `-v` reveals more.
+ *
+ *   3. **Presentation** — the label a tool source stamped on a call
+ *      (`ToolPresentation`), shown next to the tool's name.
  */
 
 // Shared formatter — see `@appstrate/core/format`. The CLI used to inline a
 // slightly different variant (no GB tier, integer KB above 10) — visual
 // difference is negligible for the truncation blurb.
 import { formatBytes } from "@appstrate/core/format";
+import { isTruncationMarker, type TruncationMarker } from "@appstrate/core/bounded-content";
+import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
 
 export type Verbosity = "quiet" | "normal" | "verbose";
 
-/** Compact arg preview length (matches `apps/web/src/components/log-utils.ts`). */
+function subjectName(subject: PresentationSubject): string {
+  return subject.display_name ?? subject.id;
+}
+
+/** A one-line label of a tool call from the presentation its source stamped on it. */
+export function formatToolPresentation(presentation: ToolPresentation): string {
+  switch (presentation.call) {
+    case "operation":
+      return [
+        presentation.method,
+        presentation.tag,
+        presentation.subject ? subjectName(presentation.subject) : undefined,
+      ]
+        .filter(Boolean)
+        .join(" ");
+    case "proxied_request": {
+      const batch =
+        presentation.requests !== undefined && presentation.requests > 1
+          ? ` ×${presentation.requests}`
+          : "";
+      const method = presentation.method ? ` ${presentation.method}` : "";
+      return `${subjectName(presentation.subject)}${method}${batch}`;
+    }
+    case "remote_tool":
+      return `${subjectName(presentation.subject)} · ${presentation.title}`;
+    case "search":
+      return `search, ${presentation.count} found`;
+    case "caller":
+      return subjectName(presentation.subject);
+  }
+}
+
+/** Compact arg preview length. */
 export const ARGS_PREVIEW_CHARS = 200;
 /** Default result preview length — first line, short, screen-friendly. */
 export const RESULT_PREVIEW_CHARS = 100;
@@ -43,7 +79,7 @@ export const RESULT_PREVIEW_CHARS = 100;
 export const RESULT_VERBOSE_CHARS = 2048;
 
 /**
- * Format tool args for compact display. Mirrors the web log viewer:
+ * Format tool args for compact display:
  *   `key: value, key2: value2`
  * truncated at {@link ARGS_PREVIEW_CHARS} with a trailing ellipsis. Null /
  * undefined values are skipped — they carry no signal for the operator.
@@ -101,28 +137,6 @@ export function unwrapMcpContent(value: unknown): string | null {
 }
 
 /**
- * Detect the bridge's truncation marker — emitted by
- * `truncateToolResult` in `@appstrate/runner-pi` when a tool result
- * exceeds the wire-transport ceiling. The marker is a structured
- * payload (`{ __truncated: true, bytes, limit, preview, reason }`)
- * intentionally serialisable so platform/web consumers can render it
- * uniformly.
- */
-interface TruncationMarker {
-  __truncated: true;
-  bytes: number;
-  limit: number;
-  preview?: string;
-  reason?: string;
-}
-
-export function isTruncationMarker(v: unknown): v is TruncationMarker {
-  if (!v || typeof v !== "object") return false;
-  const m = v as Record<string, unknown>;
-  return m.__truncated === true && typeof m.bytes === "number" && typeof m.limit === "number";
-}
-
-/**
  * Best-effort MCP-text extractor for truncated JSON previews.
  *
  * The bridge serialises the tool result *then* truncates the byte
@@ -161,7 +175,8 @@ function extractMcpTextFromTruncatedJson(preview: string): string | null {
 }
 
 /**
- * Render a truncation marker as a human-readable preview. Tries to
+ * Render a truncation marker (`@appstrate/core/bounded-content`) as a
+ * human-readable preview. Tries to
  * unwrap a JSON-encoded MCP envelope inside `preview` (the bridge
  * stringifies the original payload before truncating, so a tool
  * returning `{content:[{type:"text",text:"..."}]}` lands here as a
@@ -175,8 +190,9 @@ function extractMcpTextFromTruncatedJson(preview: string): string | null {
  * Both paths fall back to the raw preview if no MCP shape is detected.
  */
 function formatTruncationMarker(m: TruncationMarker): string {
+  if (m.reason === "non_serialisable") return "(not serialisable)";
   const sizeBlurb = `(truncated ${formatBytes(m.bytes)} > ${formatBytes(m.limit)})`;
-  const preview = m.preview ?? "";
+  const preview = m.preview;
   if (!preview) return sizeBlurb;
   let body = preview;
   try {

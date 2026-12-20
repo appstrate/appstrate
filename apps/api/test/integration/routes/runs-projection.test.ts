@@ -36,8 +36,6 @@ const EXCLUDED_KEYS = [
   "model_cost",
   "resolvedIntegrationVersions",
   "resolved_integration_versions",
-  "chatSessionId",
-  "chat_session_id",
   "sinkSecretEncrypted",
   "sink_secret_encrypted",
   "sinkExpiresAt",
@@ -142,6 +140,10 @@ describe("Enriched run projection", () => {
     expect(body.runOrigin).toBe("platform");
     expect(body.connection_overrides).toEqual({ "@acme/gmail": ["conn_1", "conn_2"] });
     expect(body.dependency_overrides).toEqual({ "@acme/skill": "draft" });
+    // A run seeded outside any in-process launch has no origin.
+    expect(body.origin_run_id).toBeNull();
+    expect(body.origin_chat_session_id).toBeNull();
+    expect(body.origin_tool_call_id).toBeNull();
     expect(body.started_at).toBeString();
     expect(body.orgId).toBe(ctx.orgId);
     expect(body.spaceId).toBe(ctx.defaultSpaceId);

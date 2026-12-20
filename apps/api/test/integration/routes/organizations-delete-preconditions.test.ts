@@ -24,7 +24,8 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
 import { createTestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
-import { organizations, runs } from "@appstrate/db/schema";
+import { organizations, runs, transcriptEntries } from "@appstrate/db/schema";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { reserveOrgDeletion } from "../../../src/services/organizations.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 import { createRun } from "../../../src/services/state/runs.ts";
@@ -151,6 +152,41 @@ describe("DELETE /api/orgs/:orgId — deletability precondition", () => {
     expect(res.status).toBe(204);
     expect(orgDeleteCalls).toEqual([ctx.orgId]);
     expect(await orgExists(ctx.orgId)).toBe(false);
+  });
+
+  it("removes the transcript of every run of the organization", async () => {
+    const ctx = await createTestContext({ orgName: "Transcript Org" });
+    const other = await createTestContext({ orgName: "Other Org" });
+    const seedTranscript = async (owner: typeof ctx) => {
+      const pkg = await seedPackage({ orgId: owner.orgId });
+      const run = await seedRun({
+        packageId: pkg.id,
+        orgId: owner.orgId,
+        spaceId: owner.defaultSpaceId,
+        status: "success",
+      });
+      await db.insert(transcriptEntries).values({
+        orgId: owner.orgId,
+        runId: run.id,
+        turnId: run.id,
+        kind: "step",
+        entry: transcriptStep("log", "info", { message: "kept until the org goes" }),
+      });
+      return run.id;
+    };
+    const runId = await seedTranscript(ctx);
+    const otherRunId = await seedTranscript(other);
+
+    const res = await app.request(`/api/orgs/${ctx.orgId}`, {
+      method: "DELETE",
+      headers: { Cookie: ctx.cookie },
+    });
+
+    expect(res.status).toBe(204);
+    const entriesOf = (id: string) =>
+      db.select().from(transcriptEntries).where(eq(transcriptEntries.runId, id));
+    expect(await entriesOf(runId)).toEqual([]);
+    expect(await entriesOf(otherRunId)).toHaveLength(1);
   });
 
   it("emits onOrgDelete a second time when a handler leaves the org undeletable", async () => {

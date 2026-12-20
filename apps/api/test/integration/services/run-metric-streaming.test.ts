@@ -106,7 +106,6 @@ describe("run_metric end-to-end (event write-through → SSE)", () => {
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
         runId,
-        isAdmin: true,
       },
       send,
     });
@@ -138,7 +137,6 @@ describe("run_metric end-to-end (event write-through → SSE)", () => {
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
         runId,
-        isAdmin: true,
       },
       send,
     });
@@ -172,7 +170,6 @@ describe("run_metric end-to-end (event write-through → SSE)", () => {
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
         runId,
-        isAdmin: true,
       },
       send,
     });
@@ -202,13 +199,12 @@ describe("run_metric end-to-end (event write-through → SSE)", () => {
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
         runId,
-        isAdmin: true,
       },
       send: sendOurs,
     });
     addSubscriber({
       id: "other",
-      filter: { readAll: true, orgId: "alien-org", spaceId: "alien-space", isAdmin: true },
+      filter: { readAll: true, orgId: "alien-org", spaceId: "alien-space" },
       send: sendOther,
     });
 

@@ -134,7 +134,7 @@ bun -e '
   }
 ' "$health_config"
 
-echo "==> Healthy orchestrator"
+echo "==> Healthy sandbox backend"
 export HEALTH_E2E_DOCKER_SOCKET=/var/run/docker.sock
 compose up -d appstrate
 positive_body=$(wait_for_health_body healthy)
@@ -222,7 +222,7 @@ echo "billing_webhook_status=$webhook_status"
 
 compose down --volumes --remove-orphans >/dev/null
 
-echo "==> Unavailable orchestrator"
+echo "==> Unavailable sandbox backend"
 # Absent inside the container at boot; the recovery phase below creates it.
 readonly LATE_DOCKER_SOCKET=/tmp/appstrate-health-e2e-docker.sock
 export HEALTH_E2E_DOCKER_SOCKET="$LATE_DOCKER_SOCKET"
@@ -257,18 +257,21 @@ wait_for_docker_health "$negative_id" unhealthy
 # the whole script. Invisible while the container logged at `warn` (too little
 # output to still be writing), fatal the moment EE mode raised it to `info`.
 negative_logs=$(compose logs --no-color appstrate)
-grep -q 'Container orchestrator initialize failed' <<<"$negative_logs"
+if ! grep -q 'Sandbox backend initialize failed' <<<"$negative_logs"; then
+  echo 'Degraded without logging the failed sandbox backend initialize' >&2
+  exit 1
+fi
 echo "$negative_body" | jq -c '{status, checks}'
 echo "docker_health=unhealthy"
 
-# The orchestrator retries a failed initialize() after 5s, 10s, 20s, 40s, then
+# The platform retries a failed backend initialize() after 5s, 10s, 20s, 40s, then
 # every 60s (apps/api/src/services/orchestrator/agent-runtime-readiness.ts).
 # No delay exceeds that 60s ceiling, so whenever the socket appears the next
 # retry is at most one ceiling away; the margin covers the successful
 # initialize() itself (ping + image checks against the real daemon).
 # Docker then needs a single passing probe — one 30s interval plus its 10s
 # timeout — which the 120s default of wait_for_docker_health covers.
-echo "==> Orchestrator recovers"
+echo "==> Sandbox backend recovers"
 readonly RETRY_CEILING_S=60
 readonly RECOVERY_BUDGET_S=$((RETRY_CEILING_S + 30))
 # docker-compose.yml bind-mounts the host socket at /var/run/docker.sock in

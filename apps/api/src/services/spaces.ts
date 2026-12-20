@@ -303,7 +303,7 @@ async function deleteLockedSpace(
   }
 
   // Same rule as organization deletion, and the SAME predicate
-  // (`countInProgressRuns`): this delete cascade-drops `runs`/`run_logs`, so
+  // (`countInProgressRuns`): this delete cascade-drops `runs` and their transcripts, so
   // performing it while a run is executing rips the rows out from under a
   // live container — the run then writes to a row that is gone, and its
   // workspace objects are enqueued for deletion mid-flight. For EVERY actor,

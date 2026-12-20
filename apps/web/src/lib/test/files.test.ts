@@ -9,7 +9,6 @@ import {
   LIST_THUMBNAIL_MAX_BYTES,
   producedRunFiles,
   isMarkdownFile,
-  isPublishedFileLogEvent,
   localViewableFile,
   mimeKind,
   pinPreviewUrl,
@@ -286,42 +285,6 @@ describe("producedRunFiles", () => {
     const one = [uploaded("file_in_1"), chained("file_from_run_0"), produced("file_out")];
     expect(producedRunFiles(one, RUN)).toHaveLength(1);
     expect(featuredRunFile(one, RUN)?.id).toBe("file_out");
-  });
-});
-
-/**
- * The run page uses this tag to decide when a LIVE log frame should invalidate
- * its file caches. It is not where the file list comes from: that is
- * `producedRunFiles` over `GET /api/files`, i.e. the `files` table. The chat's
- * run line unions the same authoritative read over its log-derived chips
- * (`thread-run-line.tsx`), so neither reader can lose a file by
- * declining a tag.
- *
- * That is what makes the strict match affordable. Releases through
- * `v1.0.0-beta.51` wrote `event='document'` and `scripts/migration/0001`
- * deliberately left those rows alone ("run_logs keeps its `document://doc_…`
- * prose — immutable emitted text"), so the retired tag IS still on disk. It is
- * declined rather than aliased, and it costs nothing: the row it names is a
- * replay nudge whose file the `files` table already carries.
- */
-describe("isPublishedFileLogEvent", () => {
-  it("accepts the current tag", () => {
-    expect(isPublishedFileLogEvent("file")).toBe(true);
-  });
-
-  it("rejects the retired pre-#1177 `document` tag", () => {
-    // Accepted until the rename finished. Such rows DO exist on any database
-    // upgraded from <= beta.51 (see the block comment above); declining them
-    // costs a replay nudge, never a file.
-    expect(isPublishedFileLogEvent("document")).toBe(false);
-  });
-
-  it("rejects every other run-log event, and the empty cases", () => {
-    for (const other of ["log", "progress", "output", "input", "run_completed", "report", ""]) {
-      expect(isPublishedFileLogEvent(other)).toBe(false);
-    }
-    expect(isPublishedFileLogEvent(null)).toBe(false);
-    expect(isPublishedFileLogEvent(undefined)).toBe(false);
   });
 });
 

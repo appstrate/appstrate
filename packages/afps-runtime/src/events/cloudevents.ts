@@ -33,8 +33,9 @@
  *
  * Receivers REJECT the attribute. The platform's ingestion envelope is
  * `.strict()` with no `dataschema` member (`apps/api/src/routes/runs-events.ts`),
- * and a test asserts the 400. That is safe because the platform / PI_IMAGE /
- * SIDECAR_IMAGE trio is version-locked at boot (`findRuntimeImageTagMismatch`), so no pre-removal image reaches a post-removal receiver.
+ * and a test asserts the 400. That is safe because the platform / SIDECAR_IMAGE /
+ * RUNNER_IMAGE_PI trio is version-locked at boot (`findRuntimeImageTagMismatch`), so no
+ * pre-removal image reaches a post-removal receiver.
  */
 
 import type { RunEvent } from "@afps-spec/types";

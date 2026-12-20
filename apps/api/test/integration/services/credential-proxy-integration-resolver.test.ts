@@ -499,7 +499,7 @@ describe("credential-proxy integration-resolver", () => {
 
   it("counts the 401s of an OAuth connection whose minting client is gone, flagging at the threshold", async () => {
     // Nothing will ever refresh this token, but one 401 can be a transient upstream fault: the
-    // rejection is counted exactly as on the sidecar path, and the proxy still relays the 401.
+    // rejection is counted exactly as a reported call's, and the proxy still relays the 401.
     const connId = await seedConnection({ userId: ctx.user.id });
     await db
       .delete(integrationOauthClients)

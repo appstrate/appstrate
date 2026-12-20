@@ -228,9 +228,8 @@ Runtime dependencies are intentionally minimal:
 
 The runtime defines the run invocation surface — `RunOptions` under
 `@appstrate/afps-runtime/runner` — but ships no concrete LLM-backed
-runner. Downstream projects (including Appstrate itself, which delegates
-execution to a Docker container) drive that surface with their own
-session backend.
+runner. Downstream projects (including Appstrate itself) drive that
+surface with their own session backend.
 
 ## License
 

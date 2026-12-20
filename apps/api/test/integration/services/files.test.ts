@@ -162,7 +162,7 @@ async function seedRunRow(
     userId: extra.userId ?? (extra.endUserId ? null : runOwner),
     endUserId: extra.endUserId ?? null,
     packageId: extra.packageId ?? null,
-    chatSessionId: extra.chatSessionId ?? null,
+    originChatSessionId: extra.chatSessionId ?? null,
     input: extra.input ?? null,
     // Sink context so the materialization-failure path can route its terminal
     // transition through `synthesiseFinalize` (getRunSinkContext requires a

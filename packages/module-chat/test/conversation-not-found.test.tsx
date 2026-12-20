@@ -2,9 +2,15 @@
 
 /**
  * A URL naming a conversation the caller does not have (deleted, or someone
- * else's): the page says so and mounts NO composer. `POST /api/orgs/:orgId/chat` creates a
+ * else's): the page mounts NO composer. `POST /api/orgs/:orgId/chat` creates a
  * session for any id it does not know, so a composer there re-created the
  * deleted conversation under its old id on the first send.
+ *
+ * A stored conversation is drawn once both its detail (`sessionQuery`) and its
+ * transcript's first page (`useTranscript`, read in an effect) answered; until
+ * then the page is its skeleton, which holds no composer. A static render runs
+ * no effect, so it sees that skeleton and never the "not found" the transcript's
+ * 404 leads to.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
@@ -13,7 +19,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 
 import { ChatPage } from "../src/ui/index.tsx";
-import { historyQueryKey } from "../src/ui/sessions.ts";
+import { sessionQueryKey } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
 import { testHost } from "./test-host.ts";
 
@@ -32,11 +38,30 @@ afterAll(() => {
 /** The spaces the chat acts in. */
 const ACTING = ["spc_a"];
 
-/** The host's space services, as the shell passes them. */
-const { canIn, attachTarget, renderSpaces, runHref, packageHref, orgHref, useSpaceLabelOf } =
-  testHost();
-const SPACE_PROPS = {
+/** The host's services, as the shell passes them. */
+const {
+  openThreadItem,
+  canIn,
+  attachTarget,
+  modelConfigs,
+  modelCredentials,
+  formatBytes,
+  lang,
+  onPackagesChanged,
+  renderSpaces,
+  runHref,
+  packageHref,
+  orgHref,
+  useSpaceLabelOf,
+} = testHost();
+const HOST_PROPS = {
   onOpenFile: () => {},
+  onOpenThreadItem: openThreadItem,
+  modelConfigs,
+  modelCredentials,
+  formatBytes,
+  lang,
+  onPackagesChanged,
   canIn,
   attachTarget,
   renderSpaces,
@@ -48,10 +73,10 @@ const SPACE_PROPS = {
 
 const transport = transportOf(() => ({ "X-Org-Id": "org_1", "X-Space-Id": "spc_a" }));
 
-/** Seeds the history read, so the render is the answer and not a fetch. */
-function render(history: unknown, can: (permission: string) => boolean): string {
+/** Seeds the conversation's detail, so the render is the answer and not a fetch. */
+function render(detail: unknown, can: (permission: string) => boolean): string {
   const qc = new QueryClient();
-  qc.setQueryData(historyQueryKey("org_1", "chs_gone"), history);
+  qc.setQueryData(sessionQueryKey("org_1", "chs_gone"), detail);
   return renderToString(
     <QueryClientProvider client={qc}>
       <TooltipProvider>
@@ -64,36 +89,40 @@ function render(history: unknown, can: (permission: string) => boolean): string 
           t={(key) => key}
           can={can}
           actingSpaceIds={ACTING}
-          {...SPACE_PROPS}
+          {...HOST_PROPS}
         />
       </TooltipProvider>
     </QueryClientProvider>,
   );
 }
 
+/** The composer's field: the Lexical editor, never the skeleton's placeholder text. */
+const COMPOSER_FIELD = 'role="textbox"';
+
 describe("a conversation URL the caller has no conversation for", () => {
-  it("says the conversation was not found and offers no composer", () => {
+  it("mounts no composer once its detail answered 404", () => {
     const html = render(null, () => true);
-    expect(html).toContain('data-testid="chat-conversation-not-found"');
-    expect(html).toContain("conversation.notFound.title");
-    expect(html).toContain("threads.new");
-    expect(html).not.toContain("composer.placeholder");
+    // Its skeleton until the transcript answers too, then the "not found" page: no composer either way.
+    expect(html).toMatch(/aria-label="conversation\.loading"|conversation\.notFound\.title/);
+    expect(html).not.toContain(COMPOSER_FIELD);
   });
 
-  it("offers no new conversation to a caller who cannot write", () => {
-    const html = render(null, (permission) => permission === "chat:read");
-    expect(html).toContain("conversation.notFound.title");
-    expect(html).not.toContain("threads.new");
+  it("mounts no composer for a conversation that exists either, until its transcript is read", () => {
+    const html = render(
+      { id: "chs_gone", skills: { skill_discovery: true, pins: [] } },
+      () => true,
+    );
+    expect(html).toContain('aria-label="conversation.loading"');
+    expect(html).not.toContain(COMPOSER_FIELD);
   });
 
   it("never calls a conversation minted on this page not found", () => {
     // Bare `/chat`: the id is minted here and has no row until its first turn
     // is admitted. A refused first send leaves the list row behind, and the
-    // history reconcile then writes its 404 (`null`) into this cache entry —
+    // detail reconcile then writes its 404 (`null`) into this cache entry —
     // which must not replace the user's message, its error and Retry.
     const qc = new QueryClient();
     qc.setQueryDefaults(["get", "/api/orgs/{orgId}/chat/sessions/{id}"], { initialData: null });
-    qc.setQueryDefaults(["chat", "history"], { initialData: null });
     const html = renderToString(
       <QueryClientProvider client={qc}>
         <TooltipProvider>
@@ -106,21 +135,15 @@ describe("a conversation URL the caller has no conversation for", () => {
             t={(key) => key}
             can={() => true}
             actingSpaceIds={ACTING}
-            {...SPACE_PROPS}
-            {...SPACE_PROPS}
+            {...HOST_PROPS}
           />
         </TooltipProvider>
       </QueryClientProvider>,
     );
     expect(html).not.toContain("conversation.notFound.title");
-    expect(html).toContain("composer.placeholder");
-  });
-
-  it("still mounts the composer for a conversation that exists", () => {
-    // Guards the assertions above: the harness does render the thread.
-    const html = render({ messages: [] }, () => true);
-    expect(html).not.toContain("conversation.notFound.title");
-    expect(html).toContain("composer.placeholder");
+    expect(html).not.toContain('aria-label="conversation.loading"');
+    // Guards the assertions above: the harness does mount the composer.
+    expect(html).toContain(COMPOSER_FIELD);
   });
 });
 
@@ -138,8 +161,7 @@ describe("a new conversation", () => {
             t={(key) => key}
             can={() => true}
             actingSpaceIds={ACTING}
-            {...SPACE_PROPS}
-            {...SPACE_PROPS}
+            {...HOST_PROPS}
           />
         </TooltipProvider>
       </QueryClientProvider>,

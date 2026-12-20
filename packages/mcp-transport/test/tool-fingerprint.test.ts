@@ -68,9 +68,9 @@ describe("toolDefinitionFingerprint", () => {
         _meta: { ui: 1, "dev.appstrate/integration": { id: "x" } },
       }),
     ).toBe(withMeta);
-    expect(toolDefinitionFingerprint({ ...base, _meta: { "dev.appstrate/api-call": true } })).toBe(
-      fp,
-    );
+    expect(
+      toolDefinitionFingerprint({ ...base, _meta: { "dev.appstrate/integration": { id: "x" } } }),
+    ).toBe(fp);
   });
 
   it("ignores icons and other extra fields", () => {

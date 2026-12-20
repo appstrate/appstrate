@@ -6,31 +6,14 @@
  * Trigger: `POST /api/agents/:scope/:name/run` returns `201` + the bare
  * created run resource (same shape as `GET /runs/:id` — we read its `id`)
  * and the platform spawns a Pi container (same path as the dashboard
- * "Run" button). The CLI then tails the run by polling two endpoints:
+ * "Run" button). The CLI then polls `GET /api/runs/:id` until the run is
+ * terminal, and reconciles the final RunResult/error/cost from that record.
  *
- *   - `GET /api/runs/:id/logs?since=<lastId>` — append-only run-log
- *     entries with `id > since`. The cursor is required for bounded
- *     per-poll cost: without it the server returns the run's full
- *     history every tick and per-poll wire size grows linearly with run
- *     length. We track the highest log id we've rendered and pass it as
- *     `?since=` on the next request.
- *   - `GET /api/runs/:id` — terminal-status detection + the final
- *     RunResult/error/cost reconciliation.
- *
- * Polling (rather than SSE) is the v1 transport because the realtime
- * endpoint's `validateSSEAuth` (apps/api/src/routes/realtime.ts) only
- * accepts API-key tokens and cookie sessions — interactive CLI auth
- * uses Bearer JWTs, which the standard auth pipeline accepts on
- * `/api/runs/...` but not on the SSE handler. Polling sidesteps this
- * cleanly without any server change. Migrating to SSE later is a pure
- * client-side swap behind the same `runRemote()` entry point.
- *
- * Record-poll cadence is throttle-driven, not log-activity-driven: a
- * fixed `recordPollEveryNTicks` (default every 4 ticks ≈ 6s) refreshes
- * the run record so terminal-status detection happens in bounded time
- * regardless of whether the run is streaming logs or sitting idle. The
- * loop also forces a record fetch on the first iteration so very short
- * runs (success in <1 tick) finalize without a wasted log-poll.
+ * The run's transcript is tailed from `GET /api/runs/:id/transcript?after=`
+ * on the same ticks (the realtime stream does not read the CLI's bearer), and
+ * each entry goes through the same console sink as a local run: the human
+ * output and the `--json` lines read the same in both modes. Once the run is
+ * terminal the tail is drained before the token/cost line and the finalize.
  *
  * Signal handling: what an abort means is the caller's decision, passed
  * as `onSignal` (see `signal-policy.ts` for how it is resolved).
@@ -49,6 +32,8 @@ import { TERMINAL_RUN_STATUSES, type RunWireDto } from "@appstrate/shared-types"
 import type { TerminalRunStatus } from "@appstrate/core/run-status";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
+import { publicTranscriptEntrySchema, type TranscriptEntryBody } from "@appstrate/core/transcript";
+import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import { createConsoleSink } from "./sink.ts";
 import {
   announceLaunch,
@@ -60,28 +45,26 @@ import type { Verbosity } from "./format.ts";
 
 const DEFAULT_POLL_INTERVAL_MS = 1_500;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-const DEFAULT_RECORD_POLL_EVERY_N_TICKS = 4;
-/**
- * Bound on the in-memory dedup set. The cursor (`?since=lastLogId`) is
- * the primary defense against re-rendering rows; this set is paranoia
- * for the rare case where the server returns a row with `id <= lastLogId`
- * (clock skew on a transactional re-emit, retry duplicating). Capping at
- * 1024 keeps the runner's memory bounded on hour-long runs while staying
- * comfortably above any realistic burst the cursor could miss.
- */
-const DEDUP_WINDOW_SIZE = 1024;
 /** Retry attempts for transient 5xx on the trigger POST + record poll. */
 const TRANSIENT_RETRY_DELAYS_MS = [500, 1_500];
 /**
- * Bail out of the tail after this many CONSECUTIVE record-poll failures.
- * `fetchRunRecord` throws on any non-2xx (incl. 5xx) or network error; the
- * poll loop swallows those and retries so a blip doesn't abort a live run —
+ * Bail out of the tail once the record poll has failed for this long without a
+ * success. `fetchRunRecord` throws on any non-2xx (incl. 5xx) or network error;
+ * the poll loop swallows those and retries so a blip doesn't abort a live run —
  * but a PERSISTENT failure (server down, run row deleted, auth revoked) would
  * otherwise spin the loop forever because it can never observe a terminal
- * status. The counter resets on every successful fetch. At the default
- * cadence (~6s between record polls) 20 failures ≈ 2min before giving up.
+ * status. A duration rather than a count, so the tolerance does not depend on
+ * the poll cadence; it restarts on every successful fetch.
  */
-const MAX_CONSECUTIVE_RECORD_POLL_FAILURES = 20;
+const DEFAULT_RECORD_POLL_FAILURE_BUDGET_MS = 120_000;
+/** Attempts of the final transcript drain, after the terminal status. */
+const FINAL_DRAIN_ATTEMPTS = 5;
+/** Wait before the tail tries again after a 429 that names no `Retry-After`. */
+const DEFAULT_RATE_LIMIT_WAIT_MS = 10_000;
+/** Longest wait of the final drain: a `Retry-After` is the platform's, and the CLI must exit. */
+const DEFAULT_MAX_DRAIN_WAIT_MS = 60_000;
+/** Entries asked per transcript page; a full page is followed at once by the next. */
+const TRANSCRIPT_PAGE_LIMIT = 200;
 
 // `RunStatus` and `TerminalRunStatus` are imported from `@appstrate/shared-types`
 // (themselves derived from the Drizzle pgEnum in `packages/db`) — single source
@@ -112,18 +95,6 @@ export type RemoteRunRecord = Pick<
   | "model_source"
 >;
 
-/** Subset of a `run_logs` row returned by `GET /api/runs/:id/logs`. */
-export interface RemoteRunLog {
-  id: number;
-  runId: string;
-  type: string;
-  event: string | null;
-  message: string | null;
-  data?: unknown;
-  level: "debug" | "info" | "warn" | "error";
-  createdAt?: string;
-}
-
 /**
  * How the tail ended. A discriminated union rather than an optional
  * `detached` flag: the detached variant genuinely has no terminal status,
@@ -137,8 +108,6 @@ export type RemoteRunOutcome =
       status: TerminalRunStatus;
       /** Final run record fetched from `GET /api/runs/:id`. */
       record: RemoteRunRecord;
-      /** All logs accumulated during the run. */
-      logs: RemoteRunLog[];
       /**
        * Process exit code suggested by the outcome. `0` for success,
        * `1` for any non-success terminal status (cancelled / failed / timeout).
@@ -148,8 +117,6 @@ export type RemoteRunOutcome =
   | {
       kind: "detached";
       runId: string;
-      /** Logs accumulated up to the moment the CLI stopped tailing. */
-      logs: RemoteRunLog[];
       // No `exitCode` on purpose: the run has no terminal state, and on
       // the signal path the shutdown coordinator owns the process exit
       // code (128 + signal number).
@@ -160,8 +127,14 @@ export class RemoteRunError extends Error {
   readonly hint?: string;
   readonly status?: number;
   readonly body?: unknown;
-  constructor(message: string, opts: { hint?: string; status?: number; body?: unknown } = {}) {
+  /** How long the platform asked the caller to wait (`Retry-After`), on a 429. */
+  readonly retryAfterMs?: number;
+  constructor(
+    message: string,
+    opts: { hint?: string; status?: number; body?: unknown; retryAfterMs?: number } = {},
+  ) {
     super(message);
+    if (opts.retryAfterMs !== undefined) this.retryAfterMs = opts.retryAfterMs;
     if (opts.hint !== undefined) this.hint = opts.hint;
     if (opts.status !== undefined) this.status = opts.status;
     if (opts.body !== undefined) this.body = opts.body;
@@ -228,15 +201,17 @@ export interface RunRemoteOptions {
   // ─── Dependency injection (testing) ──────────────────────────────────
   /** Defaults to global `fetch`. */
   fetchImpl?: typeof fetch;
-  /** Polling cadence between log fetches (ms). Default 1500. */
+  /** Polling cadence between run-record fetches (ms). Default 1500. */
   pollIntervalMs?: number;
   /**
-   * How often (in poll ticks) to refetch the run record for terminal-
-   * status detection. Decoupled from log activity — an idle run that
-   * emits no logs still terminates within `recordPollEveryNTicks *
-   * pollIntervalMs` of the server flipping status. Default 4 ticks.
+   * Cadence between transcript page fetches (ms). Default twice `pollIntervalMs`: the route
+   * is rate-limited per caller, and several runs may share one token.
    */
-  recordPollEveryNTicks?: number;
+  transcriptIntervalMs?: number;
+  /** How long the record poll may fail without a success before the CLI gives up (ms). Default 120000. */
+  recordFailureBudgetMs?: number;
+  /** Cap on each wait of the final transcript drain, `Retry-After` included (ms). Default 60000. */
+  maxDrainWaitMs?: number;
   /** Per-request timeout (ms). Default 30000. */
   requestTimeoutMs?: number;
   /**
@@ -271,7 +246,9 @@ export async function runRemote(
 ): Promise<RemoteRunOutcome> {
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const pollIntervalMs = opts.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
-  const recordPollEveryNTicks = opts.recordPollEveryNTicks ?? DEFAULT_RECORD_POLL_EVERY_N_TICKS;
+  const transcriptIntervalMs = opts.transcriptIntervalMs ?? pollIntervalMs * 2;
+  const recordFailureBudgetMs = opts.recordFailureBudgetMs ?? DEFAULT_RECORD_POLL_FAILURE_BUDGET_MS;
+  const maxDrainWaitMs = opts.maxDrainWaitMs ?? DEFAULT_MAX_DRAIN_WAIT_MS;
   const requestTimeoutMs = opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const writeStderr = opts.writeStderr ?? ((chunk) => process.stderr.write(chunk));
   const writeStdout = opts.writeStdout ?? ((chunk) => process.stdout.write(chunk));
@@ -296,25 +273,9 @@ export async function runRemote(
 
   // ─── 1b. Set up the local console sink ─────────────────────────────
   //
-  // Output parity with the local path is achieved by feeding the *same*
-  // sink (createConsoleSink) the canonical RunEvents the platform
-  // recorded server-side. Each `run_logs` row is the persisted form of
-  // exactly one RunEvent (see `apps/api/src/services/adapters/
-  // appstrate-event-sink.ts`); we invert that mapping in
-  // `runLogToRunEvent()` and re-dispatch through the sink.
-  //
-  // For per-event output, JSONL mode delegates entirely to the sink: the
-  // runner emits no bespoke `appstrate.remote.*` envelopes for log rows
-  // anymore (they were a pre-parity artefact), so `jq` pipelines see the
-  // same canonical event stream as local mode. The kickoff
-  // `appstrate.remote.triggered` line emitted just above is the lone
-  // exception — it carries the runId + instance for debugging, has no
-  // local-mode counterpart, and lands before any RunEvents do.
-  // Both writers are forwarded. `writeStderr` matters for the human sink's
-  // one stderr line (the `⚠` advisory on `appstrate.error`): leaving it unset
-  // would silently fall back to the sink's own `process.stderr.write` default,
-  // so a caller that injected `writeStderr` would still get that line on the
-  // global stream — the very leak this seam exists to close.
+  // The same sink as the local path, so the trailing metric line and the
+  // finalize line read the same in both modes. Both writers are forwarded:
+  // leaving `writeStderr` unset would fall back to the global stream.
   const consoleSink: EventSink = createConsoleSink({
     json: opts.json,
     verbosity: opts.verbosity ?? "normal",
@@ -357,26 +318,100 @@ export async function runRemote(
 
   // ─── 3. Poll loop ──────────────────────────────────────────────────
   //
-  // Two cadences run in lockstep:
-  //
-  // - Logs polled every tick with `?since=<lastLogId>` so the wire payload
-  //   is bounded by what's new since the last poll, not by total run length.
-  // - Run record refreshed every `recordPollEveryNTicks` ticks regardless
-  //   of log activity, plus once on tick 0 so very short runs (<1 tick)
-  //   finalize without an extra wait. Decoupling the record fetch from log
-  //   activity prevents the previous behaviour where idle runs (waiting
-  //   on an LLM) refetched the record every tick.
-  //
-  // `dedup` is a sliding-window safety net against the rare case where
-  // the server returns a row whose id is `<= lastLogId` (transactional
-  // re-emit, retry duplicating). Under normal operation `?since=` already
-  // ensures each row appears exactly once, so the window can stay small —
-  // bounding it keeps memory flat on hour-long runs.
-  const dedup = createBoundedIdSet(DEDUP_WINDOW_SIZE);
-  const allLogs: RemoteRunLog[] = [];
-  let lastLogId = 0;
-  let tick = 0;
-  let consecutiveRecordFailures = 0;
+  // One record fetch per tick, the first one immediately, so a very short
+  // run finalizes without waiting a tick.
+  let recordFailingSince: number | undefined;
+  let lastRecordError: unknown;
+
+  // The position of the last entry rendered: the next page starts after it.
+  let transcriptAfter: string | undefined;
+  let lastTailAt = 0;
+  let tailNotBefore = 0;
+  let warnedUnreadableEntry = false;
+  let transcriptRouteAnswered = false;
+  let transcriptUnavailable = false;
+  /**
+   * An instance older than the transcript route answers it 404 (or 405) from the first read: the
+   * run is shown without its transcript, and its own status decides the exit code. Once a page
+   * was served, the same answer is a failure like any other.
+   */
+  const markedUnavailable = (err: unknown): boolean => {
+    if (transcriptRouteAnswered || !(err instanceof RemoteRunError)) return false;
+    if (err.status !== 404 && err.status !== 405) return false;
+    transcriptUnavailable = true;
+    writeStderr(
+      `warn: ${opts.instance} serves no run transcript (GET /api/runs/{id}/transcript answered ${err.status}), ` +
+        "so the run's messages and tool calls are not shown — upgrade the instance to see them.\n",
+    );
+    return true;
+  };
+  /** Render every entry stored after `transcriptAfter`. Throws when a page cannot be fetched. */
+  const tailTranscript = async (): Promise<void> => {
+    lastTailAt = Date.now();
+    for (;;) {
+      const page = await fetchTranscriptPage(opts, runId, transcriptAfter, {
+        fetchImpl,
+        requestTimeoutMs,
+      });
+      transcriptRouteAnswered = true;
+      for (const { id, entry } of page.entries) {
+        if (entry) await consoleSink.handle(transcriptEntryEvent(runId, entry));
+        else if (!warnedUnreadableEntry) {
+          warnedUnreadableEntry = true;
+          writeStderr(
+            "warn: this run holds a transcript entry this CLI cannot read, so it is skipped — " +
+              "update the CLI (`appstrate self-update`) to see everything.\n",
+          );
+        }
+        transcriptAfter = id;
+      }
+      if (!page.hasMore) return;
+    }
+  };
+  /** One tick's tail: paced, and a failed page is retried on a later tick. */
+  const tailOnTick = async (): Promise<void> => {
+    if (transcriptUnavailable) return;
+    if (Date.now() < Math.max(tailNotBefore, lastTailAt + transcriptIntervalMs)) return;
+    try {
+      await tailTranscript();
+    } catch (err) {
+      if (markedUnavailable(err)) return;
+      if (err instanceof RemoteRunError && err.status === 429) {
+        tailNotBefore = Date.now() + (err.retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS);
+      }
+      if (!opts.json)
+        writeStderr(`warn: transcript refresh failed (will retry): ${getErrorMessage(err)}\n`);
+    }
+  };
+  /**
+   * The tail once the run is terminal: retried, and `false` when entries are still missing. Each
+   * wait is capped and ends on the run's signal; once it has fired, a failed attempt is the last.
+   */
+  const drainTranscript = async (): Promise<boolean> => {
+    for (let attempt = 1; ; attempt++) {
+      if (transcriptUnavailable) return true;
+      // Set by a 429 (its `Retry-After`) or by the previous failed attempt.
+      const wait = Math.min(tailNotBefore - Date.now(), maxDrainWaitMs);
+      if (wait > 0) await sleepAbortable(wait, signal).catch(() => {});
+      try {
+        await tailTranscript();
+        return true;
+      } catch (err) {
+        if (markedUnavailable(err)) return true;
+        if (attempt >= FINAL_DRAIN_ATTEMPTS || signal.aborted) {
+          writeStderr(
+            `error: the run's transcript is incomplete — it could not be read to the end: ${getErrorMessage(err)}\n`,
+          );
+          return false;
+        }
+        tailNotBefore =
+          Date.now() +
+          (err instanceof RemoteRunError && err.status === 429
+            ? (err.retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS)
+            : pollIntervalMs);
+      }
+    }
+  };
 
   /**
    * Unwind the detach path: tell the caller where the run went and
@@ -401,7 +436,7 @@ export async function runRemote(
       writeStderr(`\ndetached — run ${runId} is still running on ${opts.instance}\n`);
       writeStderr(`  follow it with: appstrate api GET /api/runs/${runId}\n`);
     }
-    return { kind: "detached", runId, logs: allLogs };
+    return { kind: "detached", runId };
   };
 
   // The signal can land before the first poll (a supervisor reaping the
@@ -409,52 +444,43 @@ export async function runRemote(
   // signal passed in). Unwind without opening the loop at all.
   if (detachRequested) return finishDetached();
 
+  let finalRecord: RemoteRunRecord;
+  let transcriptComplete: boolean;
   while (true) {
-    // Logs first — high-frequency, bounded by the cursor.
-    const logs = await fetchLogs(opts, runId, lastLogId, { fetchImpl, requestTimeoutMs });
-    for (const log of logs) {
-      if (dedup.has(log.id)) continue;
-      dedup.add(log.id);
-      allLogs.push(log);
-      if (log.id > lastLogId) lastLogId = log.id;
-      const event = runLogToRunEvent(log);
-      if (event) await consoleSink.handle(event);
-    }
-
-    // Record poll runs on a fixed cadence (tick 0, then every N ticks).
-    // Independent of `appended` so an idle agent terminates in bounded
-    // time without an unrelated stream of polls. Transient failures
-    // (network blip, 5xx) are non-fatal: we warn once and reattempt on
-    // the next cadence — symmetric with `fetchLogs` above. Crashing the
-    // whole runner because a single record refresh hiccupped would lose
-    // the user's already-printed log tail and any in-flight cancellation.
-    if (tick % recordPollEveryNTicks === 0) {
-      try {
-        const record = await fetchRunRecord(opts, runId, { fetchImpl, requestTimeoutMs });
-        consecutiveRecordFailures = 0;
-        if (TERMINAL_RUN_STATUSES.has(record.status)) break;
-      } catch (err) {
-        consecutiveRecordFailures++;
-        // Bound the retries so a persistent failure can't hang the CLI
-        // forever — a terminal status would never be observed otherwise.
-        if (consecutiveRecordFailures >= MAX_CONSECUTIVE_RECORD_POLL_FAILURES) {
-          const status = err instanceof RemoteRunError ? err.status : undefined;
-          throw new RemoteRunError(
-            `Gave up tailing run ${runId}: the run record could not be fetched after ` +
-              `${consecutiveRecordFailures} consecutive attempts (last error: ${getErrorMessage(err)}).`,
-            {
-              ...(status !== undefined ? { status } : {}),
-              hint: `The run may still be executing on ${opts.instance}; check it in the dashboard or retry \`appstrate run\`.`,
-            },
-          );
-        }
-        if (!opts.json) {
-          const msg = getErrorMessage(err);
-          writeStderr(`warn: run record refresh failed (will retry): ${msg}\n`);
-        }
+    // Transient failures (network blip, 5xx) are non-fatal: we warn and
+    // reattempt on the next tick. Crashing the whole runner because a
+    // single record refresh hiccupped would lose any in-flight cancellation.
+    await tailOnTick();
+    try {
+      const record = await fetchRunRecord(opts, runId, { fetchImpl, requestTimeoutMs });
+      recordFailingSince = undefined;
+      if (TERMINAL_RUN_STATUSES.has(record.status)) {
+        finalRecord = record;
+        // Entries stored before the terminal status was read: the rest of the transcript.
+        transcriptComplete = await drainTranscript();
+        break;
+      }
+    } catch (err) {
+      lastRecordError = err;
+      recordFailingSince ??= Date.now();
+      // Bound the retries so a persistent failure can't hang the CLI
+      // forever — a terminal status would never be observed otherwise.
+      if (Date.now() - recordFailingSince >= recordFailureBudgetMs) {
+        const status = err instanceof RemoteRunError ? err.status : undefined;
+        throw new RemoteRunError(
+          `Gave up tailing run ${runId}: the run record could not be fetched for ` +
+            `${Math.round((Date.now() - recordFailingSince) / 1000)}s (last error: ${getErrorMessage(lastRecordError)}).`,
+          {
+            ...(status !== undefined ? { status } : {}),
+            hint: `The run may still be executing on ${opts.instance}; check it in the dashboard or retry \`appstrate run\`.`,
+          },
+        );
+      }
+      if (!opts.json) {
+        const msg = getErrorMessage(err);
+        writeStderr(`warn: run record refresh failed (will retry): ${msg}\n`);
       }
     }
-    tick++;
 
     // Wait for the next tick — abortable so cancellation kicks in fast.
     await sleepAbortable(pollIntervalMs, signal).catch(() => {
@@ -462,48 +488,21 @@ export async function runRemote(
       // want the next loop iteration to fetch the now-cancelled status.
     });
 
-    // Detach is checked here rather than at the top of the loop so the
-    // logs fetched by the iteration in flight when the signal landed are
-    // still rendered before the CLI lets go.
     if (detachRequested) return finishDetached();
   }
 
-  // ─── 4. Final fetch — make sure we have the freshest record + tail logs ──
-  //
-  // The server flips status + closes the sink atomically (any in-flight
-  // event POST 410's after that point), so by the time the loop observes
-  // a terminal status all log rows for this run are already persisted.
-  // We still re-fetch logs with `?since=lastLogId` (fetchLogs follows the
-  // `hasMore` cursor across pages, so a terminal burst larger than one
-  // server page is fully drained) to pick up any rows committed in the
-  // same transaction as the status flip, in case they landed after our
-  // last loop poll but before the loop's record fetch saw the terminal
-  // state.
-  const finalRecord = await fetchRunRecord(opts, runId, { fetchImpl, requestTimeoutMs });
-  const finalLogs = await fetchLogs(opts, runId, lastLogId, { fetchImpl, requestTimeoutMs });
-  for (const log of finalLogs) {
-    if (dedup.has(log.id)) continue;
-    dedup.add(log.id);
-    allLogs.push(log);
-    if (log.id > lastLogId) lastLogId = log.id;
-    const event = runLogToRunEvent(log);
-    if (event) await consoleSink.handle(event);
-  }
+  const status = finalRecord.status as TerminalRunStatus;
+  // A transcript that stops short is no success: the caller would act on a partial record.
+  const exitCode = status === "success" && transcriptComplete ? 0 : 1;
 
-  const status = (
-    TERMINAL_RUN_STATUSES.has(finalRecord.status) ? finalRecord.status : "failed"
-  ) as TerminalRunStatus;
-  const exitCode = status === "success" ? 0 : 1;
-
-  // ─── 5. Synthesize the trailing metric + finalize ──────────────────
+  // ─── 4. Synthesize the trailing metric + finalize ──────────────────
   //
   // The platform absorbs `appstrate.metric` events at ingestion time
-  // (they update `runs.tokenUsage` + the LLM-usage ledger) without
-  // persisting a `run_logs` row, so the inverse mapping cannot recover
-  // them. Without this synthesis the user would lose the `∑ tokens
-  // in=… out=…  $cost` line at the end of every remote run — a visible
-  // local↔remote divergence. We rebuild the equivalent event from the
-  // run record's `token_usage` + `cost` fields and
+  // (they update `runs.tokenUsage` + the LLM-usage ledger) and stores no
+  // event the CLI could read back. Without this synthesis the user would
+  // lose the `∑ tokens in=… out=…  $cost` line at the end of every remote
+  // run — a visible local↔remote divergence. We rebuild the equivalent
+  // event from the run record's `token_usage` + `cost` fields and
   // dispatch it through the same sink.
   const metricEvent = buildMetricEvent(finalRecord);
   if (metricEvent) await consoleSink.handle(metricEvent);
@@ -521,7 +520,7 @@ export async function runRemote(
     await writeFile(opts.outputPath, JSON.stringify(reconstructedResult, null, 2) + "\n");
   }
 
-  return { kind: "terminal", runId, status, record: finalRecord, logs: allLogs, exitCode };
+  return { kind: "terminal", runId, status, record: finalRecord, exitCode };
 }
 
 // ---------------------------------------------------------------------------
@@ -618,9 +617,8 @@ async function triggerRun(
       hint:
         res.status === 401 || res.status === 403
           ? // Both scopes, because `--remote` is launch-then-poll: the trigger
-            // needs `agents:run`, and `pollRun` / `fetchLogs` below read
-            // `/api/runs/{id}` and `/api/runs/{id}/logs`, which enforce
-            // `runs:read`. A key narrowed to `agents:run` alone starts the run
+            // needs `agents:run`, and the record poll reads `/api/runs/{id}`,
+            // which enforces `runs:read`. A key narrowed to `agents:run` alone starts the run
             // and then 403s on every poll — the run bills, the caller never
             // sees the result — so naming only the first scope here sent
             // operators to mint exactly the credential that breaks.
@@ -674,44 +672,63 @@ async function fetchRunRecord(
   return (await res.json()) as RemoteRunRecord;
 }
 
-async function fetchLogs(
+/** `Retry-After` in seconds (the form the platform sends), as milliseconds. */
+function retryAfterMs(res: Response): number | undefined {
+  const seconds = Number(res.headers.get("Retry-After"));
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds * 1000) : undefined;
+}
+
+/**
+ * One page of the run's transcript after `after`, as the API serves it (no signature). An entry
+ * this CLI cannot read (a step type or a field from a newer platform) comes back as `entry:
+ * undefined`, with its `id`, so the position still moves past it.
+ */
+async function fetchTranscriptPage(
   opts: RunRemoteOptions,
   runId: string,
-  sinceId: number,
+  after: string | undefined,
   deps: HttpDeps,
-): Promise<RemoteRunLog[]> {
-  // The server caps each page at 1000 rows and signals `hasMore` in the
-  // standard list envelope (`{ object: "list", data, hasMore }`) — follow
-  // the `since` cursor until the page is final, so a burst larger than
-  // one page (e.g. the terminal flush) can't silently truncate the tail.
-  // The page cap is a runaway-guard against a server bug, not a
-  // correctness bound (50 × 1000 rows per poll tick).
-  const MAX_PAGES = 50;
-  const all: RemoteRunLog[] = [];
-  let cursor = sinceId;
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const url = apiUrl(opts, `/api/runs/${encodeURIComponent(runId)}/logs`);
-    // `since=0` means "no cursor" (rows have id ≥ 1) — omit it.
-    if (cursor > 0) url.searchParams.set("since", String(cursor));
-    const res = await timeoutFetch(deps, url.toString(), { headers: platformHeaders(opts) });
-    if (!res.ok) {
-      // Logs endpoint failures are non-fatal — we keep polling, returning
-      // any earlier pages. The next fetchRunRecord will surface the real
-      // error if it's persistent.
-      return all;
-    }
-    const payload = (await res.json().catch(() => null)) as {
-      object?: string;
-      data?: RemoteRunLog[];
-      hasMore?: boolean;
-    } | null;
-    const rows = Array.isArray(payload?.data) ? payload.data : [];
-    all.push(...rows);
-    const last = rows.at(-1);
-    if (!payload?.hasMore || !last) break;
-    cursor = last.id;
+): Promise<{
+  entries: Array<{ id: string; entry: TranscriptEntryBody | undefined }>;
+  hasMore: boolean;
+}> {
+  const url = apiUrl(opts, `/api/runs/${encodeURIComponent(runId)}/transcript`);
+  url.searchParams.set("limit", String(TRANSCRIPT_PAGE_LIMIT));
+  if (after !== undefined) url.searchParams.set("after", after);
+  const res = await timeoutFetch(deps, url.toString(), { headers: platformHeaders(opts) });
+  if (!res.ok) {
+    const detail = await safeReadBody(res);
+    const wait = res.status === 429 ? retryAfterMs(res) : undefined;
+    throw new RemoteRunError(`GET /api/runs/${runId}/transcript failed: ${res.status}`, {
+      status: res.status,
+      body: detail,
+      ...(wait !== undefined ? { retryAfterMs: wait } : {}),
+    });
   }
-  return all;
+  const page: unknown = await res.json();
+  if (!isPlainObject(page) || !Array.isArray(page.data) || typeof page.hasMore !== "boolean") {
+    throw new RemoteRunError(`GET /api/runs/${runId}/transcript answered an unreadable page`, {
+      body: page,
+    });
+  }
+  const entries = page.data.map((raw: unknown) => {
+    const parsed = publicTranscriptEntrySchema.safeParse(raw);
+    if (parsed.success) {
+      // The position, the turn and a streamed assistant entry's `message` key belong to the served
+      // entry: a local run's entry body carries none of them.
+      const { id, turn_id: _turn, ...served } = parsed.data;
+      if ("message" in served) {
+        const { message: _key, ...entry } = served;
+        return { id, entry };
+      }
+      return { id, entry: served };
+    }
+    if (isPlainObject(raw) && typeof raw.id === "string") return { id: raw.id, entry: undefined };
+    throw new RemoteRunError(`GET /api/runs/${runId}/transcript answered an unreadable page`, {
+      body: page,
+    });
+  });
+  return { entries, hasMore: page.hasMore };
 }
 
 async function cancelRun(opts: RunRemoteOptions, runId: string, deps: HttpDeps): Promise<void> {
@@ -750,87 +767,6 @@ async function safeReadBody(res: Response): Promise<unknown> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// run_logs row → canonical RunEvent (inverse of appstrate-event-sink.ts)
-// ---------------------------------------------------------------------------
-
-/**
- * Reverse the platform's persistence mapping: for each `run_logs` row the
- * platform recorded during a run, return the canonical {@link RunEvent}
- * the runner originally emitted (or `null` for rows that have no event
- * counterpart, like the synthetic `system/run_completed` finalizer or
- * the persisted `result/result` snapshot).
- *
- * The forward mapping lives in
- * `apps/api/src/services/run-launcher/appstrate-event-sink.ts` —
- * any change there must update this function in lockstep, otherwise
- * `appstrate run` (remote) and `appstrate run --local` will drift
- * apart on rendering.
- *
- * Lossy cases worth knowing:
- *   - `appstrate.metric` events leave no row — they're synthesized
- *     separately at end-of-run from `runs.tokenUsage` + `runs.cost`.
- *   - `note` / `pin` leave no `run_logs` row: the run MCP server writes
- *     them to `package_persistence` when the tool is called, and the
- *     dashboard surfaces both.
- */
-function runLogToRunEvent(log: RemoteRunLog): RunEvent | null {
-  // RunEvent envelope requires `timestamp` (Unix ms) + `runId`. We pull
-  // them from the row so downstream sinks that index by either field
-  // (e.g. CloudEvents adapters) get a stable value rather than a
-  // fabricated `Date.now()` snapshot at conversion time.
-  const ts = log.createdAt ? Date.parse(log.createdAt) : Date.now();
-  const timestamp = Number.isFinite(ts) ? ts : Date.now();
-  const envelope = { timestamp, runId: log.runId };
-
-  // `progress/progress` — runner lifecycle breadcrumb or tool call;
-  // `progress/log` — a message of the `log` tool of `@appstrate/platform`.
-  // The console sink's `appstrate.progress` branch handles both cases:
-  // when `data.tool` is present it renders the cyan tool-call line +
-  // args/result; otherwise it prints the message with a `→` glyph.
-  if (log.type === "progress" && (log.event === "progress" || log.event === "log")) {
-    const data = isPlainObject(log.data) ? (log.data as Record<string, unknown>) : undefined;
-    return {
-      ...envelope,
-      type: "appstrate.progress",
-      message: log.message ?? "",
-      ...(data ? { data } : {}),
-    };
-  }
-
-  // `result/output` — `output()` system tool emit. Data is the structured
-  // payload (replace-on-emit semantics).
-  if (log.type === "result" && log.event === "output") {
-    return {
-      ...envelope,
-      type: "output.emitted",
-      data: log.data ?? null,
-    };
-  }
-
-  // `system/adapter_error` — fatal runtime error (e.g. ingestion-side
-  // adapter raised an unhandled exception). The local sink renders this
-  // with `⚠` yellow on stderr.
-  if (log.type === "system" && log.event === "adapter_error") {
-    const data = isPlainObject(log.data) ? (log.data as Record<string, unknown>) : undefined;
-    return {
-      ...envelope,
-      type: "appstrate.error",
-      message: log.message ?? "adapter error",
-      ...(data ? { data } : {}),
-    };
-  }
-
-  // `result/result` — full RunResult snapshot persisted at finalize. The
-  // local sink consumes this via `finalize()` not as an in-stream event,
-  // so we drop the row here. The value is still available via the
-  // run record's `result` JSONB column.
-  // `system/run_completed` — terminal marker used by the dashboard. The
-  // local sink's `finalize()` already prints `[run complete] / [run
-  // failed]`, so a parallel render here would double-print.
-  return null;
-}
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -839,10 +775,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * Synthesize the trailing `appstrate.metric` event from the run record's
  * `token_usage` + `cost` fields. The platform absorbs the live
  * `appstrate.metric` events at ingestion time (they update `runs.*`
- * directly without persisting a `run_logs` row), so the inverse mapping
- * above cannot recover them — without this synthesis the user would
- * lose the `∑ tokens in=… out=… $cost` line at the end of every remote
- * run, breaking parity with the local path.
+ * directly), so without this synthesis the user would lose the
+ * `∑ tokens in=… out=… $cost` line at the end of every remote run,
+ * breaking parity with the local path.
  *
  * Returns `null` when the record carries neither usage nor cost (e.g.
  * a tool-only run with no LLM traffic) so we don't render a misleading
@@ -895,38 +830,6 @@ function buildRunResultPayload(
 // ---------------------------------------------------------------------------
 // Misc
 // ---------------------------------------------------------------------------
-
-/**
- * Sliding-window id set with a fixed capacity. When the size exceeds the
- * cap, the oldest-inserted id is evicted. Used as the polling-loop dedup
- * window — keeps memory bounded on long-running tails without giving up
- * the defense-in-depth check against an out-of-order log row.
- */
-function createBoundedIdSet(capacity: number): {
-  has(id: number): boolean;
-  add(id: number): void;
-  size(): number;
-} {
-  const set = new Set<number>();
-  const queue: number[] = [];
-  return {
-    has(id) {
-      return set.has(id);
-    },
-    add(id) {
-      if (set.has(id)) return;
-      set.add(id);
-      queue.push(id);
-      while (queue.length > capacity) {
-        const evicted = queue.shift();
-        if (evicted !== undefined) set.delete(evicted);
-      }
-    },
-    size() {
-      return set.size;
-    },
-  };
-}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

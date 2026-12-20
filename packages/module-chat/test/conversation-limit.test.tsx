@@ -122,9 +122,9 @@ describe("changing the limit of an existing conversation", () => {
       qc.setQueryData<SessionHistory>(detailKey, {
         ...row,
         ...changes,
-        messages: [],
         skills: DEFAULT_STORED_SKILLS,
         createdAt: "",
+        usage: { input_tokens: 0, output_tokens: 0 },
       });
       qc.setQueryData<SessionsCache>(listKey, {
         pages: [{ data: [{ ...row, ...changes }], hasMore: false }],

@@ -412,9 +412,6 @@ const config: KnipConfig = {
         // workspaces, so no manifest knip reads names it.
         "scripts/export-openapi.ts",
       ],
-      // The examples illustrate what a *consumer* writes; the SDK they import
-      // is deliberately not a dependency of this repo's root manifest.
-      ignoreDependencies: ["@earendil-works/pi-coding-agent"],
     },
 
     "apps/api": {
@@ -440,13 +437,10 @@ const config: KnipConfig = {
         "src/modules/firecracker/guest/supervisor.ts",
         "src/modules/firecracker/runner/daemon.ts",
         "src/modules/firecracker/scripts/dev/smoke.ts",
-        // The smoke's guest probe programs: `smoke-runner-egress.ts`
-        // reads each off disk by path and bundles it (`Bun.build`) into the
-        // guest — a runner's `server.js`, the agent's `bun -e` argument — so
-        // no import edge reaches them. Their shared `helpers.js` is reached
-        // through their own imports.
+        // The smoke's guest probe program: `scripts/dev/runner-egress.ts`
+        // reads it off disk by path and ships it as the probe integrations'
+        // `server.js`, so no import edge reaches it.
         "src/modules/firecracker/scripts/dev/runner-egress-probes/runner.js",
-        "src/modules/firecracker/scripts/dev/runner-egress-probes/agent.js",
       ],
       /**
        * Same dynamic `MODULES` load: declared so the workspace resolves, but
@@ -592,11 +586,10 @@ const config: KnipConfig = {
       ],
     },
 
-    // Docker entrypoints: the image CMD runs them directly. Neither manifest
-    // declares `exports`, `bin` or `main`, so nothing is derived.
-    "runtime-pi": { entry: [...manifestEntries("runtime-pi"), "entrypoint.ts!", "launcher.ts!"] },
-    "runtime-pi/sidecar": {
-      entry: [...manifestEntries("runtime-pi/sidecar"), "server.ts!", "test/fixtures/**/server.ts"],
+    // Docker entrypoint: the image CMD runs it directly. The manifest declares
+    // no `exports`, `bin` or `main`, so nothing is derived.
+    "sandbox/sidecar": {
+      entry: [...manifestEntries("sandbox/sidecar"), "server.ts!", "test/fixtures/**/server.ts"],
     },
 
     // Every target of the `exports` map. afps-shared is published on npm
@@ -637,8 +630,9 @@ const config: KnipConfig = {
       // own.
       entry: [...manifestEntries("packages/ui", ["./components/*"])],
     },
-    // Playwright specs, discovered by the runner, not imported.
-    e2e: { entry: [...manifestEntries("e2e"), "**/*.spec.ts"] },
+    // Playwright specs, discovered by the runner, not imported; the scripted
+    // model server, started by `playwright.config.ts`'s `webServer` command.
+    e2e: { entry: [...manifestEntries("e2e"), "**/*.spec.ts", "scripted-model.ts"] },
   },
 };
 

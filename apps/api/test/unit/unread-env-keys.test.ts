@@ -26,13 +26,17 @@ describe("warnOnUnreadEnvKeys", () => {
         APPSTRATE_VERSION: "1",
         EMPTY_RUN_X: "",
         RUN_ADAPTR: "docker",
+        RUN_ADAPTER: "docker",
+        SANDBOX_ADAPTR: "docker",
       },
       warn,
     );
 
-    expect(keys).toEqual(["RUN_ADAPTR", "RUN_TOKEN_SECRETS"]);
+    // RUN_ADAPTER is retired: SANDBOX_ADAPTER selects the sandbox backend.
+    const unread = ["RUN_ADAPTER", "RUN_ADAPTR", "RUN_TOKEN_SECRETS", "SANDBOX_ADAPTR"];
+    expect(keys).toEqual(unread);
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.fields.keys).toEqual(["RUN_ADAPTR", "RUN_TOKEN_SECRETS"]);
+    expect(calls[0]!.fields.keys).toEqual(unread);
     expect(calls[0]!.fields.docs).toBe("docs/ENV.md#unread-keys");
   });
 
@@ -58,7 +62,7 @@ describe("warnOnUnreadEnvKeys", () => {
   it("stays silent when every platform key is read", () => {
     const { calls, warn } = spy();
     const keys = warnOnUnreadEnvKeys(
-      { PATH: "/bin", RUN_ADAPTER: "docker", NODE_ENV: "test" },
+      { PATH: "/bin", SANDBOX_ADAPTER: "docker", NODE_ENV: "test" },
       warn,
     );
 

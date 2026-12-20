@@ -15,7 +15,7 @@ import { db } from "./db.ts";
  * Per-channel required-field defaults for a synthetic `pg_notify` payload.
  *
  * The realtime service validates every NOTIFY payload against the shared Zod
- * schemas (`runUpdateEventSchema` / `runLogEventSchema` / `runMetricEventSchema`
+ * schemas (`runUpdateEventSchema` / `runMetricEventSchema`
  * in `@appstrate/shared-types`) and SILENTLY DROPS anything incomplete — a
  * fixture missing one required key never reaches a subscriber, and the test
  * that fired it fails as a timeout rather than as a validation error. So the
@@ -46,16 +46,11 @@ const NOTIFY_DEFAULTS: Record<string, Record<string, unknown>> = {
     completed_at: null,
     duration: null,
   },
-  run_log_insert: {
+  transcript_entry_insert: {
     id: 1,
-    run_id: "exec-default",
     org_id: "org-default",
-    space_id: "spc-default",
-    type: "progress",
-    level: "info",
-    event: null,
-    message: null,
-    created_at: "2026-01-01T00:00:00.000Z",
+    run_id: "exec-default",
+    chat_session_id: null,
   },
   run_metric: {
     run_id: "exec-default",

@@ -2,13 +2,10 @@
 
 import { afterAll, beforeAll, describe, it, expect } from "bun:test";
 import {
-  assertOauthRunIsolation,
   assertOauthRunNotAliased,
   resolveCredentialDelivery,
   OauthAliasedModelUnsupportedError,
   OauthProviderMissingCredentialError,
-  OauthRunRequiresIsolationError,
-  buildOauthSidecarLlm,
   inferenceRouteOf,
 } from "../../../src/services/run-launcher/subscription-run-policy.ts";
 import type { ModelProviderDefinition } from "@appstrate/core/module";
@@ -17,10 +14,6 @@ import {
   resetModelProviders,
 } from "../../../src/services/model-providers/registry.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
-import {
-  registerOrchestrator,
-  _resetOrchestratorRegistryForTesting,
-} from "../../../src/services/orchestrator/registry.ts";
 
 function fakeProvider(
   id: string,
@@ -38,27 +31,6 @@ function fakeProvider(
     ...overrides,
   };
 }
-
-describe("buildOauthSidecarLlm", () => {
-  it("builds the bearer-swap oauth config (no forging field)", () => {
-    const cfg = buildOauthSidecarLlm({
-      baseUrl: "https://api.anthropic.com",
-      credentialId: "cred_1",
-    });
-    expect(cfg).toEqual({
-      authMode: "oauth",
-      baseUrl: "https://api.anthropic.com",
-      credentialId: "cred_1",
-    });
-    // No identity-header / system-prepend forging field exists on the config.
-    expect("wireFormat" in cfg).toBe(false);
-  });
-
-  it("carries no modelSwap — the oauth mode never rewrites the body", () => {
-    const cfg = buildOauthSidecarLlm({ baseUrl: "u", credentialId: "c" });
-    expect("modelSwap" in cfg).toBe(false);
-  });
-});
 
 describe("assertOauthRunNotAliased", () => {
   it("rejects an aliased model on an oauth credential", () => {
@@ -81,84 +53,6 @@ describe("assertOauthRunNotAliased", () => {
     ).not.toThrow();
     expect(() =>
       assertOauthRunNotAliased({ isOauthCredential: false, aliased: true, providerId: "openai" }),
-    ).not.toThrow();
-  });
-});
-
-describe("assertOauthRunIsolation", () => {
-  // An OAuth run's credential is swapped in by the sidecar, which only an
-  // isolating orchestrator provisions — the guard allowlists against the
-  // orchestrator registry's `isolatesWorkloads` flag.
-  it("rejects an oauth run under the process orchestrator", () => {
-    expect(() =>
-      assertOauthRunIsolation({
-        isOauthCredential: true,
-        providerId: "claude-code",
-        orchestratorMode: "process",
-      }),
-    ).toThrow(OauthRunRequiresIsolationError);
-  });
-
-  it("allows an oauth run under docker", () => {
-    expect(() =>
-      assertOauthRunIsolation({
-        isOauthCredential: true,
-        providerId: "claude-code",
-        orchestratorMode: "docker",
-      }),
-    ).not.toThrow();
-  });
-
-  it("allows an oauth run under a module-contributed isolating backend", () => {
-    registerOrchestrator(
-      "fake-isolated",
-      {
-        isolatesWorkloads: true,
-        supportsSidecarOnly: false,
-        create: () => ({}) as never,
-      },
-      "test",
-    );
-    try {
-      expect(() =>
-        assertOauthRunIsolation({
-          isOauthCredential: true,
-          providerId: "claude-code",
-          orchestratorMode: "fake-isolated",
-        }),
-      ).not.toThrow();
-    } finally {
-      _resetOrchestratorRegistryForTesting();
-    }
-  });
-
-  it("fails closed: a backend that never declared isolation is refused", () => {
-    // A future RUN_ADAPTER value that passed env validation but whose
-    // registration forgot `isolatesWorkloads: true` must be refused by
-    // default — the guard is an allowlist, not a denylist of known-bad modes.
-    expect(() =>
-      assertOauthRunIsolation({
-        isOauthCredential: true,
-        providerId: "claude-code",
-        orchestratorMode: "some-future-backend" as never,
-      }),
-    ).toThrow(OauthRunRequiresIsolationError);
-  });
-
-  it("allows a non-oauth (API-key) run under either orchestrator mode", () => {
-    expect(() =>
-      assertOauthRunIsolation({
-        isOauthCredential: false,
-        providerId: "openai",
-        orchestratorMode: "process",
-      }),
-    ).not.toThrow();
-    expect(() =>
-      assertOauthRunIsolation({
-        isOauthCredential: false,
-        providerId: "openai",
-        orchestratorMode: "docker",
-      }),
     ).not.toThrow();
   });
 });

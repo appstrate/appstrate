@@ -9,7 +9,6 @@ import {
   COMPOSER_PLACEHOLDER_CLASS,
   COMPOSER_TOOLS_CLASS,
   DISCLAIMER_CLASS,
-  MARKDOWN_PROSE_CLASS,
   NEW_CONVERSATION_CLASS,
   NOTE_TEXT_CLASS,
   READING_TEXT_CLASS,
@@ -18,6 +17,7 @@ import {
   THREAD_VIEWPORT_CLASS,
   USER_MESSAGE_CLASS,
 } from "../src/ui/phone-text.ts";
+import { TRANSCRIPT_PROSE_CLASS } from "@appstrate/ui/transcript/transcript-markdown";
 
 it("keeps the composer and search at 1rem on touch in both orientations", () => {
   for (const classes of [COMPOSER_INPUT_CLASS, SEARCH_INPUT_CLASS]) {
@@ -50,7 +50,7 @@ it("keeps running text outside the conversation turns on the width axis", () => 
 
 describe("markdown prose", () => {
   it("is the base prose size on touch and the small one under a fine pointer", () => {
-    const tokens = MARKDOWN_PROSE_CLASS.split(/\s+/);
+    const tokens = TRANSCRIPT_PROSE_CLASS.split(/\s+/);
     expect(tokens).toContain("prose-base");
     expect(tokens).toContain("desktop-pointer:prose-sm");
     expect(tokens).not.toContain("md:prose-sm");
@@ -58,9 +58,9 @@ describe("markdown prose", () => {
   });
 
   it("keeps code blocks at 14 px on touch and 12 px under a fine pointer", () => {
-    expect(MARKDOWN_PROSE_CLASS).toContain("[&_pre]:text-sm");
-    expect(MARKDOWN_PROSE_CLASS).toContain("desktop-pointer:[&_pre]:text-xs");
-    expect(MARKDOWN_PROSE_CLASS).not.toContain("md:[&_pre]:text-xs");
+    expect(TRANSCRIPT_PROSE_CLASS).toContain("[&_pre]:text-sm");
+    expect(TRANSCRIPT_PROSE_CLASS).toContain("desktop-pointer:[&_pre]:text-xs");
+    expect(TRANSCRIPT_PROSE_CLASS).not.toContain("md:[&_pre]:text-xs");
   });
 });
 

@@ -28,12 +28,18 @@
 
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { describe, it, expect, beforeEach, afterEach, afterAll, spyOn, type Mock } from "bun:test";
-import { asc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { runs, runLogs, llmUsage, packages } from "@appstrate/db/schema";
+import { runs, llmUsage, packages, transcriptEntries } from "@appstrate/db/schema";
 import { and } from "drizzle-orm";
 import { encrypt } from "@appstrate/connect";
-import { sign } from "@appstrate/afps-runtime/events";
+import {
+  sign,
+  TRANSCRIPT_ENTRY_EVENT,
+  transcriptEntryEvent,
+  transcriptStep,
+} from "@appstrate/afps-runtime/events";
+import { TRANSCRIPT_ENTRY_BYTE_LIMIT, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { getTestApp } from "../../helpers/app.ts";
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { truncateAll } from "../../helpers/db.ts";
@@ -41,7 +47,8 @@ import { authHeaders, createTestContext, type TestContext } from "../../helpers/
 import { seedPackage, seedPackageVersion } from "../../helpers/seed.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
-import { failRunLogsInsert, clearRunLogsFault } from "../../helpers/run-logs-fault.ts";
+import { failTranscriptInsert, clearTranscriptFault } from "../../helpers/transcript-fault.ts";
+import { runTranscriptRows } from "../../helpers/transcript.ts";
 import {
   finalizeRun,
   getRunSinkContext,
@@ -52,7 +59,8 @@ import {
   scheduleRunMetricBroadcast,
   activeRunMetricThrottleCount,
 } from "../../../src/services/run-metric-broadcaster.ts";
-import { appendRunLog, getRunFull } from "../../../src/services/state/runs.ts";
+import { getRunFull } from "../../../src/services/state/runs.ts";
+import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { getEventBuffer } from "../../../src/infra/index.ts";
 import { recordLlmUsage } from "../../../src/services/llm-usage-ledger.ts";
@@ -160,8 +168,18 @@ function buildEnvelope(
 }
 
 /** The already-decoded shape `drainBufferedEvents` reads back out of the buffer. */
-function bufferedProgress(runId: string, message: string): RunEvent {
-  return { type: "appstrate.progress", runId, timestamp: Date.now(), message };
+function bufferedLogStep(runId: string, message: string): RunEvent {
+  return transcriptEntryEvent(runId, transcriptStep("log", "info", { message }));
+}
+
+/** The `data` of a transcript entry envelope carrying a `log` step. */
+function logStepData(message: string): Record<string, unknown> {
+  return { entry: transcriptStep("log", "info", { message }) };
+}
+
+/** The `message` of a stored step. */
+function stepMessage(row: { entry: TranscriptEntryBody }): unknown {
+  return row.entry.kind === "step" ? row.entry.data.message : undefined;
 }
 
 describe("POST /api/runs/:id/events — ingestion without Redis-specific coupling", () => {
@@ -176,12 +194,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
   it("persists a single signed event and advances the sequence counter", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
-    const envelope = buildEnvelope(
-      runId,
-      "appstrate.progress",
-      { message: "hello", timestamp: Date.now() },
-      1,
-    );
+    const envelope = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("hello"), 1);
     const res = await postEvent(runId, envelope);
 
     expect(res.status).toBe(200);
@@ -194,9 +207,9 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
     expect(row?.lastEventSequence).toBe(1);
 
-    // Event wrote a run_logs row (the write-through confirming the
-    // AppstrateEventSink dispatch completed without throwing).
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    // Event appended its transcript entry (the write-through confirming the
+    // dispatch completed without throwing).
+    const logs = await runTranscriptRows(runId);
     expect(logs.length).toBeGreaterThan(0);
   });
 
@@ -207,12 +220,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
       .set({ sinkSecretEncrypted: `v1:k0gone:${Buffer.alloc(40).toString("base64")}` })
       .where(eq(runs.id, runId));
 
-    const envelope = buildEnvelope(
-      runId,
-      "appstrate.progress",
-      { message: "hello", timestamp: Date.now() },
-      1,
-    );
+    const envelope = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("hello"), 1);
     const res = await postEvent(runId, envelope);
     expect(res.status).toBe(503);
     expect(((await res.json()) as { code: string }).code).toBe("encryption_key_unavailable");
@@ -220,7 +228,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
 
   // Retired event type from the removed `report` runtime tool: ingestion still
   // accepts and sequences the envelope (a stale runner must not stall on a
-  // rejected POST) but the sink's `default:` branch drops it — no run_logs row.
+  // rejected POST) but writes nothing for it.
   it("accepts but drops a retired report.appended envelope", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
@@ -233,7 +241,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(body.outcome).toBe("persisted");
     expect(body.sequence).toBe(1);
 
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    const logs = await runTranscriptRows(runId);
     expect(logs).toHaveLength(0);
   });
 
@@ -248,7 +256,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
     const envelope = {
-      ...buildEnvelope(runId, "output.emitted", { data: { ok: true } }, 1),
+      ...buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("hi"), 1),
       dataschema: "https://schemas.afps.dev/v0/events/output.emitted.schema.json",
     };
     const res = await postEvent(runId, envelope);
@@ -256,7 +264,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(res.status).toBe(400);
 
     // Loud means loud: nothing was persisted behind the 400.
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    const logs = await runTranscriptRows(runId);
     expect(logs).toHaveLength(0);
   });
 
@@ -264,7 +272,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
     const envelope = {
-      ...buildEnvelope(runId, "output.emitted", { data: { ok: true } }, 1),
+      ...buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("hi"), 1),
       subject: "not-modelled",
     };
     const res = await postEvent(runId, envelope);
@@ -274,12 +282,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
 
   it("dedupes replayed webhook-ids — a second POST with the same id returns replay", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
-    const envelope = buildEnvelope(
-      runId,
-      "appstrate.progress",
-      { message: "once", timestamp: Date.now() },
-      1,
-    );
+    const envelope = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("once"), 1);
     const body = JSON.stringify(envelope);
     const headers = signedHeaders(RUN_SECRET, body);
 
@@ -304,12 +307,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
     // Out of order: 2 before 1 → seq=2 gets buffered.
-    const env2 = buildEnvelope(
-      runId,
-      "appstrate.progress",
-      { message: "second", timestamp: Date.now() },
-      2,
-    );
+    const env2 = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("second"), 2);
     const res2 = await postEvent(runId, env2);
     expect(res2.status).toBe(200);
     expect(((await res2.json()) as { outcome: string }).outcome).toBe("buffered");
@@ -319,12 +317,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(mid?.lastEventSequence).toBe(0);
 
     // Now seq=1 arrives → drains both (1, then 2) in order.
-    const env1 = buildEnvelope(
-      runId,
-      "appstrate.progress",
-      { message: "first", timestamp: Date.now() },
-      1,
-    );
+    const env1 = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("first"), 1);
     const res1 = await postEvent(runId, env1);
     expect(res1.status).toBe(200);
 
@@ -352,12 +345,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
     // Step 1: POST seq=3 with DB.lastSeq=0 → buffered (gap before).
-    const env3 = buildEnvelope(
-      runId,
-      "appstrate.progress",
-      { message: "third", timestamp: Date.now() },
-      3,
-    );
+    const env3 = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("third"), 3);
     const res3 = await postEvent(runId, env3);
     expect(res3.status).toBe(200);
     expect(((await res3.json()) as { outcome: string }).outcome).toBe("buffered");
@@ -377,12 +365,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     // persists seq=3, then peeks seq=4 (just buffered), persists. Final
     // lastSeq=4. Without the fix, both 3 and 4 sit in the buffer and
     // lastSeq stays at 2 until finalize.
-    const env4 = buildEnvelope(
-      runId,
-      "appstrate.progress",
-      { message: "fourth", timestamp: Date.now() },
-      4,
-    );
+    const env4 = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("fourth"), 4);
     const res4 = await postEvent(runId, env4);
     expect(res4.status).toBe(200);
 
@@ -393,7 +376,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
   // Regression for the silent-event-drop on bursty parallel turns.
   //
   // Symptom: on a 10-tool parallel turn, the 10 `tool_execution_end`
-  // rows were missing from `run_logs` even though the runner POSTed
+  // rows were missing from the run's log even though the runner POSTed
   // every event. The runner's HttpSink assigns sequence numbers
   // synchronously but the fetch calls race, so events past the contiguous
   // prefix land at the platform out of order and get buffered. When
@@ -413,8 +396,8 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     for (const sequence of [3, 5, 4, 7, 6, 2, 9, 8, 11, 10]) {
       const env = buildEnvelope(
         runId,
-        "appstrate.progress",
-        { message: `gap-${sequence}`, timestamp: Date.now() },
+        TRANSCRIPT_ENTRY_EVENT,
+        logStepData(`gap-${sequence}`),
         sequence,
       );
       const res = await postEvent(runId, env);
@@ -427,8 +410,8 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
 
     // Finalize triggers drainBufferedEvents(allowGaps: true). Without the
     // gap_fill CAS fix, every seq=2..11 buffered event would be removed
-    // from the buffer with no dispatch — run_logs would have zero rows
-    // from this batch.
+    // from the buffer with no dispatch — the transcript would hold none of
+    // this batch.
     const res = await postFinalize(runId, {
       status: "success",
       durationMs: 100,
@@ -440,10 +423,10 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(after?.lastEventSequence).toBe(11);
     expect(after?.sinkClosedAt).not.toBeNull();
 
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
-    const gapLogs = logs.filter(
-      (l) => typeof l.message === "string" && l.message.startsWith("gap-"),
-    );
+    const logs = await runTranscriptRows(runId);
+    const gapLogs = logs
+      .map(stepMessage)
+      .filter((message) => typeof message === "string" && message.startsWith("gap-"));
     expect(gapLogs.length).toBe(10);
   });
 
@@ -457,18 +440,18 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
 
     const first = await postEvent(
       runId,
-      buildEnvelope(runId, "appstrate.progress", { message: "head-1", timestamp: Date.now() }, 1),
+      buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("head-1"), 1),
     );
     expect(first.status).toBe(200);
 
     // seq=1 is committed; plant it back in the buffer, ahead of the seq=2 it strands.
     const buffer = await getEventBuffer();
-    await buffer.put(runId, 1, bufferedProgress(runId, "dead-head-1"), 60);
-    await buffer.put(runId, 2, bufferedProgress(runId, "stranded-2"), 60);
+    await buffer.put(runId, 1, bufferedLogStep(runId, "dead-head-1"), 60);
+    await buffer.put(runId, 2, bufferedLogStep(runId, "stranded-2"), 60);
 
     const res = await postEvent(
       runId,
-      buildEnvelope(runId, "appstrate.progress", { message: "live-3", timestamp: Date.now() }, 3),
+      buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("live-3"), 3),
     );
     expect(res.status).toBe(200);
     expect(((await res.json()) as { outcome: string }).outcome).toBe("persisted");
@@ -476,8 +459,8 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
     expect(row?.lastEventSequence).toBe(3);
 
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
-    const messages = logs.map((l) => l.message);
+    const logs = await runTranscriptRows(runId);
+    const messages = logs.map(stepMessage);
     expect(messages).toContain("stranded-2");
     expect(messages).toContain("live-3");
     expect(await buffer.peekLowest(runId)).toBeNull();
@@ -488,13 +471,13 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
 
     const first = await postEvent(
       runId,
-      buildEnvelope(runId, "appstrate.progress", { message: "head-1", timestamp: Date.now() }, 1),
+      buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("head-1"), 1),
     );
     expect(first.status).toBe(200);
 
     const buffer = await getEventBuffer();
-    await buffer.put(runId, 1, bufferedProgress(runId, "dead-head-1"), 60);
-    await buffer.put(runId, 2, bufferedProgress(runId, "stranded-2"), 60);
+    await buffer.put(runId, 1, bufferedLogStep(runId, "dead-head-1"), 60);
+    await buffer.put(runId, 2, bufferedLogStep(runId, "stranded-2"), 60);
 
     const res = await postFinalize(runId, {
       status: "success",
@@ -507,8 +490,8 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(row?.lastEventSequence).toBe(2);
     expect(row?.sinkClosedAt).not.toBeNull();
 
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
-    expect(logs.map((l) => l.message)).toContain("stranded-2");
+    const logs = await runTranscriptRows(runId);
+    expect(logs.map(stepMessage)).toContain("stranded-2");
     // Post-CAS cleanup: nothing will ever drain this buffer again.
     expect(await buffer.peekLowest(runId)).toBeNull();
   });
@@ -519,13 +502,10 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
   it("answers 200 when the buffer removal fails after a committed drain", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
-    await postEvent(
-      runId,
-      buildEnvelope(runId, "appstrate.progress", { message: "head-1", timestamp: Date.now() }, 1),
-    );
+    await postEvent(runId, buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("head-1"), 1));
     const buffered = await postEvent(
       runId,
-      buildEnvelope(runId, "appstrate.progress", { message: "ooo-3", timestamp: Date.now() }, 3),
+      buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("ooo-3"), 3),
     );
     expect(((await buffered.json()) as { outcome: string }).outcome).toBe("buffered");
 
@@ -535,7 +515,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     try {
       const res = await postEvent(
         runId,
-        buildEnvelope(runId, "appstrate.progress", { message: "fill-2", timestamp: Date.now() }, 2),
+        buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("fill-2"), 2),
       );
       expect(res.status).toBe(200);
     } finally {
@@ -547,8 +527,8 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
     expect(row?.lastEventSequence).toBe(3);
 
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
-    expect(logs.map((l) => l.message)).toContain("ooo-3");
+    const logs = await runTranscriptRows(runId);
+    expect(logs.map(stepMessage)).toContain("ooo-3");
   });
 
   // Regression for the HttpSink off-by-one: the first event emitted by
@@ -559,12 +539,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
   it("persists the first event (sequence=1) on the fast-path", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent", { status: "pending" });
 
-    const envelope = buildEnvelope(
-      runId,
-      "appstrate.progress",
-      { message: "first log", timestamp: Date.now() },
-      1,
-    );
+    const envelope = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("first log"), 1);
     const res = await postEvent(runId, envelope);
 
     expect(res.status).toBe(200);
@@ -572,7 +547,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(body.outcome).toBe("persisted");
     expect(body.sequence).toBe(1);
 
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    const logs = await runTranscriptRows(runId);
     expect(logs.length).toBeGreaterThan(0);
   });
 
@@ -583,12 +558,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
   it("flips status pending → running on the first ingested event", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent", { status: "pending" });
 
-    const envelope = buildEnvelope(
-      runId,
-      "appstrate.progress",
-      { message: "first", timestamp: Date.now() },
-      1,
-    );
+    const envelope = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("first"), 1);
     const res = await postEvent(runId, envelope);
     expect(res.status).toBe(200);
 
@@ -601,10 +571,10 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
   // Before the fix, `sink.handle(event)` ran BEFORE the CAS that
   // advances `runs.last_event_sequence`. Two concurrent ingestion
   // paths could both observe `lastSeq === sequence - 1` (the in-memory
-  // snapshot taken at request start), both call `appendRunLog`, and
-  // both insert an identical `run_logs` row for the same sequence —
+  // snapshot taken at request start), both append, and
+  // both insert an identical row for the same sequence —
   // only the CAS losing the race would no-op, but the row was already
-  // double-written. `appendRunLog` has no idempotency key and the
+  // double-written. An append has no idempotency key and the
   // platform-wide replay cache only dedupes on `(runId, webhookId)`,
   // not `(runId, sequence)`, so it cannot save us here.
   //
@@ -616,19 +586,14 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
   // The fix in `persistEventAndAdvance` reverses the order: CAS first,
   // then dispatch. The loser observes zero affected rows and skips
   // the insert entirely — at most one row per sequence, period.
-  it("inserts at most one run_logs row per sequence under concurrent posts", async () => {
+  it("inserts at most one transcript entry per sequence under concurrent posts", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
     // Two POSTs with the SAME sequence but DIFFERENT webhook-ids (the
     // replay cache cannot dedupe these). Each `signedHeaders()` call
     // mints a fresh msg-id, so both pass the replay check and both
     // reach `persistEventAndAdvance` with `sequence === lastSeq + 1`.
-    const envelope = buildEnvelope(
-      runId,
-      "appstrate.progress",
-      { message: "racing-event", timestamp: Date.now() },
-      1,
-    );
+    const envelope = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("racing-event"), 1);
     // `Promise.all` is the closest we can get to a true race in a
     // single-threaded test runner — both POSTs enter the route
     // handler before either yields back from `await c.req.json()`.
@@ -637,10 +602,9 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(b.status).toBe(200);
 
     // Exactly one row, regardless of which request won the CAS.
-    const logs = await db
-      .select()
-      .from(runLogs)
-      .where(and(eq(runLogs.runId, runId), eq(runLogs.message, "racing-event")));
+    const logs = (await runTranscriptRows(runId)).filter(
+      (row) => stepMessage(row) === "racing-event",
+    );
     expect(logs).toHaveLength(1);
 
     // Sequence counter advanced exactly once.
@@ -648,10 +612,10 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(row?.lastEventSequence).toBe(1);
   });
 
-  // Regression: CAS-advance and run_logs INSERT MUST commit or roll back
+  // Regression: CAS-advance and the transcript INSERT MUST commit or roll back
   // together. Before the transaction wrap, a transient INSERT failure
   // (FK violation, check constraint, deadlock, network drop mid-statement)
-  // left `runs.last_event_sequence` advanced with no row in `run_logs` —
+  // left `runs.last_event_sequence` advanced with no row behind it —
   // the next event's CAS predicate `= seq - 1` matched the advanced
   // value and silently skipped the missing row. The fix wraps the CAS
   // and the dispatch in `db.transaction()` so either both apply or
@@ -662,18 +626,13 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
   // inside the tx, rolling the CAS back. A row-value failure (22xxx, 23514)
   // would instead be claimed with a placeholder row — see the
   // "Postgres-poisoned values (#1501)" block below.
-  it("rolls back the sequence advance when the run_logs INSERT fails", async () => {
+  it("rolls back the sequence advance when the transcript INSERT fails", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
-    await failRunLogsInsert("__poison__", TRANSIENT_SQLSTATE);
+    await failTranscriptInsert("__poison__", TRANSIENT_SQLSTATE);
 
     try {
-      const envelope = buildEnvelope(
-        runId,
-        "appstrate.progress",
-        { message: "__poison__", timestamp: Date.now() },
-        1,
-      );
+      const envelope = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("__poison__"), 1);
       const res = await postEvent(runId, envelope);
       // The transaction aborts on the serialization failure; the route surfaces
       // an unhandled error as a 5xx. Either 500 or a problem+json shape
@@ -685,10 +644,10 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
       expect(row?.lastEventSequence).toBe(0);
 
       // No log row was inserted.
-      const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+      const logs = await runTranscriptRows(runId);
       expect(logs).toHaveLength(0);
     } finally {
-      await clearRunLogsFault();
+      await clearTranscriptFault();
     }
   });
 
@@ -700,21 +659,16 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
   it("releases the replay key when ingestion throws so a retry can succeed", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
-    const envelope = buildEnvelope(
-      runId,
-      "appstrate.progress",
-      { message: "__poison__", timestamp: Date.now() },
-      1,
-    );
+    const envelope = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("__poison__"), 1);
     const body = JSON.stringify(envelope);
     const stickyHeaders = signedHeaders(RUN_SECRET, body);
 
-    await failRunLogsInsert("__poison__", TRANSIENT_SQLSTATE);
+    await failTranscriptInsert("__poison__", TRANSIENT_SQLSTATE);
 
     // Clearing the fault is part of the test flow (it lifts the simulated
     // failure), but it MUST also run when an assertion above it throws —
     // otherwise the trigger survives on the shared test database and poisons
-    // every later test in this process. `clearRunLogsFault` is idempotent.
+    // every later test in this process. `clearTranscriptFault` is idempotent.
     try {
       const first = await app.request(`/api/runs/${runId}/events`, {
         method: "POST",
@@ -728,7 +682,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
       // replay key was sticky for `replayWindow` seconds and this retry
       // would have been swallowed as "replay" with the event never
       // persisted.
-      await clearRunLogsFault();
+      await clearTranscriptFault();
 
       const second = await app.request(`/api/runs/${runId}/events`, {
         method: "POST",
@@ -738,77 +692,144 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
       expect(second.status).toBe(200);
       expect(((await second.json()) as { outcome: string }).outcome).toBe("persisted");
 
-      // And the event actually landed in run_logs (proves the retry did
+      // And the event actually landed in the transcript (proves the retry did
       // real ingestion, not a stale-key passthrough).
       const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
       expect(row?.lastEventSequence).toBe(1);
-      const logs = await db
-        .select()
-        .from(runLogs)
-        .where(and(eq(runLogs.runId, runId), eq(runLogs.message, "__poison__")));
-      expect(logs).toHaveLength(1);
+      expect((await runTranscriptRows(runId)).map(stepMessage)).toEqual(["__poison__"]);
     } finally {
-      await clearRunLogsFault();
+      await clearTranscriptFault();
     }
   });
 
-  // Phase 2: a `file.published` event (emitted by the publish_file
-  // tool / outputs sweep once the files row already exists) must persist a
-  // run_log so the published file streams over the run_log SSE and replays.
-  it("file.published events persist as run_logs(type='result', event='file')", async () => {
+  it("appends a file_published step as the run's transcript entry", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
-    const payload = {
-      fileId: "file_abc12345",
-      uri: "appfile://file_abc12345",
-      name: "report.html",
-      mime: "text/html",
-      size: 1234,
-      sha256: "f".repeat(64),
-      // Version skew (issue #1177): an older runtime-pi image still emits the
-      // retired `presentation` field. Ingestion must accept the event and drop
-      // the field, never fail on it.
-      presentation: "primary",
-    };
-    const envelope = buildEnvelope(runId, "file.published", payload, 1);
-    const res = await postEvent(runId, envelope);
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as { outcome: string }).outcome).toBe("persisted");
-
-    const docLogs = await db
-      .select()
-      .from(runLogs)
-      .where(and(eq(runLogs.runId, runId), eq(runLogs.event, "file")));
-    expect(docLogs).toHaveLength(1);
-    expect(docLogs[0]!.type).toBe("result");
-    expect(docLogs[0]!.data).toMatchObject({
+    const step = transcriptStep("file_published", "info", {
       file_id: "file_abc12345",
       uri: "appfile://file_abc12345",
       name: "report.html",
       mime: "text/html",
       size: 1234,
+      sha256: "f".repeat(64),
     });
-    expect(docLogs[0]!.data).not.toHaveProperty("presentation");
+    const res = await postEvent(
+      runId,
+      buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, { entry: step }, 1),
+    );
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { outcome: string }).outcome).toBe("persisted");
+
+    const rows = await runTranscriptRows(runId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ orgId: ctx.orgId, turnId: runId, kind: "step", entry: step });
   });
 
-  it("stores an over-32 KiB progress row cut with a marker, never with data NULL", async () => {
+  it("appends assistant and tool messages in sequence order, the run id as their turn", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent", { status: "pending" });
+    const entries: TranscriptEntryBody[] = [
+      { kind: "message", role: "user", parts: [{ type: "text", content: "Do the task" }] },
+      {
+        kind: "message",
+        role: "assistant",
+        parts: [
+          { type: "reasoning", content: "thinking", signature: "sig" },
+          { type: "tool_call", id: "c1", name: "read", arguments: { path: "a.txt" } },
+        ],
+        finish_reason: "tool_call",
+        model: "m",
+        usage: { input_tokens: 10, output_tokens: 2 },
+      },
+      {
+        kind: "message",
+        role: "tool",
+        parts: [{ type: "tool_call_response", id: "c1", response: "hello", is_error: false }],
+      },
+    ];
+    for (const [index, entry] of entries.entries()) {
+      const res = await postEvent(
+        runId,
+        buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, { entry }, index + 1),
+      );
+      expect(res.status).toBe(200);
+    }
+
+    const rows = await runTranscriptRows(runId);
+    expect(rows.map((row) => row.entry)).toEqual(entries);
+    expect(rows.map((row) => row.kind)).toEqual(["message", "message", "message"]);
+    expect(new Set(rows.map((row) => row.turnId))).toEqual(new Set([runId]));
+    const [run] = await db.select().from(runs).where(eq(runs.id, runId));
+    expect(run?.status).toBe("running");
+  });
+
+  it("claims the sequence of an invalid entry with an event_rejected warning step", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
-    const content = "a".repeat(40 * 1024);
-    const envelope = buildEnvelope(
+    const invalid = { kind: "message", role: "assistant", parts: [{ type: "image" }] };
+    const res = await postEvent(
       runId,
-      "appstrate.progress",
-      { message: "Tool: write", data: { tool: "write", toolCallId: "c1", args: { content } } },
-      1,
+      buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, { entry: invalid }, 1),
     );
-    const res = await postEvent(runId, envelope);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { outcome: string }).outcome).toBe("persisted");
+
+    const [run] = await db.select().from(runs).where(eq(runs.id, runId));
+    expect(run?.lastEventSequence).toBe(1);
+    const rows = await runTranscriptRows(runId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.entry).toMatchObject({
+      kind: "step",
+      type: "warning",
+      level: "warn",
+      data: { code: "event_rejected", event_type: TRANSCRIPT_ENTRY_EVENT },
+    });
+    expect(stepMessage(rows[0]!)).toContain("was rejected");
+
+    // The stream keeps moving behind it.
+    const next = await postEvent(
+      runId,
+      buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("after"), 2),
+    );
+    expect(next.status).toBe(200);
+    expect((await runTranscriptRows(runId)).map(stepMessage)).toContain("after");
+  });
+
+  it("stores an entry over the row budget bounded with its marker, never dropped", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    // Each part fits the producer's part budget; together they exceed the row budget.
+    const parts = Array.from({ length: 12 }, (_, i) => ({
+      type: "tool_call_response" as const,
+      id: `c${i}`,
+      response: { blob: "a".repeat(60 * 1024) },
+      is_error: false,
+    }));
+    const entry: TranscriptEntryBody = { kind: "message", role: "tool", parts };
+    const res = await postEvent(runId, buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, { entry }, 1));
     expect(res.status).toBe(200);
 
-    const [row] = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
-    expect(row?.message).toBe("Tool: write");
-    expect(row?.data).toMatchObject({
-      tool: "write",
-      toolCallId: "c1",
-      args: { __truncated: true, reason: "size" },
+    const [row] = await runTranscriptRows(runId);
+    expect(row).toBeDefined();
+    expect(Buffer.byteLength(JSON.stringify(row!.entry))).toBeLessThanOrEqual(
+      TRANSCRIPT_ENTRY_BYTE_LIMIT,
+    );
+    if (row!.entry.kind !== "message" || row!.entry.role !== "tool")
+      throw new Error("tool message");
+    expect(row!.entry.parts).toHaveLength(12);
+    expect(row!.entry.parts[0]).toMatchObject({
+      id: "c0",
+      is_error: false,
+      response: { __truncated: true, reason: "size" },
     });
+  });
+
+  it("writes nothing for an event type that is not a transcript entry or a metric", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    const res = await postEvent(
+      runId,
+      buildEnvelope(runId, "appstrate.progress", { message: "retired" }, 1),
+    );
+    expect(res.status).toBe(200);
+    const [run] = await db.select().from(runs).where(eq(runs.id, runId));
+    expect(run?.lastEventSequence).toBe(1);
+    expect(await runTranscriptRows(runId)).toEqual([]);
   });
 });
 
@@ -850,7 +871,13 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
     const artifacts = {
       status: "partial",
       published: 2,
-      failed: [{ name: "outputs/big.csv", code: "file_too_large" }],
+      // Every failure code the runner's summary (`summarizeArtifacts`) produces.
+      failed: [
+        { name: "outputs/", code: "listing_truncated" },
+        { name: "outputs/", code: "unsafe_name" },
+        { name: "outputs/big.csv", code: "file_too_large" },
+        { name: "outputs/n201.txt", code: "file_limit" },
+      ],
     } satisfies RunArtifactsSummary;
     const res = await postFinalize(runId, {
       output: { ok: true },
@@ -1248,38 +1275,6 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
     expect(row?.duration).toBe(10);
   });
 
-  // Regression for the CAS-ordering bug: side effects (log appends,
-  // memory inserts, output_validation log) used to fire *before* the CAS
-  // update, so a concurrent synthesiseFinalize racing with a
-  // container-posted finalize duplicated log rows. Asserting that the
-  // loser's second call produces exactly zero extra rows protects the
-  // invariant after the re-ordering.
-  it("CAS-guards all side effects — only the winning finalize writes log rows", async () => {
-    const runId = await seedRunWithSink(ctx, "@test/final-agent");
-
-    const body = {
-      status: "success",
-      output: { v: 1 },
-      durationMs: 10,
-      usage: { input_tokens: 10, output_tokens: 5 },
-    };
-
-    const [a, b] = await Promise.all([postFinalize(runId, body), postFinalize(runId, body)]);
-
-    // At least one caller observes success; the loser may see 200 (CAS
-    // no-op after passing the assertSinkOpen middleware gate) or 410
-    // (gate rejected it because the winner already closed the sink).
-    // Both outcomes are correct — what matters is the exactly-once
-    // invariant on side effects below.
-    expect([a.status, b.status]).toContain(200);
-
-    // Only one `run_completed` log row — duplicate would indicate side
-    // effects fired outside the CAS-protected region.
-    const completedLogs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
-    const runCompleted = completedLogs.filter((l) => l.event === "run_completed");
-    expect(runCompleted.length).toBe(1);
-  });
-
   it("finalize after cancel is a no-op (sink already closed by the cancel route)", async () => {
     const runId = await seedRunWithSink(ctx, "@test/final-agent", {
       status: "cancelled",
@@ -1381,7 +1376,7 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
   // success/failure is the RUNNER's call — `PiRunner.run()` inspects the
   // settled session and stamps `status`/`error` (see runner-pi's bridge
   // `getTerminalError()`). The platform TRUSTS that status and must NOT
-  // re-derive it from the `run_logs` adapter-error trail. The old
+  // re-derive it from the run's `error` steps. The old
   // server-side "adapter-error backstop" (#427) did that archaeology and
   // produced false positives: it failed runs whose agent recovered from a
   // transient mid-loop error and finished without structured output (which
@@ -1520,13 +1515,15 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
     // it produced no structured output). The trail must NOT override that.
     const runId = await seedRunWithSink(ctx, "@test/final-agent");
 
-    await db.insert(runLogs).values({
+    await db.insert(transcriptEntries).values({
       runId,
       orgId: ctx.orgId,
-      type: "system",
-      event: "adapter_error",
-      message: 'Codex error: {"error":{"type":"server_error","code":"server_error"}}',
-      level: "error",
+      turnId: runId,
+      kind: "step",
+      entry: transcriptStep("error", "error", {
+        message: 'Codex error: {"error":{"type":"server_error","code":"server_error"}}',
+        code: "adapter_error",
+      }),
     });
 
     const res = await postFinalize(runId, {
@@ -2046,12 +2043,7 @@ describe("runs liveness — unified last_heartbeat_at bumps", () => {
     const before = await readHeartbeatMs(runId);
 
     // Fire an event — implicit heartbeat.
-    const envelope = buildEnvelope(
-      runId,
-      "appstrate.progress",
-      { message: "alive", timestamp: Date.now() },
-      1,
-    );
+    const envelope = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("alive"), 1);
     const res = await postEvent(runId, envelope);
     expect(res.status).toBe(200);
 
@@ -2228,7 +2220,7 @@ describe("remote run.started — emitted at first event, not at row insert", () 
   async function firstEvent(runId: string): Promise<void> {
     const res = await postEvent(
       runId,
-      buildEnvelope(runId, "appstrate.progress", { message: "first", timestamp: Date.now() }, 1),
+      buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("first"), 1),
     );
     expect(res.status).toBe(200);
   }
@@ -2328,12 +2320,7 @@ describe("remote run.started — emitted at first event, not at row insert", () 
     expect(await settleStarted(started)).toHaveLength(0);
 
     // First signed event arrives → DB flips pending → running.
-    const envelope = buildEnvelope(
-      runId,
-      "appstrate.progress",
-      { message: "first", timestamp: Date.now() },
-      1,
-    );
+    const envelope = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("first"), 1);
     const res = await postEvent(runId, envelope);
     expect(res.status).toBe(200);
 
@@ -2355,12 +2342,7 @@ describe("remote run.started — emitted at first event, not at row insert", () 
     for (const seq of [1, 2, 3]) {
       const res = await postEvent(
         runId,
-        buildEnvelope(
-          runId,
-          "appstrate.progress",
-          { message: `e${seq}`, timestamp: Date.now() },
-          seq,
-        ),
+        buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData(`e${seq}`), seq),
       );
       expect(res.status).toBe(200);
     }
@@ -2439,12 +2421,38 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     // The non-conforming payload is stored, flagged via status + error.
     expect(persisted?.output).toEqual({ wrong: 1 });
 
-    // The validation failure also leaves its structured trail in run_logs.
-    const validationLogs = await db
-      .select()
-      .from(runLogs)
-      .where(and(eq(runLogs.runId, runId), eq(runLogs.event, "output_validation")));
-    expect(validationLogs).toHaveLength(1);
+    // The validation failure also leaves its structured trail in the transcript.
+    const steps = (await runTranscriptRows(runId)).map((r) => r.entry);
+    expect(steps).toEqual([
+      {
+        kind: "step",
+        type: "warning",
+        level: "warn",
+        data: {
+          code: "output_validation",
+          message: row?.error,
+          errors: [expect.any(String)],
+        },
+      },
+    ]);
+  });
+
+  // Regression for the CAS-ordering bug: a side effect (the output_validation
+  // step) fired *before* the CAS update, so a concurrent synthesiseFinalize racing
+  // with a container-posted finalize duplicated it. Only the CAS winner writes it.
+  it("CAS-guards all side effects — only the winning finalize writes the step", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/schema-agent");
+    const body = {
+      status: "success",
+      output: { wrong: 1 },
+      durationMs: 10,
+      usage: { input_tokens: 10, output_tokens: 5 },
+    };
+
+    const [a, b] = await Promise.all([postFinalize(runId, body), postFinalize(runId, body)]);
+    // The loser may see 200 (CAS no-op past the gate) or 410 (gate refused it).
+    expect([a.status, b.status]).toContain(200);
+    expect(await runTranscriptRows(runId)).toHaveLength(1);
   });
 
   it("output tool never called fails with a tool-not-called message, not a bare validation error", async () => {
@@ -2613,9 +2621,9 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
 
 // #1501 — a runner value Postgres refuses must not wedge the event stream.
 // NUL / lone surrogates are stored as U+FFFD at the write; a write that still
-// fails on its own values (class 22, 23514) claims the sequence with a
-// `system/event_dropped` row and one error log; any other failure rolls back.
-// Row-value failures are forced with `failRunLogsInsert` (a real trigger), so
+// fails on its own values (class 22, 23514) claims the sequence with an
+// `event_rejected` warning step and one error log; any other failure rolls back.
+// Row-value failures are forced with `failTranscriptInsert` (a real trigger), so
 // they travel through Drizzle as genuine Postgres errors.
 describe("Postgres-poisoned values (#1501)", () => {
   const AGENT = "@test/poison-agent";
@@ -2633,11 +2641,20 @@ describe("Postgres-poisoned values (#1501)", () => {
 
   afterEach(async () => {
     error.mockRestore();
-    await clearRunLogsFault();
+    await clearTranscriptFault();
   });
 
+  /** Posts a `log` step carrying `data` (its `message`, and any other key). */
   const progress = async (runId: string, sequence: number, data: Record<string, unknown>) => {
-    const res = await postEvent(runId, buildEnvelope(runId, "appstrate.progress", data, sequence));
+    const res = await postEvent(
+      runId,
+      buildEnvelope(
+        runId,
+        TRANSCRIPT_ENTRY_EVENT,
+        { entry: transcriptStep("log", "info", data) },
+        sequence,
+      ),
+    );
     expect(res.status).toBe(200);
     return ((await res.json()) as { outcome: string }).outcome;
   };
@@ -2650,11 +2667,12 @@ describe("Postgres-poisoned values (#1501)", () => {
     });
   const readRun = async (runId: string) =>
     (await db.select().from(runs).where(eq(runs.id, runId)).limit(1))[0]!;
-  const readLogs = (runId: string) =>
-    db.select().from(runLogs).where(eq(runLogs.runId, runId)).orderBy(asc(runLogs.id));
-  /** Progress messages in sequence order, placeholders shown as `<dropped>`. */
+  const readLogs = (runId: string) => runTranscriptRows(runId);
+  const isPlaceholder = (row: { entry: TranscriptEntryBody }) =>
+    row.entry.kind === "step" && row.entry.data.code === "event_rejected";
+  /** Step messages in sequence order, placeholders shown as `<dropped>`. */
   const timeline = (logs: Awaited<ReturnType<typeof readLogs>>) =>
-    logs.map((l) => (l.event === "event_dropped" ? "<dropped>" : l.message));
+    logs.map((l) => (isPlaceholder(l) ? "<dropped>" : stepMessage(l)));
   const dropLogs = () =>
     error.mock.calls.filter((c) => c[0] === "run event could not be stored and was dropped");
 
@@ -2663,11 +2681,15 @@ describe("Postgres-poisoned values (#1501)", () => {
     sequence: number,
     code: string,
   ) {
-    const dropped = logs.filter((l) => l.event === "event_dropped");
+    const dropped = logs.filter(isPlaceholder);
     expect(dropped).toHaveLength(1);
-    expect(dropped[0]).toMatchObject({ type: "system", level: "warn" });
-    for (const part of ['"appstrate.progress"', `#${sequence}`, code]) {
-      expect(dropped[0]!.message).toContain(part);
+    expect(dropped[0]!.entry).toMatchObject({
+      type: "warning",
+      level: "warn",
+      data: { event_type: TRANSCRIPT_ENTRY_EVENT },
+    });
+    for (const part of [`"${TRANSCRIPT_ENTRY_EVENT}"`, `#${sequence}`, code]) {
+      expect(stepMessage(dropped[0]!)).toContain(part);
     }
     expect(dropLogs()).toHaveLength(1);
   }
@@ -2686,7 +2708,9 @@ describe("Postgres-poisoned values (#1501)", () => {
     expect((await readRun(runId)).lastEventSequence).toBe(2);
     const logs = await readLogs(runId);
     expect(timeline(logs)).toEqual(["step", "two"]);
-    expect(logs[0]!.data).toEqual({ text: `a${FFFD}b`, note: `x${FFFD}y`, [`k${FFFD}`]: "v" });
+    expect(logs[0]!.entry).toMatchObject({
+      data: { data: { text: `a${FFFD}b`, note: `x${FFFD}y`, [`k${FFFD}`]: "v" } },
+    });
     expect(error).not.toHaveBeenCalled();
   });
 
@@ -2699,21 +2723,19 @@ describe("Postgres-poisoned values (#1501)", () => {
     expect(error).not.toHaveBeenCalled();
   });
 
-  it("sanitises a direct appendRunLog call, outside event ingestion", async () => {
+  it("sanitises a direct append, outside event ingestion", async () => {
     const runId = await seedRunWithSink(ctx, AGENT);
 
-    await appendRunLog(
+    await appendTranscriptEntry(
       { orgId: ctx.orgId },
-      runId,
-      "system",
-      "firecracker_console",
-      "console\u0000tail",
-      { text: "a\u0000b" },
-      "error",
+      { runId },
+      transcriptStep("error", "error", { message: "console\u0000tail", text: "a\u0000b" }),
     );
 
     const [log] = await readLogs(runId);
-    expect(log).toMatchObject({ message: `console${FFFD}tail`, data: { text: `a${FFFD}b` } });
+    expect(log!.entry).toMatchObject({
+      data: { message: `console${FFFD}tail`, text: `a${FFFD}b` },
+    });
   });
 
   it("drains a buffered successor behind a dirty event that arrives late", async () => {
@@ -2750,9 +2772,9 @@ describe("Postgres-poisoned values (#1501)", () => {
   // 22xxx data exception, 23514 CHECK violation: determined by the row's own
   // values, so a retry would replay the failure identically.
   for (const code of ["22P05", "23514"]) {
-    it(`claims the sequence with an event_dropped row on the fast path (${code})`, async () => {
+    it(`claims the sequence with an event_rejected step on the fast path (${code})`, async () => {
       const runId = await seedRunWithSink(ctx, AGENT);
-      await failRunLogsInsert(POISON, code);
+      await failTranscriptInsert(POISON, code);
 
       expect(await progress(runId, 1, { message: "one" })).toBe("persisted");
       expect(await progress(runId, 2, { message: POISON })).toBe("persisted");
@@ -2767,7 +2789,7 @@ describe("Postgres-poisoned values (#1501)", () => {
 
   it("a poisoned FIRST event still flips a pending run to running", async () => {
     const runId = await seedRunWithSink(ctx, AGENT, { status: "pending" });
-    await failRunLogsInsert(POISON, "22P05");
+    await failTranscriptInsert(POISON, "22P05");
 
     expect(await progress(runId, 1, { message: POISON })).toBe("persisted");
 
@@ -2777,7 +2799,7 @@ describe("Postgres-poisoned values (#1501)", () => {
 
   it("drops a buffered poisoned event without failing the POST that drains it", async () => {
     const runId = await seedRunWithSink(ctx, AGENT);
-    await failRunLogsInsert(POISON, "22P05");
+    await failTranscriptInsert(POISON, "22P05");
 
     expect(await progress(runId, 3, { message: "three" })).toBe("buffered");
     expect(await progress(runId, 2, { message: POISON })).toBe("buffered");
@@ -2792,7 +2814,7 @@ describe("Postgres-poisoned values (#1501)", () => {
 
   it("finalize drains a buffered poisoned event and terminates the run", async () => {
     const runId = await seedRunWithSink(ctx, AGENT);
-    await failRunLogsInsert(POISON, "22P05");
+    await failTranscriptInsert(POISON, "22P05");
 
     expect(await progress(runId, 1, { message: "one" })).toBe("persisted");
     // seq 2 never arrives: the poisoned seq 3 stays buffered behind the gap.
@@ -2804,9 +2826,7 @@ describe("Postgres-poisoned values (#1501)", () => {
     expect(row).toMatchObject({ status: "success", lastEventSequence: 3 });
     expect(row.sinkClosedAt).not.toBeNull();
     const logs = await readLogs(runId);
-    expect(
-      timeline(logs.filter((l) => l.type !== "system" || l.event === "event_dropped")),
-    ).toEqual(["one", "<dropped>"]);
+    expect(timeline(logs)).toEqual(["one", "<dropped>"]);
     expectPlaceholder(logs, 3, "22P05");
   });
 
@@ -2815,11 +2835,11 @@ describe("Postgres-poisoned values (#1501)", () => {
   for (const code of ["08006", "23505", "23502"]) {
     it(`${code} still rolls back: 5xx, sequence not advanced, nothing dropped`, async () => {
       const runId = await seedRunWithSink(ctx, AGENT);
-      await failRunLogsInsert(POISON, code);
+      await failTranscriptInsert(POISON, code);
 
       const res = await postEvent(
         runId,
-        buildEnvelope(runId, "appstrate.progress", { message: POISON }, 1),
+        buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData(POISON), 1),
       );
       expect(res.status).toBeGreaterThanOrEqual(500);
 

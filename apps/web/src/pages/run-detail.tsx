@@ -7,11 +7,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { usePackageDetail } from "../hooks/use-packages";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { agentLaunchRefusal } from "../hooks/use-agent-readiness";
-import { useRun, useRunLogs } from "../hooks/use-runs";
+import { useRun } from "../hooks/use-runs";
+import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../hooks/use-run-transcript";
 import { useRunLauncher, useCancelRun } from "../hooks/use-mutations";
-import { useRunRealtime, type RunMetricEvent, type RunLogEvent } from "../hooks/use-realtime";
+import { useRunRealtime, type RunMetricEvent } from "../hooks/use-realtime";
 import { usePermissions } from "../hooks/use-permissions";
-import { buildLogEntries, buildTurnRows } from "../components/log-utils";
 import { RunModal } from "../components/run-modal";
 import { RunLaunchRecovery } from "../components/run-launch-recovery";
 import { DetailBar } from "../components/detail-bar";
@@ -23,18 +23,11 @@ import { useMarkRunRead } from "../hooks/use-run-reads";
 import { ACTIVE_RUN_STATUSES, type AgentListItem, type EnrichedRun } from "@appstrate/shared-types";
 import type { components } from "../api/client";
 import { formatDateField } from "../lib/format-date";
-import { isPublishedFileLogEvent } from "../lib/files";
 import { searchOf } from "../lib/url-search";
 import { scopeHeader } from "../lib/scoping-headers";
 import { replayVersion } from "../lib/version-selector";
 import { useRunMemories, useRunPinned } from "../hooks/use-persistence";
-import {
-  agentsKeys,
-  runKeys,
-  invalidateOrgDetail,
-  invalidatePaths,
-  invalidateRunLogs,
-} from "../lib/query-keys";
+import { agentsKeys, runKeys } from "../lib/query-keys";
 import { inlineRunDisplayName, runPageTitle } from "../lib/run-title";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { RunHeaderActions } from "../components/run-detail/run-header-actions";
@@ -46,22 +39,25 @@ import { ArrowRight, LayoutGrid, FileText, ScrollText } from "lucide-react";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
 import { RunStatusBadge } from "../components/status-badge";
 import { RunProvenanceBadges } from "../components/run-provenance-badges";
-import type { JournalOverviewFilter } from "../components/log-viewer";
+import {
+  transcriptCounts,
+  transcriptItems,
+  type TranscriptFilter,
+} from "@appstrate/ui/transcript/rows";
+import { runTurnRows, transcriptOutput } from "../lib/run-transcript-facts";
+import { JOURNAL_FILTER_PARAM, parseJournalFilter } from "../lib/run-journal";
 import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
 import { findRunErrorReason } from "../lib/run-error";
 import { useStudioPath, useCurrentSpaceId, useCurrentOrgId } from "../hooks/use-scope";
 import { packageRest } from "../lib/addresses";
 
-/** Wire shape of a persisted log row (spec `RunLog`); `createdAt` is an ISO string. */
-type RunLogEntry = components["schemas"]["RunLog"];
-
 const RUN_DETAIL_TABS = ["overview", "journal", "results"] as const;
 type RunDetailTab = (typeof RUN_DETAIL_TABS)[number];
 
 /**
  * One body per run: a re-run leaves for another run, and the form it came from must not follow it.
- * Its logs, memory and actions are read in the run's own space (`ResourceReadSpace`).
+ * Its transcript, memory and actions are read in the run's own space (`ResourceReadSpace`).
  */
 export function RunDetailPage() {
   const { runId = "" } = useParams<{ runId: string }>();
@@ -99,18 +95,14 @@ function RunDetailBody() {
   const [tab, setTab] = useTabWithHash(RUN_DETAIL_TABS, "overview");
   const { data: run, error } = runQuery;
   const runNumber = run?.runNumber ?? stateNumber;
-  const requestedJournalFilter = new URLSearchParams(location.search).get("journalFilter");
-  const journalFilter: JournalOverviewFilter | undefined =
-    requestedJournalFilter === "tools" ||
-    requestedJournalFilter === "warnings" ||
-    requestedJournalFilter === "errors"
-      ? requestedJournalFilter
-      : undefined;
+  const journalFilter = parseJournalFilter(
+    new URLSearchParams(location.search).get(JOURNAL_FILTER_PARAM),
+  );
   // A tab of this run, the journal on `filter`; the rest of the query stays.
-  const openTab = (hash: "#journal" | "#results", filter?: JournalOverviewFilter) => {
+  const openTab = (hash: "#journal" | "#results", filter?: TranscriptFilter) => {
     const search = new URLSearchParams(location.search);
-    if (filter) search.set("journalFilter", filter);
-    else search.delete("journalFilter");
+    if (filter) search.set(JOURNAL_FILTER_PARAM, filter);
+    else search.delete(JOURNAL_FILTER_PARAM);
     navigate({ pathname: location.pathname, search: searchOf(search), hash });
   };
 
@@ -119,32 +111,25 @@ function RunDetailBody() {
   // `run?.status` is sufficient — no local mirror needed.
   const status = run?.status;
   const isRunning = !!status && (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
-  const isTerminal = !!status && !isRunning;
 
-  const logsQuery = useRunLogs(runId);
-  const { data: logs } = logsQuery;
+  const transcript = useRunTranscriptIn(runId, spaceId);
+  const transcriptLoading = transcript.status === "loading";
+  useRefreshOnPublishedFiles(transcript, runId, spaceId);
 
   const qc = useQueryClient();
 
   const markRead = useMarkRunRead();
 
-  // Mark the run read when viewing it terminal, and refetch the
-  // run's logs. Keyed on `status`: the SSE run patch carries `status` (see
-  // `runUpdateToRunPatch`), so a run that finalizes while the page is open acts
-  // the moment status flips terminal. Idempotent server-side (no-op for a
-  // non-recipient / already-read), and `status` is stable once terminal so the
-  // effect does not re-fire on subsequent renders.
-  //
-  // Why the log refetch is a separate call rather than a consequence of the
-  // global invalidation: see `invalidateRunLogs`. It cannot loop — the effect
-  // depends on `status`/`runId`, never on the logs it refetches.
+  // Mark the run read when viewing it terminal. Keyed on `status`: the SSE run patch carries
+  // `status` (see `runUpdateToRunPatch`), so a run that finalizes while the page is open acts
+  // the moment status flips terminal. Idempotent server-side (no-op for a non-recipient /
+  // already-read), and `status` is stable once terminal so the effect does not re-fire.
   useEffect(() => {
     const terminal = !!status && !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
     if (run && runId && terminal) {
       markRead.mutate({
         params: { path: { id: runId }, header: scopeHeader({ spaceId: run.spaceId }) },
       });
-      void invalidateRunLogs(qc, orgId, spaceId, runId);
     }
   }, [status, runId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -152,16 +137,16 @@ function RunDetailBody() {
   const launcher = useRunLauncher(packageId);
   const cancelRun = useCancelRun();
   const [rerunRequested, setRerunRequested] = useState(false);
-  const { historicalLogs, structuredOutput, turnRows } = useMemo(() => {
-    if (!logs) {
-      return { historicalLogs: [], structuredOutput: null, turnRows: [] };
-    }
-    const { entries, output } = buildLogEntries(logs, { isRunTerminal: isTerminal });
-    // Turn breadcrumbs are filtered OUT of the log stream by `buildLogEntries`
-    // and projected here into the per-turn table instead (`TurnsTable` in
-    // `run-detail/run-turns-detail.tsx`, opened from the overview's Usage card).
-    return { historicalLogs: entries, structuredOutput: output, turnRows: buildTurnRows(logs) };
-  }, [logs, isTerminal]);
+  const { structuredOutput, turnRows, journalCounts } = useMemo(
+    () => ({
+      structuredOutput: transcriptOutput(transcript.entries),
+      turnRows: runTurnRows(transcript.entries),
+      journalCounts: transcriptCounts(
+        transcriptItems(transcript.entries, [], { running: isRunning }),
+      ),
+    }),
+    [transcript.entries, isRunning],
+  );
 
   // `EnrichedRun.result` mirrors the jsonb column as `unknown`; the generated
   // OpenAPI schema is the authority on its shape, so narrow to that rather
@@ -171,9 +156,8 @@ function RunDetailBody() {
   const finalOutput =
     structuredOutput || (execResult?.output as Record<string, unknown> | undefined) || null;
   const hasOutput = !!finalOutput && Object.keys(finalOutput).length > 0;
-  const allLogs = historicalLogs;
-  const modelFallback = useMemo(() => findModelFallback(logs), [logs]);
-  const errorReason = useMemo(() => findRunErrorReason(logs), [logs]);
+  const modelFallback = useMemo(() => findModelFallback(transcript.entries), [transcript.entries]);
+  const errorReason = useMemo(() => findRunErrorReason(transcript.entries), [transcript.entries]);
   // Run-level memory rows (only those touched during this run).
   const { data: runMemories, isLoading: memoriesLoading } = useRunMemories(packageId, runId);
   const { data: runPinned, isLoading: pinnedLoading } = useRunPinned(packageId, runId);
@@ -182,48 +166,12 @@ function RunDetailBody() {
   const hasRunMemory = runMemoryCount > 0;
   const hasDurableResults = hasOutput || (run?.file_counts.output ?? 0) > 0 || hasRunMemory;
 
-  // Per-run SSE for log inserts + live metric updates. Status patches
+  // Per-run SSE for live metric updates. Status patches
   // come from `useGlobalRunSync` (mounted in the Work shell), which writes
   // directly into the same `["run", orgId, spaceId, runId]`
   // cache key. Terminal-status refetch is also already triggered
   // globally via `invalidateRunAndNotificationQueries`.
   useRunRealtime(isRunning ? runId : null, {
-    onNewLog: useCallback(
-      (newLog: RunLogEvent) => {
-        // `newLog` is runtime-validated by `runLogEventSchema`. Type the patch
-        // against the wire `RunLog` (spec) so this writer and `useRunLogs` agree
-        // on the element type of the shared `runKeys.logs` cache. Spread carries
-        // the matching fields (id/createdAt are ISO strings on both).
-        //
-        // `data` needs a localized narrow, but NOT because the frame is empty:
-        // `use-realtime.ts` opens this stream with `verbose=true`, the flag that
-        // makes `routes/realtime.ts` send `evt.data` rather than
-        // `stripPayload(evt)`, so payloads arrive populated. The cast bridges a
-        // generated-type mismatch: the spec declares `data` as a bare object, so
-        // `schema.d.ts` emits `Record<string, never> | null`.
-        const entry: RunLogEntry = {
-          ...newLog,
-          data: (newLog.data ?? null) as RunLogEntry["data"],
-        };
-        qc.setQueryData<RunLogEntry[]>(runKeys.logs(orgId, spaceId, runId), (prev) => {
-          if (!prev) return [entry];
-          if (prev.some((l) => l.id === entry.id)) return prev;
-          return [...prev, entry];
-        });
-        // A published file arrives as a `type='result' event='file'`
-        // log frame — invalidate the run's files list (the tab body), the
-        // run itself (its `file_counts` drives the tab badge) and the org
-        // storage total those new bytes just moved, without a dedicated SSE
-        // channel. `isPublishedFileLogEvent` tests membership of the set the
-        // sink's own tag is built from — it carries no legacy spelling.
-        if (entry.type === "result" && isPublishedFileLogEvent(entry.event)) {
-          void invalidatePaths(qc, ["/api/files"]);
-          void qc.invalidateQueries({ queryKey: runKeys.detail(orgId, spaceId, runId) });
-          void invalidateOrgDetail(qc);
-        }
-      },
-      [qc, orgId, spaceId, runId],
-    ),
     onMetric: useCallback(
       (metric: RunMetricEvent) => {
         // Patch the cached run row with the running token usage + cost
@@ -382,10 +330,10 @@ function RunDetailBody() {
           <RunSnapshotInspector
             run={enrichedRun}
             turns={turnRows}
-            logs={allLogs}
+            journalCounts={journalCounts}
             structuredOutput={finalOutput}
             memoryChangeCount={runMemoryCount}
-            logsLoading={logsQuery.isLoading}
+            journalLoading={transcriptLoading}
             memoryLoading={memoryLoading}
             modelFallback={modelFallback}
             errorReason={errorReason}
@@ -396,9 +344,9 @@ function RunDetailBody() {
 
         <DetailTabPanel value="journal">
           <RunExecutionView
+            key={journalFilter ?? "all"}
             run={enrichedRun}
-            logs={allLogs}
-            logsLoading={logsQuery.isLoading}
+            transcript={transcript}
             initialFilter={journalFilter}
             headerActions={
               run.status === "success" && hasDurableResults ? (
@@ -418,7 +366,7 @@ function RunDetailBody() {
             output={finalOutput}
             hasRunMemory={hasRunMemory}
             isRunning={isRunning}
-            outputLoading={logsQuery.isLoading}
+            outputLoading={transcriptLoading}
             memoryLoading={memoryLoading}
           />
         </DetailTabPanel>

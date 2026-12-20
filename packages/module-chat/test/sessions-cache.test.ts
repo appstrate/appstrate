@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, skipToken } from "@tanstack/react-query";
 import {
   dropSessionFromLists,
-  historyQueryKey,
+  sessionQuery,
   sessionQueryKey,
-  sessionSeedQuery,
   sessionsQueryKey,
   SESSIONS_QUERY_KEY,
   startTurnRow,
@@ -133,10 +132,9 @@ describe("a turn starting, in the open filter's list", () => {
   });
 });
 
-describe("a conversation's seed", () => {
+describe("a conversation's read", () => {
   const history: SessionHistory = {
     ...row("chs_1"),
-    messages: [],
     skills: {
       skillDiscovery: true,
       pins: [{ id: "@acme/tone", status: "injected", chars: 120 }],
@@ -145,30 +143,33 @@ describe("a conversation's seed", () => {
     createdAt: "",
   };
 
-  it("is keyed apart from the list prefix and the conversation's own entry, which signals refetch", () => {
-    const key = historyQueryKey("org_1", "chs_1");
-    expect(key.slice(0, 2)).not.toEqual([...SESSIONS_QUERY_KEY]);
-    expect(key[0]).not.toBe("get");
+  it("is keyed as the host's typed client keys the conversation, apart from the list prefix", () => {
+    const { queryKey } = sessionQuery(transportOver(requestAnswering()), "chs_1");
+    expect([...queryKey]).toEqual([...sessionQueryKey("org_1", "chs_1")]);
+    expect(queryKey.slice(0, 2)).not.toEqual([...SESSIONS_QUERY_KEY]);
+    expect(queryKey[0]).toBe("get");
   });
 
-  it("reads through the conversation's entry: held there, it costs no request", async () => {
+  it("is held there: a conversation already read costs no request", async () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData(sessionQueryKey("org_1", "chs_1"), history);
     const request = requestAnswering();
-    const seed = await queryClient.fetchQuery(
-      sessionSeedQuery(queryClient, transportOver(request), "chs_1"),
-    );
-    expect(seed).toEqual({ messages: [] });
+    const read = await queryClient.fetchQuery(sessionQuery(transportOver(request), "chs_1"));
+    expect(read).toBe(history);
     expect(request.calls).toHaveLength(0);
   });
 
   it("is null for a conversation the caller does not have", async () => {
     const queryClient = new QueryClient();
     const request = requestAnswering(() => new Response(null, { status: 404 }));
-    const seed = await queryClient.fetchQuery(
-      sessionSeedQuery(queryClient, transportOver(request), "chs_gone"),
-    );
-    expect(seed).toBeNull();
+    const read = await queryClient.fetchQuery(sessionQuery(transportOver(request), "chs_gone"));
+    expect(read).toBeNull();
     expect(request.calls.map((c) => c.path)).toEqual(["/api/orgs/org_1/chat/sessions/chs_gone"]);
+  });
+
+  it("reads nothing without a conversation or a transport", () => {
+    const request = requestAnswering();
+    expect(sessionQuery(transportOver(request), null).queryFn).toBe(skipToken);
+    expect(sessionQuery(null, "chs_1").queryFn).toBe(skipToken);
   });
 });

@@ -246,8 +246,8 @@ export function localIntegrationManifest(opts: {
 
 /**
  * Build an AFPS integration manifest with a `remote` source (Streamable
- * HTTP MCP). `source.remote = { url, transport }`; the sidecar opens an HTTP
- * MCP client rather than spawning a runner.
+ * HTTP MCP). `source.remote = { url, transport }`; the run's loop opens an
+ * HTTP MCP client rather than spawning a runner.
  */
 export function remoteIntegrationManifest(opts: {
   name: string;

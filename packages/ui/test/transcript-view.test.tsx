@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import {
+  blockIndexOfEntry,
+  transcriptBlocks,
+  transcriptItems,
+} from "../src/transcript/transcript-rows.ts";
+import { TranscriptMarkdownContext } from "../src/transcript/transcript-markdown.ts";
+import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
+import { scrollPlan } from "../src/transcript/transcript-scroll.ts";
+import { TranscriptView } from "../src/transcript/transcript-view.tsx";
+
+const entries: PublicTranscriptEntry[] = [
+  {
+    id: "1",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "user",
+    parts: [{ type: "text", content: "Summarize" }],
+  },
+  {
+    id: "2",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "tool_call", id: "c1", name: "search", arguments: { q: "x" } }],
+  },
+  {
+    id: "3",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "tool",
+    parts: [{ type: "tool_call_response", id: "c1", response: "boom", is_error: true }],
+  },
+  { id: "4", turn_id: "trn_1", kind: "step", type: "runtime_ready", level: "info", data: {} },
+  {
+    id: "5",
+    turn_id: "trn_1",
+    kind: "step",
+    type: "retry",
+    level: "info",
+    data: { message: "hello" },
+  },
+  {
+    id: "6",
+    turn_id: "trn_1",
+    kind: "step",
+    type: "error",
+    level: "error",
+    data: { message: "quota" },
+  },
+  {
+    id: "7",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "text", content: "Done." }],
+  },
+];
+
+const t = (key: string, params?: Record<string, string | number>) =>
+  params?.count === undefined ? key : `${key}:${params.count}`;
+
+function render(props: Partial<Parameters<typeof TranscriptView>[0]> = {}, fold = true) {
+  const blocks = transcriptBlocks(transcriptItems(entries, [], { running: false }), { fold });
+  return renderToStaticMarkup(
+    <TranscriptTextContext value={{ t, locale: "en" }}>
+      <TranscriptView
+        blocks={blocks}
+        open={{}}
+        onOpenChange={() => {}}
+        running={false}
+        aria-label="Journal"
+        {...props}
+      />
+    </TranscriptTextContext>,
+  );
+}
+
+describe("TranscriptView", () => {
+  it("draws messages, a failed activity, a folded group of system steps and an error", () => {
+    const html = render();
+    expect(html).toContain('role="log"');
+    expect(html).toContain("Summarize");
+    expect(html).toContain("Done.");
+    expect(html).toContain("tool.actions.done:1");
+    expect(html).toContain("tool.reads.failed:1");
+    expect(html).toContain("transcript.steps:2");
+    expect(html).toContain("transcript.step.error");
+    expect(html).toContain("quota");
+    // Folded: the group's lines are not drawn until it opens.
+    expect(html).not.toContain("hello");
+  });
+
+  it("opens the block holding the linked entry and marks its line", () => {
+    const html = render({ focusEntryId: "5" });
+    expect(html).toContain("hello");
+    expect(html).toContain('data-entry-id="5"');
+    expect(html).toContain("bg-accent/60");
+  });
+
+  it("draws what the agent told its user whole, as its text, outside any group", () => {
+    const told: PublicTranscriptEntry[] = [
+      { id: "1", turn_id: "trn_1", kind: "step", type: "runtime_ready", level: "info", data: {} },
+      {
+        id: "2",
+        turn_id: "trn_1",
+        kind: "step",
+        type: "log",
+        level: "info",
+        data: { message: "Starting: **drafting** the speech.\nSecond line." },
+      },
+      {
+        id: "3",
+        turn_id: "trn_1",
+        kind: "step",
+        type: "log",
+        level: "error",
+        data: { message: "The source is down." },
+      },
+    ];
+    const blocks = transcriptBlocks(transcriptItems(told, [], { running: false }), { fold: true });
+    const view = (markdown?: (text: string) => React.ReactNode) => {
+      const log = (
+        <TranscriptView
+          blocks={blocks}
+          open={{}}
+          onOpenChange={() => {}}
+          running={false}
+          aria-label="Journal"
+        />
+      );
+      return renderToStaticMarkup(
+        <TranscriptTextContext value={{ t, locale: "en" }}>
+          {markdown ? (
+            <TranscriptMarkdownContext value={markdown}>{log}</TranscriptMarkdownContext>
+          ) : (
+            log
+          )}
+        </TranscriptTextContext>,
+      );
+    };
+    const plain = view();
+    // No group, no cut: both messages are on screen with nothing opened.
+    expect(plain).not.toContain("transcript.steps");
+    expect(plain).toContain("whitespace-pre-wrap");
+    expect(plain).toContain("Second line.");
+    expect(plain).toContain("The source is down.");
+    expect(plain).toContain("text-destructive");
+    expect(view((text) => <div data-markdown="">{text}</div>)).toContain(
+      '<div data-markdown="">Starting: **drafting** the speech.',
+    );
+  });
+
+  it("draws every line flat when nothing folds, with each line's actions", () => {
+    const html = render({ itemActions: (item) => <button>{`inspect ${item.id}`}</button> }, false);
+    expect(html).toContain("hello");
+    expect(html).toContain("inspect 5");
+    expect(html).toContain("inspect tool:c1");
+  });
+
+  it("draws a run's system instructions as one folded line, opening to their text", () => {
+    const system: PublicTranscriptEntry = {
+      id: "0",
+      turn_id: "trn_1",
+      kind: "message",
+      role: "system",
+      parts: [{ type: "text", content: "## System\nYou are an agent." }],
+    };
+    const blocks = transcriptBlocks(transcriptItems([system, ...entries], [], { running: false }), {
+      fold: true,
+    });
+    const view = (open: Record<string, boolean>, markdown?: (text: string) => React.ReactNode) => {
+      const log = (
+        <TranscriptView
+          blocks={blocks}
+          open={open}
+          onOpenChange={() => {}}
+          running={false}
+          aria-label="Journal"
+        />
+      );
+      return renderToStaticMarkup(
+        <TranscriptTextContext value={{ t, locale: "en" }}>
+          {markdown ? (
+            <TranscriptMarkdownContext value={markdown}>{log}</TranscriptMarkdownContext>
+          ) : (
+            log
+          )}
+        </TranscriptTextContext>,
+      );
+    };
+    expect(blocks[0]).toMatchObject({ kind: "message", role: "system" });
+    const folded = view({});
+    expect(folded).toContain("transcript.system.label");
+    expect(folded).toContain('aria-expanded="false"');
+    expect(folded).not.toContain("You are an agent.");
+    expect(view({ "0": true })).toContain("You are an agent.");
+    expect(view({ "0": true }, (text) => <div data-markdown="">{text}</div>)).toContain(
+      '<div data-markdown="">## System',
+    );
+  });
+
+  it("finds the block of an entry, a response by its call's block", () => {
+    const blocks = transcriptBlocks(transcriptItems(entries, [], { running: false }), {
+      fold: true,
+    });
+    expect(blockIndexOfEntry(blocks, "3")).toBe(blockIndexOfEntry(blocks, "2"));
+    expect(blockIndexOfEntry(blocks, "nope")).toBe(-1);
+  });
+});
+
+describe("scrollPlan", () => {
+  const blocks = transcriptBlocks(transcriptItems(entries, [], { running: false }), { fold: true });
+  const none = { positionedOn: null, followTail: false };
+  const anchor = (id: string) => ({ to: "anchor", index: blockIndexOfEntry(blocks, id) });
+
+  it("goes to the entry a link names, wherever the page it came with put it", () => {
+    expect(scrollPlan({ blocks, anchorEntryId: "7", ...none })).toEqual({
+      move: anchor("7"),
+      positionedOn: "7",
+    });
+    // Blocks of the first page only: the entry is not held, nothing moves yet.
+    expect(scrollPlan({ blocks: blocks.slice(0, 1), anchorEntryId: "7", ...none })).toEqual({
+      move: null,
+      positionedOn: null,
+    });
+  });
+
+  it("positions once per link, and again when the link changes", () => {
+    expect(
+      scrollPlan({ blocks, anchorEntryId: "7", positionedOn: "7", followTail: false }).move,
+    ).toBeNull();
+    expect(
+      scrollPlan({ blocks, anchorEntryId: "1", positionedOn: "7", followTail: false }).move,
+    ).toEqual(anchor("1"));
+  });
+
+  it("forgets the link once none is followed, so following it again repositions", () => {
+    const left = scrollPlan({ blocks, anchorEntryId: null, positionedOn: "7", followTail: false });
+    expect(left).toEqual({ move: null, positionedOn: null });
+    expect(scrollPlan({ blocks, anchorEntryId: "7", ...left, followTail: false }).move).toEqual(
+      anchor("7"),
+    );
+  });
+
+  it("follows the tail only when no link is waiting to be positioned", () => {
+    expect(
+      scrollPlan({ blocks, anchorEntryId: null, positionedOn: null, followTail: true }).move,
+    ).toEqual({ to: "tail" });
+    expect(
+      scrollPlan({ blocks, anchorEntryId: "7", positionedOn: null, followTail: true }).move,
+    ).toEqual(anchor("7"));
+    expect(
+      scrollPlan({ blocks: [], anchorEntryId: null, ...none, followTail: true }).move,
+    ).toBeNull();
+  });
+});

@@ -4,14 +4,14 @@
  * Spawn resolver — the `api_upload` companion tool (issue #881).
  *
  * An api_call auth that declares `_meta["dev.appstrate/api"].auths.<key>
- * .upload_protocols` also exposes an `api_upload` tool: the sidecar advertises
- * it (`makeApiUploadTool`) and the agent-side Pi extension drives it, chunk by
- * chunk, through the sibling `api_call` tool.
+ * .upload_protocols` also exposes an `api_upload` tool: a run's loop advertises
+ * it (`apiUploadToolDescriptor`) and drives it, chunk by chunk, through the
+ * sibling `api_call` tool.
  *
  * Because the upload orchestration dispatches through `api_call`, the two are
  * granted as a pair — selecting either name yields both. Verifies that:
  *  - a selection naming only `api_call` still plumbs `uploadProtocols`
- *    (so the sidecar advertises `api_upload`);
+ *    (so `api_upload` is advertised);
  *  - a selection naming only `api_upload` grants the api_call capability too;
  *  - naming both yields exactly one api_call spec (no duplicate);
  *  - `tools: []` grants neither;
@@ -126,7 +126,7 @@ describe("resolveIntegrationSpawns — api_upload companion (#881)", () => {
     ctx = await createTestContext({ orgSlug: "orga" });
   });
 
-  it("selecting api_call plumbs uploadProtocols so the sidecar advertises api_upload", async () => {
+  it("selecting api_call plumbs uploadProtocols so api_upload is advertised", async () => {
     const spec = await seedAndResolve(ctx, { uploadProtocols: PROTOCOLS, tools: ["api_call"] });
     expect(spec.apiCalls).toBeDefined();
     expect(spec.apiCalls!).toHaveLength(1);

@@ -35,6 +35,7 @@ import {
 import type { ProblemDetail } from "@appstrate/core/api-errors";
 import type { ToolDescriptorReduction } from "@appstrate/mcp-transport";
 import { ApiError, notFound } from "../../lib/errors.ts";
+import { integrationIdentity, type IntegrationIdentity } from "../tool-presentation.ts";
 import { logger } from "../../lib/logger.ts";
 import type { ProxyConnectionStatus } from "../integration-connections.ts";
 import {
@@ -58,6 +59,7 @@ import {
   listingDeadline,
   listRemoteTools,
   offeredRemoteToolNames,
+  withheldToolRefusal,
   withConnectOffers,
   type RemoteToolCatalog,
   type RemoteToolsCaller,
@@ -96,12 +98,6 @@ interface RemoteTool extends ToolBase {
 
 export type IntegrationTool = ApiCallTool | RemoteTool;
 
-interface ListedIntegrationIdentity {
-  integration_package_id: string;
-  display_name: string;
-  icon?: string;
-}
-
 interface UnlistedIntegration {
   integration_package_id: string;
   refusal: ProblemDetail;
@@ -127,7 +123,7 @@ interface PendingApproval {
 export interface IntegrationToolListing {
   tools: IntegrationTool[];
   /** The integrations of `tools`, once each. */
-  integrations: ListedIntegrationIdentity[];
+  integrations: IntegrationIdentity[];
   connections: ConnectionOutsideRun[];
   /** The integrations active here that the caller has no usable connection of. */
   not_ready: IntegrationOutsideRun[];
@@ -483,6 +479,24 @@ async function remoteTools(
     return [remoteTool(name, upstream, !catalog.listed)];
   });
   const named = query.name;
+  const withheld =
+    named === undefined || shown.has(named)
+      ? undefined
+      : catalog.withheld.find((tool) => remoteToolName(namespace, tool.name) === named);
+  if (withheld) {
+    // A tool the organization approved, withheld by the listing: refused as the REST door refuses it.
+    return { refused: withheldToolRefusal({ scope: caller.scope, integrationId }, withheld) };
+  }
+  if (named !== undefined && !catalog.listed && !shown.has(named)) {
+    // A tool holding an approval is judged on the listing: unread, it is refused as the REST door
+    // refuses it, never left unknown.
+    const pinned = exposeRemoteTools(integrationId, namespace, [
+      ...unblockedApprovedToolNames(policy),
+    ]).get(named);
+    if (pinned !== undefined) {
+      return { refused: catalogUnavailable(integrationId, pinned, catalog.listingFailure) };
+    }
+  }
   if (
     named !== undefined &&
     !catalog.listed &&
@@ -579,16 +593,10 @@ export async function listIntegrationTools(
     const ids = new Set(tools.map((tool) => tool.integration_package_id));
     return reachable.filter((c) => ids.has(c.integration_package_id));
   };
-  const identitiesOf = (tools: IntegrationTool[]): ListedIntegrationIdentity[] =>
-    [...new Set(tools.map((tool) => tool.integration_package_id))].map((id) => {
-      const manifest = manifests.get(id)!;
-      // AFPS allows an empty `display_name`.
-      return {
-        integration_package_id: id,
-        display_name: manifest.display_name || manifest.name,
-        ...(typeof manifest.icon === "string" && manifest.icon ? { icon: manifest.icon } : {}),
-      };
-    });
+  const identitiesOf = (tools: IntegrationTool[]): IntegrationIdentity[] =>
+    [...new Set(tools.map((tool) => tool.integration_package_id))].map((id) =>
+      integrationIdentity(id, manifests.get(id)!),
+    );
   const httpMatch = named([...httpTools.values()].flat());
   if (query.name !== undefined && httpMatch.length > 0) {
     return {

@@ -2,8 +2,8 @@
 
 /**
  * In-flight chat turn registry. A "turn" promise resolves once the assistant
- * message has been persisted (the server-side, connection-independent task in
- * finalize-stream.ts). On graceful shutdown the module awaits these so a deploy
+ * entries are stored and the conversation released (the server-side, connection-independent task
+ * in `chat-stream.ts`), its title included. On graceful shutdown the module awaits these so a deploy
  * or restart does not drop a reply that was mid-generation — bounded by a
  * timeout so a wedged turn cannot block shutdown indefinitely.
  */
