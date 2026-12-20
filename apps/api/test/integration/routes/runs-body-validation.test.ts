@@ -84,6 +84,10 @@ describe("POST /api/agents/:scope/:name/run — body validation", () => {
     await expectRejectedField(res, "config");
   });
 
+  it("rejects proxyId, `none` included: a run does not choose its egress route", async () => {
+    await expectRejectedField(await post({ input: {}, proxyId: "none" }), "proxyId");
+  });
+
   it("rejects a malformed JSON body with 400 instead of launching without input", async () => {
     // The one refusal on this surface that is NOT `validation_failed`: the body
     // never reaches the schema, so `readJsonBody` answers `invalid_request` with
@@ -242,6 +246,11 @@ describe("POST /api/runs/inline/validate — body validation", () => {
   it("rejects an unknown field with 400", async () => {
     const res = await post({ manifest: validManifest(), prompt: "do", nope: 1 });
     await expectRejectedField(res, "nope");
+  });
+
+  it("rejects proxyId, `none` included: an inline run does not choose its egress route", async () => {
+    const res = await post({ manifest: validManifest(), prompt: "do", proxyId: "none" });
+    await expectRejectedField(res, "proxyId");
   });
 
   it("rejects dependency_overrides — accepted and silently ignored before #1187", async () => {

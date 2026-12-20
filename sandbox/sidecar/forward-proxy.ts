@@ -33,7 +33,7 @@ const UPSTREAM_CONNECT_REPLY_TIMEOUT_MS = 30_000;
 /**
  * One runner's forward proxy (a spec declaring `network: "proxy"`): its own listener, admitting
  * that runner alone, refusing every internal address (the platform API included), and chaining
- * through the run's upstream proxy when one is set.
+ * through the instance's upstream proxy (`PROXY_URL`) when one is set.
  */
 interface ForwardProxyDeps {
   /** The instance's `PROXY_URL`: every target leaves through it, no direct fallback. */

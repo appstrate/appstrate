@@ -61,16 +61,11 @@ function closer(server: HttpServer, sockets: Set<Socket>): () => Promise<void> {
     });
 }
 
-/** With `refuseAfter`, the witness answers 407 to every request once it has relayed that many. */
-export async function startWitnessProxy(
-  opts: { mode?: WitnessMode; refuseAfter?: number } = {},
-): Promise<WitnessProxy> {
+export async function startWitnessProxy(opts: { mode?: WitnessMode } = {}): Promise<WitnessProxy> {
   const mode = opts.mode ?? "relay";
   const requests: WitnessRequest[] = [];
-  let relayed = 0;
   const admits = (proxyAuthorization: string | undefined) =>
-    proxyAuthorization === WITNESS_AUTHORIZATION &&
-    (opts.refuseAfter === undefined || relayed++ < opts.refuseAfter);
+    proxyAuthorization === WITNESS_AUTHORIZATION;
   const sockets = new Set<Socket>();
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -155,14 +150,14 @@ export interface RecordingTarget {
   close(): Promise<void>;
 }
 
-/** An HTTP server answering `target:<path>` with `status` and counting every connection. */
-export async function startRecordingTarget(status = 200): Promise<RecordingTarget> {
+/** An HTTP server answering `target:<path>` and counting every connection. */
+export async function startRecordingTarget(): Promise<RecordingTarget> {
   const hits: string[] = [];
   const sockets = new Set<Socket>();
   let connections = 0;
   const server = createServer((req, res) => {
     hits.push(req.url ?? "");
-    res.writeHead(status, { "Content-Type": "text/plain" });
+    res.writeHead(200, { "Content-Type": "text/plain" });
     res.end(`target:${req.url}`);
   });
   server.on("connection", (socket: Socket) => {

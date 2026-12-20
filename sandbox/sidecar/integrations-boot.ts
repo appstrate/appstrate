@@ -662,9 +662,10 @@ async function startLocalIntegration(params: {
     });
   } else if (spec.network === "proxy") {
     // A runner the platform lets out (`network: "proxy"`, system packages only) gets a forward
-    // proxy of its own: any public destination, chained to the run's upstream proxy when there is
-    // one, every internal address refused (private and link-local ranges, metadata, this
-    // sidecar's listeners, the platform API too), names resolved and pinned against rebinding.
+    // proxy of its own: any public destination, every internal address refused (private and
+    // link-local ranges, metadata, this sidecar's listeners, the platform API too). Direct, it
+    // resolves names and pins them against rebinding; chained to the instance's upstream proxy
+    // (`PROXY_URL`), that proxy resolves them.
     // It admits this runner and nobody else, and its port is never published.
     const forward = createForwardProxy({
       upstreamProxy: params.upstreamProxy ?? null,

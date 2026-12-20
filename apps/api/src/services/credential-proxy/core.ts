@@ -587,7 +587,6 @@ export function bodyReadError(
   return new ProxyCallError(upstream, upstreamFailureDetail(redactedHost, upstream), connectionId);
 }
 
-/** `fetchApiCall`'s refusals and transport faults, as the proxy's typed errors. */
 /** Bun's `proxy` option for `upstream`: its origin, the credentials as a header. */
 function bunFetchProxy(upstream: UpstreamProxy): NonNullable<BunFetchRequestInit["proxy"]> {
   return upstream.authorization
@@ -616,6 +615,7 @@ function refusing407(transport: typeof fetch, upstream: UpstreamProxy): typeof f
   return Object.assign(refusing, { preconnect: transport.preconnect });
 }
 
+/** `fetchApiCall`'s refusals and transport faults, as the proxy's typed errors. */
 function toProxyCallError(
   err: unknown,
   integrationId: string,

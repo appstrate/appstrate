@@ -78,11 +78,11 @@ whole organization, and it blocks deletion whatever the space.
 
 ### 4.2 By type
 
-| Type        | Organization                                                                                   | Space                                                                                                        |
-| ----------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Agent       | definition (identity, schema, skills, integrations); default settings (`org_package_settings`) | own settings (`space_packages`: model, proxy, run size, inputs), pinned connections, schedules, runs, memory |
-| Skill       | everything                                                                                     | only « active here »                                                                                         |
-| Integration | definition (identity, source, auth methods), scope sets, tool list                             | connections, the space's default, pins, blocked or approved tools, connection requests                       |
+| Type        | Organization                                                                                   | Space                                                                                                 |
+| ----------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Agent       | definition (identity, schema, skills, integrations); default settings (`org_package_settings`) | own settings (`space_packages`: model, run size, inputs), pinned connections, schedules, runs, memory |
+| Skill       | everything                                                                                     | only « active here »                                                                                  |
+| Integration | definition (identity, source, auth methods), scope sets, tool list                             | connections, the space's default, pins, blocked or approved tools, connection requests                |
 
 ### 4.3 Other resources
 
@@ -251,7 +251,7 @@ agent without leaving the sheet.
 
 Tabs: Aperçu · Runs · Mémoire · **Configuration**.
 
-Configuration holds what is set in a space: model, proxy, run size, inputs, connections,
+Configuration holds what is set in a space: model, run size, inputs, connections,
 schedules. A section with nothing to configure is not shown: connections when the agent declares
 no integration, inputs when it declares no input. Under `all` these sections edit the organization
 level.

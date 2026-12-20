@@ -53,8 +53,9 @@ export const organizations = pgTable(
     // and ignored by the resolver (it falls through to the cascade).
     defaultModelId: text("default_model_id"),
     /**
-     * RETIRED — a run takes the instance's `PROXY_URL`. Only
-     * `scripts/migration/0075-retire-run-proxy-selection.ts` reads it; the follow-up release drops it.
+     * RETIRED — a run takes the instance's `PROXY_URL`. Read only by
+     * `scripts/migration/0075-retire-run-proxy-selection.ts` and the boot guard's `0075` entry; the
+     * follow-up release drops it.
      */
     defaultProxyId: text("default_proxy_id"),
     // Running total of durable file bytes stored by this org. Maintained
@@ -240,8 +241,9 @@ export const apiKeys = pgTable(
 );
 
 /**
- * RETIRED — a run takes the instance's `PROXY_URL`. Only
- * `scripts/migration/0075-retire-run-proxy-selection.ts` reads it; the follow-up release drops it.
+ * RETIRED — a run takes the instance's `PROXY_URL`. Read only by
+ * `scripts/migration/0075-retire-run-proxy-selection.ts` and the boot guard's `0075` entry; the
+ * follow-up release drops it.
  */
 export const orgProxies = pgTable(
   "org_proxies",

@@ -1275,6 +1275,28 @@ describe("POST /api/runs/remote — kind: registry", () => {
     expect(ephemerals).toHaveLength(0);
   });
 
+  it.each([
+    ["registry", () => ({ kind: "registry", packageId: "@acme/briefing", stage: "published" })],
+    ["inline", () => ({ kind: "inline", manifest: publishedManifest("0.0.1"), prompt: PROMPT })],
+  ])(
+    "rejects `source.proxyId` on the %s shape, `none` included: a run does not choose its egress route",
+    async (_shape, source) => {
+      await seedPublishedAgent(ctx, "1.2.3");
+
+      const res = await post({
+        source: { ...source(), proxyId: "none" },
+        spaceId: ctx.defaultSpaceId,
+        input: {},
+      });
+
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { code?: string; detail?: string };
+      expect(body.code).toBe("validation_failed");
+      expect(body.detail).toContain("proxyId");
+      expect(await db.select({ id: runs.id }).from(runs)).toHaveLength(0);
+    },
+  );
+
   it("carries an author default into the run the inline shape creates", async () => {
     // Regression: the inline preflight used to validate the RESOLVED input
     // and return the RAW body, so a required field satisfied only by a schema

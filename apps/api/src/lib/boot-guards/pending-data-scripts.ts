@@ -51,6 +51,9 @@ export interface RetiredProxyItem {
 /**
  * What `scripts/migration/0075-retire-run-proxy-selection.ts` retires, in its order, which it
  * imports: the `0075` entry counts exactly what the script clears. Deleted with that entry.
+ * `device_codes.scope` is not in it: `/device/code` stores the scope an anonymous caller posts, so
+ * counting it would let one request refuse the next boot, and the token exchange narrows it to
+ * the client's scopes.
  */
 export const RETIRED_RUN_PROXY_SELECTION: readonly RetiredProxyItem[] = [
   { table: "org_proxies", column: "id", kind: "rows", touch: false },
@@ -66,7 +69,6 @@ export const RETIRED_RUN_PROXY_SELECTION: readonly RetiredProxyItem[] = [
   { table: "oauth_access_tokens", column: "scopes", kind: "array", touch: false },
   { table: "space_roles", column: "permissions", kind: "array", touch: true },
   { table: "cli_refresh_tokens", column: "scope", kind: "delimited", touch: false },
-  { table: "device_codes", column: "scope", kind: "delimited", touch: false },
   { table: "audit_events", column: "after", kind: "audit-url", touch: false },
 ];
 

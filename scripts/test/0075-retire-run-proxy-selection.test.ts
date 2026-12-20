@@ -63,7 +63,7 @@ const RETIRED_SCHEMA_COLUMNS = [
   "space_packages.proxy_id",
 ].map((c) => ({ c }));
 /** `FIXTURE`'s rows the `0075` entry counts. */
-const PENDING = 24;
+const PENDING = 23;
 
 const USER = "usr_0075_owner";
 const ORG_A = "e0000000-0000-4000-8000-000000000075";
@@ -176,6 +176,7 @@ const FIXTURE = `
   INSERT INTO oauth_access_tokens (id, client_id, scopes) VALUES ('oat_0075', 'cli-0075', '{proxies:delete}');
   INSERT INTO cli_refresh_tokens (id, token_hash, user_id, client_id, family_id, scope, expires_at) VALUES
     ('crt_0075', 'th', '${USER}', 'cli-0075', 'fam', 'openid  proxies:read agents:read', now() + interval '1 day');
+  -- Left as is and never counted: an anonymous /device/code request writes such a row at will.
   INSERT INTO device_codes (id, device_code, user_code, expires_at, status, client_id, scope) VALUES
     ('dvc_0075', 'dc', 'UC-0075', now() + interval '1 day', 'pending', 'cli-0075', 'proxies:write openid');
   INSERT INTO audit_events (org_id, actor_type, actor_id, action, resource_type, resource_id, after) VALUES
@@ -254,7 +255,6 @@ function retired(before: Snapshot): Snapshot {
     oauth_refresh_tokens: [{ id: "ort_0075", scopes: ["openid"] }],
     oauth_access_tokens: [{ id: "oat_0075", scopes: [] }],
     cli_refresh_tokens: [{ id: "crt_0075", scope: "openid agents:read" }],
-    device_codes: [{ id: "dvc_0075", scope: "openid" }],
     audit_events: before.audit_events.map((row) => {
       const id = row.resource_id as string;
       return id in AUDIT_RETIRED ? { ...row, after: AUDIT_RETIRED[id] } : row;
@@ -392,7 +392,6 @@ describe("0075 — retire the run proxy selection", () => {
         "oauth_refresh_tokens.scopes",
         "oauth_access_tokens.scopes",
         "cli_refresh_tokens.scope",
-        "device_codes.scope",
       ].map((column) => `${column}: 1 row(s) hold proxies:read|proxies:write|proxies:delete`),
       "audit_events.after: 3 proxy.created|proxy.updated event(s) record a proxy url",
       "custom proxies: 3, default pointers: 2, organization-level selections: 1, space-level selections: 4, schedule overrides: 2 (1 enabled), api keys: 1, space roles: 1",
@@ -419,7 +418,6 @@ describe("0075 — retire the run proxy selection", () => {
       "  oauth_access_tokens.scopes: cleared in 1 row(s)",
       "  space_roles.permissions: cleared in 1 row(s)",
       "  cli_refresh_tokens.scope: cleared in 1 row(s)",
-      "  device_codes.scope: cleared in 1 row(s)",
       "  audit_events.after: url removed in 3 row(s)",
     ]);
     expect(applied).toContain(

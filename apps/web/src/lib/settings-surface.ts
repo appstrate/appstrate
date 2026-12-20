@@ -51,7 +51,7 @@ export const CATALOGUE_KIND_TITLE_KEY: Record<PackageType, string> = {
 
 /** The rows a rail's group holds before its entries are known. */
 export const SETTINGS_RAIL_ROWS: Record<RailScope, number> = {
-  organization: 6,
+  organization: 5,
   me: 3,
   account: 5,
 };

@@ -863,8 +863,9 @@ export const schedules = pgTable(
     modelIdOverride: text("model_id_override"),
     generationConfigOverride: jsonb("generation_config_override").$type<ModelGenerationSettings>(),
     /**
-     * RETIRED — a run takes the instance's `PROXY_URL`. Only
-     * `scripts/migration/0075-retire-run-proxy-selection.ts` reads it; the follow-up release drops it.
+     * RETIRED — a run takes the instance's `PROXY_URL`. Read only by
+     * `scripts/migration/0075-retire-run-proxy-selection.ts` and the boot guard's `0075` entry; the
+     * follow-up release drops it.
      */
     proxyIdOverride: text("proxy_id_override"),
     // Version pin. Either a literal label ("1.2.3") or a dist-tag

@@ -30,7 +30,13 @@
  * and the `url` key from those audit events' `after`, each `WHERE` exactly the condition it
  * removes; then verifies nothing is left, or rolls back. It takes no input, so the unattended
  * `appstrate-data-scripts` service may run it. It touches no run (`runs.proxy_label` is history,
- * the follow-up release drops it) and writes no `PROXY_URL`.
+ * the follow-up release drops it), no `device_codes.scope` (an anonymous `/device/code` request
+ * writes one at will, and the token exchange narrows it) and writes no `PROXY_URL`. Removing the
+ * `url` key is the one rewrite of an audit event's `after` (drizzle `0046` rules it out otherwise):
+ * the key held the proxy's URL as typed, credentials included, in clear.
+ *
+ * Rows: UNMEASURED. Record the counts of the release rehearsal on a production replica in the Log
+ * of scripts/migration/README.md.
  *
  * Exit: 0 nothing to retire; 1 something `--apply` would change is left (dry run), a
  * `SYSTEM_PROXIES` key (dry run), or a failure (an unusable `PROXY_URL` is one, dry run or

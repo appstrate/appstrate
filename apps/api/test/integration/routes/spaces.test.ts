@@ -23,6 +23,7 @@ import {
 } from "../../helpers/seed.ts";
 import { TEST_OAUTH_MODEL_ID, TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
 import { assertDbHas, assertDbMissing, expectProblem, getDbRow } from "../../helpers/assertions.ts";
+import { expectRejectedField } from "../../helpers/body-validation.ts";
 import {
   spaces,
   spacePackages,
@@ -889,6 +890,19 @@ describe("Spaces API", () => {
         .from(spacePackages)
         .where(placementRowWhere("@testorg/no-input-settings-write"));
       expect(row?.inputSettings).toEqual({ values: {}, locked: [] });
+    });
+
+    it("refuses `proxyId`, `none` included: a placement does not choose an egress route", async () => {
+      await seedPackage({
+        id: "@testorg/no-proxy-choice",
+        orgId: ctx.orgId,
+        homeSpaceId: ctx.defaultSpaceId,
+      });
+      await seedSpacePackage(ctx.defaultSpaceId, "@testorg/no-proxy-choice");
+
+      const res = await putPackage("@testorg/no-proxy-choice", { proxyId: "none" });
+
+      await expectRejectedField(res, "proxyId");
     });
 
     it("rejects unsupported generation settings instead of persisting them", async () => {

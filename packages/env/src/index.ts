@@ -739,8 +739,9 @@ export const envSchema = z
     REDIS_URL: z.string().optional(),
 
     // The instance's upstream egress proxy for runs: their `api_call`s, sent by
-    // the platform, and their sandbox's sidecar. Same rule as the sidecar's own
-    // start (`parseUpstreamProxyUrl`): blank is no proxy, an invalid value fails
+    // the platform, and the forward proxy of their `@appstrate/sandbox` runner,
+    // in the sidecar. Same rule as the sidecar's own start
+    // (`parseUpstreamProxyUrl`): blank is no proxy, an invalid value fails
     // boot with a reason that never quotes it (it can carry credentials). The
     // value is kept as given (trimmed): each reader parses it again.
     PROXY_URL: z

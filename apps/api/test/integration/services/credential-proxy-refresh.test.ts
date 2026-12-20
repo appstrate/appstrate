@@ -30,6 +30,7 @@ import {
 import { encryptCredentialEnvelope, encryptCredentials } from "@appstrate/connect";
 import { eq } from "drizzle-orm";
 import { getEnv } from "@appstrate/env";
+import { parseUpstreamProxyUrl } from "@appstrate/afps-shared/upstream-proxy";
 import {
   initSystemIntegrations,
   __resetSystemIntegrationsForTest,
@@ -254,6 +255,43 @@ describe("proxyCall — 401 refresh-retry on buffered bodies (integration-backed
     const refreshBody = new URLSearchParams(tokenReqs[0]!.body);
     expect(refreshBody.get("grant_type")).toBe("refresh_token");
     expect(refreshBody.get("refresh_token")).toBe("rt_valid");
+  });
+
+  it("relays the original 401 when the egress proxy refuses the replay with a 407", async () => {
+    const packageId = "@cprefreshorg/gmail";
+    await setup(ctx, packageId, { access_token: "stale_token", refresh_token: "rt_valid" });
+    mockServer.setTokenResponse({
+      access_token: "fresh_token",
+      token_type: "Bearer",
+      expires_in: 3600,
+    });
+    const parsed = parseUpstreamProxyUrl("http://proxy-user:proxy-pass@127.0.0.1:3128");
+    if (!parsed.ok || !parsed.proxy) throw new Error("fixture: no upstream proxy parsed");
+
+    const statuses: number[] = [];
+    const fakeFetch = ((url: string, init: RequestInit) => {
+      if (String(url).startsWith(mockServer.url)) return fetch(url, init);
+      const status = statuses.length === 0 ? 401 : 407;
+      statuses.push(status);
+      return Promise.resolve(new Response(status === 401 ? "expired" : "proxy auth", { status }));
+    }) as unknown as typeof fetch;
+
+    const res = await proxyCall({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      reach: "own",
+      integrationId: packageId,
+      method: "GET",
+      target: "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+      headers: {},
+      fetch: fakeFetch,
+      upstreamProxy: parsed.proxy,
+    });
+
+    expect(statuses).toEqual([401, 407]);
+    expect(res.status).toBe(401);
+    expect(await new Response(res.body).text()).toBe("expired");
   });
 
   /** A 401 then a 200, recording what each attempt carried in `X-Tok`, `Cookie` and its body. */
