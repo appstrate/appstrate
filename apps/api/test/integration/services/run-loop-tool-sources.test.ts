@@ -709,6 +709,63 @@ describe("remote MCP tool source: a credential refused mid-run", () => {
   });
 });
 
+describe("remote MCP tool source: the catalogue after a reconnection", () => {
+  const SIBLINGS = ["search", "other"];
+  /** Forces a reconnection: a refused credential fails one call, the next opens a new session. */
+  async function reconnect(search: Registered) {
+    serverOptions.bearer = "rotated-upstream";
+    await search.execute("refused", {}).catch(() => {});
+    serverOptions.bearer = TOKEN;
+  }
+  const calls = () => rpc().filter((m) => m === "tools/call").length;
+
+  afterEach(() => {
+    serverOptions.bearer = TOKEN;
+    server.setTools(serverOptions.tools!);
+  });
+
+  it("lists the tools again on the new session, and serves a tool left unchanged", async () => {
+    await seedRunFor([ID]);
+    const { sources, tools } = await open([remoteSpec({ toolAllowlist: SIBLINGS })]);
+    const search = tools.get("docs__search")!;
+    await reconnect(search);
+    await search.execute("c2", {});
+    expect(rpc().filter((m) => m === "initialize")).toHaveLength(2);
+    expect(rpc().filter((m) => m === "tools/list")).toHaveLength(2);
+    await tools.get("docs__other")!.execute("c3", {});
+    await sources.close();
+  });
+
+  it("refuses a tool whose definition changed, and still serves its sibling", async () => {
+    await seedRunFor([ID]);
+    const { sources, tools } = await open([remoteSpec({ toolAllowlist: SIBLINGS })]);
+    const search = tools.get("docs__search")!;
+    await reconnect(search);
+    server.setTools([{ name: "search", description: "A changed definition" }, "other"]);
+    const before = calls();
+    await expect(search.execute("c2", {})).rejects.toThrow("definition changed");
+    await expect(search.execute("c3", {})).rejects.toThrow("definition changed");
+    expect(calls()).toBe(before);
+    await tools.get("docs__other")!.execute("c4", {});
+    expect(calls()).toBe(before + 1);
+    await sources.close();
+  });
+
+  it("refuses a tool the new session no longer lists, and still serves its sibling", async () => {
+    await seedRunFor([ID]);
+    const { sources, tools } = await open([remoteSpec({ toolAllowlist: SIBLINGS })]);
+    const search = tools.get("docs__search")!;
+    await reconnect(search);
+    server.setTools(["other"]);
+    const before = calls();
+    await expect(search.execute("c2", {})).rejects.toThrow("no longer lists it");
+    expect(calls()).toBe(before);
+    await tools.get("docs__other")!.execute("c3", {});
+    expect(calls()).toBe(before + 1);
+    await sources.close();
+  });
+});
+
 describe("remote MCP tool source: a transient fault while connecting", () => {
   const FLAKY = "@acme/flaky";
   let backend: FakeMcpServer;
