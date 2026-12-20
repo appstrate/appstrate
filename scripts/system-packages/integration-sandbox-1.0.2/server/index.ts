@@ -6,6 +6,7 @@
  *
  * The tools ARE the Pi SDK's (`@earendil-works/pi-coding-agent`): this file builds them with the
  * workspace as their working directory and relays their results; it re-implements none of them.
+ * `bash` alone takes one more parameter, `description`, which the run's transcript shows.
  * The SDK comes from the runner image (`runtime: "pi"`), which carries it; the server starts with
  * `bun --no-install`, so nothing is fetched at run time.
  *
@@ -112,6 +113,12 @@ interface ToolResultBlock {
   mimeType?: string;
 }
 
+/** What a Pi tool answers: `bash` flags a command that exited non-zero with `isError`, the others throw. */
+interface PiToolResult {
+  content: ToolResultBlock[];
+  isError?: boolean;
+}
+
 interface PiToolDefinition {
   name: string;
   description: string;
@@ -123,7 +130,7 @@ interface PiToolDefinition {
     signal?: AbortSignal,
     onUpdate?: unknown,
     ctx?: unknown,
-  ) => Promise<{ content: ToolResultBlock[] }>;
+  ) => Promise<PiToolResult>;
 }
 
 /** How a tool's path argument is confined: `write` for the workspace only, `read` for it and the scratch directory. */
@@ -134,14 +141,37 @@ interface SandboxTool {
   path: PathAccess | null;
 }
 
+/**
+ * What `bash` takes beyond the SDK's parameters: the sentence a run's transcript names the call by.
+ * Read from the recorded arguments, never by the tool; optional, so a call without it still runs.
+ */
+const BASH_DESCRIPTION = {
+  type: "string",
+  description:
+    "What the command does, in 5 to 10 words, in the user's language. Shown to the user beside the command.",
+};
+
+/** The SDK's `bash`, its parameters completed by {@link BASH_DESCRIPTION}. */
+function describedBash(workspace: string): unknown {
+  const definition = createBashToolDefinition(workspace, { exposeSessionEnvironment: false });
+  const { parameters } = definition;
+  return {
+    ...definition,
+    parameters: {
+      ...parameters,
+      properties: { ...parameters.properties, description: BASH_DESCRIPTION },
+    },
+  };
+}
+
 /** The tools in the order the manifest declares them. */
 export const SANDBOX_TOOL_NAMES = ["bash", "read", "write", "edit", "grep", "find", "ls"] as const;
 
 export interface Sandbox {
-  /** `tools/list` entries: the SDK's name, description and parameter schema. */
+  /** `tools/list` entries: the SDK's name, description and parameter schema (`bash`'s completed). */
   list(): { name: string; description: string; inputSchema: unknown }[];
-  /** One `tools/call`. Throws on an unknown tool or a refused path; a tool failure throws too. */
-  call(name: string, args: unknown, signal: AbortSignal): Promise<{ content: ToolResultBlock[] }>;
+  /** One `tools/call`. Throws on an unknown tool or a refused path; a tool failure throws or is flagged. */
+  call(name: string, args: unknown, signal: AbortSignal): Promise<PiToolResult>;
 }
 
 /**
@@ -152,7 +182,7 @@ export function createSandbox(workspace: string, scratch: string): Sandbox {
   const tools = new Map<string, SandboxTool>(
     (
       [
-        [createBashToolDefinition(workspace, { exposeSessionEnvironment: false }), null],
+        [describedBash(workspace), null],
         [createReadToolDefinition(workspace), { key: "path", access: "read", required: true }],
         [createWriteToolDefinition(workspace), { key: "path", access: "write", required: true }],
         [createEditToolDefinition(workspace), { key: "path", access: "write", required: true }],
@@ -240,7 +270,7 @@ const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 export const MODERN_PROTOCOL_VERSION = "2026-07-28";
 const PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion";
 const SERVER_INFO_META = "io.modelcontextprotocol/serverInfo";
-const SERVER_INFO = { name: "appstrate-sandbox", version: "1.0.1" };
+const SERVER_INFO = { name: "appstrate-sandbox", version: "1.0.2" };
 
 /** The 2026-07-28 revision a request claims in its `_meta`, if any. */
 function claimedRevision(message: JsonRpcRequest): unknown {
@@ -340,7 +370,14 @@ export function createServer(sandbox: Sandbox): {
             controller.signal,
           );
           if (controller.signal.aborted) return null;
-          return { jsonrpc: "2.0", id, result: { content: toMcpContent(result.content) } };
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              ...(result.isError ? { isError: true } : {}),
+              content: toMcpContent(result.content),
+            },
+          };
         } catch (err) {
           if (controller.signal.aborted) return null;
           if (err instanceof UnknownToolError) {

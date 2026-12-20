@@ -61,6 +61,29 @@ function describedIds(input: unknown): string | undefined {
   return named.length > 0 ? named.join(", ") : undefined;
 }
 
+/** The system integration serving the terminal and file tools; its id is the platform's stamp. */
+const SANDBOX_INTEGRATION_ID = "@appstrate/sandbox";
+
+/** A command's first line, « … » telling that more follow. */
+function firstLine(text: string): string | undefined {
+  const [first, ...rest] = text.trim().split("\n");
+  return first ? `${first.trimEnd()}${rest.length > 0 ? " …" : ""}` : undefined;
+}
+
+/** What a terminal or file tool's call names: its command, else the pattern it looks for, else its path. */
+function workspaceTarget(input: unknown): string | undefined {
+  const command = stringField(input, "command");
+  return command
+    ? firstLine(command)
+    : (stringField(input, "pattern") ?? stringField(input, "path"));
+}
+
+/** The sentence the model gave its command (`bash`'s optional `description`), on one line. */
+function commandDescription(input: unknown): string | undefined {
+  if (!stringField(input, "command")) return undefined;
+  return stringField(input, "description")?.replace(/\s+/g, " ").trim() || undefined;
+}
+
 function ownTarget(toolName: string, input: unknown): { Icon: LucideIcon; target?: string } {
   switch (toolName) {
     case "invoke_operation":
@@ -80,7 +103,18 @@ function ownTarget(toolName: string, input: unknown): { Icon: LucideIcon; target
       return { Icon: BookOpenIcon, target: stringField(input, "id") ?? describedIds(input) };
     case "read":
     case "read_resource":
-      return { Icon: FileTextIcon, target: stringField(input, "uri") };
+      return {
+        Icon: FileTextIcon,
+        target: stringField(input, "uri") ?? stringField(input, "path"),
+      };
+    // Pi's own tools, under these names in a run executed by the CLI.
+    case "bash":
+    case "write":
+    case "edit":
+    case "grep":
+    case "find":
+    case "ls":
+      return { Icon: WrenchIcon, target: workspaceTarget(input) };
     default:
       return { Icon: WrenchIcon };
   }
@@ -150,7 +184,9 @@ function targetPath(request: unknown): string | undefined {
 /**
  * A label reads « domain · what »: « Agents · Lecture » for an operation, « Gmail · Lecture » or
  * « Gmail · 3 requêtes » for a proxied request, « GitHub · Search issues » for a remote tool (a
- * proxied request's own English label is never shown), else the tool's own name.
+ * proxied request's own English label is never shown), else the tool's own name. A sandbox call is
+ * identified by its command, pattern or path, and a command the model described reads as that
+ * sentence: what the model says it does, so the command is always given with it.
  */
 export function showCall(
   call: { toolName: string; args: unknown; presentation?: ToolPresentation | undefined },
@@ -196,12 +232,18 @@ export function showCall(
         subject: p.subject,
       };
     }
-    case "remote_tool":
+    case "remote_tool": {
+      const sandbox = p.subject.id === SANDBOX_INTEGRATION_ID;
+      const idText = sandbox ? workspaceTarget(call.args) : undefined;
       return {
         Icon: own.Icon,
-        label: `${subjectName(p.subject)} · ${p.title}`,
+        label:
+          (sandbox ? commandDescription(call.args) : undefined) ??
+          `${subjectName(p.subject)} · ${p.title}`,
+        ...(idText ? { idText } : {}),
         subject: p.subject,
       };
+    }
     case "caller":
       return {
         Icon: own.Icon,

@@ -185,4 +185,33 @@ describe("run event ingestion — CAS closed against finalize (CRIT-12)", () => 
 
     expect((await runTranscript(runId)).length).toBeGreaterThan(0);
   });
+
+  it("the first event never takes a terminal run whose sink is still open back to running", async () => {
+    const runId = await seedSinkRun(ctx, { status: "failed" });
+
+    await ingestRunEvent({
+      run: (await getRunSinkContext(runId))!,
+      envelope: buildEnvelope(runId, 1),
+      webhookId: `msg_${crypto.randomUUID()}`,
+    });
+
+    expect(await readRun(runId)).toMatchObject({ status: "failed", lastEventSequence: 1 });
+  });
+
+  it("a metric replaces the run's token usage with its running total", async () => {
+    const runId = await seedSinkRun(ctx);
+    const usage = { input_tokens: 300, output_tokens: 125 };
+
+    await ingestRunEvent({
+      run: (await getRunSinkContext(runId))!,
+      envelope: { ...buildEnvelope(runId, 1, { usage, cost: 0 }), type: "appstrate.metric" },
+      webhookId: `msg_${crypto.randomUUID()}`,
+    });
+
+    const [row] = await db
+      .select({ tokenUsage: runs.tokenUsage })
+      .from(runs)
+      .where(eq(runs.id, runId));
+    expect(row!.tokenUsage).toEqual(usage);
+  });
 });
