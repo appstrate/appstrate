@@ -53,6 +53,7 @@ import type { PiChatSlot } from "./concurrency.ts";
 import { createStepCapController, type PiChatSession } from "./turn-control.ts";
 import {
   ChatTurnDeadlineError,
+  isChatTurnDeadline,
   resolveTurnClosure,
   turnDeadlineNoticeText,
   type ChatTurnFinishReason,
@@ -616,8 +617,11 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       abortReason: turnAbort.signal.reason,
       finishReason,
     });
-    // The turn's `turn_end` and its outcome say the same: a stop is `cancelled`, not the step's reason.
-    finishReason = aborted && !closure.deadlineReached ? "cancelled" : closure.finishReason;
+    // The turn's `turn_end` and its outcome say the same: a stop is `cancelled`, not the step's
+    // reason. The deadline is no stop: a turn it cuts closes as the closure says, on its error
+    // when it had one.
+    finishReason =
+      aborted && !isChatTurnDeadline(turnAbort.signal.reason) ? "cancelled" : closure.finishReason;
     if (closure.deadlineReached) {
       logger.warn("chat turn deadline reached", {
         chatSessionId: input.chatSessionId,
