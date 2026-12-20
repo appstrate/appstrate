@@ -4,9 +4,11 @@ import { z } from "zod";
 import { listenClient, type ListenClient } from "@appstrate/db/client";
 import { logger } from "../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
+import type { TranscriptReadOwner } from "./state/transcript.ts";
+import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
+import type { RunStatus } from "@appstrate/core/run-status";
 import {
   runUpdateEventSchema,
-  runLogEventSchema,
   runMetricEventSchema,
   connectionUpdateEventSchema,
   chatSessionUpdateEventSchema,
@@ -30,7 +32,6 @@ export type RealtimeChannel = Exclude<RealtimeEvent, ChangeFeedEvent>["event"];
 
 export const REALTIME_CHANNELS: readonly RealtimeChannel[] = [
   "run_update",
-  "run_log",
   "run_metric",
   "connection_update",
   "chat_session_update",
@@ -43,7 +44,6 @@ type Subscriber = {
     packageId?: string;
     orgId: string;
     spaceId: string;
-    isAdmin?: boolean;
     /**
      * Channels the subscriber declared interest in. `undefined` means "every
      * channel" — the historical behaviour, preserved so an existing client
@@ -151,9 +151,7 @@ function accepts(sub: Subscriber, channel: RealtimeChannel): boolean {
  * Cheap pre-gate: is ANY connected subscriber interested in this channel?
  *
  * When nobody is, we skip `JSON.parse` + Zod validation of the payload
- * entirely — which is the whole point for `run_log`, whose NOTIFY payload
- * carries up to 6 KB of log `data` per row and used to be parsed and
- * validated on every insert even when every open stream discarded it.
+ * entirely.
  *
  * This can only skip work that would have produced zero `send()` calls:
  * the per-subscriber loop below re-checks `accepts()` for each subscriber,
@@ -204,8 +202,11 @@ function snakeToCamel(obj: Record<string, unknown>): Record<string, unknown> {
 
 function handleRunUpdate(payload: string): void {
   try {
-    if (!anyAccepts("run_update")) return;
+    const streamed = anyAccepts("run_update");
+    if (!streamed && transcriptSubscribers.size === 0) return;
     const raw = JSON.parse(payload) as Record<string, unknown>;
+    endRunTranscripts(raw);
+    if (!streamed) return;
     const parsed = runUpdateEventSchema.safeParse(snakeToCamel(raw));
     if (!parsed.success) {
       logger.error("run_update payload failed schema validation", {
@@ -239,47 +240,12 @@ function handleRunUpdate(payload: string): void {
   }
 }
 
-function handleRunLogInsert(payload: string): void {
-  try {
-    // The firehose. Every `run_logs` INSERT lands here; when no open stream
-    // declared the `run_log` channel we drop it before paying for the parse.
-    if (!anyAccepts("run_log")) return;
-    const raw = JSON.parse(payload) as Record<string, unknown>;
-    const parsed = runLogEventSchema.safeParse(snakeToCamel(raw));
-    if (!parsed.success) {
-      logger.error("run_log payload failed schema validation", {
-        issues: parsed.error.issues,
-      });
-      return;
-    }
-    for (const sub of subscribers.values()) {
-      if (!accepts(sub, "run_log")) continue;
-      if (sub.filter.orgId !== raw.org_id) continue;
-      if (sub.filter.spaceId !== raw.space_id) continue;
-      if (sub.filter.runId && sub.filter.runId !== raw.run_id) continue;
-      if (!sub.filter.isAdmin && raw.level === "debug") continue;
-      // Run-read gate: `notify_run_log_insert()` resolves the run's actor
-      // alongside its space, so a log frame is gated exactly like the
-      // `run_update` frame of the same run — one uniform rule across the three
-      // run channels, rather than this one dropping every frame for want of an
-      // actor in its payload.
-      if (!readsRun(sub.filter, raw)) continue;
-      sub.send({ event: "run_log", data: parsed.data });
-    }
-  } catch (err) {
-    logger.error("Failed to parse run_log_insert payload", {
-      error: getErrorMessage(err),
-    });
-  }
-}
-
 // `run_metric` carries the running cumulative cost + token usage
 // emitted by the event sink after each `appstrate.metric` event,
 // throttled per run by the broadcaster. Routed to the same
-// org/space/run/actor filters as `run_update` and `run_log_insert`
-// — no isolation rule of its own. Those filters are the ONLY gate for
-// this channel; do not relax without updating the broadcaster payload
-// contract.
+// org/space/run/actor filters as `run_update` — no isolation rule of its
+// own. Those filters are the ONLY gate for this channel; do not relax
+// without updating the broadcaster payload contract.
 function handleRunMetric(payload: string): void {
   try {
     if (!anyAccepts("run_metric")) return;
@@ -389,6 +355,76 @@ function handleChatSessionUpdate(payload: string): void {
       error: getErrorMessage(err),
     });
   }
+}
+
+/** `transcript_entry_insert` as the `notify_transcript_entry_insert` trigger emits it: ids only. */
+const transcriptEntryInsertSchema = z.object({
+  id: z.number().int(),
+  org_id: z.string(),
+  run_id: z.string().nullable(),
+  chat_session_id: z.string().nullable(),
+});
+
+/**
+ * A follower of one owner's stored entries: told the position of each entry appended, it reads the
+ * row itself (an entry is far over a NOTIFY payload). Whoever registers one has already decided
+ * the caller may read that owner.
+ */
+interface TranscriptSubscriber {
+  id: string;
+  orgId: string;
+  owner: TranscriptReadOwner;
+  onInsert: (entryId: number) => void;
+  /** A run's follower: told once the run reaches a terminal status (a `run_update` NOTIFY). */
+  onRunEnded?: () => void;
+}
+
+const transcriptSubscribers = new Map<string, TranscriptSubscriber>();
+
+/**
+ * Tell the followers of a run's transcript that it ended, when `raw` (a `run_update` payload) is
+ * its terminal status. Delivered on the LISTEN connection that delivers the appends, in commit
+ * order: every append committed before the terminal status was announced before this.
+ */
+function endRunTranscripts(raw: Record<string, unknown>): void {
+  if (typeof raw.status !== "string" || !TERMINAL_RUN_STATUSES.has(raw.status as RunStatus)) {
+    return;
+  }
+  for (const sub of transcriptSubscribers.values()) {
+    if (sub.orgId !== raw.org_id || !("runId" in sub.owner)) continue;
+    if (sub.owner.runId === raw.id) sub.onRunEnded?.();
+  }
+}
+
+function handleTranscriptEntryInsert(payload: string): void {
+  try {
+    if (transcriptSubscribers.size === 0) return;
+    const parsed = transcriptEntryInsertSchema.safeParse(JSON.parse(payload));
+    if (!parsed.success) {
+      logger.error("transcript_entry_insert payload failed schema validation", {
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+    const row = parsed.data;
+    for (const sub of transcriptSubscribers.values()) {
+      if (sub.orgId !== row.org_id) continue;
+      const owned =
+        "runId" in sub.owner
+          ? row.run_id === sub.owner.runId
+          : row.chat_session_id === sub.owner.chatSessionId;
+      if (owned) sub.onInsert(row.id);
+    }
+  } catch (err) {
+    logger.error("Failed to parse transcript_entry_insert payload", {
+      error: getErrorMessage(err),
+    });
+  }
+}
+
+/** Register a follower of one owner's stored entries ({@link removeSubscriber} ends it). */
+export function addTranscriptSubscriber(sub: TranscriptSubscriber): void {
+  transcriptSubscribers.set(sub.id, sub);
 }
 
 /**
@@ -611,7 +647,7 @@ function handleCredentialRevoked(payload: string): void {
 /** Every PG channel the fan-out listens on, with the handler installed for it. */
 const LISTEN_SPECS: Record<string, (payload: string) => void> = {
   run_update: handleRunUpdate,
-  run_log_insert: handleRunLogInsert,
+  transcript_entry_insert: handleTranscriptEntryInsert,
   run_metric: handleRunMetric,
   connection_update: handleConnectionUpdate,
   chat_session_update: handleChatSessionUpdate,
@@ -721,6 +757,7 @@ export function removeSubscriber(id: string): void {
   subscribers.delete(id);
   changeSubscribers.delete(id);
   orgSubscribers.delete(id);
+  transcriptSubscribers.delete(id);
   streams.delete(id);
 }
 
@@ -733,5 +770,7 @@ export function removeSubscriber(id: string): void {
  * the whole test process shares this map.
  */
 export function activeSubscriberCount(): number {
-  return subscribers.size + changeSubscribers.size + orgSubscribers.size;
+  return (
+    subscribers.size + changeSubscribers.size + orgSubscribers.size + transcriptSubscribers.size
+  );
 }

@@ -173,9 +173,8 @@ export function platformToolName(tool: string): string {
 }
 
 /**
- * The integration tool a run's tool call reached, as recorded on the tool's `appstrate.progress`
- * events (`data.integration`) and stamped by the host on the descriptor it exposes
- * (`_meta["dev.appstrate/integration"]`).
+ * The integration tool a run's tool call reached, as stamped by the host on the descriptor it
+ * exposes (`_meta["dev.appstrate/integration"]`).
  */
 export interface ToolIntegration {
   /** Integration package id (`@scope/name`). */

@@ -26,7 +26,9 @@
 import type { Context, MiddlewareHandler } from "hono";
 import type { db } from "@appstrate/db/client";
 import type {
+  InProcessDispatchOptions,
   ModuleInitContext,
+  PlatformServices,
   ReachableSpaceGrant,
   ReachedSpaces,
   UsageRejection,
@@ -103,10 +105,10 @@ export function conversationOrigin(
 export interface ChatPlatformDeps {
   /**
    * Dispatch a request into the platform. In-process via the wired platform app
-   * when available, else a loopback `fetch` (test harness only). The auth
-   * pipeline runs either way.
+   * when available, else a loopback `fetch` (test harness only, which records no
+   * origin). The auth pipeline runs either way.
    */
-  dispatch(request: Request): Promise<Response>;
+  dispatch(request: Request, options?: InProcessDispatchOptions): Promise<Response>;
   /** Platform per-route rate limiter factory. */
   rateLimit(maxPerMinute: number): MiddlewareHandler;
   /** Public origin (`APP_URL`) that pagination `Link` headers are rooted on. */
@@ -167,6 +169,8 @@ export interface ChatPlatformDeps {
    * entered). A 403 for an end-user.
    */
   reachableSpaces(c: Context, orgId: string): Promise<ReachedSpaces>;
+  /** The conversation transcript: its store and its live channel. */
+  transcript: PlatformServices["transcript"];
 }
 
 /**
@@ -182,7 +186,8 @@ export interface ChatPlatformDeps {
 export function buildChatPlatformDeps(ctx: ModuleInitContext): ChatPlatformDeps {
   const inProcess = ctx.services.inProcess ?? null;
   return {
-    dispatch: (request) => (inProcess ? inProcess.dispatch(request) : fetch(request)),
+    dispatch: (request, options) =>
+      inProcess ? inProcess.dispatch(request, options) : fetch(request),
     rateLimit: (maxPerMinute) => ctx.services.http.rateLimit(maxPerMinute),
     publicOrigin: ctx.appUrl,
     resolveChatModel: (orgId, presetId, userId) =>
@@ -194,5 +199,6 @@ export function buildChatPlatformDeps(ctx: ModuleInitContext): ChatPlatformDeps 
       ctx.services.cleanupSessionFiles(chatSessionId, orgId, tx),
     checkUsageAllowed: (args) => ctx.services.checkUsageAllowed(args),
     reachableSpaces: (c, orgId) => ctx.services.reachableSpaces(c, orgId),
+    transcript: ctx.services.transcript,
   };
 }

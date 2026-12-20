@@ -167,11 +167,7 @@ interface Replay {
   lastCategory?: ModelErrorCategory;
 }
 
-/** `onReplay` runs when a replay is requested: the failed attempt is no longer the turn's error. */
-export function createFileRefusal(
-  api: string | null | undefined,
-  onReplay: () => void,
-): FileRefusal {
+export function createFileRefusal(api: string | null | undefined): FileRefusal {
   // An API without known part types carries no file the refusal can see: it never replays.
   const parts = wireParts(api);
   const withheld = new Set<FileKind>();
@@ -271,7 +267,6 @@ export function createFileRefusal(
           suspect = undefined;
         }
         for (const kind of replay.kinds) withheld.add(kind);
-        onReplay();
         // Omitted like Pi's own retries omit a failed attempt; it ran no tool.
         return {
           entries: [{ type: "context_edit", targetId: failed.id, replacement: null }],

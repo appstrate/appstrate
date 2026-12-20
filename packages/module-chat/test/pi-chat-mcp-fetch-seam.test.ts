@@ -146,7 +146,6 @@ function buildTurn(
         permissions: ["mcp:read", "mcp:invoke", "agents:run", "agents:write", "runs:read"],
       },
     ]),
-    writeChunk: () => {},
     fileDelivery: { image: false, pdf: false },
     signal: new AbortController().signal,
     turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0 },

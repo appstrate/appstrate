@@ -3,9 +3,9 @@
 /** Streaming-aware markdown renderer for assistant messages (GFM + prose). */
 
 import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
-import { cn } from "@appstrate/ui/cn";
 import remarkGfm from "remark-gfm";
-import { MARKDOWN_PROSE_CLASS } from "./phone-text.ts";
+import { TRANSCRIPT_PROSE_CLASS } from "@appstrate/ui/transcript/transcript-markdown";
+import { LinkContent, RemoteImageLink } from "@appstrate/ui/transcript/remote-image-link";
 
 /**
  * Open links in a new tab so a click never navigates the chat SPA away — the
@@ -29,13 +29,18 @@ function MarkdownLink({
 }) {
   return (
     <a {...props} href={href} target="_blank" rel="noopener noreferrer">
-      {children}
+      <LinkContent>{children}</LinkContent>
     </a>
   );
 }
 
+/** An answer is text a model wrote: an image is a link, never fetched (exfiltration channel). */
+function MarkdownImage({ src, alt }: { node?: unknown; src?: string; alt?: string }) {
+  return <RemoteImageLink src={src} alt={alt} />;
+}
+
 /** Stable identity for the same reason as {@link MarkdownLink}. */
-const MARKDOWN_COMPONENTS = { a: MarkdownLink };
+const MARKDOWN_COMPONENTS = { a: MarkdownLink, img: MarkdownImage };
 
 const REMARK_PLUGINS = [remarkGfm];
 
@@ -43,12 +48,7 @@ export function MarkdownText() {
   return <Markdown />;
 }
 
-/** The reasoning part: same renderer, read as secondary. */
-export function ReasoningText() {
-  return <Markdown className="text-muted-foreground prose-p:my-1.5" />;
-}
-
-function Markdown({ className }: { className?: string }) {
+function Markdown() {
   return (
     <MarkdownTextPrimitive
       remarkPlugins={REMARK_PLUGINS}
@@ -79,7 +79,7 @@ function Markdown({ className }: { className?: string }) {
       // commit, so a commit floor below the frame rate turns the reveal into
       // steps.
       smooth={{ drainMs: 150, maxCharIntervalMs: 10 }}
-      className={cn(MARKDOWN_PROSE_CLASS, className)}
+      className={TRANSCRIPT_PROSE_CLASS}
       components={MARKDOWN_COMPONENTS}
     />
   );

@@ -43,13 +43,21 @@ describe("PiRunner — tools per workspace mode", () => {
     const model = stubGatewayModel("openai-completions")("http://127.0.0.1:1");
     const port = memoryWorkspace();
     expect(
-      () => new PiRunner({ model, systemPrompt: "x", noWorkspace: true, fileUploader: uploader }),
+      () =>
+        new PiRunner({
+          model,
+          systemPrompt: "x",
+          task: "x",
+          noWorkspace: true,
+          fileUploader: uploader,
+        }),
     ).toThrow("no file to publish");
     expect(
       () =>
         new PiRunner({
           model,
           systemPrompt: "x",
+          task: "x",
           cwd: "/tmp",
           workspace: { port, readToolName: null },
         }),
@@ -59,6 +67,7 @@ describe("PiRunner — tools per workspace mode", () => {
         new PiRunner({
           model,
           systemPrompt: "x",
+          task: "x",
           noWorkspace: true,
           workspace: { port, readToolName: null },
         }),

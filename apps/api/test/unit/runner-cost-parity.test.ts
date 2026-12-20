@@ -6,7 +6,7 @@
  * summed usage and its tier bands — the same dollars. The runner row is the one a
  * hosted loop on a subscription writes, from the model its binding builds
  * (`createPiOAuthModelBinding`). The runner's own sum of its per-request
- * figures is `packages/runner-pi/test/session-bridge.test.ts`'s.
+ * figures is `packages/runner-pi/test/transcript-driver.test.ts`'s.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -16,7 +16,7 @@ import { computeCostUsd } from "../../src/services/llm-proxy/metering.ts";
 import { cumulativeCostUsd } from "../../src/services/token-cost.ts";
 import { createPiOAuthModelBinding } from "@appstrate/runner-pi/model-binding";
 // The real accumulator the runner keeps on Pi's counters.
-import { installSessionBridge } from "../../../../packages/runner-pi/src/pi-runner.ts";
+import { createTranscriptDriver } from "@appstrate/runner-pi";
 
 /** USD per 1M tokens, a Haiku-class card; every rate distinct, so a swapped bucket shows. */
 const COST = {
@@ -69,20 +69,19 @@ function hostedModel() {
 /** The runner's session: each turn carries Pi's `calculateCost` on the hosted model. */
 function runHostedSession() {
   const model = hostedModel();
-  const messages: unknown[] = [];
   let listener: (event: unknown) => void = () => {};
-  const bridge = installSessionBridge(
-    { state: { messages }, subscribe: (cb) => (listener = cb) },
-    { emit: async () => {} },
-    "run_parity",
-    { cost: model.cost },
+  const driver = createTranscriptDriver(
+    { subscribe: (cb) => (listener = cb) },
+    { onEntry: () => {}, cost: model.cost },
   );
   for (const { request } of REQUESTS) {
     const cost = { total: piTokenCostUsd(model.cost, request) };
-    messages.push({ role: "assistant", usage: { ...request, cost }, content: [] });
-    listener({ type: "message_end" });
+    listener({
+      type: "message_end",
+      message: { role: "assistant", usage: { ...request, cost }, content: [] },
+    });
   }
-  return bridge;
+  return driver;
 }
 
 describe("ledger prices", () => {
@@ -107,7 +106,7 @@ describe("ledger prices", () => {
   });
 
   it("runner row: the summed usage carries the tier band, priced at the tier", () => {
-    const usage = runHostedSession().getUsage();
+    const usage = runHostedSession().usage();
     expect(usage.tiers).toEqual([
       {
         input_tokens_above: 100_000,

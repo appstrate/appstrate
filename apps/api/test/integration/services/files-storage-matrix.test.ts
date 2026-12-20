@@ -249,7 +249,7 @@ describeRequiresS3("files storage parity — S3 presigned posture", () => {
       authorizeBundle: async () => {},
       placeRootAs: async () => null,
       requestId: "req_test",
-      followRunLogs: () => () => {},
+      followRunTranscript: () => () => {},
       dispatch: async () => new Response(null),
     };
     const read = await buildFileResourceProvider(mcpCtx).read(

@@ -29,7 +29,6 @@ import type {
   Tool,
 } from "@appstrate/mcp-transport";
 import { renderFieldPath } from "@appstrate/core/api-errors";
-import { parseIcon } from "@appstrate/core/appearance";
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { DispatchContext } from "./api-call-batch.ts";
 import { INTEGRATION_TOOLS_PATH } from "./catalog.ts";
@@ -41,7 +40,7 @@ import {
   type CallableTool,
 } from "./integration-tool-catalog.ts";
 import { withPresentation } from "./presentation.ts";
-import { manifestIcons } from "./tool-icons.ts";
+import { integrationSubject } from "../../services/tool-presentation.ts";
 import { MAX_SEARCH_LIMIT, rankByKeywords, searchScore } from "./search.ts";
 import {
   asRecord,
@@ -466,23 +465,15 @@ export async function searchIntegrationTools(
   };
 }
 
-/** The integration `id` as a presentation names and draws it. */
-function integrationSubject(
+/** The integration `id` as a presentation names and draws it, from the listing's identities. */
+function listedSubject(
   identities: CallableListing["integrations"],
   id: string,
 ): PresentationSubject {
-  const identity = identities.find((entry) => entry.integration_package_id === id);
-  const icon = identity?.icon;
-  const icons = manifestIcons(icon);
-  const parsed = parseIcon(icon);
-  return {
-    kind: "integration",
+  return integrationSubject(
     id,
-    ...(identity && { display_name: identity.display_name }),
-    ...(icons ? { icons } : {}),
-    // Only a token a surface draws from its own bundle; an image URL travels as `icons`.
-    ...(parsed && parsed.kind !== "url" ? { icon } : {}),
-  };
+    identities.find((entry) => entry.integration_package_id === id),
+  );
 }
 
 /** The integrations of `ids` (in order, each once) as a presentation names and draws them. */
@@ -490,7 +481,7 @@ function integrationSubjects(
   identities: CallableListing["integrations"],
   ids: readonly string[],
 ): PresentationSubject[] {
-  return [...new Set(ids)].map((id) => integrationSubject(identities, id));
+  return [...new Set(ids)].map((id) => listedSubject(identities, id));
 }
 
 /** The requests an `api_call` holds; none read when its arguments carry no non-empty `requests` array. */
@@ -512,7 +503,7 @@ function toolCallPresentation(
   tool: CallableTool,
   args: unknown,
 ): ToolPresentation {
-  const subject = integrationSubject(read.integrations, tool.integration_package_id);
+  const subject = listedSubject(read.integrations, tool.integration_package_id);
   if (tool.kind === "remote") {
     return { call: "remote_tool", title: tool.title || tool.remote_name, subject };
   }

@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { buildPlatformPromptInputs } from "../../src/bundle/platform-prompt-inputs.ts";
-import { renderPlatformPrompt } from "../../src/bundle/platform-prompt.ts";
+import { renderPlatformPrompt, type PlatformPrompt } from "../../src/bundle/platform-prompt.ts";
 import type { Bundle, BundlePackage, PackageIdentity } from "../../src/bundle/types.ts";
 
 function pkg(
@@ -55,7 +55,7 @@ const bundle: Bundle = {
   integrity: "sha256-stub",
 };
 
-function render(form: { noSandboxReadTool?: string; sandboxReadTool?: string }): string {
+function render(form: { noSandboxReadTool?: string; sandboxReadTool?: string }): PlatformPrompt {
   const uploadPath = form.noSandboxReadTool ? "appstrate://run-input/brief.txt" : "files/brief.txt";
   return renderPlatformPrompt(
     buildPlatformPromptInputs(
@@ -90,14 +90,18 @@ describe("platform prompt forms", () => {
   });
 
   it("the sandbox form names its read tool and workspace paths, and no container of the loop's own", () => {
-    const prompt = render({ sandboxReadTool: "sandbox__read_file" });
-    expect(prompt).toContain("<location>.pi/skills/@acme/report-style/SKILL.md</location>");
-    expect(prompt).toContain("<location>.pi/integrations/@acme/docs/INTEGRATION.md</location>");
-    expect(prompt).toContain("with the `sandbox__read_file` tool");
-    expect(prompt).toContain("→ `files/brief.txt`");
-    expect(prompt).toContain("## Deliverables");
+    const { systemPrompt, task } = render({ sandboxReadTool: "sandbox__read_file" });
+    expect(systemPrompt).toContain("<location>.pi/skills/@acme/report-style/SKILL.md</location>");
+    expect(systemPrompt).toContain(
+      "<location>.pi/integrations/@acme/docs/INTEGRATION.md</location>",
+    );
+    expect(systemPrompt).toContain("with the `sandbox__read_file` tool");
+    expect(task).toContain("→ `files/brief.txt`");
+    expect(task).toContain("with the `sandbox__read_file` tool");
+    expect(systemPrompt).toContain("## Deliverables");
     for (const absent of ["container", "cwd", "working directory", "skill://", "sidecar"]) {
-      expect(prompt).not.toContain(absent);
+      expect(systemPrompt).not.toContain(absent);
+      expect(task).not.toContain(absent);
     }
   });
 
@@ -109,7 +113,7 @@ describe("platform prompt forms", () => {
           { runId: "run_x", input: {} },
           { platformName: "Appstrate", sandboxReadTool: "sandbox__read_file", ...o },
         ),
-      );
+      ).systemPrompt;
 
     it("outbound network", () => {
       expect(sandbox()).toContain("- **Network access**: Outbound HTTP/HTTPS is available.");

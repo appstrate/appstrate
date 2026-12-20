@@ -158,7 +158,6 @@ describe("late proxy rows — the cached spend of a settled run", () => {
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
         runId,
-        isAdmin: true,
       },
       send,
     });

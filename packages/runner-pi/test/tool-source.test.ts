@@ -11,6 +11,7 @@ import {
   type ToolSourceHostOptions,
 } from "../src/tool-source.ts";
 import type { PiToolResult } from "../src/pi-tool-result.ts";
+import { presentationOf } from "../src/tool-integration.ts";
 
 interface Registered {
   name: string;
@@ -36,18 +37,20 @@ function fakeSource(
 ) {
   const ready = deferred<readonly ToolSourceDefinition[]>();
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const callIds: Array<string | undefined> = [];
   const source: ToolSource = {
     integrationId: overrides.integrationId ?? "@acme/docs",
     required: overrides.required ?? false,
     ...(overrides.connection ? { connection: overrides.connection } : {}),
     announced,
     ready: ready.promise,
-    call: async (name, args): Promise<CallToolResult> => {
+    call: async (name, args, _signal, toolCallId): Promise<CallToolResult> => {
       calls.push({ name, args });
+      callIds.push(toolCallId);
       return { content: [{ type: "text", text: `ran ${name}` }] };
     },
   };
-  return { source, ready, calls };
+  return { source, ready, calls, callIds };
 }
 
 /** Registers the factories of `sources`; returns the tools and what the host observed. */
@@ -92,6 +95,21 @@ describe("toolSourceFactories", () => {
     ready.resolve([def("docs__search"), def("docs__extra")]);
     await source.ready;
     expect([...tools.keys()]).toEqual(["docs__search"]);
+  });
+
+  it("hands the source the model's call id, through a connection selector too", async () => {
+    const single = fakeSource([def("docs__search")]);
+    single.ready.resolve([def("docs__search")]);
+    await host([single.source]).tools.get("docs__search")!.execute("call_single", {});
+    expect(single.callIds).toEqual(["call_single"]);
+
+    const a = fakeSource([def("docs__read")], { connection: { label: "work", accountId: null } });
+    const b = fakeSource([def("docs__read")], { connection: { label: "home", accountId: null } });
+    a.ready.resolve([def("docs__read")]);
+    b.ready.resolve([def("docs__read")]);
+    const { tools } = host([a.source, b.source]);
+    await tools.get("docs__read")!.execute("call_selected", { connection: "home" });
+    expect(b.callIds).toEqual(["call_selected"]);
   });
 
   it("waits for readiness before calling, then calls the source", async () => {
@@ -246,6 +264,32 @@ describe("several connections of one integration", () => {
       tools.get("docs__search")!.execute("c2", { q: "x", connection: "other" }),
     ).rejects.toThrow('requires "connection", one of: work, home');
     expect(a.calls).toEqual([]);
+  });
+
+  it("presents a call through the source it routes to, without the `connection` argument", () => {
+    const presented: Array<{ source: string; name: string; args: Record<string, unknown> }> = [];
+    const presenting = (label: string, accountId: string | null) => {
+      const { source } = fakeSource([def("docs__search")], { connection: { label, accountId } });
+      source.present = (name, args) => {
+        presented.push({ source: label, name, args });
+        return {
+          call: "remote_tool",
+          title: `search ${label}`,
+          subject: { kind: "integration", id: "@acme/docs" },
+        };
+      };
+      return source;
+    };
+    const { tools } = host([presenting("work", "w@example.com"), presenting("home", null)]);
+
+    expect(presentationOf(tools.get("docs__search"), { q: "x", connection: "home" })).toMatchObject(
+      {
+        title: "search home",
+      },
+    );
+    expect(presented).toEqual([{ source: "home", name: "docs__search", args: { q: "x" } }]);
+    // No route, no presentation.
+    expect(presentationOf(tools.get("docs__search"), { q: "x" })).toBeUndefined();
   });
 
   it("refuses a tool whose real definition declares `connection` itself, without calling it", async () => {

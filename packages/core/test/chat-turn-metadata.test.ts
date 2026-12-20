@@ -10,143 +10,10 @@ import {
   CHAT_TURN_SAFETY_MARGIN_MS,
   computeTurnRunBudget,
   formatBudgetDuration,
-  mergeTurnMetadata,
   readAppstrateToolPartMetadata,
-  turnLimitReached,
-  turnMetadataFromMessage,
 } from "../src/chat-turn-metadata.ts";
 
 describe("chat turn metadata", () => {
-  it("merges appstrate turn metadata without dropping existing message metadata", () => {
-    const metadata = mergeTurnMetadata(
-      { usage: { input_tokens: 10 }, costUsd: 0.01 },
-      {
-        finishReason: "stop",
-        stepCount: 16,
-        maxSteps: 16,
-        maxStepsReached: true,
-        lastToolName: "describe",
-      },
-    );
-
-    expect(metadata).toEqual({
-      usage: { input_tokens: 10 },
-      costUsd: 0.01,
-      appstrate: {
-        turn: {
-          finishReason: "stop",
-          stepCount: 16,
-          maxSteps: 16,
-          maxStepsReached: true,
-          lastToolName: "describe",
-        },
-      },
-    });
-  });
-
-  it("decodes a row still carrying the retired `engine` stamp", () => {
-    // Threads persisted before the chat unified on one engine carry an `engine`
-    // key the decoder no longer looks at. This is what let the field be dropped
-    // without rewriting or deleting a single row: an unread extra key rides
-    // along harmlessly. Forged as the STORED shape — `mergeTurnMetadata` cannot
-    // express it any more, which is the point.
-    const turn = {
-      finishReason: "stop" as const,
-      stepCount: 1,
-      maxSteps: 16,
-      maxStepsReached: false,
-    };
-    for (const engine of ["ai-sdk", "subscription", "pi"]) {
-      const decoded = turnMetadataFromMessage({
-        metadata: { appstrate: { turn: { engine, ...turn } } },
-      });
-      expect(decoded).toMatchObject({ finishReason: "stop", stepCount: 1 });
-    }
-    // And a row written today, with no stamp at all, decodes the same way.
-    expect(turnMetadataFromMessage({ metadata: mergeTurnMetadata(undefined, turn) })).toMatchObject(
-      { finishReason: "stop", stepCount: 1 },
-    );
-  });
-
-  it("detects a reached tool-step budget as a turn limit", () => {
-    const message = {
-      role: "assistant",
-      parts: [],
-      metadata: mergeTurnMetadata(
-        { source: "test" },
-        {
-          finishReason: "stop",
-          stepCount: 16,
-          maxSteps: 16,
-          toolStepBudget: 15,
-          toolStepBudgetReached: true,
-          maxStepsReached: true,
-        },
-      ),
-    };
-
-    expect(turnLimitReached(message)).toBe(true);
-    expect(turnMetadataFromMessage(message)?.toolStepBudget).toBe(15);
-    expect(message.metadata.source).toBe("test");
-  });
-
-  it("answers from `maxStepsReached` alone — the retired second arm is gone", () => {
-    // `turnLimitReached` used to read `maxStepsReached || toolStepBudgetReached`
-    // for rows written before the chat unified on one engine. The divergent
-    // pair below is the ONLY shape that arm could ever speak for (a turn
-    // carrying `toolStepBudgetReached` alone never clears the shape gate), and
-    // `scripts/migration/0006-chat-turn-step-cap-fold.sql` moved those rows.
-    // One form written, the same one read.
-    const divergent = {
-      role: "assistant",
-      parts: [],
-      metadata: mergeTurnMetadata(undefined, {
-        finishReason: "stop",
-        stepCount: 16,
-        maxSteps: 16,
-        toolStepBudget: 15,
-        toolStepBudgetReached: true,
-        maxStepsReached: false,
-      }),
-    };
-    expect(turnLimitReached(divergent)).toBe(false);
-
-    // And the gate itself is what makes "carries the retired field alone"
-    // unreachable: no `maxStepsReached`, no decode at all.
-    expect(
-      turnMetadataFromMessage({
-        metadata: {
-          appstrate: {
-            turn: {
-              finishReason: "stop",
-              stepCount: 16,
-              maxSteps: 16,
-              toolStepBudgetReached: true,
-            },
-          },
-        },
-      }),
-    ).toBeNull();
-  });
-
-  it("reads assistant-ui message metadata from the top-level message", () => {
-    const message = {
-      role: "assistant",
-      content: [],
-      metadata: mergeTurnMetadata(undefined, {
-        finishReason: "stop",
-        stepCount: 16,
-        maxSteps: 16,
-        toolStepBudget: 15,
-        toolStepBudgetReached: true,
-        maxStepsReached: true,
-      }),
-    };
-
-    expect(turnLimitReached(message)).toBe(true);
-    expect(turnLimitReached(message.content)).toBe(false);
-  });
-
   it("reserves exactly one step for the final, tool-less synthesis call", () => {
     expect(CHAT_MAX_STEPS).toBe(30);
     expect(CHAT_TOOL_STEP_BUDGET).toBe(29);
@@ -169,13 +36,6 @@ describe("chat turn metadata", () => {
     expect(formatBudgetDuration(22_400)).toBe("22s");
     expect(formatBudgetDuration(60_000)).toBe("1m00s");
     expect(formatBudgetDuration(4 * 60_000 + 12_000)).toBe("4m12s");
-  });
-
-  it("ignores malformed metadata", () => {
-    expect(turnMetadataFromMessage({ metadata: { appstrate: { turn: { stepCount: 1 } } } })).toBe(
-      null,
-    );
-    expect(turnLimitReached({ metadata: { appstrate: { turn: { stepCount: 1 } } } })).toBe(false);
   });
 });
 

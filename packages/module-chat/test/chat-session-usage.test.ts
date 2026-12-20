@@ -18,7 +18,7 @@ import {
 
 const app = getTestApp();
 
-function orgCall(ctx: TestContext, path: string, init: RequestInit = {}): Promise<Response> {
+async function orgCall(ctx: TestContext, path: string, init: RequestInit = {}): Promise<Response> {
   return app.request(`/api/orgs/${ctx.orgId}/chat${path}`, {
     ...init,
     headers: { ...orgOnlyHeaders(ctx), "Content-Type": "application/json" },

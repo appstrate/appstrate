@@ -363,10 +363,15 @@ property of the call site. `packages/core/src/module.ts` splits the map in two
 (`FirstMatchHooks` / `BroadcastHooks`); the platform's two dispatchers are typed
 to accept only their own half, so the wrong-mode call does not compile.
 
-- **First-match-wins hooks** (`callHook`, `FirstMatchHooks`): `beforeUsage`.
-  Only the first module providing it is called; its answer is authoritative.
-  `beforeUsage` gates metered LLM usage on a surface — a discriminated union
-  over `run` (agent run) and `chat` (chat turn). One verdict is wanted, so a
+- **First-match-wins hooks** (`callHook`, `FirstMatchHooks`): `beforeUsage`,
+  `conversationAccess`. Only the first module providing one is called; its
+  answer is authoritative. `beforeUsage` gates metered LLM usage on a surface —
+  a discriminated union over `run` (agent run) and `chat` (chat turn).
+  `conversationAccess` answers whether a user may read a conversation (its
+  `orgId`, `userId`, `chatSessionId` and the caller's `reach`), for the
+  platform's transcript stream (`GET /api/realtime/transcript?chat_session_id=`);
+  the module that owns conversations provides it (`@appstrate/module-chat`), and
+  with none no conversation's transcript is served. One verdict is wanted, so a
   second implementer would need a merge rule the contract does not define.
 - **Broadcast hooks** (`callAllHooks`, `BroadcastHooks`): `beforeSignup`,
   `afterSignup`. **Every** module providing them is called, in load order, and
@@ -508,7 +513,7 @@ The return type is `unknown[]` at the core contract level (to keep Better Auth t
 
 ## End-user run visibility
 
-Core enforces a single hard rule: when an end-user is in the request context (via `Appstrate-User` impersonation or via a module auth strategy setting `endUser` on `AuthResolution`), the runs endpoints (`list/get/logs` in `apps/api/src/routes/runs.ts`) filter strictly to `endUser.id`. There is no core knob, hook, or role vocabulary to widen this. Core has no opinion on RBAC.
+Core enforces a single hard rule: when an end-user is in the request context (via `Appstrate-User` impersonation or via a module auth strategy setting `endUser` on `AuthResolution`), the runs endpoints (`list/get/transcript` in `apps/api/src/routes/runs.ts`) filter strictly to `endUser.id`. There is no core knob, hook, or role vocabulary to widen this. Core has no opinion on RBAC.
 
 A module that needs a different visibility model (team-wide, org-admin end-users, etc.) expresses it out-of-band — typically by exposing its own routes under its own prefix (e.g. `/api/<mod>/runs`) that call the `listPackageRuns` service directly with whatever filters the module decides. Core stays strict and predictable; modules compose alternative UX on top.
 

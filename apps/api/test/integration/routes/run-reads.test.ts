@@ -27,7 +27,13 @@ import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts
 import { encrypt } from "@appstrate/connect";
 import { db, toRows } from "@appstrate/db/client";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
-import { notifications, organizationMembers, runReads, runs } from "@appstrate/db/schema";
+import {
+  chatSessions,
+  notifications,
+  organizationMembers,
+  runReads,
+  runs,
+} from "@appstrate/db/schema";
 import { and, eq, sql } from "drizzle-orm";
 
 const app = getTestApp();
@@ -290,6 +296,16 @@ describe("Run read state (per-recipient)", () => {
       expect(await rowsOf(run.id)).toHaveLength(1);
       expect(await notificationsOf(run.id)).toHaveLength(0);
       expect(await unreadRunIds(authHeaders(ctx))).toEqual([run.id]);
+    });
+
+    it("synthesiseFinalize answers true to the call that closed the run, false to a later one", async () => {
+      const run = await seedRunningRun("finalize-verdict");
+
+      expect(await synthesiseFinalize(run.id, { status: "success" })).toBe(true);
+      expect(await synthesiseFinalize(run.id, { status: "failed" })).toBe(false);
+
+      const [row] = await db.select({ status: runs.status }).from(runs).where(eq(runs.id, run.id));
+      expect(row!.status).toBe("success");
     });
 
     it("the read state commits with the terminal status", async () => {
@@ -773,6 +789,35 @@ describe("Run read state (per-recipient)", () => {
       expect(await rowsOf(run.id)).toHaveLength(0);
       expect(await notificationsOf(run.id)).toHaveLength(0);
       expect(await unreadCount(authHeaders(ctx))).toBe(0);
+    });
+
+    it("creates no row and no notification for a named agent's run a conversation launched", async () => {
+      const sessionId = `chs_${crypto.randomUUID()}`;
+      await db
+        .insert(chatSessions)
+        .values({ id: sessionId, orgId: ctx.orgId, userId: ctx.user.id });
+      const outside = await seedFinishedRun({
+        agentName: "chat-agent",
+        actor: { userId: ctx.user.id },
+        status: "failed",
+      });
+      const fromChat = await seedRun({
+        packageId: outside.packageId!,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        status: "failed",
+        userId: ctx.user.id,
+      });
+      await db.update(runs).set({ originChatSessionId: sessionId }).where(eq(runs.id, fromChat.id));
+
+      await recordRunFinished(scope(), fromChat.id);
+
+      expect(await rowsOf(fromChat.id)).toHaveLength(0);
+      expect(await notificationsOf(fromChat.id)).toHaveLength(0);
+      // The same agent's run launched outside a conversation stays unread and announced.
+      expect(await rowsOf(outside.id)).toHaveLength(1);
+      expect(await notificationsOf(outside.id)).toHaveLength(1);
+      expect(await unreadCount(authHeaders(ctx))).toBe(1);
     });
   });
 

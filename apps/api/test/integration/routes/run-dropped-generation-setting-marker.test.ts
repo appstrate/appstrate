@@ -2,11 +2,11 @@
 
 /**
  * End-to-end: a launched run whose stored generation setting the model refuses
- * says so in `run_logs`.
+ * says so in its transcript.
  *
  * The unit half lives in `services/run-context-builder.test.ts`
  * (`buildRunContext` returns `droppedGenerationSettings`, and
- * `recordDroppedGenerationSettings` writes the rows). Both are called directly
+ * `droppedGenerationSettingSteps` builds the rows). Both are called directly
  * there, so deleting the pipeline's call to the recorder would leave that
  * suite green. This one launches through the route and reads the row back.
  *
@@ -15,11 +15,12 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
-import { runLogs, runs } from "@appstrate/db/schema";
+import { runs } from "@appstrate/db/schema";
+import { warningSteps } from "../../helpers/transcript.ts";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import {
@@ -37,7 +38,7 @@ const app = getTestApp();
 const AGENT = "@genmark/agent";
 const MODEL_LABEL = "Marker Flash";
 
-describe("run launch — dropped-generation-setting marker in run_logs", () => {
+describe("run launch — dropped-generation-setting marker in the transcript", () => {
   let ctx: TestContext;
 
   beforeEach(async () => {
@@ -84,20 +85,18 @@ describe("run launch — dropped-generation-setting marker in run_logs", () => {
     expect(res.status).toBe(201);
     const { id } = (await res.json()) as { id: string };
     const [run] = await db.select().from(runs).where(eq(runs.id, id));
-    const rows = await db
-      .select()
-      .from(runLogs)
-      .where(and(eq(runLogs.runId, id), eq(runLogs.event, GENERATION_SETTING_DROPPED_EVENT)));
+    // The loop stores the launch's markers: they are there once the run settled.
+    await waitForRunPipelineSettled();
+    const rows = await warningSteps(id, GENERATION_SETTING_DROPPED_EVENT);
     return { run: run!, rows };
   }
 
-  it("records ONE warn run log naming the refused space default", async () => {
+  it("records ONE warn warning step naming the refused space default", async () => {
     const { run, rows } = await launchWithSpaceDefault({ reasoning_level: "medium" });
 
     expect(rows).toHaveLength(1);
     expect(rows[0]!.level).toBe("warn");
     expect(rows[0]!.data).toEqual({
-      platform: true,
       setting: "reasoning_level",
       value: "medium",
       model: MODEL_LABEL,

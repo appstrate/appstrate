@@ -89,6 +89,12 @@ const CALLERS = [
      */
     allowedObjectUrls: ["return data ? URL.createObjectURL(data) : null;"],
   },
+  {
+    // The Journal's JSON export: the run's transcript entries, serialised by the page.
+    file: "../run-detail/run-execution-view.tsx",
+    from: '"../../lib/blob-download"',
+    calls: ["triggerBlobDownload(json, filename)"],
+  },
 ] as const;
 
 /** The primitive's two entry points: `downloadOrToast` wraps `triggerBlobDownload` with the failure toast. */

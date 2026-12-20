@@ -14,8 +14,8 @@
  *   - {@link finalizeRun}   — terminal RunResult → flush buffer → close
  *                                   sink → onRunStatusChange broadcast
  *
- * Invariant: `appendRunLog()` and status-lifecycle updates have **exactly one**
- * caller chain, rooted here. `AppstrateEventSink.handle()` is instantiated
+ * Invariant: a run's runner-sent transcript entries and its status-lifecycle updates have
+ * **exactly one** caller chain, rooted here. `AppstrateEventSink.handle()` is instantiated
  * inside `ingestRunEvent`; it is never called from anywhere else.
  *
  * This file is the full design — there is no `docs/specs/` directory in this
@@ -52,14 +52,18 @@ import { persistRunEvent, writeRunnerLedgerRow } from "./run-launcher/appstrate-
 import { awaitRunProxyMetering } from "./llm-proxy/metering.ts";
 import {
   updateRun,
-  appendRunLog,
   computeRunSpend,
   isServedByLlmProxy,
   readIntegrationsUnbound,
-  readLastEmittedOutput,
   readTokenUsage,
   runAgentIdentity,
 } from "./state/runs.ts";
+import {
+  appendTranscriptEntry,
+  eventRejectedStep,
+  readLastOutputStep,
+  warningStep,
+} from "./state/transcript.ts";
 import { recordRunFinished } from "./state/run-reads.ts";
 import { getRunEffectiveAgent, runPinnedVersionGoneDetail } from "./run-effective-agent.ts";
 import { validateOutput } from "./schema.ts";
@@ -118,7 +122,7 @@ const REPLAY_KEY_PREFIX = "appstrate:remote-run:replay:";
  * a run that produced zero tokens (see {@link runHadZeroTokens}). Distinct
  * from a terminal model error the runner already stamped: that verdict is
  * the runner's authoritative call (runner-pi's `getTerminalError()`), and
- * finalize does not scan the `run_logs` adapter-error trail at all.
+ * finalize does not scan the run's `error` steps at all.
  *
  * One generic reason on purpose, so finalize stays transport-agnostic: the
  * proxy a run resolved at preflight is not in the sink context, and naming it
@@ -313,17 +317,21 @@ async function ingestInner(
  *      CAS-update the run row (status, result, cost, sink_closed_at), then
  *      build the terminal params of the broadcast.
  *      Idempotent: zero rows affected = already finalized.
- *   7. Write the terminal log rows, then emit `onRunStatusChange` (modules react asynchronously).
+ *   7. Record an output validation failure as a step, then emit `onRunStatusChange` (modules
+ *      react asynchronously).
  *
  * Idempotent by CAS on `sink_closed_at IS NULL`: concurrent finalize retries
  * from HttpSink end up applying once.
+ *
+ * Resolves `true` when THIS call closed the run (the CAS winner), `false`
+ * when the run had already been closed by another finalizer.
  */
-export async function finalizeRun(input: FinalizeRunInput): Promise<void> {
+export async function finalizeRun(input: FinalizeRunInput): Promise<boolean> {
   // Finalize span — the single CAS-guarded convergence for every run
   // termination path. Nests under the active request/run span when present.
   // A true no-op when observability is disabled.
   try {
-    await runWithSpan(
+    return await runWithSpan(
       "appstrate.run.finalize",
       { attributes: { "appstrate.run.id": input.run.id } },
       () => finalizeRunImpl(input),
@@ -344,7 +352,7 @@ export async function finalizeRun(input: FinalizeRunInput): Promise<void> {
   }
 }
 
-async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
+async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   const { run } = input;
   // Single choke point for the runner's finalize body and every synthesised one.
   const result = toPgSafe(input.result);
@@ -364,7 +372,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
 
   // 3. Derive final status + error message. Pure computation — no DB writes
   //    before the CAS so concurrent synthesis + container-posted finalize
-  //    don't duplicate log rows.
+  //    don't duplicate steps.
   let status = result.status;
   let errorMessage: string | null = result.error?.message ?? null;
   let outputValidationErrors: string[] | null = null;
@@ -421,8 +429,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
   // transient mid-loop error the
   // agent recovered from leaves `status: "success"`, and finalize starts
   // from that authoritative status above. The platform deliberately
-  // does NOT second-guess it by scanning the `run_logs` adapter-error
-  // trail — that post-hoc archaeology produced false positives, failing
+  // does NOT second-guess it by scanning the run's `error` steps — that post-hoc archaeology produced false positives, failing
   // runs whose agent recovered and delivered via `report`/`log` (which
   // legitimately leave `output === null`). The `runHadZeroTokens` guard
   // below remains as a distinct backstop for the "LLM never reachable,
@@ -500,7 +507,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
   //    Zod boundary on the persisted payload (`runResultSchema`: closed shape,
   //    JSON-safe values, 512 KiB cap). `output` is runner-controlled, so the
   //    validation is tolerant: an invalid payload degrades to `null` + a warn
-  //    log (the terminal status, error message and run_logs trail survive) —
+  //    log (the terminal status, error message and transcript survive) —
   //    it must never fail the finalize of an already-completed run.
   let resultToPersist: RunResultPayload | null = null;
   if (result.output !== null && result.output !== undefined) {
@@ -635,6 +642,16 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
       // terminal status: the status change is what tells a client the run is
       // over, and a run-detail page marks the run read on that signal.
       await recordRunFinished(scope, run.id, tx);
+      // The run's last transcript entry commits with its terminal status: a run's transcript
+      // stream ends on that status (`services/transcript-stream.ts`) and reads nothing after it.
+      if (outputValidationErrors && errorMessage) {
+        await appendTranscriptEntry(
+          scope,
+          { runId: run.id },
+          warningStep("output_validation", errorMessage, { errors: outputValidationErrors }),
+          tx,
+        );
+      }
     }
     return { closed, spend };
   });
@@ -659,7 +676,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
 
   if (closed.length === 0) {
     logger.debug("finalizeRun idempotent — sink already closed", { runId: run.id });
-    return;
+    return false;
   }
 
   // NOTE: the per-run metric throttle entry is released in `finalizeRun`'s
@@ -684,53 +701,6 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
   // SIGKILL (OOM, rolling deploy, eviction) between the commit and this line
   // used to lose the teardown outright — the run is terminal, so
   // `listOrphanRunIds()` never returns it and nothing ever replayed it.
-
-  // 7. Side effects — only the CAS winner reaches here, so log rows are
-  //    written exactly once.
-  if (outputValidationErrors) {
-    // Post-CAS best-effort: the run is already terminal, a transient
-    // log INSERT failure must not crash finalize. The validation
-    // failure is also surfaced via `runs.error` (CAS update above).
-    try {
-      await appendRunLog(
-        scope,
-        run.id,
-        "system",
-        "output_validation",
-        null,
-        { valid: false, errors: outputValidationErrors },
-        "error",
-      );
-    } catch (err) {
-      logger.error("finalize: appendRunLog output_validation failed", {
-        runId: run.id,
-        err: getErrorMessage(err),
-      });
-    }
-  }
-
-  // Post-CAS best-effort: the run is already terminal in `runs`. A
-  // transient log INSERT failure here is logged and swallowed — the UI
-  // shows the run as complete from the row-level state regardless.
-  try {
-    if (status === "success" && resultToPersist) {
-      await appendRunLog(scope, run.id, "result", "result", null, resultToPersist, "info");
-    }
-    await appendRunLog(
-      scope,
-      run.id,
-      "system",
-      "run_completed",
-      null,
-      { runId: run.id, status, ...(errorMessage ? { error: errorMessage } : {}) },
-      status === "success" ? "info" : "error",
-    );
-  } catch (err) {
-    logger.error("finalize: appendRunLog terminal row failed", {
-      runId: run.id,
-      err: getErrorMessage(err),
-    });
-  }
 
   // 7. Status-change broadcast with the enriched params (including
   //    validation-failure errors).
@@ -761,6 +731,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
         err: getErrorMessage(err),
       });
     });
+  return true;
 }
 
 /**
@@ -785,6 +756,9 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
  * `finalizeRun` makes this a no-op when the runner has already posted its
  * own terminal — so concurrent synthesis + container-posted finalize ends
  * up applying exactly once.
+ *
+ * Resolves `true` when this call closed the run, `false` when the run was
+ * already closed (or its sink context is missing).
  */
 export async function synthesiseFinalize(
   runId: string,
@@ -793,11 +767,11 @@ export async function synthesiseFinalize(
     error?: { message: string };
     durationMs?: number;
   },
-): Promise<void> {
+): Promise<boolean> {
   const run = await getRunSinkContext(runId);
   if (!run) {
     logger.error("synthesiseFinalize: run sink context missing", { runId });
-    return;
+    return false;
   }
 
   const result: TerminalRunResult = { ...emptyRunResult(), status: terminal.status };
@@ -817,7 +791,7 @@ export async function synthesiseFinalize(
 
   await applyRecoveredOutput(run, result);
 
-  await finalizeRun({ run, result });
+  return finalizeRun({ run, result });
 }
 
 /**
@@ -826,15 +800,15 @@ export async function synthesiseFinalize(
  * posted its own finalize ({@link synthesiseFinalize}'s callers, plus the
  * stall watchdog, which builds its own `emptyRunResult()`).
  *
- * WHY: the `output` tool's payload is persisted at emit time as a `run_logs`
- * row, but `runs.result` is written only at finalize, from the RunResult the
+ * WHY: the `output` tool's payload is persisted at emit time as an `output`
+ * step of the run's transcript, but `runs.result` is written only at finalize, from the RunResult the
  * runner posts. A synthesised terminal carries an `emptyRunResult()`, so a
  * run whose agent had ALREADY delivered its output ended with
  * `runs.result = null` — the payload survived on disk but was invisible to
  * `GET /api/runs/:id`, the dashboard and the CLI's `--output`.
  *
  * RECOVER, NEVER FABRICATE: only a payload that is actually persisted AND a
- * plain record is attached. No row, or a row whose `data` is null, leaves
+ * plain record is attached. No step, or a cut (truncation-marker) payload, leaves
  * `result.output` exactly as `emptyRunResult()` set it (null) — an agent
  * that never called `output` must keep producing a null result, and the
  * empty `{}` that output-schema validation reports as "never called the
@@ -848,9 +822,8 @@ export async function synthesiseFinalize(
  * `emptyRunResult()` today; the guard is what keeps that from being a
  * precondition a third caller can silently violate.
  *
- * LAST ROW WINS: `output` has replace-on-emit semantics, so the highest
- * `run_logs.id` (append-only) is the payload the agent last meant to
- * deliver — see `readLastEmittedOutput`.
+ * LAST STEP WINS: `output` has replace-on-emit semantics, so the last `output`
+ * step is the payload the agent last meant to deliver — see `readLastOutputStep`.
  *
  * PAYLOAD ONLY: the caller's terminal status is untouched. A cancelled run
  * stays `cancelled`, a timeout stays `timeout`; recovering an output never
@@ -862,7 +835,7 @@ export async function synthesiseFinalize(
  */
 export async function applyRecoveredOutput(run: RunSinkContext, result: RunResult): Promise<void> {
   if (result.output !== null && result.output !== undefined) return;
-  const emitted = await readLastEmittedOutput({ runId: run.id, orgId: run.orgId });
+  const emitted = await readLastOutputStep({ orgId: run.orgId }, run.id);
   if (isPlainRecord(emitted)) result.output = emitted;
 }
 
@@ -939,8 +912,8 @@ async function persistEventAndAdvance(
   // single point of serialisation across concurrent ingestion paths
   // (fast-path POST + drain racing against a second POST whose drain
   // peeks the same buffered sequence). Dispatch-first would let both
-  // racers INSERT identical run_logs rows for the same sequence —
-  // `appendRunLog` has no idempotency key, and the platform-wide replay
+  // racers INSERT identical transcript entries for the same sequence —
+  // an append has no idempotency key, and the platform-wide replay
   // cache only dedupes on `(runId, webhookId)`. Reversing the order
   // means whoever loses the CAS observes zero affected rows and skips
   // dispatch entirely.
@@ -957,7 +930,7 @@ async function persistEventAndAdvance(
   // Wrap the CAS + dispatch in a single transaction so a transient
   // INSERT failure inside `persistRunEvent` rolls the sequence advance
   // back. Otherwise we could leave `runs.last_event_sequence` advanced
-  // with no `run_logs` row to back it — a silent loss that the next
+  // with no transcript entry to back it — a silent loss that the next
   // event's CAS would tolerate without retrying the dropped one.
   const scope = { orgId: run.orgId, spaceId: run.spaceId };
   const firstEvent = run.lastEventSequence === 0;
@@ -1003,13 +976,13 @@ async function persistEventAndAdvance(
     );
   } catch (err) {
     // A row-value failure (22xxx/23514) replays identically and would wedge the stream:
-    // claim the sequence with a placeholder. After sanitisation only a platform
+    // claim the sequence with an `event_rejected` step. After sanitisation only a platform
     // bug lands here, hence error level — logged only if we claimed (a lost race drops nothing).
     const sqlState = rowValueErrorCode(err);
     if (sqlState === null) throw err;
     const message = `Event "${event.type}" #${sequence} could not be stored (SQLSTATE ${sqlState}) and was dropped`;
     claimed = await claim((tx) =>
-      appendRunLog(scope, run.id, "system", "event_dropped", message, null, "warn", tx),
+      appendTranscriptEntry(scope, { runId: run.id }, eventRejectedStep(event.type, message), tx),
     );
     if (claimed) {
       logger.error("run event could not be stored and was dropped", {

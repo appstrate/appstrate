@@ -3862,8 +3862,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Run a conversational turn (streaming)
-         * @description Receives the running thread (AI SDK UIMessages) and streams the assistant turn (UIMessage stream over SSE). Inference runs on the org's configured models: API-key models are routed through the llm-proxy (key injected server-side), OAuth-subscription models are called natively at the provider's own base URL with the access token held in memory. Either way usage is metered server-side; tool calls dispatch through the organization MCP endpoint, organization-level calls need no space, and space-acting calls resolve their destination under the caller's role there; every space a call acts in, and the space of a file `read_resource` reads or one attached from the file gallery when it is a space of the turn, is recorded on the conversation before the act (its own uploads, stored in the caller's personal space, record none; a call reads any other file by id in the space it names only), and every space disclosed by a search or a configuration refusal is recorded before its result is shown. The conversation stays openable only while the caller reaches all of them with `chat:read`; a call can name only a space of the acting set (the reachable spaces where the caller holds `chat:write`, `chat:read` and `mcp:read` together). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. The space of a request that names none (a default, never a pin): the only space the turn can act in (a limited conversation); a space the user names; for an inline run, a new package or a direct integration tool call, the caller's personal space first, whatever their role there; for any other act, the conversation's origin space; otherwise the call is refused with the eligible spaces, and the assistant asks the user which one before calling again with it. When the space so chosen cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own. `spaceId` and `restricted` set the origin and the limit, and are read only when this turn creates the conversation — an existing one keeps its own. Ignores `X-Space-Id`; admitted when the acting set is not empty. A credential confined to spaces (pinned to one, or carrying a space allowlist, such as the bearer of a chat turn) is refused (403). A user message may carry one `data-agent-prompt` part, `{ name, title }` on the new message (a `text` there is a 400): a launch of an agent from the composer's menu (`listChatCommands`). The turn resolves `name` with `prompts/get` (the message text as its `request`) over the caller's own connection in the turn's spaces, before persisting the message (a name the server does not serve is a 400, nothing written), stores the launch instructions it returns in the part's `data.text`, and shows the model that text in place of the message's own on this turn and every later one. Message persistence is server-owned: the user turn is persisted before inference and the assistant turn when the stream finalizes (survives client disconnect). Rate limited (20/min per caller). Not invocable over MCP (streaming).
+         * Send a message to a conversation
+         * @description Receives the person's new message for the conversation `id` (created by its first message), stores it as the turn's `user` entry and answers `202` with the turn's id and the entry's id; the turn then runs on the server, independently of the connection, and records its entries in the conversation's transcript as they settle, each carrying the turn id: they stream, with the message in progress, on `GET /api/realtime/transcript?chat_session_id=` and page on `getChatSessionTranscript`. `stopChatStream` cancels it. Inference runs on the org's configured models: API-key models are routed through the llm-proxy (key injected server-side), OAuth-subscription models are called natively at the provider's own base URL with the access token held in memory. Either way usage is metered server-side; tool calls dispatch through the organization MCP endpoint, organization-level calls need no space, and space-acting calls resolve their destination under the caller's role there; every space a call acts in, and the space of a file `read_resource` reads or one attached from the file gallery when it is a space of the turn, is recorded on the conversation before the act (its own uploads, stored in the caller's personal space, record none; a call reads any other file by id in the space it names only), and every space disclosed by a search or a configuration refusal is recorded before its result is shown. The conversation stays openable only while the caller reaches all of them with `chat:read`; a call can name only a space of the acting set (the reachable spaces where the caller holds `chat:write`, `chat:read` and `mcp:read` together). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. The space of a request that names none (a default, never a pin): the only space the turn can act in (a limited conversation); a space the user names; for an inline run, a new package or a direct integration tool call, the caller's personal space first, whatever their role there; for any other act, the conversation's origin space; otherwise the call is refused with the eligible spaces, and the assistant asks the user which one before calling again with it. When the space so chosen cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own. `spaceId` and `restricted` set the origin and the limit, and are read only when this turn creates the conversation — an existing one keeps its own. Ignores `X-Space-Id`; admitted when the acting set is not empty. A credential confined to spaces (pinned to one, or carrying a space allowlist, such as the bearer of a chat turn) is refused (403). A message may carry one `data-agent-prompt` part, `{ name, title }`: a launch of an agent from the composer's menu (`listChatCommands`). The turn resolves `name` with `prompts/get` (the message text as its `request`) over the caller's own connection in the turn's spaces, before storing the message (a name the server does not serve is a 400, nothing written), stores the launch instructions it returns in the user entry's `agent_launch` part, and shows the model that text in place of the message's own on this turn and every later one. Each `upload://` file part is stored with the conversation and the entry names its `appfile://`; `uploads` in the answer maps each to its file. Rate limited (20/min per caller).
          */
         post: operations["streamChat"];
         delete?: never;
@@ -3923,7 +3923,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a chat session with its messages */
+        /** Get a chat session */
         get: operations["getChatSession"];
         put?: never;
         post?: never;
@@ -4009,7 +4009,7 @@ export interface paths {
         put?: never;
         /**
          * Stop an in-progress chat generation
-         * @description Explicitly aborts the session's in-flight generation (distinct from a client disconnect, which never cancels generation). The live stream id is resolved server-side from the session. No-op if no turn is generating.
+         * @description Explicitly aborts the session's turn in flight (distinct from a client disconnect, which never cancels a turn). The turn is resolved server-side from the session; it records what it settled and ends with `finish_reason: cancelled`. No-op if no turn is generating.
          */
         post: operations["stopChatStream"];
         delete?: never;
@@ -4018,7 +4018,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/orgs/{orgId}/chat/sessions/{id}/stream": {
+    "/api/orgs/{orgId}/chat/sessions/{id}/transcript": {
         parameters: {
             query?: never;
             header?: never;
@@ -4026,10 +4026,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Resume an in-flight chat turn
-         * @description Reconnect to the session's in-flight generation (the client's native AI-SDK `useChat({ resume: true })` calls this on mount). Returns the live UIMessage stream when a turn is generating, otherwise `204`. Lets a mid-inference page reload continue tokens exactly where they were.
+         * Get a chat session's transcript
+         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each turn's user message, then the assistant messages, tool messages and steps answering it, all carrying the turn's `turn_id`. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous. The same entries stream live on `GET /api/realtime/transcript?chat_session_id=`, with the message in progress. Rate limited (120/min per caller).
          */
-        get: operations["resumeChatStream"];
+        get: operations["getChatSessionTranscript"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4387,7 +4387,7 @@ export interface paths {
         };
         /**
          * Get a run in any space of the organization
-         * @description One run, in whichever space of the organization holds it — `GET /api/runs/{id}` without naming the space, with the same body, the same `?wait` long-poll and the same rule, judged in the run's own space: where the caller holds `runs:read-all` there every run, where they hold `runs:read` only their own runs, and `input` is `null` on a registered agent's run where they lack `agents:read` there. The run carries its `spaceId`; every act on it (cancel, logs, read state) goes to its single-space route in that space. 404, the same as for an unknown id, for a run in a space the caller does not reach or may not read there. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
+         * @description One run, in whichever space of the organization holds it — `GET /api/runs/{id}` without naming the space, with the same body, the same `?wait` long-poll and the same rule, judged in the run's own space: where the caller holds `runs:read-all` there every run, where they hold `runs:read` only their own runs, and `input` is `null` on a registered agent's run where they lack `agents:read` there. The run carries its `spaceId`; every act on it (cancel, transcript, read state) goes to its single-space route in that space. 404, the same as for an unknown id, for a run in a space the caller does not reach or may not read there. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
          */
         get: operations["getOrgRun"];
         put?: never;
@@ -5313,13 +5313,13 @@ export interface paths {
          * SSE: agent run changes
          * @description Server-Sent Events stream for run changes for a specific agent. Supports cookie auth and API key auth via ?token=apst_... query parameter. The caller must hold `runs:read` or `runs:read-all` in the space (for an API key, among its scopes); without either the stream is refused with 403.
          *
-         *     Event types: `run_update` (status change), `run_log` (log entry), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.
+         *     Event types: `run_update` (status change), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.
          *
          *     Each SSE frame carries an `id:` field of the form `${subscriberId}:${monotonic}`. Ids are globally unique across reconnects (each new EventSource gets a fresh subscriberId). Client-side dedup on `id` is safe. Server-side replay via `Last-Event-ID` is NOT implemented — reconnect lands on the live tail; missed events are not replayed.
          *
-         *     Channel selection: pass `channels=` with a comma-separated subset (e.g. `channels=run_update,connection_update`) to receive only those frames. The filter is applied server-side before serialization. Omit it to receive every channel the caller may receive. Note that dropping `run_log` is what keeps a dashboard-wide stream off the per-log firehose.
+         *     Channel selection: pass `channels=` with a comma-separated subset (e.g. `channels=run_update,connection_update`) to receive only those frames. The filter is applied server-side before serialization. Omit it to receive every channel the caller may receive.
          *
-         *     Run visibility: `run_update`, `run_log` and `run_metric` carry only the runs the caller may read — every run in the space with `runs:read-all`, otherwise the runs the caller launched. The single-run stream refuses a run the caller may not read with 404, the same answer as `GET /api/runs/{id}`.
+         *     Run visibility: `run_update` and `run_metric` carry only the runs the caller may read — every run in the space with `runs:read-all`, otherwise the runs the caller launched. The single-run stream refuses a run the caller may not read with 404, the same answer as `GET /api/runs/{id}`.
          */
         get: operations["streamAgentRuns"];
         put?: never;
@@ -5366,19 +5366,19 @@ export interface paths {
         };
         /**
          * SSE: every change in one space
-         * @description Server-Sent Events stream of every channel of one space (`spaceId`): run status, logs and metrics, connection changes and chat session signals. For the runs of every space of an organization, see `GET /api/orgs/{orgId}/realtime`. Supports cookie auth and API key auth via ?token=apst_... query parameter. Each channel reaches only a caller who may receive it; see Channel access below.
+         * @description Server-Sent Events stream of every channel of one space (`spaceId`): run status and metrics, connection changes and chat session signals. For the runs of every space of an organization, see `GET /api/orgs/{orgId}/realtime`. Supports cookie auth and API key auth via ?token=apst_... query parameter. Each channel reaches only a caller who may receive it; see Channel access below.
          *
          *     Event format: `event: run_update\ndata: {"id":"run_...","status":"running","packageId":"@scope/name",...}\n\n`
          *
-         *     Event types: `run_update` (status change), `run_log` (log entry), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.
+         *     Event types: `run_update` (status change), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.
          *
          *     Each SSE frame carries an `id:` field of the form `${subscriberId}:${monotonic}`. Ids are globally unique across reconnects (each new EventSource gets a fresh subscriberId). Client-side dedup on `id` is safe. Server-side replay via `Last-Event-ID` is NOT implemented — reconnect lands on the live tail; missed events are not replayed.
          *
-         *     Channel selection: pass `channels=` with a comma-separated subset (e.g. `channels=run_update,connection_update`) to receive only those frames. The filter is applied server-side before serialization. Omit it to receive every channel the caller may receive. Note that dropping `run_log` is what keeps a dashboard-wide stream off the per-log firehose.
+         *     Channel selection: pass `channels=` with a comma-separated subset (e.g. `channels=run_update,connection_update`) to receive only those frames. The filter is applied server-side before serialization. Omit it to receive every channel the caller may receive.
          *
-         *     Channel access: `run_update`, `run_log` and `run_metric` need `runs:read` or `runs:read-all` in the space (for an API key, among its scopes). `chat_session_update` needs `chat:read` in the space, as every chat route does; an API key never holds it. `connection_update` carries only the caller's own rows — those of the stream's space, and the org-scoped ones of its org (`spaceId: null`) — a session always receives it, an API key needs `integrations:read`. A channel the caller may not receive is dropped from the subscription; the stream is refused with 403 only when none of the requested channels (every channel, when `channels` is omitted) remains.
+         *     Channel access: `run_update` and `run_metric` need `runs:read` or `runs:read-all` in the space (for an API key, among its scopes). `chat_session_update` needs `chat:read` in the space, as every chat route does; an API key never holds it. `connection_update` carries only the caller's own rows — those of the stream's space, and the org-scoped ones of its org (`spaceId: null`) — a session always receives it, an API key needs `integrations:read`. A channel the caller may not receive is dropped from the subscription; the stream is refused with 403 only when none of the requested channels (every channel, when `channels` is omitted) remains.
          *
-         *     Run visibility: `run_update`, `run_log` and `run_metric` carry only the runs the caller may read — every run in the space with `runs:read-all`, otherwise the runs the caller launched. The single-run stream refuses a run the caller may not read with 404, the same answer as `GET /api/runs/{id}`.
+         *     Run visibility: `run_update` and `run_metric` carry only the runs the caller may read — every run in the space with `runs:read-all`, otherwise the runs the caller launched. The single-run stream refuses a run the caller may not read with 404, the same answer as `GET /api/runs/{id}`.
          */
         get: operations["streamAllRuns"];
         put?: never;
@@ -5398,17 +5398,53 @@ export interface paths {
         };
         /**
          * SSE: single run events
-         * @description Server-Sent Events stream for run status + log events. Supports cookie auth and API key auth via ?token=apst_... query parameter. The caller must hold `runs:read` or `runs:read-all` in the space (for an API key, among its scopes); without either the stream is refused with 403.
+         * @description Server-Sent Events stream for one run's status and metrics (its progress is its transcript: `GET /api/realtime/transcript`). Supports cookie auth and API key auth via ?token=apst_... query parameter. The caller must hold `runs:read` or `runs:read-all` in the space (for an API key, among its scopes); without either the stream is refused with 403.
          *
-         *     Event types: `run_update` (status change), `run_log` (log entry), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.
+         *     Event types: `run_update` (status change), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.
          *
          *     Each SSE frame carries an `id:` field of the form `${subscriberId}:${monotonic}`. Ids are globally unique across reconnects (each new EventSource gets a fresh subscriberId). Client-side dedup on `id` is safe. Server-side replay via `Last-Event-ID` is NOT implemented — reconnect lands on the live tail; missed events are not replayed.
          *
-         *     Channel selection: pass `channels=` with a comma-separated subset (e.g. `channels=run_update,connection_update`) to receive only those frames. The filter is applied server-side before serialization. Omit it to receive every channel the caller may receive. Note that dropping `run_log` is what keeps a dashboard-wide stream off the per-log firehose.
+         *     Channel selection: pass `channels=` with a comma-separated subset (e.g. `channels=run_update,connection_update`) to receive only those frames. The filter is applied server-side before serialization. Omit it to receive every channel the caller may receive.
          *
-         *     Run visibility: `run_update`, `run_log` and `run_metric` carry only the runs the caller may read — every run in the space with `runs:read-all`, otherwise the runs the caller launched. The single-run stream refuses a run the caller may not read with 404, the same answer as `GET /api/runs/{id}`.
+         *     Run visibility: `run_update` and `run_metric` carry only the runs the caller may read — every run in the space with `runs:read-all`, otherwise the runs the caller launched. The single-run stream refuses a run the caller may not read with 404, the same answer as `GET /api/runs/{id}`.
          */
         get: operations["streamRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/realtime/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * SSE: one run's or one conversation's transcript
+         * @description Server-Sent Events stream of one transcript: a run's (`runId`) or a conversation's (`chat_session_id`), exactly one of the two. The stream sends the stored entries after the client's position, then the message the model is writing, then what comes, in order, with no entry missing or repeated.
+         *
+         *     Events (data schemas: `x-sse-events` of the `200` response):
+         *     - `entry` — one stored entry, as `GET /api/runs/{id}/transcript` serves it (a reasoning part carries no signature; `turn_id` names its turn). An assistant entry of a message that streamed carries that message's `message` key: sending it retires the message in progress, so a client drops the pieces keyed by it. Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.
+         *     - `partial` — the assistant message being streamed, every piece up to `seq`, sent once when the stream joins it midway. `message` keys it; `turn_id` is the run id for a run, and the turn id (`trn_` and 32 hex characters) of a chat turn.
+         *     - `delta` — one more piece of that message (`seq` counts from 1; a piece at or below a `partial`'s `seq` is already in it).
+         *     - `settled` — the message `message` is over: either stored (its `entry`, which carries the key, was sent before this frame) or abandoned (it will have no entry: its write failed, or the turn ended with it in progress). The entry is what retires a message in progress; `settled` matters for a message that gets no entry, which the client then drops.
+         *     - `end` — a run's transcript only, with empty data: the run is over and every entry was sent. The stream then closes; do not reconnect (an `EventSource` reconnects on its own: close it on this frame). A conversation's stream never ends.
+         *     - `ping` — keep-alive with empty data, on connect and every 30s.
+         *
+         *     Once the run reaches a terminal status, the stream sends the entries stored since the last one sent, then `end`; for a run already over, the stored entries after the position, then `end`.
+         *
+         *     Only a run hosted by this platform streams `partial` and `delta`; a run executed elsewhere (`POST /api/runs/remote`) streams its entries only.
+         *
+         *     Position: the `Last-Event-ID` header wins; else `after`; neither starts at the first entry. A position that is not a non-negative integer is a 400.
+         *
+         *     Access, for a run: the space streams' authentication (`?token=apst_…`, or the session cookie with `orgId` and `spaceId`), `runs:read` or `runs:read-all` in the space (else 403), and the read rule of `GET /api/runs/{id}`: a run the caller may not read answers 404. A caller without `agents:read` in the run's space is not sent the run's `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is sent the `system` or `user` message, a reader of its content included, whereas `input` stays served to one. A reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task. For a conversation: the dashboard session cookie only (anything else is 401), with `orgId`; the conversation is served exactly when the chat module would open it to the caller, and 404 otherwise.
+         */
+        get: operations["streamTranscript"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5699,26 +5735,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/runs/{id}/logs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get run logs
-         * @description Get persisted log entries for a run, wrapped in the standard list envelope `{ object: "list", data, hasMore }`. Pass `?since=<id>` to receive only entries with `id > since` — the cursor used by the CLI's polling tail to bound per-poll payload growth, and the pagination cursor when combined with `?limit=`. Pass `?level=` to filter by minimum severity (`level=info` skips debug breadcrumbs). `limit` defaults to 1000 when omitted — the response is never unbounded; when more entries follow, `hasMore` is `true` and an RFC 5988 `Link: <…?since=<lastId>>; rel="next"` response header points at the next page. `id` is a monotonic int64 (one sequence across all runs, so consecutive entries of a run are not contiguous); invalid `since`/`level`/`limit` values fall back to the default rather than 400 so a stale cursor never breaks a polling tail. Rate-limited to 120/min per identity. Note: tool-call arguments and results inside `data` are truncated at write time by the runner (default 2048 bytes each, operator-tunable via `TOOL_RESULT_BYTE_LIMIT`), and a `data` payload over 32 KiB is cut by the same rule, largest values first, with a truncation marker — entries already persisted truncated cannot be recovered by this endpoint.
-         */
-        get: operations["getRunLogs"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/runs/{id}/mcp": {
         parameters: {
             query?: never;
@@ -5781,6 +5797,26 @@ export interface paths {
          * @description Pushes `sink_expires_at` out to `now() + ttl_seconds`, clamped to `REMOTE_RUN_SINK_MAX_TTL_SECONDS`, and bumps `last_heartbeat_at` (the column the stall watchdog reads). Extendable sinks are the open ones (not closed, not already expired) on a run in the caller's org and space that the caller may READ: `runs:read` is the runs they launched, `runs:read-all` the whole space. Anything else returns 404 rather than confirming the run exists.
          */
         patch: operations["extendRunSink"];
+        trace?: never;
+    };
+    "/api/runs/{id}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a run's transcript
+         * @description One page of the run's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: the system instructions its model was given (one `system` message, first), the user message that launched it (its task), the assistant messages, the tool messages and the steps the platform recorded. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous (one sequence across every transcript). The same entries stream live on `GET /api/realtime/transcript?runId=`. A caller without `agents:read` in the run's space is not given the `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is given the `system` or `user` message, a reader of its content included, whereas `input` stays served to one. A reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task. Rate-limited to 120/min per identity.
+         */
+        get: operations["getRunTranscript"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/schedules": {
@@ -7140,12 +7176,6 @@ export interface components {
                 }[];
             }[];
         };
-        ChatMessage: {
-            /** @description Server-generated message id */
-            id: string;
-            /** @description Opaque encoded message */
-            content: unknown;
-        };
         ChatSession: {
             /** @enum {string} */
             object: "chat_session";
@@ -8361,21 +8391,6 @@ export interface components {
             /** @description The resources the statement touched. `null` when there were too many to list (more than 100): re-read the type, drop nothing. A `DELETE` means they are gone. */
             ids: string[] | null;
         };
-        RealtimeRunLogEvent: {
-            id: number;
-            runId: string;
-            orgId: string;
-            spaceId: string | null;
-            type: string;
-            /** @enum {string} */
-            level: "debug" | "info" | "warn" | "error";
-            event: string | null;
-            message: string | null;
-            data?: ({
-                [key: string]: unknown;
-            } | string) | null;
-            createdAt: string;
-        };
         RealtimeRunMetricEvent: {
             runId: string;
             orgId: string;
@@ -8657,6 +8672,12 @@ export interface components {
             dependency_overrides: {
                 [key: string]: string;
             } | null;
+            /** @description The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller. */
+            origin_run_id: string | null;
+            /** @description The chat conversation whose tool call launched this run. Null when the conversation is deleted, and see `origin_run_id`. */
+            origin_chat_session_id: string | null;
+            /** @description The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin. */
+            origin_tool_call_id: string | null;
             /** @description Connections resolved for this run, projected from the internal snapshot for display — one entry per BOUND connection, so an integration bound to several contributes several entries sharing an `integration_package_id`. Null when the agent declares no integrations. */
             connections_used: {
                 integration_package_id: string;
@@ -8900,6 +8921,12 @@ export interface components {
             dependency_overrides?: {
                 [key: string]: string;
             } | null;
+            /** @description The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller. */
+            origin_run_id?: string | null;
+            /** @description The chat conversation whose tool call launched this run. Null when the conversation is deleted, and see `origin_run_id`. */
+            origin_chat_session_id?: string | null;
+            /** @description The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin. */
+            origin_tool_call_id?: string | null;
             /** @description Connections resolved for this run, projected from the internal snapshot for display — one entry per BOUND connection, so an integration bound to several contributes several entries sharing an `integration_package_id`. Null when the agent declares no integrations. */
             connections_used?: {
                 integration_package_id: string;
@@ -8929,23 +8956,6 @@ export interface components {
                  */
                 source: "admin_pin" | "org_default_enforced" | "run_override" | "schedule_override" | "member_pin" | "org_default" | "fallback_auto" | null;
             }[] | null;
-        };
-        RunLog: {
-            /** Format: int64 */
-            id: number;
-            runId: string;
-            orgId?: string;
-            type: string;
-            /**
-             * @description Log severity level. Non-admin users only receive info, warn, and error logs.
-             * @enum {string}
-             */
-            level: "debug" | "info" | "warn" | "error";
-            event?: string | null;
-            message?: string | null;
-            data?: Record<string, never> | null;
-            /** Format: date-time */
-            createdAt: string;
         };
         Schedule: {
             id: string;
@@ -9208,6 +9218,326 @@ export interface components {
             output_tokens?: number;
             cache_creation_input_tokens?: number;
             cache_read_input_tokens?: number;
+        };
+        TranscriptDelta: {
+            turn_id: string;
+            message: string;
+            seq: number;
+            /** @enum {string} */
+            type: "text" | "reasoning" | "tool_call";
+            index: number;
+            delta: string;
+            id?: string;
+            name?: string;
+        };
+        TranscriptEntry: ({
+            id: string;
+            turn_id: string;
+            /** @constant */
+            kind: "message";
+            /** @constant */
+            role: "system";
+            parts: {
+                /** @constant */
+                type: "text";
+                content: string;
+            }[];
+        } | {
+            id: string;
+            turn_id: string;
+            /** @constant */
+            kind: "message";
+            /** @constant */
+            role: "user";
+            parts: ({
+                /** @constant */
+                type: "text";
+                content: string;
+            } | {
+                /** @constant */
+                type: "file";
+                uri: string;
+                mime_type: string;
+                name?: string;
+                size?: number;
+                spaceId?: string;
+            } | {
+                /** @constant */
+                type: "agent_launch";
+                name: string;
+                title: string;
+                instructions: string;
+            } | {
+                /** @constant */
+                type: "integration_resumed";
+                packageId?: string;
+                name?: string;
+                icon?: string;
+            })[];
+        } | {
+            id: string;
+            turn_id: string;
+            /** @constant */
+            kind: "message";
+            /** @constant */
+            role: "assistant";
+            parts: ({
+                /** @constant */
+                type: "text";
+                content: string;
+            } | {
+                /** @constant */
+                type: "reasoning";
+                content: string;
+                /** @constant */
+                redacted?: true;
+            } | {
+                /** @constant */
+                type: "tool_call";
+                id: string;
+                name: string;
+                arguments: unknown;
+                presentation?: {
+                    /** @constant */
+                    call: "operation";
+                    tag?: string;
+                    method: string;
+                    subject?: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    };
+                } | {
+                    /** @constant */
+                    call: "proxied_request";
+                    method?: string;
+                    requests?: number;
+                    subject: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    };
+                } | {
+                    /** @constant */
+                    call: "remote_tool";
+                    title: string;
+                    subject: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    };
+                } | {
+                    /** @constant */
+                    call: "search";
+                    count: number;
+                    items: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    }[];
+                } | {
+                    /** @constant */
+                    call: "caller";
+                    subject: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    };
+                };
+                /** @constant */
+                lookup?: true;
+            })[];
+            message?: string;
+            /** @enum {string} */
+            finish_reason?: "stop" | "length" | "content_filter" | "tool_call" | "compaction" | "error" | "cancelled";
+            model?: string;
+            usage?: components["schemas"]["TokenUsage"];
+            latency_ms?: number;
+            context_window?: number;
+            /** @constant */
+            context_window_assumed?: true;
+        } | {
+            id: string;
+            turn_id: string;
+            /** @constant */
+            kind: "message";
+            /** @constant */
+            role: "tool";
+            parts: {
+                /** @constant */
+                type: "tool_call_response";
+                id: string;
+                response: unknown;
+                is_error: boolean;
+                duration_ms?: number;
+                acted_space_ids?: string[];
+                presentation?: {
+                    /** @constant */
+                    call: "operation";
+                    tag?: string;
+                    method: string;
+                    subject?: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    };
+                } | {
+                    /** @constant */
+                    call: "proxied_request";
+                    method?: string;
+                    requests?: number;
+                    subject: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    };
+                } | {
+                    /** @constant */
+                    call: "remote_tool";
+                    title: string;
+                    subject: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    };
+                } | {
+                    /** @constant */
+                    call: "search";
+                    count: number;
+                    items: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    }[];
+                } | {
+                    /** @constant */
+                    call: "caller";
+                    subject: {
+                        /** @enum {string} */
+                        kind: "integration" | "agent" | "skill" | "user";
+                        id: string;
+                        display_name?: string;
+                        icons?: {
+                            src: string;
+                            mimeType?: string;
+                            sizes?: string[];
+                            /** @enum {string} */
+                            theme?: "light" | "dark";
+                        }[];
+                        icon?: string;
+                    };
+                };
+            }[];
+        }) | {
+            id: string;
+            turn_id: string;
+            /** @constant */
+            kind: "step";
+            /** @enum {string} */
+            type: "compaction" | "warning" | "error" | "retry" | "deadline" | "reprompt" | "output" | "file_published" | "log" | "runtime_ready" | "turn_end" | "run_launched";
+            /** @enum {string} */
+            level: "debug" | "info" | "warn" | "error";
+            data: {
+                [key: string]: unknown;
+            };
+        };
+        TranscriptPartial: {
+            turn_id: string;
+            message: string;
+            seq: number;
+            parts: {
+                index: number;
+                /** @enum {string} */
+                type: "text" | "reasoning" | "tool_call";
+                content: string;
+                id?: string;
+                name?: string;
+            }[];
+        };
+        TranscriptSettled: {
+            turn_id: string;
+            message: string;
         };
         /** @description UI rendering hints for schema fields, keyed by property name. Lives at the AFPS wrapper level (outside the JSON Schema). */
         UIHintsMap: {
@@ -9601,9 +9931,7 @@ export interface components {
         OrgIdPath: string;
         /** @description Organization ID. Required for cookie auth (EventSource cannot send X-Org-Id header). Not needed for API key auth (org resolved from key). */
         SseOrgId: string;
-        /** @description When true, include full payload with `result` and `data` fields. Default (false) strips large user-content fields for safer consumption by external agents. */
-        Verbose: boolean;
-        /** @description Comma-separated list of SSE channels to subscribe to (`run_update`, `run_log`, `run_metric`, `connection_update`, `chat_session_update`). Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default. Declaring only the channels you consume avoids fanning the `run_log` firehose out to a stream that discards it. */
+        /** @description Comma-separated list of SSE channels to subscribe to (`run_update`, `run_metric`, `connection_update`, `chat_session_update`). Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default. */
         SseChannels: string;
         /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
         AppstrateUser: string;
@@ -9668,7 +9996,7 @@ export interface components {
         WWWAuthenticate: string;
         /** @description Strong entity-tag of the resource version this response carries (RFC 9110 §8.8.3). Send it back verbatim in `If-Match` on the next write to that resource: a write based on a stale read is refused with `412 precondition_failed`. */
         ETag: string;
-        /** @description RFC 5988 pagination link(s), e.g. `<https://…?since=42&limit=100>; rel="next"`. Present only when another page follows — absence means the listing is complete. */
+        /** @description RFC 5988 pagination link(s), e.g. `<https://…?after=42&limit=100>; rel="next"`. Present only when another page follows — absence means the listing is complete. */
         Link: string;
     };
     pathItems: never;
@@ -10861,6 +11189,9 @@ export interface operations {
                      *       "modelCredentialId": "mpc_8h2k4m6n",
                      *       "connection_overrides": null,
                      *       "dependency_overrides": null,
+                     *       "origin_run_id": null,
+                     *       "origin_chat_session_id": null,
+                     *       "origin_tool_call_id": null,
                      *       "user_name": null,
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -26281,13 +26612,17 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Conversation ID. Omit for an ephemeral turn. */
-                    id?: string;
-                    messages: ({
-                        /** @description Required on the new message. Historical entries may omit an id. */
-                        id?: string;
+                    /** @description Conversation ID (`chs_` followed by 32 lowercase hex digits, as `createChatSession` mints it); its first message creates it. */
+                    id: string;
+                    message: {
+                        /** @description The client's id for the message. */
+                        id: string;
                         /** @enum {string} */
-                        role: "user" | "assistant";
+                        role: "user";
+                        /** @description `appstrate.resume` names the integration a message resumes after (its connection was completed). */
+                        metadata?: {
+                            [key: string]: unknown;
+                        };
                         parts: (({
                             /** @constant */
                             type: "text";
@@ -26308,19 +26643,13 @@ export interface operations {
                             data: {
                                 name: string;
                                 title: string;
-                                /** @description On a stored message only. */
-                                text?: string;
                             };
-                        } & {
-                            [key: string]: unknown;
-                        }) | ({
-                            type: string;
                         } & {
                             [key: string]: unknown;
                         }))[];
                     } & {
                         [key: string]: unknown;
-                    })[];
+                    };
                     modelId?: string;
                     /** @description The origin space of a conversation this turn creates, one of the spaces it can act in (else a 400 naming the field). Ignored for an existing conversation. Absent from the overview. */
                     spaceId?: string;
@@ -26331,7 +26660,7 @@ export interface operations {
                     inline_runs_use_chat_model?: boolean;
                     /** @description Details in the assistant's context the integrations and agents of every space of the turn, not only those the conversation already depends on (its origin, the caller's personal space, the spaces it acted in); absent = off. Each space whose details show at least one entry is then recorded on the conversation, which is listed and opened only while its author reaches every space it recorded. */
                     context_all_spaces?: boolean;
-                    /** @description The pins of a conversation this turn creates (see ChatSession `pins`), written with its row; also honoured by an ephemeral turn (no `id`). Ignored for an existing conversation, whose pins change through PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills. */
+                    /** @description The pins of a conversation this turn creates (see ChatSession `pins`), written with its row. Ignored for an existing conversation, whose pins change through PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills. */
                     pins?: string[];
                     /** @description The discovery switch of a conversation this turn creates (see ChatSession `skill_discovery`); absent = on. Same rule as `pins`: ignored for an existing conversation. */
                     skill_discovery?: boolean;
@@ -26339,18 +26668,31 @@ export interface operations {
             };
         };
         responses: {
-            /** @description AI SDK UIMessage stream (text/event-stream) */
-            200: {
+            /** @description The message is stored and its turn started. */
+            202: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/event-stream": string;
+                    "application/json": {
+                        /** @description The turn's id (`trn_` prefix), carried by the user entry and every entry answering it. */
+                        turn_id: string;
+                        /** @description The id of the stored `user` entry. */
+                        user_entry_id: string;
+                        /** @description The stored file each `upload://` of the message became. */
+                        uploads: {
+                            uri: string;
+                            file: {
+                                id: string;
+                                spaceId: string;
+                            };
+                        }[];
+                    };
                 };
             };
-            /** @description No enabled model configured, or invalid body — including a message that is not a valid AI SDK UIMessage, a last message whose JSON exceeds 256 KB, a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
+            /** @description No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             /** @description Usage refused by the `beforeUsage` admission hook; only emitted when a module provides it. RFC 9457 problem+json; `code` is `quota_exceeded` when the org is out of credits, or `subscription_blocked` when its subscription is suspended or cancelled. */
@@ -26534,7 +26876,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Session with full message tree */
+            /** @description The session and its usage. Its entries: `getChatSessionTranscript`. */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -26543,7 +26885,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatSession"] & {
-                        messages: components["schemas"]["ChatMessage"][];
                         /** @description Tokens of every model call metered for the conversation's turns. Runs launched from it are metered to the run. */
                         usage: components["schemas"]["TokenUsage"];
                     };
@@ -26567,7 +26908,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Session deleted (messages cascade) */
+            /** @description Session deleted (its transcript cascades) */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -26759,9 +27100,14 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
-    resumeChatStream: {
+    getChatSessionTranscript: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Return only the entries after this entry id. Anything but a non-negative integer is a 400. */
+                after?: string;
+                /** @description Maximum number of entries to return. Defaults to 200. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description Organization ID. */
@@ -26772,26 +27118,29 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description AI SDK UIMessage stream (text/event-stream) */
+            /** @description Transcript entries (list envelope) */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    Link: components["headers"]["Link"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/event-stream": string;
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        data: components["schemas"]["TranscriptEntry"][];
+                        /** @description True when more entries follow this page — the `Link; rel="next"` header carries the next page's URL. */
+                        hasMore: boolean;
+                    };
                 };
             };
-            /** @description No active stream to resume */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            /** @description `after` or `limit` malformed or out of range (`param` names it). */
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             /** @description Rate limited (120/min per caller) */
             429: components["responses"]["RateLimited"];
         };
@@ -28086,7 +28435,7 @@ export interface operations {
             query?: {
                 /** @description Role preview for this stream — the same value, grammar and refusals as the `X-View-As` header (see that parameter). It is a query parameter here because `EventSource` cannot send headers — presenting it as the `X-View-As` header on these routes is `400 invalid_view_as`. Sessions only: with `?token=apst_…` it is `400 view_as_unsupported`. A stream opened under a persona sees what that role would see and stops where that role would stop (`403 not_a_space_member`, or `404` for a private space), and carries `X-View-As-Active: 1`. */
                 view_as?: components["parameters"]["SseViewAs"];
-                /** @description Comma-separated subset of `run_update` and `chat_session_update`. Omit to receive both the caller may receive; unknown names are ignored, and when none is recognised the default applies. A channel this stream never carries (`run_log`, `run_metric`, `connection_update`) is never sent: requested alone, the stream is refused with 403. */
+                /** @description Comma-separated subset of `run_update` and `chat_session_update`. Omit to receive both the caller may receive; unknown names are ignored, and when none is recognised the default applies. A channel this stream never carries (`run_metric`, `connection_update`) is never sent: requested alone, the stream is refused with 403. */
                 channels?: string;
             };
             header?: never;
@@ -28281,6 +28630,9 @@ export interface operations {
                      *       "modelCredentialId": null,
                      *       "connection_overrides": null,
                      *       "dependency_overrides": null,
+                     *       "origin_run_id": null,
+                     *       "origin_chat_session_id": null,
+                     *       "origin_tool_call_id": null,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -31463,9 +31815,7 @@ export interface operations {
                 spaceId?: components["parameters"]["SseSpaceId"];
                 /** @description API key (`apst_` prefix) for SSE authentication. EventSource cannot send Authorization headers, so API key auth uses this query parameter instead. */
                 token?: components["parameters"]["SseToken"];
-                /** @description When true, include full payload with `result` and `data` fields. Default (false) strips large user-content fields for safer consumption by external agents. */
-                verbose?: components["parameters"]["Verbose"];
-                /** @description Comma-separated list of SSE channels to subscribe to (`run_update`, `run_log`, `run_metric`, `connection_update`, `chat_session_update`). Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default. Declaring only the channels you consume avoids fanning the `run_log` firehose out to a stream that discards it. */
+                /** @description Comma-separated list of SSE channels to subscribe to (`run_update`, `run_metric`, `connection_update`, `chat_session_update`). Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default. */
                 channels?: components["parameters"]["SseChannels"];
             };
             header?: never;
@@ -31547,9 +31897,7 @@ export interface operations {
                 spaceId?: components["parameters"]["SseSpaceId"];
                 /** @description API key (`apst_` prefix) for SSE authentication. EventSource cannot send Authorization headers, so API key auth uses this query parameter instead. */
                 token?: components["parameters"]["SseToken"];
-                /** @description When true, include full payload with `result` and `data` fields. Default (false) strips large user-content fields for safer consumption by external agents. */
-                verbose?: components["parameters"]["Verbose"];
-                /** @description Comma-separated list of SSE channels to subscribe to (`run_update`, `run_log`, `run_metric`, `connection_update`, `chat_session_update`). Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default. Declaring only the channels you consume avoids fanning the `run_log` firehose out to a stream that discards it. */
+                /** @description Comma-separated list of SSE channels to subscribe to (`run_update`, `run_metric`, `connection_update`, `chat_session_update`). Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default. */
                 channels?: components["parameters"]["SseChannels"];
             };
             header?: never;
@@ -31595,9 +31943,7 @@ export interface operations {
                 spaceId?: components["parameters"]["SseSpaceId"];
                 /** @description API key (`apst_` prefix) for SSE authentication. EventSource cannot send Authorization headers, so API key auth uses this query parameter instead. */
                 token?: components["parameters"]["SseToken"];
-                /** @description When true, include full payload with `result` and `data` fields. Default (false) strips large user-content fields for safer consumption by external agents. */
-                verbose?: components["parameters"]["Verbose"];
-                /** @description Comma-separated list of SSE channels to subscribe to (`run_update`, `run_log`, `run_metric`, `connection_update`, `chat_session_update`). Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default. Declaring only the channels you consume avoids fanning the `run_log` firehose out to a stream that discards it. */
+                /** @description Comma-separated list of SSE channels to subscribe to (`run_update`, `run_metric`, `connection_update`, `chat_session_update`). Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default. */
                 channels?: components["parameters"]["SseChannels"];
             };
             header?: never;
@@ -31618,6 +31964,59 @@ export interface operations {
                 };
             };
             400: components["responses"]["ViewAsRefused"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`. */
+            429: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    streamTranscript: {
+        parameters: {
+            query?: {
+                /** @description The run whose transcript to stream. Exactly one of `runId` and `chat_session_id`. */
+                runId?: string;
+                /** @description The conversation whose transcript to stream (session cookie only). Exactly one of `runId` and `chat_session_id`. */
+                chat_session_id?: string;
+                /** @description The id of the last entry the client holds: the stream starts after it. `Last-Event-ID` wins when both are sent. */
+                after?: string;
+                /** @description Organization ID. Required for cookie auth (EventSource cannot send X-Org-Id header). Not needed for API key auth (org resolved from key). */
+                orgId?: components["parameters"]["SseOrgId"];
+                /** @description Role preview for this stream — the same value, grammar and refusals as the `X-View-As` header (see that parameter). It is a query parameter here because `EventSource` cannot send headers — presenting it as the `X-View-As` header on these routes is `400 invalid_view_as`. Sessions only: with `?token=apst_…` it is `400 view_as_unsupported`. A stream opened under a persona sees what that role would see and stops where that role would stop (`403 not_a_space_member`, or `404` for a private space), and carries `X-View-As-Active: 1`. */
+                view_as?: components["parameters"]["SseViewAs"];
+                /** @description Space ID. Required for cookie auth (SSE cannot send X-Space-Id header). Not needed for API key auth (space resolved from key). */
+                spaceId?: components["parameters"]["SseSpaceId"];
+                /** @description API key (`apst_` prefix) for SSE authentication. EventSource cannot send Authorization headers, so API key auth uses this query parameter instead. */
+                token?: components["parameters"]["SseToken"];
+            };
+            header?: {
+                /** @description Sent by a reconnecting `EventSource`: the id of the last `entry` received. */
+                "Last-Event-ID"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SSE stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -32042,6 +32441,9 @@ export interface operations {
                      *       "modelCredentialId": "mpc_8h2k4m6n",
                      *       "connection_overrides": null,
                      *       "dependency_overrides": null,
+                     *       "origin_run_id": null,
+                     *       "origin_chat_session_id": null,
+                     *       "origin_tool_call_id": null,
                      *       "user_name": null,
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -32516,6 +32918,9 @@ export interface operations {
                      *       "modelCredentialId": null,
                      *       "connection_overrides": null,
                      *       "dependency_overrides": null,
+                     *       "origin_run_id": null,
+                     *       "origin_chat_session_id": null,
+                     *       "origin_tool_call_id": null,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -32627,6 +33032,9 @@ export interface operations {
                      *       "modelCredentialId": null,
                      *       "connection_overrides": null,
                      *       "dependency_overrides": null,
+                     *       "origin_run_id": null,
+                     *       "origin_chat_session_id": null,
+                     *       "origin_tool_call_id": null,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -32930,57 +33338,6 @@ export interface operations {
             503: components["responses"]["EncryptionKeyUnavailable"];
         };
     };
-    getRunLogs: {
-        parameters: {
-            query?: {
-                /** @description Return only log entries with `id > since`. Used by the CLI's `appstrate run` remote polling loop to fetch incremental tails without re-shipping the full history each poll, and as the cursor in the `Link; rel="next"` pagination header. */
-                since?: number;
-                /** @description Minimum severity to include (`debug < info < warn < error`). `level=info` returns info, warn and error entries. Defaults to `debug` (everything). */
-                level?: "debug" | "info" | "warn" | "error";
-                /** @description Maximum number of entries to return. Defaults to 1000 when omitted. When more entries follow, the response carries a `Link; rel="next"` header whose URL re-uses `since` as the cursor — page with it to read longer histories. */
-                limit?: number;
-            };
-            header?: {
-                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
-                "X-Org-Id"?: components["parameters"]["XOrgId"];
-                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
-                "X-Space-Id"?: components["parameters"]["XSpaceId"];
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Log entries (list envelope) */
-            200: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    Link: components["headers"]["Link"];
-                    RateLimit: components["headers"]["RateLimit"];
-                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        object: "list";
-                        data: components["schemas"]["RunLog"][];
-                        /** @description True when more entries follow the current page (the server caps each page at `limit`, default 1000) — the `Link; rel="next"` header carries the next page's URL. */
-                        hasMore: boolean;
-                    };
-                };
-            };
-            /** @description `limit` outside its declared range (`param` names it). */
-            400: components["responses"]["ValidationError"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            429: components["responses"]["RateLimited"];
-        };
-    };
     runToolsMcpGet: {
         parameters: {
             query?: never;
@@ -33224,6 +33581,55 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getRunTranscript: {
+        parameters: {
+            query?: {
+                /** @description Return only the entries after this entry id. Anything but a non-negative integer is a 400. */
+                after?: string;
+                /** @description Maximum number of entries to return. Defaults to 200. */
+                limit?: number;
+            };
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Transcript entries (list envelope) */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    Link: components["headers"]["Link"];
+                    RateLimit: components["headers"]["RateLimit"];
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        data: components["schemas"]["TranscriptEntry"][];
+                        /** @description True when more entries follow this page — the `Link; rel="next"` header carries the next page's URL. */
+                        hasMore: boolean;
+                    };
+                };
+            };
+            /** @description `after` or `limit` malformed or out of range (`param` names it). */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

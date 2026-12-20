@@ -3,11 +3,13 @@
 import type { Context } from "hono";
 import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
 import type { AppEnv } from "../types/index.ts";
+import type { ReachedSpaces } from "@appstrate/core/module";
 import { listSpacesForPrincipal } from "../services/space-lookup.ts";
 import type { Permission, SpaceGrant } from "./permissions.ts";
 import { toSpaceRoleReference, type SpaceRoleRef } from "./space-role.ts";
 import { forbidden, notFound, type ApiError } from "./errors.ts";
 import { dispatchPin } from "./internal-dispatch.ts";
+import { credentialConfinedToSpaces } from "./view-as.ts";
 import {
   callerOrgRole,
   callerPersonalOwnerId,
@@ -143,7 +145,7 @@ async function resolveReachableSpaces(
 }
 
 /** A reachable space as the wire names it: the role by its wire name, the set as an array. */
-export function toReachableSpaceWire(space: ReachableSpace) {
+function toReachableSpaceWire(space: ReachableSpace) {
   return {
     id: space.id,
     name: space.name,
@@ -171,10 +173,7 @@ export async function reachAcrossSpaces(
  * {@link enterableSpaces} for a route that serves the organization as a whole: what a module
  * builds a caller's surface from (a credential bound to a set gets all of it, flagged confined).
  */
-export async function enterableAcrossSpaces(
-  c: Context<AppEnv>,
-  orgId: string,
-): Promise<ReachableSpace[]> {
+async function enterableAcrossSpaces(c: Context<AppEnv>, orgId: string): Promise<ReachableSpace[]> {
   refuseEndUserAcrossSpaces(c);
   return enterableSpaces(c, orgId);
 }
@@ -183,6 +182,20 @@ function refuseEndUserAcrossSpaces(c: Context<AppEnv>): void {
   if (c.get("principalKind") === "end_user") {
     throw forbidden("An end-user cannot list across spaces");
   }
+}
+
+/** The caller's reach in `orgId` as a module reads it (`PlatformServices.reachableSpaces`). */
+export async function reachedSpaces(c: Context<AppEnv>, orgId: string): Promise<ReachedSpaces> {
+  return {
+    spaces: (await enterableAcrossSpaces(c, orgId)).map((space) => ({
+      ...toReachableSpaceWire(space),
+      isDefault: space.isDefault,
+      personal: space.personal,
+    })),
+    confined: credentialConfinedToSpaces(c),
+    // The half every space's set above was computed from (`effectiveInSpace`).
+    orgPermissions: [...(c.get("orgPermissions") ?? [])],
+  };
 }
 
 /**

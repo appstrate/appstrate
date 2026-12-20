@@ -34,6 +34,8 @@ export interface OrgModel {
   /** The Pi dialect of the registry's record; `null` when it keeps none. */
   pi_dialect: PiModelDialect | null;
   label?: string;
+  /** A model alias: `modelId` is its backing's, which never reaches a reader. */
+  aliased?: boolean;
   enabled?: boolean;
   /** snake_case to match the `/api/models` wire field — camelCase silently never matches. */
   is_default?: boolean;

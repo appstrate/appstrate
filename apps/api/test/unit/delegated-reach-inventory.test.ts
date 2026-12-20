@@ -353,6 +353,11 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     category: "handler-guarded",
     reason: "validateSSEAuth: ceilinged canReadRuns + run ownership or read-all",
   },
+  streamTranscript: {
+    category: "handler-guarded",
+    reason:
+      "a run's: validateSSEAuth, ceilinged canReadRuns + mayReadRun (ownership or read-all); a conversation's: dashboard session cookie only (every bearer and ?token= refused) + the conversationAccess hook",
+  },
   syncIntegrationFromServer: {
     category: "handler-guarded",
     reason:

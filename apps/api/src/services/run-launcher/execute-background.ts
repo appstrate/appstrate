@@ -4,7 +4,8 @@ import type { ModelPayer } from "@appstrate/core/model-payer";
 import type { RunIntegrationUnbound } from "@appstrate/core/integration";
 import { logger } from "../../lib/logger.ts";
 import type { LoadedPackage } from "../../types/index.ts";
-import { updateRun, appendRunLog } from "../state/runs.ts";
+import { updateRun } from "../state/runs.ts";
+import type { TranscriptStep } from "../state/transcript.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { AppstrateRunPlan } from "./types.ts";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
@@ -27,6 +28,8 @@ export interface ExecuteAgentInBackgroundInput {
   modelSource?: ModelPayer;
   /** `runs.integrations_unbound`, forwarded on the `started` event; omitted when not recorded. */
   integrationsUnbound?: RunIntegrationUnbound[];
+  /** The launch's `warning` steps, stored right after the message that launches the run. */
+  launchSteps?: readonly TranscriptStep[];
   /**
    * Grace (ms) added to `plan.timeout` for the platform's safety net. Production leaves this
    * unset (the runner owns the primary, boot-excluded budget; the platform default folds in the
@@ -82,30 +85,13 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
   // event). Everything terminal flows through finalizeRun. False when the flip wrote nothing
   // (a cancel or the watchdog finalised the run first): nothing is announced, and the caller
   // starts no workload.
-  const start = async (breadcrumb: string): Promise<boolean> => {
+  const start = async (): Promise<boolean> => {
     if (!(await updateRun(scope, runId, { status: "running" }))) {
       logger.info("run finalised before its flip to running — not started", { runId });
       return false;
     }
     // Platform-owned latency before the runner takes over: entry → running flip.
     logger.info("run flipped to running", { runId, flipMs: Date.now() - startTime });
-    // Streams live over the run_logs pg_notify → SSE path. Best-effort: a failed breadcrumb
-    // must never fail the run.
-    void appendRunLog(
-      scope,
-      runId,
-      "progress",
-      "progress",
-      breadcrumb,
-      { platform: true },
-      "info",
-    ).catch((err) => {
-      logger.warn("failed to append platform progress log", {
-        runId,
-        breadcrumb,
-        error: getErrorMessage(err),
-      });
-    });
     void emitEvent("onRunStatusChange", {
       orgId,
       runId,
@@ -132,7 +118,8 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
         context,
         plan,
         signal,
-        start: () => start("loop starting"),
+        start,
+        ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
         ...timeoutGrace,
         ...(input.inProcess ? { deps: input.inProcess } : {}),
       });

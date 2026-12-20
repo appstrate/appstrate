@@ -22,6 +22,8 @@ import {
   RUNNER_PROTOCOL_HEADER,
   RUNNER_PROTOCOL_VERSION,
   signFresh,
+  transcriptEntryEvent,
+  transcriptStep,
 } from "@appstrate/afps-runtime/events";
 import { encrypt } from "@appstrate/connect";
 import { countTestSelects, truncateAll, db } from "../../helpers/db.ts";
@@ -1460,6 +1462,15 @@ describe("POST /api/runs/remote — runner protocol version", () => {
     expect(await db.select({ id: runs.id }).from(runs)).toEqual([]);
   });
 
+  it("refuses a launch speaking protocol 1, the one before the transcript", async () => {
+    expect(RUNNER_PROTOCOL_VERSION).toBe("2");
+    const problem = await expectProblem(await launch({ [RUNNER_PROTOCOL_HEADER]: "1" }), 400, {
+      code: "runner_protocol_mismatch",
+    });
+    expect(problem.detail).toContain("runner protocol 1");
+    expect(await db.select({ id: runs.id }).from(runs)).toEqual([]);
+  });
+
   it("creates the run for this platform's version", async () => {
     expect((await launch({ ...RUNNER_PROTOCOL_HEADERS })).status).toBe(201);
     expect(await db.select({ id: runs.id }).from(runs)).toHaveLength(1);
@@ -1473,7 +1484,7 @@ describe("POST /api/runs/remote — runner protocol version", () => {
     const post = async (runId: string, secret: string, protocol: Record<string, string>) => {
       const body = JSON.stringify(
         buildCloudEventEnvelope({
-          event: { type: "appstrate.progress", runId, timestamp: Date.now(), message: "hi" },
+          event: transcriptEntryEvent(runId, transcriptStep("log", "info", { message: "hi" })),
           sequence: 1,
           id: `msg_${crypto.randomUUID()}`,
         }),
@@ -1489,6 +1500,11 @@ describe("POST /api/runs/remote — runner protocol version", () => {
     await expectProblem(await post(created.id, created.secret, {}), 400, {
       code: "runner_protocol_mismatch",
     });
+    await expectProblem(
+      await post(created.id, created.secret, { [RUNNER_PROTOCOL_HEADER]: "1" }),
+      400,
+      { code: "runner_protocol_mismatch" },
+    );
     expect((await post(created.id, created.secret, { ...RUNNER_PROTOCOL_HEADERS })).status).toBe(
       200,
     );

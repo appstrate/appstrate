@@ -10,10 +10,12 @@
 import { describe, it, expect } from "bun:test";
 import {
   createCaptureSink,
+  createManualMeter,
   makeBundlePackage,
   makeContext,
   makeTestBundle,
   ScriptedPiRunner,
+  stepsOf,
 } from "./helpers.ts";
 import type { InternalSink } from "../src/pi-runner.ts";
 import { emptyRunResult } from "@appstrate/afps-runtime/runner";
@@ -21,11 +23,12 @@ import { emptyRunResult } from "@appstrate/afps-runtime/runner";
 const STUB_BUNDLE = makeTestBundle(makeBundlePackage("@test/stub", "0.0.0", "agent", {}));
 
 describe("PiRunner.run — event forwarding", () => {
-  it("forwards bridge-emitted events to the caller's EventSink before finalize", async () => {
+  it("forwards the driver's entries and metrics to the caller's EventSink before finalize", async () => {
     const sink = createCaptureSink();
     const runner = new ScriptedPiRunner(async (session) => {
-      session.emit({ type: "tool_execution_start", toolName: "read_file" });
-      session.emit({ type: "agent_end" });
+      session.emit({ type: "tool_execution_start", toolName: "read_file", toolCallId: "t1" });
+      session.emit({ type: "tool_execution_end", toolName: "read_file", toolCallId: "t1" });
+      session.emit({ type: "agent_end", messages: [] });
     });
 
     await runner.run({
@@ -34,9 +37,9 @@ describe("PiRunner.run — event forwarding", () => {
       eventSink: sink,
     });
 
-    // Two from the bridge: progress + metric
+    // Two from the driver: the tool response + the metric
     expect(sink.events).toHaveLength(2);
-    expect(sink.events[0]!.type).toBe("appstrate.progress");
+    expect(sink.events[0]!.type).toBe("appstrate.transcript.entry");
     expect(sink.events[1]!.type).toBe("appstrate.metric");
     expect(sink.finalizeCalls).toBe(1);
     expect(sink.finalized).not.toBeNull();
@@ -46,24 +49,11 @@ describe("PiRunner.run — event forwarding", () => {
     it(`keeps the last output (${String(last)}) across a long stream and a thrown failure`, async () => {
       class OutputStreamRunner extends ScriptedPiRunner {
         protected override async executeSession(
-          context: ReturnType<typeof makeContext>,
+          _context: ReturnType<typeof makeContext>,
           sink: InternalSink,
         ) {
-          for (let i = 0; i < 4096; ++i) {
-            await sink.emit({
-              type: "output.emitted",
-              runId: context.runId,
-              timestamp: i,
-              data: i,
-            });
-          }
-          await sink.emit({
-            type: "output.emitted",
-            runId: context.runId,
-            timestamp: 4096,
-            data: last,
-          });
-          await sink.emit({ type: "output.emitted", runId: context.runId, timestamp: 4097 });
+          for (let i = 0; i < 4096; ++i) sink.recordOutput(i);
+          sink.recordOutput(last);
           throw new Error("stream failed");
         }
       }
@@ -73,7 +63,6 @@ describe("PiRunner.run — event forwarding", () => {
         context: makeContext(),
         eventSink: sink,
       });
-      expect(sink.events.filter((event) => event.type === "output.emitted")).toHaveLength(4098);
       expect(sink.finalized?.output).toBe(last);
       expect(sink.finalized?.status).toBe("failed");
     });
@@ -93,7 +82,7 @@ describe("PiRunner.run — event forwarding", () => {
 
     expect(sink.events).toHaveLength(0);
     expect(sink.finalizeCalls).toBe(1);
-    // The bridge was installed but no message_end ever fired, so usage
+    // The driver was created but no message_end ever fired, so usage
     // and cost are attached with zero counters — this is the
     // authoritative signal the platform's `runHadZeroTokens` heuristic
     // relies on to flip the run to "failed" with the LLM-unreachable
@@ -132,8 +121,8 @@ describe("PiRunner.run — event forwarding", () => {
     };
 
     const runner = new ScriptedPiRunner(async (session) => {
-      session.emit({ type: "tool_execution_start", toolName: "one" });
-      session.emit({ type: "tool_execution_start", toolName: "two" });
+      session.emit({ type: "tool_execution_end", toolName: "one", toolCallId: "t1" });
+      session.emit({ type: "tool_execution_end", toolName: "two", toolCallId: "t2" });
     });
 
     await runner.run({
@@ -143,21 +132,24 @@ describe("PiRunner.run — event forwarding", () => {
     });
 
     // Both handle calls before finalize
-    expect(order).toEqual(["handle:appstrate.progress", "handle:appstrate.progress", "finalize"]);
+    expect(order).toEqual([
+      "handle:appstrate.transcript.entry",
+      "handle:appstrate.transcript.entry",
+      "finalize",
+    ]);
   });
 });
 
-describe("PiRunner.run — terminal verdict (bridge-captured)", () => {
+describe("PiRunner.run — terminal verdict (driver-captured)", () => {
   it("stamps status=failed + error when the final assistant turn errored", async () => {
     const sink = createCaptureSink();
     const runner = new ScriptedPiRunner(async (session) => {
-      session.pushMessage({
+      session.endMessage({
         role: "assistant",
         stopReason: "error",
         errorMessage: "Codex error: server_error",
         content: [],
       });
-      session.emit({ type: "message_end" });
     });
 
     await runner.run({ bundle: STUB_BUNDLE, context: makeContext(), eventSink: sink });
@@ -170,20 +162,18 @@ describe("PiRunner.run — terminal verdict (bridge-captured)", () => {
     const sink = createCaptureSink();
     const runner = new ScriptedPiRunner(async (session) => {
       // Transient error turn…
-      session.pushMessage({
+      session.endMessage({
         role: "assistant",
         stopReason: "error",
         errorMessage: "transient 5xx",
         content: [],
       });
-      session.emit({ type: "message_end" });
       // …then a clean final turn.
-      session.pushMessage({
+      session.endMessage({
         role: "assistant",
         stopReason: "stop",
         content: [{ type: "text", text: "recovered and finished" }],
       });
-      session.emit({ type: "message_end" });
     });
 
     await runner.run({ bundle: STUB_BUNDLE, context: makeContext(), eventSink: sink });
@@ -199,16 +189,15 @@ describe("PiRunner.run — usage in RunResult", () => {
   // `appstrate.metric` event POST. Without this the finalize endpoint
   // would read a stale `runs.tokenUsage = 0` and flip the run to
   // "failed: could not reach the LLM API" even though the LLM responded.
-  it("attaches the bridge's usage accumulator to result.usage", async () => {
+  it("attaches the driver's usage accumulator to result.usage", async () => {
     const sink = createCaptureSink();
     const runner = new ScriptedPiRunner(async (session) => {
-      session.pushMessage({
+      session.endMessage({
         role: "assistant",
         usage: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0 },
         content: [{ type: "text", text: "ok" }],
       });
-      session.emit({ type: "message_end" });
-      session.emit({ type: "agent_end" });
+      session.emit({ type: "agent_end", messages: [] });
     });
 
     await runner.run({
@@ -225,16 +214,15 @@ describe("PiRunner.run — usage in RunResult", () => {
     });
   });
 
-  it("attaches the bridge's cost accumulator to result.cost", async () => {
+  it("attaches the driver's cost accumulator to result.cost", async () => {
     const sink = createCaptureSink();
     const runner = new ScriptedPiRunner(async (session) => {
-      session.pushMessage({
+      session.endMessage({
         role: "assistant",
         usage: { input: 100, output: 50, cost: { total: 0.0042 } },
         content: [{ type: "text", text: "ok" }],
       });
-      session.emit({ type: "message_end" });
-      session.emit({ type: "agent_end" });
+      session.emit({ type: "agent_end", messages: [] });
     });
 
     await runner.run({
@@ -250,14 +238,14 @@ describe("PiRunner.run — usage in RunResult", () => {
   });
 
   it("attaches usage + cost even when executeSession throws (error path)", async () => {
-    // The error path branches in `run()` BEFORE the bridge is normally
-    // returned. The runner must still surface whatever usage and cost
+    // The error path branches in `run()` BEFORE the driver's verdict is
+    // read. The runner must still surface whatever usage and cost
     // were accumulated up to the failure point so the platform sees
     // the LLM activity that did happen.
     const sink = createCaptureSink();
     const runner = new ScriptedPiRunner(async (session) => {
       // Simulate one assistant turn followed by a crash mid-loop.
-      session.pushMessage({
+      session.endMessage({
         role: "assistant",
         usage: {
           input: 7,
@@ -268,7 +256,6 @@ describe("PiRunner.run — usage in RunResult", () => {
         },
         content: [{ type: "text", text: "partial" }],
       });
-      session.emit({ type: "message_end" });
       throw new Error("crash after first turn");
     });
 
@@ -289,8 +276,71 @@ describe("PiRunner.run — usage in RunResult", () => {
   });
 });
 
+describe("PiRunner.run — a model request still in flight when the loop stops", () => {
+  const late = { input: 40, output: 20, cacheRead: 0, cacheWrite: 0, cost: { total: 0.002 } };
+  const lateUsage = {
+    input_tokens: 40,
+    output_tokens: 20,
+    cache_creation_input_tokens: 0,
+    cache_read_input_tokens: 0,
+  };
+
+  /** A runner whose loop starts one request, settled `settleAfterMs` after the loop stops. */
+  function lateRequestRun(outcome: "return" | "throw", settleAfterMs: number) {
+    const meter = createManualMeter();
+    const runner = new ScriptedPiRunner(
+      async (session) => {
+        const settle = meter.start(late);
+        setTimeout(settle, settleAfterMs);
+        session.emit({ type: "agent_end", messages: [] });
+        if (outcome === "throw") throw new Error("crash with a request in flight");
+      },
+      {},
+      meter,
+    );
+    return runner;
+  }
+
+  for (const outcome of ["return", "throw"] as const) {
+    it(`counts it in the finalize usage when the session ${outcome}s`, async () => {
+      const sink = createCaptureSink();
+      await lateRequestRun(outcome, 20).run({
+        bundle: STUB_BUNDLE,
+        context: makeContext(),
+        eventSink: sink,
+      });
+
+      expect(sink.finalized?.status).toBe(outcome === "return" ? "success" : "failed");
+      expect(sink.finalized?.usage).toEqual(lateUsage);
+      expect(sink.finalized?.cost).toBeCloseTo(0.002, 5);
+    });
+  }
+
+  it("finalizes after the grace when the request never settles", async () => {
+    class QuickGraceRunner extends ScriptedPiRunner {
+      protected override readonly requestSettleGraceMs = 30;
+    }
+    const meter = createManualMeter();
+    const runner = new QuickGraceRunner(
+      async (session) => {
+        meter.start(late);
+        session.emit({ type: "agent_end", messages: [] });
+      },
+      {},
+      meter,
+    );
+    const sink = createCaptureSink();
+    const started = Date.now();
+    await runner.run({ bundle: STUB_BUNDLE, context: makeContext(), eventSink: sink });
+
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(sink.finalized?.status).toBe("success");
+    expect(sink.finalized?.usage).toMatchObject({ input_tokens: 0, output_tokens: 0 });
+  });
+});
+
 describe("PiRunner.run — error path", () => {
-  it("emits appstrate.error + finalize when executeSession throws", async () => {
+  it("records an error step + finalizes when executeSession throws", async () => {
     const sink = createCaptureSink();
     const runner = new ScriptedPiRunner(async () => {
       throw new Error("LLM API unreachable");
@@ -302,9 +352,9 @@ describe("PiRunner.run — error path", () => {
       eventSink: sink,
     });
 
-    const errorEvent = sink.events.find((e) => e.type === "appstrate.error");
-    expect(errorEvent).toBeDefined();
-    expect((errorEvent as unknown as { message: string }).message).toBe("LLM API unreachable");
+    expect(stepsOf(sink.events, "error").map((step) => step.data)).toEqual([
+      { message: "LLM API unreachable" },
+    ]);
     expect(sink.finalizeCalls).toBe(1);
     expect(sink.finalized?.error?.message).toBe("LLM API unreachable");
     // The platform infers nothing from `error`: the runner declares the status.
@@ -378,7 +428,7 @@ describe("PiRunner.run — cancellation", () => {
     expect(sink.finalizeCalls).toBe(0);
   });
 
-  it("does not emit appstrate.error on cancellation-path throws", async () => {
+  it("records no error step on cancellation-path throws", async () => {
     const sink = createCaptureSink();
     const controller = new AbortController();
 
@@ -398,8 +448,7 @@ describe("PiRunner.run — cancellation", () => {
       // expected
     }
 
-    const errorEvent = sink.events.find((e) => e.type === "appstrate.error");
-    expect(errorEvent).toBeUndefined();
+    expect(stepsOf(sink.events, "error")).toEqual([]);
   });
 });
 
@@ -433,8 +482,8 @@ describe("PiRunner.run — timeout watchdog", () => {
   it("does not fire on a fast run even with a budget set (no false positive)", async () => {
     const sink = createCaptureSink();
     const runner = new ScriptedPiRunner(async (session) => {
-      session.emit({ type: "message_end" });
-      session.emit({ type: "agent_end" });
+      session.endMessage({ stopReason: "stop" });
+      session.emit({ type: "agent_end", messages: [] });
     });
 
     await runner.run({
@@ -471,8 +520,8 @@ describe("PiRunner.run — timeout watchdog", () => {
   it("no budget set → watchdog never arms (a completed run still succeeds)", async () => {
     const sink = createCaptureSink();
     const runner = new ScriptedPiRunner(async (session) => {
-      session.emit({ type: "message_end" });
-      session.emit({ type: "agent_end" });
+      session.endMessage({ stopReason: "stop" });
+      session.emit({ type: "agent_end", messages: [] });
     });
 
     await runner.run({

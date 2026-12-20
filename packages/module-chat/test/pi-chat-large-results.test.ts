@@ -21,11 +21,11 @@ import {
 } from "../src/pi-chat/large-results.ts";
 import { REDACTED_CONNECT_LINK } from "../src/connect-offer.ts";
 import {
-  deriveToolPhase,
   extractErrorMessage,
   httpStatusOf,
   outcomePayloadOf,
-} from "../src/ui/tool-result.ts";
+  toolResultFailed,
+} from "@appstrate/ui/transcript/tool-result";
 import { stubPlatformMcp } from "./pi-turn.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 
@@ -91,7 +91,6 @@ async function turnTools(
     fetch: stub.fetch,
     headers: {},
     organization: inertTurnSpaces([{ id: "spc_a", name: "A", role: "admin", permissions: [] }]),
-    writeChunk: () => {},
     fileDelivery: { image: false, pdf: false },
     signal: new AbortController().signal,
     turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0 },
@@ -347,7 +346,7 @@ describe("a chat turn's large tool results", () => {
       // What the mapper persists: the result without `details`.
       const { details: _details, ...output } = result;
       expect(JSON.stringify(output).length).toBeLessThan(4_000);
-      expect(deriveToolPhase({ status: { type: "complete" }, result: output })).toBe("error");
+      expect(toolResultFailed(output)).toBe(true);
       expect(httpStatusOf(outcomePayloadOf(output))).toBe(404);
       expect(extractErrorMessage(outcomePayloadOf(output))).toBe("No such board.");
     } finally {

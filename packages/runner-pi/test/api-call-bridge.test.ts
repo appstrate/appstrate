@@ -12,7 +12,7 @@ import { validateToolArguments } from "@earendil-works/pi-ai";
 import { ApiCallFailureError } from "@appstrate/afps-runtime/errors";
 import type { Tool as AfpsTool, ToolResult } from "@appstrate/afps-runtime/resolvers";
 import { buildApiCallExtensionFactory } from "../src/api-call-bridge.ts";
-import { integrationOf } from "../src/tool-integration.ts";
+import { integrationOf, presentationOf } from "../src/tool-integration.ts";
 import { makeBundlePackage, makeTestBundle } from "./helpers.ts";
 
 const INTEGRATION = "@acme/api";
@@ -123,6 +123,21 @@ describe("buildApiCallExtensionFactory", () => {
   it("records the integration and the api_call tool's name within it", async () => {
     const { definition } = await registerApiCall(async () => ({ content: [] }));
     expect(integrationOf(definition)).toEqual({ id: INTEGRATION, tool: "api_call" });
+  });
+
+  it("presents each call as a proxied request of its integration, GET by default", async () => {
+    const { definition } = await registerApiCall(async () => ({ content: [] }));
+    const subject = { kind: "integration" as const, id: INTEGRATION };
+    expect(presentationOf(definition, { method: "post", target: "https://x" })).toEqual({
+      call: "proxied_request",
+      method: "POST",
+      subject,
+    });
+    expect(presentationOf(definition, { target: "https://x" })).toEqual({
+      call: "proxied_request",
+      method: "GET",
+      subject,
+    });
   });
 
   it("throws an `isError` result as a Pi tool error, reported as completed", async () => {

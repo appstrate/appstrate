@@ -5,7 +5,7 @@
  *
  * They are constants, not options: chat writes no session file, loads no
  * package resource and keeps no durable Pi state (see
- * `structured-session.ts`), so every caller — the resource loader, the agent
+ * `transcript-session.ts`), so every caller — the resource loader, the agent
  * session, the in-memory SessionManager — must name the SAME two paths, and
  * nothing gets to choose others.
  */

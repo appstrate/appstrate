@@ -137,9 +137,9 @@ test("a path-like /name with no match is sent as ordinary text", async ({
   const sent = page.waitForRequest(chatPost(chat));
   await page.keyboard.press("Enter");
   const body = (await sent).postDataJSON() as {
-    messages: { parts: { type: string; text?: string }[] }[];
+    message: { parts: { type: string; text?: string }[] };
   };
-  expect(body.messages.at(-1)!.parts).toEqual([{ type: "text", text: "/nothing-like-this" }]);
+  expect(body.message.parts).toEqual([{ type: "text", text: "/nothing-like-this" }]);
 });
 
 test("an agent chip is a message of its own: its text part and its prompt part, once", async ({
@@ -160,9 +160,9 @@ test("an agent chip is a message of its own: its text part and its prompt part, 
   const sent = page.waitForRequest(chatPost(chat));
   await page.keyboard.press("Enter");
   const body = (await sent).postDataJSON() as {
-    messages: { role: string; parts: { type: string; text?: string; data?: unknown }[] }[];
+    message: { role: string; parts: { type: string; text?: string; data?: unknown }[] };
   };
-  expect(body.messages.at(-1)!.parts).toEqual([
+  expect(body.message.parts).toEqual([
     { type: "text", text: ":agent[Weekly report for `package.json`]{name=run-report}" },
     {
       type: "data-agent-prompt",
@@ -195,7 +195,7 @@ test("a skill chip pins nothing: the skill rides in the message text, in a new c
     await page.keyboard.press("Enter");
     await page.keyboard.type("make it shorter");
   };
-  type Body = { pins?: string[]; messages: { parts: { type: string; text?: string }[] }[] };
+  type Body = { pins?: string[]; message: { parts: { type: string; text?: string }[] } };
   const CITED = [{ type: "text", text: ":skill[tone]{name=@acme/tone} make it shorter" }];
 
   // A new conversation: the first message creates the row without pinning the skill.
@@ -204,7 +204,7 @@ test("a skill chip pins nothing: the skill rides in the message text, in a new c
   await page.keyboard.press("Enter");
   const body = (await first).postDataJSON() as Body;
   expect(body.pins ?? []).toEqual([]);
-  expect(body.messages.at(-1)!.parts).toEqual(CITED);
+  expect(body.message.parts).toEqual(CITED);
 
   // An existing conversation: no PATCH, the turn carries the chip in its text.
   const created = await orgOnlyClient.post(`/orgs/${orgId}/chat/sessions`, { title: "Cited" });
@@ -216,7 +216,7 @@ test("a skill chip pins nothing: the skill rides in the message text, in a new c
   await page.keyboard.press("Enter");
   const next = (await sent).postDataJSON() as Body;
   expect(next.pins).toBeUndefined();
-  expect(next.messages.at(-1)!.parts).toEqual(CITED);
+  expect(next.message.parts).toEqual(CITED);
   expect(patches).toEqual([]);
 });
 

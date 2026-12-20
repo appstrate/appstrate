@@ -4,17 +4,31 @@
  * Console EventSinks for `appstrate run`.
  *
  * Two modes:
- *   - JSONL (`--json`): one RunEvent per line on stdout, finalize event
- *     last. Composable with `jq` and other JSONL tools.
- *   - Human (default): formatted line per event category, summary at end.
- *     Colours via ANSI escapes — disabled automatically when stdout is
- *     not a TTY or when the user sets `NO_COLOR` (standard contract).
+ *   - JSONL (`--json`): one RunEvent per line on stdout, as it comes
+ *     (`appstrate.transcript.entry`, `appstrate.metric`, …), finalize
+ *     event last. A transcript entry is written without its reasoning
+ *     signatures. Composable with `jq` and other JSONL tools.
+ *   - Human (default): the run's transcript, one settled entry at a
+ *     time (never token by token), then a summary. Colours via ANSI
+ *     escapes — disabled automatically when stdout is not a TTY or when
+ *     the user sets `NO_COLOR` (standard contract).
  *
- * Human-mode tool output is verbosity-controlled:
- *   - `quiet`   → tool name + args + result all hidden (errors still print)
- *   - `normal`  → name + args (200 chars) + result (100 chars), parity
- *                 with the web log viewer
- *   - `verbose` → name + pretty-printed args + result up to ~2 KB
+ * Human mode, by entry and verbosity (`quiet` / `normal` / `verbose`):
+ *   - the system instructions (`system` message): hidden in `quiet`; one
+ *     line with their size in `normal` (`[system] 12345 chars`); in full in
+ *     `verbose`
+ *   - the launch prompt (`user` message): `verbose` only — the person typed it
+ *   - assistant text: always
+ *   - reasoning: `verbose` only (collapsed otherwise, as in the dashboard)
+ *   - tool calls and responses: hidden in `quiet`; name + presentation
+ *     label + args (200 chars) + result (100 chars) in `normal`;
+ *     pretty-printed args + result up to ~2 KB in `verbose`
+ *   - `error` / `warning` steps: always, `⚠` on stderr
+ *   - `output` / `file_published` steps: always, `✓` on stdout
+ *   - `deadline` / `reprompt` / `compaction` / `log` steps and the boot
+ *     time of `runtime_ready`: always, `→` on stdout
+ *   - `run_launched` (the run a tool call launched, before its response):
+ *     hidden in `quiet`, like the call; `→ run launched: <run> #<call>` otherwise
  *
  * The sinks never touch the network and swallow no errors silently —
  * any thrown exception bubbles up to the run command's top-level handler.
@@ -35,10 +49,14 @@
 import type { EventSink } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { RunResult } from "@appstrate/afps-runtime/runner";
-import { readRunDiagnostic } from "@appstrate/afps-runtime/events";
+import { readRunMetric, readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
+import { formatBytes } from "@appstrate/core/format";
+import { withoutReasoningSignatures, type TranscriptEntryBody } from "@appstrate/core/transcript";
+import { isTruncationMarker } from "@appstrate/core/bounded-content";
 import {
   formatToolArgsCompact,
   formatToolArgsVerbose,
+  formatToolPresentation,
   formatToolResult,
   type Verbosity,
 } from "./format.ts";
@@ -49,8 +67,8 @@ interface SinkOptions {
   /** Write the final RunResult JSON to this path. Optional. */
   outputPath?: string;
   /**
-   * Tool-call rendering verbosity. `normal` (default) matches the web
-   * log viewer's level of detail; `verbose` reveals full args + result;
+   * Tool-call rendering verbosity. `normal` (default) previews args and
+   * result; `verbose` reveals full args + result;
    * `quiet` suppresses tool lines entirely (assistant text + errors
    * still print so the run is never silent).
    */
@@ -60,7 +78,7 @@ interface SinkOptions {
   /**
    * Writer used for all stderr output. Defaults to
    * `process.stderr.write`. Production leaves it unset, so this is the
-   * seam tests use to read back the advisory `appstrate.error` lines
+   * seam tests use to read back the `error` / `warning` step lines
    * without patching the global stream. See module docstring for why the
    * global is off limits.
    */
@@ -94,97 +112,189 @@ export function createConsoleSink(opts: SinkOptions = {}): EventSink {
   return createHumanSink(opts, writeStdout, opts.writeStderr ?? defaultWriteStderr);
 }
 
-/**
- * Render a tool-related `appstrate.progress` event for the human sink.
- *
- * One emit produces one to three stdout lines:
- *   1. `→ tool: <name>`                          (always, unless quiet)
- *   2. `  args  <key: value, …>` or pretty JSON  (when args present)
- *   3. `✓ result <preview>` / `✗ error <preview>` (when result present)
- *
- * Args and results never appear on the same emit — start events carry
- * args, end events carry result. Splitting the rendering keeps each
- * line self-explanatory and scrollback-friendly.
- */
-function renderToolEvent(
-  data: {
-    tool?: string;
-    args?: unknown;
-    result?: unknown;
-    isError?: boolean;
-    toolCallId?: string;
-  },
-  verbosity: Verbosity,
-  writeStdout: (chunk: string) => void,
-): void {
-  if (verbosity === "quiet") return;
-  const tool = data.tool ?? "unknown";
-  // Short call-id tag appended whenever Pi forwards one. Lets users
-  // match a start event with its (possibly out-of-order) result when
-  // the SDK dispatches parallel tool calls. The dim treatment keeps
-  // it from cluttering the eye in the common sequential case.
-  const callTag =
-    typeof data.toolCallId === "string" && data.toolCallId.length > 0
-      ? ` ${dim(`#${data.toolCallId.slice(-8)}`)}`
-      : "";
+type Writer = (chunk: string) => void;
+type AssistantPart = Extract<TranscriptEntryBody, { role: "assistant" }>["parts"][number];
+type ToolCallPart = Extract<AssistantPart, { type: "tool_call" }>;
+type ToolResponsePart = Extract<TranscriptEntryBody, { role: "tool" }>["parts"][number];
+type StepEntry = Extract<TranscriptEntryBody, { kind: "step" }>;
 
-  // Start-of-call: print the tool name + args. The `result` field
-  // discriminates start vs end — the bridge guarantees one or the
-  // other, never both.
-  if (data.result === undefined && data.args === undefined) {
-    // Defensive: no args, no result — emit just the name.
-    writeStdout(cyan(`→ tool: ${tool}`) + callTag + "\n");
-    return;
-  }
+/** Short call-id tag, so a response can be matched with its (possibly parallel) call. */
+function callTag(id: string): string {
+  return ` ${dim(`#${id.slice(-8)}`)}`;
+}
 
-  if (data.result === undefined) {
-    writeStdout(cyan(`→ tool: ${tool}`) + callTag + "\n");
-    if (data.args !== undefined && data.args !== null) {
-      const argsText =
-        verbosity === "verbose"
-          ? formatToolArgsVerbose(data.args)
-          : formatToolArgsCompact(data.args as Record<string, unknown>);
-      if (argsText) {
-        // Verbose mode renders multi-line JSON — indent every line so
-        // the `args` glyph stays aligned. Compact mode is single-line.
-        if (verbosity === "verbose" && argsText.includes("\n")) {
-          const indented = argsText
-            .split("\n")
-            .map((line, idx) => (idx === 0 ? `  args  ${line}` : `        ${line}`))
-            .join("\n");
-          writeStdout(dim(indented + "\n"));
-        } else {
-          writeStdout(dim(`  args  ${argsText}\n`));
-        }
-      }
-    }
-    return;
-  }
-
-  // End-of-call: result line. Prefix glyph + colour signals success/error.
-  const isError = data.isError === true;
-  const glyph = isError ? red("✗") : green("✓");
-  const label = isError ? "error " : "result";
-  const resultText = formatToolResult(data.result, verbosity);
-  if (!resultText) {
-    writeStdout(`${glyph} ${label}${callTag} ${dim(`(${tool})`)}\n`);
-    return;
-  }
-  if (verbosity === "verbose" && resultText.includes("\n")) {
-    const indented = resultText
+/** `text` on lines, `head` before the first and the others indented to its width. */
+function hang(head: string, text: string, indent: number): string {
+  return (
+    text
       .split("\n")
-      .map((line, idx) => (idx === 0 ? `${glyph} ${label}${callTag} ${line}` : `         ${line}`))
-      .join("\n");
-    writeStdout(indented + "\n");
-  } else {
-    writeStdout(`${glyph} ${label}${callTag} ${dim(resultText)}\n`);
+      .map((line, idx) => (idx === 0 ? `${head}${line}` : `${" ".repeat(indent)}${line}`))
+      .join("\n") + "\n"
+  );
+}
+
+/** `→ <message>`, unless the message already starts with a glyph. */
+function arrow(message: string): string {
+  const glyphed = /^[→✓✗⚠]/.test(message) ? message : `→ ${message}`;
+  return glyphed.endsWith("\n") ? glyphed : glyphed + "\n";
+}
+
+function stringField(data: Record<string, unknown>, key: string): string | undefined {
+  const value = data[key];
+  return typeof value === "string" && value ? value : undefined;
+}
+
+function numberField(data: Record<string, unknown>, key: string): number | undefined {
+  const value = data[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/** `→ tool: <name> (<label>) #<id>`, then its arguments. */
+function renderToolCall(part: ToolCallPart, verbosity: Verbosity, writeStdout: Writer): void {
+  const label = part.presentation
+    ? ` ${dim(`(${formatToolPresentation(part.presentation)})`)}`
+    : "";
+  writeStdout(cyan(`→ tool: ${part.name}`) + label + callTag(part.id) + "\n");
+  const args = part.arguments;
+  if (args === undefined || args === null) return;
+  // Arguments over the producer's budget arrive as its truncation marker.
+  const argsText = isTruncationMarker(args)
+    ? formatToolResult(args, verbosity === "verbose" ? "verbose" : "normal")
+    : verbosity === "verbose"
+      ? formatToolArgsVerbose(args)
+      : formatToolArgsCompact(args as Record<string, unknown>);
+  if (!argsText) return;
+  writeStdout(dim(hang("  args  ", argsText, 8)));
+}
+
+/** `✓ result #<id> <preview>` or `✗ error #<id> <preview>`. */
+function renderToolResponse(
+  part: ToolResponsePart,
+  toolName: string | undefined,
+  verbosity: Exclude<Verbosity, "quiet">,
+  writeStdout: Writer,
+): void {
+  const glyph = part.is_error ? red("✗") : green("✓");
+  const head = `${glyph} ${part.is_error ? "error " : "result"}${callTag(part.id)} `;
+  const resultText = formatToolResult(part.response, verbosity);
+  if (!resultText) {
+    writeStdout(`${head}${dim(`(${toolName ?? "tool"})`)}\n`);
+    return;
+  }
+  writeStdout(verbosity === "verbose" ? hang(head, resultText, 9) : `${head}${dim(resultText)}\n`);
+}
+
+/** The line a step prints, on its stream; `null` when the verbosity hides it. */
+function renderStep(
+  step: StepEntry,
+  verbosity: Verbosity,
+): { stream: "stdout" | "stderr"; text: string } | null {
+  const data = step.data;
+  const message = stringField(data, "message");
+  switch (step.type) {
+    case "error":
+      // Advisory `⚠`, not `✗`: the agent can recover from a failed model call, and a
+      // terminal failure prints `[run failed]` at finalize. stderr keeps it out of stdout.
+      return { stream: "stderr", text: yellow(`⚠ ${message ?? "error"}\n`) };
+    case "warning":
+      return {
+        stream: "stderr",
+        text: yellow(`⚠ ${message ?? stringField(data, "code") ?? "warning"}\n`),
+      };
+    case "output":
+      return {
+        stream: "stdout",
+        text: green(`✓ output: ${JSON.stringify(data.output ?? null)}\n`),
+      };
+    case "file_published": {
+      const size = numberField(data, "size");
+      const details = [
+        size !== undefined ? formatBytes(size) : undefined,
+        stringField(data, "mime"),
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const name = stringField(data, "name") ?? "file";
+      const uri = stringField(data, "uri");
+      return {
+        stream: "stdout",
+        text: green(`✓ file: ${name}${details ? ` (${details})` : ""}${uri ? ` ${uri}` : ""}\n`),
+      };
+    }
+    case "deadline": {
+      const remaining = numberField(data, "remaining_seconds");
+      const fraction = numberField(data, "fraction");
+      if (remaining === undefined || fraction === undefined) return null;
+      return {
+        stream: "stdout",
+        text: arrow(
+          `Deadline nudge at ${Math.round(fraction * 100)}% of the run budget — ~${remaining}s left`,
+        ),
+      };
+    }
+    case "reprompt": {
+      const attempt = numberField(data, "attempt");
+      const max = numberField(data, "max_attempts");
+      const head = arrow(
+        `Agent finished without calling \`output\` — re-prompting${attempt !== undefined && max !== undefined ? ` (${attempt}/${max})` : ""}`,
+      );
+      return {
+        stream: "stdout",
+        text: verbosity === "verbose" && message ? head + dim(hang("  ", message, 2)) : head,
+      };
+    }
+    case "compaction": {
+      const before = numberField(data, "tokens_before");
+      const after = numberField(data, "tokens_after");
+      return {
+        stream: "stdout",
+        text: arrow(
+          before !== undefined && after !== undefined
+            ? `Context summarized — ${before} → ${after} tokens`
+            : "Context summarized",
+        ),
+      };
+    }
+    case "runtime_ready": {
+      // The CLI's own step carries the boot time; the runner's carries its session setup.
+      const boot = numberField(data, "total_to_ready_ms");
+      if (boot !== undefined)
+        return { stream: "stdout", text: arrow(`runtime ready in ${boot}ms`) };
+      const session = numberField(data, "session_setup_ms");
+      if (verbosity !== "verbose" || session === undefined) return null;
+      return { stream: "stdout", text: dim(arrow(`session ready in ${session}ms`)) };
+    }
+    case "run_launched": {
+      const runId = stringField(data, "runId");
+      const call = stringField(data, "tool_call_id");
+      if (verbosity === "quiet" || !runId) return null;
+      return {
+        stream: "stdout",
+        text: arrow(`run launched: ${runId}${call ? callTag(call) : ""}`),
+      };
+    }
+    case "log":
+    case "retry":
+      return { stream: "stdout", text: arrow(message ?? step.type) };
+    case "turn_end":
+      // A conversation's turn boundary: a run's end prints at finalize.
+      return null;
   }
 }
 
-function createJsonlSink(opts: SinkOptions, writeStdout: (chunk: string) => void): EventSink {
+function createJsonlSink(opts: SinkOptions, writeStdout: Writer): EventSink {
   return {
     async handle(event: RunEvent): Promise<void> {
-      writeStdout(JSON.stringify(event) + "\n");
+      // A reasoning signature proves the text to its model only: it never leaves the run. An
+      // entry that fails validation cannot be stripped, so it is not printed at all.
+      const read = readTranscriptEntryEvent(event);
+      let line: object = event;
+      if (read?.ok) line = { ...event, entry: withoutReasoningSignatures(read.entry) };
+      else if (read) {
+        const { entry: _unreadable, ...rest } = event;
+        line = { ...rest, entry_error: read.error };
+      }
+      writeStdout(JSON.stringify(line) + "\n");
     },
     async finalize(result: RunResult): Promise<void> {
       // Emit finalize as a terminal envelope so downstream jq pipelines
@@ -195,72 +305,86 @@ function createJsonlSink(opts: SinkOptions, writeStdout: (chunk: string) => void
   };
 }
 
-function createHumanSink(
-  opts: SinkOptions,
-  writeStdout: (chunk: string) => void,
-  writeStderr: (chunk: string) => void,
-): EventSink {
+function createHumanSink(opts: SinkOptions, writeStdout: Writer, writeStderr: Writer): EventSink {
   const verbosity: Verbosity = opts.verbosity ?? "normal";
-  return {
-    async handle(event: RunEvent): Promise<void> {
-      if (event.type === "output.emitted") {
-        writeStdout(green(`✓ output: ${JSON.stringify(event.data ?? {})}\n`));
+  // A response names its call by id only: the name of a call still unanswered, by id.
+  const pendingToolNames = new Map<string, string>();
+
+  const renderEntry = (entry: TranscriptEntryBody): void => {
+    if (entry.kind === "step") {
+      const line = renderStep(entry, verbosity);
+      if (line) (line.stream === "stderr" ? writeStderr : writeStdout)(line.text);
+      return;
+    }
+    switch (entry.role) {
+      case "system": {
+        // The platform's instructions, as long as they are: their size, in full on request.
+        if (verbosity === "quiet") return;
+        const text = entry.parts.map((part) => part.content).join("\n");
+        writeStdout(
+          dim(
+            verbosity === "verbose"
+              ? hang("[system] ", text, 2)
+              : `[system] ${text.length} chars\n`,
+          ),
+        );
         return;
       }
-      const diagnostic = readRunDiagnostic(event);
-      switch (diagnostic?.type) {
-        case "appstrate.progress": {
-          const { message: msg, data } = diagnostic;
-          if (data && typeof data.tool === "string" && data.tool) {
-            renderToolEvent({ ...data, tool: data.tool }, verbosity, writeStdout);
-          } else if (msg) {
-            // Prepend `→` for visual consistency with the rest of the
-            // CLI output ("→ running ...", "→ tool: ..."). Messages
-            // that already carry a leading glyph (e.g. emitted by a
-            // third-party tool) are left untouched.
-            const glyphed = /^[→✓✗⚠]/.test(msg) ? msg : `→ ${msg}`;
-            writeStdout(glyphed.endsWith("\n") ? glyphed : glyphed + "\n");
+      case "user":
+        // The person typed the launch prompt: echoed back only on request.
+        if (verbosity !== "verbose") return;
+        for (const part of entry.parts) {
+          if (part.type === "text") writeStdout(dim(hang("› ", part.content, 2)));
+          else if (part.type === "file") writeStdout(dim(`› file: ${part.name ?? part.uri}\n`));
+        }
+        return;
+      case "assistant":
+        for (const part of entry.parts) {
+          switch (part.type) {
+            case "text":
+              if (part.content) writeStdout(arrow(part.content));
+              break;
+            case "reasoning":
+              // Collapsed by default, as the dashboard shows it.
+              if (verbosity !== "verbose") break;
+              writeStdout(
+                dim(part.redacted ? "∴ reasoning withheld\n" : hang("∴ ", part.content, 2)),
+              );
+              break;
+            case "tool_call":
+              pendingToolNames.set(part.id, part.name);
+              if (verbosity !== "quiet") renderToolCall(part, verbosity, writeStdout);
+              break;
           }
-          return;
         }
-        case "appstrate.error": {
-          // Mid-run error: Pi SDK fires this on `message_end` with
-          // `stopReason: "error"` (rate limits, context overflow,
-          // transient API failures). The runner usually recovers — the
-          // run finalises with `status: "success"` and the platform
-          // records success. Rendering this with `✗` red conflates a
-          // recoverable hiccup with a terminal failure: users see the
-          // glyph and conclude the run died, even though `[run complete]`
-          // prints right after.
-          //
-          // Use `⚠` yellow to mark it as advisory. Terminal failures are
-          // surfaced separately via `[run failed]` at finalize, which
-          // keeps the red treatment.
-          //
-          // This is the one line that leaves on stderr. It deliberately
-          // does NOT go through `writeStdout`: mixing it into the `--json`
-          // stream would corrupt the JSONL contract. It still goes
-          // through an injected writer — `writeStderr` — so the channel
-          // stays observable without touching the global stream.
-          writeStderr(yellow(`⚠ ${diagnostic.message ?? "error"}\n`));
-          return;
+        return;
+      case "tool":
+        for (const part of entry.parts) {
+          const toolName = pendingToolNames.get(part.id);
+          pendingToolNames.delete(part.id);
+          if (verbosity !== "quiet") renderToolResponse(part, toolName, verbosity, writeStdout);
         }
-        case "appstrate.metric": {
-          // Print only the terminal metric (at end of run). Too noisy
-          // mid-run otherwise.
-          const u = diagnostic.usage;
-          const cost = diagnostic.cost ?? 0;
-          const input = u?.input_tokens ?? 0;
-          const output = u?.output_tokens ?? 0;
-          writeStdout(dim(`∑ tokens in=${input} out=${output}  $${cost.toFixed(4)}\n`));
-          return;
-        }
-        default: {
-          // Other event types stay quiet by default —
-          // JSONL mode exposes them fully.
-          return;
-        }
+        return;
+    }
+  };
+
+  return {
+    async handle(event: RunEvent): Promise<void> {
+      const read = readTranscriptEntryEvent(event);
+      if (read) {
+        // Advisory, on stderr: the JSONL stream still carries the event as sent.
+        if (!read.ok) writeStderr(yellow(`⚠ unreadable transcript entry: ${read.error}\n`));
+        else renderEntry(read.entry);
+        return;
       }
+      const metric = readRunMetric(event);
+      if (metric) {
+        const cost = metric.cost ?? 0;
+        const input = metric.usage?.input_tokens ?? 0;
+        const output = metric.usage?.output_tokens ?? 0;
+        writeStdout(dim(`∑ tokens in=${input} out=${output}  $${cost.toFixed(4)}\n`));
+      }
+      // Other event types stay quiet: JSONL mode exposes them fully.
     },
     async finalize(result: RunResult): Promise<void> {
       const line = result.error

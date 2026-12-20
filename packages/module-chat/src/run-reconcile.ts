@@ -11,23 +11,19 @@
  * The fix is a MESSAGE, not a change of ownership: `files.run_id` and
  * `files.chat_session_id` are an exclusive container pair
  * (`chk_files_single_container`), so there is no re-parenting a run's
- * deliverable into the conversation. This module therefore does two things:
+ * deliverable into the conversation. It reads which conversation launched the
+ * run from `runs.origin_chat_session_id`, which the platform writes at creation
+ * from the server-side origin of the chat's in-process dispatch (never from a
+ * request, so "write a message into a chat session" is not reachable from the
+ * public run routes), and {@link reconcileChatRun}, on the terminal
+ * `onRunStatusChange` event, posts a notice naming the run and its published
+ * files when that session has no live turn.
  *
- *  1. {@link stampChatSessionOnRun} — at launch, record WHICH chat session
- *     started the run, on the first-class `runs.chat_session_id` relationship.
- *     Written by the chat itself rather than accepted
- *     from a request header, so the link can only ever exist for a run the chat
- *     genuinely launched — a header would have made "write a message into a chat
- *     session" reachable from the public run routes.
- *  2. {@link reconcileChatRun} — on the terminal `onRunStatusChange` event, if
- *     that session has no live turn, post a notice naming the run and its
- *     published files.
- *
- * Liveness is `chat_sessions.active_stream_id IS NULL`. That column is the
- * platform's existing single source of truth for "a turn is generating" (the
- * session DTO's `generating` flag reads exactly it), set when a turn starts and
- * cleared when it finalizes, with the established convention that a stale id
- * whose producer is gone counts as no stream. It is also the SAFE condition
+ * Liveness is `noLiveTurn` (`turn-claim.ts`): `chat_sessions.active_stream_id` is
+ * null, or older than the turn deadline plus a teardown allowance, a dead
+ * process's. That column is the platform's existing single source of truth for
+ * "a turn is generating" (the session DTO's `generating` flag reads the twin,
+ * `liveTurn`), set when a turn starts and cleared when it ends. It is also the SAFE condition
  * rather than merely the convenient one: chat persistence is single-writer, and
  * a notice inserted while a turn is mid-flight would chain onto the in-progress
  * user message and race the assistant message that turn is about to persist.
@@ -52,7 +48,8 @@ import { db } from "@appstrate/db/client";
 import { files, runs } from "@appstrate/db/schema";
 import { fileUri } from "@appstrate/core/file-uri";
 import { runPath } from "@appstrate/core/dashboard-addresses";
-import { persistNotice } from "./persistence.ts";
+import { persistNotice, runNoticeTurnId } from "./persistence.ts";
+import type { ChatPlatformDeps } from "./platform-services.ts";
 import { UNNAMED_FILE } from "./ui/run-events.ts";
 import { logger } from "./logger.ts";
 
@@ -61,16 +58,6 @@ interface NoticedFile {
   id: string;
   name: string;
   size: number;
-}
-
-/**
- * Deterministic `chat_messages.message_id` for a run's reconciliation notice —
- * derived from the run id alone, so the `(session_id, message_id)` uniqueness
- * makes a replayed event (at-least-once broadcast, a retried finalize on another
- * replica) a no-op instead of a second copy.
- */
-export function runNoticeMessageId(runId: string): string {
-  return `run_notice_${runId}`;
 }
 
 /** Display ceiling for a file name inside the notice. */
@@ -82,7 +69,7 @@ const NOTICE_NAME_MAX_CHARS = 80;
  * The name is UNTRUSTED: a sub-agent processing injected third-party content
  * picks it, and `sanitizeFilename` only strips path separators and control
  * characters (truncating at 255), so arbitrary prose survives. This notice is
- * persisted with `role: "assistant"` and replayed to the model on the next
+ * stored as an assistant message and replayed to the model on the next
  * turn, so an unquoted name would let a file name become text the orchestrator
  * reads back as its OWN prior statement — prompt injection with the assistant's
  * authority. File names already reach the model through `run_and_wait`'s
@@ -134,33 +121,6 @@ export function runNoticeText(input: {
 }
 
 /**
- * Record the launching chat session on a just-created run. The dedicated
- * relationship column keeps conversation context queryable and cannot clobber
- * unrelated run metadata. The write is scoped by `org_id` as well as `id`.
- *
- * Best-effort: a failure here costs the reconciliation notice for this one run,
- * and must never fail the `run_and_wait` tool call that just succeeded.
- */
-export async function stampChatSessionOnRun(
-  runId: string,
-  orgId: string,
-  chatSessionId: string,
-): Promise<void> {
-  try {
-    await db
-      .update(runs)
-      .set({ chatSessionId })
-      .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)));
-  } catch (err) {
-    logger.warn("chat: failed to link run to its chat session", {
-      runId,
-      chatSessionId,
-      err: String(err),
-    });
-  }
-}
-
-/**
  * Post the reconciliation notice for a terminal run, when it is owed. Returns
  * true only when a notice was actually written — every other outcome is a
  * deliberate skip:
@@ -171,10 +131,14 @@ export async function stampChatSessionOnRun(
  *    (see the liveness rationale above), or the notice is already in the
  *    transcript.
  */
-export async function reconcileChatRun(input: { runId: string; orgId: string }): Promise<boolean> {
+export async function reconcileChatRun(input: {
+  runId: string;
+  orgId: string;
+  transcript: ChatPlatformDeps["transcript"];
+}): Promise<boolean> {
   const [run] = await db
     .select({
-      chatSessionId: runs.chatSessionId,
+      chatSessionId: runs.originChatSessionId,
       packageId: runs.packageId,
       status: runs.status,
       spaceId: runs.spaceId,
@@ -199,9 +163,10 @@ export async function reconcileChatRun(input: { runId: string; orgId: string }):
   if (published.length === 0) return false;
 
   const posted = await persistNotice({
+    transcript: input.transcript,
     sessionId: chatSessionId,
     orgId: input.orgId,
-    messageId: runNoticeMessageId(input.runId),
+    turnId: runNoticeTurnId(input.runId),
     text: runNoticeText({
       runId: input.runId,
       packageId: run.packageId,

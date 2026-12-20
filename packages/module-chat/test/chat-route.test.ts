@@ -3,12 +3,14 @@
 /** One kind of conversation: the route every chat call takes, the filter that keys and names the space. */
 
 import { describe, expect, it } from "bun:test";
+import type { AppendMessage } from "@assistant-ui/react";
 import {
   chatPath,
-  createTurnTransport,
   selectedOriginSpaceId,
+  submittedTurnOf,
   turnBody,
 } from "../src/ui/chat-route.ts";
+import { serializeDirective } from "../src/directives.ts";
 import {
   deleteSession,
   fetchSessionsPage,
@@ -124,9 +126,9 @@ describe("the origin space of a new conversation", () => {
   });
 
   const base = {
-    body: { trigger: "submit-message" },
     id: "chs_1",
-    messages: [],
+    message: { id: "msg_1", role: "user" as const, parts: [{ type: "text" as const, text: "hi" }] },
+    modelId: null,
     generation: {},
     inlineRunsUseChatModel: false,
     contextAllSpaces: false,
@@ -185,118 +187,140 @@ describe("the origin space of a new conversation", () => {
   });
 });
 
-describe("the turn transport's stream reports", () => {
-  const SSE = { "content-type": "text/event-stream" };
-
-  /** A turn transport over a `fetch` answering with `respond`, and what it reported. */
-  async function over<T>(
-    respond: (request: Request) => Response,
-    run: (transport: ReturnType<typeof createTurnTransport>) => Promise<T>,
-  ) {
-    const events: unknown[] = [];
-    const requests: string[] = [];
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(new URL(String(input), "http://chat.test"), init);
-      requests.push(`${request.method} ${new URL(request.url).pathname}`);
-      return respond(request);
-    }) as typeof fetch;
-    try {
-      const transport = createTurnTransport({
-        getTransport: () =>
-          transportOver(
-            requestAnswering(() => new Response()),
-            null,
-            headers,
-          ),
-        headers,
-        body: ({ id, messages }) => ({ id, messages }),
-        observer: {
-          opened: () => events.push("opened"),
-          reconnected: (hasStream) => events.push(`reconnected:${hasStream}`),
-          settled: () => events.push("settled"),
-        },
-      });
-      const result = await run(transport).catch((err: unknown) => err as T);
-      return { result, events, requests };
-    } finally {
-      globalThis.fetch = realFetch;
-    }
-  }
-
-  const send = (transport: ReturnType<typeof createTurnTransport>) =>
-    transport.sendMessages({
-      chatId: "chs_1",
-      messages: [],
-      abortSignal: undefined,
-      trigger: "submit-message",
-      messageId: undefined,
-    });
-  const reconnect = (transport: ReturnType<typeof createTurnTransport>) =>
-    transport.reconnectToStream({ chatId: "chs_1" });
-
-  it("reports a send once the server answered it with a stream", async () => {
-    const { events, requests } = await over(() => new Response("", { headers: SSE }), send);
-    expect(requests).toEqual(["POST /api/orgs/org_1/chat"]);
-    expect(events).toEqual(["opened"]);
-  });
-
-  it("reports nothing for a send the server refused or never received", async () => {
-    const refused = await over(() => new Response("busy", { status: 409 }), send);
-    expect(refused.result).toBeInstanceOf(Error);
-    expect(refused.events).toEqual([]);
-
-    const offline = await over(() => {
-      throw new TypeError("Failed to fetch");
-    }, send);
-    expect(offline.result).toBeInstanceOf(TypeError);
-    expect(offline.events).toEqual([]);
-  });
-
-  it("tells a reconnect that found the turn's stream from one that found nothing generating", async () => {
-    const live = await over(() => new Response("", { headers: SSE }), reconnect);
-    expect(live.requests).toEqual(["GET /api/orgs/org_1/chat/sessions/chs_1/stream"]);
-    expect(live.events).toEqual(["reconnected:true"]);
-
-    const idle = await over(() => new Response(null, { status: 204 }), reconnect);
-    expect(idle.result).toBeNull();
-    expect(idle.events).toEqual(["reconnected:false"]);
-  });
-
-  /** Read the stream a send or a reconnect answered with to its end. */
-  const drain = async (stream: ReadableStream<unknown> | null) => {
-    for await (const _chunk of stream!) void _chunk;
+describe("the body of a turn", () => {
+  const message = {
+    id: "msg_1",
+    role: "user" as const,
+    parts: [{ type: "text" as const, text: "hi" }],
   };
-  const frames = (...chunks: object[]) =>
-    new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join(""), {
-      headers: SSE,
+  const base = {
+    id: "chs_1",
+    message,
+    modelId: null,
+    generation: { temperature: 0.2 },
+    inlineRunsUseChatModel: false,
+    contextAllSpaces: false,
+    skills: undefined,
+    creation: undefined,
+  };
+
+  it("carries the conversation, the new message and the generation settings", () => {
+    expect(turnBody(base)).toEqual({
+      id: "chs_1",
+      message,
+      generation: { temperature: 0.2 },
+      inline_runs_use_chat_model: false,
     });
-
-  it("reports the turn's end only for a stream that carried it", async () => {
-    const ended = await over(
-      () => frames({ type: "start" }, { type: "finish" }),
-      (transport) => send(transport).then(drain),
-    );
-    expect(ended.events).toEqual(["opened", "settled"]);
-
-    const failed = await over(
-      () => frames({ type: "start" }, { type: "error", errorText: "boom" }),
-      (transport) => reconnect(transport).then(drain),
-    );
-    expect(failed.events).toEqual(["reconnected:true", "settled"]);
-
-    // Closed by a hop in between, cleanly, before the server ended the turn.
-    const cut = await over(
-      () => frames({ type: "start" }, { type: "text-start", id: "t" }),
-      (transport) => send(transport).then(drain),
-    );
-    expect(cut.events).toEqual(["opened"]);
   });
 
-  it("reports nothing for a reconnect that did not go through", async () => {
-    const offline = await over(() => {
-      throw new TypeError("Failed to fetch");
-    }, reconnect);
-    expect(offline.events).toEqual([]);
+  it("names the model only when one is chosen", () => {
+    expect("modelId" in turnBody(base)).toBe(false);
+    expect(turnBody({ ...base, modelId: "mdl_opus" })).toMatchObject({ modelId: "mdl_opus" });
+  });
+});
+
+describe("the turn an appended message sends", () => {
+  /** What the composer, a connect card or a retry hands `onNew`. */
+  const append = (fields: Partial<AppendMessage>): AppendMessage =>
+    ({ role: "user", content: [], ...fields }) as unknown as AppendMessage;
+
+  it("sends its text, and shows it as its stored entry will hold it", () => {
+    expect(
+      submittedTurnOf(append({ content: [{ type: "text", text: "Bonjour" }] }), "msg_1"),
+    ).toEqual({
+      message: { id: "msg_1", role: "user", parts: [{ type: "text", text: "Bonjour" }] },
+      parts: [{ type: "text", content: "Bonjour" }],
+    });
+  });
+
+  it("sends each attachment's file after the text", () => {
+    const turn = submittedTurnOf(
+      append({
+        content: [{ type: "text", text: "Voici" }],
+        attachments: [
+          {
+            id: "att_1",
+            type: "document",
+            name: "plan.pdf",
+            contentType: "application/pdf",
+            status: { type: "complete" },
+            content: [
+              {
+                type: "file",
+                data: "upload://upl_1",
+                mimeType: "application/pdf",
+                filename: "plan.pdf",
+              },
+            ],
+          },
+          {
+            id: "att_2",
+            type: "image",
+            name: "x",
+            contentType: "image/png",
+            status: { type: "complete" },
+            content: [{ type: "file", data: "appfile://fil_2", mimeType: "image/png" }],
+          },
+        ] as AppendMessage["attachments"],
+      }),
+      "msg_1",
+    );
+    expect(turn.message.parts).toEqual([
+      { type: "text", text: "Voici" },
+      { type: "file", url: "upload://upl_1", mediaType: "application/pdf", filename: "plan.pdf" },
+      { type: "file", url: "appfile://fil_2", mediaType: "image/png" },
+    ]);
+    expect(turn.parts).toEqual([
+      { type: "text", content: "Voici" },
+      { type: "file", uri: "upload://upl_1", mime_type: "application/pdf", name: "plan.pdf" },
+      { type: "file", uri: "appfile://fil_2", mime_type: "image/png" },
+    ]);
+  });
+
+  it("launches the agent its text names, shown as the launch its entry will hold", () => {
+    const text = `${serializeDirective({ type: "agent", label: "Tri", id: "run-tri" })} go`;
+    const turn = submittedTurnOf(append({ content: [{ type: "text", text }] }), "msg_1");
+    expect(turn.message.parts).toEqual([
+      { type: "text", text },
+      { type: "data-agent-prompt", data: { name: "run-tri", title: "Tri" } },
+    ]);
+    expect(turn.parts[1]).toEqual({
+      type: "agent_launch",
+      name: "run-tri",
+      title: "Tri",
+      instructions: "",
+    });
+  });
+
+  it("carries the resume a connect card's message names, sent and shown", () => {
+    const resume = { packageId: "@appstrate/gmail", name: "Gmail", icon: "lucide:mail" };
+    const turn = submittedTurnOf(
+      append({
+        content: [{ type: "text", text: "Gmail connecté" }],
+        metadata: { custom: { appstrate: { resume } } },
+      }),
+      "msg_1",
+    );
+    expect(turn.message.metadata).toEqual({ appstrate: { resume } });
+    expect(turn.parts).toEqual([
+      { type: "text", content: "Gmail connecté" },
+      {
+        type: "integration_resumed",
+        packageId: "@appstrate/gmail",
+        name: "Gmail",
+        icon: "lucide:mail",
+      },
+    ]);
+  });
+
+  it("sends no resume the card's metadata does not name, or names wrongly", () => {
+    for (const custom of [{}, { appstrate: { resume: { packageId: 1 } } }, { other: true }]) {
+      const turn = submittedTurnOf(
+        append({ content: [{ type: "text", text: "x" }], metadata: { custom } }),
+        "msg_1",
+      );
+      expect("metadata" in turn.message).toBe(false);
+      expect(turn.parts).toEqual([{ type: "text", content: "x" }]);
+    }
   });
 });

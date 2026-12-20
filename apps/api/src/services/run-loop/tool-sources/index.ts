@@ -8,6 +8,8 @@
 
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
+import { warningStep } from "../../state/transcript.ts";
 import {
   CONNECTION_PARAM,
   declaresConnectionParam,
@@ -45,6 +47,7 @@ import { platformToolSource } from "./platform-source.ts";
 import { remoteMcpToolSource, type RemoteMcpToolSource } from "./remote-mcp-source.ts";
 import { localToolSource } from "./local-source.ts";
 import { nativeUpstreamSpec } from "./exposure.ts";
+import { presentedSource, readIntegrationIdentities } from "./presentation.ts";
 import type { SandboxSession } from "../sandbox-session.ts";
 
 /** The run the tool sources serve. */
@@ -134,6 +137,7 @@ async function openSources(
   const cookies = runCookieJar();
   const proxyUrl = input.proxyUrl ?? null;
   let sandbox: Promise<SandboxSession> | undefined;
+  const apiSources = new WeakSet<ToolSource>();
   const openSpec = async (spec: IntegrationSpawnSpec): Promise<OpenedSpec> => {
     const required = input.requiredIntegrationIds.has(spec.integrationId);
     const common = { spec, required, signal: input.signal };
@@ -141,18 +145,17 @@ async function openSources(
     const native = { ...common, spec: nativeUpstreamSpec(spec) };
     const opened: OpenedSpec = { hosted: [] };
     if (spec.apiCalls?.length) {
-      opened.hosted.push({
-        spec,
-        source: apiToolSource({
-          ...common,
-          run: host,
-          inFlight,
-          cookies,
-          proxyUrl,
-          workspace: input.workspace ?? null,
-          emit: input.emit,
-        }),
+      const source = apiToolSource({
+        ...common,
+        run: host,
+        inFlight,
+        cookies,
+        proxyUrl,
+        workspace: input.workspace ?? null,
+        emit: input.emit,
       });
+      apiSources.add(source);
+      opened.hosted.push({ spec, source });
     }
     if (spec.sourceKind === "local" && sandbox) {
       const [snapshot] = await readToolSnapshots({
@@ -237,7 +240,13 @@ async function openSources(
     sandbox.catch(() => {});
   }
   // Every spec at once: servers listed first connect concurrently, not one deadline after another.
-  const settled = await Promise.allSettled(specs.map(openSpec));
+  const [settled, identities] = await Promise.all([
+    Promise.allSettled(specs.map(openSpec)),
+    readIntegrationIdentities(
+      specs.map((spec) => spec.integrationId),
+      host.resolvedIntegrationVersions,
+    ),
+  ]);
   const rejected = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
   if (rejected) throw rejected.reason;
   // An optional integration that fails to start leaves the run going: its calls answer a tool
@@ -245,14 +254,16 @@ async function openSources(
   const warn = (integrationId: string, error: unknown) => {
     if (input.signal.aborted) return;
     void Promise.resolve(
-      input.emit({
-        type: "appstrate.progress",
-        timestamp: Date.now(),
-        runId: host.id,
-        message: `Integration '${integrationId}' did not start: ${getErrorMessage(error)}`,
-        data: { event: "integration_unavailable", integrationId },
-        level: "warn",
-      }),
+      input.emit(
+        transcriptEntryEvent(
+          host.id,
+          warningStep(
+            "integration_unavailable",
+            `Integration '${integrationId}' did not start: ${getErrorMessage(error)}`,
+            { integration_id: integrationId },
+          ),
+        ),
+      ),
     ).catch(() => {});
   };
   /** A spec that did not start: a required one stops the run, another is warned of. */
@@ -267,7 +278,13 @@ async function openSources(
   settled.forEach((result, index) => {
     const spec = specs[index]!;
     const opened = (result as PromiseFulfilledResult<OpenedSpec>).value;
-    hosted.push(...opened.hosted);
+    for (const entry of opened.hosted) {
+      const kind = apiSources.has(entry.source) ? "api_call" : "remote_tool";
+      hosted.push({
+        spec: entry.spec,
+        source: presentedSource(entry.source, kind, identities.get(entry.spec.integrationId)),
+      });
+    }
     if (opened.failed) failedToStart(spec, opened.failed.error);
   });
 

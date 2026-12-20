@@ -36,6 +36,8 @@ import {
   setPermissionDenialHandler,
 } from "@appstrate/core/permissions";
 import { createChatRouter } from "../src/routes.ts";
+import { STALE_MARKER_MIN_AGE_MS } from "../src/turn-claim.ts";
+import { appendTranscriptEntry } from "../../../apps/api/src/services/state/transcript.ts";
 import { buildChatPlatformDeps } from "../src/platform-services.ts";
 
 const app = getTestApp();
@@ -50,7 +52,7 @@ interface SessionDto {
   title: string | null;
 }
 
-function orgCall(ctx: TestContext, path: string, init: RequestInit = {}): Promise<Response> {
+async function orgCall(ctx: TestContext, path: string, init: RequestInit = {}): Promise<Response> {
   return app.request(`/api/orgs/${ctx.orgId}/chat${path}`, {
     ...init,
     headers: { ...orgOnlyHeaders(ctx), ...JSON_HEADERS },
@@ -110,8 +112,8 @@ describe("chat sessions", () => {
 
     const got = await orgCall(ctx, `/sessions/${created.id}`);
     expect(got.status).toBe(200);
-    const body = (await got.json()) as SessionDto & { messages: unknown[] };
-    expect(body.messages).toEqual([]);
+    const body = (await got.json()) as SessionDto & { messages?: unknown };
+    expect(body.messages).toBeUndefined();
 
     const renamed = await orgCall(ctx, `/sessions/${created.id}`, {
       method: "PATCH",
@@ -124,13 +126,78 @@ describe("chat sessions", () => {
     expect((await orgCall(ctx, `/sessions/${created.id}/read`, { method: "PUT" })).status).toBe(
       204,
     );
-    expect((await orgCall(ctx, `/sessions/${created.id}/stream`)).status).toBe(204);
+    const transcript = await orgCall(ctx, `/sessions/${created.id}/transcript`);
+    expect(transcript.status).toBe(200);
+    expect(((await transcript.json()) as { data: unknown[] }).data).toEqual([]);
     expect((await orgCall(ctx, `/sessions/${created.id}/stop`, { method: "POST" })).status).toBe(
       204,
     );
 
     expect((await orgCall(ctx, `/sessions/${created.id}`, { method: "DELETE" })).status).toBe(204);
     expect((await orgCall(ctx, `/sessions/${created.id}`)).status).toBe(404);
+  });
+
+  describe("GET …/sessions/:id/transcript", () => {
+    it("pages the conversation's entries in order, without any reasoning signature", async () => {
+      const session = await createSession(ctx);
+      const ids: number[] = [];
+      for (const [turnId, content] of [
+        ["trn_1", "premier"],
+        ["trn_1", "deuxième"],
+        ["trn_2", "troisième"],
+      ] as const) {
+        ids.push(
+          await appendTranscriptEntry(
+            { orgId: ctx.orgId },
+            { chatSessionId: session.id, turnId },
+            {
+              kind: "message",
+              role: "assistant",
+              parts: [
+                { type: "reasoning", content: "hmm", signature: "sig-stored" },
+                { type: "text", content },
+              ],
+            },
+          ),
+        );
+      }
+      // Another conversation's entry is never listed.
+      const other = await createSession(ctx);
+      await appendTranscriptEntry(
+        { orgId: ctx.orgId },
+        { chatSessionId: other.id, turnId: "trn_3" },
+        { kind: "message", role: "user", parts: [{ type: "text", content: "ailleurs" }] },
+      );
+
+      const first = await orgCall(ctx, `/sessions/${session.id}/transcript?limit=2`);
+      expect(first.status).toBe(200);
+      const page = (await first.json()) as {
+        data: Array<{ id: string; turn_id?: string; parts: unknown[] }>;
+        hasMore: boolean;
+      };
+      expect(page.hasMore).toBe(true);
+      expect(page.data.map((entry) => entry.id)).toEqual([String(ids[0]), String(ids[1])]);
+      expect(first.headers.get("Link")).toContain(`after=${ids[1]}`);
+      expect(JSON.stringify(page.data)).not.toContain("sig-");
+      expect(page.data[0]!.parts[0]).toEqual({ type: "reasoning", content: "hmm" });
+
+      const rest = await orgCall(ctx, `/sessions/${session.id}/transcript?after=${ids[1]}`);
+      const tail = (await rest.json()) as { data: Array<{ id: string }>; hasMore: boolean };
+      expect(tail.hasMore).toBe(false);
+      expect(tail.data.map((entry) => entry.id)).toEqual([String(ids[2])]);
+    });
+
+    it("refuses an `after` that is not an entry id", async () => {
+      const session = await createSession(ctx);
+      const res = await orgCall(ctx, `/sessions/${session.id}/transcript?after=abc`);
+      expect(res.status).toBe(400);
+    });
+
+    it("answers 404 for another member's conversation", async () => {
+      const session = await createSession(ctx);
+      const other = await memberContext(ctx, "admin", "admin");
+      expect((await orgCall(other, `/sessions/${session.id}/transcript`)).status).toBe(404);
+    });
   });
 
   it("keeps a conversation personal to its author", async () => {
@@ -295,6 +362,25 @@ describe("chat sessions", () => {
       expect((await updatedAtOf()).getTime()).toBe(before.getTime());
       expect((await patch(ctx, created.id, { title: "Renamed" })).status).toBe(204);
       expect((await updatedAtOf()).getTime()).toBeGreaterThan(before.getTime());
+    });
+
+    it("a rename clears a dead process's marker instead of making it live again, and keeps a live one", async () => {
+      const created = await createSession(ctx, { spaceId: spaceB });
+      const markerOf = async () =>
+        (await db.select().from(chatSessions).where(eq(chatSessions.id, created.id)))[0]!
+          .activeStreamId;
+      await db
+        .update(chatSessions)
+        .set({ activeStreamId: "stream_live" })
+        .where(eq(chatSessions.id, created.id));
+      expect((await patch(ctx, created.id, { title: "T1" })).status).toBe(204);
+      expect(await markerOf()).toBe("stream_live");
+      await db
+        .update(chatSessions)
+        .set({ updatedAt: new Date(Date.now() - STALE_MARKER_MIN_AGE_MS - 1_000) })
+        .where(eq(chatSessions.id, created.id));
+      expect((await patch(ctx, created.id, { title: "T2" })).status).toBe(204);
+      expect(await markerOf()).toBeNull();
     });
 
     it("refuses a limit without an origin space (400 naming the field), but lifts one always", async () => {
@@ -467,6 +553,12 @@ describe("chat sessions", () => {
       // Restating the limit changes nothing, so the turn does not stand in the way.
       expect((await patch(ctx, created.id, { restricted: true })).status).toBe(204);
       expect(await restrictedOf(created.id)).toBe(true);
+      // A marker past the turn deadline is a dead process's: it no longer stands in the way.
+      await db
+        .update(chatSessions)
+        .set({ updatedAt: new Date(Date.now() - STALE_MARKER_MIN_AGE_MS - 1_000) })
+        .where(eq(chatSessions.id, created.id));
+      expect((await patch(ctx, created.id, { restricted: false })).status).toBe(204);
     });
   });
 
@@ -605,15 +697,13 @@ describe("chat sessions", () => {
   });
 
   describe("a conversation that touched a space the author cannot read", () => {
-    // Resume answers 204 (nothing to resume) rather than 404 — the same answer as a
-    // conversation that has no row yet; what matters is that it never replays a stream.
     const routes: [string, string, string, number][] = [
       ["get", "GET", "", 404],
       ["rename", "PATCH", "", 404],
       ["delete", "DELETE", "", 404],
       ["mark read", "PUT", "/read", 404],
       ["stop", "POST", "/stop", 404],
-      ["resume stream", "GET", "/stream", 204],
+      ["transcript", "GET", "/transcript", 404],
     ];
     it.each(routes)("%s of a hidden conversation", async (_name, method, suffix, status) => {
       const closed = (await seedSpace({ orgId: ctx.orgId, name: "Closed", visibility: "closed" }))

@@ -2,12 +2,11 @@
 
 import type { TFunction } from "i18next";
 import type { ModelErrorReason } from "@appstrate/core/model-error";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { components } from "../api/client";
 
 type RunModelError = NonNullable<components["schemas"]["Run"]["model_error"]>;
-
-/** The journal row the runner's terminal model refusal lands in (`appstrate.error`). */
-const ADAPTER_ERROR_EVENT = "adapter_error";
 
 /** Sentences for the structured reasons a refusal can name, read before the category's own. */
 const RUN_ERROR_REASON_KEY: Record<ModelErrorReason, string> = {
@@ -16,15 +15,15 @@ const RUN_ERROR_REASON_KEY: Record<ModelErrorReason, string> = {
 };
 
 /**
- * The structured reason (`data.error_reason`) of a run's `adapter_error` row, or null.
- * Older servers expose the reason only in the journal. Unknown JSONB values have no label.
+ * The structured reason (`data.reason`) of a run's error step, or null. A reason this page has
+ * no sentence for is none.
  */
 export function findRunErrorReason(
-  logs: ReadonlyArray<{ event?: string | null; data?: unknown }> | undefined,
+  entries: readonly PublicTranscriptEntry[] | undefined,
 ): ModelErrorReason | null {
-  for (const log of logs ?? []) {
-    if (log.event !== ADAPTER_ERROR_EVENT || !log.data || typeof log.data !== "object") continue;
-    const reason = (log.data as Record<string, unknown>).error_reason;
+  for (const entry of entries ?? []) {
+    if (entry.kind !== "step" || entry.type !== "error") continue;
+    const reason = asRecordOrNull(entry.data)?.reason;
     if (
       typeof reason === "string" &&
       Object.prototype.hasOwnProperty.call(RUN_ERROR_REASON_KEY, reason)
@@ -37,7 +36,7 @@ export function findRunErrorReason(
 
 /**
  * The sentence a run's failure is shown as, chosen from what the server classified
- * (`status`, the journal's `errorReason`, `model_error`), never from the verbatim
+ * (`status`, the transcript's `errorReason`, `model_error`), never from the verbatim
  * `error` text, which is shown as written only when nothing classified it.
  */
 export function runErrorText(

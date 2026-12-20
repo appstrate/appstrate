@@ -19,7 +19,7 @@ import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
 import type { ModelErrorReason } from "@appstrate/core/model-error";
 import { extractFileIds } from "@appstrate/core/file-uri";
 import { RunTurnsDetail } from "./run-turns-detail";
-import { journalLevel, type RunTurnRow } from "../log-utils";
+import type { RunTurnRow } from "../../lib/run-transcript-facts";
 import { RunCostReadout } from "../run-cost-readout";
 import { Modal } from "../modal";
 import { useFiles, type FileDto } from "../../hooks/use-files";
@@ -33,9 +33,8 @@ import { formatDateField } from "../../lib/format-date";
 import { connectionSourceKey, runConnectionRows } from "../../lib/run-connections";
 import { runErrorText } from "../../lib/run-error";
 import { getRunTriggerActor, getRunTriggerType } from "../../lib/run-trigger";
-import type { ExecutionEntry } from "../log-utils";
 import { OverviewCardAction } from "../overview-card-action";
-import type { JournalOverviewFilter } from "../log-viewer";
+import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { RunDuration } from "../run-duration";
 import { DetailSectionCard } from "../detail-section-card";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
@@ -55,9 +54,9 @@ import { useStudioPath, useCurrentSpaceId } from "../../hooks/use-scope";
 export function RunSnapshotInspector({
   run,
   turns,
-  logs,
+  journalCounts,
   structuredOutput,
-  logsLoading,
+  journalLoading,
   memoryChangeCount,
   memoryLoading,
   modelFallback,
@@ -67,18 +66,19 @@ export function RunSnapshotInspector({
 }: {
   run: EnrichedRun;
   turns: RunTurnRow[];
-  logs: ExecutionEntry[];
+  /** The Journal's lines, counted by kind (`transcriptCounts`). */
+  journalCounts: Record<TranscriptFilter, number>;
   structuredOutput: Record<string, unknown> | null;
-  /** The journal is still being read: what is counted from it is not known yet. */
-  logsLoading: boolean;
+  /** The transcript is still being read: what is counted from it is not known yet. */
+  journalLoading: boolean;
   memoryChangeCount: number;
   /** The run's memory rows are still being read. */
   memoryLoading: boolean;
-  /** The `model_fallback` marker of the run's journal, when it has one. */
+  /** The run's `model_fallback` warning, when it has one. */
   modelFallback: RunModelFallback | null;
-  /** The structured reason of the run's model refusal, read off its journal, when it names one. */
+  /** The structured reason of the run's model refusal, read off its error step, when it names one. */
   errorReason: ModelErrorReason | null;
-  onOpenJournal: (filter?: JournalOverviewFilter) => void;
+  onOpenJournal: (filter?: TranscriptFilter) => void;
   onOpenResults: () => void;
 }) {
   const { t } = useTranslation("agents");
@@ -99,10 +99,8 @@ export function RunSnapshotInspector({
   const runnerLabel =
     run.runner_name ??
     (run.runOrigin === "remote" ? t("run.infoRunnerRemote") : t("run.infoRunnerPlatform"));
-  const toolCallCount = logs.filter((entry) => entry.kind === "tool").length;
-  // Counted by the journal's own levels: each count opens its filter there.
-  const warningCount = logs.filter((entry) => journalLevel(entry) === "warn").length;
-  const errorCount = logs.filter((entry) => journalLevel(entry) === "error").length;
+  // Counted by the Journal's own filters: each count opens its filter there.
+  const journalTotal = journalCounts.messages + journalCounts.tools + journalCounts.steps;
   const structuredFieldCount = Object.keys(structuredOutput ?? {}).length;
   // What ended the run, and what it lost on the way (`RunWarnings`), is part of
   // its story, so it is told here, not in a banner over every tab: a failure or a timeout opens the overview as its
@@ -215,7 +213,7 @@ export function RunSnapshotInspector({
               icon={Activity}
               bodyClassName="p-0"
               headerAction={
-                logs.length > 0
+                journalTotal > 0
                   ? {
                       label: t("run.overview.openJournal"),
                       onClick: () => onOpenJournal(),
@@ -224,12 +222,16 @@ export function RunSnapshotInspector({
               }
             >
               <StatGrid
-                loading={logsLoading}
+                loading={journalLoading}
                 stats={[
-                  [t("run.overview.logEvents"), logs.length, () => onOpenJournal()],
-                  [t("run.overview.toolCalls"), toolCallCount, () => onOpenJournal("tools")],
-                  [t("run.overview.warnings"), warningCount, () => onOpenJournal("warnings")],
-                  [t("run.overview.errors"), errorCount, () => onOpenJournal("errors")],
+                  [t("run.overview.logEvents"), journalTotal, () => onOpenJournal()],
+                  [t("run.overview.toolCalls"), journalCounts.tools, () => onOpenJournal("tools")],
+                  [
+                    t("run.overview.warnings"),
+                    journalCounts.warnings,
+                    () => onOpenJournal("warnings"),
+                  ],
+                  [t("run.overview.errors"), journalCounts.errors, () => onOpenJournal("errors")],
                 ]}
               />
             </DetailSectionCard>
@@ -254,7 +256,7 @@ export function RunSnapshotInspector({
                     t("run.overview.structuredFields"),
                     structuredFieldCount,
                     onOpenResults,
-                    logsLoading,
+                    journalLoading,
                   ],
                   [
                     t("run.overview.memoryChanges"),
@@ -299,7 +301,7 @@ export function RunSnapshotInspector({
                         </Fact>
                       ),
                   )}
-                  {logsLoading ? (
+                  {journalLoading ? (
                     <Fact label={t("run.usageContext")}>
                       <SkeletonLine className="w-24" />
                     </Fact>
@@ -312,7 +314,7 @@ export function RunSnapshotInspector({
                   )}
                 </FactGrid>
               </div>
-              {logsLoading ? (
+              {journalLoading ? (
                 <div className="flex min-h-9 w-full items-center border-t px-4 py-2">
                   <Skeleton className="h-4 w-32" />
                 </div>

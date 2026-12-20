@@ -28,6 +28,7 @@ import { readDeclaredOutputSchema } from "@appstrate/afps-shared/output-schema";
 import { readToolIntegration } from "@appstrate/mcp-transport";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
+import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import {
   PLATFORM_MODEL_TRANSPORT,
   PiRunner,
@@ -58,13 +59,17 @@ import { registerHostedRun } from "../run-tracker.ts";
 import { startRunHeartbeat } from "../run-heartbeat.ts";
 import { acquireRunSlot, runGateStats } from "../run-loop/run-gate.ts";
 import { openInProcessEventSink } from "../run-loop/in-process-sink.ts";
+import { orderedRunSink, type OrderedRunSink } from "./transcript-order.ts";
+import { openTranscriptLive, type TranscriptLiveHost } from "../transcript-live.ts";
+import { recordRunStep, type TranscriptStep } from "../state/transcript.ts";
+import { readRunStatus } from "../state/runs.ts";
 import { openRunToolSources, type RunToolHost } from "../run-loop/tool-sources/index.ts";
 import {
   createRunResourceResolver,
   describeRunResources,
   listRunInputFiles,
 } from "../run-loop/bundle-resources.ts";
-import { buildPlatformSystemPrompt } from "./prompt-builder.ts";
+import { buildPlatformPrompt } from "./prompt-builder.ts";
 import { IN_PROCESS_PLATFORM_ORIGIN, inProcessRunTransport } from "./run-transport.ts";
 import { LLM_FIRST_RESPONSE_TIMEOUT_MS, LLM_STREAM_IDLE_TIMEOUT_MS } from "../llm-proxy/helpers.ts";
 import { assertSandboxBackend, getSandboxBackend } from "../orchestrator/sandbox-backends.ts";
@@ -145,6 +150,22 @@ export interface InProcessRunResult {
 /** The tool a sandbox's workspace file is read with: its integration's `read`, when selected. */
 const SANDBOX_READ_TOOL = "read";
 
+/** How long a finished loop waits for the events still queued to its sink. */
+const SINK_DRAIN_BUDGET_MS = 10_000;
+
+/** `pending`, unless `budgetMs` passes first. */
+async function drainWithin(pending: Promise<void>, budgetMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, budgetMs);
+  });
+  try {
+    await Promise.race([pending, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** A required integration that did not start: the run stops, naming it. */
 class RequiredIntegrationUnavailableError extends Error {
   constructor(
@@ -187,6 +208,8 @@ interface InProcessRunInput {
   start: () => Promise<boolean>;
   /** Grace added to `plan.timeout` before the safety net aborts the loop. */
   timeoutBootGraceMs?: number;
+  /** The launch's `warning` steps: stored right after the message that launches the run. */
+  launchSteps?: readonly TranscriptStep[];
   deps?: InProcessRunDeps;
 }
 
@@ -346,15 +369,6 @@ function requiredIntegrationIds(plan: AppstrateRunPlan): Set<string> {
   );
 }
 
-/** The run's status now: a run queued at the gate may have been finalised meanwhile. */
-async function readRunStatus(runId: string, orgId: string): Promise<string | null> {
-  const [row] = await db
-    .select({ status: runs.status })
-    .from(runs)
-    .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)));
-  return row?.status ?? null;
-}
-
 /** The run's input files, opened from the run's storage when they are placed. */
 function runInputFiles(runId: string, plan: AppstrateRunPlan): RunInputFile[] {
   return (plan.files ?? []).map((file) => ({
@@ -392,6 +406,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   // The run's published files, when its sandbox gives it a workspace.
   let publisher: WorkspacePublisher | undefined;
   let safetyNet: ReturnType<typeof setTimeout> | undefined;
+  let live: TranscriptLiveHost | undefined;
+  let ordered: OrderedRunSink | undefined;
   let timedOut = false;
   // The error that ended the loop from inside: the run fails with it.
   let loopFailure: Error | undefined;
@@ -418,7 +434,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     }
     // Whoever finalised the run while it waited (the watchdog of another replica, a cancel)
     // owns its terminal: the loop does not start.
-    const status = await readRunStatus(runId, orgId);
+    const status = await readRunStatus({ orgId }, runId);
     if (status !== "pending") {
       logger.info("run left pending while queued — its loop does not start", { runId, status });
       return stopped;
@@ -430,8 +446,13 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       logger.info("run stopped before its flip to running — its loop does not start", { runId });
       return stopped;
     }
-    const opened = await openInProcessEventSink(runId);
-    // What `outputs/` holds is published first, its `file.published` events ahead of the
+    live = await openTranscriptLive({ runId }, runId);
+    const opened = orderedRunSink(await openInProcessEventSink(runId), runId, {
+      ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
+      live,
+    });
+    ordered = opened;
+    // What `outputs/` holds is published first, its `file_published` steps ahead of the
     // terminal; the pump beats through it, however long it takes. The calls the sandbox's
     // sidecar journaled are drained next, still before the terminal: the platform takes them
     // only from a `running` run. The loop's own terminal then closes the sink: the pump stops
@@ -441,7 +462,9 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...opened,
       async finalize(result: TerminalRunResult) {
         try {
-          const artifacts = publisher ? await publisher.sweep(opened.emit) : null;
+          const artifacts = publisher
+            ? await publisher.sweep((step) => opened.handle(transcriptEntryEvent(runId, step)))
+            : null;
           // Bounded, and it never rejects: a failed drain does not hold the terminal back.
           await openedSandbox?.flushCalls();
           heartbeat?.stop();
@@ -571,7 +594,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         )?.definition.descriptor.name ?? null)
       : null;
     const resources = { runId, bundle: plan.bundle, files: plan.files ?? [] };
-    const systemPrompt = buildPlatformSystemPrompt(
+    const { systemPrompt, task } = buildPlatformPrompt(
       input.context,
       plan,
       readToolName
@@ -588,6 +611,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...(plan.llmConfig.cost ? {} : { unpriced: true }),
       ...(plan.llmConfig.contextWindow == null ? { contextWindowAssumed: true as const } : {}),
       systemPrompt,
+      task,
       ...(workspace && publisher
         ? { workspace: { port: workspace, readToolName }, fileUploader: publisher.uploader }
         : { noWorkspace: true }),
@@ -616,6 +640,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       modelRetry: getEnv().MODEL_RETRY_ENABLED,
       modelCompaction: getEnv().MODEL_COMPACTION_ENABLED,
       toolResultByteLimit: getEnv().TOOL_RESULT_BYTE_LIMIT,
+      onDelta: live.delta,
     };
     const runner = deps.createRunner ? deps.createRunner(options) : new PiRunner(options);
 
@@ -633,6 +658,19 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     return ended();
   } finally {
     input.signal.removeEventListener("abort", forward);
+    // A run that never recorded its launch message still keeps its launch's warnings.
+    if (ordered) {
+      await ordered.flushHeld();
+      // Still queued when a cancel lands (the last assistant text, the output step): stored
+      // before the run's release, which is what lets the cancel's finalize close the sink.
+      await drainWithin(ordered.drain(), SINK_DRAIN_BUDGET_MS);
+    } else for (const step of input.launchSteps ?? []) await recordRunStep({ orgId }, runId, step);
+    await live?.close().catch((err) => {
+      logger.warn("in-process run: closing its live transcript failed", {
+        runId,
+        error: getErrorMessage(err),
+      });
+    });
     if (safetyNet) clearTimeout(safetyNet);
     heartbeat?.stop();
     // Ends what may still be open under the loop's signal (a tool call, a remote session).

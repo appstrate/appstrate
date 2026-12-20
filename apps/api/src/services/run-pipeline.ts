@@ -5,20 +5,21 @@
  * Used by both the POST /run route and the scheduler's triggerScheduledRun.
  */
 
+import type { LaunchOrigin } from "@appstrate/core/module";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { logger } from "../lib/logger.ts";
 import {
   buildRunContext,
-  recordDroppedIntegrations,
-  recordDroppedGenerationSettings,
-  recordModelFallback,
+  droppedIntegrationSteps,
+  droppedGenerationSettingSteps,
+  modelFallbackSteps,
   type DroppedGenerationSetting,
   ModelNotConfiguredError,
   ModelCredentialMissingError,
 } from "./run-context-builder.ts";
 import type { DroppedIntegration, UnavailableSelectedTool } from "./integration-spawn-resolver.ts";
 import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
-import { createRun, appendRunLog, recordRunUnavailableTools } from "./state/runs.ts";
+import { createRun, recordRunUnavailableTools } from "./state/runs.ts";
 import { materializeRunUploads, type PendingUploadMaterialization } from "./files.ts";
 import { requireBoundModel, resolveModelCascade } from "./org-models.ts";
 import { loadCredentialBinding } from "./model-providers/credentials.ts";
@@ -144,6 +145,8 @@ interface RunPipelineParams {
   spaceId: string;
   /** API key ID that triggered the run (if auth via API key). */
   apiKeyId?: string;
+  /** What launched the run in-process (`dispatchOrigin`); absent for every HTTP caller. */
+  launchOrigin?: LaunchOrigin;
   /**
    * The resolver's launch-override layer: the caller's per-integration
    * connection sets for THIS run (`run_override`, persisted on
@@ -555,8 +558,8 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   let modelCost: ModelCost | null;
   let generationConfig: ModelGenerationSettings;
   let runSize: RunSize;
-  // Declared integrations this run will start WITHOUT. Persisted as run logs
-  // after `createRun` below — the `run_logs.run_id` FK forbids writing them
+  // Declared integrations this run will start WITHOUT. Persisted as `warning` steps
+  // after `createRun` below — the `transcript_entries.run_id` FK forbids writing them
   // any earlier.
   let droppedIntegrations: DroppedIntegration[];
   let unavailableTools: UnavailableSelectedTool[];
@@ -684,6 +687,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         generationConfig,
         generationConfigOverride: params.generationConfigOverride ?? null,
         apiKeyId,
+        launchOrigin: params.launchOrigin,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
         dependencyOverrides: params.dependencyOverrides ?? null,
@@ -747,40 +751,17 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     totalMs: Date.now() - pipelineStart,
   });
 
-  // Platform-written progress breadcrumb — first feedback the run page can
-  // render, streamed live over the same run_logs pg_notify → SSE path the
-  // container's own breadcrumbs use (same type/event/level combo). Emitted
-  // right after the row exists so the UI shows something well before the
-  // container's first event (~1.3 s later). Best-effort: a failed breadcrumb
-  // must never fail the run.
-  void appendRunLog(
-    { orgId },
-    runId,
-    "progress",
-    "progress",
-    "run created",
-    { platform: true },
-    "info",
-  ).catch((err) => {
-    logger.warn("failed to append platform progress log (run created)", {
-      runId,
-      error: getErrorMessage(err),
-    });
-  });
-
-  // Degradation marker — one run log per integration the agent declared but
-  // the run starts without (`warn`; `info` when a layer chose none), and
-  // per stored generation setting the model
-  // refuses. Without it a degraded run is indistinguishable from a healthy
-  // one: an agent that chose not to call a tool, a setting that took effect.
-  // Awaited (not fire-and-forget like the breadcrumbs above) so the marker is
-  // ordered BEFORE the container's own logs; it is the empty-array no-op on
-  // every healthy run, and it swallows its own write failures, so it can
-  // neither slow down nor fail a normal kickoff.
-  await recordDroppedIntegrations({ orgId }, runId, droppedIntegrations, integrationsUnbound);
+  // Degradation markers — one `warning` step per integration the agent declared but the run
+  // starts without (`warn`; `info` when a layer chose none), per stored generation setting the
+  // model refuses, and for a model pin that no longer loads. Without them a degraded run is
+  // indistinguishable from a healthy one. The loop stores them right after the message that
+  // launches the run, so its transcript opens on that message.
+  const launchSteps = [
+    ...droppedIntegrationSteps(droppedIntegrations, integrationsUnbound),
+    ...droppedGenerationSettingSteps(modelLabel, droppedGenerationSettings),
+    ...modelFallbackSteps(modelLabel, unavailablePinnedModelId),
+  ];
   await recordRunUnavailableTools(orgId, runId, unavailableTools);
-  await recordDroppedGenerationSettings({ orgId }, runId, modelLabel, droppedGenerationSettings);
-  await recordModelFallback({ orgId }, runId, modelLabel, unavailablePinnedModelId);
 
   // --- Step 6: Fire-and-forget execution ---
   executeAgentInBackground({
@@ -792,6 +773,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     plan,
     modelSource,
     integrationsUnbound,
+    launchSteps,
   }).catch((err) => {
     logger.error("Unhandled error in background run", {
       runId,

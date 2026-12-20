@@ -16,8 +16,11 @@
  * Runs the platform executes itself are bound by the image version contract
  * instead (the platform, `PI_IMAGE` and `SIDECAR_IMAGE` checked at boot); their
  * runner sends the header too, it costs nothing.
+ *
+ * Version `2`: a run reports its transcript as `appstrate.transcript.entry` events, one settled
+ * entry each, and its usage as `appstrate.metric`.
  */
-export const RUNNER_PROTOCOL_VERSION = "1";
+export const RUNNER_PROTOCOL_VERSION = "2";
 
 /** Request header carrying {@link RUNNER_PROTOCOL_VERSION}. */
 export const RUNNER_PROTOCOL_HEADER = "Appstrate-Runner-Protocol";

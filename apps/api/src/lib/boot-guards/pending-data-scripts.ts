@@ -62,6 +62,20 @@ export const SANDBOX_DECLARATION = {
 };
 
 /**
+ * What `scripts/migration/0074-unified-transcript.ts` selects, which it imports: the `0074` entry
+ * counts exactly what the script converts. Deleted with that entry.
+ */
+export const UNIFIED_TRANSCRIPT = {
+  /**
+   * Over `chat_sessions s`: a conversation the chat stored as `chat_messages` that holds no
+   * transcript entry yet. One the script cannot convert keeps no entry, so it stays counted until
+   * fixed by hand; one that converts to nothing loses its `chat_messages` rows, so it is not.
+   */
+  unconverted: sql`(EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.id)
+    AND NOT EXISTS (SELECT 1 FROM transcript_entries t WHERE t.chat_session_id = s.id))`,
+};
+
+/**
  * Transitional boot refusals: one entry per one-off data script that must run before the
  * platform serves. Deleting an entry and its test case is the whole removal
  * (`docs/NO_TRANSITIONAL_CODE.md` §4).
@@ -121,6 +135,28 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
     removeWhen:
       "the release after the one that ships `0071`: delete this entry, `SANDBOX_DECLARATION`, " +
       "their test case and the script.",
+  },
+  {
+    script: "scripts/migration/0074-unified-transcript.ts",
+    opens: { migration: "0136" },
+    // The conversations `0074` converts (`UNIFIED_TRANSCRIPT`).
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT count(*)::int AS pending FROM chat_sessions s
+          WHERE ${UNIFIED_TRANSCRIPT.unconverted}`,
+      ),
+    consequence:
+      "Conversations not converted to the transcript (migration 0136 " +
+      "applied, `0074` not). Until it runs, a conversation stored before this release " +
+      "opens empty, its next turn starts with no memory of it, and its read state points nowhere.",
+    removeWhen:
+      "the release after the one that ships `0074`: delete this entry, `UNIFIED_TRANSCRIPT`, " +
+      "their test case, the script and the scripts it imports and folds (`0055`, `0061`, `0067`, " +
+      "`0072` and their tests), `readAppstrateToolPartMetadata` (`@appstrate/core/chat-turn-metadata`) " +
+      "and `seedRunLog` (`apps/api/test/helpers/seed.ts`), the `chatMessages`, `runLogs` and " +
+      "`ChatMessageContent` declarations (`packages/db/src/schema`), then drop `chat_messages` and " +
+      "`run_logs` by a drizzle migration.",
   },
 ];
 

@@ -8,6 +8,7 @@
  */
 
 import { catalogueSources } from "./commands.ts";
+import { SESSION_ID_PATTERN } from "./session-id.ts";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "./skills.ts";
 import { chatSkillStatusValues } from "@appstrate/db/schema";
@@ -21,16 +22,19 @@ const stdHeaders = {
   "Appstrate-Version": { $ref: "#/components/headers/AppstrateVersion" },
 } as const;
 
-/** AI SDK messages. Extensions remain open, including stored tool/reasoning/data parts. */
-const chatMessage = {
+/** The person's new message: the composer's parts, resolved by the server into the user entry. */
+const submittedMessage = {
   type: "object",
-  required: ["role", "parts"],
+  required: ["id", "role", "parts"],
   properties: {
-    id: {
-      type: "string",
-      description: "Required on the new message. Historical entries may omit an id.",
+    id: { type: "string", minLength: 1, description: "The client's id for the message." },
+    role: { type: "string", enum: ["user"] },
+    metadata: {
+      type: "object",
+      description:
+        "`appstrate.resume` names the integration a message resumes after (its connection was completed).",
+      additionalProperties: true,
     },
-    role: { type: "string", enum: ["user", "assistant"] },
     parts: {
       type: "array",
       items: {
@@ -63,21 +67,11 @@ const chatMessage = {
                 properties: {
                   name: { type: "string", minLength: 1, maxLength: 64 },
                   title: { type: "string", minLength: 1, maxLength: 200 },
-                  text: { type: "string", description: "On a stored message only." },
                 },
                 additionalProperties: false,
               },
             },
             additionalProperties: true,
-          },
-          {
-            type: "object",
-            required: ["type"],
-            properties: {
-              type: { type: "string", not: { enum: ["text", "file", "data-agent-prompt"] } },
-            },
-            additionalProperties: true,
-            description: "Other AI SDK parts, including tool calls, reasoning and data extensions.",
           },
         ],
       },
@@ -171,16 +165,6 @@ export const chatComponentSchemas = {
       updatedAt: { type: "string", format: "date-time" },
     },
   },
-  // One stored conversation message returned by `GET /sessions/{id}` so the
-  // client can seed `useChat({ messages })` on load. Written server-side
-  // (user turn before inference, assistant turn on finalize); `content` is the
-  // ai-sdk/v6 format-encoded message (UIMessage minus its id). The list is
-  // returned in insertion order — the transcript carries no ordering field of
-  // its own.
-  //
-  // `parent_id` and `format` were removed in `0054` along with the columns
-  // behind them: a re-encoding of `seq` order and a server constant, neither
-  // read by any client.
   ChatCommands: {
     type: "object",
     required: ["skills", "agents"],
@@ -299,19 +283,6 @@ export const chatComponentSchemas = {
         description:
           "The integration manifest's `icon` (an Iconify id or an image URL); null when it declares none or the package is gone.",
       },
-    },
-  },
-  ChatMessage: {
-    type: "object",
-    required: ["id", "content"],
-    properties: {
-      id: {
-        type: "string",
-        minLength: 1,
-        maxLength: 200,
-        description: "Server-generated message id",
-      },
-      content: { description: "Opaque encoded message" },
     },
   },
 } as const;
@@ -434,14 +405,14 @@ export const chatPaths = {
       operationId: "getChatSession",
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
-      summary: "Get a chat session with its messages",
+      summary: "Get a chat session",
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
       ],
       responses: {
         "200": {
-          description: "Session with full message tree",
+          description: "The session and its usage. Its entries: `getChatSessionTranscript`.",
           headers: stdHeaders,
           content: {
             "application/json": {
@@ -450,12 +421,8 @@ export const chatPaths = {
                   { $ref: "#/components/schemas/ChatSession" },
                   {
                     type: "object",
-                    required: ["messages", "usage"],
+                    required: ["usage"],
                     properties: {
-                      messages: {
-                        type: "array",
-                        items: { $ref: "#/components/schemas/ChatMessage" },
-                      },
                       usage: {
                         $ref: "#/components/schemas/TokenUsage",
                         description:
@@ -535,7 +502,7 @@ export const chatPaths = {
         { name: "id", in: "path", required: true, schema: { type: "string" } },
       ],
       responses: {
-        "204": { description: "Session deleted (messages cascade)" },
+        "204": { description: "Session deleted (its transcript cascades)" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
       },
@@ -658,26 +625,64 @@ export const chatPaths = {
       },
     },
   },
-  "/api/orgs/{orgId}/chat/sessions/{id}/stream": {
+  "/api/orgs/{orgId}/chat/sessions/{id}/transcript": {
     get: {
-      operationId: "resumeChatStream",
+      operationId: "getChatSessionTranscript",
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
-      summary: "Resume an in-flight chat turn",
+      summary: "Get a chat session's transcript",
       description:
-        "Reconnect to the session's in-flight generation (the client's native AI-SDK `useChat({ resume: true })` calls this on mount). Returns the live UIMessage stream when a turn is generating, otherwise `204`. Lets a mid-inference page reload continue tokens exactly where they were.",
+        'One page of the conversation\'s transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each turn\'s user message, then the assistant messages, tool messages and steps answering it, all carrying the turn\'s `turn_id`. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous. The same entries stream live on `GET /api/realtime/transcript?chat_session_id=`, with the message in progress. Rate limited (120/min per caller).',
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
+        {
+          name: "after",
+          in: "query",
+          required: false,
+          schema: { type: "string", pattern: "^(0|[1-9][0-9]{0,15})$" },
+          description:
+            "Return only the entries after this entry id. Anything but a non-negative integer is a 400.",
+        },
+        {
+          name: "limit",
+          in: "query",
+          required: false,
+          schema: { type: "integer", minimum: 1, maximum: 1000, default: 200 },
+          description: "Maximum number of entries to return. Defaults to 200.",
+        },
       ],
       responses: {
         "200": {
-          description: "AI SDK UIMessage stream (text/event-stream)",
-          headers: stdHeaders,
-          content: { "text/event-stream": { schema: { type: "string" } } },
+          description: "Transcript entries (list envelope)",
+          headers: { ...stdHeaders, Link: { $ref: "#/components/headers/Link" } },
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["object", "data", "hasMore"],
+                properties: {
+                  object: { type: "string", enum: ["list"] },
+                  data: {
+                    type: "array",
+                    items: { $ref: "#/components/schemas/TranscriptEntry" },
+                  },
+                  hasMore: {
+                    type: "boolean",
+                    description:
+                      'True when more entries follow this page — the `Link; rel="next"` header carries the next page\'s URL.',
+                  },
+                },
+              },
+            },
+          },
         },
-        "204": { description: "No active stream to resume" },
+        "400": {
+          $ref: "#/components/responses/ValidationError",
+          description: "`after` or `limit` malformed or out of range (`param` names it).",
+        },
         "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
         "429": {
           $ref: "#/components/responses/RateLimited",
           description: "Rate limited (120/min per caller)",
@@ -730,9 +735,9 @@ export const chatPaths = {
       operationId: "streamChat",
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
-      summary: "Run a conversational turn (streaming)",
+      summary: "Send a message to a conversation",
       description:
-        "Receives the running thread (AI SDK UIMessages) and streams the assistant turn (UIMessage stream over SSE). Inference runs on the org's configured models: API-key models are routed through the llm-proxy (key injected server-side), OAuth-subscription models are called natively at the provider's own base URL with the access token held in memory. Either way usage is metered server-side; tool calls dispatch through the organization MCP endpoint, organization-level calls need no space, and space-acting calls resolve their destination under the caller's role there; every space a call acts in, and the space of a file `read_resource` reads or one attached from the file gallery when it is a space of the turn, is recorded on the conversation before the act (its own uploads, stored in the caller's personal space, record none; a call reads any other file by id in the space it names only), and every space disclosed by a search or a configuration refusal is recorded before its result is shown. The conversation stays openable only while the caller reaches all of them with `chat:read`; a call can name only a space of the acting set (the reachable spaces where the caller holds `chat:write`, `chat:read` and `mcp:read` together). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. The space of a request that names none (a default, never a pin): the only space the turn can act in (a limited conversation); a space the user names; for an inline run, a new package or a direct integration tool call, the caller's personal space first, whatever their role there; for any other act, the conversation's origin space; otherwise the call is refused with the eligible spaces, and the assistant asks the user which one before calling again with it. When the space so chosen cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own. `spaceId` and `restricted` set the origin and the limit, and are read only when this turn creates the conversation — an existing one keeps its own. Ignores `X-Space-Id`; admitted when the acting set is not empty. A credential confined to spaces (pinned to one, or carrying a space allowlist, such as the bearer of a chat turn) is refused (403). A user message may carry one `data-agent-prompt` part, `{ name, title }` on the new message (a `text` there is a 400): a launch of an agent from the composer's menu (`listChatCommands`). The turn resolves `name` with `prompts/get` (the message text as its `request`) over the caller's own connection in the turn's spaces, before persisting the message (a name the server does not serve is a 400, nothing written), stores the launch instructions it returns in the part's `data.text`, and shows the model that text in place of the message's own on this turn and every later one. Message persistence is server-owned: the user turn is persisted before inference and the assistant turn when the stream finalizes (survives client disconnect). Rate limited (20/min per caller). Not invocable over MCP (streaming).",
+        "Receives the person's new message for the conversation `id` (created by its first message), stores it as the turn's `user` entry and answers `202` with the turn's id and the entry's id; the turn then runs on the server, independently of the connection, and records its entries in the conversation's transcript as they settle, each carrying the turn id: they stream, with the message in progress, on `GET /api/realtime/transcript?chat_session_id=` and page on `getChatSessionTranscript`. `stopChatStream` cancels it. Inference runs on the org's configured models: API-key models are routed through the llm-proxy (key injected server-side), OAuth-subscription models are called natively at the provider's own base URL with the access token held in memory. Either way usage is metered server-side; tool calls dispatch through the organization MCP endpoint, organization-level calls need no space, and space-acting calls resolve their destination under the caller's role there; every space a call acts in, and the space of a file `read_resource` reads or one attached from the file gallery when it is a space of the turn, is recorded on the conversation before the act (its own uploads, stored in the caller's personal space, record none; a call reads any other file by id in the space it names only), and every space disclosed by a search or a configuration refusal is recorded before its result is shown. The conversation stays openable only while the caller reaches all of them with `chat:read`; a call can name only a space of the acting set (the reachable spaces where the caller holds `chat:write`, `chat:read` and `mcp:read` together). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. The space of a request that names none (a default, never a pin): the only space the turn can act in (a limited conversation); a space the user names; for an inline run, a new package or a direct integration tool call, the caller's personal space first, whatever their role there; for any other act, the conversation's origin space; otherwise the call is refused with the eligible spaces, and the assistant asks the user which one before calling again with it. When the space so chosen cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own. `spaceId` and `restricted` set the origin and the limit, and are read only when this turn creates the conversation — an existing one keeps its own. Ignores `X-Space-Id`; admitted when the acting set is not empty. A credential confined to spaces (pinned to one, or carrying a space allowlist, such as the bearer of a chat turn) is refused (403). A message may carry one `data-agent-prompt` part, `{ name, title }`: a launch of an agent from the composer's menu (`listChatCommands`). The turn resolves `name` with `prompts/get` (the message text as its `request`) over the caller's own connection in the turn's spaces, before storing the message (a name the server does not serve is a 400, nothing written), stores the launch instructions it returns in the user entry's `agent_launch` part, and shows the model that text in place of the message's own on this turn and every later one. Each `upload://` file part is stored with the conversation and the entry names its `appfile://`; `uploads` in the answer maps each to its file. Rate limited (20/min per caller).",
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         {
@@ -749,15 +754,16 @@ export const chatPaths = {
           "application/json": {
             schema: {
               type: "object",
-              required: ["messages"],
+              required: ["id", "message"],
               additionalProperties: false,
               properties: {
-                id: { type: "string", description: "Conversation ID. Omit for an ephemeral turn." },
-                messages: {
-                  type: "array",
-                  items: chatMessage,
-                  minItems: 1,
+                id: {
+                  type: "string",
+                  pattern: SESSION_ID_PATTERN.source,
+                  description:
+                    "Conversation ID (`chs_` followed by 32 lowercase hex digits, as `createChatSession` mints it); its first message creates it.",
                 },
+                message: submittedMessage,
                 modelId: { type: "string" },
                 spaceId: {
                   type: "string",
@@ -784,7 +790,7 @@ export const chatPaths = {
                 pins: {
                   ...skillIds,
                   description:
-                    "The pins of a conversation this turn creates (see ChatSession `pins`), written with its row; also honoured by an ephemeral turn (no `id`). Ignored for an existing conversation, whose pins change through PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills.",
+                    "The pins of a conversation this turn creates (see ChatSession `pins`), written with its row. Ignored for an existing conversation, whose pins change through PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills.",
                 },
                 skill_discovery: {
                   type: "boolean",
@@ -797,15 +803,52 @@ export const chatPaths = {
         },
       },
       responses: {
-        "200": {
-          description: "AI SDK UIMessage stream (text/event-stream)",
+        "202": {
+          description: "The message is stored and its turn started.",
           headers: stdHeaders,
-          content: { "text/event-stream": { schema: { type: "string" } } },
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["turn_id", "user_entry_id", "uploads"],
+                additionalProperties: false,
+                properties: {
+                  turn_id: {
+                    type: "string",
+                    description:
+                      "The turn's id (`trn_` prefix), carried by the user entry and every entry answering it.",
+                  },
+                  user_entry_id: {
+                    type: "string",
+                    description: "The id of the stored `user` entry.",
+                  },
+                  uploads: {
+                    type: "array",
+                    description: "The stored file each `upload://` of the message became.",
+                    items: {
+                      type: "object",
+                      required: ["uri", "file"],
+                      additionalProperties: false,
+                      properties: {
+                        uri: { type: "string" },
+                        file: {
+                          type: "object",
+                          required: ["id", "spaceId"],
+                          additionalProperties: false,
+                          properties: { id: { type: "string" }, spaceId: { type: "string" } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
         },
         "400": {
           $ref: "#/components/responses/ValidationError",
           description:
-            "No enabled model configured, or invalid body — including a message that is not a valid AI SDK UIMessage, a last message whose JSON exceeds 256 KB, a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB.",
+            "No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB.",
         },
         "402": {
           description:
@@ -844,7 +887,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "Stop an in-progress chat generation",
       description:
-        "Explicitly aborts the session's in-flight generation (distinct from a client disconnect, which never cancels generation). The live stream id is resolved server-side from the session. No-op if no turn is generating.",
+        "Explicitly aborts the session's turn in flight (distinct from a client disconnect, which never cancels a turn). The turn is resolved server-side from the session; it records what it settled and ends with `finish_reason: cancelled`. No-op if no turn is generating.",
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },

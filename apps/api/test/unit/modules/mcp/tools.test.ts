@@ -74,7 +74,7 @@ function makeTools(
     authorizeBundle: async () => {},
     placeRootAs: async () => null,
     requestId: "req_test",
-    followRunLogs: () => () => {},
+    followRunTranscript: () => () => {},
   });
   const byName = new Map(tools.map((t) => [t.descriptor.name, t]));
   return { byName, calls };
@@ -174,7 +174,7 @@ describe("credential proxy closed in the space", () => {
     authorizeBundle: async () => {},
     placeRootAs: async () => null,
     requestId: "req_test",
-    followRunLogs: () => () => {},
+    followRunTranscript: () => () => {},
   });
 
   for (const permission of ["credential-proxy:call-own", "credential-proxy:call"]) {
@@ -580,7 +580,7 @@ describe("describe", () => {
             authorizeBundle: async () => {},
             placeRootAs: async () => null,
             requestId: "req_test",
-            followRunLogs: () => () => {},
+            followRunTranscript: () => () => {},
           }).map((t) => [t.descriptor.name, t]),
         );
       const granted = async (ceiling: ReadonlySet<string> | undefined) =>

@@ -53,8 +53,8 @@ export function setCursorLinkHeader({
   if (links.length > 0) c.header("Link", links.join(", "));
 }
 
-/** Append-only sequence: `next` → `?since=<lastId>` (the polling-tail cursor). */
-export function setSinceLinkHeader({
+/** Append-only sequence: `next` → `?after=<lastId>` (a transcript's entry position). */
+export function setAfterLinkHeader({
   c,
   publicOrigin,
   hasMore,
@@ -64,5 +64,5 @@ export function setSinceLinkHeader({
   lastId?: number | undefined;
 }): void {
   if (!hasMore || lastId === undefined) return;
-  c.header("Link", `<${linkUrl(c, publicOrigin, "since", lastId)}>; rel="next"`);
+  c.header("Link", `<${linkUrl(c, publicOrigin, "after", lastId)}>; rel="next"`);
 }

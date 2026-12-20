@@ -41,7 +41,7 @@ import {
   localIntegrationManifest,
 } from "../../../../../test/helpers/integration-manifests.ts";
 import { getMcpOrgResourceUri } from "../../../../lib/audiences.ts";
-import { dispatchPinEnv } from "../../../../lib/internal-dispatch.ts";
+import { dispatchEnv } from "../../../../lib/internal-dispatch.ts";
 import { overrideJwks } from "../../../oidc/services/enduser-token.ts";
 import { resetOidcGuardsLimiters } from "../../../oidc/auth/guards.ts";
 import { authorizationCodeFlow } from "../../../oidc/test/helpers/authorization-code-flow.ts";
@@ -333,7 +333,7 @@ describe("the activation remedy, through every door", () => {
         },
         body: JSON.stringify({ packageId: INTEGRATION }),
       },
-      dispatchPinEnv({ spaceId: vitrine }),
+      dispatchEnv({ pin: { spaceId: vitrine } }),
     );
     expect(res.status).toBe(404);
     expect(await rowIn(vitrine, INTEGRATION)).toBeNull();

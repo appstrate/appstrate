@@ -12,9 +12,10 @@
 
 import type { FileDelivery } from "../src/file-input.ts";
 import { createTurnPdfInput } from "../src/pi-chat/native-pdf.ts";
-import { PiChatUiStreamMapper } from "../src/pi-chat/ui-stream-mapper.ts";
+import { chatToolResponse } from "../src/pi-chat/tool-response.ts";
 import { describe, expect, it } from "bun:test";
-import type { ExtensionAPI } from "@appstrate/runner-pi";
+import { createTranscriptDriver, type ExtensionAPI } from "@appstrate/runner-pi";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import {
   RESOURCE_BLOB_MAX_BYTES,
   RESOURCE_OVERSIZED_NOTE,
@@ -44,6 +45,27 @@ interface RegisteredTool {
     params: unknown,
     signal?: AbortSignal,
   ) => Promise<{ content: Array<{ type: "text"; text: string }> }>;
+}
+
+/** What the chat transcript records of a finished tool call: its `tool_call_response` part. */
+function recordedResponse(
+  toolName: string,
+  toolCallId: string,
+  result: unknown,
+  isError: boolean,
+): { response: unknown; is_error: boolean } {
+  let listener: (event: unknown) => void = () => {};
+  const entries: TranscriptEntryBody[] = [];
+  createTranscriptDriver(
+    { subscribe: (fn) => (listener = fn) },
+    { onEntry: (entry) => void entries.push(entry), toolResponse: chatToolResponse },
+  );
+  listener({ type: "tool_execution_end", toolName, toolCallId, result, isError });
+  const entry = entries[0];
+  if (entry?.kind !== "message" || entry.role !== "tool") throw new Error("no tool entry");
+  const part = entry.parts[0]!;
+  if (part.type !== "tool_call_response") throw new Error("no tool_call_response part");
+  return part;
 }
 
 function register(factories: Array<(pi: ExtensionAPI) => void>): RegisteredTool[] {
@@ -220,7 +242,6 @@ function buildTurn(
     headers: { authorization: "Bearer loopback", "x-surface": surface },
     // Every file named here is the conversation's own: it names no space.
     organization: inertTurnSpaces([{ id: "spc_1", name: "One", role: "owner", permissions: [] }]),
-    writeChunk: () => {},
     signal,
     turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0 },
     fetch: stub.fetch,
@@ -530,7 +551,7 @@ describe("inline images from remote integration tools", () => {
   const image = { type: "image", mimeType: "image/png", data };
   const caption = { type: "text", text: "sample caption" };
 
-  it("hands pixels to the live model and only a receipt to the stream and history", async () => {
+  it("hands pixels to the live model and only a receipt to the transcript", async () => {
     const stub = mcpStub([
       caption,
       image,
@@ -543,16 +564,10 @@ describe("inline images from remote integration tools", () => {
       )!;
       const result = await call.execute("photo", { tool: "typed" });
       expect(result.content.slice(0, 2)).toEqual([caption, image]);
-      const chunks = new PiChatUiStreamMapper().map({
-        type: "tool_execution_end",
-        toolName: call.name,
-        toolCallId: "photo",
-        result,
-        isError: false,
-      });
-      expect(JSON.stringify(chunks)).toContain("sample caption");
-      expect(JSON.stringify(chunks)).toContain("image/png");
-      expect(JSON.stringify(chunks)).not.toContain(data);
+      const recorded = JSON.stringify(recordedResponse(call.name, "photo", result, false).response);
+      expect(recorded).toContain("sample caption");
+      expect(recorded).toContain("image/png");
+      expect(recorded).not.toContain(data);
       expect(stub.count("tools/call")).toBe(1);
       expect(stub.count("resources/read")).toBe(0);
     } finally {
@@ -589,22 +604,12 @@ describe("inline images from remote integration tools", () => {
           text: "Tool content omitted from model input by its audience annotation.",
         }),
       );
-      const chunks = new PiChatUiStreamMapper().map({
-        type: "tool_execution_end",
-        toolName: call.name,
-        toolCallId: "diagnostic",
-        result,
-        isError: true,
-      });
-      expect(chunks).toContainEqual(
-        expect.objectContaining({
-          type: "tool-output-error",
-          errorText: expect.stringContaining("Preview failed"),
-        }),
-      );
-      expect(JSON.stringify(chunks)).toContain("read for this turn]");
+      const recorded = recordedResponse(call.name, "diagnostic", result, true);
+      expect(recorded.is_error).toBe(true);
+      expect(recorded.response).toEqual(expect.stringContaining("Preview failed"));
+      expect(recorded.response).toEqual(expect.stringContaining("read for this turn]"));
       for (const secret of [data, hiddenData, "private caption", "private mirror"]) {
-        expect(JSON.stringify(chunks)).not.toContain(secret);
+        expect(JSON.stringify(recorded.response)).not.toContain(secret);
       }
     } finally {
       await turn.close();
@@ -620,14 +625,7 @@ describe("inline images from remote integration tools", () => {
         (t) => t.name === "call_integration_tool",
       )!;
       const result = await call.execute("mimic", { tool: "typed" });
-      const [chunk] = new PiChatUiStreamMapper().map({
-        type: "tool_execution_end",
-        toolName: call.name,
-        toolCallId: "mimic",
-        result,
-        isError: true,
-      });
-      const errorText = (chunk as { errorText: string }).errorText;
+      const errorText = recordedResponse(call.name, "mimic", result, true).response as string;
       expect(errorText).toContain("the server's own words");
       // The chat's own note, appended after it, is the one dropped.
       expect(errorText).not.toContain("left in this turn");
@@ -670,7 +668,7 @@ describe("inline images from remote integration tools", () => {
 });
 
 describe("temporary connector files", () => {
-  it("hands the PDF to the current tool call, streams a receipt, and ignores relayed resource blocks", async () => {
+  it("hands the PDF to the current tool call, records a receipt, and ignores relayed resource blocks", async () => {
     const pdf = createTurnPdfInput({ api: "openai-responses" }, { image: true, pdf: true });
     const added: string[] = [];
     const turn = await buildTurn(mcpStub(), "file-reader", undefined, undefined, {
@@ -689,16 +687,12 @@ describe("temporary connector files", () => {
       const result = await call.execute("download-id", { ...args, tool: "crm__api_call" });
       expect(added).toEqual(["download-id"]);
       expect(JSON.stringify(result.content)).toMatch(/\[pdf:[0-9a-f-]{36}\]/);
-      const chunks = new PiChatUiStreamMapper().map({
-        type: "tool_execution_end",
-        toolName: call.name,
-        toolCallId: "download-id",
-        result,
-        isError: false,
-      });
-      expect(JSON.stringify(chunks)).not.toContain(btoa("%PDF-example"));
-      expect(JSON.stringify(chunks)).not.toContain("[pdf:");
-      expect(JSON.stringify(chunks)).toContain("application/pdf");
+      const recorded = JSON.stringify(
+        recordedResponse(call.name, "download-id", result, false).response,
+      );
+      expect(recorded).not.toContain(btoa("%PDF-example"));
+      expect(recorded).not.toContain("[pdf:");
+      expect(recorded).toContain("application/pdf");
 
       const external = await call.execute("untrusted-id", { ...args, tool: "typed" });
       expect(added).toEqual(["download-id"]);
@@ -732,7 +726,7 @@ describe("read_resource", () => {
     }
   });
 
-  it("supplies native images and file text for this turn and emits only receipts", async () => {
+  it("supplies native images and file text for this turn and records only receipts", async () => {
     const turn = await buildTurn(mcpStub(), "alpha", undefined);
     try {
       const read = register(turn.extensionFactories).find((tool) => tool.name === "read_resource")!;
@@ -750,15 +744,11 @@ describe("read_resource", () => {
       ] as const) {
         const result = await read.execute("file-id", { uri });
         expect(result.content).toContainEqual(block);
-        const chunks = new PiChatUiStreamMapper().map({
-          type: "tool_execution_end",
-          toolName: read.name,
-          toolCallId: "file-id",
-          result,
-          isError: false,
-        });
-        expect(JSON.stringify(chunks)).toContain(uri);
-        expect(JSON.stringify(chunks)).not.toContain(privateData);
+        const recorded = JSON.stringify(
+          recordedResponse(read.name, "file-id", result, false).response,
+        );
+        expect(recorded).toContain(uri);
+        expect(recorded).not.toContain(privateData);
       }
     } finally {
       await turn.close();

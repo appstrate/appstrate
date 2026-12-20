@@ -23,8 +23,7 @@ import {
   type DroppedIntegration,
   type UnavailableSelectedTool,
 } from "./integration-spawn-resolver.ts";
-import { appendRunLog } from "./state/runs.ts";
-import type { OrgScope } from "../lib/scope.ts";
+import { warningStep, type TranscriptStep } from "./state/transcript.ts";
 import { logger } from "../lib/logger.ts";
 import {
   DEFAULT_RUN_TIMEOUT_SECONDS,
@@ -156,7 +155,7 @@ export async function buildRunContext(params: {
   /**
    * Integrations the agent declared that this run will start WITHOUT (not
    * active / not connected / unresolvable). Empty on the happy path. The
-   * caller MUST surface these — see {@link recordDroppedIntegrations}.
+   * caller MUST surface these — see {@link droppedIntegrationSteps}.
    */
   droppedIntegrations: DroppedIntegration[];
   /** Selected tools the space blocks, removed from the spawn: the caller stamps them on the run. */
@@ -164,10 +163,10 @@ export async function buildRunContext(params: {
   /**
    * Stored generation settings (space defaults, a schedule's override) that
    * `modelLabel`'s model refuses, dropped for this run. The caller MUST surface
-   * these — see {@link recordDroppedGenerationSettings}.
+   * these — see {@link droppedGenerationSettingSteps}.
    */
   droppedGenerationSettings: DroppedGenerationSetting[];
-  /** The model pin this run fell back from — see {@link recordModelFallback}. */
+  /** The model pin this run fell back from — see {@link modelFallbackSteps}. */
   unavailablePinnedModelId: string | null;
 }> {
   const { runId, agent, orgId, spaceId, actor, input, files } = params;
@@ -190,7 +189,7 @@ export async function buildRunContext(params: {
   // agent-page picker models unconnected integrations explicitly) — but it is
   // not silent either: the resolver returns every drop and this function
   // hands it back as `droppedIntegrations`, which the pipeline persists as a
-  // run log (`warn`, `info` for an unbound one) once the run row exists. The resolver reads the version
+  // `warning` step (`warn`, `info` for an unbound one) once the run row exists. The resolver reads the version
   // from `dependencies.integrations[id]` (§4.1) and the tool/scope selection
   // from `integrations_configuration[id]` (§4.4).
   const integrationSpawnsPromise = resolveIntegrationSpawns({
@@ -401,10 +400,10 @@ function withoutInherited(settings: ModelGenerationSettings | null | undefined) 
 }
 
 /**
- * Run-log `event` name for a declared-but-not-spawned integration. Stable
- * (an operator/API consumer can filter on it) and singular — one row per
- * drop, so `data.integrationId` is never a list; drops of one bound set
- * share it and differ by `connectionLabel`.
+ * `code` of the `warning` step for a declared-but-not-spawned integration. Stable
+ * (an operator/API consumer can filter on it) and singular — one step per
+ * drop, so `data.integration_id` is never a list; drops of one bound set
+ * share it and differ by `connection_label`.
  */
 export const INTEGRATION_DROPPED_EVENT = "integration_dropped";
 
@@ -412,29 +411,17 @@ export const INTEGRATION_DROPPED_EVENT = "integration_dropped";
 const CHOSEN_ABSENCES: ReadonlySet<string> = new Set(["integration_unbound", "no_tools_selected"]);
 
 /**
- * Persist the degradation marker for each integration the run starts
- * without: one `run_logs` row per drop (`warn`; `info` when a cascade layer chose
- * no connection — `integration_unbound` in `unbound`, the run's resolver warnings), on the same
- * pg_notify → SSE path the container's own breadcrumbs use, so the gap is
- * visible on the run page instead of living only in server-side logs.
- *
- * Why it is NOT emitted inside {@link buildRunContext}, where the drops are
- * discovered: `run_logs.run_id` is a hard FK on `runs.id`, and the context is
- * built BEFORE `createRun` (the plan is an input to the run row). Writing
- * there would blow the FK. The pipeline therefore carries the list across the
- * create boundary and calls this right after.
- *
- * Best-effort by design, matching the sibling platform breadcrumbs: a failed
- * marker write must never fail a run that is otherwise ready to start. The
- * write failure is itself logged rather than swallowed.
+ * The degradation marker for each integration the run starts without: one `warning` step of the
+ * run's transcript per drop (`warn`; `info` when a cascade layer chose no connection —
+ * `integration_unbound` in `unbound`, the run's resolver warnings), so the gap is visible on the
+ * run page instead of living only in server-side logs. The launch hands these to the loop, which
+ * stores them right after the message that launches the run.
  */
-export async function recordDroppedIntegrations(
-  scope: OrgScope,
-  runId: string,
+export function droppedIntegrationSteps(
   dropped: readonly DroppedIntegration[],
   unbound: readonly RunIntegrationUnbound[] = [],
-): Promise<void> {
-  for (const entry of dropped) {
+): TranscriptStep[] {
+  return dropped.map((entry) => {
     const code =
       entry.reason === "unbound"
         ? unbound.find((u) => u.integrationId === entry.integrationId)?.code
@@ -444,29 +431,27 @@ export async function recordDroppedIntegrations(
         ? `has no connection bound to this run${code ? ` (${code})` : ""}`
         : `is declared by this agent but was not started (${entry.reason})` +
           (entry.detail ? `: ${entry.detail}` : "");
-    await appendDropMarker(
-      scope,
-      runId,
+    return warningStep(
       INTEGRATION_DROPPED_EVENT,
       `integration '${entry.integrationId}'` +
         (entry.connectionLabel ? ` (connection '${entry.connectionLabel}')` : "") +
         ` ${cause} — its tools are unavailable to this run`,
       {
-        integrationId: entry.integrationId,
+        integration_id: entry.integrationId,
         reason: entry.reason,
-        ...(code !== undefined ? { code } : {}),
+        ...(code !== undefined ? { unbound_code: code } : {}),
         ...(entry.detail !== undefined ? { detail: entry.detail } : {}),
-        ...(entry.connectionLabel !== undefined ? { connectionLabel: entry.connectionLabel } : {}),
+        ...(entry.connectionLabel !== undefined ? { connection_label: entry.connectionLabel } : {}),
       },
       // A chosen absence, not a failure to start.
       CHOSEN_ABSENCES.has(code ?? entry.reason) ? "info" : "warn",
     );
-  }
+  });
 }
 
 /**
- * Run-log `event` name for a stored generation setting the run's model
- * refuses. One row per setting, so `data.setting` is never a list.
+ * `code` of the `warning` step for a stored generation setting the run's model
+ * refuses. One step per setting, so `data.setting` is never a list.
  */
 export const GENERATION_SETTING_DROPPED_EVENT = "generation_setting_dropped";
 
@@ -477,67 +462,40 @@ export interface DroppedGenerationSetting {
 }
 
 /**
- * Same marker as {@link recordDroppedIntegrations}, for the stored generation
+ * Same marker as {@link droppedIntegrationSteps}, for the stored generation
  * settings {@link buildRunContext} dropped: a scheduled fire has no user to
- * refuse, so the run proceeds and the owner learns why from its log.
+ * refuse, so the run proceeds and the owner learns why from its transcript.
  */
-export async function recordDroppedGenerationSettings(
-  scope: OrgScope,
-  runId: string,
+export function droppedGenerationSettingSteps(
   model: string,
   dropped: readonly DroppedGenerationSetting[],
-): Promise<void> {
+): TranscriptStep[] {
   // One reason: the reconcile step does not say which rule refused the value
   // (unsupported setting, unsupported level, temperature vs reasoning).
-  for (const { setting, value } of dropped) {
+  return dropped.map(({ setting, value }) => {
     const shown = typeof value === "string" ? `'${value}'` : String(value);
-    await appendDropMarker(
-      scope,
-      runId,
+    return warningStep(
       GENERATION_SETTING_DROPPED_EVENT,
       `generation setting '${setting}' = ${shown} is not accepted by model '${model}' — ignored for this run`,
       { setting, value, model, reason: "refused_by_model" },
     );
-  }
+  });
 }
 
 export const MODEL_FALLBACK_EVENT = "model_fallback";
 
-/** Same marker as {@link recordDroppedGenerationSettings}, for a model pin that no longer loads. */
-export async function recordModelFallback(
-  scope: OrgScope,
-  runId: string,
+/** Same marker as {@link droppedGenerationSettingSteps}, for a model pin that no longer loads. */
+export function modelFallbackSteps(
   model: string,
   unavailablePinnedModelId: string | null,
-): Promise<void> {
-  if (!unavailablePinnedModelId) return;
-  await appendDropMarker(
-    scope,
-    runId,
-    MODEL_FALLBACK_EVENT,
-    `the model set for this run ('${unavailablePinnedModelId}') is no longer usable — ` +
-      `the run uses the model '${model}' instead`,
-    { pinnedModelId: unavailablePinnedModelId, model, reason: "pinned_model_unavailable" },
-  );
-}
-
-/** Best-effort `warn` system row: a failed write is logged, never thrown. */
-async function appendDropMarker(
-  scope: OrgScope,
-  runId: string,
-  event: string,
-  message: string,
-  data: Record<string, unknown>,
-  level: "info" | "warn" = "warn",
-): Promise<void> {
-  try {
-    await appendRunLog(scope, runId, "system", event, message, { platform: true, ...data }, level);
-  } catch (err) {
-    logger.warn("failed to append drop marker run log", {
-      runId,
-      event,
-      ...data,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
+): TranscriptStep[] {
+  if (!unavailablePinnedModelId) return [];
+  return [
+    warningStep(
+      MODEL_FALLBACK_EVENT,
+      `the model set for this run ('${unavailablePinnedModelId}') is no longer usable — ` +
+        `the run uses the model '${model}' instead`,
+      { pinned_model_id: unavailablePinnedModelId, model, reason: "pinned_model_unavailable" },
+    ),
+  ];
 }

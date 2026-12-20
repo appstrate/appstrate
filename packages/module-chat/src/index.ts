@@ -4,16 +4,15 @@
  * Chat module — first-party conversational UI over the platform.
  *
  * Scope of this module:
- *   - `chat_sessions` / `chat_messages` persistence (tables live in the core
- *     schema per the "modules own no tables" rule — this module only reads
- *     and writes them).
- *   - REST surface under `/api/orgs/:orgId/chat/*`: session CRUD, history READ, resume,
- *     and stop — none of which writes a message. Persistence is server-authoritative
- *     and its two writers both live in `persistence.ts`; exactly ONE route
- *     reaches them, `POST /api/orgs/:orgId/chat` (the conversational loop below), which
- *     stores the user turn before inference and the assistant turn when the
- *     stream finalizes. The second writer, `persistNotice`, has no route at all
- *     — it is driven by the `onRunStatusChange` event. See routes.ts.
+ *   - `chat_sessions` persistence (in the core schema per the "modules own no
+ *     tables" rule) and the conversations' transcript entries, written through
+ *     the platform's transcript store (`ChatPlatformDeps.transcript`).
+ *   - REST surface under `/api/orgs/:orgId/chat/*`: session CRUD, the paged
+ *     transcript read, and stop — none of which writes an entry. Exactly ONE route
+ *     writes a turn, `POST /api/orgs/:orgId/chat` (the conversational loop below):
+ *     it stores the user entry, answers `202`, and the turn records its entries as
+ *     they settle, streamed live on `GET /api/realtime/transcript`. The other
+ *     writer, `persistNotice`, has no route — the `onRunStatusChange` event drives it.
  *     Auto-exposed over MCP through the `mcp` module's `invoke_operation`
  *     once documented in the OpenAPI spec — no dedicated MCP tool needed.
  *   - Full-page React UI exported from `@appstrate/module-chat/ui`
@@ -28,20 +27,18 @@
 
 import type { AppstrateModule, ModuleInitContext } from "@appstrate/core/module";
 import {
+  conversationReadable,
   createChatRouter,
   createSessionSchema,
   updateSessionSchema,
   updateSessionSkillsSchema,
 } from "./routes.ts";
 import { chatPaths, chatComponentSchemas } from "./openapi.ts";
+import { chatStreamSchema } from "./chat-stream.ts";
 import { chatLoopbackStrategy } from "./loopback-auth.ts";
 import { buildChatPlatformDeps, type ChatPlatformDeps } from "./platform-services.ts";
 import { drainTurns } from "./inflight.ts";
-import {
-  closeResumableStore,
-  configureResumableStore,
-  sweepStaleActiveStreams,
-} from "./resumable.ts";
+import { sweepStaleActiveStreams } from "./turn-claim.ts";
 import { reconcileChatRun } from "./run-reconcile.ts";
 import { logger } from "./logger.ts";
 import { warnIfDefaultChatConcurrency } from "./pi-chat/concurrency.ts";
@@ -79,15 +76,9 @@ const chatModule: AppstrateModule = {
     // real socket to the llm-proxy at `CHAT_SELF_ORIGIN`), and the chat-model
     // resolution + usage metering.
     deps = buildChatPlatformDeps(ctx);
-    // Resume tiering comes from the platform's own Redis decision, not from a
-    // second read of the environment inside the module.
-    configureResumableStore(ctx.redisUrl);
-    // No Redis → in-memory store, single replica: no recording survived the
-    // restart, so every `active_stream_id` still set is stale by construction
-    // (see `sweepStaleActiveStreams`). With Redis this is deliberately NOT
-    // done — another replica may own a live turn — and the resume route clears
-    // a stale marker on its first miss instead. Best-effort: a failure here
-    // is logged, not fatal, since that same resume-miss sweep covers it.
+    // No Redis → one replica: every `active_stream_id` still set belongs to a turn of the
+    // process before this one. With Redis another replica may own a live turn: a stale
+    // marker ages out instead (`turn-claim.ts`). Best-effort: logged, not fatal.
     if (!ctx.redisUrl) {
       try {
         const swept = await sweepStaleActiveStreams();
@@ -153,6 +144,12 @@ const chatModule: AppstrateModule = {
     return [
       {
         method: "POST",
+        path: base,
+        jsonSchema: z.toJSONSchema(chatStreamSchema) as Record<string, unknown>,
+        description: "Send a message to a conversation",
+      },
+      {
+        method: "POST",
         path: `${base}/sessions`,
         jsonSchema: z.toJSONSchema(createSessionSchema) as Record<string, unknown>,
         description: "Create chat session",
@@ -172,8 +169,12 @@ const chatModule: AppstrateModule = {
     ];
   },
 
-  // A run launched from a chat turn can outlive it (the audited `report.html`
-  // landed 2 minutes after its turn was killed). On every terminal transition,
+  // The platform's transcript stream asks the session routes' own rule.
+  hooks: {
+    conversationAccess: conversationReadable,
+  },
+
+  // A run launched from a chat turn can outlive it. On every terminal transition,
   // check whether the launching session is idle and, if so, tell it what the run
   // produced — see `run-reconcile.ts` for the liveness rule and its trade-offs.
   // Event errors are isolated by the loader; the catch is only here so a failure
@@ -182,7 +183,12 @@ const chatModule: AppstrateModule = {
     onRunStatusChange: async (params) => {
       if (params.status === "started") return;
       try {
-        await reconcileChatRun({ runId: params.runId, orgId: params.orgId });
+        if (!deps) return;
+        await reconcileChatRun({
+          runId: params.runId,
+          orgId: params.orgId,
+          transcript: deps.transcript,
+        });
       } catch (err) {
         logger.warn("chat: orphaned-run reconciliation failed", {
           runId: params.runId,
@@ -219,13 +225,10 @@ const chatModule: AppstrateModule = {
   ],
 
   // Graceful shutdown: await in-flight turns so a deploy/restart does not drop a
-  // reply that was mid-generation (bounded — a wedged turn cannot block exit),
-  // THEN release the resumable store's Redis connection — the turns still
-  // draining are recording into it.
+  // reply that was mid-generation (bounded — a wedged turn cannot block exit).
   async shutdown() {
     const drained = await drainTurns();
     if (drained > 0) logger.info("chat: drained in-flight turns on shutdown", { count: drained });
-    await closeResumableStore();
   },
 };
 

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { LaunchOrigin } from "@appstrate/core/module";
+import type { RunLaunchedStepData } from "@appstrate/core/transcript";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
 import {
   eq,
   and,
@@ -28,7 +31,6 @@ import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
   runs,
-  runLogs,
   packages,
   packageVersions,
   profiles,
@@ -57,13 +59,13 @@ import { extractFileIds } from "@appstrate/core/file-uri";
 import { getEnv } from "@appstrate/env";
 import { logger } from "../../lib/logger.ts";
 import { listResponse } from "@appstrate/core/list-query";
-import { olderThanTimestampCursor, scopedWhere } from "../../lib/db-helpers.ts";
+import { olderThanTimestampCursor, scopedWhere, type DbOrTx } from "../../lib/db-helpers.ts";
 import { orgOrSystemFilter } from "../../lib/package-helpers.ts";
 import { type Actor, actorFilter } from "../../lib/actor.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
 import { readsAgentContent, type SpaceGrant } from "../../lib/permissions.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
-import { boundRunLogData, runLogDataSchema } from "../../lib/jsonb-schemas.ts";
+import { appendTranscriptEntry, type TranscriptOwner } from "./transcript.ts";
 import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import { getPlatformRunLimits } from "../run-limits.ts";
 import { detachOrDeleteContainedFiles } from "../files.ts";
@@ -127,31 +129,6 @@ export function runAgentIdentity(row: {
     row.packageId ??
     (row.agentScope && row.agentName ? `@${row.agentScope}/${row.agentName}` : "@deleted/unknown")
   );
-}
-
-/**
- * Run-log writes are high-volume and best-effort — a `data` payload should not
- * fail the surrounding event ingestion. An oversized one is cut to fit with a
- * visible marker ({@link boundRunLogData}), never dropped for its size; only a
- * payload that is not JSON at all is dropped, with the reason logged.
- */
-function safeRunLogData(value: Record<string, unknown> | null) {
-  if (value == null) return null;
-  let bounded = value;
-  try {
-    bounded = boundRunLogData(value);
-    if (bounded !== value) logger.warn("Truncated oversized run_logs.data payload");
-  } catch {
-    // Not serialisable (a cycle, a bigint): the schema below refuses it.
-  }
-  const result = runLogDataSchema.safeParse(bounded);
-  if (!result.success) {
-    logger.warn("Dropped invalid run_logs.data payload", {
-      reason: result.error.issues[0]?.message,
-    });
-    return null;
-  }
-  return result.data;
 }
 
 import { toISO } from "../../lib/date-helpers.ts";
@@ -227,6 +204,9 @@ const enrichedRunColumns = {
   dependencyOverrides: runs.dependencyOverrides,
   resolvedConnections: runs.resolvedConnections,
   integrationsUnbound: runs.integrationsUnbound,
+  originRunId: runs.originRunId,
+  originChatSessionId: runs.originChatSessionId,
+  originToolCallId: runs.originToolCallId,
 } as const;
 
 /** Row shape produced by `enrichedRunColumns` — a strict subset of a `runs` row. */
@@ -364,6 +344,9 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
     modelCredentialId: row.modelCredentialId,
     connection_overrides: row.connectionOverrides,
     dependency_overrides: row.dependencyOverrides,
+    origin_run_id: row.originRunId,
+    origin_chat_session_id: row.originChatSessionId,
+    origin_tool_call_id: row.originToolCallId,
   };
 }
 
@@ -731,6 +714,89 @@ interface CreateRunParams {
   runSize?: RunSize | null;
   /** The member whose own credential pays the run: see `runs.payer_user_id`. */
   payerUserId?: string | null;
+  /** What launched the run in-process: `runs.origin_*`. */
+  launchOrigin?: LaunchOrigin | undefined;
+}
+
+/** The `runs.origin_*` values of a launch; all NULL when nothing in-process launched it. */
+function launchOriginColumns(origin: LaunchOrigin | undefined) {
+  return {
+    originRunId: origin && "runId" in origin ? origin.runId : null,
+    originChatSessionId: origin && "chatSessionId" in origin ? origin.chatSessionId : null,
+    originToolCallId: origin?.toolCallId ?? null,
+  };
+}
+
+/** What a launch's origin names that still exists, as `createRun` resolves it under lock. */
+interface ResolvedLaunchOrigin {
+  /** The origin the run records; none when its row is gone, or belongs to another organization. */
+  stored: LaunchOrigin | undefined;
+  /** The transcript the launch is noted in, in the launcher's own organization. */
+  launcher: { scope: OrgScope; owner: TranscriptOwner } | undefined;
+}
+
+/**
+ * The origin captured before preflight, checked in the run's transaction: its row is locked
+ * `FOR KEY SHARE` (what the foreign key does at the INSERT anyway), so it cannot go between this
+ * check and the INSERT. A conversation or run deleted meanwhile leaves the launch with no origin
+ * and no note, never a failed insert. A launching run of another organization (it may launch
+ * through that organization's MCP server) is noted in its own transcript, but not recorded: the
+ * origin columns reference rows of the run's own organization.
+ */
+async function resolveLaunchOrigin(
+  tx: DbOrTx,
+  scope: OrgScope,
+  origin: LaunchOrigin | undefined,
+): Promise<ResolvedLaunchOrigin> {
+  const gone: ResolvedLaunchOrigin = { stored: undefined, launcher: undefined };
+  if (!origin) return gone;
+  if ("chatSessionId" in origin) {
+    const [session] = await tx
+      .select({ id: chatSessions.id })
+      .from(chatSessions)
+      .where(and(eq(chatSessions.id, origin.chatSessionId), eq(chatSessions.orgId, scope.orgId)))
+      .for("key share");
+    return session
+      ? {
+          stored: origin,
+          launcher: {
+            scope,
+            owner: { chatSessionId: origin.chatSessionId, turnId: origin.turnId },
+          },
+        }
+      : gone;
+  }
+  const [launcher] = await tx
+    .select({ orgId: runs.orgId })
+    .from(runs)
+    .where(eq(runs.id, origin.runId))
+    .for("key share");
+  if (!launcher) return gone;
+  return {
+    stored: launcher.orgId === scope.orgId ? origin : undefined,
+    launcher: { scope: launcher, owner: { runId: origin.runId } },
+  };
+}
+
+/**
+ * Record a run a tool call launched in its launcher's transcript (a `run_launched` step), in the
+ * transaction creating the run, so a reader knows the call's run before the call returns: the
+ * conversation's turn, or the launching run's transcript. Nothing without a tool call.
+ */
+async function recordRunLaunched(
+  tx: DbOrTx,
+  resolved: ResolvedLaunchOrigin,
+  toolCallId: string | null | undefined,
+  run: Omit<RunLaunchedStepData, "tool_call_id">,
+): Promise<void> {
+  if (!toolCallId || !resolved.launcher) return;
+  const data: RunLaunchedStepData = { tool_call_id: toolCallId, ...run };
+  await appendTranscriptEntry(
+    resolved.launcher.scope,
+    resolved.launcher.owner,
+    transcriptStep("run_launched", "info", data),
+    tx,
+  );
 }
 
 export async function createRun(scope: SpaceScope, params: CreateRunParams): Promise<void> {
@@ -797,6 +863,8 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       }
     }
 
+    const origin = await resolveLaunchOrigin(tx, scope, params.launchOrigin);
+
     // Last of the admission locks: `run_number` is per (org, space, package) and
     // nothing outside this file takes it, but it is still acquired after the
     // per-org key so the two are always seen in the same order.
@@ -859,6 +927,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       modelConnectionLabel: params.modelConnectionLabel ?? null,
       runSize: params.runSize ?? null,
       payerUserId: params.payerUserId ?? null,
+      ...launchOriginColumns(origin.stored),
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }
         : {}),
@@ -889,6 +958,12 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
         )
         .onConflictDoNothing();
     }
+
+    await recordRunLaunched(tx, origin, params.launchOrigin?.toolCallId, {
+      runId: id,
+      spaceId: scope.spaceId,
+      packageId,
+    });
   });
 }
 
@@ -1556,38 +1631,6 @@ export async function getLastRun(
 }
 
 /**
- * Append a log entry for a run. Only org-scoped — `run_logs` is keyed on
- * `runId` (unique globally) + `orgId` only; no space column exists.
- * Callers that hold a `SpaceScope` can still pass it — `OrgScope` is the
- * structural supertype so `SpaceScope` flows through naturally. Message and
- * data are made Postgres-safe here, for every writer.
- */
-export async function appendRunLog(
-  scope: OrgScope,
-  runId: string,
-  type: string,
-  event: string | null,
-  message: string | null,
-  data: Record<string, unknown> | null,
-  level: "debug" | "info" | "warn" | "error" = "debug",
-  executor: Db = db,
-): Promise<number> {
-  const [row] = await executor
-    .insert(runLogs)
-    .values({
-      runId,
-      orgId: scope.orgId,
-      type,
-      event,
-      message: toPgSafe(message),
-      data: toPgSafe(safeRunLogData(data)),
-      level,
-    })
-    .returning({ id: runLogs.id });
-  return row?.id ?? 0;
-}
-
-/**
  * Active runs of this package in the requested space, or in the whole org.
  * Reads may apply the viewer's visibility. Mutation guards count every actor under their lock.
  */
@@ -1645,7 +1688,7 @@ export async function getRunningRunsForPackage(
  * Single definition of "this container has live runs", for the DELETIONS that
  * must refuse while one is executing: an organization
  * (`reserveOrgDeletion` / `deleteOrganization`) and a space (`deleteSpace`).
- * Both cascade-drop `runs`/`run_logs`, so removing the parent while a run is
+ * Both cascade-drop `runs` and their transcripts, so removing the parent while a run is
  * live rips the rows out from under a running container.
  *
  * ONE function, and one status set, because the pre-flight and the
@@ -1718,6 +1761,15 @@ export async function getRunningRunCounts(
     )
     .groupBy(runs.packageId);
   return countsByPackage(rows);
+}
+
+/** The run's status now, in its organization; `null` when it has no row there. */
+export async function readRunStatus(scope: OrgScope, runId: string): Promise<RunStatus | null> {
+  const [row] = await db
+    .select({ status: runs.status })
+    .from(runs)
+    .where(and(eq(runs.id, runId), eq(runs.orgId, scope.orgId)));
+  return row?.status ?? null;
 }
 
 export async function getRun(scope: SpaceScope, id: string) {
@@ -2003,7 +2055,7 @@ export async function listGlobalRuns(
   // Same: an id outside the reach matches nothing the reach allows.
   if (spaceIds) conditions.push(inArray(runs.spaceId, spaceIds));
   if (chatSessionId) {
-    conditions.push(eq(runs.chatSessionId, chatSessionId));
+    conditions.push(eq(runs.originChatSessionId, chatSessionId));
     conditions.push(
       actor?.type === "user"
         ? exists(
@@ -2114,98 +2166,6 @@ export async function getRunFull(
     inline_manifest: inlineManifest,
     inline_prompt: inlinePrompt,
   };
-}
-
-/**
- * Org-scoped run log read. Entries come back in insertion order (`id ASC`),
- * the only order any caller has ever wanted.
- *
- * `sinceId` returns rows with `id > sinceId`, the cursor used by the CLI's
- * polling loop in `runRemote`. Append-only `id` (BIGSERIAL) makes this a
- * stable monotonic cursor: callers track the last id they rendered and pass
- * it back, so each poll's payload size is bounded by the rows produced since
- * the previous poll instead of the run's full history.
- *
- * `minLevel` filters by minimum severity using the fixed `run_logs.level`
- * domain (`debug < info < warn < error`): `minLevel: "info"` returns
- * info/warn/error rows and skips the debug breadcrumbs. Implemented as an
- * `IN (...)` filter so the check constraint's domain stays the single
- * source of truth — no numeric severity column needed.
- *
- * Org-scoped by design — `run_logs` has no `spaceId` column, and
- * the object-args shape is the module-facing public contract. Space-scoped
- * callers must verify run ownership via `getRun(scope, runId)` first.
- */
-export const RUN_LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
-type RunLogLevel = (typeof RUN_LOG_LEVELS)[number];
-
-export async function listRunLogs(args: {
-  runId: string;
-  orgId: string;
-  /**
-   * Page-size cap — ALWAYS applied. Defaults to 1000 when omitted so no
-   * caller can accidentally pull an unbounded log history; page with
-   * `sinceId` for longer runs.
-   */
-  limit?: number;
-  sinceId?: number;
-  minLevel?: RunLogLevel;
-}) {
-  const { runId, orgId, limit = 1000, sinceId, minLevel } = args;
-  const filters = [eq(runLogs.runId, runId), eq(runLogs.orgId, orgId)];
-  if (sinceId !== undefined) filters.push(gt(runLogs.id, sinceId));
-  if (minLevel !== undefined && minLevel !== "debug") {
-    filters.push(inArray(runLogs.level, RUN_LOG_LEVELS.slice(RUN_LOG_LEVELS.indexOf(minLevel))));
-  }
-  return await db
-    .select()
-    .from(runLogs)
-    .where(and(...filters))
-    .orderBy(runLogs.id)
-    .limit(limit);
-}
-
-/**
- * Last structured payload the agent emitted through the `output` runtime
- * tool, read back from the `run_logs` row the `output.emitted` ingestion
- * path wrote (`type='result'`, `event='output'` — see `persistRunEvent`).
- *
- * WHY this read exists: `output` is persisted the moment it is emitted, but
- * `runs.result` is only written at finalize from the RunResult the runner
- * posts. Every platform-synthesised terminal (cancel, timeout, stall,
- * orphan sweep) therefore has to recover the deliverable from here, or it
- * drops a payload that is already on disk.
- *
- * Ordered by the append-only `run_logs.id` DESC: `output` has
- * replace-on-emit semantics, so the highest id is the payload the agent
- * last meant to deliver.
- *
- * Returns the raw JSONB value as `unknown` — the column's TS type is a
- * write-side assertion, not a runtime guarantee, so the caller narrows.
- * A row whose `data` is null reads back as `null` and MUST NOT be turned
- * into an empty object by the caller.
- *
- * Org-scoped like {@link listRunLogs} — `run_logs` has no `spaceId`
- * column; space-scoped callers verify run ownership separately.
- */
-export async function readLastEmittedOutput(args: {
-  runId: string;
-  orgId: string;
-}): Promise<unknown> {
-  const [row] = await db
-    .select({ data: runLogs.data })
-    .from(runLogs)
-    .where(
-      and(
-        eq(runLogs.runId, args.runId),
-        eq(runLogs.orgId, args.orgId),
-        eq(runLogs.type, "result"),
-        eq(runLogs.event, "output"),
-      ),
-    )
-    .orderBy(desc(runLogs.id))
-    .limit(1);
-  return row?.data ?? null;
 }
 
 /**

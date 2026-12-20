@@ -9,6 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
+import { readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
 import { PiRunner, type PiRunnerOptions } from "../src/index.ts";
 import type { ExtensionFactory } from "../src/pi-sdk.ts";
 import {
@@ -74,7 +75,7 @@ async function runAborted(
     model: stubGatewayModel("openai-completions")(server.url.origin),
     apiKey: "stub-key",
     systemPrompt: "Answer briefly.",
-    startMessage: "Say done.",
+    task: "Say done.",
     noWorkspace: true,
     modelRetry: false,
     extensionFactories: opts.extensionFactories ?? [],
@@ -120,9 +121,10 @@ describe("an aborted run starts no model request", () => {
     let reprompted = false;
     await runAborted(controller, {
       runner: { outputSchema: { type: "object", properties: {} } },
-      // The re-prompt's breadcrumb is emitted after its abort check, before its prompt.
+      // The re-prompt's step is recorded after its abort check, before its prompt.
       onEvent: (event) => {
-        if ((event as { data?: { event?: unknown } }).data?.event === "output_reprompt") {
+        const read = readTranscriptEntryEvent(event);
+        if (read?.ok && read.entry.kind === "step" && read.entry.type === "reprompt") {
           reprompted = true;
           controller.abort();
         }
@@ -131,5 +133,70 @@ describe("an aborted run starts no model request", () => {
     expect(reprompted).toBe(true);
     // The first turn only: the corrective one is never sent.
     expect(requests).toHaveLength(1);
+  });
+});
+
+describe("a run cancelled mid-message", () => {
+  it("keeps the partial assistant entry, finish_reason cancelled, before the run ends", async () => {
+    // The stub streams one frame of text, then holds the response open until the client leaves.
+    await server.stop(true);
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        const base = { id: "c1", object: "chat.completion.chunk", created: 0, model: "m" };
+        const frame = {
+          ...base,
+          choices: [{ index: 0, delta: { role: "assistant", content: "Partial answer" } }],
+        };
+        const encoder = new TextEncoder();
+        const body = new ReadableStream({
+          start(streamController) {
+            streamController.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+            request.signal.addEventListener("abort", () => {
+              try {
+                streamController.close();
+              } catch {
+                /* already closed */
+              }
+            });
+          },
+        });
+        return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      },
+    });
+
+    const controller = new AbortController();
+    const sink = createCaptureSink();
+    const runner = new PiRunner({
+      model: stubGatewayModel("openai-completions")(server.url.origin),
+      apiKey: "stub-key",
+      systemPrompt: "Answer briefly.",
+      task: "Say done.",
+      noWorkspace: true,
+      modelRetry: false,
+      extensionFactories: [],
+      onDelta: () => controller.abort(),
+    });
+    await runner
+      .run({
+        bundle: makeTestBundle(makeBundlePackage("@test/abort-run", "0.0.0", "agent", {})),
+        context: makeContext(),
+        eventSink: sink,
+        signal: controller.signal,
+      })
+      .catch(() => {});
+
+    const assistant = sink.events.flatMap((event) => {
+      const read = readTranscriptEntryEvent(event);
+      return read?.ok && read.entry.kind === "message" && read.entry.role === "assistant"
+        ? [read.entry]
+        : [];
+    });
+    expect(assistant).toHaveLength(1);
+    expect(assistant[0]).toMatchObject({
+      finish_reason: "cancelled",
+      parts: [{ type: "text", content: "Partial answer" }],
+    });
   });
 });

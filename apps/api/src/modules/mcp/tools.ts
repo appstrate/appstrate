@@ -58,7 +58,7 @@ import {
   type RunAndWaitLaunch,
 } from "@appstrate/core/run-and-wait-client";
 import type { ResolutionFieldError } from "@appstrate/core/api-errors";
-import type { RunLogEvent } from "@appstrate/shared-types";
+import type { PublicTranscriptEntry, TranscriptStepLevel } from "@appstrate/core/transcript";
 import { FILE_NAME_META_KEY, parseFileUri, fileUri } from "@appstrate/core/file-uri";
 import { parseScopedName } from "@appstrate/core/naming";
 import { z } from "zod";
@@ -272,11 +272,14 @@ export interface McpToolContext {
   /** The inbound request's id, for the problem bodies a tool builds itself. */
   requestId: string;
   /**
-   * Deliver the `run_log` frames (info and above) of a run the caller may read
-   * until the returned function is called (`followRunLogs` in
-   * `services/realtime-access.ts`). Feeds `run_and_wait`'s progress messages.
+   * Deliver the transcript entries of a run the caller may read, from its first, until the
+   * returned function is called (`followRunTranscript` in `services/realtime-access.ts`). Feeds
+   * `run_and_wait`'s progress messages.
    */
-  followRunLogs: (runId: string, onLog: (log: RunLogEvent) => void) => () => void;
+  followRunTranscript: (
+    runId: string,
+    onEntry: (entry: PublicTranscriptEntry) => void,
+  ) => () => void;
   /** In-process dispatcher (defaults to the platform app at request time). */
   dispatch: Dispatch;
   /** Sink for audit and telemetry events from this request. */
@@ -1766,10 +1769,27 @@ export const RUN_AND_WAIT_LOG_PROGRESS_INTERVAL_MS = 1_000;
 /** Longest log message a progress notification carries, in code points. */
 export const RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS = 200;
 
+/** What an entry says on one line, with its level: the agent's text, a step's message. */
+function entryLine(
+  entry: PublicTranscriptEntry,
+): { level: TranscriptStepLevel; text: string } | null {
+  if (entry.kind === "step") {
+    if (entry.level === "debug") return null;
+    const message = entry.data.message;
+    return typeof message === "string" ? { level: entry.level, text: message } : null;
+  }
+  if (entry.role !== "assistant") return null;
+  const text = entry.parts
+    .flatMap((part) => (part.type === "text" ? [part.content] : []))
+    .join(" ");
+  return { level: "info", text };
+}
+
 /** `Run <id> [<level>] <message>` on one line, message cut to its cap; `null` for nothing to show. */
-function logProgressMessage(runId: string, log: RunLogEvent): string | null {
-  if (log.level === "debug") return null;
-  const line = (log.message ?? "").replace(/\s+/g, " ").trim();
+function logProgressMessage(runId: string, entry: PublicTranscriptEntry): string | null {
+  const said = entryLine(entry);
+  if (!said) return null;
+  const line = said.text.replace(/\s+/g, " ").trim();
   if (line === "") return null;
   // Counted and cut in code points, so a character outside the BMP is never split.
   const chars = [...line];
@@ -1777,7 +1797,7 @@ function logProgressMessage(runId: string, log: RunLogEvent): string | null {
     chars.length > RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS
       ? `${chars.slice(0, RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS - 1).join("")}…`
       : line;
-  return `Run ${runId} [${log.level}] ${message}`;
+  return `Run ${runId} [${said.level}] ${message}`;
 }
 
 /**
@@ -1830,8 +1850,8 @@ function startRunProgress(
       sendLog(next);
     }, RUN_AND_WAIT_LOG_PROGRESS_INTERVAL_MS);
   };
-  const stopLogs = ctx.followRunLogs(runId, (log) => {
-    const message = logProgressMessage(runId, log);
+  const stopLogs = ctx.followRunTranscript(runId, (entry) => {
+    const message = logProgressMessage(runId, entry);
     if (message === null) return;
     if (cooldown === undefined) sendLog(message);
     else waiting = message;

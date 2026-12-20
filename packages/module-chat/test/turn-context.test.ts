@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `src/ui/turn-context.ts` — reading back how full a conversation's context is.
+ * `src/ui/turn-context.ts` — reading back how full a conversation's context is, off the
+ * `context` its turns' `turn_end` steps carry.
  *
  * The absent cases matter as much as the levels: a conversation no turn
  * measured must read as "nothing to show", never as an empty gauge, because a
@@ -9,54 +10,55 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import type { UIMessage } from "ai";
-import {
-  mergeTurnMetadata,
-  type AppstrateTurnContext,
-  type AppstrateTurnSummary,
-} from "@appstrate/core/chat-turn-metadata";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
   contextReading,
   latestConversationContext,
   thresholdShare,
 } from "../src/ui/turn-context.ts";
+import { assistantEntry, stepEntry, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
-function assistant(id: string, context?: unknown, summary?: AppstrateTurnSummary): UIMessage {
-  return {
-    id,
-    role: "assistant",
-    parts: [{ type: "text", text: "ok" }],
-    metadata: mergeTurnMetadata(undefined, {
-      finishReason: "stop",
-      stepCount: 1,
-      maxSteps: 16,
-      maxStepsReached: false,
-      modelId: "mdl_opus",
-      modelLabel: "Claude Opus 5",
-      ...(context === undefined ? {} : { context: context as AppstrateTurnContext }),
-      ...(summary ? { summary } : {}),
-    }),
-  } as UIMessage;
+interface Measure {
+  tokens: number;
+  window: number;
+  compact_at: number;
 }
 
-const user = (id: string) =>
-  ({ id, role: "user", parts: [{ type: "text", text: "hi" }] }) as UIMessage;
+/** One closed turn; `summarized` puts a `compaction` step in its reply. */
+function turn(n: number, context?: Measure, summarized = false): PublicTranscriptEntry[] {
+  return [
+    userEntry(`u${n}`, "hi"),
+    ...(summarized ? [stepEntry(`c${n}`, "compaction", { tokens_before: 9 })] : []),
+    assistantEntry(`a${n}`, "ok"),
+    turnEndEntry(`e${n}`, {
+      model_id: "mdl_opus",
+      model_label: "Claude Opus 5",
+      ...(context ? { context } : {}),
+    }),
+  ];
+}
 
 describe("latestConversationContext", () => {
   it("reads nothing from a conversation no turn measured", () => {
     expect(latestConversationContext([])).toBeNull();
-    expect(latestConversationContext([user("u1"), assistant("a1")])).toBeNull();
+    expect(latestConversationContext(threadOf(turn(1)))).toBeNull();
+  });
+
+  it("reads nothing from a malformed measure", () => {
+    const thread = threadOf([
+      userEntry("u1", "hi"),
+      turnEndEntry("e1", { context: { tokens: "many", window: 200_000 } }),
+    ]);
+    expect(latestConversationContext(thread)).toBeNull();
   });
 
   it("reads the newest measure, past a closed turn that measured nothing", () => {
-    const messages = [
-      assistant("a1", { tokens: 10_000, window: 200_000, compactAt: 180_000 }),
-      user("u2"),
-      assistant("a2", { tokens: 45_000, window: 200_000, compactAt: 180_000 }),
-      user("u3"),
-      assistant("a3"),
-    ];
-    expect(latestConversationContext(messages)).toMatchObject({
+    const thread = threadOf([
+      ...turn(1, { tokens: 10_000, window: 200_000, compact_at: 180_000 }),
+      ...turn(2, { tokens: 45_000, window: 200_000, compact_at: 180_000 }),
+      ...turn(3),
+    ]);
+    expect(latestConversationContext(thread)).toMatchObject({
       tokens: 45_000,
       ratio: 0.25,
       level: "ok",
@@ -66,12 +68,23 @@ describe("latestConversationContext", () => {
     });
   });
 
+  it("ignores a reply still running: the previous measure stands", () => {
+    const thread = threadOf(
+      [
+        ...turn(1, { tokens: 10_000, window: 200_000, compact_at: 180_000 }),
+        userEntry("u2", "again"),
+        assistantEntry("a2", "…"),
+      ],
+      { running: true },
+    );
+    expect(latestConversationContext(thread)?.tokens).toBe(10_000);
+  });
+
   it("says the history is summarized once any turn summarized it, even one that measured nothing", () => {
-    const summary = { text: "Résumé", keptFrom: { messageId: "u2", offset: 0 }, tokensBefore: 9 };
-    const measure = { tokens: 10_000, window: 200_000, compactAt: 180_000 };
-    const later = [assistant("a1", measure), user("u2"), assistant("a2", undefined, summary)];
+    const measure = { tokens: 10_000, window: 200_000, compact_at: 180_000 };
+    const later = threadOf([...turn(1, measure), ...turn(2, undefined, true)]);
     expect(latestConversationContext(later)).toMatchObject({ tokens: 10_000, summarized: true });
-    expect(latestConversationContext([assistant("a1", measure, summary)])?.summarized).toBe(true);
+    expect(latestConversationContext(threadOf(turn(1, measure, true)))?.summarized).toBe(true);
   });
 });
 
@@ -87,13 +100,12 @@ describe("contextReading", () => {
   });
 
   it("grades a turn that summarized by its tokens alone: the summary is not made again", () => {
-    const summary = { text: "Résumé", keptFrom: { messageId: "u1", offset: 0 }, tokensBefore: 9 };
-    const measure = (tokens: number) => ({ tokens, window: 1_000_000, compactAt: 600_000 });
-    expect(latestConversationContext([assistant("a1", measure(40_000), summary)])).toMatchObject({
+    const measure = (tokens: number) => ({ tokens, window: 1_000_000, compact_at: 600_000 });
+    expect(latestConversationContext(threadOf(turn(1, measure(40_000), true)))).toMatchObject({
       level: "ok",
       summarized: true,
     });
-    expect(latestConversationContext([assistant("a1", measure(600_001), summary)])?.level).toBe(
+    expect(latestConversationContext(threadOf(turn(1, measure(600_001), true)))?.level).toBe(
       "full",
     );
   });

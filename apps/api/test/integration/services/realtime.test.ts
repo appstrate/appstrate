@@ -239,143 +239,6 @@ describe("realtime service (integration)", () => {
     });
   });
 
-  // ── run_log_insert dispatching ────────────────────────
-
-  describe("run_log_insert", () => {
-    it("non-admin does not receive debug logs", async () => {
-      const send = mock((_e: RealtimeEvent) => {});
-      const id = "sub-non-admin";
-      trackSubscriber(id);
-
-      addSubscriber({
-        id,
-        filter: { readAll: true, orgId: "org-log", spaceId: "space-log", isAdmin: false },
-        send,
-      });
-
-      await pgNotify("run_log_insert", {
-        org_id: "org-log",
-        space_id: "space-log",
-        run_id: "exec-log-1",
-        level: "debug",
-        message: "debug info",
-      });
-      await wait();
-
-      expect(send).not.toHaveBeenCalled();
-
-      // Non-debug logs should still be received.
-      await pgNotify("run_log_insert", {
-        org_id: "org-log",
-        space_id: "space-log",
-        run_id: "exec-log-1",
-        level: "info",
-        message: "info log",
-      });
-      await wait();
-
-      expect(send).toHaveBeenCalledTimes(1);
-      expect(send.mock.calls[0]![0]!.event).toBe("run_log");
-    });
-
-    it("admin receives debug logs", async () => {
-      const send = mock((_e: RealtimeEvent) => {});
-      const id = "sub-admin";
-      trackSubscriber(id);
-
-      addSubscriber({
-        id,
-        filter: {
-          readAll: true,
-          orgId: "org-log-admin",
-          spaceId: "space-log-admin",
-          isAdmin: true,
-        },
-        send,
-      });
-
-      await pgNotify("run_log_insert", {
-        org_id: "org-log-admin",
-        space_id: "space-log-admin",
-        run_id: "exec-log-2",
-        level: "debug",
-        message: "debug for admin",
-      });
-      await wait();
-
-      expect(send).toHaveBeenCalledTimes(1);
-      expect(send.mock.calls[0]![0]!.event).toBe("run_log");
-      expect(eventData(send.mock.calls[0]![0]!, "run_log").level).toBe("debug");
-    });
-
-    it("filters logs by runId when set", async () => {
-      const send = mock((_e: RealtimeEvent) => {});
-      const id = "sub-log-exec-filter";
-      trackSubscriber(id);
-
-      addSubscriber({
-        id,
-        filter: { readAll: true, orgId: "org-lef", spaceId: "space-lef", runId: "target-log-exec" },
-        send,
-      });
-
-      // Non-matching run_id.
-      await pgNotify("run_log_insert", {
-        org_id: "org-lef",
-        space_id: "space-lef",
-        run_id: "other-exec",
-        level: "info",
-        message: "wrong exec",
-      });
-      await wait();
-      expect(send).not.toHaveBeenCalled();
-
-      // Matching run_id.
-      await pgNotify("run_log_insert", {
-        org_id: "org-lef",
-        space_id: "space-lef",
-        run_id: "target-log-exec",
-        level: "info",
-        message: "right exec",
-      });
-      await wait();
-      expect(send).toHaveBeenCalledTimes(1);
-    });
-
-    it("subscriber without isAdmin defaults to filtering debug logs", async () => {
-      const send = mock((_e: RealtimeEvent) => {});
-      const id = "sub-default-admin";
-      trackSubscriber(id);
-
-      // isAdmin omitted (undefined) — should behave as non-admin.
-      addSubscriber({
-        id,
-        filter: { readAll: true, orgId: "org-default", spaceId: "space-default" },
-        send,
-      });
-
-      await pgNotify("run_log_insert", {
-        org_id: "org-default",
-        space_id: "space-default",
-        run_id: "exec-d",
-        level: "debug",
-        message: "debug hidden",
-      });
-      await wait();
-      expect(send).not.toHaveBeenCalled();
-
-      await pgNotify("run_log_insert", {
-        org_id: "org-default",
-        space_id: "space-default",
-        run_id: "exec-d",
-        level: "warn",
-        message: "warn visible",
-      });
-      await wait();
-      expect(send).toHaveBeenCalledTimes(1);
-    });
-  });
-
   // ── run_metric dispatching ───────────────────────────────
 
   describe("run_metric", () => {
@@ -390,7 +253,6 @@ describe("realtime service (integration)", () => {
           orgId: "org-m",
           spaceId: "space-m",
           runId: "exec-m",
-          isAdmin: true,
         },
         send,
       });
@@ -430,7 +292,6 @@ describe("realtime service (integration)", () => {
           orgId: "org-mr",
           spaceId: "space-mr",
           runId: "target",
-          isAdmin: true,
         },
         send,
       });
@@ -469,7 +330,6 @@ describe("realtime service (integration)", () => {
           orgId: "org-mp",
           spaceId: "space-mp",
           packageId: "@scope/want",
-          isAdmin: true,
         },
         send,
       });
@@ -504,12 +364,12 @@ describe("realtime service (integration)", () => {
       trackSubscriber("sub-metric-orgB");
       addSubscriber({
         id: "sub-metric-orgA",
-        filter: { readAll: true, orgId: "org-A", spaceId: "space-A", isAdmin: true },
+        filter: { readAll: true, orgId: "org-A", spaceId: "space-A" },
         send: sendA,
       });
       addSubscriber({
         id: "sub-metric-orgB",
-        filter: { readAll: true, orgId: "org-B", spaceId: "space-B", isAdmin: true },
+        filter: { readAll: true, orgId: "org-B", spaceId: "space-B" },
         send: sendB,
       });
 
@@ -542,7 +402,7 @@ describe("realtime service (integration)", () => {
     /** Fire one frame per attribution on `channel` and report which arrived. */
     async function framesFor(
       filter: Parameters<typeof addSubscriber>[0]["filter"],
-      channel: "run_update" | "run_log_insert" | "run_metric",
+      channel: "run_update" | "run_metric",
     ): Promise<string[]> {
       const received: string[] = [];
       const id = `sub-vis-${channel}-${crypto.randomUUID().slice(0, 8)}`;
@@ -573,13 +433,6 @@ describe("realtime service (integration)", () => {
             // assertion names the attribution rather than an index.
             error: actor.label,
           });
-        } else if (channel === "run_log_insert") {
-          await pgNotify("run_log_insert", {
-            ...common,
-            run_id: `run-${actor.label}`,
-            level: "info",
-            message: actor.label,
-          });
         } else {
           await pgNotify("run_metric", {
             ...common,
@@ -595,22 +448,15 @@ describe("realtime service (integration)", () => {
       return received;
     }
 
-    it("gives a member without runs:read-all only its own runs, on all three channels", async () => {
-      const filter = { ...SCOPE, isAdmin: true, userId: "usr-mine", readAll: false };
+    it("gives a member without runs:read-all only its own runs, on both channels", async () => {
+      const filter = { ...SCOPE, userId: "usr-mine", readAll: false };
       expect(await framesFor(filter, "run_update")).toEqual(["mine"]);
-      expect(await framesFor(filter, "run_log_insert")).toEqual(["mine"]);
       expect(await framesFor(filter, "run_metric")).toEqual(["mine"]);
     });
 
     it("gives a member holding runs:read-all every run in the space", async () => {
-      const filter = { ...SCOPE, isAdmin: true, userId: "usr-mine", readAll: true };
+      const filter = { ...SCOPE, userId: "usr-mine", readAll: true };
       expect(await framesFor(filter, "run_update")).toEqual([
-        "mine",
-        "colleague",
-        "end-user",
-        "actor-less",
-      ]);
-      expect(await framesFor(filter, "run_log_insert")).toEqual([
         "mine",
         "colleague",
         "end-user",
@@ -624,26 +470,24 @@ describe("realtime service (integration)", () => {
       ]);
     });
 
-    it("gives an end-user its own run's logs and metrics, not only its status", async () => {
-      // All three payloads carry the run's actor, so one rule gates the three
+    it("gives an end-user its own run's metrics, not only its status", async () => {
+      // Both payloads carry the run's actor, so one rule gates the two
       // channels: an end-user subscriber receives its own run's frames on each.
-      const filter = { ...SCOPE, isAdmin: true, endUserId: "eu-mine", readAll: false };
+      const filter = { ...SCOPE, endUserId: "eu-mine", readAll: false };
       expect(await framesFor(filter, "run_update")).toEqual(["end-user"]);
-      expect(await framesFor(filter, "run_log_insert")).toEqual(["end-user"]);
       expect(await framesFor(filter, "run_metric")).toEqual(["end-user"]);
     });
   });
 
   // ── channel subscription filter ─────────────────────────────
   //
-  // A subscriber may declare the channels it consumes. The global dashboard
-  // stream reads three of the five, so without this the server serialized the
-  // entire `run_log` firehose into a stream that threw every frame away.
+  // A subscriber may declare the channels it consumes, so the server never
+  // serializes a frame into a stream that throws it away.
   // Declaring nothing must keep the historical "receive everything" behaviour
   // so no existing client (CLI, SDK, integrator) loses frames.
 
   describe("channel filter", () => {
-    it("a subscriber declaring only run_update receives no run_log frames", async () => {
+    it("a subscriber declaring only run_update receives no run_metric frames", async () => {
       const send = mock((_e: RealtimeEvent) => {});
       const id = "sub-channels-runupdate";
       trackSubscriber(id);
@@ -654,18 +498,16 @@ describe("realtime service (integration)", () => {
           readAll: true,
           orgId: "org-ch",
           spaceId: "space-ch",
-          isAdmin: true,
           channels: new Set(["run_update"]),
         },
         send,
       });
 
-      await pgNotify("run_log_insert", {
+      await pgNotify("run_metric", {
         org_id: "org-ch",
         space_id: "space-ch",
         run_id: "exec-ch",
-        level: "info",
-        message: "should not be delivered",
+        package_id: "pkg-ch",
       });
       await wait();
       expect(send).not.toHaveBeenCalled();
@@ -689,7 +531,7 @@ describe("realtime service (integration)", () => {
 
       addSubscriber({
         id,
-        filter: { readAll: true, orgId: "org-ch2", spaceId: "space-ch2", isAdmin: true },
+        filter: { readAll: true, orgId: "org-ch2", spaceId: "space-ch2" },
         send,
       });
 
@@ -698,14 +540,6 @@ describe("realtime service (integration)", () => {
         space_id: "space-ch2",
         id: "exec-ch2",
         status: "running",
-      });
-      await wait();
-      await pgNotify("run_log_insert", {
-        org_id: "org-ch2",
-        space_id: "space-ch2",
-        run_id: "exec-ch2",
-        level: "info",
-        message: "still delivered",
       });
       await wait();
       await pgNotify("run_metric", {
@@ -718,7 +552,6 @@ describe("realtime service (integration)", () => {
 
       const received = send.mock.calls.map((c) => c[0]!.event);
       expect(received).toContain("run_update");
-      expect(received).toContain("run_log");
       expect(received).toContain("run_metric");
     });
 
@@ -734,23 +567,21 @@ describe("realtime service (integration)", () => {
           readAll: true,
           orgId: "org-ch3",
           spaceId: "space-ch3",
-          isAdmin: true,
           channels: new Set(["run_update"]),
         },
         send: filtered,
       });
       addSubscriber({
         id: "sub-ch-unfiltered",
-        filter: { readAll: true, orgId: "org-ch3", spaceId: "space-ch3", isAdmin: true },
+        filter: { readAll: true, orgId: "org-ch3", spaceId: "space-ch3" },
         send: unfiltered,
       });
 
-      await pgNotify("run_log_insert", {
+      await pgNotify("run_metric", {
         org_id: "org-ch3",
         space_id: "space-ch3",
         run_id: "exec-ch3",
-        level: "info",
-        message: "one wants it, one does not",
+        package_id: "pkg-ch",
       });
       await wait();
 
@@ -776,7 +607,7 @@ describe("realtime service (integration)", () => {
       };
 
       await expect(initRealtime(failOnMetric, state)).rejects.toThrow("listen refused");
-      expect(seen).toEqual(["run_update", "run_log_insert", "run_metric"]);
+      expect(seen).toEqual(["run_update", "transcript_entry_insert", "run_metric"]);
 
       seen.length = 0;
       await initRealtime(async (channel: string) => {
@@ -808,7 +639,7 @@ describe("realtime service (integration)", () => {
 
       expect(seen).toEqual([
         "run_update",
-        "run_log_insert",
+        "transcript_entry_insert",
         "run_metric",
         "connection_update",
         "chat_session_update",

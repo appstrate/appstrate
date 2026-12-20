@@ -14,10 +14,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
+  auditEvents,
   files,
   llmUsage,
   packages,
-  runLogs,
   runs,
   type RunArtifactsSummary,
 } from "@appstrate/db/schema";
@@ -27,7 +27,11 @@ import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import { PLATFORM_MODEL_TRANSPORT, PiRunner, type PiRunnerOptions } from "@appstrate/runner-pi";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
-import { executeAgentInBackground } from "../../../src/services/run-launcher/execute-background.ts";
+import {
+  executeAgentInBackground,
+  type ExecuteAgentInBackgroundInput,
+} from "../../../src/services/run-launcher/execute-background.ts";
+import { warningStep } from "../../../src/services/state/transcript.ts";
 import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import {
   runAgentInProcess,
@@ -54,6 +58,7 @@ import { acquireRunSlot, runGateStats } from "../../../src/services/run-loop/run
 import { createRunResourceResolver } from "../../../src/services/run-loop/bundle-resources.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
+import { runTranscript } from "../../helpers/transcript.ts";
 import {
   authHeaders,
   createTestContext,
@@ -91,6 +96,11 @@ import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import { startFakeMcpServer, type FakeMcpServer } from "../../helpers/fake-mcp-server.ts";
 import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 import { _resetCacheForTesting as _resetEnvCacheForTesting, getEnv } from "@appstrate/env";
+import {
+  forwardMeteredResponse,
+  type MeteredForwardContext,
+} from "../../../src/services/llm-proxy/metering.ts";
+import { openaiCompletionsAdapter } from "../../../src/services/llm-proxy/openai.ts";
 import { DockerSandboxBackend } from "../../../src/services/orchestrator/docker-sandbox-backend.ts";
 import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
 
@@ -334,7 +344,11 @@ const LONG_LIVED = () => ({ accessToken: "subscription-token", expiresAt: Date.n
 function launch(
   runId: string,
   plan: AppstrateRunPlan,
-  extra: { timeoutBootGraceMs?: number; deps?: InProcessRunDeps } = {},
+  extra: {
+    timeoutBootGraceMs?: number;
+    deps?: InProcessRunDeps;
+    launchSteps?: ExecuteAgentInBackgroundInput["launchSteps"];
+  } = {},
 ) {
   const context: ExecutionContext = { runId, input: {}, memories: [] };
   const { deps, ...rest } = extra;
@@ -474,16 +488,47 @@ describe("in-process run", () => {
     expect(described).not.toContain("integration://");
     expect(described).not.toContain("appstrate://run-input/");
 
-    const logs = await db
-      .select({ message: runLogs.message })
-      .from(runLogs)
-      .where(eq(runLogs.runId, runId))
-      .orderBy(asc(runLogs.id));
-    const messages = logs.map((l) => l.message ?? "");
-    const started = messages.indexOf("loop starting");
-    expect(started).toBeGreaterThanOrEqual(0);
-    expect(messages.slice(started + 1).some((m) => m.includes("read_resource"))).toBe(true);
+    // The system prompt travels apart: the one user message is the task, never the instructions.
+    const messages = (model.requests[0]!.body as { messages: Array<{ role: string }> }).messages;
+    const users = messages.filter((m) => m.role === "user");
+    expect(users).toHaveLength(1);
+    expect(JSON.stringify(users[0])).not.toContain("## System");
+    expect(JSON.stringify(users[0])).toContain("Do the task.");
+
+    const entries = await runTranscript(runId);
+    // The transcript opens on the run's system instructions, then the message that launched it.
+    expect(entries[0]).toMatchObject({ kind: "message", role: "system" });
+    expect(JSON.stringify(entries[0])).toContain("## System");
+    expect(entries[1]).toMatchObject({ kind: "message", role: "user" });
+    expect(JSON.stringify(entries[1])).not.toContain("## System");
+    expect(JSON.stringify(entries.slice(2))).toContain('"name":"read_resource"');
     expectReleased(runId);
+  });
+
+  it("stores the launch's warnings right after the message that launched the run", async () => {
+    const runId = await seedPendingRun();
+    const launchSteps = [
+      warningStep("model_fallback", "first warning", {}),
+      warningStep("integration_dropped", "second warning", {}, "info"),
+    ];
+    await launch(runId, buildPlan(), { launchSteps });
+    expect((await statusOf(runId))?.status).toBe("success");
+
+    const entries = await runTranscript(runId);
+    expect(entries[0]).toMatchObject({ kind: "message", role: "system" });
+    expect(entries[1]).toMatchObject({ kind: "message", role: "user" });
+    expect(entries.slice(2, 4)).toEqual(launchSteps);
+    // No platform breadcrumb: every step is one the run's reader is told something by.
+    expect(entries.filter((entry) => entry.kind === "step" && entry.type === "log")).toEqual([]);
+  });
+
+  it("keeps the launch's warnings of a run stopped before its loop started", async () => {
+    const runId = await seedPendingRun();
+    await db.update(runs).set({ status: "cancelled" }).where(eq(runs.id, runId));
+    const launchSteps = [warningStep("model_fallback", "kept", {})];
+    await launch(runId, buildPlan(), { launchSteps });
+    const entries = await runTranscript(runId);
+    expect(entries).toEqual(launchSteps);
   });
 
   it("writes no usage row of its own on the proxy route: the llm-proxy is the producer", async () => {
@@ -606,7 +651,7 @@ describe("a cancel landing between the status read and the flip", () => {
     expect(result.stopRequested).toBe(true);
     expect(built).toBe(0);
     expect(model.requests).toHaveLength(0);
-    expect(await db.select().from(runLogs).where(eq(runLogs.runId, runId))).toEqual([]);
+    expect(await runTranscript(runId)).toEqual([]);
     expectReleased(runId);
   });
 
@@ -800,6 +845,91 @@ describe("a user's cancel of a hosted run", () => {
     } finally {
       warn.mockRestore();
       letGo();
+    }
+  });
+
+  it("refuses a cancel that lands while the run's own finalize waits for proxy metering", async () => {
+    const runId = await seedPendingRun();
+    model.turns.push({ text: "done" });
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let metering = false;
+    let closing = false;
+    let aborted = false;
+    const scripted = scriptedTransport();
+    const previous = setInProcessRunTransport({
+      ...scripted,
+      platform: async (request: Request) =>
+        forwardMeteredResponse(
+          await scripted.platform(request),
+          openaiCompletionsAdapter,
+          {
+            principal: { kind: "run", orgId: ctx.orgId },
+            runId,
+            chatSessionId: null,
+            presetId: "test",
+            resolved: {
+              modelId: "gpt-test",
+              credentialSource: "system",
+            } as unknown as MeteredForwardContext["resolved"],
+            started: Date.now(),
+            requestId: "req_cancel_race",
+          },
+          {
+            recordUsage: async () => {
+              metering = true;
+              await hold;
+            },
+          },
+        ),
+    });
+    class ObservedFinalize extends PiRunner {
+      override run(options: Parameters<PiRunner["run"]>[0]) {
+        options.signal?.addEventListener("abort", () => {
+          aborted = true;
+        });
+        return super.run({
+          ...options,
+          eventSink: {
+            ...options.eventSink,
+            finalize: (result) => {
+              closing = true;
+              return options.eventSink.finalize(result);
+            },
+          },
+        });
+      }
+    }
+    const done = launch(runId, buildPlan(), {
+      deps: { createRunner: (options) => new ObservedFinalize(options) },
+    });
+    try {
+      await seen(() => closing && metering, "the runner finalizing with usage still pending");
+      const cancel = Promise.resolve(
+        getTestApp().request(`/api/runs/${runId}/cancel`, {
+          method: "POST",
+          headers: authHeaders(ctx),
+        }),
+      );
+      await seen(() => aborted, "the cancellation reaching the run");
+      release();
+      const response = await cancel;
+      await done;
+
+      expect(response.status).toBe(409);
+      expect(((await response.json()) as { code: string }).code).toBe("not_cancellable");
+      expect((await statusOf(runId))?.status).toBe("success");
+      const audit = await db
+        .select({ action: auditEvents.action })
+        .from(auditEvents)
+        .where(and(eq(auditEvents.resourceId, runId), eq(auditEvents.action, "run.cancelled")));
+      expect(audit).toHaveLength(0);
+    } finally {
+      release();
+      await done;
+      setInProcessRunTransport(previous);
     }
   });
 });
@@ -1123,7 +1253,7 @@ describe("through the test app's run llm-proxy, handed over as the composition d
     expect(sent.some((request) => request.authorization?.includes(plan.runToken))).toBe(false);
 
     // What the run keeps names the alias, never the backing id the provider echoed.
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    const logs = await runTranscript(runId);
     const [row] = await db.select().from(runs).where(eq(runs.id, runId));
     expect(JSON.stringify(logs)).not.toContain(`"model":"${REAL}"`);
     expect(JSON.stringify(row)).not.toContain(`"${REAL}"`);
@@ -1675,7 +1805,7 @@ describe("a run whose plan holds a local source", () => {
     ).toBe(true);
     // The token goes to the control URL only: never into the run's log nor its terminal.
     const token = sandbox!.starts[0]!.sidecar.sidecarAuthToken!;
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    const logs = await runTranscript(runId);
     expect(JSON.stringify(logs)).not.toContain(token);
     expect(JSON.stringify(await statusOf(runId))).not.toContain(token);
     expectReleased(runId);
@@ -1826,13 +1956,14 @@ describe("a run whose plan holds a local source", () => {
     expect(sandbox!.calls).toEqual([]);
     // Its tool is not served: the model's call of it is answered as a tool error.
     expect(toolMessage(1)).toContain("Tool shell__exec not found");
-    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    const logs = await runTranscript(runId);
     expect(
       logs.some(
-        (log) =>
-          log.level === "warn" &&
-          JSON.stringify(log.data).includes("integration_unavailable") &&
-          JSON.stringify(log.data).includes(LOCAL),
+        (entry) =>
+          entry.kind === "step" &&
+          entry.level === "warn" &&
+          JSON.stringify(entry.data).includes("integration_unavailable") &&
+          JSON.stringify(entry.data).includes(LOCAL),
       ),
     ).toBe(true);
     expect(sandbox!.stops).toEqual([runId]);

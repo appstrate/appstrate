@@ -26,6 +26,7 @@ import {
   requiredScopesFromChallenge,
 } from "@appstrate/core/www-authenticate";
 import { templateHost } from "@appstrate/afps-runtime/resolvers";
+import type { LaunchOrigin } from "@appstrate/core/module";
 import type { Actor } from "../../lib/actor.ts";
 import { credentialMember, type CredentialStatus } from "../../lib/credential-status-header.ts";
 import { findCause } from "@appstrate/core/error-cause";
@@ -49,6 +50,7 @@ import {
 } from "./call-journal.ts";
 import { bodyReadError, proxyCall, ProxyCallError } from "./core.ts";
 import type { ProxyRunSelection } from "./integration-resolver.ts";
+import { inProcessOwnOrgMcpFetch } from "./own-mcp-endpoint.ts";
 
 interface McpOperationInput {
   scope: SpaceScope;
@@ -70,6 +72,11 @@ type ProxiedMcpOperationInput = McpOperationInput & {
   actor: Actor;
   /** The connection, as a `connection_id` names it; the proxy selects one when omitted. */
   connectionId?: string;
+  /**
+   * What an exchange launches, read when it is sent: given, an exchange with this instance's own
+   * MCP endpoint is served in-process and carries it (`own-mcp-endpoint.ts`).
+   */
+  launchOrigin?: () => LaunchOrigin;
 } & (
     | {
         reach: ProxyReach;
@@ -396,6 +403,8 @@ function mcpOperation(
 export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperation {
   return mcpOperation(input, async ({ method, href, init, signal, reached, fail }) => {
     const maxResponseBytes = exchangeBound();
+    const inProcess =
+      input.launchOrigin && inProcessOwnOrgMcpFetch(href, input.scope.orgId, input.launchOrigin);
     let result;
     try {
       result = await proxyCall({
@@ -416,6 +425,7 @@ export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperati
         literalHeaders: true,
         maxResponseBytes,
         signal,
+        ...(inProcess ? { fetch: inProcess } : {}),
       });
     } catch (err) {
       if (err instanceof ProxyCallError && err.connectionId) reached(err.connectionId, err.code);

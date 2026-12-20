@@ -3,13 +3,12 @@
 import { useId } from "react";
 import { WrenchIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import {
-  activityCounts,
-  type ConversationToolCall,
-} from "@appstrate/module-chat/conversation-tools";
-import { subjectIconSrc, type ShownCall } from "@appstrate/module-chat/tool-presentation";
-import { ToolCallDetail } from "@appstrate/module-chat/tool-call-detail";
-import { CallStep } from "@appstrate/module-chat/call-step";
+import type { ConversationToolCall } from "@appstrate/module-chat/conversation-tools";
+import { activityCounts } from "@appstrate/ui/transcript/rows";
+import { subjectIconSrc, type ShownCall } from "@appstrate/ui/transcript/tool-presentation";
+import { ToolResponseDetail } from "@appstrate/ui/transcript/tool-response-detail";
+import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
+import { CallStep } from "@appstrate/ui/transcript/call-step";
 import { cn } from "@appstrate/ui/cn";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
@@ -19,6 +18,7 @@ import { Waiting } from "../../components/loading-skeletons";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { RowSpaceName } from "../../components/run-row";
 import { formatDuration } from "../../lib/format-duration";
+import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import {
   TOOL_STATUS_LABEL,
   actsInSeveralSpaces,
@@ -71,7 +71,7 @@ function ToolCallStep({
   onShowInThread: () => void;
 }) {
   const { t } = useTranslation("chat");
-  const chatT = useChatTranslate();
+  const words = useTranscriptWords();
   const openItem = useOpenItem(open);
   return (
     <CallStep
@@ -88,11 +88,7 @@ function ToolCallStep({
           )}
         </>
       }
-      failure={
-        call.status === "error" || call.status === "denied"
-          ? { label: t(TOOL_STATUS_LABEL[call.status]) }
-          : undefined
-      }
+      failure={call.status === "error" ? { label: t(TOOL_STATUS_LABEL[call.status]) } : undefined}
       open={open}
       onOpenChange={onOpenChange}
     >
@@ -102,16 +98,17 @@ function ToolCallStep({
         missedLabel={t("context.tools.notInThread")}
         onShowInThread={onShowInThread}
       />
-      <ToolCallDetail
-        t={chatT}
-        input={call.input}
-        output={call.output}
-        error={call.error}
-        metadata={{
-          tool_call_id: call.toolCallId,
-          ...(call.durationMs === undefined ? {} : { duration_ms: call.durationMs }),
-        }}
-      />
+      <TranscriptTextContext value={words}>
+        <ToolResponseDetail
+          input={call.input}
+          output={call.output}
+          error={call.error}
+          metadata={{
+            tool_call_id: call.toolCallId,
+            ...(call.durationMs === undefined ? {} : { duration_ms: call.durationMs }),
+          }}
+        />
+      </TranscriptTextContext>
     </CallStep>
   );
 }

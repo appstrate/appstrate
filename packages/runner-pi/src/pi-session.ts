@@ -18,6 +18,7 @@ import type {
   Transport,
 } from "./pi-sdk.ts";
 import type { ModelReasoningLevel } from "@appstrate/core/model-generation";
+import type { ModelRequestMeter } from "./transcript/usage.ts";
 
 type CreateSessionOptions = NonNullable<Parameters<PiCodingAgentSdk["createAgentSession"]>[0]>;
 type SessionSettings = NonNullable<Parameters<PiCodingAgentSdk["SettingsManager"]["inMemory"]>[0]>;
@@ -105,6 +106,8 @@ interface PiSessionOptions<S> {
   builtinTools: boolean;
   /** Called with the runtime before the credential is registered. */
   onModelRuntime?: (modelRuntime: ModelRuntime) => void;
+  /** Sees every model request of the session; installed over `onModelRuntime`'s routing. */
+  requestMeter: ModelRequestMeter;
   /** Wraps each construction step, to time it or bound it. Default: awaited as is. */
   step?: <T>(step: PiSessionStep, work: Promise<T>) => Promise<T>;
   /** Builds the session in place of the SDK's `createAgentSession`. */
@@ -127,6 +130,7 @@ export async function createPiSession<S = PiAgentSession>(
     ),
   );
   options.onModelRuntime?.(modelRuntime);
+  options.requestMeter.install(modelRuntime);
   if (options.apiKey !== undefined) {
     await step("credential", setPiRuntimeCredential(modelRuntime, model.provider, options.apiKey));
   }

@@ -67,8 +67,9 @@ const uploads = [
   { name: "photo.png", path: "photo.png", size: 40, type: "image/png", unreadable: true as const },
 ];
 
+/** The run's whole model input: the system prompt, then the task. */
 function render(noSandboxReadTool?: string): string {
-  return renderPlatformPrompt(
+  const { systemPrompt, task } = renderPlatformPrompt(
     buildPlatformPromptInputs(
       bundle,
       { runId: "run_x", input: {} },
@@ -85,6 +86,7 @@ function render(noSandboxReadTool?: string): string {
       },
     ),
   );
+  return `${systemPrompt}\n${task}`;
 }
 
 describe("platform prompt without a sandbox", () => {

@@ -221,6 +221,9 @@ const runReadResponses = {
           modelCredentialId: null,
           connection_overrides: null,
           dependency_overrides: null,
+          origin_run_id: null,
+          origin_chat_session_id: null,
+          origin_tool_call_id: null,
           user_name: "Pierre",
           end_user_name: null,
           api_key_name: null,
@@ -427,6 +430,9 @@ const canonicalRunsPaths = {
                 modelCredentialId: "mpc_8h2k4m6n",
                 connection_overrides: null,
                 dependency_overrides: null,
+                origin_run_id: null,
+                origin_chat_session_id: null,
+                origin_tool_call_id: null,
                 user_name: null,
                 end_user_name: null,
                 api_key_name: null,
@@ -785,6 +791,9 @@ const canonicalRunsPaths = {
                 modelCredentialId: "mpc_8h2k4m6n",
                 connection_overrides: null,
                 dependency_overrides: null,
+                origin_run_id: null,
+                origin_chat_session_id: null,
+                origin_tool_call_id: null,
                 user_name: null,
                 end_user_name: null,
                 api_key_name: null,
@@ -1118,7 +1127,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Get a run in any space of the organization",
       description:
-        "One run, in whichever space of the organization holds it — `GET /api/runs/{id}` without naming the space, with the same body, the same `?wait` long-poll and the same rule, judged in the run's own space: where the caller holds `runs:read-all` there every run, where they hold `runs:read` only their own runs, and `input` is `null` on a registered agent's run where they lack `agents:read` there. The run carries its `spaceId`; every act on it (cancel, logs, read state) goes to its single-space route in that space. 404, the same as for an unknown id, for a run in a space the caller does not reach or may not read there. " +
+        "One run, in whichever space of the organization holds it — `GET /api/runs/{id}` without naming the space, with the same body, the same `?wait` long-poll and the same rule, judged in the run's own space: where the caller holds `runs:read-all` there every run, where they hold `runs:read` only their own runs, and `input` is `null` on a registered agent's run where they lack `agents:read` there. The run carries its `spaceId`; every act on it (cancel, transcript, read state) goes to its single-space route in that space. 404, the same as for an unknown id, for a run in a space the caller does not reach or may not read there. " +
         ORG_READ_REACH,
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
@@ -1128,45 +1137,36 @@ const canonicalRunsPaths = {
       responses: runReadResponses,
     },
   },
-  "/api/runs/{id}/logs": {
+  "/api/runs/{id}/transcript": {
     get: {
-      operationId: "getRunLogs",
+      operationId: "getRunTranscript",
       tags: ["Runs"],
-      summary: "Get run logs",
+      summary: "Get a run's transcript",
       description:
-        'Get persisted log entries for a run, wrapped in the standard list envelope `{ object: "list", data, hasMore }`. Pass `?since=<id>` to receive only entries with `id > since` — the cursor used by the CLI\'s polling tail to bound per-poll payload growth, and the pagination cursor when combined with `?limit=`. Pass `?level=` to filter by minimum severity (`level=info` skips debug breadcrumbs). `limit` defaults to 1000 when omitted — the response is never unbounded; when more entries follow, `hasMore` is `true` and an RFC 5988 `Link: <…?since=<lastId>>; rel="next"` response header points at the next page. `id` is a monotonic int64 (one sequence across all runs, so consecutive entries of a run are not contiguous); invalid `since`/`level`/`limit` values fall back to the default rather than 400 so a stale cursor never breaks a polling tail. Rate-limited to 120/min per identity. Note: tool-call arguments and results inside `data` are truncated at write time by the runner (default 2048 bytes each, operator-tunable via `TOOL_RESULT_BYTE_LIMIT`), and a `data` payload over 32 KiB is cut by the same rule, largest values first, with a truncation marker — entries already persisted truncated cannot be recovered by this endpoint.',
+        "One page of the run's transcript, in order, wrapped in the standard list envelope `{ object: \"list\", data, hasMore }`: the system instructions its model was given (one `system` message, first), the user message that launched it (its task), the assistant messages, the tool messages and the steps the platform recorded. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel=\"next\"` header points at the next page. Entry ids increase along a transcript but are not contiguous (one sequence across every transcript). The same entries stream live on `GET /api/realtime/transcript?runId=`. A caller without `agents:read` in the run's space is not given the `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is given the `system` or `user` message, a reader of its content included, whereas `input` stays served to one. A reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task. Rate-limited to 120/min per identity.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
         {
-          name: "since",
+          name: "after",
           in: "query",
           required: false,
-          schema: { type: "integer", format: "int64", minimum: 0 },
+          schema: { type: "string", pattern: "^(0|[1-9][0-9]{0,15})$" },
           description:
-            'Return only log entries with `id > since`. Used by the CLI\'s `appstrate run` remote polling loop to fetch incremental tails without re-shipping the full history each poll, and as the cursor in the `Link; rel="next"` pagination header.',
-        },
-        {
-          name: "level",
-          in: "query",
-          required: false,
-          schema: { type: "string", enum: ["debug", "info", "warn", "error"] },
-          description:
-            "Minimum severity to include (`debug < info < warn < error`). `level=info` returns info, warn and error entries. Defaults to `debug` (everything).",
+            "Return only the entries after this entry id. Anything but a non-negative integer is a 400.",
         },
         {
           name: "limit",
           in: "query",
           required: false,
-          schema: { type: "integer", minimum: 1, maximum: 1000, default: 1000 },
-          description:
-            'Maximum number of entries to return. Defaults to 1000 when omitted. When more entries follow, the response carries a `Link; rel="next"` header whose URL re-uses `since` as the cursor — page with it to read longer histories.',
+          schema: { type: "integer", minimum: 1, maximum: 1000, default: 200 },
+          description: "Maximum number of entries to return. Defaults to 200.",
         },
       ],
       responses: {
         "200": {
-          description: "Log entries (list envelope)",
+          description: "Transcript entries (list envelope)",
           headers: {
             ...STD_RESPONSE_HEADERS,
             Link: { $ref: "#/components/headers/Link" },
@@ -1182,12 +1182,12 @@ const canonicalRunsPaths = {
                   object: { type: "string", enum: ["list"] },
                   data: {
                     type: "array",
-                    items: { $ref: "#/components/schemas/RunLog" },
+                    items: { $ref: "#/components/schemas/TranscriptEntry" },
                   },
                   hasMore: {
                     type: "boolean",
                     description:
-                      'True when more entries follow the current page (the server caps each page at `limit`, default 1000) — the `Link; rel="next"` header carries the next page\'s URL.',
+                      'True when more entries follow this page — the `Link; rel="next"` header carries the next page\'s URL.',
                   },
                 },
               },
@@ -1196,7 +1196,7 @@ const canonicalRunsPaths = {
         },
         "400": {
           $ref: "#/components/responses/ValidationError",
-          description: "`limit` outside its declared range (`param` names it).",
+          description: "`after` or `limit` malformed or out of range (`param` names it).",
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
@@ -1265,6 +1265,9 @@ const canonicalRunsPaths = {
                 modelCredentialId: null,
                 connection_overrides: null,
                 dependency_overrides: null,
+                origin_run_id: null,
+                origin_chat_session_id: null,
+                origin_tool_call_id: null,
                 user_name: "Pierre",
                 end_user_name: null,
                 api_key_name: null,

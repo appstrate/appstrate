@@ -8,12 +8,13 @@ import {
 } from "@appstrate/core/chat-turn-metadata";
 import {
   createStepCapController,
-  type AfterToolCallOverride,
+  type FinishedTurn,
   type PiChatToolLoopSession,
+  type TurnDecision,
 } from "../src/pi-chat/turn-control.ts";
 
 /** Minimal stand-in for the Pi `AgentSession` slice the step cap drives. */
-function fakeSession(inner?: PiChatToolLoopSession["agent"]["afterToolCall"]) {
+function fakeSession(inner?: PiChatToolLoopSession["agent"]["finishTurn"]) {
   const calls = { activeTools: null as string[] | null, prompts: [] as string[] };
   const session: PiChatToolLoopSession = {
     setActiveToolsByName: (toolNames) => {
@@ -22,25 +23,33 @@ function fakeSession(inner?: PiChatToolLoopSession["agent"]["afterToolCall"]) {
     prompt: async (message) => {
       calls.prompts.push(message);
     },
-    agent: { afterToolCall: inner },
+    agent: { finishTurn: inner },
   };
   return { session, calls };
 }
 
+/** A completed model call: one asking for a tool, or a plain answer. */
+function modelCall(stopReason: "toolUse" | "stop" | "error" | "aborted" = "toolUse"): FinishedTurn {
+  const text = { type: "text" };
+  return {
+    message: { stopReason, content: stopReason === "stop" ? [text] : [text, { type: "toolCall" }] },
+  };
+}
+
 /**
- * Drive a synthetic tool loop: each iteration is one model call followed by one
- * tool batch, and the loop stops when the batch is flagged `terminate` — the
- * same contract pi-agent-core's `runLoop` applies.
+ * Drive a synthetic run of a model that asks for a tool on every call: each
+ * iteration is one model call, and the run stops when `finishTurn` answers
+ * `end` — the same contract pi-agent-core's `runLoop` applies.
  */
 async function runToolLoop(session: PiChatToolLoopSession, onModelCall: () => void, max: number) {
-  let batches = 0;
+  let modelCalls = 0;
   for (let i = 0; i < max; i++) {
     onModelCall();
-    batches += 1;
-    const override = await session.agent.afterToolCall?.({}, undefined);
-    if (override?.terminate === true) break;
+    modelCalls += 1;
+    const decision = await session.agent.finishTurn?.(modelCall(), undefined);
+    if (decision?.action === "end") break;
   }
-  return batches;
+  return modelCalls;
 }
 
 describe("createStepCapController", () => {
@@ -51,16 +60,19 @@ describe("createStepCapController", () => {
     cap.attach(session);
 
     // Left alone the loop would run far past the cap (the audited incident).
-    const batches = await runToolLoop(session, () => (modelCalls += 1), 40);
+    const looped = await runToolLoop(session, () => (modelCalls += 1), 40);
 
-    expect(batches).toBe(CHAT_TOOL_STEP_BUDGET);
+    expect(looped).toBe(CHAT_TOOL_STEP_BUDGET);
     expect(cap.fired()).toBe(true);
 
     await cap.runFinalStep(session);
-    modelCalls += 1; // the closing model call
-
     expect(calls.activeTools).toEqual([]);
     expect(calls.prompts).toEqual([CHAT_FINAL_STEP_SYSTEM_PROMPT]);
+
+    // The closing run: a model that still asks for a tool gets no second call.
+    const closing = await runToolLoop(session, () => (modelCalls += 1), 40);
+
+    expect(closing).toBe(1);
     expect(modelCalls).toBe(CHAT_MAX_STEPS);
   });
 
@@ -77,29 +89,35 @@ describe("createStepCapController", () => {
     expect(calls.prompts).toEqual([]);
   });
 
-  it("preserves the hook it wraps (extension tool_result overrides)", async () => {
+  it.each(["stop", "error", "aborted"] as const)(
+    "does not fire on a call that ends the run by itself at the budget (%s)",
+    async (stopReason) => {
+      const { session } = fakeSession();
+      const cap = createStepCapController({ modelCallCount: () => 2, budget: 2 });
+      cap.attach(session);
+
+      expect(await session.agent.finishTurn?.(modelCall(stopReason), undefined)).toBeUndefined();
+      expect(cap.fired()).toBe(false);
+    },
+  );
+
+  it("preserves the hook it wraps (extension turn_end boundary)", async () => {
     let modelCalls = 0;
-    const seen: unknown[] = [];
-    const inner = async (context: unknown): Promise<AfterToolCallOverride> => {
-      seen.push(context);
-      return { isError: true, details: "from extension" };
+    const seen: FinishedTurn[] = [];
+    const inner = async (turn: FinishedTurn): Promise<TurnDecision> => {
+      seen.push(turn);
+      return { action: "continue" };
     };
     const { session } = fakeSession(inner);
     const cap = createStepCapController({ modelCallCount: () => modelCalls, budget: 2 });
     cap.attach(session);
+    const [first, second] = [modelCall(), modelCall()];
 
     modelCalls = 1;
-    expect(await session.agent.afterToolCall?.({ n: 1 }, undefined)).toEqual({
-      isError: true,
-      details: "from extension",
-    });
+    expect(await session.agent.finishTurn?.(first, undefined)).toEqual({ action: "continue" });
 
     modelCalls = 2;
-    expect(await session.agent.afterToolCall?.({ n: 2 }, undefined)).toEqual({
-      isError: true,
-      details: "from extension",
-      terminate: true,
-    });
-    expect(seen).toEqual([{ n: 1 }, { n: 2 }]);
+    expect(await session.agent.finishTurn?.(second, undefined)).toEqual({ action: "end" });
+    expect(seen).toEqual([first, second]);
   });
 });

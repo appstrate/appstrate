@@ -33,13 +33,14 @@ import { ApiError } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import { actorFromIds } from "../lib/actor.ts";
 import {
-  appendRunLog,
   getRecentRuns,
   RUN_HISTORY_FIELDS,
   RUN_HISTORY_LIMIT_DEFAULT,
   RUN_HISTORY_LIMIT_MAX,
   setRunCheckpoint,
 } from "./state/runs.ts";
+import { appendTranscriptEntry } from "./state/transcript.ts";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
 import {
   addMemory,
   CHECKPOINT_KEY,
@@ -155,12 +156,7 @@ function defineTool<S extends z.ZodObject>(spec: {
 const scopeArg = (description: string) =>
   z.enum(["actor", "shared"]).optional().describe(description);
 
-/**
- * Bound of a `log` message, in characters; a longer one is refused. The live
- * frame of a run log carries 2 000 bytes of it (`notify_run_log_insert`,
- * `@appstrate/db/notify`), so a multi-byte message near the bound is shown cut
- * while the run is watched, and stored in full.
- */
+/** Bound of a `log` message, in characters; a longer one is refused. */
 const LOG_MESSAGE_MAX = 2000;
 
 /** Bounds of a `notify` message: one bell row, a title line and a short body. */
@@ -191,9 +187,11 @@ const defineRunTools = (): RunTool[] => [
         .describe(`Message for the user (max ${LOG_MESSAGE_MAX} characters)`),
     }),
     run: async ({ level, message }, { run }) => {
-      // `event='log'` marks rows from the agent's explicit `log` tool; the chat
-      // run card shows only these.
-      await appendRunLog({ orgId: run.orgId }, run.id, "progress", "log", message, null, level);
+      await appendTranscriptEntry(
+        { orgId: run.orgId },
+        { runId: run.id },
+        transcriptStep("log", level, { message }),
+      );
       return textResult(`Logged [${level}]: ${message}`);
     },
   }),

@@ -78,9 +78,10 @@ import { registerProtectedResourceFamily } from "../../lib/protected-resources.t
 import { recordAuditFromContext, trackAudit } from "../../services/audit.ts";
 import type { AppEnv } from "../../types/index.ts";
 import { dispatchInProcess } from "../../lib/platform-app.ts";
+import { dispatchOrigin, type DispatchPin } from "../../lib/internal-dispatch.ts";
 import { ceilingAllows } from "../../lib/permissions.ts";
-import { followRunLogs } from "../../services/realtime-access.ts";
-import type { RunLogEvent } from "@appstrate/shared-types";
+import { followRunTranscript } from "../../services/realtime-access.ts";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
   MCP_RESOURCE_PREFIX,
   deriveMcpResourceUri,
@@ -703,10 +704,14 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     // space per request, `callerReachableSpaces`), the org-path routes included.
     authHeaders.set("x-space-id", scope.spaceId);
     const spansSpaces = orgSpaces !== undefined && c.get("credentialSpaceIds") === undefined;
+    // An in-process caller's launch origin (a chat tool call) reaches every route a tool re-enters.
+    const launchOrigin = dispatchOrigin(c);
+    const send = (request: Request, pin?: DispatchPin) =>
+      dispatchInProcess(request, { pin, origin: launchOrigin });
     const dispatch: Dispatch = spansSpaces
-      ? dispatchInProcess
+      ? (request) => send(request)
       : (request) =>
-          dispatchInProcess(request, {
+          send(request, {
             spaceId: scope.spaceId,
             ...(orgSpaces === undefined ? { endpoint: { orgId: org } } : {}),
           });
@@ -792,8 +797,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       placeRootAs: (packageId: string, record?: (ids: readonly string[]) => Promise<boolean>) =>
         heldPlacementAuthority(c, packageId, scope.spaceId, record),
       requestId: c.get("requestId"),
-      followRunLogs: (runId: string, onLog: (log: RunLogEvent) => void) =>
-        followRunLogs(
+      followRunTranscript: (runId: string, onEntry: (entry: PublicTranscriptEntry) => void) =>
+        followRunTranscript(
           {
             scope,
             actor,
@@ -801,7 +806,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
             ceilingAllows: (permission) => ceilingAllows(c, permission),
           },
           runId,
-          onLog,
+          onEntry,
         ),
       origin,
       permissions,
@@ -814,7 +819,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       fileAccess: () => requestFileAccess(c),
       orgSpaces: orgSpaces && {
         ...orgSpaces,
-        dispatchIn: spaceDispatcher(orgSpaces, dispatchInProcess, !spansSpaces),
+        dispatchIn: spaceDispatcher(orgSpaces, send, !spansSpaces),
       },
       // `search`, `describe` and `read` reach skills through the Skills extension's own reader.
       skills,

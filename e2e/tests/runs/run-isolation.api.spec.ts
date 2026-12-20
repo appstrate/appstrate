@@ -34,8 +34,8 @@ test.describe("Cross-org run isolation", () => {
     expect(res.status()).toBe(404);
   });
 
-  test("OrgB cannot access OrgA run logs", async ({ clientB }) => {
-    const res = await clientB.get("/runs/run_nonexistent12345/logs");
+  test("OrgB cannot access OrgA run transcript", async ({ clientB }) => {
+    const res = await clientB.get("/runs/run_nonexistent12345/transcript");
     expect(res.status()).toBe(404);
   });
 

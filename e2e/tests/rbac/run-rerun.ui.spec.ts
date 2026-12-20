@@ -77,7 +77,7 @@ for (const scenario of [
           },
         }),
     );
-    await page.route(`**/api/runs/${runId}/logs*`, (route) =>
+    await page.route(`**/api/runs/${runId}/transcript*`, (route) =>
       route.fulfill({ json: { object: "list", data: [], hasMore: false } }),
     );
     const launchPath = `/api/agents/${scope}/${name}/run`;

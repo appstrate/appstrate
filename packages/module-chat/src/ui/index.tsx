@@ -3,18 +3,16 @@
 /**
  * Chat module UI — exported from `@appstrate/module-chat/ui`.
  *
- * Architecture (AI-SDK-native, ChatGPT-style):
+ * Architecture (ChatGPT-style):
  *  - The URL is the single source of truth for the active conversation. The host
  *    passes `conversationId` (route param) + `onConversationChange` (navigate).
- *  - Exactly ONE `useChat` per conversation, keyed by id, wrapped into an
- *    assistant-ui runtime via `useAISDKRuntime`. Switching conversations remounts
- *    the keyed `<Conversation>` with fresh history — no thread-list lifecycle, no
- *    local→remote thread races.
- *  - The SERVER is the single writer of messages (user turn before inference,
- *    assistant turn on finalize). The client never persists; it only reads
- *    history to seed `useChat` and renders the live stream.
- *  - Mid-inference reload resumes live tokens via `useChat({ resume: true })` →
- *    `GET /api/orgs/:orgId/chat/sessions/:id/stream`.
+ *  - One keyed `<Conversation>` per conversation: switching remounts it with a fresh
+ *    transcript — no thread-list lifecycle, no local→remote thread races.
+ *  - The SERVER is the single writer of the conversation: a send (`POST /chat`) stores the
+ *    message and answers `202`; the turn's entries, and the message the model is writing,
+ *    arrive on the transcript's stream (`useTranscript`), which resumes after the last entry
+ *    held, a reload or a dropped connection alike. The thread is an assistant-ui external store
+ *    over that transcript (`chat-thread.ts`).
  */
 
 import {
@@ -27,11 +25,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { AssistantRuntimeProvider } from "@assistant-ui/react";
-import { withAppstrateMetadata } from "./resume-metadata.ts";
-import { useAISDKRuntime } from "@assistant-ui/react-ai-sdk";
-import { useChat } from "@ai-sdk/react";
-import type { UIMessage } from "ai";
+import {
+  AssistantRuntimeProvider,
+  useExternalStoreRuntime,
+  type AppendMessage,
+} from "@assistant-ui/react";
+import { useTranscript, type TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
@@ -85,7 +84,6 @@ import {
   patchSessionsCache,
   sessionQuery,
   sessionQueryKey,
-  sessionSeedQuery,
   orgSessionsQueryKey,
   sessionsQueryKey,
   startTurnRow,
@@ -94,13 +92,24 @@ import {
   type SessionsCache,
 } from "./sessions.ts";
 import { useActiveSession } from "./use-sessions.ts";
-import { isSessionAwaitingCreation, setSessionAwaitingCreation } from "./session-creation.ts";
+import { setSessionAwaitingCreation } from "./session-creation.ts";
+import { storedTranscriptQueryKey } from "./stored-conversation.ts";
 import {
-  createTurnTransport,
+  conversationTranscriptSource,
+  readEntriesAfter,
   selectedOriginSpaceId,
+  sendTurn,
+  submittedTurnOf,
   turnBody,
   type ConversationCreation,
+  type SubmittedTurn,
 } from "./chat-route.ts";
+import { convertChatMessage, createChatThread, type PendingTurn } from "./chat-thread.ts";
+import { conversationGate } from "./conversation-gate.ts";
+import { LOST_ANSWER, TurnResendProvider, answerWasLost, storedEntryOfTurn } from "./turn-retry.ts";
+import { ConversationReadBanner } from "./conversation-read-banner.tsx";
+import { conversationRunning, useServerSaysIdle } from "./conversation-running.ts";
+import { turnRefusalOf } from "../turn-error.ts";
 import { useConversationLimit } from "./conversation-limit.ts";
 import {
   ConversationScopeProvider,
@@ -124,10 +133,7 @@ import { latestTurnModelId } from "./turn-model.ts";
 import { ComposerTools } from "./composer-tools.tsx";
 import { canPinSkills } from "../capabilities.ts";
 import { createChatAttachmentAdapter } from "./attachment-adapter.ts";
-import { shouldReconcileHistory } from "./history-reconcile.ts";
-import { createStreamRecovery } from "./stream-recovery.ts";
 import { publishLiveConversation, withdrawLiveConversation } from "./live-conversation.ts";
-import { sendWithDirectives } from "./directive-send.ts";
 import {
   ConversationSkillsProvider,
   useConversationSkills,
@@ -428,11 +434,10 @@ export function ChatPage({
   );
 
   // The active row reduced to primitives so the memoised `Conversation` re-renders only when
-  // they change (a few times per turn), not on every list refetch. `generating` and `updatedAt`
-  // feed the history self-heal in `ConversationInner` (see `history-reconcile.ts`); the origin and
-  // the limit are the stored ones `useConversationLimit` reads.
+  // they change (a few times per turn), not on every list refetch. `generating` says a turn this
+  // page did not send is running; the origin and the limit are the stored ones
+  // `useConversationLimit` reads.
   const serverGenerating = activeRow?.generating;
-  const serverUpdatedAt = activeRow?.updatedAt;
   const storedSpaceId = activeRow?.spaceId;
   const storedRestricted = activeRow?.restricted;
 
@@ -458,7 +463,6 @@ export function ChatPage({
                 uploadFile={uploadFile}
                 canWrite={canWrite}
                 serverGenerating={serverGenerating}
-                serverUpdatedAt={serverUpdatedAt}
                 storedSpaceId={storedSpaceId}
                 storedRestricted={storedRestricted}
               />
@@ -482,8 +486,6 @@ interface ConversationProps {
   canWrite: boolean;
   /** Server session row `generating`, from the list or the conversation; `undefined` = no row. */
   serverGenerating: boolean | undefined;
-  /** Server session row `updatedAt`, from the list or the conversation; `undefined` = no row. */
-  serverUpdatedAt: string | undefined;
   /** Server session row origin space; `undefined` = no row. */
   storedSpaceId: string | null | undefined;
   /** Server session row limit; `undefined` = no row. */
@@ -491,18 +493,15 @@ interface ConversationProps {
 }
 
 /**
- * Loads a conversation's history, then mounts the runtime once seeded. Gating on
- * the history load keeps `useChat`'s initial `messages` correct (the option is
- * read once at mount, not reactive). A not-yet-persisted conversation is
- * known-empty, so we skip the GET entirely (`enabled: false`) and seed `[]`
- * immediately — no speculative 404, no composer flash.
+ * Loads a conversation and its transcript, then mounts the thread. A not-yet-persisted
+ * conversation is known-empty: nothing is read until its first send is accepted, and then the
+ * transcript is followed from its first entry without unmounting the thread.
  *
- * `memo`: `ChatPage` re-renders on every session-list refetch, and this subtree
- * hosts the streaming runtime. Every prop is either a primitive (`id`,
- * `isPersisted`, the `server*` / `stored*` fields of the active row), a host
- * value the host memoises (`onConversationChange`, `uploadFile`, and `transport`,
- * rebuilt when the list filter changes), so a list refetch that leaves the active row
- * untouched is a no-op here.
+ * `memo`: `ChatPage` re-renders on every session-list refetch, and this subtree hosts the
+ * thread. Every prop is either a primitive (`id`, `isPersisted`, the `server*` / `stored*`
+ * fields of the active row) or a host value the host memoises (`onConversationChange`,
+ * `uploadFile`, and `transport`, rebuilt when the list filter changes), so a list refetch that
+ * leaves the active row untouched is a no-op here.
  */
 const Conversation = memo(function Conversation({
   id,
@@ -513,21 +512,21 @@ const Conversation = memo(function Conversation({
   storedRestricted,
   ...rest
 }: ConversationProps) {
-  // Freeze persistence at mount. The runtime key (`id`) is stable across the
-  // lazy URL adoption, so this component does NOT remount when `isPersisted`
-  // flips false→true on the first send. If we read the live prop, that flip
-  // would enable+fire the history query, whose pending state would trip the
-  // loading gate below and UNMOUNT the in-flight runtime — destroying the
-  // streaming turn. A conversation that started new stays "load-free" for its
-  // whole life; only a deep-linked (persisted-at-mount) one loads history.
+  // Frozen at mount: the URL adopts a new conversation's id on its first send without
+  // remounting, and the loading gate below must not unmount the thread then.
   const [persistedAtMount] = useState(isPersisted);
   const host = useChatHost();
   const { t, actingSpaceIds } = host;
-  const queryClient = useQueryClient();
-  const history = useQuery({
-    ...sessionSeedQuery(queryClient, transport, id),
-    enabled: persistedAtMount,
-  });
+  const history = useQuery({ ...sessionQuery(transport, id), enabled: persistedAtMount });
+  // A new conversation exists once its first send is accepted: its transcript is followed then.
+  const [created, setCreated] = useState(false);
+  const followed = persistedAtMount || created;
+  const source = useMemo(
+    () => (transport && followed ? conversationTranscriptSource(transport, id) : null),
+    [transport, id, followed],
+  );
+  const transcript = useTranscript(source);
+  const onCreated = useCallback(() => setCreated(true), []);
 
   // The conversation's origin space and limit: the session row's once it exists, the selected
   // space and a local choice before its first message (see `conversation-limit.ts`).
@@ -543,9 +542,6 @@ const Conversation = memo(function Conversation({
     generating: rest.serverGenerating === true,
   });
 
-  // Stable identity: `ConversationInner` keys its store-attach effect on it.
-  const initialMessages = useMemo(() => history.data?.messages ?? [], [history.data?.messages]);
-
   // No picker on a failed read: it would show the defaults, and a change would
   // send them over the stored choice.
   const turnCan = conversationTurnCan(scope, host);
@@ -560,7 +556,21 @@ const Conversation = memo(function Conversation({
   });
   const tools = <ComposerTools />;
 
-  if (persistedAtMount && history.isPending) {
+  const gate = conversationGate({
+    persisted: persistedAtMount,
+    created,
+    row: history.isPending ? "pending" : history.data === null ? "missing" : "read",
+    transcript: transcript.status,
+    entries: transcript.entries.length,
+  });
+  // No composer on a 404: the server would create a session under that id.
+  if (gate === "missing") {
+    return <ConversationNotFound canWrite={canWrite} onNew={rest.onConversationChange} />;
+  }
+  if (gate === "error") {
+    return <ConversationLoadFailed onRetry={transcript.retry} retrying={transcript.retrying} />;
+  }
+  if (gate === "loading") {
     return (
       <ConversationSkeleton
         label={t("conversation.loading")}
@@ -569,12 +579,7 @@ const Conversation = memo(function Conversation({
       />
     );
   }
-  // No composer on a 404: the server would create a session under that id.
-  // Mount-persisted only — the reconcile writes a refused first send's 404 into
-  // this same entry, and that conversation must keep its message and error.
-  if (persistedAtMount && history.data === null) {
-    return <ConversationNotFound canWrite={canWrite} onNew={rest.onConversationChange} />;
-  }
+
   return (
     <ConversationScopeProvider value={scope}>
       {/* The panel, the `/` menu's skills and the thread's pin action, where the selection can change. */}
@@ -583,7 +588,8 @@ const Conversation = memo(function Conversation({
           id={id}
           transport={transport}
           isPersisted={persistedAtMount}
-          initialMessages={initialMessages}
+          transcript={transcript}
+          onCreated={onCreated}
           composerTools={tools}
           turnSkills={conversationSkills}
           getCreation={getCreation}
@@ -593,6 +599,33 @@ const Conversation = memo(function Conversation({
     </ConversationScopeProvider>
   );
 });
+
+function ConversationLoadFailed({ onRetry, retrying }: { onRetry: () => void; retrying: boolean }) {
+  const { t } = useChatHost();
+  return (
+    <div
+      role="alert"
+      data-testid="chat-conversation-load-failed"
+      className={cn(
+        "flex h-full flex-col items-center justify-center gap-3 text-center",
+        THREAD_SIDE_PADDING_CLASS,
+      )}
+    >
+      <p className="text-sm font-medium">{t("conversation.loadFailed.title")}</p>
+      <p className="text-muted-foreground max-w-sm text-sm">{t("conversation.loadFailed.hint")}</p>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={onRetry}
+        disabled={retrying}
+        aria-busy={retrying}
+      >
+        {t("conversation.loadFailed.retry")}
+      </Button>
+    </div>
+  );
+}
 
 function ConversationNotFound({
   canWrite,
@@ -622,22 +655,42 @@ function ConversationNotFound({
   );
 }
 
+/** The reply to the send accepted as `userEntryId` has not ended yet. */
+function awaitsReply(
+  entries: TranscriptReading["entries"],
+  userEntryId: string | null,
+): userEntryId is string {
+  if (userEntryId === null) return false;
+  const after = Number(userEntryId);
+  return !entries.some(
+    (entry) => entry.kind === "step" && entry.type === "turn_end" && Number(entry.id) > after,
+  );
+}
+
+/** The transcript ends on a turn no `turn_end` closed. */
+function endsOpen(entries: TranscriptReading["entries"]): boolean {
+  const last = entries[entries.length - 1];
+  return last !== undefined && !(last.kind === "step" && last.type === "turn_end");
+}
+
 function ConversationInner({
   id,
   transport,
-  initialMessages,
+  transcript,
+  onCreated,
   isPersisted,
   initialComposerDraft,
   onConversationChange,
   uploadFile,
   composerTools,
   serverGenerating,
-  serverUpdatedAt,
   turnSkills,
   getCreation,
 }: Omit<ConversationProps, "canWrite" | "storedSpaceId" | "storedRestricted"> & {
   composerTools: React.ReactNode;
-  initialMessages: UIMessage[];
+  transcript: TranscriptReading;
+  /** The first send of a new conversation was accepted: the server holds it now. */
+  onCreated: () => void;
   /** The skills a first turn creates the conversation with. */
   turnSkills: Pick<ConversationSkillsState, "takeForTurn">;
   /** The origin space and limit the turn being sent creates the conversation with. */
@@ -666,199 +719,216 @@ function ConversationInner({
   const getScope = useLatest(scope);
   // Sent only while the switch is offered: a hidden switch left on must not widen the turn.
   const getOffersContextAllSpaces = useLatest(useOffersContextAllSpaces());
-  // The transport read at request time for the same reason: `useChat` keeps the first one it saw.
   const getTransport = useLatest(transport);
-  // The seed, frozen: `useChat` reads it once.
-  const [seedMessages] = useState(initialMessages);
+  const { entries, live } = transcript;
+  const getEntries = useLatest(entries);
+
+  // The messages sent from this page, shown until their stored entries arrive.
+  const [pending, setPending] = useState<readonly PendingTurn[]>([]);
+  // A send is on its way to the server.
+  const [sending, setSending] = useState(false);
+  // The last send the server accepted: its turn runs until a `turn_end` follows its message.
+  const [acceptedEntryId, setAcceptedEntryId] = useState<string | null>(null);
+  // Running while a send is out, while the reply to an accepted one has not ended, while the
+  // model writes, and while the server says a turn it did not get from this page runs.
+  const serverSaysIdle = useServerSaysIdle(serverGenerating, sending, transcript);
+  const running = conversationRunning({
+    sending,
+    awaitingReply: awaitsReply(entries, acceptedEntryId),
+    writing: live.length > 0,
+    serverGenerating,
+    endsOpen: endsOpen(entries),
+    serverSaysIdle,
+  });
+
+  const [buildThread] = useState(createChatThread);
+  const messages = useMemo(
+    () => buildThread({ entries, live, pending, running }),
+    [buildThread, entries, live, pending, running],
+  );
 
   // Pre-select the model of this conversation's newest turn. A layout effect,
   // so the composer never paints one frame of the stored default first.
+  const [seedModelId] = useState(() => latestTurnModelId(messages));
   useLayoutEffect(() => {
-    attachConversation(id, latestTurnModelId(seedMessages));
-  }, [id, seedMessages]);
+    attachConversation(id, seedModelId);
+  }, [id, seedModelId]);
 
   // Detach on unmount, in its own effect so a re-run above never drops a pick.
   useLayoutEffect(() => () => attachConversation(null, null), []);
 
-  // Header builder invoked by the transport at request/reconnect time. It reads
-  // the model from the external store, NOT from React state: `useChat` recreates
-  // its `Chat` instance only when `id` changes, so a transport rebuilt over
-  // fresh state would be silently ignored and every send would keep the model
-  // captured at mount. The store read resolves per request, so a model switch
-  // applies to the next send.
-  const buildHeaders = useCallback((): Record<string, string> => {
-    const model = getSelectedModel();
-    return {
-      ...getTransport()?.getHeaders(),
-      ...(model ? { "X-Model-Id": model } : {}),
-    };
-  }, [getTransport]);
+  // On the first message of a brand-new conversation, adopt its id into the URL (the server
+  // creates the session on that same POST). `id` is stable across this navigation (ChatPage's
+  // `??` keeps it once the URL holds it), so the thread never remounts under the send.
+  const announced = useRef(isPersisted);
+  // The server accepted a turn of this conversation: it exists, and its readers may read it.
+  const confirmed = useRef(isPersisted);
+  useEffect(() => () => setSessionAwaitingCreation(id, false), [id]);
 
-  // Recovery of a stream whose connection dropped mid-turn (`stream-recovery.ts`). Created
-  // before the transport and the chat that report to it; its actions are attached below.
-  const [recovery] = useState(() => createStreamRecovery());
+  // The turns not accepted yet, by `localId`: what a refused one is sent again with, and the last
+  // entry held when it first went out (a stored copy of it comes after).
+  const sentTurns = useRef(new Map<string, { turn: SubmittedTurn; after: string | null }>());
+  // The turns on their way to the server: one send each at a time.
+  const delivering = useRef(new Set<string>());
+  const getPending = useLatest(pending);
 
-  const turnTransport = useMemo(
-    () =>
-      createTurnTransport({
-        getTransport,
-        headers: buildHeaders,
-        observer: recovery,
-        // Read at request time, like the model above, for the same reason.
-        body: ({ id: chatId, messages, body }) => {
-          return turnBody({
-            body,
-            id: chatId,
-            messages,
+  // The server accepted the turn `localId` as the stored entry `userEntryId`.
+  const accept = useCallback(
+    (localId: string, userEntryId: string, creating: boolean) => {
+      const current = getTransport();
+      sentTurns.current.delete(localId);
+      setPending((previous) =>
+        previous.map((held) =>
+          held.localId === localId ? { ...held, userEntryId, refusal: undefined } : held,
+        ),
+      );
+      setAcceptedEntryId(userEntryId);
+      if (creating && current) {
+        confirmed.current = true;
+        // A reader enabled after an earlier refusal cached "no such conversation".
+        void queryClient.invalidateQueries({ queryKey: sessionQueryKey(current.orgId, id) });
+        void queryClient.invalidateQueries({
+          queryKey: storedTranscriptQueryKey(current.orgId, id),
+        });
+        onCreated();
+      }
+    },
+    [getTransport, queryClient, id, onCreated],
+  );
+
+  // Sends the turn `localId` (already pending), as a fresh send would be computed now. With
+  // `reconcile`, the stored transcript is read first: a send whose answer was lost may be stored.
+  const deliver = useCallback(
+    async (localId: string, turn: SubmittedTurn, reconcile: boolean) => {
+      const current = getTransport();
+      // A turn needs the organization's route: without the host's transport there is nowhere to send it.
+      if (!current) throw new Error("module-chat: a turn was sent before the host's transport");
+      if (delivering.current.has(localId)) return;
+      delivering.current.add(localId);
+      // Every send until one is accepted may be the one that creates the conversation, so the
+      // readers wait for its answer each time; the URL adopts the id once.
+      const creating = !confirmed.current;
+      if (creating) setSessionAwaitingCreation(id, true);
+      if (!announced.current) {
+        announced.current = true;
+        onConversationChange?.(id);
+      }
+      setSending(true);
+      try {
+        if (reconcile) {
+          const sentAfter = Number(sentTurns.current.get(localId)?.after ?? 0);
+          const known = getEntries();
+          // Neither an entry held before the send, nor one another send was accepted as.
+          const excluded = new Set([
+            ...known.filter((entry) => Number(entry.id) <= sentAfter).map((entry) => entry.id),
+            ...getPending().flatMap((other) => other.userEntryId ?? []),
+          ]);
+          const unseen = await readEntriesAfter(
+            current,
+            id,
+            known.length > 0 ? known[known.length - 1]!.id : null,
+          ).catch(() => []);
+          const storedId = storedEntryOfTurn([...known, ...unseen], turn.parts, excluded);
+          if (storedId !== null) {
+            accept(localId, storedId, creating);
+            return;
+          }
+        }
+        const accepted = await sendTurn(
+          current,
+          turnBody({
+            id,
+            message: turn.message,
+            modelId: getSelectedModel(),
             generation: getCompatibleGenerationSettings(),
             inlineRunsUseChatModel: getInlineRunModelEnabled(),
             contextAllSpaces: getOffersContextAllSpaces() && getContextAllSpacesEnabled(),
             skills: takeForTurn(),
             creation: getCreation(),
-          });
-        },
-      }),
-    [buildHeaders, takeForTurn, getCreation, getTransport, getOffersContextAllSpaces, recovery],
+          }),
+        );
+        // The stored file each attachment became, so its chip opens before its entry arrives.
+        recordUploadResolutions(accepted.uploads);
+        accept(localId, accepted.user_entry_id, creating);
+      } catch (error) {
+        const refusal = turnRefusalOf(error) ?? LOST_ANSWER;
+        setPending((previous) =>
+          previous.map((held) => (held.localId === localId ? { ...held, refusal } : held)),
+        );
+      } finally {
+        delivering.current.delete(localId);
+        setSending(false);
+        if (creating) setSessionAwaitingCreation(id, false);
+      }
+    },
+    [
+      id,
+      getTransport,
+      getEntries,
+      getPending,
+      accept,
+      onConversationChange,
+      getOffersContextAllSpaces,
+      takeForTurn,
+      getCreation,
+    ],
   );
 
-  const chat = useChat({
-    id,
-    messages: seedMessages,
-    transport: turnTransport,
-    // Reconnect to an in-flight turn on mount (mid-inference reload). 204 when
-    // nothing is generating → no-op.
-    //
-    // Gated on `isPersisted` (which the parent pins to its mount-time value): a
-    // conversation the client just minted has no server row, so the resume GET
-    // is a guaranteed 204. Spending a request on that answer competes for
-    // connections with the model list and the session list at exactly the
-    // moment the composer is trying to become usable.
-    // …and on the host's transport being there: the resume GET needs the organization's route.
-    resume: isPersisted && !!transport,
-    // One React commit per animation frame (16 ms) instead of one per stream
-    // chunk. The SDK applies this to the `messages` subscription only
-    // (`useChat` passes it to `~registerMessagesCallback`); `status` is a
-    // separate, unthrottled subscription, so "submitted → streaming → ready"
-    // still lands the instant it happens. A frame is the floor that stays
-    // invisible: the markdown smoothing (`markdown-text.tsx`) reveals text at
-    // a paced rate from a backlog, so frame-sized deliveries feed that
-    // backlog continuously, where a 50 ms batch reads as a pulse. Each chunk
-    // still structured-clones the in-flight message
-    // (`ReactChatState.replaceMessage`) — this only bounds how often the
-    // thread re-renders and re-parses on top of that.
-    throttle: 16,
-    // The stored file each just-sent attachment became, so its chip opens before a reload.
-    onData: recordUploadResolutions,
-    onFinish: ({ isAbort }) => recovery.finished({ isAbort }),
-    onError: () => recovery.failed(),
-  });
-
-  // While a dropped stream is being recovered the turn is still running, for everything that
-  // reads this conversation: the thread shows no transport error, the queue holds its messages,
-  // the sidebar keeps its spinner.
-  const recovering = useSyncExternalStore(
-    recovery.subscribe,
-    recovery.getSnapshot,
-    recovery.getSnapshot,
+  const onNew = useCallback(
+    async (append: AppendMessage) => {
+      const localId = crypto.randomUUID();
+      const turn = submittedTurnOf(append, localId);
+      const held = getEntries();
+      const stored = new Set(held.map((entry) => entry.id));
+      // A refused send is replaced by the next one the composer sends.
+      for (const refused of getPending()) {
+        if (refused.refusal !== undefined) sentTurns.current.delete(refused.localId);
+      }
+      sentTurns.current.set(localId, { turn, after: held[held.length - 1]?.id ?? null });
+      setPending((previous) => [
+        ...previous.filter(
+          (held) =>
+            held.refusal === undefined &&
+            (held.userEntryId === null || !stored.has(held.userEntryId)),
+        ),
+        { localId, parts: turn.parts, userEntryId: null },
+      ]);
+      await deliver(localId, turn, false);
+    },
+    [getEntries, getPending, deliver],
   );
-  const chatStatus = recovering ? "streaming" : chat.status;
 
-  // History ↔ resume self-heal: the history GET and the resume GET are both
-  // one-shot, so a turn that finalizes between them leaves this thread ending
-  // on the user message with nothing to ever fetch the reply. When the server
-  // row reports the conversation idle at a `updatedAt` we have not reconciled
-  // (`shouldReconcileHistory` holds the full rule), refetch history and — only
-  // if it is LONGER than what the runtime holds — swap it in with
-  // `setMessages`. No remount: `useChat` keeps its `Chat` instance while `id`
-  // is unchanged, and `setMessages` writes straight to its state. The ref
-  // records the `updatedAt` each attempt ran at so a turn that ended without a
-  // reply (server-side failure) costs one GET per server change, not a loop.
-  const lastReconciledUpdatedAt = useRef<string | null>(null);
-  const { messages: chatMessages, setMessages, resumeStream } = chat;
-  /** The conversation as the server stores it now; the mounted history query never refetches. */
-  const fetchStored = useCallback(
-    async () =>
-      transport
-        ? queryClient.fetchQuery({ ...sessionQuery(transport, id), staleTime: 0 })
-        : undefined,
-    [queryClient, transport, id],
+  // « Réessayer » on a refused send: the same turn again, under the same message. A send whose
+  // answer was lost is first looked up in the stored transcript.
+  const resend = useCallback(
+    (localId: string) => {
+      const held = sentTurns.current.get(localId);
+      const refused = getPending().find((turn) => turn.localId === localId);
+      if (!held || refused?.refusal === undefined) return;
+      const lost = answerWasLost(refused.refusal);
+      setPending((previous) =>
+        previous.map((turn) => (turn.localId === localId ? { ...turn, refusal: undefined } : turn)),
+      );
+      void deliver(localId, held.turn, lost);
+    },
+    [getPending, deliver],
   );
-  useEffect(() => {
-    if (
-      !shouldReconcileHistory({
-        status: chatStatus,
-        serverGenerating,
-        serverUpdatedAt,
-        localMessages: chatMessages,
-        lastReconciledUpdatedAt: lastReconciledUpdatedAt.current,
-      })
-    ) {
-      return;
-    }
-    // `serverUpdatedAt` is defined here (the rule returns false otherwise).
-    lastReconciledUpdatedAt.current = serverUpdatedAt ?? null;
-    let cancelled = false;
-    void fetchStored()
-      .then((fetched) => {
-        if (cancelled || !fetched || fetched.messages.length <= chatMessages.length) return;
-        setMessages(fetched.messages);
-      })
-      .catch(() => {
-        // Best-effort: the next server change re-arms the rule.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [chatStatus, chatMessages, serverGenerating, serverUpdatedAt, setMessages, fetchStored]);
 
   useEffect(() => {
-    recovery.attach({
-      resume: () => void resumeStream(),
-      // The turn ended during the cut: the server is the single writer, so what it stores
-      // replaces the partial reply. Not once the user stopped the recovery, and never by a
-      // shorter history: the resume route also answers "nothing to replay" for a live turn
-      // whose recording is missing, and that turn's reply is not stored yet.
-      reconcile: async () => {
-        const fetched = await fetchStored();
-        if (!fetched || !recovery.getSnapshot()) return;
-        setMessages((local) => (fetched.messages.length < local.length ? local : fetched.messages));
-      },
-    });
-  }, [recovery, resumeStream, setMessages, fetchStored]);
-  // A network coming back restarts a recovery that gave up offline; leaving stands it down.
-  useEffect(() => {
-    const onOnline = () => recovery.retry();
-    window.addEventListener("online", onOnline);
-    return () => {
-      window.removeEventListener("online", onOnline);
-      recovery.cancel();
-    };
-  }, [recovery]);
-
-  // LOCAL-FIRST sidebar state for this conversation. The turn's lifecycle is
-  // known right here (`chat.status`) — waiting for the server round-trip
-  // (NOTIFY → SSE → refetch) leaves the spinner blind for seconds: the server
-  // only sets its `generating` marker AFTER the inference preamble (model
-  // select + MCP boot). So on every send we patch our own row into the cache
-  // (spinner on, fresh timestamp, moved to the top — the list is
-  // updatedAt-desc, so this mirrors the server ordering and also creates the
-  // row for a brand-new conversation the server hasn't persisted yet). When
-  // the turn settles we flip the spinner off and invalidate once to reconcile
-  // the server-derived fields (title, unread, authoritative updatedAt). If
-  // that refetch races the server's finalize and briefly resurrects
-  // `generating: true`, the fast generating refetch (use-sessions.ts) is
-  // re-armed by that very value and corrects it within seconds. External-store
-  // sync in an effect (no setState) — same pattern as the mark-read effect.
-  const generating = chatStatus === "submitted" || chatStatus === "streaming";
-  // The host's context panel reads the conversation as this runtime holds it.
-  useEffect(() => {
-    publishLiveConversation(id, { messages: chatMessages, running: generating });
-  }, [id, chatMessages, generating]);
+    publishLiveConversation(id, { messages, running });
+  }, [id, messages, running]);
   useEffect(() => () => withdrawLiveConversation(id), [id]);
-  const wasGenerating = useRef(false);
+  // LOCAL-FIRST sidebar state for this conversation. The turn's lifecycle is known right here
+  // (`running`) — waiting for the server round-trip (NOTIFY → SSE → refetch) leaves the spinner
+  // blind for seconds. So on every send we patch our own row into the cache (spinner on, fresh
+  // timestamp, moved to the top — the list is updatedAt-desc, so this mirrors the server ordering
+  // and also creates the row for a brand-new conversation the server hasn't persisted yet). When
+  // the turn settles we flip the spinner off and invalidate once to reconcile the server-derived
+  // fields (title, unread, authoritative updatedAt).
+  const wasRunning = useRef(false);
   useEffect(() => {
     const listKey = sessionsQueryKey(listOrgId, filterSpaceId);
-    if (generating) {
+    if (running) {
       const scope = getScope();
       queryClient.setQueryData<SessionsCache>(listKey, (prev) =>
         startTurnRow(prev, {
@@ -867,7 +937,7 @@ function ConversationInner({
           now: new Date().toISOString(),
         }),
       );
-    } else if (wasGenerating.current) {
+    } else if (wasRunning.current) {
       queryClient.setQueryData<SessionsCache>(listKey, (prev) =>
         patchSessionsCache(prev, (rows) =>
           rows.map((s) => (s.id === id ? { ...s, generating: false } : s)),
@@ -875,81 +945,45 @@ function ConversationInner({
       );
       void queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey(listOrgId) });
     }
-    wasGenerating.current = generating;
-  }, [generating, id, isPersisted, listOrgId, filterSpaceId, getScope, queryClient]);
+    wasRunning.current = running;
+  }, [running, id, isPersisted, listOrgId, filterSpaceId, getScope, queryClient]);
 
-  // On the first message of a brand-new conversation, lazily adopt its id into
-  // the URL (the server creates the session on that same POST). `id` is stable
-  // across this navigation (ChatPage's `??` keeps it once the URL holds it), so
-  // the runtime key never flips under the in-flight send. Seeded `true` for an
-  // already-persisted conversation so opening one never re-navigates. The
-  // sidebar row itself is handled by the status-mirror effect above.
-  const announced = useRef(isPersisted);
-  useEffect(() => {
-    if (announced.current || chat.messages.length === 0) return;
-    announced.current = true;
-    // Before the URL holds the id: the readers it mounts wait for the server's answer.
-    setSessionAwaitingCreation(id, true);
-    onConversationChange?.(id);
-  }, [chat.messages.length, id, onConversationChange]);
-  // The server holds the conversation once that turn is answered: its stream has begun, or the
-  // turn is over (`ready` again after it left, or failed). Declared after the effect above, so
-  // it reads the mark that effect set in the same commit.
-  const firstTurnLeft = useRef(false);
-  useEffect(() => {
-    if (!isSessionAwaitingCreation(id)) return;
-    if (chatStatus !== "ready") firstTurnLeft.current = true;
-    if (chatStatus !== "submitted" && firstTurnLeft.current) setSessionAwaitingCreation(id, false);
-  }, [chatStatus, chat.messages.length, id]);
-  useEffect(() => () => setSessionAwaitingCreation(id, false), [id]);
-
-  // assistant-ui's cancel action only aborts the browser fetch. Chat producers
-  // intentionally survive disconnects so reload can resume them, therefore a
-  // real user stop must also hit the dedicated server endpoint. Start that
-  // independent request before aborting the local stream so it cannot be
-  // mistaken for an ordinary disconnect.
-  //
-  // Every stop path (button, Escape) lands here, so this is also where the
-  // message queue learns the user stopped: its messages are then held, not sent.
+  // The server stops the turn (`POST …/stop`); its `turn_end` says so on the transcript. Every
+  // stop path (button, Escape) lands here, so this is also where the message queue learns the
+  // user stopped: its messages are then held, not sent.
   const [messageQueue] = useState(createMessageQueue);
-  const stop = useCallback(() => {
+  const onCancel = useCallback(async () => {
     messageQueue.markStopped();
-    // A stop during a recovery ends it, and the dropped connection's error with it: the turn
-    // ends because the user said so.
-    if (recovery.getSnapshot()) {
-      recovery.cancel();
-      chat.clearError();
-    }
-    if (transport) void stopSession(transport, id).catch(() => {});
-    return chat.stop();
-  }, [chat, transport, id, messageQueue, recovery]);
-  // The agent a message names joins it as it is sent; its skills stay in the text, which the
-  // turn reads them from.
-  const { sendMessage } = chat;
-  const send = useCallback<typeof sendMessage>(
-    (message, options) => sendMessage(withAppstrateMetadata(sendWithDirectives(message)), options),
-    [sendMessage],
-  );
-  const chatWithServerStop = useMemo(
-    () => ({
-      ...chat,
-      stop,
-      sendMessage: send,
-      status: chatStatus,
-      ...(recovering && { error: undefined }),
-    }),
-    [chat, stop, send, chatStatus, recovering],
-  );
+    const current = getTransport();
+    if (current) await stopSession(current, id).catch(() => {});
+  }, [messageQueue, getTransport, id]);
 
-  const runtime = useAISDKRuntime(chatWithServerStop, { adapters: { attachments } });
+  const runtime = useExternalStoreRuntime({
+    messages,
+    convertMessage: convertChatMessage,
+    isRunning: running,
+    onNew,
+    onCancel,
+    adapters: { attachments },
+  });
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <Thread
-        composerTools={composerTools}
-        initialComposerDraft={initialComposerDraft}
-        messageQueue={messageQueue}
-      />
+      <TurnResendProvider value={resend}>
+        {/* The same tree with or without the banner: its slot is kept, so the thread never remounts. */}
+        <div className="flex min-h-0 flex-1 flex-col">
+          {transcript.status === "error" ? (
+            <ConversationReadBanner onRetry={transcript.retry} retrying={transcript.retrying} />
+          ) : null}
+          <div className="min-h-0 flex-1">
+            <Thread
+              composerTools={composerTools}
+              initialComposerDraft={initialComposerDraft}
+              messageQueue={messageQueue}
+            />
+          </div>
+        </div>
+      </TurnResendProvider>
     </AssistantRuntimeProvider>
   );
 }

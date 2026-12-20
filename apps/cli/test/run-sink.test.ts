@@ -21,6 +21,8 @@ import { createConsoleSink } from "../src/commands/run/sink.ts";
 import type { EventSink } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { RunResult, TerminalRunResult } from "@appstrate/afps-runtime/runner";
+import { transcriptEntryEvent, transcriptStep } from "@appstrate/afps-runtime/events";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 
 /**
  * `SinkOptions` is intentionally not exported from `sink.ts` (nothing outside
@@ -68,8 +70,50 @@ function memoryStreams(): MemoryStreams {
 
 const RUN_ID = "run_sink_test";
 
-function progressEvent(message: string, data?: unknown): RunEvent {
-  return { type: "appstrate.progress", timestamp: 0, runId: RUN_ID, message, data } as RunEvent;
+function entryEvent(entry: TranscriptEntryBody): RunEvent {
+  return transcriptEntryEvent(RUN_ID, entry, () => 0);
+}
+
+function assistantText(content: string): RunEvent {
+  return entryEvent({ kind: "message", role: "assistant", parts: [{ type: "text", content }] });
+}
+
+const CALL_ID = "call_abcd1234efgh5678";
+
+function toolCall(
+  name: string,
+  args: unknown,
+  extra: { id?: string; presentation?: unknown } = {},
+): RunEvent {
+  return entryEvent({
+    kind: "message",
+    role: "assistant",
+    parts: [
+      {
+        type: "tool_call",
+        id: extra.id ?? CALL_ID,
+        name,
+        arguments: args,
+        ...(extra.presentation ? { presentation: extra.presentation } : {}),
+      },
+    ],
+  } as TranscriptEntryBody);
+}
+
+function toolResponse(response: unknown, isError = false, id = CALL_ID): RunEvent {
+  return entryEvent({
+    kind: "message",
+    role: "tool",
+    parts: [{ type: "tool_call_response", id, response, is_error: isError }],
+  });
+}
+
+function stepEvent(
+  type: Parameters<typeof transcriptStep>[0],
+  level: Parameters<typeof transcriptStep>[1],
+  data: Record<string, unknown>,
+): RunEvent {
+  return entryEvent(transcriptStep(type, level, data));
 }
 
 function emptyResult(): TerminalRunResult {
@@ -85,18 +129,74 @@ describe("createConsoleSink — JSONL mode", () => {
     streams = memoryStreams();
   });
 
-  it("emits one JSON line per event", async () => {
+  it("emits one JSON line per event, the transcript entry as sent", async () => {
     const sink = streams.sink({ json: true });
-    await sink.handle(progressEvent("hello"));
-    await sink.handle(progressEvent("world"));
+    await sink.handle(assistantText("hello"));
+    await sink.handle(stepEvent("output", "info", { output: { ok: true } }));
 
     const lines = streams.stdout.trim().split("\n");
     expect(lines).toHaveLength(2);
-    const parsed0 = JSON.parse(lines[0]!) as RunEvent;
-    const parsed1 = JSON.parse(lines[1]!) as RunEvent;
-    expect(parsed0.type).toBe("appstrate.progress");
-    expect(parsed0.message).toBe("hello");
-    expect(parsed1.message).toBe("world");
+    expect(JSON.parse(lines[0]!)).toEqual({
+      type: "appstrate.transcript.entry",
+      timestamp: 0,
+      runId: RUN_ID,
+      entry: { kind: "message", role: "assistant", parts: [{ type: "text", content: "hello" }] },
+    });
+    expect(JSON.parse(lines[1]!).entry).toEqual({
+      kind: "step",
+      type: "output",
+      level: "info",
+      data: { output: { ok: true } },
+    });
+  });
+
+  it("emits the launch prompt and reasoning too: JSONL has no verbosity", async () => {
+    const sink = streams.sink({ json: true });
+    await sink.handle(
+      entryEvent({ kind: "message", role: "user", parts: [{ type: "text", content: "Sort it." }] }),
+    );
+    await sink.handle(
+      entryEvent({
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "reasoning", content: "thinking" }],
+      }),
+    );
+    const lines = streams.stdout.trim().split("\n");
+    expect(lines.map((l) => JSON.parse(l).entry.role)).toEqual(["user", "assistant"]);
+  });
+
+  it("writes a reasoning part without its signature: it never leaves the run", async () => {
+    const sink = streams.sink({ json: true });
+    await sink.handle(
+      entryEvent({
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "reasoning", content: "thinking", signature: "sig-123" }],
+      }),
+    );
+    expect(streams.stdout).not.toContain("sig-123");
+    expect(JSON.parse(streams.stdout).entry.parts).toEqual([
+      { type: "reasoning", content: "thinking" },
+    ]);
+  });
+
+  it("never prints an entry that fails validation: its signatures cannot be stripped", async () => {
+    const sink = streams.sink({ json: true });
+    await sink.handle(
+      entryEvent({
+        kind: "message",
+        role: "assistant",
+        parts: [
+          { type: "reasoning", content: "thinking", signature: "sig-123" },
+          { type: "not_a_part_type", content: "x" },
+        ],
+      } as unknown as TranscriptEntryBody),
+    );
+    expect(streams.stdout).not.toContain("sig-123");
+    const line = JSON.parse(streams.stdout);
+    expect(line.entry).toBeUndefined();
+    expect(typeof line.entry_error).toBe("string");
   });
 
   it("emits a terminal appstrate.finalize envelope on finalize", async () => {
@@ -122,343 +222,398 @@ describe("createConsoleSink — JSONL mode", () => {
   });
 });
 
-describe("createConsoleSink — human mode", () => {
+describe("createConsoleSink — human mode, messages", () => {
   let streams: MemoryStreams;
   beforeEach(() => {
     streams = memoryStreams();
   });
 
-  it("ignores malformed diagnostic fields without hiding the original JSONL event", async () => {
+  it("reports an unreadable entry on stderr, and in JSONL as an event without its entry", async () => {
     const raw = {
-      type: "appstrate.progress",
+      type: "appstrate.transcript.entry",
       timestamp: 0,
       runId: RUN_ID,
-      message: { text: "wrong" },
-      data: ["not a record"],
+      entry: { kind: "message", role: "assistant", parts: [{ type: "text" }] },
     };
     await streams.sink().handle(raw);
     expect(streams.stdout).toBe("");
+    expect(streams.stderr).toContain("⚠ unreadable transcript entry");
     await streams.sink({ json: true }).handle(raw);
-    expect(JSON.parse(streams.stdout)).toEqual(raw);
+    const line = JSON.parse(streams.stdout);
+    expect(line).toMatchObject({ type: raw.type, runId: RUN_ID });
+    expect(line.entry).toBeUndefined();
+    expect(typeof line.entry_error).toBe("string");
   });
 
-  it("writes progress text to stdout", async () => {
-    const sink = streams.sink({});
-    await sink.handle(progressEvent("doing stuff"));
-    expect(streams.stdout).toContain("doing stuff");
+  it("writes assistant text to stdout with the → glyph, in quiet mode too", async () => {
+    await streams.sink({ verbosity: "quiet" }).handle(assistantText("doing stuff"));
+    expect(streams.stdout).toBe("→ doing stuff\n");
   });
 
-  // The `report` runtime tool is gone; a stale emitter's event falls into the
-  // sink's quiet default branch instead of printing anything.
-  it("prints nothing for the retired report.appended event", async () => {
-    const sink = streams.sink({});
-    await sink.handle({
-      type: "report.appended",
-      timestamp: 0,
-      runId: RUN_ID,
-      content: "# Legacy report",
-    } as RunEvent);
-    expect(streams.stdout).toBe("");
+  it("leaves a message that already starts with a glyph as it is", async () => {
+    await streams.sink().handle(assistantText("✓ done"));
+    expect(streams.stdout).toBe("✓ done\n");
   });
 
-  it("writes tool progress with tool name on stdout", async () => {
-    const sink = streams.sink({});
-    await sink.handle(progressEvent("Tool: read_file", { tool: "read_file" }));
-    expect(streams.stdout).toContain("read_file");
-  });
-
-  it("writes args line when start event carries args (normal verbosity)", async () => {
-    const sink = streams.sink({});
-    await sink.handle(
-      progressEvent("Tool: read_file", {
-        tool: "read_file",
-        args: { path: "/tmp/x", limit: 10 },
+  it("renders the parts of one message in their order", async () => {
+    await streams.sink().handle(
+      entryEvent({
+        kind: "message",
+        role: "assistant",
+        parts: [
+          { type: "text", content: "Reading it." },
+          { type: "tool_call", id: CALL_ID, name: "read", arguments: { path: "a.md" } },
+        ],
       }),
     );
-    expect(streams.stdout).toContain("→ tool: read_file");
-    expect(streams.stdout).toContain("args");
-    expect(streams.stdout).toContain("path: /tmp/x");
-    expect(streams.stdout).toContain("limit: 10");
+    const lines = streams.stdout.split("\n").filter(Boolean);
+    expect(lines[0]).toBe("→ Reading it.");
+    expect(lines[1]).toContain("→ tool: read");
+  });
+
+  it("hides the launch prompt unless verbose", async () => {
+    const prompt = entryEvent({
+      kind: "message",
+      role: "user",
+      parts: [{ type: "text", content: "Sort my inbox.\nThen report." }],
+    });
+    await streams.sink().handle(prompt);
+    await streams.sink({ verbosity: "quiet" }).handle(prompt);
+    expect(streams.stdout).toBe("");
+    await streams.sink({ verbosity: "verbose" }).handle(prompt);
+    expect(streams.stdout).toBe("› Sort my inbox.\n  Then report.\n");
+  });
+
+  it("prints the system instructions as their size, in full when verbose, nothing when quiet", async () => {
+    const system = entryEvent({
+      kind: "message",
+      role: "system",
+      parts: [{ type: "text", content: "## System\nYou are an agent." }],
+    });
+    await streams.sink({ verbosity: "quiet" }).handle(system);
+    expect(streams.stdout).toBe("");
+    await streams.sink().handle(system);
+    expect(streams.stdout).toBe("[system] 27 chars\n");
+    await streams.sink({ verbosity: "verbose" }).handle(system);
+    expect(streams.stdout).toBe("[system] 27 chars\n[system] ## System\n  You are an agent.\n");
+  });
+
+  it("shows reasoning only in verbose mode, a withheld block as such", async () => {
+    const reasoning = entryEvent({
+      kind: "message",
+      role: "assistant",
+      parts: [
+        { type: "reasoning", content: "First, list.", signature: "sig" },
+        { type: "reasoning", content: "", redacted: true },
+      ],
+    });
+    await streams.sink().handle(reasoning);
+    expect(streams.stdout).toBe("");
+    await streams.sink({ verbosity: "verbose" }).handle(reasoning);
+    expect(streams.stdout).toBe("∴ First, list.\n∴ reasoning withheld\n");
+    expect(streams.stdout).not.toContain("sig");
+  });
+
+  it("prints nothing for an assistant message without parts", async () => {
+    await streams
+      .sink()
+      .handle(
+        entryEvent({ kind: "message", role: "assistant", parts: [], finish_reason: "error" }),
+      );
+    expect(streams.stdout).toBe("");
+    expect(streams.stderr).toBe("");
+  });
+});
+
+describe("createConsoleSink — human mode, tool calls", () => {
+  let streams: MemoryStreams;
+  beforeEach(() => {
+    streams = memoryStreams();
+  });
+
+  it("writes the tool name, the short call id and the args (normal verbosity)", async () => {
+    await streams.sink().handle(toolCall("read_file", { path: "/tmp/x", limit: 10 }));
+    expect(streams.stdout).toBe("→ tool: read_file #efgh5678\n  args  path: /tmp/x, limit: 10\n");
+    // The long-form id never leaks.
+    expect(streams.stdout).not.toContain("call_abcd");
+  });
+
+  it("labels a call with the presentation its source stamped", async () => {
+    await streams.sink().handle(
+      toolCall(
+        "gmail__api_call",
+        { requests: [] },
+        {
+          presentation: {
+            call: "proxied_request",
+            method: "GET",
+            requests: 3,
+            subject: { kind: "integration", id: "@appstrate/gmail", display_name: "Gmail" },
+          },
+        },
+      ),
+    );
+    expect(streams.stdout).toContain("→ tool: gmail__api_call (Gmail GET ×3) #efgh5678");
   });
 
   it("truncates args at the compact limit (200 chars)", async () => {
-    const sink = streams.sink({});
-    await sink.handle(progressEvent("Tool: t", { tool: "t", args: { data: "x".repeat(500) } }));
-    // The truncation marker '...' must appear, and the line must not
-    // contain the full 500-char string.
+    await streams.sink().handle(toolCall("t", { data: "x".repeat(500) }));
     expect(streams.stdout).toContain("...");
     expect(streams.stdout.includes("x".repeat(500))).toBe(false);
   });
 
-  it("writes a result line on tool_execution_end (success)", async () => {
-    const sink = streams.sink({});
-    await sink.handle(
-      progressEvent("Tool result: bash", {
-        tool: "bash",
-        result: "total 8",
-        isError: false,
+  it("renders the producer's truncation marker of the arguments as a size", async () => {
+    await streams.sink().handle(
+      toolCall("t", {
+        __truncated: true,
+        reason: "size",
+        bytes: 90_000,
+        limit: 65_536,
+        preview: '{"q":"abc',
       }),
     );
-    expect(streams.stdout).toContain("✓");
-    expect(streams.stdout).toContain("result");
-    expect(streams.stdout).toContain("total 8");
+    expect(streams.stdout).toContain("→ tool: t");
+    expect(streams.stdout).toContain("  args  (truncated 88 KB > 64 KB)");
+    expect(streams.stdout).not.toContain("__truncated");
   });
 
-  it("writes a result line with ✗ glyph on tool error", async () => {
-    const sink = streams.sink({});
-    await sink.handle(
-      progressEvent("Tool error: bash", {
-        tool: "bash",
-        result: "command not found",
-        isError: true,
-      }),
-    );
-    expect(streams.stdout).toContain("✗");
-    expect(streams.stdout).toContain("error");
-    expect(streams.stdout).toContain("command not found");
+  it("pretty-prints args as multi-line JSON in verbose mode", async () => {
+    await streams
+      .sink({ verbosity: "verbose" })
+      .handle(toolCall("read_file", { path: "/tmp/x", nested: { a: 1 } }));
+    expect(streams.stdout).toContain('"path"');
+    expect(streams.stdout).toContain('"nested"');
+    expect(streams.stdout).toMatch(/\n {4,}"a": 1/);
+  });
+
+  it("renders a call with no args as just the name", async () => {
+    await streams.sink().handle(toolCall("ping", {}));
+    expect(streams.stdout).toBe("→ tool: ping #efgh5678\n");
+  });
+
+  it("writes a ✓ result line carrying the call's short id", async () => {
+    await streams.sink().handle(toolResponse("total 8"));
+    expect(streams.stdout).toBe("✓ result #efgh5678 total 8\n");
+  });
+
+  it("writes a ✗ error line on a failed call", async () => {
+    await streams.sink().handle(toolResponse("command not found", true));
+    expect(streams.stdout).toBe("✗ error  #efgh5678 command not found\n");
+  });
+
+  it("names the tool of an empty response from its call", async () => {
+    const sink = streams.sink();
+    await sink.handle(toolCall("ping", {}));
+    await sink.handle(toolResponse(null));
+    expect(streams.stdout.split("\n")[1]).toBe("✓ result #efgh5678 (ping)");
   });
 
   it("collapses multi-line results to a single line in normal mode", async () => {
-    const sink = streams.sink({});
-    await sink.handle(
-      progressEvent("Tool result: bash", {
-        tool: "bash",
-        result: "line1\nline2\nline3",
-        isError: false,
-      }),
-    );
-    // Result line must contain ↵ instead of literal newlines so the
-    // event prints on one line. There should be exactly one trailing
-    // newline (the line terminator).
+    await streams.sink().handle(toolResponse("line1\nline2\nline3"));
     const lines = streams.stdout.split("\n").filter((l) => l.includes("result"));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("↵");
   });
 
   it("preserves multi-line results in verbose mode (indented)", async () => {
-    const sink = streams.sink({ verbosity: "verbose" });
-    await sink.handle(
-      progressEvent("Tool result: bash", {
-        tool: "bash",
-        result: "line1\nline2\nline3",
-        isError: false,
-      }),
-    );
-    expect(streams.stdout).toContain("line1");
-    expect(streams.stdout).toContain("line2");
-    expect(streams.stdout).toContain("line3");
-    expect(streams.stdout).not.toContain("↵");
+    await streams.sink({ verbosity: "verbose" }).handle(toolResponse("line1\nline2\nline3"));
+    expect(streams.stdout).toBe("✓ result #efgh5678 line1\n         line2\n         line3\n");
   });
 
-  it("pretty-prints args as multi-line JSON in verbose mode", async () => {
-    const sink = streams.sink({ verbosity: "verbose" });
-    await sink.handle(
-      progressEvent("Tool: read_file", {
-        tool: "read_file",
-        args: { path: "/tmp/x", nested: { a: 1 } },
-      }),
-    );
-    expect(streams.stdout).toContain('"path"');
-    expect(streams.stdout).toContain('"nested"');
-    // Verbose JSON spans multiple lines — at least one indented line.
-    expect(streams.stdout).toMatch(/\n {4,}"a": 1/);
-  });
-
-  it("suppresses tool name, args, and result in quiet mode", async () => {
-    const sink = streams.sink({ verbosity: "quiet" });
-    await sink.handle(
-      progressEvent("Tool: read_file", {
-        tool: "read_file",
-        args: { path: "/tmp/x" },
-      }),
-    );
-    await sink.handle(
-      progressEvent("Tool result: read_file", {
-        tool: "read_file",
-        result: "data",
-        isError: false,
-      }),
-    );
-    expect(streams.stdout).toBe("");
-  });
-
-  it("quiet mode still routes appstrate.error to stderr", async () => {
-    const sink = streams.sink({ verbosity: "quiet" });
-    await sink.handle({
-      type: "appstrate.error",
-      timestamp: 0,
-      runId: RUN_ID,
-      message: "boom",
-    } as RunEvent);
-    expect(streams.stderr).toContain("boom");
-  });
-
-  it("renders tool with no args and no result as just the name", async () => {
-    const sink = streams.sink({});
-    await sink.handle(progressEvent("Tool: ping", { tool: "ping" }));
-    expect(streams.stdout).toContain("→ tool: ping");
-    expect(streams.stdout.split("\n").filter(Boolean)).toHaveLength(1);
-  });
-
-  it("renders the bridge's truncation marker as a human-readable size", async () => {
-    const sink = streams.sink({});
-    await sink.handle(
-      progressEvent("Tool result: read_file", {
-        tool: "read_file",
-        result: { __truncated: true, reason: "size", bytes: 9999, limit: 2048 },
-        isError: false,
-      }),
-    );
+  it("renders the producer's truncation marker as a human-readable size", async () => {
+    await streams
+      .sink()
+      .handle(toolResponse({ __truncated: true, reason: "size", bytes: 9999, limit: 2048 }));
     expect(streams.stdout).toContain("truncated");
     expect(streams.stdout).toContain("9.8 KB");
     expect(streams.stdout).not.toContain("__truncated");
   });
 
-  it("routes appstrate.error to stderr with ⚠ (warning) glyph, not ✗", async () => {
-    // appstrate.error is mid-run advisory (Pi can recover); the
-    // terminal `[run failed]` is the only fatal indicator. Using ✗
-    // here would visually contradict a successful finalize that
-    // follows.
-    const sink = streams.sink({});
-    await sink.handle({
-      type: "appstrate.error",
-      timestamp: 0,
-      runId: RUN_ID,
-      message: "boom",
-    } as RunEvent);
-    expect(streams.stderr).toContain("boom");
-    expect(streams.stderr).toContain("⚠");
-    expect(streams.stderr).not.toContain("✗");
-    expect(streams.stdout).not.toContain("boom");
-  });
-
-  it("renders MCP envelope results without leaking the JSON framing", async () => {
-    const sink = streams.sink({});
-    await sink.handle(
-      progressEvent("Tool result: log", {
-        tool: "log",
-        result: { content: [{ type: "text", text: "Logged [info]: hello" }] },
-        isError: false,
+  it("unwraps an MCP envelope inside a truncation marker's preview", async () => {
+    await streams.sink().handle(
+      toolResponse({
+        __truncated: true,
+        reason: "size",
+        bytes: 12244,
+        limit: 2048,
+        preview: JSON.stringify({
+          content: [{ type: "text", text: "Logged [info]: deep content" }],
+        }),
       }),
     );
-    expect(streams.stdout).toContain("Logged [info]: hello");
-    expect(streams.stdout).not.toContain('"content"');
-    expect(streams.stdout).not.toContain('"type":"text"');
-  });
-
-  it("renders the bridge's truncation marker in human units", async () => {
-    const sink = streams.sink({});
-    await sink.handle(
-      progressEvent("Tool result: read_file", {
-        tool: "read_file",
-        result: {
-          __truncated: true,
-          reason: "size",
-          bytes: 12244,
-          limit: 2048,
-          preview: JSON.stringify({
-            content: [{ type: "text", text: "Logged [info]: deep content" }],
-          }),
-        },
-        isError: false,
-      }),
-    );
-    expect(streams.stdout).toContain("truncated");
-    // 12244 B = 11.96 KB → "12 KB" in our formatter (≥10 → integer).
     expect(streams.stdout).toContain("12 KB");
     expect(streams.stdout).toContain("Logged [info]: deep content");
     expect(streams.stdout).not.toContain('"__truncated"');
     expect(streams.stdout).not.toContain('\\"content\\"');
   });
 
-  it("shows short toolCallId suffix in normal mode for parallel correlation", async () => {
-    const sink = streams.sink({});
-    await sink.handle(
-      progressEvent("Tool: bash", {
-        tool: "bash",
-        args: { command: "ls" },
-        toolCallId: "call_abcd1234efgh5678",
-      }),
-    );
-    expect(streams.stdout).toContain("→ tool: bash");
-    // Last-8 short form is visible in both normal and verbose modes —
-    // the long-form id never leaks.
-    expect(streams.stdout).toContain("#efgh5678");
-    expect(streams.stdout).not.toContain("call_abcd");
+  it("renders MCP envelope results without leaking the JSON framing", async () => {
+    await streams
+      .sink()
+      .handle(toolResponse({ content: [{ type: "text", text: "Logged [info]: hello" }] }));
+    expect(streams.stdout).toContain("Logged [info]: hello");
+    expect(streams.stdout).not.toContain('"content"');
   });
 
-  it("omits toolCallId suffix entirely when Pi did not forward one", async () => {
-    const sink = streams.sink({});
-    await sink.handle(
-      progressEvent("Tool: bash", {
-        tool: "bash",
-        args: { command: "ls" },
-      }),
-    );
-    expect(streams.stdout).toContain("→ tool: bash");
-    expect(streams.stdout).not.toContain("#");
-  });
-
-  it("appends short toolCallId suffix (last 8 chars) in verbose mode", async () => {
+  it("matches parallel calls with their responses by short id", async () => {
     const sink = streams.sink({ verbosity: "verbose" });
     await sink.handle(
-      progressEvent("Tool: bash", {
-        tool: "bash",
-        args: { command: "ls" },
-        toolCallId: "call_abcd1234efgh5678",
+      entryEvent({
+        kind: "message",
+        role: "assistant",
+        parts: [
+          { type: "tool_call", id: "call_aaaaaaaaaaaaaaaa", name: "api_call", arguments: {} },
+          { type: "tool_call", id: "call_bbbbbbbbbbbbbbbb", name: "api_call", arguments: {} },
+        ],
       }),
     );
-    expect(streams.stdout).toContain("→ tool: bash");
-    expect(streams.stdout).toContain("#efgh5678");
-    // Long-form id should NOT leak.
-    expect(streams.stdout).not.toContain("call_abcd");
-  });
-
-  it("matches start and end events via toolCallId in verbose mode", async () => {
-    const sink = streams.sink({ verbosity: "verbose" });
-    await sink.handle(
-      progressEvent("Tool: api_call", {
-        tool: "api_call",
-        args: { url: "/foo" },
-        toolCallId: "call_aaaaaaaaaaaaaaaa",
-      }),
-    );
-    await sink.handle(
-      progressEvent("Tool: api_call", {
-        tool: "api_call",
-        args: { url: "/bar" },
-        toolCallId: "call_bbbbbbbbbbbbbbbb",
-      }),
-    );
-    await sink.handle(
-      progressEvent("Tool result: api_call", {
-        tool: "api_call",
-        result: "ok",
-        isError: false,
-        toolCallId: "call_aaaaaaaaaaaaaaaa",
-      }),
-    );
-    // The 'aaaa...' result line must carry the same suffix as its start line.
+    await sink.handle(toolResponse("ok", false, "call_aaaaaaaaaaaaaaaa"));
     const lines = streams.stdout.split("\n").filter((l) => l.includes("aaaaaaaa"));
-    expect(lines.length).toBe(2);
+    expect(lines).toHaveLength(2);
+  });
+
+  it("suppresses tool calls and responses in quiet mode", async () => {
+    const sink = streams.sink({ verbosity: "quiet" });
+    await sink.handle(toolCall("read_file", { path: "/tmp/x" }));
+    await sink.handle(toolResponse("data"));
+    await sink.handle(toolResponse("boom", true));
+    expect(streams.stdout).toBe("");
+  });
+});
+
+describe("createConsoleSink — human mode, steps", () => {
+  let streams: MemoryStreams;
+  beforeEach(() => {
+    streams = memoryStreams();
+  });
+
+  it("routes an error step to stderr with ⚠ (advisory), not ✗, in quiet mode too", async () => {
+    // A failed model call is advisory: the agent can recover, and the
+    // terminal `[run failed]` is the only fatal indicator.
+    await streams
+      .sink({ verbosity: "quiet" })
+      .handle(stepEvent("error", "error", { message: "boom", error_category: "rate_limit" }));
+    expect(streams.stderr).toBe("⚠ boom\n");
+    expect(streams.stdout).toBe("");
+  });
+
+  it("routes a warning step to stderr, by its message or else its code", async () => {
+    const sink = streams.sink();
+    await sink.handle(stepEvent("warning", "warn", { message: "descriptor reduced", code: "x" }));
+    await sink.handle(stepEvent("warning", "warn", { code: "entry_truncated" }));
+    expect(streams.stderr).toBe("⚠ descriptor reduced\n⚠ entry_truncated\n");
+    expect(streams.stdout).toBe("");
+  });
+
+  it("prints the output step's object", async () => {
+    await streams
+      .sink({ verbosity: "quiet" })
+      .handle(stepEvent("output", "info", { output: { greeting: "hi" } }));
+    expect(streams.stdout).toBe('✓ output: {"greeting":"hi"}\n');
+  });
+
+  it("prints a published file with its size, type and URI", async () => {
+    await streams.sink().handle(
+      stepEvent("file_published", "info", {
+        file_id: "fil_1",
+        uri: "appfile://fil_1",
+        name: "report.pdf",
+        mime: "application/pdf",
+        size: 2048,
+        sha256: "abc",
+      }),
+    );
+    expect(streams.stdout).toBe("✓ file: report.pdf (2.0 KB, application/pdf) appfile://fil_1\n");
+  });
+
+  it("prints a deadline nudge from its fraction and remaining time", async () => {
+    await streams.sink().handle(
+      stepEvent("deadline", "warn", {
+        message: "You have about 60 seconds left.",
+        fraction: 0.8,
+        remaining_seconds: 60,
+      }),
+    );
+    expect(streams.stdout).toBe("→ Deadline nudge at 80% of the run budget — ~60s left\n");
+  });
+
+  it("prints a re-prompt, with the instruction only in verbose mode", async () => {
+    const reprompt = stepEvent("reprompt", "warn", {
+      message: "Call `output` now.",
+      attempt: 1,
+      max_attempts: 1,
+    });
+    await streams.sink().handle(reprompt);
+    expect(streams.stdout).toBe("→ Agent finished without calling `output` — re-prompting (1/1)\n");
+    const verbose = memoryStreams();
+    await verbose.sink({ verbosity: "verbose" }).handle(reprompt);
+    expect(verbose.stdout).toContain("  Call `output` now.\n");
+  });
+
+  it("prints a compaction with its token counts", async () => {
+    await streams.sink().handle(
+      stepEvent("compaction", "info", {
+        summary: "…",
+        tokens_before: 90_000,
+        tokens_after: 12_000,
+      }),
+    );
+    expect(streams.stdout).toBe("→ Context summarized — 90000 → 12000 tokens\n");
+  });
+
+  it("prints the CLI's boot time; the runner's session setup only in verbose mode", async () => {
+    const boot = stepEvent("runtime_ready", "info", { extensions: 2, total_to_ready_ms: 39 });
+    const session = stepEvent("runtime_ready", "info", { session_setup_ms: 800 });
+    const sink = streams.sink();
+    await sink.handle(boot);
+    await sink.handle(session);
+    expect(streams.stdout).toBe("→ runtime ready in 39ms\n");
+    const verbose = memoryStreams();
+    await verbose.sink({ verbosity: "verbose" }).handle(session);
+    expect(verbose.stdout).toBe("→ session ready in 800ms\n");
+  });
+
+  it("prints a message of the `log` tool", async () => {
+    await streams.sink().handle(stepEvent("log", "info", { message: "3 invoices filed" }));
+    expect(streams.stdout).toBe("→ 3 invoices filed\n");
+  });
+
+  it("prints the run a call launched, hidden in quiet mode like the call", async () => {
+    const launched = stepEvent("run_launched", "info", {
+      tool_call_id: "toolu_0123456789",
+      runId: "run_child",
+      spaceId: "spc_1",
+      packageId: "@acme/digest",
+    });
+    await streams.sink().handle(launched);
+    expect(streams.stdout).toBe("→ run launched: run_child #23456789\n");
+    const quiet = memoryStreams();
+    await quiet.sink({ verbosity: "quiet" }).handle(launched);
+    expect(quiet.stdout).toBe("");
+  });
+});
+
+describe("createConsoleSink — human mode, other events", () => {
+  let streams: MemoryStreams;
+  beforeEach(() => {
+    streams = memoryStreams();
   });
 
   it("prints run complete on successful finalize", async () => {
-    const sink = streams.sink({});
-    await sink.finalize(emptyResult());
+    await streams.sink().finalize(emptyResult());
     expect(streams.stdout).toContain("run complete");
   });
 
   it("prints failure line when result has error", async () => {
-    const sink = streams.sink({});
-    await sink.finalize({ ...emptyResult(), status: "failed", error: { message: "bad" } });
+    await streams
+      .sink()
+      .finalize({ ...emptyResult(), status: "failed", error: { message: "bad" } });
     expect(streams.stdout).toContain("bad");
     expect(streams.stdout).toContain("failed");
   });
 
   it("formats metric with token counts + cost", async () => {
-    const sink = streams.sink({});
-    await sink.handle({
+    await streams.sink().handle({
       type: "appstrate.metric",
       timestamp: 0,
       runId: RUN_ID,
@@ -470,13 +625,18 @@ describe("createConsoleSink — human mode", () => {
     expect(streams.stdout).toContain("0.0125");
   });
 
-  it("remains silent on unmapped events (no stdout, no stderr)", async () => {
-    const sink = streams.sink({});
+  it("remains silent on events that are not transcript or metric (no stdout, no stderr)", async () => {
+    const sink = streams.sink();
     await sink.handle({
       type: "@my-org/audit.logged",
       timestamp: 0,
       runId: RUN_ID,
       actor: "u_1",
+    } as RunEvent);
+    await sink.handle({
+      type: "api_call.completed",
+      timestamp: 0,
+      runId: RUN_ID,
     } as RunEvent);
     expect(streams.stdout).toBe("");
     expect(streams.stderr).toBe("");
@@ -507,12 +667,14 @@ describe("createConsoleSink — writeStdout injection", () => {
         stderrChunks.push(chunk);
       },
     });
-    await sink.handle(progressEvent("hello"));
+    await sink.handle(assistantText("hello"));
+    await sink.handle(stepEvent("error", "error", { message: "boom" }));
     await sink.finalize(emptyResult());
-    // Exactly two writes, both on the injected stdout writer.
-    expect(captured).toHaveLength(2);
+    // Exactly three writes, all on the injected stdout writer.
+    expect(captured).toHaveLength(3);
     expect(captured[0]!.includes('"hello"')).toBe(true);
-    expect(captured[1]!.includes("appstrate.finalize")).toBe(true);
+    expect(captured[1]!.includes('"boom"')).toBe(true);
+    expect(captured[2]!.includes("appstrate.finalize")).toBe(true);
     expect(stderrChunks.join("")).toBe("");
   });
 
@@ -527,14 +689,14 @@ describe("createConsoleSink — writeStdout injection", () => {
         stderrChunks.push(chunk);
       },
     });
-    await sink.handle(progressEvent("doing stuff"));
+    await sink.handle(assistantText("doing stuff"));
     await sink.finalize(emptyResult());
     expect(captured.join("")).toContain("doing stuff");
     expect(captured.join("")).toContain("run complete");
     expect(stderrChunks.join("")).toBe("");
   });
 
-  it("keeps appstrate.error on stderr (writeStdout is stdout-only)", async () => {
+  it("keeps error steps on stderr (writeStdout is stdout-only)", async () => {
     const captured: string[] = [];
     const stderrChunks: string[] = [];
     const sink = createConsoleSink({
@@ -545,13 +707,7 @@ describe("createConsoleSink — writeStdout injection", () => {
         stderrChunks.push(chunk);
       },
     });
-    await sink.handle({
-      type: "appstrate.error",
-      timestamp: 0,
-      runId: RUN_ID,
-      message: "boom",
-    } as RunEvent);
-    // The stdout writer is stdout-scoped; errors take the stderr writer.
+    await sink.handle(stepEvent("error", "error", { message: "boom" }));
     expect(captured).toHaveLength(0);
     expect(stderrChunks.join("")).toContain("boom");
   });

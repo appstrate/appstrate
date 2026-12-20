@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import type { UIMessage } from "ai";
+import type { TranscriptEntry } from "@appstrate/core/transcript";
 import {
   ATTACHMENT_IMAGE_BUDGET_BYTES,
   REQUEST_BINARY_BUDGET_BYTES,
@@ -12,16 +12,19 @@ import { createTurnPdfInput } from "../src/pi-chat/native-pdf.ts";
 import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
 import { INLINE_IMAGE_BUDGET_BYTES } from "@appstrate/runner-pi";
 
-function user(id: string, ...uris: string[]): UIMessage {
+type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
+
+function user(id: string, ...uris: string[]): UserEntry {
   return {
     id,
+    kind: "message",
     role: "user",
     parts: [
-      { type: "text", text: "regarde" },
-      ...uris.map((url) => ({
+      { type: "text", content: "regarde" },
+      ...uris.map((uri) => ({
         type: "file" as const,
-        url,
-        mediaType: url.endsWith(".pdf") ? "application/pdf" : "image/png",
+        uri,
+        mime_type: uri.endsWith(".pdf") ? "application/pdf" : "image/png",
       })),
     ],
   };
@@ -55,12 +58,8 @@ describe("loadAttachmentImages", () => {
 
   it("expires an image after three subsequent user messages even if all are text only", async () => {
     const image = user("image", "appfile://file_chart");
-    const reply: UIMessage = {
-      id: "reply",
-      role: "assistant",
-      parts: [{ type: "text", text: "OK" }],
-    };
-    const messages = [image, reply, user("text1"), user("text2")];
+    // An answer between them counts for nothing: only the person's messages age an image.
+    const messages = [image, user("text1"), user("text2")];
     const reads: string[] = [];
     const read = async (uri: string) => {
       reads.push(uri);
@@ -122,7 +121,7 @@ describe("readPromptPdfs", () => {
     const uris = ["0.pdf", "0.pdf", "1.pdf", "2.pdf", "3.pdf", "4.pdf"];
     const read: string[] = [];
     const receipts = await readPromptPdfs(
-      user("current", ...uris),
+      user("current", ...uris).parts,
       createTurnPdfInput({ api: "openai-responses" }, { image: true, pdf: true }),
       async (uri) => {
         read.push(uri);
@@ -137,7 +136,7 @@ describe("readPromptPdfs", () => {
   it("reads no PDF when the turn sends none, and tells the model why", async () => {
     const turn = createTurnPdfInput({ api: "openai-responses" }, { image: false, pdf: false });
     const receipts = await readPromptPdfs(
-      user("current", "0.pdf"),
+      user("current", "0.pdf").parts,
       turn,
       async () => {
         throw new Error("must not read");

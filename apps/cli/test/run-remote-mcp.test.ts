@@ -223,7 +223,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
           extensions.unavailable,
           extensions.integrationIds,
         ),
-      );
+      ).systemPrompt;
       expect(prompt).toContain(DOCS);
       expect(prompt).not.toContain("## Unavailable Integrations");
     } finally {
@@ -266,10 +266,20 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
         );
         expect(lines).toHaveLength(1);
         expect(JSON.parse(lines[0]!)).toMatchObject({
-          type: "appstrate.progress",
-          level: "warn",
+          type: "appstrate.transcript.entry",
           runId: "run_test",
-          data: { event: "tool_descriptor_reduced", ...entry },
+          entry: {
+            kind: "step",
+            type: "warning",
+            level: "warn",
+            data: {
+              code: "tool_descriptor_reduced",
+              name: "acme_docs__a",
+              namespace: "acme_docs",
+              original_name: "a",
+              reduced: ["schema_documentation"],
+            },
+          },
         });
       } finally {
         await extensions.close();
@@ -366,10 +376,22 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
         );
         expect(lines.map((line) => JSON.parse(line))).toEqual([
           expect.objectContaining({
-            level: "warn",
-            message:
-              'Tool acme_docs: "b" not exposed (invalid_definition: inputSchema: Invalid input: expected object, received string)',
-            data: { event: "tool_rejected", ...entry },
+            type: "appstrate.transcript.entry",
+            runId: "run_test",
+            entry: {
+              kind: "step",
+              type: "warning",
+              level: "warn",
+              data: {
+                message:
+                  'Tool acme_docs: "b" not exposed (invalid_definition: inputSchema: Invalid input: expected object, received string)',
+                code: "tool_rejected",
+                namespace: entry.namespace,
+                original_name: entry.originalName,
+                reason: entry.reason,
+                detail: entry.detail,
+              },
+            },
           }),
         ]);
       } finally {
@@ -402,7 +424,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
         extensions.unavailable,
         extensions.integrationIds,
       ),
-    );
+    ).systemPrompt;
     expect(prompt).toContain(`- **${DOCS}**: ${UNAVAILABLE_INTEGRATION_REASONS.resolve_error}`);
     expect(prompt).not.toContain(extensions.unavailable[0]!.detail!);
   });
@@ -499,7 +521,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
           extensions.unavailable,
           extensions.integrationIds,
         ),
-      );
+      ).systemPrompt;
       expect(prompt).toContain(`- **${DOCS}**: ${UNAVAILABLE_INTEGRATION_REASONS.unbound}`);
     } finally {
       counting.stop(true);

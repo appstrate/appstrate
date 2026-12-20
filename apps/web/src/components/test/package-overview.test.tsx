@@ -58,7 +58,7 @@ describe("package overview", () => {
   });
   it("renders author-controlled previews without links, images or raw HTML", () => {
     const html = renderToStaticMarkup(
-      <Markdown inert>
+      <Markdown inert prose="prose prose-sm max-w-none">
         {
           '# Instructions\n\n**Verify** [the source](https://source.invalid)\n\n![pixel](https://tracking.invalid/pixel)\n\n<img src="https://tracking.invalid/raw"><script>boom()</script>'
         }

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { Hono, type Handler } from "hono";
-import { setCursorLinkHeader, setSinceLinkHeader } from "../src/pagination-link.ts";
+import { setCursorLinkHeader, setAfterLinkHeader } from "../src/pagination-link.ts";
 
 const ORIGIN = "https://app.example.com";
 
@@ -31,18 +31,18 @@ describe("pagination links", () => {
     );
   });
 
-  it("emits a since link carrying the caller's other params", async () => {
-    const link = await linkFor("/list?level=info&since=3", (c) => {
-      setSinceLinkHeader({ c, publicOrigin: ORIGIN, hasMore: true, lastId: 9 });
+  it("emits an after link carrying the caller's other params", async () => {
+    const link = await linkFor("/list?limit=2&after=3", (c) => {
+      setAfterLinkHeader({ c, publicOrigin: ORIGIN, hasMore: true, lastId: 9 });
       return c.body(null, 204);
     });
-    expect(link).toBe(`<${ORIGIN}/list?level=info&since=9>; rel="next"`);
+    expect(link).toBe(`<${ORIGIN}/list?limit=2&after=9>; rel="next"`);
   });
 
   it("sets no header when no page follows", async () => {
     const link = await linkFor("/list", (c) => {
       setCursorLinkHeader({ c, publicOrigin: ORIGIN, hasMore: false, lastId: "b" });
-      setSinceLinkHeader({ c, publicOrigin: ORIGIN, hasMore: false, lastId: 9 });
+      setAfterLinkHeader({ c, publicOrigin: ORIGIN, hasMore: false, lastId: 9 });
       return c.body(null, 204);
     });
     expect(link).toBeNull();

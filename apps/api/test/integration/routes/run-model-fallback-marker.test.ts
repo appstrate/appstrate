@@ -2,17 +2,18 @@
 
 /**
  * End-to-end: a run whose pinned model no longer loads falls back to a default
- * (`resolveModelCascade`) and says so in `run_logs`. Without the
+ * (`resolveModelCascade`) and says so with a `warning` step. Without the
  * marker the run is indistinguishable from one that ran on the model its
  * agent or schedule was set to.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
-import { runLogs, runs } from "@appstrate/db/schema";
+import { runs } from "@appstrate/db/schema";
+import { warningSteps } from "../../helpers/transcript.ts";
 import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import {
   seedAgent,
@@ -34,7 +35,7 @@ const AGENT = "@modelmark/agent";
 const DEFAULT_LABEL = "Org Default";
 const PINNED_LABEL = "Agent Pin";
 
-describe("run launch — model-fallback marker in run_logs", () => {
+describe("run launch — model-fallback marker in the transcript", () => {
   let ctx: TestContext;
   let pinnedModelId: string;
 
@@ -76,22 +77,20 @@ describe("run launch — model-fallback marker in run_logs", () => {
     });
     expect(res.status).toBe(201);
     const { id } = (await res.json()) as { id: string };
+    // The launch's warnings are stored right after the run's launch message, in the background.
+    await waitForRunPipelineSettled();
     const [run] = await db.select().from(runs).where(eq(runs.id, id));
-    const rows = await db
-      .select()
-      .from(runLogs)
-      .where(and(eq(runLogs.runId, id), eq(runLogs.event, MODEL_FALLBACK_EVENT)));
+    const rows = await warningSteps(id, MODEL_FALLBACK_EVENT);
     return { run: run!, rows };
   }
 
   const fallbackMarker = () => ({
-    platform: true,
-    pinnedModelId,
+    pinned_model_id: pinnedModelId,
     model: DEFAULT_LABEL,
     reason: "pinned_model_unavailable",
   });
 
-  it("records ONE warn run log when the agent's pinned model is switched off", async () => {
+  it("records ONE warn warning step when the agent's pinned model is switched off", async () => {
     await updateOrgModel(ctx.orgId, pinnedModelId, { enabled: false });
 
     const { run, rows } = await launch();

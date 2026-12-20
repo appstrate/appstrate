@@ -900,9 +900,8 @@ const RUN_PRODUCED_FILES_PAGE_LIMIT = 100;
  * A builder rather than a literal because two independent callers issue the
  * exact same request and must keep issuing the SAME one: {@link fetchRunFiles}
  * below (the `run_and_wait` tool result the model reads) and the chat module's
- * run card (`module-chat/src/ui/use-run-log-stream.ts`), which reconciles its
- * log-derived file chips against this authoritative list once the run goes
- * terminal. Two hand-built copies of the query string is how one of them
+ * run block (`module-chat/src/ui/use-run-status.ts`), which reads its file
+ * chips from this list once the run goes terminal. Two hand-built copies of the query string is how one of them
  * quietly starts reading a different set than the other.
  *
  * `purpose=agent_output` narrows but does not decide: the route answers the

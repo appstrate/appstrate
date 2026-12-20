@@ -8,39 +8,20 @@
 import { describe, expect, it } from "bun:test";
 import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { AssistantRuntimeProvider } from "@assistant-ui/react";
-import { useAISDKRuntime } from "@assistant-ui/react-ai-sdk";
 
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";
 import { Thread } from "../src/ui/thread.tsx";
 import { createMessageQueue } from "../src/ui/message-queue.ts";
 import { testHost } from "./test-host.ts";
-
-type ChatHelpers = Parameters<typeof useAISDKRuntime>[0];
+import { ThreadRuntime } from "./thread-fixture.tsx";
 
 function Page({ modelLabel }: { modelLabel?: string }) {
-  const noop = async () => {};
-  const runtime = useAISDKRuntime({
-    id: "chat_1",
-    messages: [],
-    status: "ready",
-    error: undefined,
-    setMessages: () => {},
-    sendMessage: noop,
-    regenerate: noop,
-    stop: noop,
-    resumeStream: noop,
-    addToolResult: noop,
-    addToolOutput: noop,
-    addToolApprovalResponse: noop,
-    clearError: () => {},
-  } satisfies ChatHelpers);
   return (
     <QueryClientProvider client={new QueryClient()}>
       <ChatHostProvider value={{ ...testHost(), modelLabel }}>
-        <AssistantRuntimeProvider runtime={runtime}>
+        <ThreadRuntime messages={[]}>
           <Thread messageQueue={createMessageQueue()} />
-        </AssistantRuntimeProvider>
+        </ThreadRuntime>
       </ChatHostProvider>
     </QueryClientProvider>
   );

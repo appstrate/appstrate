@@ -1029,14 +1029,13 @@ export const CONNECT_LOGIN_TOOL_ERROR_PREFIX = "connect-login: login tool report
 /**
  * One ordered, human-readable line in the integration boot trail. Whoever boots
  * the integrations (and so owns the per-phase timings) formats the message,
- * meant for the run-event pipeline as an `appstrate.progress` breadcrumb so it
- * lands in `run_logs` for dashboard observability. `data` carries the same
+ * meant for the run's transcript as a step, for dashboard observability. `data` carries the same
  * facts in structured form for machine consumers.
  */
 export interface IntegrationBootBreadcrumb {
   /** e.g. `"@appstrate/bun-toolkit: spawn 120ms · connect 70ms · ready"`. */
   message: string;
-  /** Maps to the `run_logs` level on the emitted `appstrate.progress` event. */
+  /** The level of the line. */
   level: "info" | "warn" | "error";
   /** Structured fields (integrationId, durationMs, …) — persisted on the log row. */
   data?: Record<string, unknown>;

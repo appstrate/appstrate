@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Explicit-stop registry: maps an in-flight stream id to the AbortController that
+ * Explicit-stop registry: maps an in-flight turn id to the AbortController that
  * cancels its generation. Disconnect ≠ stop — a client disconnect must NOT abort
  * generation (that was the data-loss bug), so only an explicit stop request
  * (`POST /api/orgs/:orgId/chat/sessions/:id/stop`) reaches here.
@@ -13,19 +13,19 @@
 
 const controllers = new Map<string, AbortController>();
 
-export function registerStopController(streamId: string, controller: AbortController): void {
-  controllers.set(streamId, controller);
+export function registerStopController(turnId: string, controller: AbortController): void {
+  controllers.set(turnId, controller);
 }
 
-export function unregisterStopController(streamId: string): void {
-  controllers.delete(streamId);
+export function unregisterStopController(turnId: string): void {
+  controllers.delete(turnId);
 }
 
-/** Abort the generation for a stream id. Returns false if no active stream matched. */
-export function stopStream(streamId: string): boolean {
-  const controller = controllers.get(streamId);
+/** Abort the generation for a turn id. Returns false if no turn in flight matched. */
+export function stopTurn(turnId: string): boolean {
+  const controller = controllers.get(turnId);
   if (!controller) return false;
   controller.abort();
-  controllers.delete(streamId);
+  controllers.delete(turnId);
   return true;
 }
