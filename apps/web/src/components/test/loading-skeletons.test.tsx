@@ -226,7 +226,9 @@ describe("loading skeletons", () => {
     );
   });
 
-  it("shares the writer's composer shape without waiting for the chat namespace", () => {
+  it("shares the writer's composer shape, the module's disclaimer once its namespace is loaded", async () => {
+    // Loaded here, not assumed absent: another file of the same process may already have loaded it.
+    await i18n.loadNamespaces("chat");
     const qc = new QueryClient();
     qc.setQueryData(["orgs"], [{ id: "org_writer", permissions: ["chat:write"] }]);
     try {
@@ -241,7 +243,7 @@ describe("loading skeletons", () => {
           <ConversationSkeleton
             label={i18n.t("common:loading")}
             placeholder={<Skeleton className="h-4 w-48" />}
-            disclaimer={<Skeleton className="mx-auto my-0.5 h-3 w-64" />}
+            disclaimer={i18n.t("chat:thread.disclaimer")}
           />,
         ),
       );
