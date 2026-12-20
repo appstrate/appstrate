@@ -191,6 +191,36 @@ export async function readTranscriptPage(
   return { data: Array.isArray(body?.data) ? body.data : [], hasMore: body?.hasMore === true };
 }
 
+/** The pages read to find a send whose answer was lost: a bound on a transcript that keeps growing. */
+const RECONCILE_PAGES = 5;
+
+/**
+ * The entries conversation `id` stores after entry `after` (from its start when `null`), read
+ * page by page; empty when the server holds no such conversation.
+ */
+export async function readEntriesAfter(
+  transport: ChatTransport,
+  id: string,
+  after: string | null,
+): Promise<unknown[]> {
+  const entries: unknown[] = [];
+  let cursor = after;
+  for (let read = 0; read < RECONCILE_PAGES; read++) {
+    const query = new URLSearchParams({ limit: String(TRANSCRIPT_PAGE) });
+    if (cursor) query.set("after", cursor);
+    const page = await readTranscriptPage(
+      transport.request,
+      chatPath(transport, `/sessions/${id}/transcript?${query}`),
+    );
+    if (!page) break;
+    entries.push(...page.data);
+    const last = asRecordOrNull(page.data[page.data.length - 1])?.id;
+    if (!page.hasMore || typeof last !== "string") break;
+    cursor = last;
+  }
+  return entries;
+}
+
 /**
  * Where conversation `id`'s transcript is read: its stored pages, then its live stream, which the
  * session cookie alone authorizes (the role preview rides in the query, as on every stream).

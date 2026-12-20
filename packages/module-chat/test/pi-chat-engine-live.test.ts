@@ -24,6 +24,7 @@
 
 import { describe, it, expect, afterAll, afterEach, mock, spyOn } from "bun:test";
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
+import { ChatTurnDeadlineError } from "../src/pi-chat/pi-turn-closure.ts";
 import {
   CHAT_FINAL_STEP_SYSTEM_PROMPT,
   CHAT_MAX_STEPS,
@@ -849,6 +850,32 @@ describe("runPiChat against a stub provider", () => {
       },
       30_000,
     );
+
+    it("closes on the model's error when the turn deadline falls as it fails", async () => {
+      capture.bodies.length = 0;
+      mcpSurface = connectorSurface([]);
+      providerRefusal = () => AUTH_REFUSAL;
+      const deadline = new AbortController();
+      const { entries, outcome } = await runTurn(() => "unused", deadline.signal, undefined, {
+        binding: binding(),
+        // The deadline lands once the error is recorded, before the turn closes.
+        sink: (base) => ({
+          ...base,
+          append: async (entry) => {
+            const id = await base.append(entry);
+            if (entry.kind === "step" && entry.type === "error") {
+              deadline.abort(new ChatTurnDeadlineError(1));
+            }
+            return id;
+          },
+        }),
+      });
+      expect(deadline.signal.aborted).toBe(true);
+      expect(errored(entries)).toBe(true);
+      expect(turnEnd(entries)).toMatchObject({ finish_reason: "error" });
+      expect(outcome.finishReason).toBe("error");
+      expect(stepsOf(entries, "deadline")).toEqual([]);
+    }, 30_000);
   });
 
   const toolPdfData = btoa("%PDF-1.7 connector-only file");

@@ -5,6 +5,7 @@ import {
   chatSourceOf,
   convertChatMessage,
   createChatThread,
+  refusedTurnIdOf,
   replyItems,
   turnEndOf,
   type AssistantThreadMessage,
@@ -93,6 +94,22 @@ describe("createChatThread", () => {
       reason: "error",
       error: refusal as never,
     });
+  });
+
+  it("names the pending turn a refusal belongs to, and no other reply", () => {
+    const messages = threadOf([userEntry("1", "a"), assistantEntry("2", "b"), turnEndEntry("3")], {
+      pending: [
+        {
+          localId: "l1",
+          parts: [{ type: "text", content: "x" }],
+          userEntryId: null,
+          refusal: { status: 429 },
+        },
+      ],
+    });
+    expect(messages.map(({ id }) => id)).toEqual(["1", "reply:1", "l1", "reply:l1"]);
+    expect(messages.map((message) => refusedTurnIdOf(message))).toEqual([null, null, null, "l1"]);
+    expect(refusedTurnIdOf(convertChatMessage(messages[3]!))).toBeNull();
   });
 
   it("draws the reply in flight running, its live message after what it stored", () => {

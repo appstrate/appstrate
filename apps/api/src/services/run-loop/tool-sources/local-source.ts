@@ -26,6 +26,7 @@ import type { ToolSource, ToolSourceDefinition } from "@appstrate/runner-pi";
 import type { ToolSnapshot } from "../../integration-tool-snapshot-reads.ts";
 import { logger } from "../../../lib/logger.ts";
 import { recordRunObservedTools } from "../../run-observed-tools.ts";
+import { untilAborted } from "../../credential-proxy/mcp-over-proxy.ts";
 import {
   SandboxAnswerError,
   SandboxNotReadyError,
@@ -130,7 +131,8 @@ export function localToolSource(input: {
   };
 
   const ready = (async () => {
-    const session = await input.session;
+    // The sandbox's start is not interruptible: a run stopped during it stops waiting here.
+    const session = await untilAborted(input.session, input.signal);
     if (input.required) void session.lost.then((error) => input.onLost(error));
     const deadline = Date.now() + input.readinessDeadlineMs;
     // Each poll, its request and its answer alike, ends at the deadline: a sidecar answering
@@ -160,7 +162,11 @@ export function localToolSource(input: {
       if (entry.state === "failed") {
         throw new Error(entry.error ?? `Integration '${integrationId}' failed to start`);
       }
-      if (entry.state === "ready") break;
+      // The sidecar serves its tools once every integration of the sandbox has settled: an
+      // entry reported `ready` beside one still `starting` is not callable yet.
+      if (entry.state === "ready" && !report.integrations.some((i) => i.state === "starting")) {
+        break;
+      }
       if (Date.now() >= deadline) {
         throw new SandboxNotReadyError(input.run.id, input.readinessDeadlineMs);
       }
@@ -217,7 +223,7 @@ export function localToolSource(input: {
       if (!served.some((d) => d.descriptor.name === name)) {
         throw new Error(`Tool '${name}' is not served`);
       }
-      const session = await input.session;
+      const session = await untilAborted(input.session, input.signal);
       const lost = session.lostError();
       if (lost) throw lost;
       const callSignal = AbortSignal.any([input.signal, ...(signal ? [signal] : [])]);

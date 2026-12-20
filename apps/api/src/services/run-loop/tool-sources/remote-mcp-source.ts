@@ -208,11 +208,50 @@ export function remoteMcpToolSource(input: {
     );
     return session.client;
   };
+  /** Connects `session`, then reads the server's tools on it: the one opening both paths share. */
+  const connectAndList = async (session: Session) => {
+    const client = await connect(session);
+    const listing = await session.operation.guard(
+      listToolPages(client, session.operation.signal, integrationId),
+    );
+    return { client, listing };
+  };
   /** Journals what the session left (a refused handshake included), closes and aborts it. */
   const end = async (session: Session) => {
     await session.client?.close().catch(() => {});
     session.abort.abort();
     session.operation.settle();
+  };
+
+  /** Exposed name → fingerprint of the definition the model was shown. */
+  const exposedFingerprints = new Map<string, string>();
+  /** Exposed name → why the tool is refused for the rest of the run. */
+  const withdrawn = new Map<string, string>();
+  /**
+   * Compares what a reopened session lists with what the run exposed: a tool listed with another
+   * definition, or no longer listed (or listed invalid), is refused from then on. The definitions
+   * announced to the model stay as they were, and a tool first listed now is not served.
+   */
+  const withdrawChanged = (reopened: Awaited<ReturnType<typeof listToolPages>>) => {
+    const now = new Map(reopened.tools.map((tool) => [tool.name, upstreamTool(tool).fingerprint]));
+    for (const [name, upstream] of listed?.upstreamNames ?? []) {
+      if (withdrawn.has(name)) continue;
+      const fingerprint = now.get(upstream);
+      if (fingerprint !== undefined && fingerprint === exposedFingerprints.get(name)) continue;
+      const reason = fingerprint === undefined ? "not_listed" : "definition_changed";
+      withdrawn.set(
+        name,
+        reason === "not_listed"
+          ? `Tool '${name}' is no longer served: the server no longer lists it since the run started.`
+          : `Tool '${name}' is no longer served: its definition changed on the server since the run started.`,
+      );
+      logger.warn("Remote MCP tool withdrawn after a reconnection", {
+        runId: run.id,
+        integrationId,
+        tool: upstream,
+        reason,
+      });
+    }
   };
 
   let session: Session | undefined;
@@ -231,7 +270,8 @@ export function remoteMcpToolSource(input: {
       const next = newSession();
       const disarm = armDeadline(next);
       try {
-        await connect(next);
+        const { listing } = await connectAndList(next);
+        withdrawChanged(listing);
         session = next;
         void end(failed);
         return next;
@@ -274,10 +314,7 @@ export function remoteMcpToolSource(input: {
       const opening = newSession();
       const disarm = armDeadline(opening, remaining());
       try {
-        const client = await connect(opening);
-        const listing = await opening.operation.guard(
-          listToolPages(client, opening.operation.signal, integrationId),
-        );
+        const { listing } = await connectAndList(opening);
         return { opening, listing };
       } catch (err) {
         const refused = failure(opening.operation, err, false);
@@ -317,6 +354,9 @@ export function remoteMcpToolSource(input: {
       trusted: false,
       invalid: listing.invalid,
     });
+    for (const { descriptor, fingerprint } of listed.definitions) {
+      exposedFingerprints.set(descriptor.name, fingerprint);
+    }
     await recordRunObservedTools({
       run: { id: run.id, orgId: run.orgId, runOrigin: run.runOrigin },
       integrationId,
@@ -351,7 +391,14 @@ export function remoteMcpToolSource(input: {
       await ready;
       const upstream = listed?.upstreamNames.get(name);
       if (!session || !upstream) throw new Error(`Tool '${name}' is not served`);
+      const refuseWithdrawn = () => {
+        const why = withdrawn.get(name);
+        if (why) throw new Error(why);
+      };
+      refuseWithdrawn();
       const { operation, client } = await current();
+      // The reopening `current()` awaited may have withdrawn this very tool.
+      refuseWithdrawn();
       try {
         return await operation.guard(
           toolCallOfExchange.run(toolCallId ?? null, () =>

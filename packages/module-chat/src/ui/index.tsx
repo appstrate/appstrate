@@ -96,14 +96,17 @@ import { setSessionAwaitingCreation } from "./session-creation.ts";
 import { storedTranscriptQueryKey } from "./stored-conversation.ts";
 import {
   conversationTranscriptSource,
+  readEntriesAfter,
   selectedOriginSpaceId,
   sendTurn,
   submittedTurnOf,
   turnBody,
   type ConversationCreation,
+  type SubmittedTurn,
 } from "./chat-route.ts";
 import { convertChatMessage, createChatThread, type PendingTurn } from "./chat-thread.ts";
 import { conversationGate } from "./conversation-gate.ts";
+import { LOST_ANSWER, TurnResendProvider, answerWasLost, storedEntryOfTurn } from "./turn-retry.ts";
 import { ConversationReadBanner } from "./conversation-read-banner.tsx";
 import { conversationRunning, useServerSaysIdle } from "./conversation-running.ts";
 import { turnRefusalOf } from "../turn-error.ts";
@@ -555,6 +558,7 @@ const Conversation = memo(function Conversation({
 
   const gate = conversationGate({
     persisted: persistedAtMount,
+    created,
     row: history.isPending ? "pending" : history.data === null ? "missing" : "read",
     transcript: transcript.status,
     entries: transcript.entries.length,
@@ -761,23 +765,46 @@ function ConversationInner({
   const confirmed = useRef(isPersisted);
   useEffect(() => () => setSessionAwaitingCreation(id, false), [id]);
 
-  const onNew = useCallback(
-    async (append: AppendMessage) => {
+  // The turns not accepted yet, by `localId`: what a refused one is sent again with, and the last
+  // entry held when it first went out (a stored copy of it comes after).
+  const sentTurns = useRef(new Map<string, { turn: SubmittedTurn; after: string | null }>());
+  // The turns on their way to the server: one send each at a time.
+  const delivering = useRef(new Set<string>());
+  const getPending = useLatest(pending);
+
+  // The server accepted the turn `localId` as the stored entry `userEntryId`.
+  const accept = useCallback(
+    (localId: string, userEntryId: string, creating: boolean) => {
+      const current = getTransport();
+      sentTurns.current.delete(localId);
+      setPending((previous) =>
+        previous.map((held) =>
+          held.localId === localId ? { ...held, userEntryId, refusal: undefined } : held,
+        ),
+      );
+      setAcceptedEntryId(userEntryId);
+      if (creating && current) {
+        confirmed.current = true;
+        // A reader enabled after an earlier refusal cached "no such conversation".
+        void queryClient.invalidateQueries({ queryKey: sessionQueryKey(current.orgId, id) });
+        void queryClient.invalidateQueries({
+          queryKey: storedTranscriptQueryKey(current.orgId, id),
+        });
+        onCreated();
+      }
+    },
+    [getTransport, queryClient, id, onCreated],
+  );
+
+  // Sends the turn `localId` (already pending), as a fresh send would be computed now. With
+  // `reconcile`, the stored transcript is read first: a send whose answer was lost may be stored.
+  const deliver = useCallback(
+    async (localId: string, turn: SubmittedTurn, reconcile: boolean) => {
       const current = getTransport();
       // A turn needs the organization's route: without the host's transport there is nowhere to send it.
       if (!current) throw new Error("module-chat: a turn was sent before the host's transport");
-      const localId = crypto.randomUUID();
-      const turn = submittedTurnOf(append, localId);
-      const stored = new Set(getEntries().map((entry) => entry.id));
-      // A refused send is retried by a new one, which replaces it.
-      setPending((previous) => [
-        ...previous.filter(
-          (held) =>
-            held.refusal === undefined &&
-            (held.userEntryId === null || !stored.has(held.userEntryId)),
-        ),
-        { localId, parts: turn.parts, userEntryId: null },
-      ]);
+      if (delivering.current.has(localId)) return;
+      delivering.current.add(localId);
       // Every send until one is accepted may be the one that creates the conversation, so the
       // readers wait for its answer each time; the URL adopts the id once.
       const creating = !confirmed.current;
@@ -788,6 +815,25 @@ function ConversationInner({
       }
       setSending(true);
       try {
+        if (reconcile) {
+          const sentAfter = Number(sentTurns.current.get(localId)?.after ?? 0);
+          const known = getEntries();
+          // Neither an entry held before the send, nor one another send was accepted as.
+          const excluded = new Set([
+            ...known.filter((entry) => Number(entry.id) <= sentAfter).map((entry) => entry.id),
+            ...getPending().flatMap((other) => other.userEntryId ?? []),
+          ]);
+          const unseen = await readEntriesAfter(
+            current,
+            id,
+            known.length > 0 ? known[known.length - 1]!.id : null,
+          ).catch(() => []);
+          const storedId = storedEntryOfTurn([...known, ...unseen], turn.parts, excluded);
+          if (storedId !== null) {
+            accept(localId, storedId, creating);
+            return;
+          }
+        }
         const accepted = await sendTurn(
           current,
           turnBody({
@@ -803,27 +849,14 @@ function ConversationInner({
         );
         // The stored file each attachment became, so its chip opens before its entry arrives.
         recordUploadResolutions(accepted.uploads);
-        setPending((previous) =>
-          previous.map((held) =>
-            held.localId === localId ? { ...held, userEntryId: accepted.user_entry_id } : held,
-          ),
-        );
-        setAcceptedEntryId(accepted.user_entry_id);
-        if (creating) {
-          confirmed.current = true;
-          // A reader enabled after an earlier refusal cached "no such conversation".
-          void queryClient.invalidateQueries({ queryKey: sessionQueryKey(current.orgId, id) });
-          void queryClient.invalidateQueries({
-            queryKey: storedTranscriptQueryKey(current.orgId, id),
-          });
-          onCreated();
-        }
+        accept(localId, accepted.user_entry_id, creating);
       } catch (error) {
-        const refusal = turnRefusalOf(error) ?? { status: 0 };
+        const refusal = turnRefusalOf(error) ?? LOST_ANSWER;
         setPending((previous) =>
           previous.map((held) => (held.localId === localId ? { ...held, refusal } : held)),
         );
       } finally {
+        delivering.current.delete(localId);
         setSending(false);
         if (creating) setSessionAwaitingCreation(id, false);
       }
@@ -832,13 +865,53 @@ function ConversationInner({
       id,
       getTransport,
       getEntries,
+      getPending,
+      accept,
       onConversationChange,
-      onCreated,
       getOffersContextAllSpaces,
       takeForTurn,
       getCreation,
-      queryClient,
     ],
+  );
+
+  const onNew = useCallback(
+    async (append: AppendMessage) => {
+      const localId = crypto.randomUUID();
+      const turn = submittedTurnOf(append, localId);
+      const held = getEntries();
+      const stored = new Set(held.map((entry) => entry.id));
+      // A refused send is replaced by the next one the composer sends.
+      for (const refused of getPending()) {
+        if (refused.refusal !== undefined) sentTurns.current.delete(refused.localId);
+      }
+      sentTurns.current.set(localId, { turn, after: held[held.length - 1]?.id ?? null });
+      setPending((previous) => [
+        ...previous.filter(
+          (held) =>
+            held.refusal === undefined &&
+            (held.userEntryId === null || !stored.has(held.userEntryId)),
+        ),
+        { localId, parts: turn.parts, userEntryId: null },
+      ]);
+      await deliver(localId, turn, false);
+    },
+    [getEntries, getPending, deliver],
+  );
+
+  // « Réessayer » on a refused send: the same turn again, under the same message. A send whose
+  // answer was lost is first looked up in the stored transcript.
+  const resend = useCallback(
+    (localId: string) => {
+      const held = sentTurns.current.get(localId);
+      const refused = getPending().find((turn) => turn.localId === localId);
+      if (!held || refused?.refusal === undefined) return;
+      const lost = answerWasLost(refused.refusal);
+      setPending((previous) =>
+        previous.map((turn) => (turn.localId === localId ? { ...turn, refusal: undefined } : turn)),
+      );
+      void deliver(localId, held.turn, lost);
+    },
+    [getPending, deliver],
   );
 
   useEffect(() => {
@@ -896,19 +969,21 @@ function ConversationInner({
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      {/* The same tree with or without the banner: its slot is kept, so the thread never remounts. */}
-      <div className="flex min-h-0 flex-1 flex-col">
-        {transcript.status === "error" ? (
-          <ConversationReadBanner onRetry={transcript.retry} retrying={transcript.retrying} />
-        ) : null}
-        <div className="min-h-0 flex-1">
-          <Thread
-            composerTools={composerTools}
-            initialComposerDraft={initialComposerDraft}
-            messageQueue={messageQueue}
-          />
+      <TurnResendProvider value={resend}>
+        {/* The same tree with or without the banner: its slot is kept, so the thread never remounts. */}
+        <div className="flex min-h-0 flex-1 flex-col">
+          {transcript.status === "error" ? (
+            <ConversationReadBanner onRetry={transcript.retry} retrying={transcript.retrying} />
+          ) : null}
+          <div className="min-h-0 flex-1">
+            <Thread
+              composerTools={composerTools}
+              initialComposerDraft={initialComposerDraft}
+              messageQueue={messageQueue}
+            />
+          </div>
         </div>
-      </div>
+      </TurnResendProvider>
     </AssistantRuntimeProvider>
   );
 }

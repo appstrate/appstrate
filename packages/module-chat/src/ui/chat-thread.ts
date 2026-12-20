@@ -69,6 +69,13 @@ export interface ChatThreadInput {
   running: boolean;
 }
 
+const REFUSED_REPLY_PREFIX = "reply:";
+
+/** The id of the reply that carries the refusal of the pending turn `localId`. */
+function refusedReplyId(localId: string): string {
+  return `${REFUSED_REPLY_PREFIX}${localId}`;
+}
+
 function isTurnEnd(entry: PublicTranscriptEntry): entry is StepEntry {
   return entry.kind === "step" && entry.type === "turn_end";
 }
@@ -121,7 +128,7 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
     messages.push({ id: turn.localId, role: "user", parts: turn.parts });
     if (turn.refusal !== undefined) {
       messages.push({
-        id: `reply:${turn.localId}`,
+        id: refusedReplyId(turn.localId),
         role: "assistant",
         entries: [],
         live: [],
@@ -186,6 +193,18 @@ export function chatSourceOf(message: unknown): ChatThreadMessage | null {
   const [source] = getExternalStoreMessages<ChatThreadMessage>(message as never);
   if (source) return source;
   return "entries" in record || "parts" in record ? (record as unknown as ChatThreadMessage) : null;
+}
+
+/**
+ * The `localId` of the pending turn whose refusal `message` carries (a send the server refused),
+ * or `null` for any other message, a failed accepted turn included.
+ */
+export function refusedTurnIdOf(message: unknown): string | null {
+  const source = chatSourceOf(message);
+  if (source?.role !== "assistant" || source.refusal === undefined) return null;
+  return source.id.startsWith(REFUSED_REPLY_PREFIX)
+    ? source.id.slice(REFUSED_REPLY_PREFIX.length)
+    : null;
 }
 
 /** How the turn behind `message` ended; `null` while it runs, or for a user message. */

@@ -85,11 +85,13 @@ export interface FakeMcpServer {
   requests: { headers: Headers; body: string }[];
   /** Lists the tools in the reverse order from now on (stateless eras: the next request). */
   reverseTools(): void;
+  /** Serves exactly `next` from now on (stateless eras: the next request). */
+  setTools(next: FakeMcpTool[]): void;
   stop(): void;
 }
 
 export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServer {
-  const tools = (opts.tools ?? []).map((tool) => {
+  const build = (tool: FakeMcpTool) => {
     const { result, ...descriptor } =
       typeof tool === "string" ? { name: tool, description: `Tool ${tool}` } : tool;
     return {
@@ -100,7 +102,8 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
       handler: async (args: unknown): Promise<CallToolResult> =>
         result ?? { content: [{ type: "text", text: JSON.stringify(args ?? {}) }] },
     };
-  });
+  };
+  const tools = (opts.tools ?? []).map(build);
   const served = {
     tools,
     ...(opts.pageSize !== undefined ? { pageSize: opts.pageSize } : {}),
@@ -164,6 +167,7 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
     methods,
     requests,
     reverseTools: () => void tools.reverse(),
+    setTools: (next) => void tools.splice(0, tools.length, ...next.map(build)),
     stop: () => http.stop(true),
   };
 }
