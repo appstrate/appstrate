@@ -40,10 +40,11 @@ function recipientFilter(actor: Actor): SQL {
  *    count.
  *
  * `run.ephemeral` is `packages.ephemeral` (chat, playground, direct inline
- * call); a null join (shadow package already gone) is not ephemeral. The
- * recipients are the same either way: what an ephemeral run skips is the
- * automatic fan-out (`recordRunFinished`), not a message its agent chose to
- * send.
+ * call); a null join (shadow package already gone) is not ephemeral.
+ * `run.launchedByChat` is `runs.origin_chat_session_id`: a conversation
+ * launched the run. The recipients are the same either way: what such a run
+ * skips is the automatic fan-out (`recordRunFinished`), not a message its
+ * agent chose to send.
  *
  * Bounded race: a member removed between this read and the insert gets a row
  * they can no longer see (org context refuses a non-member), reaped with the
@@ -60,6 +61,7 @@ export async function resolveRunRecipients(
     agentName: string | null;
     status: RunStatus;
     ephemeral: boolean;
+    launchedByChat: boolean;
   };
   recipients: Actor[];
 } | null> {
@@ -71,6 +73,7 @@ export async function resolveRunRecipients(
       agentName: runs.agentName,
       status: runs.status,
       packageEphemeral: packages.ephemeral,
+      originChatSessionId: runs.originChatSessionId,
     })
     .from(runs)
     .leftJoin(packages, eq(packages.id, runs.packageId))
@@ -89,6 +92,7 @@ export async function resolveRunRecipients(
     agentName: row.agentName,
     status: row.status,
     ephemeral: row.packageEphemeral === true,
+    launchedByChat: row.originChatSessionId !== null,
   };
   if (row.userId) return { run, recipients: [{ type: "user", id: row.userId }] };
   if (row.endUserId) return { run, recipients: [{ type: "end_user", id: row.endUserId }] };
@@ -113,7 +117,10 @@ export async function resolveRunRecipients(
  * a no-op.
  *
  * An ephemeral run records nothing: its result is already in front of the
- * caller, so it is neither unread nor announced.
+ * caller, so it is neither unread nor announced. Neither does a run a
+ * conversation launched, whatever its agent: the conversation shows its
+ * result, live in the turn that waits for it or as the notice the chat posts
+ * when it finishes with no turn generating, and is itself unread then.
  *
  * Best-effort: it runs in a transaction of its own (a savepoint inside the
  * caller's), and a failure is logged, never thrown — it costs a missing unread
@@ -133,7 +140,8 @@ export async function recordRunFinished(
 
 async function writeRunFinished(scope: SpaceScope, runId: string, executor: Tx): Promise<void> {
   const target = await resolveRunRecipients(scope, runId, executor);
-  if (!target || target.run.ephemeral || target.recipients.length === 0) return;
+  if (!target || target.recipients.length === 0) return;
+  if (target.run.ephemeral || target.run.launchedByChat) return;
   await executor
     .insert(runReads)
     .values(
