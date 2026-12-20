@@ -26,9 +26,7 @@ import {
   parseRunUpdateFrame,
   producedFilesFromFileList,
   shouldOpenLiveTail,
-  shouldRaiseSweepDone,
   type ChatRunFile,
-  type SweepRead,
 } from "./run-events.ts";
 import type { RunStatus } from "@appstrate/core/run-status";
 
@@ -48,19 +46,9 @@ interface RunStatusStream {
   producedFiles: ChatRunFile[];
   /** The read held more rows than its page (the route clamps `limit` to 100): the line says so. */
   producedFilesTruncated: boolean;
-  /**
-   * POSITIVE completion signal: `producedFiles` is the run's complete set, so the auto-present
-   * rule may count it (`autoPresentFile`). No evidence, no flag (`shouldRaiseSweepDone`): raised
-   * only when the `/api/files` read answered a list envelope (zero files included) for a terminal
-   * run, by the terminal `run_update` handler, or by the one-shot run read when no live tail opens.
-   * Never inferred from the ABSENCE of a tail: its handshake loses the race against the two GETs
-   * fired in the same tick, so a run answering `success` before its stream connects would read as
-   * settled on a partial set.
-   */
-  sweepDone: boolean;
   /** The caller may not read runs, so nothing above will ever be fetched. */
   runDenied: boolean;
-  /** Re-reads the produced files into `producedFiles` (a file was published); never `sweepDone`. */
+  /** Re-reads the produced files into `producedFiles` (a file was published). */
   refreshFiles: () => void;
 }
 
@@ -107,7 +95,6 @@ export function useRunStatus(
   const [error, setError] = useState<string | undefined>(undefined);
   const [producedFiles, setProducedFiles] = useState<ChatRunFile[]>([]);
   const [producedFilesTruncated, setProducedFilesTruncated] = useState(false);
-  const [sweepDone, setSweepDone] = useState(false);
   const refreshRef = useRef<(() => void) | null>(null);
   const refreshFiles = useCallback(() => refreshRef.current?.(), []);
 
@@ -117,9 +104,7 @@ export function useRunStatus(
   // adjustment. It
   // re-renders before anything is painted, so the previous run's values never
   // reach the screen. Without it a line whose `runId` moves between two real
-  // ids renders run A's chips under run B and can auto-open A's file against
-  // B's terminal status: `sweepDone` has no self-correcting path: nothing resets it
-  // but this adjustment.
+  // ids renders run A's chips, status and timings under run B.
   const [subscribedRunId, setSubscribedRunId] = useState(runId);
   if (subscribedRunId !== runId) {
     setSubscribedRunId(runId);
@@ -130,7 +115,6 @@ export function useRunStatus(
     setError(undefined);
     setProducedFiles([]);
     setProducedFilesTruncated(false);
-    setSweepDone(false);
   }
 
   useEffect(() => {
@@ -143,8 +127,6 @@ export function useRunStatus(
     // below needs to know whether anything else will ever report on this run.
     // NOTE this says the tail is OPENABLE, not that it ever opened — see the
     // `onRefused` fallback for the case where the connection never lands.
-    // A terminal `initialStatus` opts out: nothing more will be emitted, and
-    // the one-shot read below then owns the completion signal.
     const sseUrl = buildRunSseUrl({
       runId,
       orgId,
@@ -156,27 +138,16 @@ export function useRunStatus(
       hasSseContext: !!sseUrl,
     });
 
-    /**
-     * Read the authoritative produced-file set, and report whether the read
-     * produced EVIDENCE: `"ok"` only when the response was 2xx AND the payload
-     * parsed as the list envelope. An envelope listing ZERO files is `"ok"` —
-     * a run that produced nothing is a legitimate, complete answer, and must
-     * not be confused with a 500 or an error body.
-     *
-     * The files themselves are unioned into whatever is already there.
-     */
-    const readProducedFiles = async (): Promise<SweepRead> => {
-      if (!readsFiles) return "failed";
+    const readProducedFiles = async (): Promise<void> => {
+      if (!readsFiles) return;
       try {
         const res = await request(runProducedFilesPath(runId));
         const page = producedFilesFromFileList(await res.json(), runId);
-        if (!page) return "failed";
-        if (cancelled) return "failed";
+        if (!page || cancelled) return;
         if (page.files.length > 0) setProducedFiles((prev) => mergeRunFiles(prev, page.files));
         if (page.hasMore) setProducedFilesTruncated(true);
-        return "ok";
       } catch {
-        return "failed";
+        // ignore — the launch result's files remain
       }
     };
     refreshRef.current = () => void readProducedFiles();
@@ -202,17 +173,8 @@ export function useRunStatus(
         if (run.error) setError((prev) => prev ?? run.error ?? undefined);
         // No live tail will ever open (missing org/space context, or the
         // line mounted on an already-terminal status):
-        // this read is the last word on a terminal run, so it also owns the
-        // completion signal. With a tail, the `run_update` snapshot below owns
-        // it instead — it lands after a strictly larger read.
-        //
-        // The authoritative read is the whole of the evidence here.
-        if (!willTail && isTerminalRunStatus(run.status)) {
-          const producedFileRead = await readProducedFiles();
-          if (!cancelled && shouldRaiseSweepDone({ status: run.status, producedFileRead })) {
-            setSweepDone(true);
-          }
-        }
+        // this read is the last word on a terminal run.
+        if (!willTail && isTerminalRunStatus(run.status)) await readProducedFiles();
       } catch {
         // ignore — SSE remains the source of truth
       }
@@ -246,17 +208,11 @@ export function useRunStatus(
       if (update.error) setError(update.error);
       if (isTerminalRunStatus(update.status) && !swept) {
         swept = true;
-        // The authoritative produced-file read; `sweepDone` is raised only on its evidence
-        // (`shouldRaiseSweepDone` owns that rule).
         void (async () => {
-          let producedFileRead: SweepRead = "not-attempted";
           try {
-            if (!cancelled) producedFileRead = await readProducedFiles();
+            if (!cancelled) await readProducedFiles();
           } finally {
             tail.abort();
-            if (!cancelled && shouldRaiseSweepDone({ status: update.status, producedFileRead })) {
-              setSweepDone(true);
-            }
           }
         })();
       }
@@ -269,13 +225,9 @@ export function useRunStatus(
       // The tail was OPENABLE, not necessarily OPEN. A refusal the server would
       // repeat (a 401, a 403, a proxy answering something other than an event
       // stream) ends it for good: no `run_update` will ever arrive, and the
-      // one-shot run read declined to own the completion signal precisely
+      // one-shot run read declined the produced-file read precisely
       // because `willTail` was true — so without this the line keeps an empty
       // `producedFiles` FOREVER.
-      //
-      // Deliberately does NOT raise `sweepDone`: the chips are real evidence,
-      // "the set is complete" is not — the run may still be in flight, and a
-      // mid-stream count of 1 is not the final count.
       onRefused: () => {
         if (!cancelled) void readProducedFiles();
       },
@@ -303,7 +255,6 @@ export function useRunStatus(
     error,
     producedFiles,
     producedFilesTruncated,
-    sweepDone,
     runDenied: !readsRuns,
     refreshFiles,
   };
