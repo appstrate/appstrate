@@ -143,7 +143,7 @@ export interface McpToolForwardOptions {
   workspace: string;
   emit: RuntimeEventEmitter;
   /** Adapts a call's arguments and result. Default: forwarded verbatim. */
-  plan?: (args: Record<string, unknown>) => Promise<McpToolCallPlan>;
+  plan?: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<McpToolCallPlan>;
   /** How a call is shown in the transcript. */
   present?: ToolPresenter;
 }
@@ -177,7 +177,7 @@ export function mcpToolForwardFactory(opts: McpToolForwardOptions): ExtensionFac
             });
           const args = (params as Record<string, unknown>) ?? {};
           const outcome = await (async () => {
-            const call = opts.plan ? await opts.plan(args) : { args };
+            const call = opts.plan ? await opts.plan(args, signal) : { args };
             if ("error" in call) return call;
             // Requesting progress makes the client's per-call timeout an idle one, restarted by each
             // notification: a long call that reports progress is kept alive within Pi's `signal`.

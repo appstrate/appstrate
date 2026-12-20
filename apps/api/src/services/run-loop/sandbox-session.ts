@@ -222,8 +222,11 @@ export interface SandboxSession {
     params: { name: string; arguments: Record<string, unknown> },
     signal: AbortSignal,
   ): Promise<CallToolResult>;
-  /** `GET /integrations`, waiting up to `waitMs` for a spec still starting. */
-  integrations(waitMs?: number): Promise<SidecarIntegrationsReport>;
+  /**
+   * `GET /integrations`, waiting up to `waitMs` for a spec still starting. `signal` ends the
+   * request and the reading of its answer, in place of the run's.
+   */
+  integrations(waitMs?: number, signal?: AbortSignal): Promise<SidecarIntegrationsReport>;
   /** Settles with the error that ended the sandbox, when its health check stops answering. */
   readonly lost: Promise<SandboxStoppedError>;
   /** The error that ended the sandbox, once it was lost. */
@@ -355,8 +358,11 @@ function sidecarLaunchSpec(
       ? { modelContextWindow: plan.llmConfig.contextWindow }
       : {}),
     ...(plan.llmConfig.maxTokens != null ? { modelMaxTokens: plan.llmConfig.maxTokens } : {}),
-    // A spec's `api_call` is served by the platform (`api-source.ts`), never by the sidecar.
-    integrations: input.specs.map(({ apiCalls: _served, ...spec }) => spec),
+    // A spec's `api_call` is served by the platform (`api-source.ts`), and the tools its manifest
+    // declares are announced by the platform: neither goes to the sidecar.
+    integrations: input.specs.map(
+      ({ apiCalls: _served, declaredTools: _declared, ...spec }) => spec,
+    ),
     namespaces: "given",
   };
 }
@@ -655,9 +661,9 @@ function sandboxSession(o: {
         throw exceeded.signal.aborted ? exceeded.signal.reason : err;
       }
     },
-    async integrations(waitMs = 0) {
+    async integrations(waitMs = 0, signal = o.signal) {
       const wait = Math.max(0, Math.min(Math.trunc(waitMs), SIDECAR_LONG_POLL_MAX_MS));
-      const res = await request(`/integrations?wait_ms=${wait}`, { signal: o.signal });
+      const res = await request(`/integrations?wait_ms=${wait}`, { signal });
       if (!res.ok) {
         const failure = await readSidecarAnswer(
           runId,
@@ -665,7 +671,7 @@ function sandboxSession(o: {
           integrationsFailureSchema,
           "its integrations' failure",
           SIDECAR_FAILURE_MAX_BYTES,
-          o.signal,
+          signal,
         ).catch(() => null);
         throw new Error(
           `The sandbox's integrations did not start: ${failure?.message ?? `status ${res.status}`}`,
@@ -677,7 +683,7 @@ function sandboxSession(o: {
         sidecarIntegrationsReportSchema,
         "its integrations' report",
         o.integrationsReportMaxBytes,
-        o.signal,
+        signal,
       );
     },
     lost,
@@ -1038,22 +1044,24 @@ function byteCap(max: number, path: string): TransformStream<Uint8Array, Uint8Ar
 export type GatewayWorkspacePort = WorkspacePort & Required<Pick<WorkspacePort, "stat">>;
 
 /**
- * The workspace of a sandbox still starting: each operation waits for the session, then goes
- * through its gateway. A sandbox that failed to start fails the operation with its error.
+ * The workspace of a sandbox still starting: each operation waits for the session, or for its own
+ * `signal`, whichever comes first, then goes through the session's gateway. A sandbox that failed
+ * to start fails the operation with its error.
  */
 export function deferredWorkspacePort(
   session: () => Promise<SandboxSession>,
 ): GatewayWorkspacePort {
-  const port = async (): Promise<GatewayWorkspacePort> => {
-    const opened = await session();
+  const port = async (signal?: AbortSignal): Promise<GatewayWorkspacePort> => {
+    const opening = session();
+    const opened = await (signal ? untilAborted(opening, signal) : opening);
     if (!opened.workspace) throw new Error("The run's sandbox has no workspace");
     return opened.workspace;
   };
   return {
-    read: async (path, o) => (await port()).read(path, o),
-    write: async (path, body, o) => (await port()).write(path, body, o),
-    list: async (path, o) => (await port()).list(path, o),
-    stat: async (path, o) => (await port()).stat(path, o),
+    read: async (path, o) => (await port(o?.signal)).read(path, o),
+    write: async (path, body, o) => (await port(o?.signal)).write(path, body, o),
+    list: async (path, o) => (await port(o?.signal)).list(path, o),
+    stat: async (path, o) => (await port(o?.signal)).stat(path, o),
   };
 }
 

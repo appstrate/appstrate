@@ -23,6 +23,7 @@ import { truncateAll, db } from "../../helpers/db.ts";
 import { bindAllConnections } from "../../helpers/bound-connections.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
+import { _setSystemPackagesForTesting } from "../../../src/services/system-packages.ts";
 import {
   localIntegrationManifest,
   type LocalServerSpec,
@@ -166,6 +167,51 @@ describe("resolveIntegrationSpawns — inline local server", () => {
       LOG_LEVEL: "debug",
       REGION: "ca-central",
       API_KEY: "secret-123",
+    });
+  });
+
+  describe("the tools its manifest declares", () => {
+    const SCHEMA = { type: "object", properties: { query: { type: "string" } } };
+    const tools = [{ name: "search", description: "Search", input_schema: SCHEMA }];
+
+    it("announces nothing for an organization's integration, whatever its manifest declares", async () => {
+      await seed(ctx, { tools });
+
+      const specs = await resolve(ctx);
+
+      expect(specs).toHaveLength(1);
+      expect(specs[0]).not.toHaveProperty("declaredTools");
+    });
+
+    it("carries them for a system package", async () => {
+      await seed(ctx, { tools });
+      const restore = _setSystemPackagesForTesting(
+        new Map([
+          [
+            INTEG,
+            {
+              packageId: INTEG,
+              scope: "@pinorg",
+              name: "integ",
+              type: "integration",
+              version: "1.2.0",
+              manifest: {},
+              zipBuffer: Buffer.alloc(0),
+              content: "",
+              files: {},
+            },
+          ],
+        ]),
+      );
+      try {
+        const specs = await resolve(ctx);
+        expect(specs).toHaveLength(1);
+        expect(specs[0]!.declaredTools).toEqual([
+          { name: "search", description: "Search", inputSchema: SCHEMA },
+        ]);
+      } finally {
+        restore();
+      }
     });
   });
 });

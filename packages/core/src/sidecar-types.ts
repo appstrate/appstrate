@@ -656,6 +656,17 @@ export interface IntegrationSpawnSpec {
    */
   toolAllowlist?: readonly string[];
   /**
+   * The tool definitions a `local` integration's manifest declares (`source.server.tools` with an
+   * `input_schema` on every entry), as the server's `tools/list` answers them. Read by the
+   * platform to announce the tools before the sandbox starts; never sent to the sidecar. Absent
+   * when the manifest does not declare every tool's schema.
+   */
+  declaredTools?: ReadonlyArray<{
+    name: string;
+    description?: string;
+    inputSchema: Record<string, unknown>;
+  }>;
+  /**
    * Fingerprints the space or the organization approved, per gated tool: every selected tool holding an approval
    * (declared or not, closed or open catalog), and every selected tool the manifest does not
    * declare on a closed catalog (`allow_undeclared_tools` absent). The sidecar offers such a tool
@@ -823,6 +834,15 @@ export const integrationSpawnSpecSchema = z.object({
   hiddenTools: uris.optional(),
   blockedTools: z.array(observedToolNameSchema).max(OBSERVED_TOOLS_MAX_COUNT).optional(),
   toolAllowlist: uris.optional(),
+  declaredTools: z
+    .array(
+      z.object({
+        name: z.string(),
+        description: z.string().optional(),
+        inputSchema: z.record(z.string(), z.unknown()),
+      }),
+    )
+    .optional(),
   approvedToolFingerprints: z
     .record(
       observedToolNameSchema,

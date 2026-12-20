@@ -30,11 +30,7 @@ import {
 } from "@appstrate/core/mcp-spaces";
 import { canComposeInline, canRunAgents } from "@appstrate/core/permissions";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
-import {
-  CHAT_TURN_DEADLINE_MS,
-  formatTurnBudgetNote,
-  turnBudgetNoteBlock,
-} from "@appstrate/core/chat-turn-metadata";
+import { formatTurnBudgetNote, turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import {
   isLookupTool,
   readToolPresentation,
@@ -704,10 +700,8 @@ function platformToolFactories(
     opts.turnBudget.turn,
   );
   const schemas = new Map(source.announced.map((d) => [d.descriptor.name, d.descriptor]));
-  const factories = toolSourceFactories<PiToolResult>([source], {
+  const { factories } = toolSourceFactories<PiToolResult>([source], {
     loopId: opts.largeResults.id,
-    // Never waited on: the source is ready before the turn's first call.
-    readinessDeadlineMs: CHAT_TURN_DEADLINE_MS,
     // Never asked: the announced definitions are the served ones. Closed all the same.
     verdict: async () => "pending",
     finishResult: (visible, ctx) =>

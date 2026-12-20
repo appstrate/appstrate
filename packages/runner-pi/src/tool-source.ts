@@ -7,7 +7,9 @@
  * which turns sources into Pi tools under rules that hold whatever the source is. The model is
  * given the tools announced before anything started, and that list never changes during the
  * loop; a call waits for the source's real definitions, and is refused when its tool is absent
- * from them or changed into a definition nobody approved.
+ * from them or changed into a definition nobody approved. No tool of the loop runs before every
+ * required source has settled, the harness tools included: a loop whose required source fails to
+ * start acted on nothing.
  */
 
 import {
@@ -46,7 +48,11 @@ export interface ToolSource {
   readonly connection?: { label: string; accountId: string | null };
   /** The definitions announced to the model, known without starting anything. */
   readonly announced: readonly ToolSourceDefinition[];
-  /** Started with the loop: the definitions the source really serves. */
+  /**
+   * Started with the loop: the definitions the source really serves. It settles by itself: the
+   * source bounds its own start, and rejects with its own error when the start fails, runs past
+   * that bound, or the loop's signal aborts. The host sets no deadline of its own over it.
+   */
   readonly ready: Promise<readonly ToolSourceDefinition[]>;
   /**
    * Calls the tool exposed as `name`, for the model's call `toolCallId`. A failure throws a message
@@ -89,8 +95,6 @@ export interface ToolSourceHostOptions<R extends PiToolResult = PiToolResult> {
   loopId: string;
   /** Receives `integration_tool.called` and `.completed`. Absent: they are not emitted. */
   emit?: RuntimeEventEmitter;
-  /** How long a call waits for its source to be ready. */
-  readinessDeadlineMs: number;
   /** Judges a real definition whose fingerprint differs from the announced one. */
   verdict: (source: ToolSource, definition: ToolSourceDefinition) => Promise<ToolDefinitionVerdict>;
   /** Shapes a call's result for the model. */
@@ -100,10 +104,37 @@ export interface ToolSourceHostOptions<R extends PiToolResult = PiToolResult> {
   log: ToolSourceLog;
 }
 
+/** The first required source (in source order) that failed to start, with its own error. */
+export interface RequiredSourceFailure {
+  integrationId: string;
+  error: unknown;
+}
+
+/** What {@link toolSourceFactories} returns. */
+interface ToolSourceFactories {
+  factories: ExtensionFactory[];
+  /**
+   * Settles with the first required source (in source order) that failed to start, or `null` once
+   * every required one is ready; `null` at once when none is required. Never rejects.
+   */
+  required: Promise<RequiredSourceFailure | null>;
+}
+
+/** How a source's start ended. */
 type Readiness =
-  | { state: "pending" }
   | { state: "ready"; real: ReadonlyMap<string, ToolSourceDefinition> }
   | { state: "failed"; error: unknown };
+
+/** `work`'s outcome, or `signal`'s reason once it aborts first. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
 
 /** One source's definition of an exposed tool, and that source's readiness. */
 interface Route {
@@ -120,7 +151,7 @@ interface Route {
 export function toolSourceFactories<R extends PiToolResult = PiToolResult>(
   sources: readonly ToolSource[],
   opts: ToolSourceHostOptions<R>,
-): ExtensionFactory[] {
+): ToolSourceFactories {
   const labels = new Map<string, Set<string>>();
   for (const { integrationId, connection } of sources) {
     if (!connection) continue;
@@ -131,9 +162,11 @@ export function toolSourceFactories<R extends PiToolResult = PiToolResult>(
   const multiplexed = (source: ToolSource) =>
     source.connection !== undefined && labels.get(source.integrationId)!.size > 1;
 
+  const hosts = sources.map((source) => ({ source, host: hostSource(source, opts) }));
+  const required = requiredGate(hosts);
+
   const tools = new Map<string, Route[]>();
-  for (const source of sources) {
-    const host = hostSource(source, opts);
+  for (const { source, host } of hosts) {
     for (const definition of source.announced) {
       const name = definition.descriptor.name;
       const routes = tools.get(name);
@@ -158,9 +191,50 @@ export function toolSourceFactories<R extends PiToolResult = PiToolResult>(
       });
     }
   }
-  return [...tools.values()].map((routes) =>
+  const factories = [...tools.values()].map((routes) =>
     multiplexed(routes[0]!.source) ? selectorTool(routes, opts) : routeTool(routes[0]!, opts),
   );
+  if (sources.some((source) => source.required)) factories.push(requiredGateExtension(required));
+  return { factories, required };
+}
+
+/**
+ * Holds every tool call of the loop, whichever extension registered the tool, until every required
+ * source is ready, and blocks it when one failed to start.
+ */
+function requiredGateExtension(required: Promise<RequiredSourceFailure | null>): ExtensionFactory {
+  return (pi) => {
+    pi.on("tool_call", async (event, ctx) => {
+      const unready = await untilAborted(required, ctx.signal);
+      if (!unready) return undefined;
+      return {
+        block: true,
+        reason:
+          `Tool '${event.toolName}' is unavailable: required integration ` +
+          `'${unready.integrationId}' failed to start (${getErrorMessage(unready.error)}).`,
+      };
+    });
+  };
+}
+
+/**
+ * Settles with the first required source (in source order) that failed to start, or `null` once
+ * every required one is ready: a loop with none required settles at once. It reads the hosts'
+ * own outcomes, so a failure is reported to `onRequiredFailure` once.
+ */
+function requiredGate(
+  hosts: ReadonlyArray<{ source: ToolSource; host: ReturnType<typeof hostSource> }>,
+): Promise<RequiredSourceFailure | null> {
+  return Promise.all(
+    hosts
+      .filter(({ source }) => source.required)
+      .map(async ({ source, host }) => {
+        const outcome = await host.settled;
+        return outcome.state === "failed"
+          ? { integrationId: source.integrationId, error: outcome.error }
+          : null;
+      }),
+  ).then((outcomes) => outcomes.find((outcome) => outcome !== null) ?? null);
 }
 
 /** The Pi tool of one source's definition. */
@@ -234,10 +308,10 @@ function forwardTool<R extends PiToolResult>(
       const { [CONNECTION_PARAM]: _selected, ...rest } = args;
       return route.source.present(descriptor.name, dispatch.selector ? rest : args);
     },
-    plan: async (args) => {
+    plan: async (args, signal) => {
       const route = dispatch.route(args);
       if (typeof route === "string") return { error: route };
-      const refusal = await route.host.refusal(route.definition, dispatch.selector);
+      const refusal = await route.host.refusal(route.definition, dispatch.selector, signal);
       if (refusal !== null) return { error: refusal };
       return {
         args,
@@ -257,22 +331,16 @@ function forwardTool<R extends PiToolResult>(
 /** A source's readiness and drift memory for the loop, and the refusal a call meets. */
 function hostSource(
   source: ToolSource,
-  opts: Pick<
-    ToolSourceHostOptions,
-    "readinessDeadlineMs" | "verdict" | "onRequiredFailure" | "log"
-  >,
+  opts: Pick<ToolSourceHostOptions, "verdict" | "onRequiredFailure" | "log">,
 ) {
   const { integrationId } = source;
-  let readiness: Readiness = { state: "pending" };
-  const settled = source.ready.then(
-    (definitions) => {
-      readiness = {
-        state: "ready",
-        real: new Map(definitions.map((d) => [d.descriptor.name, d])),
-      };
-    },
-    (error: unknown) => {
-      readiness = { state: "failed", error };
+  /** How the source's start ended; never rejects. */
+  const settled: Promise<Readiness> = source.ready.then(
+    (definitions): Readiness => ({
+      state: "ready",
+      real: new Map(definitions.map((d) => [d.descriptor.name, d])),
+    }),
+    (error: unknown): Readiness => {
       if (source.required) opts.onRequiredFailure(source, error);
       else {
         opts.log.warn("integration tool source failed to start", {
@@ -280,6 +348,7 @@ function hostSource(
           error: getErrorMessage(error),
         });
       }
+      return { state: "failed", error };
     },
   );
   const verdicts = new Map<string, Promise<ToolDefinitionVerdict>>();
@@ -296,29 +365,20 @@ function hostSource(
     });
   };
 
-  const awaitReadiness = async (): Promise<void> => {
-    if (readiness.state !== "pending") return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
-      settled,
-      new Promise<void>((resolve) => (timer = setTimeout(resolve, opts.readinessDeadlineMs))),
-    ]);
-    clearTimeout(timer);
-  };
-
   return {
-    /** Why a call of `announced` is refused, or `null` when it goes through. */
-    /** `selected`: the call reached `announced` through a `connection` selector. */
-    async refusal(announced: ToolSourceDefinition, selected = false): Promise<string | null> {
+    settled,
+    /**
+     * Why a call of `announced` is refused, or `null` when it goes through; the call waits for the
+     * source's start, no longer than `signal`. `selected`: the call reached `announced` through a
+     * `connection` selector.
+     */
+    async refusal(
+      announced: ToolSourceDefinition,
+      selected = false,
+      signal?: AbortSignal,
+    ): Promise<string | null> {
       const name = announced.descriptor.name;
-      await awaitReadiness();
-      const state = readiness as Readiness;
-      if (state.state === "pending") {
-        return (
-          `Tool '${name}' is unavailable: integration '${integrationId}' did not start within ` +
-          `${opts.readinessDeadlineMs} ms.`
-        );
-      }
+      const state = await untilAborted(settled, signal);
       if (state.state === "failed") {
         return (
           `Tool '${name}' is unavailable: integration '${integrationId}' failed to start ` +

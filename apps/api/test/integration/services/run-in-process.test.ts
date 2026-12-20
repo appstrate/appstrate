@@ -22,7 +22,7 @@ import {
   type RunArtifactsSummary,
 } from "@appstrate/db/schema";
 import { encrypt } from "@appstrate/connect";
-import { OAUTH_REFRESH_LEAD_MS } from "@appstrate/core/sidecar-types";
+import { OAUTH_REFRESH_LEAD_MS, type IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import { PLATFORM_MODEL_TRANSPORT, PiRunner, type PiRunnerOptions } from "@appstrate/runner-pi";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
@@ -529,6 +529,22 @@ describe("in-process run", () => {
     await launch(runId, buildPlan(), { launchSteps });
     const entries = await runTranscript(runId);
     expect(entries).toEqual(launchSteps);
+  });
+
+  it("stores one runtime_ready step before the first assistant message, with its launch timings", async () => {
+    const runId = await seedPendingRun();
+    model.turns.push({ text: "done" });
+    await launch(runId, buildPlan());
+
+    const entries = await runTranscript(runId);
+    const ready = entries.filter((e) => e.kind === "step" && e.type === "runtime_ready");
+    expect(ready).toHaveLength(1);
+    const data = (ready[0] as { data: Record<string, unknown> }).data;
+    expect(data.total_to_ready_ms).toBeGreaterThanOrEqual(0);
+    expect(data.tool_sources_ms).toBeGreaterThanOrEqual(0);
+    expect(Number(data.total_to_ready_ms)).toBeGreaterThanOrEqual(Number(data.tool_sources_ms));
+    const firstAssistant = entries.findIndex((e) => e.kind === "message" && e.role === "assistant");
+    expect(entries.indexOf(ready[0]!)).toBeLessThan(firstAssistant);
   });
 
   it("writes no usage row of its own on the proxy route: the llm-proxy is the producer", async () => {
@@ -1721,6 +1737,10 @@ describe("a run whose plan holds a local source", () => {
     timeoutBootGraceMs?: number;
     /** The runner gives the run its workspace, holding these files when the sandbox starts. */
     workspace?: Record<string, string>;
+    /** The tool definitions the integration's manifest declares: the model is given them at once. */
+    declaredTools?: IntegrationSpawnSpec["declaredTools"];
+    /** The model is a subscription's: the runner reports its usage on its terminal result. */
+    subscription?: true;
     deps?: InProcessRunDeps;
   }): Promise<{ runId: string; done: Promise<void> }> {
     sandbox = useFakeSandboxBackend(options.tools);
@@ -1751,30 +1771,38 @@ describe("a run whose plan holds a local source", () => {
       .update(packages)
       .set({ draftManifest: manifest })
       .where(and(eq(packages.id, AGENT), eq(packages.orgId, ctx.orgId)));
-    const runId = await seedPendingRun();
-    const done = launch(
-      runId,
-      buildPlan({
-        bundle: buildBundle(manifest, [integration]),
-        ...(options.timeout ? { timeout: options.timeout } : {}),
-        integrations: [
-          {
-            integrationId: LOCAL,
-            namespace: "shell",
-            sourceKind: "local",
-            manifest: { name: LOCAL, version: "1.0.0" },
-            spawnEnv: {},
-            toolAllowlist: ["exec"],
-          },
-        ],
-      }),
-      {
-        ...(options.timeoutBootGraceMs !== undefined
-          ? { timeoutBootGraceMs: options.timeoutBootGraceMs }
-          : {}),
-        deps: { sandboxHealth: { intervalMs: 20 }, ...options.deps },
-      },
-    );
+    const runId = await seedPendingRun(options.subscription ? { inferenceRoute: "sidecar" } : {});
+    const plan = buildPlan({
+      bundle: buildBundle(manifest, [integration]),
+      ...(options.timeout ? { timeout: options.timeout } : {}),
+      integrations: [
+        {
+          integrationId: LOCAL,
+          namespace: "shell",
+          sourceKind: "local",
+          manifest: { name: LOCAL, version: "1.0.0" },
+          spawnEnv: {},
+          toolAllowlist: ["exec"],
+          ...(options.declaredTools ? { declaredTools: options.declaredTools } : {}),
+        },
+      ],
+    });
+    if (options.subscription) {
+      plan.llmConfig = {
+        ...plan.llmConfig,
+        providerId: TEST_OAUTH_PROVIDER_ID,
+        baseUrl: `${model.origin}/v1`,
+        credentialId: "cred_test",
+        credentialSource: "user",
+        payerUserId: ctx.user.id,
+      };
+    }
+    const done = launch(runId, plan, {
+      ...(options.timeoutBootGraceMs !== undefined
+        ? { timeoutBootGraceMs: options.timeoutBootGraceMs }
+        : {}),
+      deps: { sandboxHealth: { intervalMs: 20 }, ...options.deps },
+    });
     return { runId, done };
   }
 
@@ -1967,6 +1995,401 @@ describe("a run whose plan holds a local source", () => {
       ),
     ).toBe(true);
     expect(sandbox!.stops).toEqual([runId]);
+  });
+
+  describe("announced from its manifest, still starting when the model finishes", () => {
+    const EXEC_SCHEMA = { type: "object" as const, properties: { cmd: { type: "string" } } };
+    const declaredTools = [
+      { name: "exec", description: "Run a command", inputSchema: EXEC_SCHEMA },
+    ];
+    const listed = {
+      [LOCAL]: { exec: { description: "Run a command", inputSchema: EXEC_SCHEMA } },
+    };
+    const STARTS_FOR_MS = 600;
+
+    /** `starting` for {@link STARTS_FOR_MS} from now, then what `after` says. */
+    function startingThen(after: { state: "ready" } | { state: "failed"; error: string }) {
+      const since = Date.now();
+      const seen = { readyAt: 0 };
+      return {
+        seen,
+        state: () => {
+          if (Date.now() - since < STARTS_FOR_MS) return { state: "starting" as const };
+          if (after.state === "ready") seen.readyAt ||= Date.now();
+          return after;
+        },
+      };
+    }
+
+    const completedAt = async (runId: string) =>
+      (
+        await db.select({ at: runs.completedAt }).from(runs).where(eq(runs.id, runId))
+      )[0]?.at?.getTime() ?? 0;
+
+    it("succeeds once the required source is ready, its terminal after the sandbox reported", async () => {
+      model.turns.push({ text: "done" });
+      const start = startingThen({ state: "ready" });
+      const { runId, done } = await launchLocal({
+        required: true,
+        declaredTools,
+        tools: { tools: { [LOCAL]: [{ name: "exec" }] }, definitions: listed, state: start.state },
+      });
+      await done;
+
+      expect((await statusOf(runId))?.status).toBe("success");
+      expect(start.seen.readyAt).toBeGreaterThan(0);
+      expect(await completedAt(runId)).toBeGreaterThanOrEqual(start.seen.readyAt);
+      expectReleased(runId);
+    });
+
+    it("fails with the required-integration error when the source fails to start", async () => {
+      model.turns.push({ text: "done" });
+      const start = startingThen({ state: "failed", error: "exec: binary not found" });
+      const { runId, done } = await launchLocal({
+        required: true,
+        declaredTools,
+        tools: { tools: { [LOCAL]: [{ name: "exec" }] }, definitions: listed, state: start.state },
+      });
+      await done;
+
+      const row = await statusOf(runId);
+      expect(row?.status).toBe("failed");
+      expect(JSON.stringify(row?.error)).toContain(
+        `Required integration '${LOCAL}' failed to start`,
+      );
+      expect(JSON.stringify(row?.error)).toContain("exec: binary not found");
+      expectReleased(runId);
+    });
+
+    it("turns the success of a loop that ended before the source failed into the failure, keeping the usage", async () => {
+      model.turns.push({ text: "done" });
+      // The source starts until the runner hands its terminal result to the sink: the failure
+      // is reported while the host waits for the required source in `finalize`.
+      let finalizing = false;
+      class Gated extends PiRunner {
+        override run(...[ctx]: Parameters<PiRunner["run"]>) {
+          return super.run({
+            ...ctx,
+            eventSink: {
+              ...ctx.eventSink,
+              finalize: (result) => {
+                finalizing = true;
+                return ctx.eventSink.finalize(result);
+              },
+            },
+          });
+        }
+      }
+      const { runId, done } = await launchLocal({
+        required: true,
+        declaredTools,
+        subscription: true,
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          definitions: listed,
+          state: () =>
+            finalizing
+              ? { state: "failed", error: "exec: binary not found" }
+              : { state: "starting" },
+        },
+        deps: { createRunner: (options) => new Gated(options) },
+      });
+      // Every status the run row shows from the launch on.
+      const statuses = new Set<string>();
+      let finished = false;
+      const watch = (async () => {
+        while (!finished) {
+          const status = (await statusOf(runId))?.status;
+          if (status) statuses.add(status);
+          await Bun.sleep(2);
+        }
+      })();
+      await done;
+      finished = true;
+      await watch;
+
+      const [row] = await db
+        .select({ status: runs.status, error: runs.error, usage: runs.tokenUsage })
+        .from(runs)
+        .where(eq(runs.id, runId));
+      expect(finalizing).toBe(true);
+      expect(row?.status).toBe("failed");
+      expect(statuses.has("success")).toBe(false);
+      expect(JSON.stringify(row?.error)).toContain(
+        `Required integration '${LOCAL}' failed to start`,
+      );
+      expect(JSON.stringify(row?.error)).toContain("exec: binary not found");
+      // The usage the model calls were metered with stays on the failed run.
+      expect(row?.usage).toMatchObject({ input_tokens: 100, output_tokens: 10 });
+      expectReleased(runId);
+    });
+
+    it("leaves the terminal to the stop when it lands while the host waits for a required source", async () => {
+      model.turns.push({ text: "done" });
+      let finalizing = false;
+      class Gated extends PiRunner {
+        override run(...[ctx]: Parameters<PiRunner["run"]>) {
+          return super.run({
+            ...ctx,
+            eventSink: {
+              ...ctx.eventSink,
+              finalize: (result) => {
+                finalizing = true;
+                return ctx.eventSink.finalize(result);
+              },
+            },
+          });
+        }
+      }
+      const { runId, done } = await launchLocal({
+        required: true,
+        declaredTools,
+        // The source never leaves `starting` within the readiness window.
+        timeoutBootGraceMs: 20_000,
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          definitions: listed,
+          state: () => ({ state: "starting" }),
+        },
+        deps: { createRunner: (options) => new Gated(options) },
+      });
+      await seen(() => finalizing, "the runner's finalize");
+      abortRun(runId);
+      await done;
+
+      // Not the required-integration failure: the stop owns the terminal, as for any loop it ends.
+      const row = await statusOf(runId);
+      expect(row?.status).not.toBe("failed");
+      expect(JSON.stringify(row?.error ?? null)).not.toContain("Required integration");
+      expectReleased(runId);
+    });
+
+    /** A runner that tells when its loop has ended and the run's closing has begun. */
+    function closingRunner() {
+      let finalizing = false;
+      class Closing extends PiRunner {
+        override run(...[ctx]: Parameters<PiRunner["run"]>) {
+          return super.run({
+            ...ctx,
+            eventSink: {
+              ...ctx.eventSink,
+              finalize: (result) => {
+                finalizing = true;
+                return ctx.eventSink.finalize(result);
+              },
+            },
+          });
+        }
+      }
+      return {
+        createRunner: (options: PiRunnerOptions) => new Closing(options),
+        reached: () => finalizing,
+      };
+    }
+
+    it("ends cancelled when the stop lands while the optional workspace is still opening at the output sweep", async () => {
+      model.turns.push({ text: "done" });
+      const closing = closingRunner();
+      let releaseStart!: () => void;
+      const holdStart = new Promise<void>((resolve) => {
+        releaseStart = resolve;
+      });
+      const { runId, done } = await launchLocal({
+        required: false,
+        workspace: {},
+        declaredTools,
+        tools: { tools: { [LOCAL]: [{ name: "exec" }] }, definitions: listed, holdStart },
+        deps: { createRunner: closing.createRunner },
+      });
+      try {
+        await seen(closing.reached, "the runner's finalize");
+        // The sweep is waiting for the workspace of a sandbox that has not opened.
+        await Bun.sleep(75);
+        expect((await statusOf(runId))?.status).toBe("running");
+        // The cancel answers once the loop has stopped.
+        const cancel = Promise.resolve(
+          getTestApp().request(`/api/runs/${runId}/cancel`, {
+            method: "POST",
+            headers: authHeaders(ctx),
+          }),
+        );
+        await Bun.sleep(25);
+        releaseStart();
+        const response = await cancel;
+        await done;
+
+        expect(response.status).toBe(200);
+        expect((await statusOf(runId))?.status).toBe("cancelled");
+      } finally {
+        releaseStart();
+        await done;
+      }
+    });
+
+    it("ends timeout when the deadline lands while the optional workspace is still opening at the output sweep", async () => {
+      model.turns.push({ text: "done" });
+      const closing = closingRunner();
+      let releaseStart!: () => void;
+      const holdStart = new Promise<void>((resolve) => {
+        releaseStart = resolve;
+      });
+      const { runId, done } = await launchLocal({
+        required: false,
+        workspace: {},
+        timeout: 1,
+        timeoutBootGraceMs: 0,
+        declaredTools,
+        tools: { tools: { [LOCAL]: [{ name: "exec" }] }, definitions: listed, holdStart },
+        deps: { createRunner: closing.createRunner },
+      });
+      try {
+        await seen(closing.reached, "the runner's finalize");
+        await Bun.sleep(1_200);
+        releaseStart();
+        await done;
+
+        expect((await statusOf(runId))?.status).toBe("timeout");
+      } finally {
+        releaseStart();
+        await done;
+      }
+    });
+
+    it("waits for a source still starting when the call is made, within the source's own readiness window", async () => {
+      model.turns.push(
+        { toolCall: { name: "shell__exec", args: { cmd: "ls" } } },
+        { text: "done" },
+      );
+      let releaseStart!: () => void;
+      const holdStart = new Promise<void>((resolve) => {
+        releaseStart = resolve;
+      });
+      let openedAt = 0;
+      const { runId, done } = await launchLocal({
+        required: true,
+        timeoutBootGraceMs: 600,
+        declaredTools,
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          definitions: listed,
+          holdStart,
+          // Starting for 370 ms after the session opened.
+          state: () => (Date.now() - openedAt < 370 ? { state: "starting" } : { state: "ready" }),
+        },
+      });
+      try {
+        await seen(() => model.requests.length > 0, "the model's first request");
+        // The call has been waiting longer than the readiness window when the sandbox opens.
+        await Bun.sleep(430);
+        openedAt = Date.now();
+        releaseStart();
+        await done;
+
+        expect((await statusOf(runId))?.status).toBe("success");
+        expect(sandbox!.calls).toHaveLength(1);
+      } finally {
+        releaseStart();
+        await done;
+      }
+    });
+
+    it("does not publish a file while a required integration is starting", async () => {
+      model.turns.push(
+        { toolCall: { name: "publish_file", args: { path: "inputs/example.txt" } } },
+        { text: "done" },
+      );
+      const started = Date.now();
+      const { runId, done } = await launchLocal({
+        required: true,
+        workspace: { "inputs/example.txt": "fixture" },
+        declaredTools,
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          definitions: listed,
+          state: () =>
+            Date.now() - started < 700
+              ? { state: "starting" }
+              : { state: "failed", error: "binary not found" },
+        },
+      });
+      await done;
+      const stored = await db
+        .select({ name: files.name })
+        .from(files)
+        .where(eq(files.runId, runId));
+      const published = (await runTranscript(runId)).filter(
+        (e) => e.kind === "step" && e.type === "file_published",
+      );
+
+      expect((await statusOf(runId))?.status).toBe("failed");
+      expect(stored).toHaveLength(0);
+      expect(published).toHaveLength(0);
+    });
+
+    it("refuses a delayed integration report arriving after the readiness deadline", async () => {
+      model.turns.push(
+        { toolCall: { name: "shell__exec", args: { cmd: "ls" } } },
+        { text: "done" },
+      );
+      const { runId, done } = await launchLocal({
+        required: true,
+        timeoutBootGraceMs: 100,
+        declaredTools,
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          definitions: listed,
+          intercept: async (_req, url) => {
+            if (url.pathname === "/integrations") await Bun.sleep(450);
+            return undefined;
+          },
+        },
+      });
+      await done;
+
+      expect((await statusOf(runId))?.status).toBe("failed");
+      expect(sandbox!.calls).toHaveLength(0);
+    });
+
+    it("does not wait for an optional source", async () => {
+      model.turns.push({ text: "done" });
+      // The source stays `starting` for the whole run: only an optional source lets it end.
+      const { runId, done } = await launchLocal({
+        required: false,
+        declaredTools,
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          definitions: listed,
+          state: () => ({ state: "starting" }),
+        },
+      });
+      await done;
+
+      expect((await statusOf(runId))?.status).toBe("success");
+      expectReleased(runId);
+    });
+
+    it("records the time its tool sources took to open before the first model request", async () => {
+      model.turns.push({ text: "done" });
+      const since = Date.now();
+      const { runId, done } = await launchLocal({
+        required: true,
+        tools: {
+          tools: { [LOCAL]: [{ name: "exec" }] },
+          state: () => (Date.now() - since < 300 ? { state: "starting" } : { state: "ready" }),
+        },
+      });
+      await done;
+
+      const ready = (await runTranscript(runId)).filter(
+        (e) => e.kind === "step" && e.type === "runtime_ready",
+      ) as Array<{ data: Record<string, number> }>;
+      expect(ready).toHaveLength(1);
+      // The model's first request waits for the sandbox: the source took its start to open.
+      expect(ready[0]!.data.tool_sources_ms).toBeGreaterThanOrEqual(250);
+      expect(ready[0]!.data.total_to_ready_ms).toBeGreaterThanOrEqual(
+        ready[0]!.data.tool_sources_ms!,
+      );
+    });
   });
 
   it("closes the call and stops the sandbox when the run is cancelled during a tool call", async () => {
@@ -2229,7 +2652,8 @@ describe("a run whose plan holds a local source", () => {
     const { runId, done } = await launchLocal({
       required: true,
       timeout: 2,
-      timeoutBootGraceMs: 0,
+      // The source's readiness bound: the sidecar's report arrives well within it.
+      timeoutBootGraceMs: 500,
       tools: {
         tools: {
           [LOCAL]: [

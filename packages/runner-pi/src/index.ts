@@ -95,6 +95,7 @@ export { integrationOf } from "./tool-integration.ts";
 
 export {
   toolSourceFactories,
+  type RequiredSourceFailure,
   type ToolDefinitionVerdict,
   type ToolSource,
   type ToolSourceDefinition,

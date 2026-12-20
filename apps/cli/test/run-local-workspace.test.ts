@@ -28,7 +28,7 @@ const LOCAL_TOOL = "@acme/local-tool";
 const SANDBOX_MANIFEST = (await Bun.file(
   path.resolve(
     import.meta.dir,
-    "../../../scripts/system-packages/integration-sandbox-1.0.0/manifest.json",
+    "../../../scripts/system-packages/integration-sandbox-1.0.1/manifest.json",
   ),
 ).json()) as Record<string, unknown>;
 

@@ -22,6 +22,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as pi from "@earendil-works/pi-coding-agent";
+import { getDeclaredLocalToolDefinitions } from "@appstrate/core/integration";
+import { toolDefinitionFingerprint, type Tool } from "@appstrate/mcp-transport";
 
 const SOURCES = join(import.meta.dir, "..", "system-packages");
 const packageDir = (await readdir(SOURCES))
@@ -109,13 +111,22 @@ describe("tools/list", () => {
     }
   });
 
-  it("is what the manifest declares, tool for tool", async () => {
+  // The platform announces the model's tools from the manifest before the sandbox starts, and a
+  // listing whose fingerprint differs from the declared one is judged as drift. When this fails,
+  // the Pi SDK changed a description or a schema: regenerate the `source.server.tools` entries
+  // from `tools/list` (`name`, `description`, `input_schema` = `inputSchema`) and bump the
+  // package version (directory name and `version`).
+  it("is what the manifest declares, tool for tool, down to the fingerprint", async () => {
     const response = await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" });
-    const tools = (response as { result: { tools: { name: string; description: string }[] } })
-      .result.tools;
-    expect(manifest.source.server.tools).toEqual(
-      tools.map(({ name, description }) => ({ name, description })),
-    );
+    const tools = (response as { result: { tools: Tool[] } }).result.tools;
+    const declared = getDeclaredLocalToolDefinitions(manifest);
+    expect(declared).not.toBeNull();
+    expect(declared!.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
+    for (const [index, tool] of tools.entries()) {
+      expect(toolDefinitionFingerprint(declared![index] as Tool)).toBe(
+        toolDefinitionFingerprint(tool),
+      );
+    }
     expect(manifest.default_tools).toEqual([...SANDBOX_TOOL_NAMES]);
   });
 });

@@ -20,6 +20,7 @@ import { runCallGate } from "@appstrate/runner-pi/large-result";
 import {
   toolSourceFactories,
   type ExtensionFactory,
+  type RequiredSourceFailure,
   type RuntimeEventEmitter,
   type ToolDefinitionVerdict,
   type ToolSource,
@@ -97,6 +98,15 @@ export interface RunToolSources {
   toolNames: ReadonlySet<string>;
   /** The definitions announced to the model, by the integration serving each. */
   announced: ReadonlyArray<{ integrationId: string; definition: ToolSourceDefinition }>;
+  /**
+   * The one promise every tool of the loop and the run's close wait on: it resolves once every
+   * required source has settled, `null` when all became ready, else the first (in source order)
+   * that failed, with its own error. Needs no timer: a source's `ready` ends by
+   * itself, a local one at its readiness deadline (`SandboxNotReadyError`) or when its sandbox
+   * fails to open, a remote one at its connect deadline, the others being ready already; the run's
+   * own timeout aborts what is left. Never rejects.
+   */
+  readonly required: Promise<RequiredSourceFailure | null>;
   /** Closes the remote sessions and releases the run's cookie jars. Idempotent. */
   close(): Promise<void>;
 }
@@ -171,7 +181,7 @@ async function openSources(
         readinessDeadlineMs: input.sandboxReadinessMs ?? input.connectDeadlineMs,
         onLost: (error) => input.onRequiredFailure(spec.integrationId, error),
       });
-      if (source.announcedFromSnapshot !== null) {
+      if (source.announcedBeforeStart !== null) {
         opened.hosted.push({ spec, source });
         return opened;
       }
@@ -213,7 +223,7 @@ async function openSources(
       ...(served ? { servedWithoutConnection: served } : {}),
     });
     remotes.push(source);
-    if (source.announcedFromSnapshot !== null) {
+    if (source.announcedBeforeStart !== null) {
       opened.hosted.push({ spec, source });
       return opened;
     }
@@ -298,12 +308,11 @@ async function openSources(
     string,
     (definition: ToolSourceDefinition) => Promise<ToolDefinitionVerdict>
   >();
-  const factories = toolSourceFactories(
+  const { factories, required } = toolSourceFactories(
     hosted.map((h) => h.source),
     {
       loopId: host.id,
       emit: input.emit,
-      readinessDeadlineMs: input.connectDeadlineMs,
       verdict: (source, definition) => {
         let judge = verdicts.get(source.integrationId);
         if (!judge) {
@@ -328,6 +337,7 @@ async function openSources(
     announced: hosted.flatMap(({ source }) =>
       source.announced.map((definition) => ({ integrationId: source.integrationId, definition })),
     ),
+    required,
     close: () =>
       (closed ??= Promise.all(remotes.map((r) => r.close())).then(() => cookies.clear())),
   };
@@ -346,10 +356,11 @@ function dropConnectionParamConflicts(
     const bound = hosted.filter((h) => h.spec.integrationId === integrationId && h.spec.connection);
     const first = bound[0]?.spec.connection!.label;
     if (!bound.some((h) => h.spec.connection!.label !== first)) continue;
-    // A snapshot's definitions are not the server's: its real listing is judged per call.
+    // Definitions announced before the source starts are not the server's: its real listing is
+    // judged per call.
     const conflicting = bound
       .filter(
-        (h) => !("announcedFromSnapshot" in h.source) || h.source.announcedFromSnapshot === null,
+        (h) => !("announcedBeforeStart" in h.source) || h.source.announcedBeforeStart === null,
       )
       .flatMap((h) => h.source.announced)
       .find((definition) => declaresConnectionParam(definition.descriptor));
