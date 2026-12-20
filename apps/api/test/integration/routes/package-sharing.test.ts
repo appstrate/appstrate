@@ -25,7 +25,7 @@
  */
 
 import { asRecord } from "@appstrate/core/safe-json";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { and, desc, eq, ne } from "drizzle-orm";
 import {
   auditEvents,
@@ -61,11 +61,9 @@ import {
   loseVersionArchive,
 } from "../../helpers/seed.ts";
 import {
-  createFakeOrchestrator,
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
 import { buildMinimalZip, uploadPackageZip } from "../../../src/services/package-storage.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { runs } from "@appstrate/db/schema";
@@ -287,16 +285,6 @@ async function setRestrictCopy(value: boolean): Promise<void> {
     })
     .where(eq(organizations.id, ctx.orgId));
 }
-
-// One run launches (the positive control of the execution gate), so the
-// orchestrator is the inert one rather than Docker.
-beforeAll(() => {
-  _setOrchestratorForTesting(createFakeOrchestrator());
-});
-
-afterAll(() => {
-  _setOrchestratorForTesting(null);
-});
 
 beforeEach(async () => {
   await truncateAll();

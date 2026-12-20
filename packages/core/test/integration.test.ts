@@ -60,7 +60,13 @@ import {
   PLATFORM_INTEGRATION_ID,
   selectsPlatformLog,
   isRuntimeBoundIntegration,
+  providesWorkspace,
+  isPartOfRun,
   findRuntimeBinding,
+  findWorkspaceMountCollisions,
+  declaresSizedRunner,
+  requestsProxyNetwork,
+  RUNNER_META_KEY,
   getIntegrationSourceKind,
   getRemoteSource,
 } from "../src/integration.ts";
@@ -3389,6 +3395,137 @@ describe("runtime binding (_meta dev.appstrate/platform)", () => {
       },
     ]);
     expect(findRuntimeBinding(baseManifest())).toEqual([]);
+  });
+});
+
+describe("findWorkspaceMountCollisions", () => {
+  const withMount = (mount: unknown, files: Record<string, unknown> = {}) => ({
+    name: "@acme/tool",
+    source: { kind: "local" },
+    auths: { main: { type: "api_key", delivery: { files } } },
+    _meta: { "dev.appstrate/workspace": { mount, access: "rw" } },
+  });
+
+  it("refuses a mount over one of the manifest's own credential files, naming both", () => {
+    const issues = findWorkspaceMountCollisions(
+      withMount("/srv/acme", { "/srv/acme/token": { value: "{$credential.token}" } }),
+    );
+    expect(issues).toEqual([
+      {
+        path: ["_meta", "dev.appstrate/workspace", "mount"],
+        message: expect.stringContaining('workspace mount "/srv/acme" overlaps "/srv/acme/token"'),
+      },
+    ]);
+  });
+
+  it("refuses a mount over a path the sidecar writes or a system path", () => {
+    for (const mount of ["/tmp", "/bundle", "/run/secrets", "/home/runner", "/opt"]) {
+      expect(findWorkspaceMountCollisions(withMount(mount)), mount).toHaveLength(1);
+    }
+  });
+
+  it("finds nothing for a clear mount, no mount, or a declaration the schema refuses", () => {
+    expect(
+      findWorkspaceMountCollisions(withMount("/workspace", { "/srv/k": { value: "x" } })),
+    ).toEqual([]);
+    expect(findWorkspaceMountCollisions({ name: "@acme/tool" })).toEqual([]);
+    expect(findWorkspaceMountCollisions(withMount("relative"))).toEqual([]);
+    expect(findWorkspaceMountCollisions(null)).toEqual([]);
+  });
+});
+
+describe("providesWorkspace / isPartOfRun", () => {
+  const workspace = { mount: "/workspace", access: "rw" };
+  const sandbox = (meta: Record<string, unknown> = {}) =>
+    ({
+      name: "@acme/box",
+      source: { kind: "local" },
+      _meta: {
+        "dev.appstrate/workspace": workspace,
+        "dev.appstrate/runner": { sized: true },
+        ...meta,
+      },
+    }) as Record<string, unknown>;
+
+  it("is true for a runner that mounts the workspace and takes the run's size", () => {
+    expect(providesWorkspace(sandbox())).toBe(true);
+    expect(isPartOfRun(sandbox())).toBe(true);
+  });
+
+  it("is false for a runner that only mounts the workspace to act on it", () => {
+    const gitClient = { _meta: { "dev.appstrate/workspace": workspace } };
+    expect(providesWorkspace(gitClient)).toBe(false);
+    expect(isPartOfRun(gitClient)).toBe(false);
+  });
+
+  it("is false without the workspace mount or with a malformed runner declaration", () => {
+    expect(providesWorkspace({ _meta: { "dev.appstrate/runner": { sized: true } } })).toBe(false);
+    expect(providesWorkspace(sandbox({ "dev.appstrate/workspace": null }))).toBe(false);
+    expect(providesWorkspace(sandbox({ "dev.appstrate/runner": { sized: "yes" } }))).toBe(false);
+    expect(providesWorkspace(sandbox({ "dev.appstrate/runner": [] }))).toBe(false);
+    expect(providesWorkspace(null)).toBe(false);
+    expect(providesWorkspace({ _meta: "x" })).toBe(false);
+  });
+
+  it("is false for a workspace declaration the mount parser refuses", () => {
+    for (const declaration of [
+      true,
+      "rw",
+      [],
+      { mount: "relative/dir", access: "rw" },
+      { mount: "/proc/self", access: "rw" },
+      { mount: "/workspace/../etc", access: "rw" },
+      { mount: "/workspace", access: "write" },
+      { mount: "", access: "rw" },
+    ]) {
+      expect(providesWorkspace(sandbox({ "dev.appstrate/workspace": declaration }))).toBe(false);
+    }
+    // The parser's default mount is a workspace.
+    expect(providesWorkspace(sandbox({ "dev.appstrate/workspace": {} }))).toBe(true);
+  });
+
+  it("isPartOfRun also covers the integrations bound to the runtime", () => {
+    expect(isPartOfRun(baseManifest({ _meta: { [PLATFORM_META_KEY]: {} } }))).toBe(true);
+    expect(isPartOfRun(baseManifest())).toBe(false);
+  });
+});
+
+describe("declaresSizedRunner / requestsProxyNetwork", () => {
+  const withRunner = (runner: unknown) => baseManifest({ _meta: { [RUNNER_META_KEY]: runner } });
+
+  it("reads sized: true and nothing else", () => {
+    expect(declaresSizedRunner(withRunner({ sized: true }))).toBe(true);
+    expect(declaresSizedRunner(withRunner({ sized: "yes" }))).toBe(false);
+    expect(declaresSizedRunner(withRunner({}))).toBe(false);
+    expect(declaresSizedRunner(withRunner([]))).toBe(false);
+    expect(declaresSizedRunner(baseManifest())).toBe(false);
+    expect(declaresSizedRunner(null)).toBe(false);
+  });
+
+  it("reads network: proxy and nothing else", () => {
+    expect(requestsProxyNetwork(withRunner({ network: "proxy" }))).toBe(true);
+    expect(requestsProxyNetwork(withRunner({ network: "host" }))).toBe(false);
+    expect(requestsProxyNetwork(withRunner({ network: true }))).toBe(false);
+    expect(requestsProxyNetwork(withRunner({ sized: true }))).toBe(false);
+    expect(requestsProxyNetwork(withRunner(null))).toBe(false);
+    expect(requestsProxyNetwork({ _meta: "x" })).toBe(false);
+  });
+
+  it("findRuntimeBinding refuses a network or a size request on the write path", () => {
+    const reserved = (key: string) => ({
+      path: ["_meta", RUNNER_META_KEY, key],
+      message: `_meta["${RUNNER_META_KEY}"].${key} is reserved for system packages`,
+    });
+    expect(findRuntimeBinding(withRunner({ network: "proxy" }))).toEqual([reserved("network")]);
+    // A value the runtime ignores is still refused: the key itself is reserved.
+    expect(findRuntimeBinding(withRunner({ network: "host" }))).toEqual([reserved("network")]);
+    expect(findRuntimeBinding(withRunner({ sized: true }))).toEqual([reserved("sized")]);
+    expect(findRuntimeBinding(withRunner({ sized: false }))).toEqual([reserved("sized")]);
+    expect(findRuntimeBinding(withRunner({ sized: true, network: "proxy" }))).toEqual([
+      reserved("network"),
+      reserved("sized"),
+    ]);
+    expect(findRuntimeBinding(withRunner({}))).toEqual([]);
   });
 });
 

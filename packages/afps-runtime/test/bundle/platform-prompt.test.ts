@@ -22,7 +22,7 @@ describe("renderPlatformPrompt", () => {
     expect(out).toContain("Ephemeral container");
   });
 
-  it("advertises the pre-installed Python data libraries in the agent image (#628)", () => {
+  it("advertises the pre-installed Python data libraries in the pi runner image (#628)", () => {
     const out = renderPlatformPrompt({
       template: "TEMPLATE",
       context: ctx(),
@@ -33,7 +33,7 @@ describe("renderPlatformPrompt", () => {
     expect(out).toContain("run `pip install` before the first import");
   });
 
-  it("advertises the baked shell tools in the agent image", () => {
+  it("advertises the baked shell tools in the pi runner image", () => {
     const out = renderPlatformPrompt({
       template: "TEMPLATE",
       context: ctx(),
@@ -42,7 +42,7 @@ describe("renderPlatformPrompt", () => {
     expect(out).toContain("`file`, `zip`, `unzip`, `git` and `curl` are installed");
   });
 
-  it("advertises the baked poppler PDF tools in the agent image (#1653)", () => {
+  it("advertises the baked poppler PDF tools in the pi runner image (#1653)", () => {
     const out = renderPlatformPrompt({
       template: "TEMPLATE",
       context: ctx(),
@@ -53,23 +53,113 @@ describe("renderPlatformPrompt", () => {
     );
   });
 
-  it("names no image tool where the run does not execute in the agent image", () => {
+  it("names no image tool where the run does not execute in the pi runner image", () => {
     const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() });
     expect(out).not.toContain("**Python**");
     expect(out).not.toContain("**PDF tools**");
     expect(out).not.toContain("**Shell tools**");
   });
 
-  it("names only tools the agent image installs", async () => {
-    const dockerfile = await Bun.file(
-      `${import.meta.dir}/../../../../runtime-pi/Dockerfile`,
-    ).text();
-    expect(dockerfile).toMatch(
-      /pip install [^\n]*\bopenpyxl pandas requests pypdf2 pypdf pyyaml beautifulsoup4\b/,
-    );
-    for (const pkg of ["poppler-utils", "file", "zip", "git", "curl"]) {
-      expect(dockerfile).toMatch(new RegExp(`^\\s+${pkg} \\\\$`, "m"));
+  describe("names only tools the pi runner image installs", () => {
+    const RUNNER_DIR = `${import.meta.dir}/../../../../sandbox/runners/pi`;
+
+    /**
+     * Where each tool the prompt names comes from in the image: an Alpine
+     * package or a venv package `agent-tools.sh` installs, or the Alpine base
+     * image's busybox. A tool the prompt starts naming must be added here.
+     */
+    const PROVIDERS: Record<string, { apk: string } | { pip: string } | { busybox: true }> = {
+      python3: { apk: "python3" },
+      "pip install": { apk: "py3-pip" },
+      openpyxl: { pip: "openpyxl" },
+      pandas: { pip: "pandas" },
+      requests: { pip: "requests" },
+      pypdf: { pip: "pypdf" },
+      PyPDF2: { pip: "pypdf2" },
+      yaml: { pip: "pyyaml" },
+      bs4: { pip: "beautifulsoup4" },
+      pdftotext: { apk: "poppler-utils" },
+      pdfinfo: { apk: "poppler-utils" },
+      pdftoppm: { apk: "poppler-utils" },
+      pdfimages: { apk: "poppler-utils" },
+      file: { apk: "file" },
+      zip: { apk: "zip" },
+      unzip: { busybox: true },
+      git: { apk: "git" },
+      curl: { apk: "curl" },
+    };
+
+    /** The words of every `<command>` line of `script`, its `\\` continuation lines included. */
+    function commandWords(script: string, command: string): Set<string> {
+      const words = new Set<string>();
+      for (const match of script.matchAll(new RegExp(`${command}((?:.*\\\\\n)*.*)`, "g"))) {
+        for (const word of match[1]!.split(/[\s\\\\]+/)) {
+          if (word && !word.startsWith("-")) words.add(word);
+        }
+      }
+      return words;
     }
+
+    /** The tools the image-bound bullets name, each with what its provider lacks; empty when all are installed. */
+    function unmetClaims(script: string, dockerfile: string): string[] {
+      const prompt = renderPlatformPrompt({
+        template: "T",
+        context: ctx(),
+        runsInAgentImage: true,
+      });
+      const bullets = prompt
+        .split("\n")
+        .filter((line) => /^- \*\*(Python|PDF tools|Shell tools)\*\*/.test(line));
+      expect(bullets).toHaveLength(3);
+      const claims = new Set(
+        bullets.flatMap((b) => [...b.matchAll(/`([^`]+)`/g)].map((m) => m[1]!)),
+      );
+      const apk = commandWords(script, "apk add");
+      const pip = commandWords(script, "/opt/agent-venv/bin/pip install");
+      const alpineBase = /^ARG RUNTIME_IMAGE=\S+-alpine$/m.test(dockerfile);
+      const unmet: string[] = [];
+      for (const claim of claims) {
+        const provider = PROVIDERS[claim];
+        if (!provider) unmet.push(`${claim}: no provider known`);
+        else if ("apk" in provider && !apk.has(provider.apk))
+          unmet.push(`${claim}: apk ${provider.apk}`);
+        else if ("pip" in provider && !pip.has(provider.pip))
+          unmet.push(`${claim}: pip ${provider.pip}`);
+        else if ("busybox" in provider && !alpineBase) unmet.push(`${claim}: busybox`);
+      }
+      return unmet;
+    }
+
+    const read = async () => ({
+      script: await Bun.file(`${RUNNER_DIR}/agent-tools.sh`).text(),
+      dockerfile: await Bun.file(`${RUNNER_DIR}/Dockerfile`).text(),
+    });
+
+    it("installs every tool the prompt names", async () => {
+      const { script, dockerfile } = await read();
+      expect(dockerfile).toContain("RUN /tmp/agent-tools.sh");
+      expect(unmetClaims(script, dockerfile)).toEqual([]);
+    });
+
+    it("fails once the script drops a package a claim needs", async () => {
+      const { script, dockerfile } = await read();
+      const needed = new Set(
+        Object.values(PROVIDERS).flatMap((p) => ("apk" in p ? [p.apk] : "pip" in p ? [p.pip] : [])),
+      );
+      for (const pkg of needed) {
+        // Out of the command lines only: the comments name the packages too.
+        const dropped = script
+          .split("\n")
+          .map((line) =>
+            line.startsWith("#") ? line : line.replace(new RegExp(`(?<=\\s)${pkg}(?=\\s|$)`), ""),
+          )
+          .join("\n");
+        expect(dropped).not.toBe(script);
+        expect(unmetClaims(dropped, dockerfile).join("; ")).toContain(pkg);
+      }
+      const notAlpine = dockerfile.replace(/(?<=ARG RUNTIME_IMAGE=\S+)-alpine$/m, "-debian");
+      expect(unmetClaims(script, notAlpine)).toEqual(["unzip: busybox"]);
+    });
   });
 
   it("emits a Communication section forbidding free-text replies to the user", () => {

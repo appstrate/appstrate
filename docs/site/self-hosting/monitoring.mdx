@@ -19,11 +19,11 @@ curl http://localhost:3000/health
 
 The endpoint needs no authentication. The response has `status`, `version`, `uptime_ms` and a `checks` object:
 
-| Check      | Healthy when                                                                     | Counts toward `status`                        |
-| ---------- | -------------------------------------------------------------------------------- | --------------------------------------------- |
-| `database` | A `SELECT 1` succeeds (`latency_ms` reports the time)                            | Yes: a failure makes `status` `unhealthy`     |
-| `agents`   | The run orchestrator has initialized (retried in the background after a failure) | Yes: until then `status` is `degraded`        |
-| `realtime` | The live-stream fan-out behind SSE is installed                                  | No, it is advisory and never changes `status` |
+| Check      | Healthy when                                                                                         | Counts toward `status`                        |
+| ---------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `database` | A `SELECT 1` succeeds (`latency_ms` reports the time)                                                | Yes: a failure makes `status` `unhealthy`     |
+| `agents`   | The sandbox backend has initialized (retried in the background after a failure); at once without one | Yes: until then `status` is `degraded`        |
+| `realtime` | The live-stream fan-out behind SSE is installed                                                      | No, it is advisory and never changes `status` |
 
 The HTTP status is `503` when `status` is `unhealthy` and `200` otherwise, so a `degraded` platform still answers `200`. While the server is still starting, `/health` answers `503` with `status: "starting"` and a `Retry-After: 1` header, and every other path answers a `503` problem document with the code `starting`. That gate lifts once the platform is serving, before its run capacity is ready. Until then, `/health` answers `200` with `checks.agents` and `status` at `degraded`, and every launch that starts a container (agent runs, inline runs, a connect login that starts a sidecar, but not remote runs) answers a `503` problem document with the code `run_capacity_starting` and a `Retry-After: 5` header, with no run created. The rest of the API answers. Once shutdown begins (`SIGTERM`), `/health` answers `503` with `status: "draining"` and a `Retry-After: 5` header for the rest of the process's life: in-flight runs still finish there, but every other write answers `503` `shutting_down` with `Connection: close`, so a load balancer should send new traffic to another replica.
 
@@ -101,7 +101,6 @@ To check that it worked, look for the boot log line `OpenTelemetry observability
 | `appstrate.run.context`     | Building the run context                                                                                |
 | `appstrate.run.create`      | Creating the run record                                                                                 |
 | `appstrate.run.execute`     | The background execution of the run                                                                     |
-| `appstrate.run.container`   | The sandbox lifecycle. The container's outbound events nest under this span                             |
 | `appstrate.run.finalize`    | Moving the run to its terminal status                                                                   |
 
 Server spans carry the standard HTTP attributes: method, `url.path`, `url.scheme`, `server.address`, `client.address` (the client IP, honoring `TRUST_PROXY`), `http.route` and `http.response.status_code`. A `5xx` marks the span as an error and sets `error.type`. A request that matches no route is named with the method alone, so a scanner cannot create unbounded span names, and the raw path stays in `url.path`. Streaming responses (SSE) carry `appstrate.response.streaming=true`, and their span ends when the headers are sent, so its duration is time to first byte, not the stream lifetime. Run spans carry the run id as `appstrate.run.id`, and the launch spans also carry the organization id as `appstrate.org.id`.
@@ -116,7 +115,6 @@ Durations are in seconds. Counter names carry no `_total` suffix (a Prometheus e
 | ------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `appstrate.run.duration`                                | histogram        | Run duration from launch to terminal status, by `status`                                                                             |
 | `appstrate.run.terminal`                                | counter          | Runs reaching a terminal status, by `status` and `error_code`. The failure-rate source                                               |
-| `appstrate.run.container_spawn`                         | histogram        | Time to provision the sandbox. Failures carry `error.type` (`boundary`, `workload`, `other`)                                         |
 | `appstrate.llm.latency`                                 | histogram        | Upstream model call latency at the platform's LLM proxy, by `api_shape` and `http.response.status_code`. Failures carry `error.type` |
 | `appstrate.scheduler.queue_depth`                       | observable gauge | Pending jobs in the run scheduler queue                                                                                              |
 | `appstrate.process.anomaly`                             | counter          | Async errors that escaped every request handler, by `kind`                                                                           |
@@ -131,11 +129,11 @@ Durations are in seconds. Counter names carry no `_total` suffix (a Prometheus e
 
 The `error_code` label of `appstrate.run.terminal` is limited to `timeout`, `manifest_invalid` and `provider_unauthorized`. Any other code is reported as `other`, and no code as `none`, so a runner cannot inflate the label set. A non-zero rate of `appstrate.process.anomaly` under normal load means a new unhandled error escaped, not a healthy steady state.
 
-Useful starting points: run latency percentiles from `appstrate.run.duration`, the failure rate from `appstrate.run.terminal` filtered on `status`, cold start from `appstrate.run.container_spawn`, and scheduler backlog from `appstrate.scheduler.queue_depth`. Database latency is already in `/health` as `checks.database.latency_ms`.
+Useful starting points: run latency percentiles from `appstrate.run.duration`, the failure rate from `appstrate.run.terminal` filtered on `status`, and scheduler backlog from `appstrate.scheduler.queue_depth`. Database latency is already in `/health` as `checks.database.latency_ms`.
 
 ### Trace propagation and trust
 
-The spans form one trace from the API request, through the run, to the sandbox: the platform forwards `appstrate.run.container` as the parent of the container's outbound events, so they nest under it.
+The spans form one trace from the API request through the run: `appstrate.run.execute` is parented from the trace of the request that launched it.
 
 An inbound `traceparent` header is **not trusted by default**. On a public API, an unauthenticated caller could otherwise splice your spans into a trace of their choosing. With `OTEL_TRUST_INCOMING_TRACE` off, each request starts a fresh root span, and run traces stay inside the platform's own trace. Set `OTEL_TRUST_INCOMING_TRACE=true` only when the platform sits behind a trusted gateway that sets or strips `traceparent` for external callers.
 

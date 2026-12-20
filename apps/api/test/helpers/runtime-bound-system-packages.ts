@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { join } from "node:path";
-import { isRuntimeBoundIntegration } from "@appstrate/core/integration";
+import { isPartOfRun } from "@appstrate/core/integration";
 import { loadSystemPackages, type SystemPackageEntry } from "@appstrate/core/system-packages";
 import {
   _setSystemPackagesForTesting,
@@ -12,18 +12,16 @@ const SYSTEM_PACKAGES_DIR = join(import.meta.dir, "../../../../system-packages")
 
 let shipped: Promise<SystemPackageEntry[]> | null = null;
 
-/** The shipped archives of the integrations bound to the runtime, read once per process. */
+/** The shipped archives of the integrations that are part of the run, read once per process. */
 function loadRuntimeBoundEntries(): Promise<SystemPackageEntry[]> {
   shipped ??= loadSystemPackages(SYSTEM_PACKAGES_DIR).then(({ packages }) =>
-    packages.filter(
-      (entry) => entry.type === "integration" && isRuntimeBoundIntegration(entry.manifest),
-    ),
+    packages.filter((entry) => entry.type === "integration" && isPartOfRun(entry.manifest)),
   );
   return shipped;
 }
 
 /**
- * Give the test app the system integrations bound to the runtime, as `boot()`
+ * Give the test app the system integrations that are part of the run, as `boot()`
  * gives production: the registry entry (activation without a space row) and
  * the `packages` / `package_versions` rows the run's dependency resolution
  * reads. A default inline manifest declares `@appstrate/platform`, so every

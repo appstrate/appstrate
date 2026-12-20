@@ -69,33 +69,6 @@ describe("extractTokenIdentity hook", () => {
     expect(codex?.hooks?.extractTokenIdentity?.("not.a.jwt")).toBeNull();
     expect(codex?.hooks?.extractTokenIdentity?.("a.b.c.d")).toBeNull();
   });
-
-  it("buildApiKeyPlaceholder returns a synthetic JWT carrying only chatgpt_account_id", () => {
-    const token = encodeJwt({
-      "https://api.openai.com/auth": { chatgpt_account_id: "acct-1234" },
-    });
-    const codex = codexModule.modelProviders?.()[0];
-    const placeholder = codex?.hooks?.buildApiKeyPlaceholder?.(token);
-    expect(placeholder).toBeTruthy();
-    const parts = placeholder!.split(".");
-    expect(parts).toHaveLength(3);
-    expect(parts[2]).toBe("placeholder");
-    const payload = JSON.parse(
-      Buffer.from(
-        parts[1]!.replace(/-/g, "+").replace(/_/g, "/") +
-          "=".repeat((4 - (parts[1]!.length % 4)) % 4),
-        "base64",
-      ).toString("utf-8"),
-    ) as Record<string, unknown>;
-    const auth = payload["https://api.openai.com/auth"] as Record<string, unknown>;
-    expect(auth.chatgpt_account_id).toBe("acct-1234");
-  });
-
-  it("buildApiKeyPlaceholder returns null when accountId can't be decoded", () => {
-    const codex = codexModule.modelProviders?.()[0];
-    expect(codex?.hooks?.buildApiKeyPlaceholder?.("not.a.jwt")).toBeNull();
-    expect(codex?.hooks?.buildApiKeyPlaceholder?.(encodeJwt({}))).toBeNull();
-  });
 });
 
 describe("validateCredential hook", () => {

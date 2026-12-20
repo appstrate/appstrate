@@ -29,11 +29,11 @@
 #   curl -fsSL https://get.appstrate.dev | bash -s -- --tier 2
 #   # Firecracker execution backend (microVMs) on this KVM host:
 #   curl -fsSL https://get.appstrate.dev | bash -s -- --tier 3 \
-#     --run-adapter firecracker --host-ip 10.0.0.5
+#     --sandbox-adapter firecracker --host-ip 10.0.0.5
 #   # ...or paired with a remote runner daemon:
-#   #   --run-adapter firecracker --runner-url http://10.0.0.9:3100 --runner-token <token>
+#   #   --sandbox-adapter firecracker --runner-url http://10.0.0.9:3100 --runner-token <token>
 #
-# All `appstrate install` flags (including --run-adapter / --runner-url /
+# All `appstrate install` flags (including --sandbox-adapter / --runner-url /
 # --runner-token / --host-ip) pass straight through this wrapper.
 #
 # Env overrides:

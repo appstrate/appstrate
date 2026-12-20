@@ -70,13 +70,13 @@ appstrate install --tier 0 --dir ~/demo-appstrate
 
 **Flags**
 
-| Flag             | Values                | Description                                                                                                                                                                                                                                           |
-| ---------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-t`, `--tier`   | `0\|1\|2\|3`          | Skip the interactive tier prompt.                                                                                                                                                                                                                     |
-| `-d`, `--dir`    | path                  | Install directory (default: `~/appstrate`).                                                                                                                                                                                                           |
-| `--run-adapter`  | `docker\|firecracker` | Agent execution backend (default `docker`). `firecracker` runs each agent in a microVM on a KVM host running the appstrate-runner daemon; Docker tiers only. Also `APPSTRATE_RUN_ADAPTER`. Writes `RUN_ADAPTER` / `MODULES` / `FIRECRACKER_RUNNER_*`. |
-| `--runner-url`   | url                   | Firecracker (remote): URL of an existing appstrate-runner daemon, e.g. `http://10.0.0.9:3100`. Implies the remote topology.                                                                                                                           |
-| `--runner-token` | token                 | Firecracker: shared bearer token for the runner daemon (default: generate one).                                                                                                                                                                       |
+| Flag                | Values                | Description                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-t`, `--tier`      | `0\|1\|2\|3`          | Skip the interactive tier prompt.                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `-d`, `--dir`       | path                  | Install directory (default: `~/appstrate`).                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `--sandbox-adapter` | `docker\|firecracker` | Sandbox backend (default `docker`), written as `SANDBOX_ADAPTER` on every Docker tier. `firecracker` starts each run's sandbox in a microVM on a KVM host running the appstrate-runner daemon, and also writes `MODULES` / `FIRECRACKER_RUNNER_*`. On tier 0 only an explicit `docker` is written (with no flag tier 0 has no backend and runs only agents with no local source); `firecracker` is refused there. Also `APPSTRATE_SANDBOX_ADAPTER`. |
+| `--runner-url`      | url                   | Firecracker (remote): URL of an existing appstrate-runner daemon, e.g. `http://10.0.0.9:3100`. Implies the remote topology.                                                                                                                                                                                                                                                                                                                         |
+| `--runner-token`    | token                 | Firecracker: shared bearer token for the runner daemon (default: generate one).                                                                                                                                                                                                                                                                                                                                                                     |
 
 **Tiers**
 
@@ -244,6 +244,8 @@ Diagnoses the local install: detects every `appstrate` on `$PATH`, deduplicates 
 appstrate doctor                      # human-readable report
 appstrate doctor --json               # machine-readable (for scripts / CI)
 ```
+
+With a local Docker-tier install it also reports the sandbox backend its `.env` names in `SANDBOX_ADAPTER`. None is a state, not an error: the instance then runs only agents with no local source, and refuses at launch a run that needs a sandbox.
 
 If a dual install is detected (e.g. curl-installed binary shadowed by a Bun-global one), the runtime warns once per realpath set; ack persisted at `~/.config/appstrate/dual-install-ack.json` re-arms whenever the set changes. Override with `APPSTRATE_FORCE_DUAL=1` to silence non-interactively.
 
@@ -765,6 +767,8 @@ Execute an agent. The shape of the target picks the execution mode:
 
 `--local` and `--remote` are mutually exclusive.
 
+A local run works in a temporary workspace with Pi's own terminal and file tools, under their unprefixed names (`bash`, `read`, `write`, `edit`, `grep`, `find`, `ls`). An integration that gives the run its workspace, such as `@appstrate/sandbox`, is therefore served by those tools: an agent that requires it runs locally, and the integration is never reported unavailable. On the platform the same tools are prefixed by the integration (`appstrate_sandbox__bash`, …) and run in the run's sandbox.
+
 ```sh
 # Run the latest version of an agent active in the pinned space
 appstrate run @scope/triage
@@ -879,7 +883,7 @@ A run executed on the instance (`--remote`, the default for a package id) involv
 
 ### `appstrate runner`
 
-Install and manage the **Firecracker runner daemon** (`appstrate-runner`) on a KVM host. The daemon owns the privileged surface — KVM, TAP devices, nftables — and boots one microVM per run; the containerized platform stays a thin HTTP client (`RUN_ADAPTER=firecracker`, `FIRECRACKER_RUNNER_URL`/`_TOKEN`). This is the same control-plane / host-daemon split AWS, Fly.io, and E2B use. Architecture: [`../../docs/architecture/FIRECRACKER.md`](../../docs/architecture/FIRECRACKER.md).
+Install and manage the **Firecracker runner daemon** (`appstrate-runner`) on a KVM host. The daemon owns the privileged surface — KVM, TAP devices, nftables — and boots one microVM per run; the containerized platform stays a thin HTTP client (`SANDBOX_ADAPTER=firecracker`, `FIRECRACKER_RUNNER_URL`/`_TOKEN`). This is the same control-plane / host-daemon split AWS, Fly.io, and E2B use. Architecture: [`../../docs/architecture/FIRECRACKER.md`](../../docs/architecture/FIRECRACKER.md).
 
 Runs on a Linux KVM host (not macOS). Requires `/dev/kvm` and root (systemd).
 
@@ -903,7 +907,7 @@ appstrate runner logs -f                                        # journalctl -u 
 | `--host`         | Daemon bind address (default: `0.0.0.0`).                                             |
 | `-y`, `--yes`    | Skip prompts (requires `--platform-url`).                                             |
 
-Point the platform at the daemon by setting `RUN_ADAPTER=firecracker`, adding `firecracker` to `MODULES`, and exporting `FIRECRACKER_RUNNER_URL` / `FIRECRACKER_RUNNER_TOKEN` — or pass `--run-adapter firecracker` to `appstrate install`, which writes these for you.
+Point the platform at the daemon by setting `SANDBOX_ADAPTER=firecracker`, adding `firecracker` to `MODULES`, and exporting `FIRECRACKER_RUNNER_URL` / `FIRECRACKER_RUNNER_TOKEN` — or pass `--sandbox-adapter firecracker` to `appstrate install`, which writes these for you.
 
 ## Profiles
 

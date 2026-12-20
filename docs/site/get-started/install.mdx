@@ -17,7 +17,7 @@ This downloads the `appstrate` CLI binary for your OS and architecture, verifies
 
 Then it depends on where you run it:
 
-- **In an interactive terminal**, the script stops after installing the CLI and tells you to run `appstrate install`. That command asks for the tier and the install directory, for another port only when the default one is taken, and, on Docker tiers, for an optional bootstrap email, the public URL and the agent execution backend (Docker, or Firecracker on a KVM host).
+- **In an interactive terminal**, the script stops after installing the CLI and tells you to run `appstrate install`. That command asks for the tier and the install directory, for another port only when the default one is taken, and, on Docker tiers, for an optional bootstrap email, the public URL and the sandbox backend (Docker, or Firecracker on a KVM host).
 - **Unattended** (you pass `--yes`, `CI=true` is set, or stdout is not a terminal), it goes on to run `appstrate install --yes` with the defaults below.
 
 ```bash
@@ -27,14 +27,16 @@ curl -fsSL https://get.appstrate.dev | bash -s -- --yes --tier 1 --dir ~/apps/ap
 
 With `--yes` the tier is **Tier 2** (PostgreSQL + Redis) when Docker is reachable and **Tier 0** otherwise. The flags are those of [`appstrate install`](/using-appstrate/cli). `minisign` must be installed to verify the download. The script offers to install it with your package manager, and does so without asking when unattended.
 
-| Tier | Host needs                                                                                        | Services                   | Storage            |
-| ---- | ------------------------------------------------------------------------------------------------- | -------------------------- | ------------------ |
-| 0    | Bun 1.4.2 or later (the installer fetches Bun if it is missing, but does not check its version)   | None (PGlite in-process)   | Filesystem         |
-| 1    | Docker Engine 20+ with Compose v2 (not checked by the installer), and access to the Docker socket | PostgreSQL                 | Filesystem         |
-| 2    | Same as Tier 1                                                                                    | PostgreSQL + Redis         | Filesystem         |
-| 3    | Same as Tier 1                                                                                    | PostgreSQL + Redis + MinIO | S3 (bundled MinIO) |
+| Tier | Host needs                                                                                            | Services                   | Storage            |
+| ---- | ----------------------------------------------------------------------------------------------------- | -------------------------- | ------------------ |
+| 0    | Bun 1.4.2 or later (the installer fetches Bun if it is missing, but does not check its version)       | None (PGlite in-process)   | Filesystem         |
+| 1    | Docker Engine 29.7.1+ with Compose v2 (not checked by the installer), and access to the Docker socket | PostgreSQL                 | Filesystem         |
+| 2    | Same as Tier 1                                                                                        | PostgreSQL + Redis         | Filesystem         |
+| 3    | Same as Tier 1                                                                                        | PostgreSQL + Redis + MinIO | S3 (bundled MinIO) |
 
-Tier 2 is the recommended single-node production stack. The Docker tiers need at least 4 GB of available RAM, and every agent run is a separate container with its own limits, so size the host for your expected concurrency. See [Progressive Infrastructure](/self-hosting/progressive-infrastructure) for what each tier adds.
+The Docker sandbox backend (`SANDBOX_ADAPTER=docker`, the installer's default on the Docker tiers and an explicit choice on Tier 0) needs Docker Engine 29.7.1 or newer: an engine older than 29.7 writes an archive entry through a link out of its destination and 29.7.0 refuses that write, and the platform refuses to initialise the backend on either, so runs that execute code or use a local-source integration cannot start and the container reports itself unhealthy, which an orchestrator that gates a deployment on health counts as a failed deployment. Check `docker version` before you install or upgrade. Without that backend, the Docker tiers' services run on Docker Engine 20 or newer.
+
+Tier 2 is the recommended single-node production stack. The Docker tiers need at least 4 GB of available RAM, and every run that needs a sandbox starts its own containers with their own limits, so size the host for your expected concurrency. See [Progressive Infrastructure](/self-hosting/progressive-infrastructure) for what each tier adds.
 
 </Tab>
 

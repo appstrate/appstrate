@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ServedWithoutConnection } from "./integration-connection-resolver.ts";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import type { AppstrateRunPlan, FileReference } from "./run-launcher/types.ts";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
@@ -38,8 +39,7 @@ import type {
 } from "./integration-service.ts";
 import type { ResolvedConnectionMap, RunIntegrationUnbound } from "@appstrate/core/integration";
 import type { ModelCost } from "@appstrate/core/module";
-import { getExecutionMode } from "../infra/mode.ts";
-import { orchestratorAgentResources } from "./orchestrator/registry.ts";
+import { sandboxBackendResources } from "./orchestrator/sandbox-backends.ts";
 import {
   reconcileModelGenerationSettings,
   resolveModelGenerationSettings,
@@ -126,15 +126,15 @@ export async function buildRunContext(params: {
    */
   resolvedIntegrationVersions: ResolvedIntegrationVersionMap;
   /**
-   * W3C `traceparent` of the spawning request — forwarded into the
-   * runtime so its outbound HTTP traffic becomes child spans of the
-   * platform's trace. Optional: callers from background workers
-   * (scheduler) leave it unset and the runtime mints a fresh trace.
+   * W3C `traceparent` of the spawning request: the parent of the run's
+   * `appstrate.run.execute` span, which the run's loop runs inside. Optional:
+   * callers from background workers (scheduler) leave it unset and the span
+   * starts a fresh trace.
    */
   traceparent?: string;
   resolvedConnections?: ResolvedConnectionMap | null;
   /** The integrations the kickoff serves without a credential. */
-  servedWithoutConnection?: readonly string[];
+  servedWithoutConnection?: readonly ServedWithoutConnection[];
   /**
    * Per-call-graph memo for integration manifest fetches — threaded into the
    * spawn resolver so it reuses the manifests already loaded by the readiness
@@ -144,7 +144,6 @@ export async function buildRunContext(params: {
 }): Promise<{
   context: ExecutionContext;
   plan: AppstrateRunPlan;
-  agentPackage: Buffer | null;
   versionLabel: string | null;
   versionRef: string;
   proxyLabel: string | null;
@@ -201,7 +200,11 @@ export async function buildRunContext(params: {
     agentManifest: agent.manifest as Record<string, unknown>,
     resolvedConnections: params.resolvedConnections ?? null,
     ...(params.servedWithoutConnection
-      ? { servedWithoutConnection: params.servedWithoutConnection }
+      ? {
+          servedWithoutConnection: params.servedWithoutConnection.map(
+            (served) => served.integrationId,
+          ),
+        }
       : {}),
     integrationVersions: params.resolvedIntegrationVersions,
     ...(params.manifestCache ? { manifestCache: params.manifestCache } : {}),
@@ -235,7 +238,6 @@ export async function buildRunContext(params: {
       listPinnedSlots(agent.id, spaceId, persistenceScope),
     ]);
 
-  const agentPackage = agentPackageResult.zip;
   const { bundle } = agentPackageResult;
 
   // Step 2: resolve the proxy with cascade (the model was resolved by the caller)
@@ -269,9 +271,9 @@ export async function buildRunContext(params: {
   const proxyLabel = proxyResult?.label ?? null;
   const modelLabel = modelResult.label;
   const modelSource = modelResult.credentialSource;
-  // The rates the run LAUNCHES with — the same object `buildRuntimePiEnv`
-  // serialises into `MODEL_COST`. Persisted on `runs.model_cost` so the runner's
-  // ledger row can be classified server-side: the container reports the cost, so
+  // The rates the run LAUNCHES with — the object the hosted loop's model binding
+  // prices its calls with (`llmConfig.cost`). Persisted on `runs.model_cost` so the
+  // runner's ledger row can be classified server-side: the runner reports the cost, so
   // only a platform-side snapshot can say whether that number was backed by real
   // rates. `null` when the model resolved to none (catalog miss + no
   // `org_models.cost` override) — which is exactly the run whose `$0.00` would
@@ -349,7 +351,7 @@ export async function buildRunContext(params: {
   } = await integrationSpawnsPromise;
 
   const configuredRunSize = params.runSize !== undefined ? params.runSize : spaceSettings?.runSize;
-  const backendResources = orchestratorAgentResources(getExecutionMode());
+  const backendResources = sandboxBackendResources();
   const platformRunLimits = getPlatformRunLimits();
   const resources = resolveAgentResources(configuredRunSize, platformRunLimits, backendResources);
   const runSize = effectiveRunSize(configuredRunSize, platformRunLimits);
@@ -368,12 +370,14 @@ export async function buildRunContext(params: {
     files,
     ...(integrationSpawns.length > 0 ? { integrations: integrationSpawns } : {}),
     ...(droppedIntegrations.length > 0 ? { droppedIntegrations } : {}),
+    ...(params.servedWithoutConnection?.length
+      ? { servedWithoutConnection: params.servedWithoutConnection }
+      : {}),
   };
 
   return {
     context,
     plan,
-    agentPackage,
     versionLabel,
     versionRef,
     proxyLabel,

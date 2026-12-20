@@ -422,7 +422,8 @@ export const runLlmProxyPaths = Object.fromEntries(
         tags: ["Internal"],
         summary: `Run inference (${shape}) — metered by the platform LLM proxy`,
         description:
-          "Container-to-host only. Auth via Bearer run token. Serves a running " +
+          "In-process only: dispatched by the loop the platform hosts for the run, " +
+          "and answered 404 to any request over a socket. Auth via Bearer run token. Serves a running " +
           "platform-origin run whose model is platform-provided: the run's own " +
           "model is resolved and injected server-side whatever `body.model` " +
           "names, and each call is metered from the provider's response and " +

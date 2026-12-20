@@ -3,19 +3,17 @@
 /**
  * MCP client factories, all on the v2 client SDK; how each connects: this package's README.
  *
- * No reconnection logic (the caller decides whether to retry) and no auth: credentials ride in
+ * No retry, no reconnection logic and no auth: credentials ride in
  * the injected `fetch` (the credential proxy) or in static headers.
  */
 
 import { boundResourceResponse } from "./resource-response.ts";
-import { mcpFetch } from "./mcp-fetch.ts";
 import {
   Client as DualEraClient,
   ProtocolError,
   SdkError,
   SdkErrorCode,
   SdkHttpError,
-  SSEClientTransport,
   StreamableHTTPClientTransport,
   UnauthorizedError,
   type CallToolResult,
@@ -106,29 +104,8 @@ export interface McpHttpClientOptions extends AppstrateMcpClientOptions {
   bearerToken?: string;
   fetch?: typeof fetch;
   extraHeaders?: Record<string, string>;
-  /** Opt-in retry of the connect. Single-shot when omitted. */
-  retry?: McpConnectRetryOptions;
   /** Cancels the whole connect, the attempt in flight included ({@link connectWithSignal}). */
   signal?: AbortSignal;
-}
-
-export interface McpConnectRetryOptions {
-  /** Budget of the whole connect, retries included. 60s: a cold pull and boot take 20–45s. */
-  deadlineMs?: number;
-  /** Attempt `n` sleeps `random(0, min(capMs, baseMs * 2^n))` (full jitter). Default 50ms. */
-  baseMs?: number;
-  /** Default 1000ms. */
-  capMs?: number;
-  onRetry?: (info: McpRetryAttemptInfo) => void;
-}
-
-export interface McpRetryAttemptInfo {
-  url: string;
-  /** 0-indexed attempt that just failed. */
-  attempt: number;
-  delayMs: number;
-  errorCode: string | undefined;
-  error: unknown;
 }
 
 /** The surface every consumer reads, whichever SDK line and protocol era is underneath. */
@@ -138,7 +115,11 @@ export interface AppstrateMcpClient {
   getServerVersion(): Implementation | undefined;
   getInstructions(): string | undefined;
   getProtocol(): McpProtocol | undefined;
-  /** Every `tools/list` page; throws on a repeated cursor or past {@link MAX_TOOL_PAGES}. */
+  /**
+   * Every `tools/list` page; throws, with no partial list, on a server repeating its cursor,
+   * still paginating past {@link MAX_TOOL_PAGES}, or listing past {@link MAX_LISTED_TOOLS} tools or
+   * {@link MAX_LISTED_TOOLS_BYTES} bytes.
+   */
   listTools(options?: {
     signal?: AbortSignal;
   }): Promise<{ tools: AppstrateTool[]; excluded: ExcludedTool[] }>;
@@ -192,9 +173,7 @@ export interface AppstrateMcpClient {
  * (README, "createMcpHttpClient"). The returned client is already connected.
  *
  * Every request goes through `options.fetch` when given, redirects included: the injected fetch
- * owns that discipline, egress guard included. A 401 is a fatal config error, never retried.
- * With `options.retry`, connection-level failures (refused, reset, DNS, timeouts, 5xx, 408, 429)
- * are retried with full-jitter backoff inside the deadline; any other 4xx fails at once.
+ * owns that discipline, egress guard included. One attempt: a failure is the caller's to retry.
  */
 export async function createMcpHttpClient(
   url: string | URL,
@@ -205,14 +184,13 @@ export async function createMcpHttpClient(
   if (options.bearerToken) {
     headers.Authorization = `Bearer ${options.bearerToken}`;
   }
-  if (!options.retry) return connectOnce(targetUrl, headers, options);
-  return await connectWithRetry(targetUrl, headers, options, options.retry);
+  return connectOnce(targetUrl, headers, options);
 }
 
 /**
  * One connect, era included. A `modern` pin connects in it alone. An endpoint remembered legacy
  * connects with `initialize`; only a 4xx that refuses the request itself (the server stopped
- * speaking it) drops the verdict and probes again. An auth refusal, an outage or a retryable
+ * speaking it) drops the verdict and probes again. An auth refusal, an outage or a busy
  * 408/429 keeps the verdict and surfaces its own error: none says anything of the era, and a
  * re-probe would only wait it out twice.
  */
@@ -228,7 +206,7 @@ async function connectOnce(
     } catch (err) {
       const status = httpStatusOf(err);
       const refused =
-        status !== undefined && status >= 400 && status < 500 && !RETRYABLE_4XX.has(status);
+        status !== undefined && status >= 400 && status < 500 && !BUSY_4XX.has(status);
       if (options.signal?.aborted || !refused || isAuthRefusal(err)) throw err;
       forgetLegacy(targetUrl);
     }
@@ -240,7 +218,7 @@ async function connectOnce(
  * The SDK's negotiation, then, when the probe said nothing of the era, the legacy handshake once.
  * Its error is surfaced only when it says something the probe did not (an auth refusal, a fault
  * of the injected fetch, a 5xx). A 4xx (a modern-only server refusing `initialize`) says the
- * probe's failure was the real one: a transient 5xx stays transient, for a retry loop to ride.
+ * probe's failure was the real one: a transient 5xx stays transient, for the caller to retry.
  */
 async function probeThenFallback(
   targetUrl: URL,
@@ -360,19 +338,7 @@ export function isMcpProtocolError(err: unknown): err is ProtocolError {
 
 /** The SDK gave up waiting for an answer: its own timeout, or the request's signal aborting. */
 export function isRequestTimeout(err: unknown): boolean {
-  return (
-    (err instanceof SdkError && err.code === SdkErrorCode.RequestTimeout) ||
-    err instanceof McpConnectDeadlineError
-  );
-}
-
-/**
- * A fault beneath MCP: a `TypeError` or an errno-style `code` (`ECONNREFUSED`, Bun's
- * `ConnectionRefused`). An SDK error is never one: its own code names an MCP-level failure.
- */
-export function isTransportFault(err: unknown): boolean {
-  if (err instanceof SdkError) return false;
-  return err instanceof TypeError || typeof (err as { code?: unknown } | null)?.code === "string";
+  return err instanceof SdkError && err.code === SdkErrorCode.RequestTimeout;
 }
 
 /** A 401/403: the credential's verdict, which no other era would change. */
@@ -410,8 +376,7 @@ export function httpStatusOf(err: unknown): number | undefined {
 }
 
 /**
- * `client.connect` with the caller's signal attached: the only bound on a wedged handshake, which
- * a retry loop (wrapping attempts) cannot interrupt. The `initialize` request takes the signal;
+ * `client.connect` with the caller's signal attached: the only bound on a wedged handshake. The `initialize` request takes the signal;
  * the SDK builds the `server/discover` probe without it, so an abort also closes the transport.
  * An abort the SDK did not act on still fails the connect once it returns.
  *
@@ -443,172 +408,8 @@ function abortReason(signal: AbortSignal): unknown {
   return signal.reason ?? new DOMException("MCP connect aborted", "AbortError");
 }
 
-/** No minimum delay: the sidecar boot race is absorbed without taxing every healthy run. */
-async function connectWithRetry(
-  targetUrl: URL,
-  headers: Record<string, string>,
-  options: McpHttpClientOptions,
-  retry: McpConnectRetryOptions,
-): Promise<AppstrateMcpClient> {
-  const deadlineMs = retry.deadlineMs ?? 60_000;
-  const baseMs = retry.baseMs ?? 50;
-  const capMs = retry.capMs ?? 1_000;
-  const deadlineAt = Date.now() + deadlineMs;
-  const externalSignal = options.signal;
-  // The deadline bounds the attempt in flight too, not only the sleeps between attempts.
-  const budget = AbortSignal.timeout(deadlineMs);
-  const attemptSignal = externalSignal ? AbortSignal.any([externalSignal, budget]) : budget;
-
-  let attempt = 0;
-  let lastError: unknown;
-  let lastErrorCode: string | undefined;
-
-  while (true) {
-    if (externalSignal?.aborted) {
-      throw new DOMException("MCP connect aborted by caller signal", "AbortError");
-    }
-    try {
-      return await connectOnce(targetUrl, headers, { ...options, signal: attemptSignal });
-    } catch (err) {
-      if (!externalSignal?.aborted && (budget.aborted || Date.now() >= deadlineAt)) {
-        // An attempt the budget cut says only that it was cut: the attempt before it says why.
-        const last = budget.aborted && lastError !== undefined ? lastError : err;
-        throw buildDeadlineExceededError(deadlineMs, last, extractErrorCode(last));
-      }
-      lastError = err;
-      lastErrorCode = extractErrorCode(err);
-      if (isFatalConnectError(err)) throw err;
-
-      const now = Date.now();
-      if (now >= deadlineAt) {
-        throw buildDeadlineExceededError(deadlineMs, lastError, lastErrorCode);
-      }
-      // Clamped to the remaining deadline: the final attempt fires at, not after, its edge.
-      const expCap = Math.min(capMs, baseMs * Math.pow(2, attempt));
-      const delayMs = Math.min(Math.floor(Math.random() * expCap), deadlineAt - now);
-      retry.onRetry?.({
-        url: targetUrl.toString(),
-        attempt,
-        delayMs,
-        errorCode: lastErrorCode,
-        error: err,
-      });
-      await sleep(delayMs, externalSignal, deadlineAt);
-      attempt += 1;
-    }
-  }
-}
-
-async function sleep(
-  ms: number,
-  signal: AbortSignal | undefined,
-  deadlineAt: number,
-): Promise<void> {
-  const effective = Math.max(0, Math.min(ms, Math.max(0, deadlineAt - Date.now())));
-  if (effective === 0) return;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, effective);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new DOMException("MCP connect aborted by caller signal", "AbortError"));
-    };
-    if (signal) {
-      if (signal.aborted) {
-        clearTimeout(timer);
-        reject(new DOMException("MCP connect aborted by caller signal", "AbortError"));
-        return;
-      }
-      signal.addEventListener("abort", onAbort, { once: true });
-    }
-  });
-}
-
-/** The first Node-style code in the chain (`cause`, `AggregateError.errors`), breadth-first. */
-function extractErrorCode(err: unknown): string | undefined {
-  const seen = new Set<unknown>();
-  const queue: unknown[] = [err];
-  let visited = 0;
-  while (queue.length > 0 && visited < 16) {
-    const cur = queue.shift();
-    visited += 1;
-    if (cur == null || typeof cur !== "object" || seen.has(cur)) continue;
-    seen.add(cur);
-    // An SDK error's own `code` (`ERA_NEGOTIATION_FAILED`, …) never names the socket fault.
-    const c = (cur as { code?: unknown }).code;
-    if (typeof c === "string" && !(cur instanceof SdkError)) return c;
-    const errs = (cur as { errors?: unknown }).errors;
-    if (Array.isArray(errs)) {
-      for (const child of errs) queue.push(child);
-    }
-    queue.push((cur as { cause?: unknown }).cause);
-  }
-  return undefined;
-}
-
-/**
- * Connection-level codes that warrant a retry, in both namings: Node/undici's and Bun fetch's
- * PascalCase. Without the Bun ones a refused connect to a still-booting sidecar would be fatal.
- */
-const RETRYABLE_CODES = new Set([
-  "ECONNREFUSED",
-  "ENOTFOUND",
-  "ETIMEDOUT",
-  "ECONNRESET",
-  "EAI_AGAIN",
-  "EPIPE",
-  "UND_ERR_SOCKET",
-  "UND_ERR_CONNECT_TIMEOUT",
-  "ConnectionRefused",
-  "ConnectionReset",
-  "ConnectionClosed",
-  "ConnectionTimeout",
-  "DNSNotFound",
-  "DNSTimeout",
-]);
-
-/** The 4xx a server answers when it is busy, not refusing: retried, and no sign of its era. */
-const RETRYABLE_4XX = new Set([408, 429]);
-
-/** Whether a connect error is permanent (no retry); an unknown shape is, rather than spin. */
-function isFatalConnectError(err: unknown): boolean {
-  if (err instanceof DOMException && err.name === "AbortError") return true;
-  // The code first: fetch wraps socket errors as `TypeError("fetch failed")`.
-  const code = extractErrorCode(err);
-  if (code && RETRYABLE_CODES.has(code)) return false;
-  if (err instanceof TypeError) return true;
-
-  const status = httpStatusOf(err);
-  if (status !== undefined) {
-    if (RETRYABLE_4XX.has(status)) return false;
-    if (status >= 400 && status < 500) return true;
-    if (status >= 500) return false;
-  }
-  const msg = err instanceof Error ? err.message : String(err);
-  if (/\b(?:Unauthorized|Forbidden|401|403)\b/.test(msg)) return true;
-  if (/\b(?:fetch failed|Failed to connect|network|reset|socket hang up)\b/i.test(msg)) {
-    return false;
-  }
-  return true;
-}
-
-class McpConnectDeadlineError extends Error {}
-
-function buildDeadlineExceededError(
-  deadlineMs: number,
-  lastError: unknown,
-  lastErrorCode: string | undefined,
-): Error {
-  const lastMsg = lastError instanceof Error ? lastError.message : String(lastError);
-  const codeHint = lastErrorCode ? ` ${lastErrorCode}` : "";
-  const err = new McpConnectDeadlineError(
-    `MCP connect deadline exceeded after ${deadlineMs}ms (last error:${codeHint} ${lastMsg})`,
-  );
-  (err as { cause?: unknown }).cause = lastError;
-  return err;
-}
+/** The 4xx a server answers when it is busy, not refusing: no sign of its era. */
+const BUSY_4XX = new Set([408, 429]);
 
 interface SessionRequestOptions {
   signal?: AbortSignal;
@@ -618,6 +419,21 @@ interface SessionRequestOptions {
 }
 
 const MAX_TOOL_PAGES = 64;
+
+/**
+/**
+ * Tools one listing may hold, excluded entries included. The platform keeps at most 500 per
+ * integration in its reports (`OBSERVED_TOOLS_MAX_COUNT`); the largest public MCP servers list a
+ * few hundred. A server past this is refused rather than held in memory and judged tool by tool.
+ */
+const MAX_LISTED_TOOLS = 1_000;
+
+/**
+ * UTF-8 bytes of the descriptors one listing may hold, as JSON. A descriptor kept is at most a
+ * 2 KiB description and 8 KiB of schemas (`sanitize.ts`): 1 000 of them average under 8 KiB in
+ * practice, and without this bound 64 pages of 1 MiB (a stdio line's cap) would be 64 MiB.
+ */
+const MAX_LISTED_TOOLS_BYTES = 8 * 1024 * 1024;
 
 /**
  * A `skills/list` entry as any SEP-2640 server may send it: `resources` lists every file, or is
@@ -701,22 +517,6 @@ export async function connectMcpClient(
   return wrapClient(client, transport, options.defaultTimeoutMs);
 }
 
-/** Connect on the deprecated HTTP+SSE transport, whose results all share the GET stream. */
-export function createMcpSseClient(
-  url: string | URL,
-  options: McpTransportClientOptions & { fetch: typeof fetch },
-): Promise<AppstrateMcpClient> {
-  const transport = new SSEClientTransport(url instanceof URL ? url : new URL(url), {
-    fetch: mcpFetch(async (input, init) =>
-      boundResourceResponse(
-        await options.fetch(input, init),
-        (init?.method ?? "GET") === "GET" ? "shared-stream" : "request",
-      ),
-    ),
-  });
-  return connectMcpClient(transport, options);
-}
-
 /** The client surface over a connected v2 SDK `Client` (README, "Tools"). */
 export function wrapClient(
   client: DualEraClient,
@@ -743,15 +543,29 @@ export function wrapClient(
         options,
       ),
     );
-  /** A walk that fails leaves the definitions as they were; a call made mid-walk sees them. */
+  /**
+   * A walk that fails leaves the definitions as they were; a call made mid-walk sees them. Refused,
+   * with no partial list, past {@link MAX_TOOL_PAGES} pages, {@link MAX_LISTED_TOOLS} tools or
+   * {@link MAX_LISTED_TOOLS_BYTES} bytes.
+   */
   const walkTools = async (options: SessionRequestOptions) => {
     const tools: AppstrateTool[] = [];
     const excluded: ExcludedTool[] = [];
+    let bytes = 0;
     let cursor: string | undefined;
     for (let n = 0; n < MAX_TOOL_PAGES; n++) {
       const page = await listToolsPage(cursor, options);
       tools.push(...page.tools);
       excluded.push(...page.excluded);
+      if (tools.length + excluded.length > MAX_LISTED_TOOLS) {
+        throw new Error(`tools/list holds more than ${MAX_LISTED_TOOLS} tools`);
+      }
+      bytes += new TextEncoder().encode(JSON.stringify(page.tools)).length;
+      if (bytes > MAX_LISTED_TOOLS_BYTES) {
+        throw new Error(
+          `tools/list holds more than ${MAX_LISTED_TOOLS_BYTES} bytes of descriptors`,
+        );
+      }
       if (page.nextCursor === undefined) {
         listed = new Map(tools.map((tool) => [tool.name, tool]));
         return { tools, excluded };

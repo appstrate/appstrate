@@ -9,6 +9,7 @@ import { useAdmittingSpaces, useSpansSpaces } from "../../hooks/use-spans-spaces
 import { useSpacesFor } from "../../hooks/use-space-action";
 import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useConfiguresPackage } from "../../hooks/use-org-package-settings";
+import { useAgentRunSize } from "../../hooks/use-run-size";
 import {
   CONFIGURATION_TAB,
   SECTION_PARAM,
@@ -72,7 +73,8 @@ export function AgentConfigurationRail({
     grants: (permission: string) => !!grants[permission],
     readsSchedules,
   };
-  const declares = agentDeclares(detail);
+  const { data: runSize } = useAgentRunSize(packageId);
+  const declares = agentDeclares(detail, runSize?.sandboxed !== false);
   const groups = [
     {
       title: t("detail.tabConfiguration"),

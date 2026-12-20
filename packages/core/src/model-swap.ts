@@ -3,18 +3,16 @@
 /**
  * Model-alias swap: callers see a vanity id (`alias`); the real upstream id
  * (`real`) stays server-side. Requests are rewritten alias→real and responses
- * real→alias, in JSON and in SSE, by both the sidecar proxy (`runtime-pi/sidecar`)
- * and the platform gateway (`apps/api`, `/api/llm-proxy/*`). Matching is by exact
+ * real→alias, in JSON and in SSE, by the platform gateway (`apps/api`,
+ * `/api/llm-proxy/*`). Matching is by exact
  * value at known JSON locations, never a blind replace.
  */
 
 import { MODEL_API_SHAPES, type ModelApiShape, type ModelSwap } from "./sidecar-types.ts";
 
 /**
- * The protocol an ALIASED run's container speaks — pi-ai's vendor-neutral
- * `pi-messages`. `buildRuntimePiEnv` emits it as `MODEL_API` and the launcher
- * stamps it on `ModelSwap.clientApiShape`; split the two and the sidecar's inbound
- * allowlist refuses every call the container makes.
+ * pi-ai's vendor-neutral `pi-messages`: the alias client dialect, never a
+ * vendor protocol a provider can declare.
  */
 export const ALIAS_CLIENT_API_SHAPE = "pi-messages" as const satisfies ModelApiShape;
 
@@ -36,26 +34,12 @@ export function isAliasBackingShape(shape: ModelApiShape): shape is AliasBacking
 export const ALIAS_BACKING_API_SHAPES: readonly AliasBackingApiShape[] =
   MODEL_API_SHAPES.filter(isAliasBackingShape);
 
-// Sidecar boot pins `clientApiShape` to the client dialect, so one path is exact.
-const ALIAS_INFERENCE_PATH = "/messages";
-
-/**
- * True when `(method, path)` is exactly the inference call an aliased client
- * makes — the allowlist that narrows an ALIASED run's `/llm/*` surface. Without
- * it, `GET <MODEL_BASE_URL>/v1/models` returns the vendor catalogue in a 2xx body
- * that neither the error synthesis nor the field rewrite touches. Fails closed:
- * the path is matched whole, never by prefix.
- */
-export function isAliasInferenceCall(method: string, path: string): boolean {
-  return method.toUpperCase() === "POST" && path === ALIAS_INFERENCE_PATH;
-}
-
 /**
  * Reason an aliased model fails its configuration invariants, or `null`:
  *   - `missing_label` — a derived label names the real backing, leaking it on
  *     `/api/models` and `run.model_label`.
- *   - `oauth_provider` — the oauth `/llm` mode is a pure bearer-swap carrying no
- *     `modelSwap`, so an alias there could never be swapped.
+ *   - `oauth_provider` — an oauth subscription run calls its upstream with the token
+ *     alone, carrying no `modelSwap`, so an alias there could never be swapped.
  *
  * No shape rule: a backing's shape is its provider's, and provider registration
  * refuses the client dialect.
@@ -147,7 +131,7 @@ const ALIAS_UPSTREAM_ERROR_MESSAGE = "Upstream model error";
  * 2. RETRYABILITY — what may the number be collapsed TO? TWO classifiers read
  *    this text, and a status is only correct on this axis when BOTH agree:
  *
- *      - pi-ai's `isRetryableAssistantError` (the container's in-turn retry
+ *      - pi-ai's `isRetryableAssistantError` (the run loop's in-turn retry
  *        budget), a regex over the message text. Its
  *        `RETRYABLE_PROVIDER_ERROR_PATTERN` matches the status literals `429`,
  *        `500`, `502`, `503`, `504` and `524`; no other 4xx matches anything
@@ -164,7 +148,7 @@ const ALIAS_UPSTREAM_ERROR_MESSAGE = "Upstream model error";
  *    The projected status is the ONLY thing left in that text once the
  *    vendor's prose is replaced, so the collapse TARGET decides retryability,
  *    and one target cannot serve both kinds of failure: collapsing a permanent
- *    failure to `502` has the container retry to exhaustion a request that can
+ *    failure to `502` has the run loop retry to exhaustion a request that can
  *    never succeed, while forwarding a vendor-identifying code just to keep it
  *    terminal re-opens axis 1.
  *
@@ -217,7 +201,7 @@ const ALIAS_UPSTREAM_ERROR_MESSAGE = "Upstream model error";
  *   - `529`, `520`–`526` — COLLAPSED, the original reason: `529` is Anthropic's
  *     own overload code and `520`–`526` say the backing sits behind Cloudflare.
  *     Both are 5xx and genuinely transient, so 502 hides the tell AND keeps the
- *     container's retry.
+ *     run loop's retry.
  *
  * The set stays an allowlist: the space of vendor- and CDN-specific codes is
  * unenumerable, so a code nobody has seen must default to opaque rather than to
@@ -237,16 +221,15 @@ export const ALIAS_COLLAPSED_TRANSIENT_UPSTREAM_STATUS = 502;
 
 /**
  * Collapse target for a PERMANENT upstream failure: a generic "that request was
- * not acceptable", matched by neither pi-ai pattern, so the container fails
+ * not acceptable", matched by neither pi-ai pattern, so the run loop fails
  * fast instead of re-sending a request that can never succeed.
  */
 export const ALIAS_COLLAPSED_TERMINAL_UPSTREAM_STATUS = 400;
 
 /**
- * Project an upstream status onto the aliased surface. Both boundaries that
- * replace an upstream failure — the sidecar's re-originated `pi-messages`
- * error event and the platform gateway's synthesized response — MUST call this
- * before disclosing a status, or the code itself fingerprints the vendor that
+ * Project an upstream status onto the aliased surface. The boundary that
+ * replaces an upstream failure — the platform gateway's synthesized response —
+ * MUST call this before disclosing a status, or the code itself fingerprints the vendor that
  * the body was scrubbed to hide.
  *
  * A collapsed 4xx becomes 400 and a collapsed anything-else becomes 502, so
@@ -274,9 +257,8 @@ function isDisclosableAliasStatus(status: number | undefined): status is number 
 
 /**
  * CLASSIFIER SIDE of the alias boundary: the neutral string an aliased failure
- * puts in a field that a RETRY CLASSIFIER reads — pi-ai's `errorMessage` on a
- * `pi-messages` error event, and the `error.message` of
- * {@link syntheticAliasErrorBody}.
+ * puts in a field that a RETRY CLASSIFIER reads — the `error.message` of
+ * {@link syntheticAliasErrorBody}, which pi-ai surfaces as its `errorMessage`.
  *
  * **It takes no {@link ModelSwap}, and that is the whole design.** pi-ai's
  * `isRetryableAssistantError` is a case-insensitive substring alternation over
@@ -326,7 +308,7 @@ export function syntheticAliasErrorBody(swap: ModelSwap, status?: number): strin
 }
 
 /**
- * Error envelope for refusals the sidecar's `/llm/*` proxy answers itself. One
+ * Error envelope for refusals an LLM proxy answers itself. One
  * body parses in every dialect: Anthropic's SDK keys on `type: "error"` +
  * `error.{type,message}`, the OpenAI family reads `error.{message,type}`.
  */

@@ -11,7 +11,7 @@
  * flipping the setting restores `admin` on the next request with no other write.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runs, schedules } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
@@ -35,12 +35,10 @@ import {
   seedSpaceRole,
 } from "../../helpers/seed.ts";
 import {
-  createFakeOrchestrator,
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
 import { DELETES, personalOf } from "../../helpers/personal-space.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
 
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 
@@ -107,14 +105,6 @@ describe("personal_space_role: operator", () => {
   let builderSpaceId: string;
   let operatorSpaceId: string;
   let agentId: string;
-
-  beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
-  });
-
-  afterAll(() => {
-    _setOrchestratorForTesting(null);
-  });
 
   beforeEach(async () => {
     await truncateAll();

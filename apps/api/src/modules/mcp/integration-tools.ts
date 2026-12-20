@@ -528,7 +528,8 @@ function toolCallPresentation(
 
 /**
  * The tool named `name` among a listing read for it, or why none is: the refusal of a name that
- * lists none or several, or the problem of the remote server whose listing was refused.
+ * lists none or several, or the problem the listing answered for it (a remote server whose listing
+ * was refused, a tool the organization approved that the listing withholds, as the REST door refuses it).
  * `argument` is the argument that carried the name.
  */
 function resolveToolByName(
@@ -678,7 +679,8 @@ export function buildCallIntegrationToolTool(ctx: IntegrationToolContext): Appst
     }
     const found = resolveToolByName(read, call.data.tool, "tool");
     if ("unlisted" in found) {
-      // A remote server's listing was refused (connection, permission): the refusal says why.
+      // A remote server's listing was refused (connection, permission), or the tool is one the
+      // space approved that the listing withholds: the refusal says why.
       ctx.observe({
         tool: "call_integration_tool",
         durationMs: performance.now() - start,

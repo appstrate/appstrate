@@ -21,10 +21,8 @@
  * `publish_file` are registered by `PiRunner`, the platform tools (`log`, `note`, …) are served
  * by the `@appstrate/platform` integration.
  *
- * Used by:
- *   1. `runtime-pi/entrypoint.ts` — the in-container agent bootloader.
- *   2. `apps/cli/src/commands/run.ts` — the public CLI runner (out-of-
- *      container, uses a temp dir as workspace).
+ * Used by `apps/cli/src/commands/run.ts`, the public CLI runner (it uses a
+ * temp dir as workspace).
  *
  * Idempotent on `workspaceDir`: safe to call against an existing
  * workspace — files are overwritten, directories created with
@@ -64,33 +62,67 @@ const MATERIALISED_DIRS: ReadonlyMap<unknown, string> = new Map([
 ]);
 
 /**
- * Absolute directory a bundle member is materialised into, or `null` when its
- * type is not written to the workspace (agents, unknown types) or its identity
- * does not parse. Shared by the materialiser and the entrypoint's post-check
- * so both agree on where a member must land.
+ * Workspace-relative directory a bundle member is materialised into, or
+ * `null` when its type is not written to the workspace (agents, unknown
+ * types) or its identity does not parse.
  */
-export function bundleMemberDir(
-  workspaceDir: string,
-  identity: PackageIdentity,
-  pkg: BundlePackage,
-): string | null {
+function memberDir(identity: PackageIdentity, pkg: BundlePackage): string | null {
   const dir = MATERIALISED_DIRS.get((pkg.manifest as { type?: unknown }).type);
   if (!dir) return null;
   const parsed = parsePackageIdentity(identity);
   if (!parsed) return null;
-  return path.join(workspaceDir, dir, parsed.packageId);
+  return `${dir}/${parsed.packageId}`;
 }
 
+/** A bundle member as the workspace holds it: its directory and its files, workspace-relative. */
+export interface BundleWorkspaceMember {
+  dir: string;
+  files: Array<{ path: string; bytes: Uint8Array }>;
+}
+
+/**
+ * The skill and integration members of `bundle` as the workspace holds them:
+ * every file except {@link NOT_MATERIALISED} and, for an integration, its
+ * `server/` subtree, under `.pi/skills/<packageId>/` or
+ * `.pi/integrations/<packageId>/`. One answer for every way a workspace is
+ * written: {@link prepareBundleForPi} on this machine, `placeRunFiles` through
+ * a port.
+ */
+export function bundleWorkspaceMembers(bundle: Bundle): BundleWorkspaceMember[] {
+  const members: BundleWorkspaceMember[] = [];
+  for (const [identity, pkg] of bundle.packages) {
+    if (identity === bundle.root) continue;
+    const dir = memberDir(identity, pkg);
+    if (!dir) continue;
+    const isIntegration = (pkg.manifest as { type?: unknown }).type === "integration";
+    const files: BundleWorkspaceMember["files"] = [];
+    for (const [relative, bytes] of pkg.files) {
+      if (NOT_MATERIALISED.has(relative)) continue;
+      if (isIntegration && relative.startsWith(INTEGRATION_SERVER_DIR)) continue;
+      if (!relative || relative.endsWith("/")) continue;
+      files.push({ path: `${dir}/${relative}`, bytes });
+    }
+    members.push({ dir, files });
+  }
+  return members;
+}
+
+/**
+ * Write the bundle's members into `opts.workspaceDir` ({@link bundleWorkspaceMembers}).
+ * A member's directory is always created, even for a member whose only file
+ * is its manifest, so a materialised member always has its directory.
+ */
 export async function prepareBundleForPi(
   bundle: Bundle,
   opts: PrepareBundleOptions,
 ): Promise<void> {
-  for (const [identity, pkg] of bundle.packages) {
-    if (identity === bundle.root) continue;
-    const destDir = bundleMemberDir(opts.workspaceDir, identity, pkg);
-    if (!destDir) continue;
-    const isIntegration = (pkg.manifest as { type?: unknown }).type === "integration";
-    await materialisePackage(pkg, destDir, isIntegration ? INTEGRATION_SERVER_DIR : null);
+  for (const member of bundleWorkspaceMembers(bundle)) {
+    await fs.mkdir(path.join(opts.workspaceDir, member.dir), { recursive: true });
+    for (const file of member.files) {
+      const target = path.join(opts.workspaceDir, file.path);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, file.bytes);
+    }
   }
 }
 
@@ -112,26 +144,3 @@ const NOT_MATERIALISED: ReadonlySet<string> = new Set([
 
 /** A local integration's server payload: run by the sidecar's runner, never read by the agent. */
 const INTEGRATION_SERVER_DIR = "server/";
-
-/**
- * Write the content files of a {@link BundlePackage} into `destDir`, skipping
- * {@link NOT_MATERIALISED} and every file under `skippedDir` when given.
- * `destDir` is always created, even for a member whose only file is its
- * manifest, so a materialised member always has its directory (the
- * entrypoint's post-check relies on it).
- */
-async function materialisePackage(
-  pkg: BundlePackage,
-  destDir: string,
-  skippedDir: string | null,
-): Promise<void> {
-  await fs.mkdir(destDir, { recursive: true });
-  for (const [relative, bytes] of pkg.files) {
-    if (NOT_MATERIALISED.has(relative)) continue;
-    if (skippedDir && relative.startsWith(skippedDir)) continue;
-    if (!relative || relative.endsWith("/")) continue;
-    const target = path.join(destDir, relative);
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, bytes);
-  }
-}

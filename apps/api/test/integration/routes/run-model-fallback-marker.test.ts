@@ -7,16 +7,13 @@
  * agent or schedule was set to.
  */
 
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { runLogs, runs } from "@appstrate/db/schema";
-import {
-  createFakeOrchestrator,
-  waitForRunPipelineSettled,
-} from "../../helpers/run-connection-fixtures.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import {
   seedAgent,
   seedOrgModel,
@@ -30,7 +27,6 @@ import {
   updateOrgModel,
 } from "../../../src/services/org-models.ts";
 import { MODEL_FALLBACK_EVENT } from "../../../src/services/run-context-builder.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
 
 const app = getTestApp();
 
@@ -41,14 +37,6 @@ const PINNED_LABEL = "Agent Pin";
 describe("run launch — model-fallback marker in run_logs", () => {
   let ctx: TestContext;
   let pinnedModelId: string;
-
-  beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
-  });
-
-  afterAll(() => {
-    _setOrchestratorForTesting(null);
-  });
 
   beforeEach(async () => {
     await truncateAll();

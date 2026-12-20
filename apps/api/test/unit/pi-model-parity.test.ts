@@ -12,15 +12,22 @@
  * the wire id (a preset id through llm-proxy), so quirks Pi keys on
  * `model.id` are out of scope.
  *
- * The run container takes the same resolved values through its env round-trip
- * and must land on the same token limits as the in-process build (chat, CLI).
+ * A run's loop, hosted by the platform, builds its model through its bindings
+ * (`createPiProxyModelBinding` for a key, `createPiOAuthModelBinding` for a
+ * subscription), fed the same resolved values as the run plan carries them: it
+ * must land on the same model as the in-process build (chat, CLI) and send Pi's
+ * native request.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { ModelProviderDefinition } from "@appstrate/core/module";
 import claudeCodeModule from "@appstrate/module-claude-code";
 import codexModule from "@appstrate/module-codex";
-import { buildRuntimePiEnv, llmProxyBaseUrl, type Api, type Model } from "@appstrate/runner-pi";
+import { RUN_LLM_PROXY_MOUNT, llmProxyBaseUrl, type Api, type Model } from "@appstrate/runner-pi";
+import {
+  createPiOAuthModelBinding,
+  createPiProxyModelBinding,
+} from "@appstrate/runner-pi/model-binding";
 import { PLATFORM_MODEL_COMPAT } from "@appstrate/runner-pi/model-compat";
 import { buildPiModel, type PiModelSpec } from "@appstrate/runner-pi/pi-model";
 import { DEFAULT_MAX_TOKENS } from "@appstrate/core/token-budget";
@@ -38,7 +45,7 @@ import {
 import { seedTestModelProviders } from "../helpers/model-providers.ts";
 import { capturePayload } from "../../../../packages/runner-pi/src/pi-payload.ts";
 import { nativeModel } from "../../../../packages/runner-pi/test/pi-payload.ts";
-import { buildPiModelFromEnv, parseRuntimeEnv } from "../../../../runtime-pi/env.ts";
+import { IN_PROCESS_PLATFORM_ORIGIN } from "../../src/services/run-launcher/run-transport.ts";
 
 const ORIGIN = "https://appstrate.test";
 const PRESET_ID = "0c6d1f0e-2b1a-4c8e-9d3f-5a7b8c9d0e1f";
@@ -57,7 +64,7 @@ function platformSpec(def: ModelProviderDefinition, modelId: string): PiModelSpe
     dialect: lookupCatalogDialect(def, modelId),
     apiShape: def.apiShape,
     piProvider: piProviderOf(def),
-    baseUrl: proxyUrl ?? "http://sidecar:8080/llm",
+    baseUrl: proxyUrl ?? "https://subscription.test",
     reasoning: defaults.reasoning,
     input: defaults.input,
     cost: defaults.cost,
@@ -66,40 +73,49 @@ function platformSpec(def: ModelProviderDefinition, modelId: string): PiModelSpe
   };
 }
 
-/** The run container's model: the dialect and resolved values through `buildRuntimePiEnv` and back. */
-function containerModel(def: ModelProviderDefinition, modelId: string): Model<Api> {
+/**
+ * A hosted run's model: its proxy binding at the run llm-proxy for a model the proxy serves, its
+ * subscription binding otherwise, both given the run plan's resolved values.
+ */
+function hostedModel(def: ModelProviderDefinition, modelId: string): Model<Api> {
   const defaults = resolveCatalogDefaults(def.providerId, modelId);
-  const env = buildRuntimePiEnv({
+  const listed = { pi_provider: piProviderOf(def), pi_dialect: lookupCatalogDialect(def, modelId) };
+  const resolved = {
+    input: defaults.input ?? null,
+    contextWindow: defaults.contextWindow ?? null,
+    maxTokens: defaults.maxTokens ?? null,
+    cost: defaults.cost ?? null,
+  };
+  const proxied = createPiProxyModelBinding({
     model: {
-      api: def.apiShape,
-      modelId,
-      piProvider: piProviderOf(def),
-      dialect: lookupCatalogDialect(def, modelId),
-      input: defaults.input,
-      contextWindow: defaults.contextWindow,
-      maxTokens: defaults.maxTokens,
-      reasoning: defaults.reasoning,
-      cost: defaults.cost,
+      ...listed,
+      ...resolved,
+      id: PRESET_ID,
+      apiShape: def.apiShape,
+      reasoning: defaults.reasoning ?? null,
     },
-    agentPrompt: "sys",
-    runId: "run_parity",
-    sidecarUrl: "http://sidecar:8080",
-    sidecarAuthToken: "sidecar-auth-token",
-    forwardProxyUrl: "http://sidecar:8081",
-    noProxy: "sidecar,localhost,127.0.0.1",
-    sidecarProxyLlmUrl: "http://sidecar:8080/llm",
-    sink: {
-      url: `${ORIGIN}/api/runs/run_parity/events`,
-      finalizeUrl: `${ORIGIN}/api/runs/run_parity/events/finalize`,
-      secret: "abcdefghijklmnopqrstuvwxyz0123456789",
-    },
+    origin: IN_PROCESS_PLATFORM_ORIGIN,
+    mintBearer: () => "run-token",
+    mount: RUN_LLM_PROXY_MOUNT,
   });
-  return buildPiModelFromEnv(parseRuntimeEnv(env));
+  if (proxied) return proxied.model;
+  return createPiOAuthModelBinding(
+    {
+      ...resolved,
+      modelId,
+      apiShape: def.apiShape,
+      baseUrl: "https://subscription.test",
+      reasoning: defaults.reasoning ?? false,
+      credentialId: "cred_parity",
+      accessToken: "subscription",
+    },
+    listed,
+  ).model;
 }
 
 const limitsOf = ({ contextWindow, maxTokens }: Model<Api>) => ({ contextWindow, maxTokens });
 
-/** Everything of a model but its wire fields and its price (the env carries no tiers). */
+/** Everything of a model but its wire fields and its price. */
 const shapeOf = (model: Model<Api>) => ({
   ...limitsOf(model),
   name: model.name,
@@ -123,18 +139,18 @@ function nativeReference(
 async function expectParity(def: ModelProviderDefinition, modelId: string) {
   const spec = platformSpec(def, modelId);
   const proxied = buildPiModel(spec);
-  // The container rebuilds the same model from its env: the dialect survives the wire.
-  expect({ modelId, ...shapeOf(containerModel(def, modelId)) }).toEqual({
-    modelId,
-    ...shapeOf(proxied),
-  });
+  // The hosted loop's binding builds the same model: the dialect survives the run plan.
+  const hosted = hostedModel(def, modelId);
+  expect({ modelId, ...shapeOf(hosted) }).toEqual({ modelId, ...shapeOf(proxied) });
   const native = nativeReference(def, spec, modelId);
   for (const reasoning of REASONING) {
-    expect({ modelId, reasoning, payload: await capturePayload(proxied, reasoning) }).toEqual({
-      modelId,
-      reasoning,
-      payload: await capturePayload(native, reasoning),
-    });
+    for (const model of [proxied, hosted]) {
+      expect({ modelId, reasoning, payload: await capturePayload(model, reasoning) }).toEqual({
+        modelId,
+        reasoning,
+        payload: await capturePayload(native, reasoning),
+      });
+    }
   }
 }
 
@@ -169,7 +185,7 @@ describe("proxied Pi model payload parity", () => {
     expect(record.maxTokens).toBe(record.contextWindow);
     const expected = { contextWindow: record.contextWindow, maxTokens: DEFAULT_MAX_TOKENS };
     expect(limitsOf(buildPiModel(platformSpec(def, record.id)))).toEqual(expected);
-    expect(limitsOf(containerModel(def, record.id))).toEqual(expected);
+    expect(limitsOf(hostedModel(def, record.id))).toEqual(expected);
   });
 
   // A custom gateway serving a Claude id borrows the `anthropic` key but is not

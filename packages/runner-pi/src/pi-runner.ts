@@ -4,12 +4,10 @@
  * PiRunner — AFPS {@link Runner} implementation backed by the
  * {@link https://www.npmjs.com/package/@earendil-works/pi-coding-agent | Pi Coding Agent SDK}.
  *
- * The same class runs inside an Appstrate agent container (via
- * `runtime-pi/entrypoint.ts`) and on any developer laptop / server
- * with an LLM API key. Parity is structural: the code path is
- * identical, only the {@link EventSink} differs (an HMAC-signed HTTP
- * sink POSTing to the platform in the container, a console / in-memory
- * sink elsewhere).
+ * Runs a bundle on any developer laptop / server with an LLM API key
+ * (the `appstrate` CLI's local run); the {@link EventSink} decides where
+ * its events go (an HMAC-signed HTTP sink POSTing to the platform, a
+ * console / in-memory sink).
  *
  * Responsibilities:
  *   1. Subscribe to Pi SDK session events.
@@ -29,14 +27,15 @@
 
 import {
   loadPiCodingAgentSdk,
-  type ModelRuntime,
   type ExtensionFactory,
   type Api,
   type KnownApi,
   type Model,
+  type ModelRuntime,
   type PiSdkAgentSessionEvent,
   type Transport,
 } from "./pi-sdk.ts";
+import { routeModelRequests, type ModelRequestRoute } from "./model-requests.ts";
 import { scheduleDeadlineNudges } from "./deadline-nudges.ts";
 import {
   buildOutputExtension,
@@ -46,12 +45,12 @@ import {
   type HarnessToolEvent,
 } from "./harness-tools.ts";
 import { piSkillsDir } from "./bundle-extensions.ts";
-import { createIsolatedResourceLoader } from "./isolated-resource-loader.ts";
+import type { WorkspacePort } from "./workspace-port.ts";
+import { createPiSession } from "./pi-session.ts";
 import { integrationOf } from "./tool-integration.ts";
 import type { ToolIntegration } from "@appstrate/core/integration";
 import { addRequestUsage } from "./pi-model.ts";
 import { DEFAULT_CONTEXT_WINDOW } from "@appstrate/core/token-budget";
-import { ALIAS_PI_PROVIDER_KEY, PI_SDK_VERSION, PI_SDK_VERSION_HEADER } from "./provider-map.ts";
 import type { ModelCost } from "@appstrate/core/module";
 import type { ModelApiShape } from "@appstrate/core/sidecar-types";
 import {
@@ -196,38 +195,10 @@ export function prepareRequestedThinkingLevel(
   };
 }
 
-/**
- * Install an ephemeral, process-local credential on Pi's ModelRuntime.
- *
- * Always a provider overlay (`registerProvider`), never `setRuntimeApiKey`:
- * - an overlaid provider streams each model with the serializer of its OWN
- *   `api`, while an untouched builtin streams every model with the builtin's
- *   single api. A gateway model (no Pi provider) takes the api shape's
- *   fallback key, and `openai` streams Responses only — an
- *   `openai-completions` model POSTed `/responses`;
- * - `setRuntimeApiKey` refuses OAuth-only builtins (`openai-codex`) and drops
- *   a key Pi knows no vendor for ({@link ALIAS_PI_PROVIDER_KEY}).
- * The chat engine registers its proxy credential the same way.
- */
-export async function setPiRuntimeCredential(
-  modelRuntime: ModelRuntime,
-  provider: string,
-  apiKey: string,
-): Promise<void> {
-  modelRuntime.registerProvider(
-    provider,
-    provider === ALIAS_PI_PROVIDER_KEY
-      ? // Provider-config headers are the only ones `pi-messages` puts on the wire.
-        // Alias-only: this header must never reach a vendor provider.
-        { apiKey, headers: { [PI_SDK_VERSION_HEADER]: PI_SDK_VERSION } }
-      : { apiKey },
-  );
-}
-
 export interface PiRunnerOptions {
   /** LLM model configuration passed to the Pi SDK. Required. */
   model: PiModelConfig;
-  /** LLM API key. Registered on the runner's {@link ModelRuntime} under `model.provider`. */
+  /** LLM API key. Registered on the session's model runtime under `model.provider`. */
   apiKey?: string;
   /**
    * No per-token rates for {@link model}; its zero rates are a placeholder the
@@ -290,10 +261,18 @@ export interface PiRunnerOptions {
    * Uploads a workspace file as a durable file of the run. When set, the
    * runner registers the `publish_file` tool around it, emitting
    * `file.published` into the run's sink. Omitted: no `publish_file` tool.
+   * A loop with no workspace ({@link noWorkspace}) takes none: there is no
+   * file to publish.
    */
   fileUploader?: FileUploader;
   /** Pi SDK retry on transient 429/5xx. Default `true`; off when an outer layer retries. */
   modelRetry?: boolean;
+  /**
+   * How each model request leaves a loop with no sidecar: its transport, and for a subscription
+   * the credential of the moment and the stream bounds the sidecar would apply. Absent: the
+   * session's key, as registered, over the global `fetch`.
+   */
+  modelRequests?: ModelRequestRoute;
   /** Pi SDK context compaction. Default `true`; see {@link derivePiCompactionSettings}. */
   modelCompaction?: boolean;
   /** {@link model}'s window is `DEFAULT_CONTEXT_WINDOW`, the launcher declared none: turns say so. */
@@ -303,7 +282,36 @@ export interface PiRunnerOptions {
    * to its result. Default `DEFAULT_TOOL_RESULT_BYTE_LIMIT`.
    */
   toolResultByteLimit?: number;
+  /**
+   * The loop runs in a host process, not in a workspace of its own: no Pi built-in tool (read,
+   * bash, edit, write, grep, find, ls), no skills directory, and credentials held in memory for
+   * this session only, so nothing touches the host's file system on the model's behalf.
+   * {@link cwd}, {@link agentDir} and {@link authStoragePath} are then unused: the session works
+   * in {@link HOSTED_SESSION_CWD}, which Pi names in the system prompt, instead of the host's.
+   */
+  noWorkspace?: true;
+  /**
+   * The loop runs in a host process and its workspace is somewhere else (a sandbox), reached
+   * through {@link WorkspacePort}: the session is set up as with {@link noWorkspace} (no Pi
+   * built-in tool, no search tool, no skills directory, credentials in memory, the caller's
+   * prompt alone), and its file and terminal tools are the sandbox integration's ordinary tools.
+   * The run's files are placed through the port (`placeRunFiles`), and {@link fileUploader}
+   * reads through it. `readToolName` is the tool that reads a workspace file (the sandbox's
+   * read tool the agent selected), offered in the missing-`output` re-prompt; `null` when the
+   * agent has none. Exclusive with {@link noWorkspace} and {@link cwd}.
+   */
+  workspace?: { port: WorkspacePort; readToolName: string | null };
 }
+
+/**
+ * Working directory and agent home of a session that runs in a host process with no workspace
+ * (an in-process run, a chat turn). Pi prints the working directory in the system prompt, so it is
+ * a fixed neutral path, never the host's own (an API process's path names its machine and user).
+ * Nothing is written there: such a session has no file tool, no skills directory and keeps its
+ * credentials and session in memory.
+ */
+export const HOSTED_SESSION_CWD = "/tmp";
+export const HOSTED_SESSION_AGENT_DIR = "/tmp/pi-hosted";
 
 /**
  * Floor on `keepRecentTokens`. Below ~20k the agent loses meaningful
@@ -424,6 +432,12 @@ export class PiRunner {
   protected readonly opts: PiRunnerOptions;
 
   constructor(opts: PiRunnerOptions) {
+    if (opts.workspace && (opts.noWorkspace || opts.cwd !== undefined)) {
+      throw new Error("PiRunner: `workspace` excludes `noWorkspace` and `cwd`");
+    }
+    if (opts.noWorkspace && opts.fileUploader) {
+      throw new Error("PiRunner: a loop with no workspace has no file to publish");
+    }
     this.opts = opts;
   }
 
@@ -473,7 +487,9 @@ export class PiRunner {
     // prompt against THIS combined signal, but `finalizeThrownFailure` still
     // inspects the ORIGINAL `signal`: a real cancel (signal.aborted) takes the
     // abort-rethrow arm; a timeout (signal.aborted === false) finalizes a
-    // first-class `timeout` terminal in the catch below.
+    // first-class `timeout` terminal in the catch below. The combined signal
+    // is also the bridge's `stopSignal`: the aborted turn either stop leaves
+    // behind is no model failure.
     const runStart = Date.now();
     const timeoutSeconds = context.timeoutSeconds ?? 0;
     let timedOut = false;
@@ -636,7 +652,9 @@ export class PiRunner {
    * verdict is NOT returned here — it is captured by the bridge as it
    * streams (`SessionBridgeHandle.getTerminalError`) and read by `run()`
    * after this resolves, so trailing non-assistant messages cannot mask
-   * the final assistant turn's outcome.
+   * the final assistant turn's outcome. `signal` is aborted when a stop was
+   * requested, by the caller (a cancel) or by the timeout watchdog: it stops
+   * the session and is the bridge's {@link SessionBridgeOptions.stopSignal}.
    */
   protected async executeSession(
     context: ExecutionContext,
@@ -655,8 +673,11 @@ export class PiRunner {
       setupTimings[step] = Math.round(now - setupMark);
       setupMark = now;
     };
-    const cwd = this.opts.cwd ?? process.cwd();
-    const agentDir = this.opts.agentDir ?? "/tmp/pi-agent";
+    // A loop whose workspace is elsewhere touches the host's file system no more than one
+    // with no workspace at all: both run as a hosted session.
+    const hosted = this.opts.noWorkspace === true || this.opts.workspace !== undefined;
+    const cwd = hosted ? HOSTED_SESSION_CWD : (this.opts.cwd ?? process.cwd());
+    const agentDir = hosted ? HOSTED_SESSION_AGENT_DIR : (this.opts.agentDir ?? "/tmp/pi-agent");
     const requestedThinkingLevel = this.opts.thinkingLevel ?? DEFAULT_MODEL_REASONING_LEVEL;
     const {
       model: sessionModel,
@@ -666,28 +687,11 @@ export class PiRunner {
 
     // Load the heavy Pi SDK value surface here (not at module top) so the
     // ~200ms `@earendil-works/pi-coding-agent` eval stays off the runtime's
-    // pre-session boot path. ESM caches the module, so when the container
-    // entrypoint has already warmed it during provisioning this await resolves
-    // instantly.
-    const {
-      createAgentSession,
-      DefaultResourceLoader,
-      ModelRuntime,
-      SessionManager,
-      SettingsManager,
-    } = await loadPiCodingAgentSdk();
+    // pre-session boot path. ESM caches the module, so when the host has
+    // already warmed it this await resolves instantly.
+    const sdk = await loadPiCodingAgentSdk();
 
-    const modelRuntime = await ModelRuntime.create({
-      authPath: this.opts.authStoragePath ?? "/tmp/pi-auth/auth.json",
-      modelsPath: null,
-      allowModelNetwork: false,
-    });
-    markSetup("modelRuntimeMs");
-    if (apiKey) {
-      // `model.provider` is the Pi SDK's credential key the SDK resolves
-      // credentials against; register the key under the same value.
-      await setPiRuntimeCredential(modelRuntime, model.provider, apiKey);
-    } else {
+    if (!apiKey) {
       // No runtime key — the SDK will call the provider unauthenticated and
       // 401/retry silently (the platform's kickoff fail-fast should prevent
       // this, so reaching here means a run bypassed that guard). Surface a
@@ -728,158 +732,195 @@ export class PiRunner {
     const harnessExtensions: ExtensionFactory[] = [
       ...(outputRequired ? [buildOutputExtension(outputSchema, emitHarnessEvent)] : []),
       ...(fileUploader ? [buildPublishFileExtension(fileUploader, emitHarnessEvent)] : []),
+      ...(hosted ? [workspacelessPrompt(systemPrompt)] : []),
     ];
-    const temperatureExtension: ExtensionFactory[] =
-      this.opts.temperature === undefined
-        ? []
-        : [
-            (pi) => {
-              pi.on("before_provider_request", (event) => {
-                if (!event.payload || typeof event.payload !== "object") return undefined;
-                return { ...event.payload, temperature: this.opts.temperature };
-              });
-            },
-          ];
-    const resourceLoader = await createIsolatedResourceLoader({
-      DefaultResourceLoader,
-      SettingsManager,
-      cwd,
-      agentDir,
-      systemPrompt,
-      extensionFactories: [
-        ...(this.opts.extensionFactories ?? []),
-        ...harnessExtensions,
-        ...temperatureExtension,
-      ],
-      skillPaths: [piSkillsDir(cwd)],
-    });
-    markSetup("resourceLoaderMs");
-
-    const { session } = await createAgentSession({
+    const session = await createPiSession({
+      sdk,
       cwd,
       agentDir,
       model: sessionModel,
       thinkingLevel,
-      modelRuntime,
-      resourceLoader,
-      sessionManager: SessionManager.inMemory(),
-      settingsManager: SettingsManager.inMemory({
-        compaction: budget.compaction,
-        thinkingBudgets,
-        transport: this.opts.transport ?? "auto",
-        // Pi SDK's built-in retry (Retry-After honoring + jitter) covers
-        // transient 429/5xx upstream — including OpenAI's mid-stream 5xx
-        // `server_error`, which the Codex/Responses adapter surfaces as a
-        // failed turn. 4 attempts (was 2) rides out the short upstream
-        // blips that 2 retries occasionally exhausted, before the agent
-        // loop has to self-recover. Opt-out: {@link PiRunnerOptions.modelRetry}.
-        retry:
-          this.opts.modelRetry === false ? { enabled: false } : { enabled: true, maxRetries: 4 },
-      }),
-    });
-
-    // Widen the tool set BEFORE the first prompt — see {@link enableSearchTools}
-    // for why this placement is the cheap one.
-    enableSearchTools(session);
-
-    const bridge = installSessionBridge(session, internalSink, context.runId, {
-      outputRequired,
-      contextWindow: budget.contextWindow,
-      ...(this.opts.contextWindowAssumed ? { contextWindowAssumed: true as const } : {}),
-      cost: sessionModel.cost,
-      ...(this.opts.unpriced ? { unpriced: true } : {}),
-      ...(this.opts.toolResultByteLimit !== undefined
-        ? { toolResultByteLimit: this.opts.toolResultByteLimit }
+      thinkingBudgets,
+      systemPrompt,
+      credentials: hosted
+        ? "memory"
+        : { authPath: this.opts.authStoragePath ?? "/tmp/pi-auth/auth.json" },
+      ...(apiKey ? { apiKey } : {}),
+      extensionFactories: [...(this.opts.extensionFactories ?? []), ...harnessExtensions],
+      ...(this.opts.temperature !== undefined ? { temperature: this.opts.temperature } : {}),
+      skillPaths: hosted ? [] : [piSkillsDir(cwd)],
+      sessionManager: sdk.SessionManager.inMemory(),
+      compaction: budget.compaction,
+      transport: this.opts.transport ?? "auto",
+      // Pi SDK's built-in retry (Retry-After honoring + jitter) covers
+      // transient 429/5xx upstream — including OpenAI's mid-stream 5xx
+      // `server_error`, which the Codex/Responses adapter surfaces as a
+      // failed turn. 4 attempts (was 2) rides out the short upstream
+      // blips that 2 retries occasionally exhausted, before the agent
+      // loop has to self-recover. Opt-out: {@link PiRunnerOptions.modelRetry}.
+      retry: this.opts.modelRetry === false ? { enabled: false } : { enabled: true, maxRetries: 4 },
+      builtinTools: !hosted,
+      ...(this.opts.modelRequests
+        ? {
+            onModelRuntime: (modelRuntime: ModelRuntime) =>
+              routeModelRequests(modelRuntime, this.opts.modelRequests!),
+          }
         : {}),
-      toolIntegration: (toolName) => integrationOf(session.getToolDefinition(toolName)),
-      // Abort the SDK loop as soon as `output` has settled the run
-      // (delivered, or refused too often). `session.abort()` resolves once the agent
-      // is idle; detached because the bridge callback is synchronous.
-      onOutputSettled: () => {
-        void session.abort().catch(() => {});
+      step: async (step, work) => {
+        const done = await work;
+        if (step === "modelRuntime") markSetup("modelRuntimeMs");
+        if (step === "resourceLoader") markSetup("resourceLoaderMs");
+        return done;
       },
     });
-    // Hand the bridge to `run()` immediately so a throw from
-    // `session.prompt()` further down does not lose the accumulator.
-    onBridgeReady?.(bridge);
 
-    // Cancellation: Pi SDK does not expose a native abort. We race the
-    // prompt against the signal and let the caller's abort bubble up.
-    const abortPromise = signal
-      ? new Promise<never>((_resolve, reject) => {
-          const onAbort = () => reject(signal.reason ?? new Error("Run cancelled"));
-          if (signal.aborted) onAbort();
-          else signal.addEventListener("abort", onAbort, { once: true });
-        })
-      : null;
-    const raceAbort = abortPromise
-      ? <T>(promise: Promise<T>): Promise<T> => Promise.race([promise, abortPromise])
-      : <T>(promise: Promise<T>): Promise<T> => promise;
-
-    // Mid-run wall-clock steering. The agent has no clock: the budget is
-    // stated once in the turn-1 system prompt and never again, so it over-explores
-    // and the watchdog kills it at 100% with nothing delivered.
-    //
-    // Timing asymmetry, stated rather than left implicit: the watchdog in `run()`
-    // counts from ITS `runStart`, while these checkpoints only start counting
-    // here, after session construction (SDK eval, auth storage, resource loader,
-    // MCP-backed extensions) — call that delta D. Each nudge therefore fires D
-    // late and advertises D seconds more runway than the watchdog will actually
-    // grant. Accepted, not ignored: D is bounded by session construction (sub-
-    // second on a warm SDK, a couple of seconds cold) against budgets of minutes,
-    // so the figure is honest at the granularity the agent plans in, and closing
-    // the gap would mean threading `runStart` through a protected method that
-    // exists to be overridden. Revisit if D ever becomes a visible share of a
-    // real budget.
-    const cancelDeadlineNudges = scheduleDeadlineNudges({
-      timeoutSeconds: context.timeoutSeconds ?? 0,
-      steer: (text) => session.steer(text),
-      emit: (event) => internalSink.emit(event),
-      runId: context.runId,
-    });
-    markSetup("createSessionMs");
-    const sessionSetupMs = Math.round(performance.now() - setupStart);
-    void internalSink
-      .emit({
-        type: "appstrate.progress",
-        timestamp: Date.now(),
-        runId: context.runId,
-        message: `session ready in ${sessionSetupMs}ms`,
-        data: { sessionSetupMs, ...setupTimings },
-        level: "info",
-      })
-      .catch(() => {});
+    // The run's abort stops the session, not only the wait on it: `session.abort()` aborts the
+    // signal of the model request and the tool call in flight, and ends the loop before another
+    // turn or retry. Nothing else ends a session hosted in a long-lived process.
+    let stopping: Promise<void> | undefined;
+    const stopSession = (): void => {
+      stopping ??= session.abort().catch(() => {});
+    };
+    /** Every prompt started on the session: an aborted run is released once they settle. */
+    const prompts: Promise<unknown>[] = [];
     try {
-      await raceAbort(session.prompt(startMessage ?? systemPrompt));
+      // Widen the tool set BEFORE the first prompt — see {@link enableSearchTools}
+      // for why this placement is the cheap one. The search tools are built-ins.
+      if (!hosted) enableSearchTools(session);
+
+      const bridge = installSessionBridge(session, internalSink, context.runId, {
+        outputRequired,
+        contextWindow: budget.contextWindow,
+        ...(this.opts.contextWindowAssumed ? { contextWindowAssumed: true as const } : {}),
+        cost: sessionModel.cost,
+        ...(this.opts.unpriced ? { unpriced: true } : {}),
+        ...(this.opts.toolResultByteLimit !== undefined
+          ? { toolResultByteLimit: this.opts.toolResultByteLimit }
+          : {}),
+        toolIntegration: (toolName) => integrationOf(session.getToolDefinition(toolName)),
+        ...(signal ? { stopSignal: signal } : {}),
+        // Abort the SDK loop as soon as `output` has settled the run
+        // (delivered, or refused too often). `session.abort()` resolves once the agent
+        // is idle; detached because the bridge callback is synchronous.
+        onOutputSettled: () => {
+          void session.abort().catch(() => {});
+        },
+      });
+      // Hand the bridge to `run()` immediately so a throw from
+      // `session.prompt()` further down does not lose the accumulator.
+      onBridgeReady?.(bridge);
+
+      if (signal?.aborted) stopSession();
+      else signal?.addEventListener("abort", stopSession, { once: true });
+      // `session.abort()` marks an ACTIVE run only, and `prompt()` awaits its preparation before
+      // it starts one: an abort landing meanwhile stops nothing, and Pi then starts a run with a
+      // fresh controller. That run is stopped as it starts, before its first request.
+      session.subscribe((event) => {
+        if ((event as { type?: unknown }).type === "agent_start" && signal?.aborted) {
+          void session.abort().catch(() => {});
+        }
+      });
+
+      const cancelled = (): unknown => signal?.reason ?? new Error("Run cancelled");
+      const abortPromise = signal
+        ? new Promise<never>((_resolve, reject) => {
+            const onAbort = () => reject(cancelled());
+            if (signal.aborted) onAbort();
+            else signal.addEventListener("abort", onAbort, { once: true });
+          })
+        : null;
+      // Raced by every prompt started below; one never started must not leave it unhandled.
+      abortPromise?.catch(() => {});
+      /**
+       * Starts a prompt on a live signal only, and races it against the signal so the caller's
+       * abort bubbles up at once.
+       */
+      const prompt = (text: string): Promise<unknown> => {
+        if (signal?.aborted) return Promise.reject(cancelled());
+        const started = session.prompt(text);
+        prompts.push(started);
+        return abortPromise ? Promise.race([started, abortPromise]) : started;
+      };
+
+      // Mid-run wall-clock steering. The agent has no clock: the budget is
+      // stated once in the turn-1 system prompt and never again, so it over-explores
+      // and the watchdog kills it at 100% with nothing delivered.
+      //
+      // Timing asymmetry, stated rather than left implicit: the watchdog in `run()`
+      // counts from ITS `runStart`, while these checkpoints only start counting
+      // here, after session construction (SDK eval, auth storage, resource loader,
+      // MCP-backed extensions) — call that delta D. Each nudge therefore fires D
+      // late and advertises D seconds more runway than the watchdog will actually
+      // grant. Accepted, not ignored: D is bounded by session construction (sub-
+      // second on a warm SDK, a couple of seconds cold) against budgets of minutes,
+      // so the figure is honest at the granularity the agent plans in, and closing
+      // the gap would mean threading `runStart` through a protected method that
+      // exists to be overridden. Revisit if D ever becomes a visible share of a
+      // real budget.
+      const cancelDeadlineNudges = scheduleDeadlineNudges({
+        timeoutSeconds: context.timeoutSeconds ?? 0,
+        steer: (text) => session.steer(text),
+        emit: (event) => internalSink.emit(event),
+        runId: context.runId,
+      });
+      markSetup("createSessionMs");
+      const sessionSetupMs = Math.round(performance.now() - setupStart);
+      void internalSink
+        .emit({
+          type: "appstrate.progress",
+          timestamp: Date.now(),
+          runId: context.runId,
+          message: `session ready in ${sessionSetupMs}ms`,
+          data: { sessionSetupMs, ...setupTimings },
+          level: "info",
+        })
+        .catch(() => {});
+      try {
+        await prompt(startMessage ?? systemPrompt);
+      } finally {
+        // Stand the nudges down the moment the loop settles — before the
+        // missing-`output` re-prompt below, so a checkpoint firing during that
+        // corrective turn cannot compete with it for the agent's attention.
+        cancelDeadlineNudges();
+      }
+
+      // The agent loop settled on its own. When the agent owed a structured
+      // `output` and never delivered one, this is the LAST moment its context
+      // still exists — give it exactly one nudge before the platform's
+      // finalize-time validation turns a fully-paid run into a failure.
+      await maybeRepromptForOutput({
+        session,
+        bridge,
+        outputRequired,
+        sink: internalSink,
+        runId: context.runId,
+        signal,
+        prompt,
+        ...(this.opts.workspace ? { readTool: this.opts.workspace.readToolName } : {}),
+      });
+
+      // Pi SDK's auto-compaction recovery is fire-and-forget: an
+      // `agent_end` event with overflow status triggers a background
+      // `_runAutoCompaction(...)` that `session.prompt()` does NOT await.
+      // Without this wait, a host can `process.exit(0)` before
+      // the compaction LLM call has a chance to start, and the next run
+      // turn re-encounters the same prompt-too-long 400. Polling
+      // `isCompacting` here lets that recovery actually drain.
+      await waitForCompactionToSettle(session, signal);
     } finally {
-      // Stand the nudges down the moment the loop settles — before the
-      // missing-`output` re-prompt below, so a checkpoint firing during that
-      // corrective turn cannot compete with it for the agent's attention.
-      cancelDeadlineNudges();
+      signal?.removeEventListener("abort", stopSession);
+      // The caller heard of the abort at once (the race above). The session is released once its
+      // stop and its prompts settle — `dispose()` under a prompt still preparing would leave the
+      // run it starts unwatched — within a bound, as a tool that ignores its signal never lets
+      // the agent idle.
+      if (signal?.aborted) {
+        await settledWithin(
+          Promise.allSettled([stopping, ...prompts]).then(() => {}),
+          SESSION_STOP_GRACE_MS,
+        );
+      }
+      session.dispose();
     }
-
-    // The agent loop settled on its own. When the agent owed a structured
-    // `output` and never delivered one, this is the LAST moment its context
-    // still exists — give it exactly one nudge before the platform's
-    // finalize-time validation turns a fully-paid run into a failure.
-    await maybeRepromptForOutput({
-      session,
-      bridge,
-      outputRequired,
-      sink: internalSink,
-      runId: context.runId,
-      signal,
-      race: raceAbort,
-    });
-
-    // Pi SDK's auto-compaction recovery is fire-and-forget: an
-    // `agent_end` event with overflow status triggers a background
-    // `_runAutoCompaction(...)` that `session.prompt()` does NOT await.
-    // Without this wait, the entrypoint can `process.exit(0)` before
-    // the compaction LLM call has a chance to start, and the next run
-    // turn re-encounters the same prompt-too-long 400. Polling
-    // `isCompacting` here lets that recovery actually drain.
-    await waitForCompactionToSettle(session, signal);
   }
 }
 
@@ -895,29 +936,34 @@ const OUTPUT_REPROMPT_EVENT = "output_reprompt";
 /**
  * The only tools the corrective turn may use.
  *
- * `output` is the point of the turn. `read` is there because the findings may
+ * `output` is the point of the turn. The read tool (`read`, or the sandbox's
+ * read tool for a workspace reached through a port) is there because the findings may
  * no longer be in context: this platform tells agents a deliverable belongs in
  * the run's `outputs/` directory (`@appstrate/core/run-and-wait-client`), and
  * Pi auto-compaction (on unless `MODEL_COMPACTION_ENABLED=false`, see
  * {@link derivePiCompactionSettings}) can summarise the detailed history away
  * before the loop settles — leaving a model whose report is on disk but not in
- * context to fabricate the required fields. `read` recovers work already done
+ * context to fabricate the required fields. Reading recovers work already done
  * and already paid for; it is not research.
  *
  * Everything else stays out: no `bash`, no `edit`/`write`, no
  * `publish_file`, no memory write, no integration tool.
  */
-const OUTPUT_REPROMPT_TOOLS = [OUTPUT_TOOL_NAME, "read"];
+const outputRepromptTools = (readTool: string | null): string[] =>
+  readTool === null ? [OUTPUT_TOOL_NAME] : [OUTPUT_TOOL_NAME, readTool];
 
-/** Model-facing text for the corrective turn — must match {@link OUTPUT_REPROMPT_TOOLS}. */
-const OUTPUT_REPROMPT_INSTRUCTION =
+/** Model-facing text for the corrective turn — must match {@link outputRepromptTools}. */
+const outputRepromptInstruction = (readTool: string | null): string =>
   "You ended your turn without calling the `output` tool. This agent declares an " +
   "output schema, so the run cannot be delivered until `output` is called exactly " +
   "once with all required fields. Call `output` NOW, using only the work you have " +
-  "already done in this session. You may use `read` to re-open files you wrote " +
-  "yourself (your `outputs/` directory) if their contents are no longer in " +
-  "context; do not call any other tool, do not research anything new, and do not " +
-  "reply with plain text.";
+  "already done in this session. " +
+  (readTool === null
+    ? "Do not call any other tool"
+    : `You may use \`${readTool}\` to re-open files you wrote ` +
+      "yourself (your `outputs/` directory) if their contents are no longer in " +
+      "context; do not call any other tool") +
+  ", do not research anything new, and do not reply with plain text.";
 
 /**
  * `run_logs` event name carried in the compaction breadcrumb's `data`, so the
@@ -970,7 +1016,7 @@ export interface PromptableSession {
  * instruction to call `output` from work it has already done gets no second
  * hypothesis.
  *
- * The turn is narrowed to {@link OUTPUT_REPROMPT_TOOLS} — the prompt's "no
+ * The turn is narrowed to {@link outputRepromptTools} — the prompt's "no
  * other tool" clause is a request the model may ignore, the tool set is not.
  * Intentional behaviour change: everything that constant excludes becomes
  * uncallable for this turn.
@@ -991,7 +1037,7 @@ export interface PromptableSession {
  *  4. the last assistant turn is not a terminal failure — a session that ended
  *     on a provider error or abort cannot answer, so the round-trip would only
  *     add cost to an already-failed run.
- *  5. (narrowing only) request just the {@link OUTPUT_REPROMPT_TOOLS} the
+ *  5. (narrowing only) request just the {@link outputRepromptTools} the
  *     registry resolves, per the silent-drop contract on
  *     {@link PromptableSession.setActiveToolsByName}: no `output` → no
  *     narrowing at all (unrestricted beats tool-less); no `read` → `output`
@@ -1017,12 +1063,18 @@ export async function maybeRepromptForOutput(opts: {
   sink: InternalSink;
   runId: string;
   signal?: AbortSignal;
-  /** Races the corrective prompt against the run's abort signal. Identity by default. */
-  race?: <T>(promise: Promise<T>) => Promise<T>;
+  /**
+   * Starts the corrective prompt: the runner's, which refuses an aborted run and races the
+   * prompt against its signal. `session.prompt` by default.
+   */
+  prompt?: (text: string) => Promise<unknown>;
   /** Clock override for tests. */
   now?: () => number;
+  /** The tool that re-opens a workspace file: `read` by default, `null` for none. */
+  readTool?: string | null;
 }): Promise<boolean> {
   const { session, bridge, outputRequired, sink, runId, signal } = opts;
+  const readTool = opts.readTool === undefined ? "read" : opts.readTool;
   if (!outputRequired) return false;
   if (bridge.outputCompleted) return false;
   if (signal?.aborted) return false;
@@ -1045,11 +1097,12 @@ export async function maybeRepromptForOutput(opts: {
   // probe, never `outputRequired` (runner config, not SDK truth).
   const resolvable = new Set(session.getActiveToolNames());
   if (resolvable.has(OUTPUT_TOOL_NAME)) {
-    session.setActiveToolsByName(OUTPUT_REPROMPT_TOOLS.filter((name) => resolvable.has(name)));
+    session.setActiveToolsByName(
+      outputRepromptTools(readTool).filter((name) => resolvable.has(name)),
+    );
   }
 
-  const race = opts.race ?? (<T>(promise: Promise<T>): Promise<T> => promise);
-  await race(session.prompt(OUTPUT_REPROMPT_INSTRUCTION));
+  await (opts.prompt ?? ((text) => session.prompt(text)))(outputRepromptInstruction(readTool));
   return true;
 }
 
@@ -1135,6 +1188,40 @@ export function enableSearchTools(session: ToolWideningSession): void {
 const COMPACTION_WAIT_TIMEOUT_MS = 60_000;
 /** Poll cadence for {@link waitForCompactionToSettle}. */
 const COMPACTION_POLL_INTERVAL_MS = 100;
+
+/**
+ * Pi appends a `<cwd>` section naming the session's working directory to every prompt, whatever
+ * the caller's own prompt says; a session with no workspace has none to name. Replacing the whole
+ * prompt of each turn (`before_agent_start`) is Pi's one way to leave it out: the caller's prompt
+ * is then what the model reads, as no built-in tool, skill or context file adds a section to it.
+ */
+function workspacelessPrompt(systemPrompt: string): ExtensionFactory {
+  return (pi) => {
+    pi.on("before_agent_start", () => ({ systemPrompt }));
+  };
+}
+
+/** How long a stopped session may take to go idle before it is released anyway. */
+const SESSION_STOP_GRACE_MS = 10_000;
+
+/** Waits for `pending`, at most `ms`; a session still busy past it is logged, not awaited. */
+async function settledWithin(pending: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = await Promise.race([
+    pending.then(() => false),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), ms);
+    }),
+  ]);
+  clearTimeout(timer);
+  if (late) {
+    process.stderr.write(
+      formatLogLine("warn", "[pi-runner] stopped session still busy — released anyway", {
+        graceMs: ms,
+      }),
+    );
+  }
+}
 
 /**
  * Drain Pi SDK's fire-and-forget compaction pass before the caller
@@ -1388,12 +1475,13 @@ export { truncateToolResult };
 /**
  * True when a settled assistant turn's `stopReason` represents a terminal
  * failure — `"error"` (provider/stream failure, incl. overflow, which the
- * SDK surfaces as a stopReason="error" turn) or `"aborted"` (a provider-side
- * abort that did not propagate as a thrown cancellation; a user cancel
- * travels the abort-signal throw path in `run()` instead, so it never
- * reaches here). Shared by the live `appstrate.error` emit and
- * `getTerminalError()` so the `run_logs` visibility row always matches the
- * stamped terminal verdict.
+ * SDK surfaces as a stopReason="error" turn) or `"aborted"`. An aborted turn
+ * is a failure unless the run asked for the stop ({@link isRequestedStopAbort}):
+ * a cancel or the timeout watchdog interrupting a tool call ends the loop
+ * with an aborted turn whose `message_end` reaches the bridge before `run()`
+ * rethrows the abort or finalizes the timeout.
+ * Shared by the live `appstrate.error` emit and `getTerminalError()` so the
+ * `run_logs` visibility row always matches the stamped terminal verdict.
  */
 function isTerminalErrorStop(stopReason: string | undefined): boolean {
   return stopReason === "error" || stopReason === "aborted";
@@ -1413,7 +1501,7 @@ function terminalErrorMessage(errorMessage: string | undefined): string {
 /**
  * Some provider adapters normalize an AbortError into stopReason "error"
  * instead of "aborted". Keep this deliberately narrow: it is only consulted
- * after `output` completed successfully.
+ * once the run asked for the stop ({@link isRequestedStopAbort}).
  */
 function isProviderNormalizedAbort(errorMessage: string | undefined): boolean {
   if (typeof errorMessage !== "string") return false;
@@ -1425,20 +1513,22 @@ function isProviderNormalizedAbort(errorMessage: string | undefined): boolean {
 }
 
 /**
- * True when a terminal `aborted` (or provider-normalized abort) turn is the
- * runner's OWN stop rather than a provider failure: `output` succeeded
- * or ran out of attempts, and the runner aborted the SDK loop to stop paying
- * for turns nobody will read. Extracted so all three readers — the live
+ * True when a terminal `aborted` (or provider-normalized abort) turn is a
+ * stop the run asked for rather than a provider failure. `stopRequested`:
+ * `output` succeeded or ran out of attempts and the runner aborted the SDK
+ * loop to stop paying for turns nobody will read, or a stop was requested by
+ * the caller (a cancel) or by the timeout watchdog. A turn that ended in a
+ * real `"error"` stays a failure either way, and an error latched before the
+ * stop stays latched. All three readers — the live
  * `appstrate.error` emit, `getTerminalError()` and the sticky upstream recorder
- * — apply one definition instead of copies that can drift apart: they must
- * agree on what is NOT a failure.
+ * — apply this one definition: they must agree on what is NOT a failure.
  */
-function isRunnerEarlyStopAbort(
+function isRequestedStopAbort(
   stopReason: string | undefined,
   errorMessage: string | undefined,
-  outputSettled: boolean,
+  stopRequested: boolean,
 ): boolean {
-  return outputSettled && (stopReason === "aborted" || isProviderNormalizedAbort(errorMessage));
+  return stopRequested && (stopReason === "aborted" || isProviderNormalizedAbort(errorMessage));
 }
 
 /**
@@ -1479,6 +1569,12 @@ interface SessionBridgeOptions {
   toolResultByteLimit?: number;
   /** Stamped as `integration` on both events of the tool `toolName`. */
   toolIntegration?: (toolName: string) => ToolIntegration | undefined;
+  /**
+   * Aborted when a stop was requested, by the caller (a cancel) or by the
+   * timeout watchdog. An aborted turn that follows is that stop, not a model
+   * failure ({@link isRequestedStopAbort}).
+   */
+  stopSignal?: AbortSignal;
 }
 
 export function installSessionBridge(
@@ -1498,6 +1594,8 @@ export function installSessionBridge(
   let outputRejections = 0;
   let outputExhausted: RunError | undefined;
   const outputSettled = (): boolean => outputCompleted || outputExhausted !== undefined;
+  /** The run asked for the loop to stop: see {@link isRequestedStopAbort}. */
+  const stopRequested = (): boolean => outputSettled() || options.stopSignal?.aborted === true;
   // Token usage accumulator across every paid call of the session (shared
   // zero-shape) — assistant turns AND compaction passes.
   let totalUsage: TokenUsage = zeroTokenUsage();
@@ -1609,8 +1707,9 @@ export function installSessionBridge(
         // on `isTerminalErrorStop` — the same predicate the live
         // `appstrate.error` emit and `getTerminalError()` use — so a clean
         // turn leaves it standing instead of blanking it.
-        // Also skips the runner's own early-stop abort, mirroring
-        // `getTerminalError()`: that turn is a success artefact, and latching
+        // Also skips an abort the run asked for (the runner's early stop, a
+        // cancel, the watchdog), mirroring `getTerminalError()`: that turn is no provider
+        // failure, and latching
         // it would make a watchdog firing afterwards (`output` ran, then
         // the output re-prompt hung) blame a provider that never failed. The
         // suppression is applied HERE, at latch time, not at read time: a
@@ -1618,7 +1717,7 @@ export function installSessionBridge(
         // 503 latched earlier in the run — which a read-time guard would do.
         if (
           isTerminalErrorStop(last.stopReason) &&
-          !isRunnerEarlyStopAbort(last.stopReason, last.errorMessage, outputSettled())
+          !isRequestedStopAbort(last.stopReason, last.errorMessage, stopRequested())
         ) {
           lastUpstreamStopReason = last.stopReason;
           lastUpstreamErrorMessage = last.errorMessage;
@@ -1678,13 +1777,13 @@ export function installSessionBridge(
         // bare `runs.error`. A transient error turn the agent later
         // recovers from also logs here (harmless — the trail does not
         // drive status).
-        // Suppress the verdict for the abort we raced ourselves after a
-        // `output` completed — the run is already semantically done
-        // (mirrored in `getTerminalError()` so log trail and stamped
-        // status stay consistent).
+        // Suppress the verdict for an abort the run asked for: the one the
+        // runner raced itself after `output` settled, or the one a cancel or the watchdog
+        // left behind (mirrored in `getTerminalError()` so log trail and
+        // stamped status stay consistent).
         if (
           isTerminalErrorStop(last.stopReason) &&
-          !isRunnerEarlyStopAbort(last.stopReason, last.errorMessage, outputSettled())
+          !isRequestedStopAbort(last.stopReason, last.errorMessage, stopRequested())
         ) {
           // The classification rides the event's `data`, which the platform
           // writes to `run_logs.data` (jsonb) — the same route the watchdog's
@@ -1861,10 +1960,10 @@ export function installSessionBridge(
       // `terminalErrorMessage` are shared with the live `appstrate.error`
       // emit above, so the stamped status and the `run_logs` trail can
       // never disagree on what counts as a terminal failure.
-      // A trailing "aborted" turn AFTER a successful `output` is the
-      // runner's own early-stop, not a failure.
+      // A trailing "aborted" turn the run asked for (early stop after
+      // `output`, a cancel, the watchdog) is not a failure.
       if (
-        isRunnerEarlyStopAbort(lastAssistantStopReason, lastAssistantErrorMessage, outputCompleted)
+        isRequestedStopAbort(lastAssistantStopReason, lastAssistantErrorMessage, stopRequested())
       ) {
         return undefined;
       }

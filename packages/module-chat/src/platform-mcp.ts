@@ -2,7 +2,7 @@
 
 import type { Context } from "hono";
 import type { AppstrateMcpClient } from "@appstrate/mcp-transport";
-import { mintMcpLoopbackToken } from "./loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { connectPlatformMcp } from "./pi-chat/mcp-tools.ts";
 import type { ChatEnv } from "./prompt.ts";
 import { selfOrigin } from "./self.ts";

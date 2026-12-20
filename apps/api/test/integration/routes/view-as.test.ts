@@ -49,7 +49,7 @@ import { getDiscoveredModules } from "../../helpers/test-modules.ts";
 // minting secret is process-local to that file. Importing it by path gets the
 // SAME module instance the discovered chat module registered its strategy from,
 // so the token this test mints is one the running app actually verifies.
-import { mintMcpLoopbackToken } from "../../../../../packages/module-chat/src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 
 const app = getTestApp();
 await registerTestPlatformApp();

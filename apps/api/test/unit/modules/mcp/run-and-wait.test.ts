@@ -30,7 +30,10 @@ import {
   RUN_AND_WAIT_RESUME_INSTRUCTION,
   RUN_CONNECT_OFFERS_HEADER,
 } from "@appstrate/core/run-and-wait-client";
-import { CONNECTION_RESOLUTION_WARNING_CODES } from "@appstrate/core/integration";
+import {
+  CONNECTION_RESOLUTION_WARNING_CODES,
+  RUN_LAUNCH_WARNING_CODES,
+} from "@appstrate/core/integration";
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
 import { connectionIdSetJsonSchema } from "../../../../src/openapi/paths/integrations.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
@@ -201,7 +204,7 @@ describe("run_and_wait", () => {
     expect(tool.descriptor.description).toContain(
       "`{ id, packageId, status, done:true, result?, error?, warnings, files? }`",
     );
-    for (const code of CONNECTION_RESOLUTION_WARNING_CODES) {
+    for (const code of [...CONNECTION_RESOLUTION_WARNING_CODES, ...RUN_LAUNCH_WARNING_CODES]) {
       expect(tool.descriptor.description).toContain(`\`${code}\``);
     }
     // One code names an integration the run used, without an account: not one it lacked.
@@ -229,6 +232,8 @@ describe("run_and_wait", () => {
     ).manifest!;
     expect(manifestSchema.additionalProperties).toBe(true);
     expect(manifestSchema.description).toContain(INLINE_MANIFEST_RULE);
+    // A run without the workspace integration has no shell: the rule says what gives it one.
+    expect(INLINE_MANIFEST_RULE).toContain("`@appstrate/sandbox`");
     expect(manifestSchema.description).toMatch(/fields you omit/i);
     expect(manifestSchema.description).toContain(
       "selects its `log` tool in `integrations_configuration` unless either `dependencies.integrations` or `integrations_configuration` names it (the dependency alone keeps its `default_tools`)",
@@ -429,7 +434,7 @@ describe("run_and_wait", () => {
       // The partial-manifest rule is `run_and_wait`'s alone: `validateInlineRun` takes a full one.
       expect(withGrant).not.toContain("validateInlineRun");
       expect(withGrant).not.toContain("PARTIAL");
-      expect(withGrant).toContain("have one inline run create the integration manifest");
+      expect(withGrant).toContain("whose manifest declares `@appstrate/sandbox` for its workspace");
     });
   });
 

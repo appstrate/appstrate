@@ -30,6 +30,10 @@ import { authHeaders, createTestContext, type TestContext } from "../../helpers/
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
 import { signRunToken } from "../../../src/lib/run-token.ts";
 import {
+  IN_PROCESS_PLATFORM_ORIGIN,
+  inProcessRunTransport,
+} from "../../../src/services/run-launcher/run-transport.ts";
+import {
   beginShutdownDrain,
   endShutdownDrain,
   _resetShutdownGateForTesting,
@@ -40,6 +44,14 @@ const app = getTestApp();
 const AGENT = "@test/drain-agent";
 const RUN_SECRET = "a".repeat(43);
 const LLM_PROXY_PATH = "/internal/llm-proxy/openai-completions/v1/chat/completions";
+
+/** A hosted loop's model call: the app re-entered in process, the only way into that mount. */
+function postLlmProxy(init: RequestInit): Promise<Response> {
+  return inProcessRunTransport().platform(`${IN_PROCESS_PLATFORM_ORIGIN}${LLM_PROXY_PATH}`, {
+    method: "POST",
+    ...init,
+  });
+}
 
 function signedHeaders(body: string): Record<string, string> {
   const headers = sign({
@@ -120,8 +132,7 @@ describe("shutdown gate", () => {
     });
 
     it("lets a running run's LLM call through to the proxy", async () => {
-      const res = await app.request(LLM_PROXY_PATH, {
-        method: "POST",
+      const res = await postLlmProxy({
         headers: {
           authorization: `Bearer ${signRunToken(runId)}`,
           "content-type": "application/json",
@@ -144,8 +155,7 @@ describe("shutdown gate", () => {
       });
       expect(unsigned.status).toBe(401);
 
-      const noToken = await app.request(LLM_PROXY_PATH, {
-        method: "POST",
+      const noToken = await postLlmProxy({
         headers: { "content-type": "application/json" },
         body: "{}",
       });

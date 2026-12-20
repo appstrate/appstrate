@@ -66,6 +66,7 @@ import { sharedInSpace, usableInSpace, type ConnectionCaller } from "./connectio
 import {
   additionsOpen,
   resolveConnectionsForRun,
+  sandboxMissingFor,
   translateResolutionError,
   requirementOf,
   rankByLeastPrivilege,
@@ -96,6 +97,7 @@ import {
 } from "./admin-pins-in-force.ts";
 import { lockIntegrationGovernance, type GovernanceChange } from "./governance-levels.ts";
 import { placedSql } from "./package-activation.ts";
+import { SANDBOX_BACKEND_MISSING_DETAIL } from "./orchestrator/sandbox-backends.ts";
 
 // Canonical wire shapes live in @appstrate/shared-types so the frontend
 // hook and OpenAPI spec can't drift from the service. Local aliases keep
@@ -1163,6 +1165,16 @@ export async function resolveAgentConnectionReadiness(args: {
       message: `Agent '${agent.id}' is not active in this space.`,
     };
     errors.unshift(notActive);
+  }
+  // The launch's sandbox verdict, on the set the run cascade carries (`run-pipeline.ts`).
+  if (await sandboxMissingFor(agentManifest, runResolution, manifestCache)) {
+    const missing: ValidationFieldError & { code: ReadinessErrorCode } = {
+      field: "sandbox",
+      code: "sandbox_backend_missing",
+      title: "Sandbox Backend Missing",
+      message: SANDBOX_BACKEND_MISSING_DETAIL,
+    };
+    errors.push(missing);
   }
 
   return {

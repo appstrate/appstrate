@@ -5,7 +5,7 @@
  *
  * The chat owns no LLM key. It lists the org's configured models
  * (`GET /api/models`) and picks the row the turn binds to; the binding itself
- * is built by `pi-chat/model-binding.ts`. For an API-key model that binding
+ * is built by `@appstrate/runner-pi/model-binding`. For an API-key model that binding
  * points the engine at the platform **llm-proxy** (real provider key injected
  * server-side); for an OAuth subscription it points at the provider's own base
  * URL with the access token held in memory. Usage is metered server-side on

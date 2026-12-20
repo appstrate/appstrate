@@ -18,7 +18,7 @@ const REPO_ROOT = resolve(import.meta.dir, "../../../..");
 
 const entry = (script: string, after: string, pending: number): PendingDataScript => ({
   script,
-  after,
+  opens: { migration: after },
   pending: async () => pending,
   consequence: `${after} consequence.`,
   removeWhen: "never, in this test",
@@ -29,7 +29,7 @@ describe("PENDING_DATA_SCRIPTS", () => {
     expect(PENDING_DATA_SCRIPTS.length).toBeGreaterThan(0);
     for (const e of PENDING_DATA_SCRIPTS) {
       expect(existsSync(resolve(REPO_ROOT, e.script))).toBe(true);
-      expect(e.after).toMatch(/^\d{4}$/);
+      if (e.opens !== "upgrade") expect(e.opens.migration).toMatch(/^\d{4}$/);
       expect(e.consequence.trim()).not.toBe("");
       expect(e.removeWhen.trim()).not.toBe("");
     }
@@ -63,6 +63,15 @@ describe("assertNoPendingDataScripts", () => {
     expect(err!.message).not.toContain("ok.ts");
     expect(err!.message).toContain("Refusing to boot");
     expect(err!.message).toContain("then restart.");
+  });
+
+  it("names the upgrade, not a migration, for a window no migration opened", async () => {
+    const scripts: PendingDataScript[] = [
+      { ...entry("scripts/migration/u.ts", "0001", 2), opens: "upgrade" },
+    ];
+    const err = await assertNoPendingDataScripts(null, scripts).catch((e: Error) => e.message);
+    expect(err).toContain("scripts/migration/u.ts (on upgrading to this release): 2 pending");
+    expect(err).not.toContain("after drizzle");
   });
 
   it("words the command by database kind, and a .sql script as an apply", async () => {

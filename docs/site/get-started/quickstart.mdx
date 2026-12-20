@@ -21,7 +21,7 @@ The script installs the `appstrate` CLI. In an interactive terminal it then asks
 appstrate install
 ```
 
-Pick a tier when asked. Tier 2 (PostgreSQL + Redis, agents in Docker containers) is the default when Docker is running. Tier 0 needs nothing but Bun: an embedded database, and agents as plain subprocesses, which is fine for evaluation. When the healthcheck passes, the instance is at `http://localhost:3000`.
+Pick a tier when asked. Tier 2 (PostgreSQL + Redis, run sandboxes in Docker containers) is the default when Docker is running. Tier 0 needs nothing but Bun: an embedded database and no sandbox backend, so it runs agents that need no terminal and no local integration, which is fine for evaluation. When the healthcheck passes, the instance is at `http://localhost:3000`.
 
 To skip the prompts, add `--yes`: `curl -fsSL https://get.appstrate.dev | bash -s -- --yes`. That also makes the instance invitation-only on Docker tiers, so you claim ownership at `/claim` with the token the installer prints. See [Install](/get-started/install#who-can-sign-up).
 
@@ -92,7 +92,7 @@ Then, in a new Claude Code session, run `/mcp` and authenticate the `plugin:apps
 
 </Tabs>
 
-On Docker tiers the agent ran in its own container, and the credentials of any integration it used stayed in the sidecar next to it, never inside the agent process.
+The agent loop ran in the platform, and the credentials of any integration it used were added to each call by the platform, never shown to the model.
 
 </Step>
 

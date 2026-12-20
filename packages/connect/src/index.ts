@@ -41,11 +41,8 @@ export type { RefreshExchangeResult } from "./token-refresh.ts";
 export { ClientAuthInvariantError, withOfflineAccess, withProvenScopes } from "./token-utils.ts";
 
 // Credential-proxy primitives, in the shape the /api/credential-proxy/proxy
-// route's service layer consumes them. The in-container sidecar runs the same
-// primitives but imports `@appstrate/connect/proxy-primitives` directly, so
-// its binary does not pull this barrel's credentials module (transitively
-// `@appstrate/db`) — see `runtime-pi/sidecar/helpers.ts`. Only what a barrel
-// consumer actually imports is re-exported here; `applyInjectedCredentialHeader`
+// route's service layer consumes them. Only what a barrel consumer actually
+// imports is re-exported here; `applyInjectedCredentialHeader`
 // and `buildInjectedCredentialHeader` are reached through the subpath.
 export { applyInjectedCredentialHeaderToHeaders } from "./proxy-primitives.ts";
 export type { ProxyCredentialsPayload } from "./proxy-primitives.ts";

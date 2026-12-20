@@ -103,33 +103,34 @@ jobs:
           - name: appstrate
             context: .
             dockerfile: Dockerfile
-          - name: appstrate-pi
-            context: .
-            dockerfile: ./runtime-pi/Dockerfile
           - name: appstrate-sidecar
             context: .
-            dockerfile: ./runtime-pi/sidecar/Dockerfile
-          # Per-integration MCP runner images. Spawned by the sidecar via
+            dockerfile: ./sandbox/sidecar/Dockerfile
+          # Per-runtime MCP runner images. Spawned by the sidecar via
           # `docker create` when an AFPS integration declares a local
           # `server.type` — the sidecar resolves the GHCR ref from
           # `RUNNER_IMAGE_*` (docker-compose). Without these published, the
           # daemon falls back to a Docker Hub pull of the bare tag and fails
-          # with "pull access denied".
+          # with "pull access denied". `pi` serves `@appstrate/sandbox` and
+          # takes the Pi SDK at the root pin, hence the repo-root context.
+          - name: appstrate-mcp-runner-pi
+            context: .
+            dockerfile: ./sandbox/runners/pi/Dockerfile
           - name: appstrate-mcp-runner-node
-            context: ./runtime-pi/runners/node
-            dockerfile: ./runtime-pi/runners/node/Dockerfile
+            context: ./sandbox/runners/node
+            dockerfile: ./sandbox/runners/node/Dockerfile
           - name: appstrate-mcp-runner-python
-            context: ./runtime-pi/runners/python
-            dockerfile: ./runtime-pi/runners/python/Dockerfile
+            context: ./sandbox/runners/python
+            dockerfile: ./sandbox/runners/python/Dockerfile
           - name: appstrate-mcp-runner-bun
-            context: ./runtime-pi/runners/bun
-            dockerfile: ./runtime-pi/runners/bun/Dockerfile
+            context: ./sandbox/runners/bun
+            dockerfile: ./sandbox/runners/bun/Dockerfile
           - name: appstrate-mcp-runner-uv
-            context: ./runtime-pi/runners/uv
-            dockerfile: ./runtime-pi/runners/uv/Dockerfile
+            context: ./sandbox/runners/uv
+            dockerfile: ./sandbox/runners/uv/Dockerfile
           - name: appstrate-mcp-runner-binary
-            context: ./runtime-pi/runners/binary
-            dockerfile: ./runtime-pi/runners/binary/Dockerfile
+            context: ./sandbox/runners/binary
+            dockerfile: ./sandbox/runners/binary/Dockerfile
 
     steps:
       - name: Checkout
@@ -207,13 +208,12 @@ jobs:
           # Stamp the deployed build identity into the image. Only the main
           # Dockerfile declares these ARGs; other matrix images ignore them.
           #
-          # The runtime-pi / sidecar images need no build-arg of their own: the
-          # `labels:` input below carries metadata-action's OCI set, and a
-          # `--label` overrides the Dockerfile's `LABEL`, so released images
-          # already carry a real `org.opencontainers.image.revision` (verified
-          # on 1.0.0-beta.51). That label is what the platform compares to warn
-          # on a mismatched runtime/sidecar pair (#1200) — do not drop the
-          # `labels:` input without feeding BUILD_REVISION instead.
+          # The sidecar image needs no build-arg of its own: the `labels:`
+          # input below carries metadata-action's OCI set, and a `--label`
+          # overrides the Dockerfile's `LABEL`, so released images already
+          # carry a real `org.opencontainers.image.revision` (verified on
+          # 1.0.0-beta.51) — do not drop the `labels:` input without feeding
+          # BUILD_REVISION instead.
           build-args: |
             APP_VERSION=${{ github.ref_name }}
             GIT_SHA=${{ github.sha }}
@@ -830,7 +830,6 @@ jobs:
             echo "" >> "$GITHUB_OUTPUT"
             echo '```sh' >> "$GITHUB_OUTPUT"
             echo "docker pull ghcr.io/${{ github.repository_owner }}/appstrate:${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
-            echo "docker pull ghcr.io/${{ github.repository_owner }}/appstrate-pi:${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
             echo "docker pull ghcr.io/${{ github.repository_owner }}/appstrate-sidecar:${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
             echo '```' >> "$GITHUB_OUTPUT"
             echo "" >> "$GITHUB_OUTPUT"

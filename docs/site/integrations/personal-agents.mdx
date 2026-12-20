@@ -21,8 +21,8 @@ There is no SDK for this. It is a usage pattern over the [REST API](/api) and th
 
 What Appstrate brings to the split:
 
-- **Isolated, parallel runs.** With the `docker` or `firecracker` run adapter, each run gets its own sandbox, and runs execute concurrently within the instance's [run limits](/self-hosting/rate-limits).
-- **Credentials hidden from the LLM.** The sidecar injects credentials at request time, so neither the model nor the personal agent sees a token. See [Credential isolation](/integrations/how-integrations-work#credential-isolation).
+- **Isolated, parallel runs.** With a sandbox backend (`docker` or `firecracker`), each run that executes commands or local integrations gets its own sandbox, and runs execute concurrently within the instance's [run limits](/self-hosting/rate-limits).
+- **Credentials hidden from the LLM.** The platform injects credentials at request time, so neither the model nor the personal agent sees a token. See [Credential isolation](/integrations/how-integrations-work#credential-isolation).
 - **Multi-user execution.** One backend can launch runs on behalf of distinct [end-users](/features/end-users), each with their own connected accounts.
 
 ## Wire-up

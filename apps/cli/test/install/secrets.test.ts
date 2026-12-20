@@ -305,16 +305,40 @@ describe("generateEnvForTier — bootstrap (issue #228)", () => {
   });
 });
 
+describe("generateEnvForTier — sandbox backend", () => {
+  it("names the docker backend on every Docker tier, explicit or by default", () => {
+    for (const tier of [1, 2, 3] as const) {
+      expect(
+        generateEnvForTier(tier, "http://localhost:3000", {}, {}, { adapter: "docker" })
+          .SANDBOX_ADAPTER,
+      ).toBe("docker");
+      expect(generateEnvForTier(tier, "http://localhost:3000").SANDBOX_ADAPTER).toBe("docker");
+    }
+  });
+
+  it("writes no backend on Tier 0 unless the operator named Docker", () => {
+    expect(generateEnvForTier(0, "http://localhost:3000").SANDBOX_ADAPTER).toBeUndefined();
+    expect(
+      generateEnvForTier(0, "http://localhost:3000", {}, {}, { adapter: "docker" }).SANDBOX_ADAPTER,
+    ).toBe("docker");
+  });
+
+  it("never writes the retired RUN_ADAPTER", () => {
+    for (const tier of [0, 1, 2, 3] as const) {
+      expect(generateEnvForTier(tier, "http://localhost:3000").RUN_ADAPTER).toBeUndefined();
+    }
+  });
+});
+
 describe("generateEnvForTier — Firecracker backend (#819)", () => {
-  it("writes nothing extra for the docker backend (default)", () => {
+  it("writes no firecracker keys for the docker backend (default)", () => {
     const env = generateEnvForTier(3, "http://localhost:3000", {}, {}, { adapter: "docker" });
-    expect(env.RUN_ADAPTER).toBeUndefined();
     expect(env.MODULES).toBeUndefined();
     expect(env.FIRECRACKER_RUNNER_URL).toBeUndefined();
     expect(env.FIRECRACKER_RUNNER_TOKEN).toBeUndefined();
   });
 
-  it("emits RUN_ADAPTER + MODULES + FIRECRACKER_RUNNER_* for the firecracker backend", () => {
+  it("emits SANDBOX_ADAPTER + MODULES + FIRECRACKER_RUNNER_* for the firecracker backend", () => {
     const env = generateEnvForTier(
       3,
       "http://localhost:3000",
@@ -326,7 +350,7 @@ describe("generateEnvForTier — Firecracker backend (#819)", () => {
         runnerToken: "tok-abcdef1234567890",
       },
     );
-    expect(env.RUN_ADAPTER).toBe("firecracker");
+    expect(env.SANDBOX_ADAPTER).toBe("firecracker");
     // Base module default + firecracker (mirror of the Zod schema default).
     expect(env.MODULES).toBe("oidc,webhooks,mcp,core-providers,@appstrate/module-chat,firecracker");
     expect(env.FIRECRACKER_RUNNER_URL).toBe("http://10.0.0.5:3100");
@@ -387,7 +411,7 @@ describe("generateEnvForTier — Firecracker backend (#819)", () => {
         runnerToken: "tok-abcdef1234567890",
       },
     );
-    expect(env.RUN_ADAPTER).toBeUndefined();
+    expect(env.SANDBOX_ADAPTER).toBeUndefined();
     expect(env.MODULES).toBeUndefined();
     expect(env.FIRECRACKER_RUNNER_URL).toBeUndefined();
   });

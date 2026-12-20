@@ -17,22 +17,23 @@ services:
   # ── Build runtime images locally ────────────────────────────────
   # Both Dockerfiles are written to build FROM THE REPO ROOT: they `COPY` the
   # root `package.json` + `bun.lock` so the `@appstrate/*` workspace graph
-  # resolves the same way it does for a local `bun install`. There is no
-  # `runtime-pi/bun.lock`, so `context: ./runtime-pi` cannot build — the context
+  # resolves the same way it does for a local `bun install` (the pi runner takes
+  # the Pi SDK at the root pin). There is no `sandbox/bun.lock`, so
+  # `context: ./sandbox` cannot build — the context
   # must be `.` with an explicit `dockerfile:`. This mirrors what CI does
   # (.github/workflows/release.yml + preview.yml) and `bun run docker:build:*`.
-  appstrate-pi:
+  appstrate-mcp-runner-pi:
     build:
       context: .
-      dockerfile: ./runtime-pi/Dockerfile
-    image: appstrate-pi:latest
+      dockerfile: ./sandbox/runners/pi/Dockerfile
+    image: appstrate-mcp-runner-pi:latest
     restart: "no"
-    entrypoint: ["/bin/sh", "-c", "echo 'runtime image built'"]
+    entrypoint: ["/bin/sh", "-c", "echo 'pi runner image built'"]
 
   appstrate-sidecar:
     build:
       context: .
-      dockerfile: ./runtime-pi/sidecar/Dockerfile
+      dockerfile: ./sandbox/sidecar/Dockerfile
     image: appstrate-sidecar:latest
     restart: "no"
     entrypoint: ["/bin/sh", "-c", "echo 'sidecar image built'"]

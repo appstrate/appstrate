@@ -8,14 +8,11 @@ import { updateRun, appendRunLog } from "../state/runs.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { AppstrateRunPlan } from "./types.ts";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
-import { runPlatformContainer } from "./pi.ts";
-import type { PlatformContainerResult } from "./pi.ts";
-import type { RunOrchestrator } from "../orchestrator/index.ts";
+import { runAgentInProcess, type InProcessRunDeps, type InProcessRunResult } from "./in-process.ts";
 import { trackRun, untrackRun } from "../run-tracker.ts";
 import { emitEvent } from "../../lib/modules/module-loader.ts";
 import { isInlineShadowPackageId } from "../inline-run.ts";
 import { synthesiseFinalize } from "../run-event-ingestion.ts";
-import type { SinkCredentials } from "../../lib/mint-sink-credentials.ts";
 import { runWithSpan } from "@appstrate/core/telemetry";
 
 // --- Background run (decoupled from client) ---
@@ -27,42 +24,31 @@ export interface ExecuteAgentInBackgroundInput {
   agent: LoadedPackage;
   context: ExecutionContext;
   plan: AppstrateRunPlan;
-  agentPackage?: Buffer | null;
   modelSource?: ModelPayer;
-  /** Sink credentials minted by `run-pipeline.ts` and persisted on the run row. */
-  sinkCredentials: SinkCredentials;
   /** `runs.integrations_unbound`, forwarded on the `started` event; omitted when not recorded. */
   integrationsUnbound?: RunIntegrationUnbound[];
   /**
-   * Injectable orchestrator — production leaves this unset and the
-   * global singleton drives Docker. Tests inject a fake orchestrator to
-   * exercise the lifecycle without a real container runtime.
-   */
-  orchestrator?: RunOrchestrator;
-  /**
-   * Grace (ms) added to `plan.timeout` for the platform's safety-net
-   * container watchdog. Production leaves this unset (the runner owns the
-   * primary, boot-excluded budget; the platform default folds in cold-start).
-   * Tests inject `0` to exercise the net at the budget itself.
+   * Grace (ms) added to `plan.timeout` for the platform's safety net. Production leaves this
+   * unset (the runner owns the primary, boot-excluded budget; the platform default folds in the
+   * sandbox's start). Tests inject `0` to exercise the net at the budget itself.
    */
   timeoutBootGraceMs?: number;
+  /** Test seams of the in-process executor; production leaves this unset. */
+  inProcess?: InProcessRunDeps;
 }
 
 /**
- * Drive a platform-origin container through its lifecycle. This function is
- * pure orchestration — no DB writes beyond the initial `running` flip + the
- * terminal synthesis when the container doesn't finalise itself.
+ * Drive a run's loop through its lifecycle. This function is pure orchestration — no DB writes
+ * beyond the initial `running` flip + the terminal synthesis when the loop does not finalise
+ * the run itself.
  *
- * All event + state persistence happens inside the container (via
- * {@link HttpSink}) or inside {@link finalizeRun} (the convergence
- * point). The only state this function owns is the in-process abort
- * controller (`abortRun`), aborted by the cancel route and the stall
- * watchdog: it stops the workload, and whoever aborted writes the terminal.
+ * Events and state go through the run's ingestion, converging on `finalizeRun`. The only state
+ * this function owns is the abort controller (`abortRun`), aborted by the cancel route, the
+ * stall watchdog and the platform's stop: it ends the loop and its sandbox, and whoever aborted
+ * writes the terminal.
  *
- * The body runs inside the `appstrate.run.execute` span — parented from the
- * launching request's trace so the whole API→run→container path shares one
- * trace_id. The container's own outbound events are linked via the forwarded
- * traceparent (pi.ts). The span is a true no-op when observability is disabled.
+ * The body runs inside the `appstrate.run.execute` span, parented from the launching request's
+ * trace. The span is a true no-op when observability is disabled.
  */
 export async function executeAgentInBackground(
   input: ExecuteAgentInBackgroundInput,
@@ -83,17 +69,7 @@ export async function executeAgentInBackground(
 }
 
 async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput): Promise<void> {
-  const {
-    runId,
-    orgId,
-    spaceId,
-    agent,
-    context,
-    plan,
-    agentPackage,
-    modelSource,
-    sinkCredentials,
-  } = input;
+  const { runId, orgId, spaceId, agent, context, plan, modelSource } = input;
 
   const scope = { orgId, spaceId };
   const startTime = Date.now();
@@ -101,33 +77,32 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
   const { signal } = controller;
   const packageEphemeral = isInlineShadowPackageId(agent.id);
 
-  try {
-    // Status flip — pending → running — is the ONE lifecycle transition
-    // the platform still owns (the container can't authoritatively
-    // announce itself running because it doesn't know when the server
-    // actually accepted its first event). Everything terminal flows
-    // through finalizeRun.
-    await updateRun(scope, runId, { status: "running" });
-    // Platform-owned latency contribution before the container takes over:
-    // entry → running flip. The subsequent container-spawn cost is captured
-    // by `recordContainerSpawn` inside `runPlatformContainer`.
-    logger.info("run spawn timings", { runId, flipMs: Date.now() - startTime });
-    // Second platform breadcrumb — the run is flipped to running and we are
-    // about to provision the isolation boundary + spawn the sidecar/agent
-    // containers (that work happens inside `runPlatformContainer`, below).
-    // Streams live over the same run_logs pg_notify → SSE path. Best-effort:
-    // a failed breadcrumb must never fail the run.
+  // pending → running is the ONE lifecycle transition the platform still owns (the runner
+  // cannot announce itself running: it does not know when the server accepted its first
+  // event). Everything terminal flows through finalizeRun. False when the flip wrote nothing
+  // (a cancel or the watchdog finalised the run first): nothing is announced, and the caller
+  // starts no workload.
+  const start = async (breadcrumb: string): Promise<boolean> => {
+    if (!(await updateRun(scope, runId, { status: "running" }))) {
+      logger.info("run finalised before its flip to running — not started", { runId });
+      return false;
+    }
+    // Platform-owned latency before the runner takes over: entry → running flip.
+    logger.info("run flipped to running", { runId, flipMs: Date.now() - startTime });
+    // Streams live over the run_logs pg_notify → SSE path. Best-effort: a failed breadcrumb
+    // must never fail the run.
     void appendRunLog(
       scope,
       runId,
       "progress",
       "progress",
-      "containers starting",
+      breadcrumb,
       { platform: true },
       "info",
     ).catch((err) => {
-      logger.warn("failed to append platform progress log (containers starting)", {
+      logger.warn("failed to append platform progress log", {
         runId,
+        breadcrumb,
         error: getErrorMessage(err),
       });
     });
@@ -141,47 +116,48 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
       ...(modelSource ? { modelSource } : {}),
       ...(input.integrationsUnbound ? { integrationsUnbound: input.integrationsUnbound } : {}),
     });
+    return true;
+  };
+  const timeoutGrace =
+    input.timeoutBootGraceMs !== undefined ? { timeoutBootGraceMs: input.timeoutBootGraceMs } : {};
 
-    const runPlan: AppstrateRunPlan = {
-      ...plan,
-      agentPackage: agentPackage ?? undefined,
-    };
-
-    let lifecycle: PlatformContainerResult;
+  try {
+    let lifecycle: InProcessRunResult;
     try {
-      lifecycle = await runPlatformContainer({
+      // The run flips to running once it holds a slot of the run gate.
+      lifecycle = await runAgentInProcess({
         runId,
+        orgId,
+        spaceId,
         context,
-        plan: runPlan,
-        sinkCredentials,
+        plan,
         signal,
-        ...(input.orchestrator ? { orchestrator: input.orchestrator } : {}),
-        ...(input.timeoutBootGraceMs !== undefined
-          ? { timeoutBootGraceMs: input.timeoutBootGraceMs }
-          : {}),
+        start: () => start("loop starting"),
+        ...timeoutGrace,
+        ...(input.inProcess ? { deps: input.inProcess } : {}),
       });
     } catch (err) {
-      // Orchestrator-level failure (Docker unreachable, image missing, ...)
-      // before the container even exited. On an aborted signal the aborter
-      // owns the terminal — we only synthesise a terminal failure here for
-      // genuine infrastructure errors.
+      // An infrastructure failure (a sandbox that did not start, a required integration that
+      // did not start, ...) before the runner finished. On an aborted signal the aborter
+      // owns the terminal — we only synthesise a terminal failure for genuine errors.
       if (signal.aborted) return;
+      // The stack stays in this process's log: a run's error is read by its tenant.
       const message = getErrorMessage(err);
-      logger.error("runPlatformContainer threw — synthesising failed terminal", {
+      logger.error("run executor threw — synthesising failed terminal", {
         runId,
         error: message,
+        stack: err instanceof Error ? err.stack : undefined,
       });
       await synthesiseFinalize(runId, {
         status: "failed",
-        error: { message, stack: err instanceof Error ? err.stack : undefined },
+        error: { message },
         durationMs: Date.now() - startTime,
       });
       return;
     }
 
-    // Container exited normally. If it finalised itself over HTTP, our
-    // synthesis is a CAS no-op. If it didn't (crash, timeout), we fill in
-    // the terminal state the platform observed — except on an aborted stop.
+    // The loop ended. If it finalised the run, our synthesis is a CAS no-op. If it didn't
+    // (timeout), we fill in the terminal state the platform observed — except on an aborted stop.
     if (lifecycle.stopRequested) {
       // Aborted: the aborter owns the terminal — the cancel route writes
       // `cancelled`, the stall watchdog `failed`. Nothing to do here.
@@ -197,21 +173,7 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
       return;
     }
 
-    if (lifecycle.exitCode !== 0) {
-      await synthesiseFinalize(runId, {
-        status: "failed",
-        error: {
-          message: `Agent container exited with code ${lifecycle.exitCode}`,
-        },
-        durationMs: Date.now() - startTime,
-      });
-      return;
-    }
-
-    // Exit code 0 — the container ran to completion and should have
-    // called finalize itself. Defensively synthesise success so a
-    // container that forgot to finalise still reaches a terminal state;
-    // the CAS makes this a no-op when the container did call finalize.
+    // The loop ran to its end and finalised the run; the CAS makes this a no-op then.
     await synthesiseFinalize(runId, {
       status: "success",
       durationMs: Date.now() - startTime,
@@ -219,10 +181,14 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
   } catch (err) {
     if (signal.aborted) return;
     const message = err instanceof Error ? err.message : "Unknown error";
-    logger.error("Unhandled error in executeAgentInBackground", { runId, error: message });
+    logger.error("Unhandled error in executeAgentInBackground", {
+      runId,
+      error: message,
+      stack: err instanceof Error ? err.stack : undefined,
+    });
     await synthesiseFinalize(runId, {
       status: "failed",
-      error: { message, stack: err instanceof Error ? err.stack : undefined },
+      error: { message },
       durationMs: Date.now() - startTime,
     });
   } finally {

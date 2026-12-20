@@ -21,7 +21,7 @@ A merge landing while a run is in flight cancels it: staging converges on the ne
 not replay every one.
 
 `main` only ever moves as a whole, after the build. Staging tracks that tag, and the platform,
-`PI_IMAGE` and `SIDECAR_IMAGE` are one version contract (`AGENTS.md`): a tag moved image by image
+`SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` are one version contract (`AGENTS.md`): a tag moved image by image
 would be a trio that disagrees for as long as the build runs, and for good when it fails.
 
 ### The deploy hook

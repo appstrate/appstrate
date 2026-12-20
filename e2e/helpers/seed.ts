@@ -236,12 +236,22 @@ export async function createAgentWithInputSchema(
  * renders: `icon`, `display_name`/`description`, and `keywords`. AFPS makes
  * `source` and `auths` required on an integration, so both are declared —
  * neither is exercised here, the point is a package the index can show.
+ *
+ * The default source is a local one, which a run carries only on an instance
+ * with a sandbox backend; the suite's instance has none. A test that launches
+ * or schedules a run carrying the integration passes `serverless: true`
+ * (`source.kind: "none"`).
  */
 export async function createIntegration(
   client: ApiClient,
   scope: string,
   name: string,
-  overrides: { keywords?: string[]; icon?: string; description?: string } = {},
+  overrides: {
+    keywords?: string[];
+    icon?: string;
+    description?: string;
+    serverless?: boolean;
+  } = {},
 ): Promise<{ id: string }> {
   const manifest = {
     schema_version: "0.1",
@@ -252,14 +262,16 @@ export async function createIntegration(
     description: overrides.description ?? `E2E test integration ${name}`,
     keywords: overrides.keywords ?? [],
     icon: overrides.icon ?? "logos:slack-icon",
-    source: {
-      kind: "local",
-      server: {
-        type: "node",
-        entry_point: "server/index.ts",
-        mcp_config: { command: "bun", args: ["server/index.ts"] },
-      },
-    },
+    source: overrides.serverless
+      ? { kind: "none" }
+      : {
+          kind: "local",
+          server: {
+            type: "node",
+            entry_point: "server/index.ts",
+            mcp_config: { command: "bun", args: ["server/index.ts"] },
+          },
+        },
     auths: {
       api: {
         type: "api_key",

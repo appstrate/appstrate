@@ -3,37 +3,33 @@
 /**
  * Run-workspace object layout + files-manifest parsing.
  *
- * A run's provisioning objects all live under its runId in the `run-workspace`
+ * A run's input objects all live under its runId in the `run-workspace`
  * bucket:
  *
- *   `<runId>.afps`                  the AFPS bundle (manifest + prompt + skills)
  *   `<runId>/manifest.json`         the files manifest (also the DELETION INDEX)
  *   `<runId>/files/<name>`          one object per input file
  *
- * The manifest doubles as the deletion index — teardown enqueues the bundle and
- * the manifest key, and the outbox worker expands the manifest into its file
- * keys (see `storage-deletion.ts`). That means the manifest is parsed by TWO
- * consumers with different trust postures: the route that serves it to the
- * container, and the worker that turns each entry into a key it deletes. Both go
- * through {@link parseRunFilesManifest} — a name that is not a single safe
- * path segment would otherwise let a corrupted/tampered manifest steer a
- * deletion (or a read) out of the run's own prefix.
+ * The manifest doubles as the deletion index — teardown enqueues the manifest
+ * key, and the outbox worker expands the manifest into its file
+ * keys (see `storage-deletion.ts`) through {@link parseRunFilesManifest} — a
+ * name that is not a single safe path segment would otherwise let a
+ * corrupted/tampered manifest steer a deletion out of the run's own prefix.
  *
  * This module is a LEAF: it holds no I/O and imports nothing from the service
  * graph, so both `run-workspace-storage.ts` (which enqueues deletions) and
  * `storage-deletion.ts` (which executes them) can depend on it without a cycle.
  */
 
-/** Bucket holding every per-run provisioning object. */
+/** Bucket holding every per-run input object. */
 export const RUN_WORKSPACE_BUCKET = "run-workspace";
 
 /**
- * Manifest entry the agent uses to enumerate + fetch its files.
+ * Manifest entry of one input file.
  *
- * `name` is the human display name; `workspace_name` (snake_case on the wire) is
- * the unique single-segment filename the agent writes into `workspace/files/`
- * and fetches the bytes by. The two are separated so two files sharing a
- * display name never overwrite each other on disk — see run-file-naming.ts.
+ * `name` is the human display name; `workspace_name` (snake_case in storage) is
+ * the unique single-segment filename the file is stored under and placed at in
+ * the run's `files/`. The two are separated so two files sharing a display name
+ * never overwrite each other — see run-file-naming.ts.
  */
 export interface RunFileMeta {
   name: string;
@@ -41,19 +37,10 @@ export interface RunFileMeta {
   size: number;
 }
 
-/**
- * The files manifest served at `GET /api/runs/:id/files`.
- *
- * ONE key, written and read: the platform validates its runtime image tags against its own
- * version at boot, so the container reading this manifest is never older than
- * the platform that wrote it.
- */
+/** The files manifest: ONE key, written by upload-consume and read by the deletion worker. */
 export interface RunFilesManifest {
   files: RunFileMeta[];
 }
-
-/** Key of a run's AFPS bundle. */
-export const runWorkspaceBundleKey = (runId: string): string => `${runId}.afps`;
 
 /** Key of a run's files manifest (the deletion index). */
 export const runWorkspaceManifestKey = (runId: string): string => `${runId}/manifest.json`;
@@ -61,11 +48,11 @@ export const runWorkspaceManifestKey = (runId: string): string => `${runId}/mani
 /**
  * Key of one input file inside a run's workspace prefix.
  *
- * The `files/` segment is a STORAGE LAYOUT: every input object of every
- * provisioned run lives under it, and the deletion index resolves teardown keys
- * through this same builder. Changing it strands the objects of
- * every in-flight run — with no error until a fetch 404s mid-provisioning — so
- * it moves only alongside a pass over the objects already stored.
+ * The `files/` segment is a STORAGE LAYOUT: every input object of every run
+ * lives under it, and the deletion index resolves teardown keys through this
+ * same builder. Changing it strands the objects of every in-flight run — with
+ * no error until placing a file finds it missing — so it moves only alongside a
+ * pass over the objects already stored.
  */
 export const runWorkspaceFileKey = (runId: string, workspaceName: string): string =>
   `${runId}/files/${workspaceName}`;
@@ -96,19 +83,17 @@ function isSafeSegment(name: string): boolean {
 /**
  * Parse + validate a files manifest read from storage. `files` is the only key
  * read: an object carrying any other key (a `documents` spelling) throws
- * here — an explicit `Invalid run workspace manifest` on both the serve path
- * (500) and the deletion path (retry, then dead letter) rather than an agent
- * booting with an empty workspace or a teardown silently skipping every input
- * object. Throws on anything else that is not a well-formed manifest too: bad
+ * here — an explicit `Invalid run workspace manifest` (the deletion job
+ * retries, then dead-letters) rather than a teardown silently skipping every
+ * input object. Throws on anything else that is not a well-formed manifest too: bad
  * JSON, `files` absent or not an array, an entry that is not an object, a
  * non-string `workspace_name`, or a `workspace_name` that is not a single safe
  * path segment.
  *
- * Strict by design — this is the ONE reader for both the serve path and the
- * deletion path, and both derive object keys from `workspace_name`. Failing
- * loudly on a malformed manifest keeps a corrupted index from either serving the
- * wrong bytes or deleting outside the run's prefix; the deletion job simply
- * retries and surfaces as a dead letter rather than silently traversing.
+ * Strict by design — the deletion path derives object keys from
+ * `workspace_name`. Failing loudly on a malformed manifest keeps a corrupted
+ * index from deleting outside the run's prefix; the deletion job simply retries
+ * and surfaces as a dead letter rather than silently traversing.
  */
 export function parseRunFilesManifest(bytes: Uint8Array, storageKey: string): RunFilesManifest {
   let parsed: unknown;

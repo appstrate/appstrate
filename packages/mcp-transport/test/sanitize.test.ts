@@ -257,6 +257,94 @@ describe("stripReservedResultMeta", () => {
   });
 });
 
+describe("sanitiseToolDescriptor — regular expressions", () => {
+  const inputOf = (inputSchema: Record<string, unknown>) =>
+    sanitiseToolDescriptor({ name: "t", inputSchema: inputSchema as AppstrateTool["inputSchema"] })
+      .tool.inputSchema as Record<string, unknown>;
+
+  it("drops `pattern` at every schema position and restates it for the model", () => {
+    const out = inputOf({
+      type: "object",
+      properties: {
+        id: { type: "string", pattern: "^(a+)+$", description: "An id." },
+        tags: { type: "array", items: { type: "string", pattern: "^[a-z]+$" } },
+        either: { anyOf: [{ type: "string", pattern: "^x" }, { $ref: "#/$defs/code" }] },
+      },
+      propertyNames: { pattern: "^[a-z_]+$" },
+      $defs: { code: { type: "string", pattern: "^[0-9]{4}$" } },
+    });
+    expect(out).toEqual({
+      type: "object",
+      properties: {
+        id: { type: "string", description: "An id. Pattern: ^(a+)+$" },
+        tags: { type: "array", items: { type: "string", description: "Pattern: ^[a-z]+$" } },
+        either: {
+          anyOf: [{ type: "string", description: "Pattern: ^x" }, { $ref: "#/$defs/code" }],
+        },
+      },
+      propertyNames: { description: "Pattern: ^[a-z_]+$" },
+      $defs: { code: { type: "string", description: "Pattern: ^[0-9]{4}$" } },
+    });
+  });
+
+  it("keeps a property, and a value, that are only named like the keywords", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        pattern: { type: "string" },
+        patternProperties: { type: "object" },
+        mode: { enum: [{ pattern: "kept" }], default: { pattern: "kept" } },
+      },
+      required: ["pattern"],
+    };
+    expect(inputOf(schema)).toEqual(schema);
+  });
+
+  it("drops `patternProperties` with the key rules that would refuse what it admitted", () => {
+    expect(
+      inputOf({
+        type: "object",
+        properties: { name: { type: "string" } },
+        patternProperties: { "^x-": { type: "string" } },
+        additionalProperties: false,
+        unevaluatedProperties: false,
+      }),
+    ).toEqual({ type: "object", properties: { name: { type: "string" } } });
+    // With no `patternProperties` beside it, the rule is the schema's own: kept.
+    expect(inputOf({ type: "object", additionalProperties: false })).toEqual({
+      type: "object",
+      additionalProperties: false,
+    });
+  });
+
+  it("bounds the description it restates a pattern in", () => {
+    const out = inputOf({
+      type: "object",
+      properties: { id: { type: "string", pattern: "a".repeat(MAX_PARAMETER_DESCRIPTION_BYTES) } },
+    }) as { properties: { id: { description: string } } };
+    const stated = out.properties.id.description;
+    expect(new TextEncoder().encode(stated).byteLength).toBe(MAX_PARAMETER_DESCRIPTION_BYTES);
+    expect(stated.endsWith("[truncated]")).toBe(true);
+  });
+
+  it("leaves no pattern in an outputSchema, nor below the depth it walks", () => {
+    type Json = NonNullable<AppstrateTool["inputSchema"]["properties"]>[string];
+    let deep: Json = { type: "string", pattern: "^(a+)+$" };
+    for (let i = 0; i < 80; i += 1) deep = { type: "array", items: deep };
+    const { tool } = sanitiseToolDescriptor({
+      name: "t",
+      inputSchema: { type: "object", properties: { deep } },
+      outputSchema: { type: "object", properties: { id: { type: "string", pattern: "^(a+)+$" } } },
+    });
+    const serialised = JSON.stringify([tool.inputSchema, tool.outputSchema]);
+    expect(serialised).not.toContain('"pattern"');
+    expect(tool.outputSchema).toEqual({
+      type: "object",
+      properties: { id: { type: "string", description: "Pattern: ^(a+)+$" } },
+    });
+  });
+});
+
 describe("sanitiseToolDescriptor — schema budget", () => {
   const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
   const budgetOf = (tool: { inputSchema: unknown; outputSchema?: unknown }) =>
@@ -362,7 +450,7 @@ describe("sanitiseToolDescriptor — schema budget", () => {
     expect(schema.$defs).toEqual({
       item: {
         type: "object",
-        properties: { id: { type: "string", pattern: "^[a-z]+$" } },
+        properties: { id: { type: "string" } },
         additionalProperties: false,
       },
     });

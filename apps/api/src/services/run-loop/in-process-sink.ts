@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The event sink of a run whose loop this process hosts: the envelopes the signed `HttpSink`
+ * would POST, handed to the ingestion service the HTTP routes call (`ingestRunEvent`,
+ * `finalizeRun`), with no HTTP and no signature in between.
+ *
+ * The guarantees are the routes' and the `HttpSink`'s: one sequence per event starting after the
+ * run's last persisted one, a fresh message id per event for the replay check, the run's current
+ * row judged before each attempt (as the route re-reads it per request), a transient failure
+ * retried with the `HttpSink` schedule on the same sequence and id, and a finalize that closes
+ * the sink once (the ingestion CAS on `sink_closed_at`). Events are ingested one at a time in
+ * emission order, so a retried event holds the ones behind it and they keep the contiguous fast
+ * path.
+ */
+
+import type { EventSink } from "@appstrate/afps-runtime/interfaces";
+import type { RunEvent } from "@appstrate/afps-runtime/types";
+import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
+import { buildCloudEventEnvelope, type CloudEventEnvelope } from "@appstrate/afps-runtime/events";
+import { SINK_EVENT_BACKOFF, SINK_EVENT_MAX_ATTEMPTS } from "@appstrate/afps-runtime/sinks";
+import { computeBackoffDelayMs, isRetryableHttpStatus } from "@appstrate/afps-shared/backoff";
+import type { RuntimeEventEmitter } from "@appstrate/runner-pi";
+import { ApiError, gone, notFound } from "@appstrate/core/api-errors";
+import { getErrorMessage } from "@appstrate/core/errors";
+import { logger } from "../../lib/logger.ts";
+import type { RunSinkContext } from "../../types/run-sink.ts";
+import {
+  assertSinkOpen,
+  finalizeRun,
+  getRunSinkContext,
+  ingestRunEvent,
+} from "../run-event-ingestion.ts";
+
+export interface InProcessEventSink extends EventSink {
+  /** Fire-and-forget form for the runner's tools; a failed event is logged, never thrown. */
+  readonly emit: RuntimeEventEmitter;
+}
+
+interface InProcessEventSinkOptions {
+  /** Injection seam for tests. Defaults to {@link ingestRunEvent}. */
+  readonly ingest?: typeof ingestRunEvent;
+  /** Injection seam for tests: the wait between two attempts. */
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+/** A refusal the route would answer with a non-retryable status (410 among them) is final. */
+function isRetryable(err: unknown): boolean {
+  return !(err instanceof ApiError) || isRetryableHttpStatus(err.status);
+}
+
+/**
+ * Opens the sink of `runId` from its run row. Throws when the run has no sink (no row, or no
+ * sink secret): the secret is still minted for an in-process run, and its absence is a fault.
+ */
+export async function openInProcessEventSink(
+  runId: string,
+  options: InProcessEventSinkOptions = {},
+): Promise<InProcessEventSink> {
+  const ingest = options.ingest ?? ingestRunEvent;
+  const sleep = options.sleep ?? ((ms: number) => Bun.sleep(ms));
+  const opened = await getRunSinkContext(runId);
+  if (!opened) throw new Error(`run ${runId} has no event sink`);
+
+  let nextSequence = opened.lastEventSequence + 1;
+  let finalized = false;
+  let queue: Promise<unknown> = Promise.resolve();
+
+  const currentRun = async (): Promise<RunSinkContext> => {
+    const run = await getRunSinkContext(runId);
+    if (!run) throw notFound(`run ${runId} not found`);
+    return run;
+  };
+
+  const withRetry = async (attemptOnce: () => Promise<void>): Promise<void> => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await attemptOnce();
+      } catch (err) {
+        if (attempt >= SINK_EVENT_MAX_ATTEMPTS || !isRetryable(err)) throw err;
+        await sleep(computeBackoffDelayMs(attempt, SINK_EVENT_BACKOFF));
+      }
+    }
+  };
+
+  const deliver = async (event: RunEvent, sequence: number): Promise<void> => {
+    if (finalized) {
+      throw gone("run_sink_closed", `run ${runId} sink was closed by its own finalize`);
+    }
+    // One id for every attempt, as the HttpSink sends: a failed ingest releases its replay key.
+    const id = crypto.randomUUID();
+    // Through JSON, as the HTTP sink sends it: what is persisted is what a remote runner's
+    // event would have carried, never a value JSON cannot represent.
+    const envelope = JSON.parse(
+      JSON.stringify(buildCloudEventEnvelope({ event, sequence, id, nowMs: Date.now() })),
+    ) as CloudEventEnvelope;
+    await withRetry(async () => {
+      const run = await currentRun();
+      assertSinkOpen(run);
+      await ingest({ run, envelope, webhookId: id });
+    });
+  };
+
+  const handle = (event: RunEvent): Promise<void> => {
+    const sequence = nextSequence++;
+    const done = queue.then(() => deliver(event, sequence));
+    queue = done.catch(() => {});
+    return done;
+  };
+
+  return {
+    handle,
+    async finalize(result: TerminalRunResult) {
+      await queue;
+      finalized = true;
+      await withRetry(async () => finalizeRun({ run: await currentRun(), result }));
+    },
+    emit(event) {
+      const timestamp = typeof event.timestamp === "number" ? event.timestamp : Date.now();
+      handle({ ...event, runId, timestamp } as RunEvent).catch((err) => {
+        const closed = err instanceof ApiError && err.status === 410;
+        logger[closed ? "debug" : "warn"]("in-process sink dropped an event", {
+          runId,
+          eventType: event.type,
+          error: getErrorMessage(err),
+        });
+      });
+    },
+  };
+}

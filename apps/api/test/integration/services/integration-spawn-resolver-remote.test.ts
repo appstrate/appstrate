@@ -5,7 +5,7 @@
  * the source-discriminant error guards. A remote integration sets the spec's
  * `sourceKind: "remote"`, emits a server spec of `{ url, transport }` (no
  * `type` sentinel — dispatch keys on `sourceKind`), and deliberately drops
- * `httpDeliveryAuths` (the sidecar injects the token directly, no MITM
+ * `httpDeliveryAuths` (the run's loop injects the token directly, no MITM
  * listener). A remote source missing its `source.remote` block yields no
  * spawn.
  */

@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import {
-  buildGuestConfig,
-  buildKernelBootArgs,
-  buildVmConfig,
-  parseExitMarker,
-  vmSizing,
-} from "../../vm-config.ts";
+import { buildGuestConfig, buildKernelBootArgs, buildVmConfig, vmSizing } from "../../vm-config.ts";
 import { subnetForIndex } from "../../subnet.ts";
 
 const SUBNET = subnetForIndex("10.231.0.0/16", 7);
@@ -140,7 +134,7 @@ describe("buildVmConfig", () => {
 });
 
 describe("vmSizing", () => {
-  it("adds the sidecar + system envelope to the agent budget", () => {
+  it("adds the sidecar + system envelope to the run size", () => {
     const sizing = vmSizing({ memoryBytes: 1536 * 1024 * 1024, nanoCpus: 2_000_000_000 });
     expect(sizing).toEqual({ vcpuCount: 3, memSizeMib: 1536 + 256 + 256 });
   });
@@ -149,74 +143,37 @@ describe("vmSizing", () => {
     expect(vmSizing({ memoryBytes: 1, nanoCpus: 100 }).vcpuCount).toBe(2);
     expect(vmSizing({ memoryBytes: 1, nanoCpus: 64_000_000_000 }).vcpuCount).toBe(8);
   });
+
+  it("sizes a sandbox without a run size from the fixed envelope", () => {
+    expect(vmSizing(null)).toEqual({ vcpuCount: 2, memSizeMib: 512 + 256 + 256 });
+  });
 });
 
 describe("buildGuestConfig", () => {
-  it("carries the sidecar and agent env", () => {
-    const cfg = buildGuestConfig({
-      runId: "run_1",
-      exitMarkerNonce: "abc123",
-      platformIp: "10.231.255.1",
-      platformPort: 3000,
-      sidecarEnv: { RUN_TOKEN: "t" },
-      agentEnv: { A: "1" },
-      credentialSource: "inline",
+  const base = {
+    sandboxId: "run_1",
+    platformIp: "10.231.255.1",
+    platformPort: 3000,
+    hostIp: "10.231.0.1",
+    sidecarEnv: { RUN_TOKEN: "t" },
+  } as const;
+
+  it("carries the sidecar env, the sandbox id and the host end of the /30 — and no other role", () => {
+    const cfg = buildGuestConfig({ ...base, credentialSource: "inline" });
+    expect(cfg).toEqual({
+      sandbox_id: "run_1",
+      credentials: { source: "inline" },
+      network: { platform_ip: "10.231.255.1", platform_port: 3000, host_ip: "10.231.0.1" },
+      sidecar: { env: { RUN_TOKEN: "t" } },
     });
-    expect(cfg.sidecar).toEqual({ env: { RUN_TOKEN: "t" } });
-    expect(cfg.agent).toEqual({ env: { A: "1" } });
-    expect(cfg.exit_marker_nonce).toBe("abc123");
-    expect(cfg.network).toEqual({ platform_ip: "10.231.255.1", platform_port: 3000 });
   });
 
   it("records the credential source (mmds vs inline broker)", () => {
-    const base = {
-      runId: "run_1",
-      exitMarkerNonce: "abc123",
-      platformIp: "10.231.255.1",
-      platformPort: 3000,
-      sidecarEnv: {},
-      agentEnv: {},
-    } as const;
     expect(buildGuestConfig({ ...base, credentialSource: "mmds" }).credentials).toEqual({
       source: "mmds",
     });
     expect(buildGuestConfig({ ...base, credentialSource: "inline" }).credentials).toEqual({
       source: "inline",
     });
-  });
-});
-
-describe("parseExitMarker", () => {
-  const NONCE = "d00dfeedd00dfeed";
-
-  it("returns null when no marker is present", () => {
-    expect(parseExitMarker("kernel panic\nsomething\n", NONCE)).toBeNull();
-    expect(parseExitMarker("", NONCE)).toBeNull();
-  });
-
-  it("extracts the code from a nonce-authenticated marker", () => {
-    expect(parseExitMarker(`boot ok\nAPPSTRATE_EXIT:${NONCE}:0\n`, NONCE)).toBe(0);
-    expect(parseExitMarker(`x\nAPPSTRATE_EXIT:${NONCE}:137\n`, NONCE)).toBe(137);
-  });
-
-  it("takes the LAST marker when several are printed", () => {
-    expect(
-      parseExitMarker(`APPSTRATE_EXIT:${NONCE}:1\nnoise\nAPPSTRATE_EXIT:${NONCE}:0\n`, NONCE),
-    ).toBe(0);
-  });
-
-  it("tolerates the marker embedded in a prefixed console line", () => {
-    expect(parseExitMarker(`[  12.3] APPSTRATE_EXIT:${NONCE}:42 trailing`, NONCE)).toBe(42);
-  });
-
-  it("ignores forged markers without the nonce (killed run must not report success)", () => {
-    // A workload pre-printing the legacy marker shape on the shared
-    // console must not be able to fake a clean exit.
-    expect(parseExitMarker("APPSTRATE_EXIT:0\n", NONCE)).toBeNull();
-    expect(parseExitMarker("APPSTRATE_EXIT:wrongnonce:0\n", NONCE)).toBeNull();
-  });
-
-  it("ignores everything when the nonce is empty (never trust an unauthenticated marker)", () => {
-    expect(parseExitMarker("APPSTRATE_EXIT::0\n", "")).toBeNull();
   });
 });

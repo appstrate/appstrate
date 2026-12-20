@@ -23,7 +23,7 @@ import {
   titlePrompt,
   type FirstTurnTitleInput,
 } from "../src/session-title.ts";
-import type { ResolvedPiChatModelBinding } from "../src/pi-chat/model-binding.ts";
+import type { ResolvedPiChatModelBinding } from "@appstrate/runner-pi/model-binding";
 
 describe("cleanGeneratedTitle", () => {
   it("keeps a plain title", () => {

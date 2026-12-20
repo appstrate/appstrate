@@ -5,10 +5,10 @@
  *
  * Two modes:
  *
- * - `remote` — the pinned Appstrate instance executes the run inside its
- *   own Docker container (same path as the dashboard "Run" button). The
- *   CLI POSTs to `/api/agents/:scope/:name/run`, then tails events via
- *   the realtime SSE endpoint.
+ * - `remote` — the pinned Appstrate instance executes the run (same path
+ *   as the dashboard "Run" button). The CLI POSTs to
+ *   `/api/agents/:scope/:name/run`, then tails events via the realtime
+ *   SSE endpoint.
  *
  * - `local` — the bundle runs in-process via PiRunner with the caller's
  *   shell, FS, and env. Best for the dev-loop on a bundle you authored:

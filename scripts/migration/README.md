@@ -1662,6 +1662,7 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0068 | not yet             | `connection_request_recipients.fulfilled_at` stored for the recipients a connection already covered before the column existed, through `settleRecipients` (`apps/api/src/services/connection-requests.ts`) for every organization with connection requests — **display and scope-set deletion only, not a boot guard**: run AFTER the release, the platform may keep running; until it has run, covered recipients read `pending` and their scope set cannot be deleted; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                     | dry run prints the organizations and the recipients without `fulfilled_at`; `--apply` prints how many were settled and how many remain (not covered); a second run settles none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | 0069 | 2026-12-10          | Prepares the space reach (#2569, #2578) — ran with the release's image, app stopped, before drizzle `0128`, which refuses to apply until it has; deleted, at tag `v1.0.0-beta.75`; "Detail — prepare the space reach" below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | printed per step (same Detail). **Ran in the beta.75 window**: 4 `available` offers turned `on_by_default`, 46 switched-off rows written, 68 connections widened to the organization                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 0070 | 2026-12-10          | Settles the space reach (#2569) — ran after drizzle `0128`, before the app started (beta.75's boot guard); drizzle `0134` drops `integration_oauth_clients.space_id` and refuses to apply while a client still holds a former space tier; deleted, at tag `v1.0.0-beta.75`; "Detail — settle the space reach" below                                                                                                                                                                                                                                                                                                                                                                                        | printed per step (same Detail). **Ran in the beta.75 window**: 2 explicit placements turned offer rows, 24 shares deleted, 49 space-tier clients settled (0 in a personal space), 0 rows left                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| 0071 | not yet             | every stored agent manifest (published `package_versions.manifest` and `packages.draft_manifest`, inline-run shadows excluded) declares `@appstrate/sandbox`, required (#2646): a run has the terminal and file tools only when its agent declares it — **boot guard**: the release refuses to serve until it has run; run in the window, after the migrations; `.ts`, dry run by default, `--apply` to write; "Detail — declare the sandbox on every stored agent" below                                                                                                                                                                                                                                  | dry run prints per organization and store what it rewrites and the malformed manifests it leaves; `--apply` commits in one transaction and exits 1 unless the boot guard's count is then 0; a second run writes nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | 0072 | not yet             | the run link of a stored chat run notice moved to the Work frame's address (#2652): `/agents/<package>/runs/<run>[?enterSpace=<space>]` becomes `/o/<org id>/s/<space>/agents/<package>/runs/<run>` — **display only, not a boot guard**: run AFTER the release; until it has run, such a link opens the not-found page; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                     | dry run prints the counts, notices whose run is gone included (left as is); `--apply` commits per page and exits 1 unless none is left; a second run finds nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 0073 | not yet             | the organization alone approves an integration's tools (#2695): every space tool approval (`integration_tool_approvals.space_id IS NOT NULL`) deleted, its tool waiting for the organization's review (fail closed), and the unread `integration_tools_review` notices repeating another of the same recipient and integration deleted, the newest kept (an unread notice of a user who no longer decides is kept: it opens a read-only tab) — **run in the window, app stopped, BEFORE the migrations**: drizzle `0135` drops the column it reads and refuses to apply while either row remains, naming this script; `.ts`, not a boot guard (it runs before the migrations)                              | dry run prints both counts; `--apply` deletes both in one transaction, exits 1 unless none is left; a second run finds nothing. Rows: UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
@@ -1983,3 +1984,71 @@ same, because two of them are one-way.
 | `0132`    | Creates `org_integration_pins` and `org_integration_defaults`, the organization's level that team spaces inherit (#2653), and renames `integration_org_defaults` to `space_integration_defaults`. DDL only. | **One-way at boot**: the beta.75 image reads `integration_org_defaults` by name, so every space default read fails after the rename. Restore the `pg_dump`. SQL or BI reading the old name must be updated. |
 | `0133`    | Adds the nullable `integration_connections.reconnected_at` (#2673). No backfill: `NULL` means no reconnection was recorded.                                                                                 | Reversible: an older image ignores the column.                                                                                                                                                              |
 | `0134`    | Drops `integration_oauth_clients.space_id` and its foreign key. Refuses first, naming `0070` at tag `v1.0.0-beta.75`, while a client still holds a space.                                                   | **One-way at boot**: the beta.75 image reads the column. Restore the `pg_dump`.                                                                                                                             |
+
+## Detail — declare the sandbox on every stored agent (script `0071`)
+
+**Run before the platform first serves on this release (after the release's migration `0135`,
+which touches no table this script reads): the release refuses to boot while a manifest below is left (the `0071` entry
+of `PENDING_DATA_SCRIPTS`, named "on upgrading to this release"). Sequence: start the release (it
+refuses), run the script, restart.** Staging applies it unattended.
+
+A run now receives the terminal and file tools (`bash`, `read`, `write`, `edit`, `grep`, `find`,
+`ls`) and a workspace only when its agent declares the `@appstrate/sandbox` system integration
+(#2646). Every agent written before this release had them without declaring anything, and nothing
+in a manifest tells which of them uses them, so each one declares it, required. In one transaction,
+each agent manifest (the package's `type` is `agent`; an inline run's shadow, `ephemeral`, is
+none) of `package_versions.manifest` and `packages.draft_manifest` not declaring
+`@appstrate/sandbox` with `required: true`:
+
+- gains `dependencies.integrations."@appstrate/sandbox"` = `^1.0.0` (a string range already there
+  is kept) and `integrations_configuration."@appstrate/sandbox".required` = `true` (the entry's
+  other keys kept, a `required: false` turned to `true`);
+- a version also gains its `package_version_dependencies` row; a draft's `lock_version` is
+  incremented (an editor tab opened before the window is refused on save instead of writing the
+  old manifest back), its `updated_at` left alone.
+
+The window is read from the database, not given (`0053` took a `--before` date): it is open while
+the sandbox system package has no `packages` row, and the release's first serving boot writes that
+row (`syncSystemPackagesToDb`, after the guard). No timestamp marks it: a draft settled against its
+latest version (`settleDraftAgainstLatest`) or a version whose content is replaced
+(`replaceVersionContent`) keeps an older one. Once the row exists, the guard and the script count
+and rewrite nothing, whatever is saved, imported or published afterwards: an agent without the
+sandbox is then an author's choice. Each write is one organization's rows (system agents are their
+own group), and the script prints per organization and store what it rewrites.
+
+If that boot's system-package sync fails for the sandbox, the window stays open. The sync is not
+all-or-nothing: each package's upsert catches its own failure (`Failed to sync canonical system
+package`, `services/system-packages.ts`), and `bootServing` only logs a failure of the whole pass
+(`Could not sync system packages`), so the platform serves with every other system package. Every
+agent saved meanwhile without the sandbox then counts as pending, and the next boot refuses. The
+operator fixes the sync's cause from that log line, and runs the script again before restarting,
+knowing it also declares the sandbox on the agents written meanwhile (their authors can remove it
+once the platform has served).
+
+What the rewrite does not change:
+
+- A rewritten published version's stored archive is unchanged (published bytes are immutable), so
+  the `manifest.json` the version's file explorer shows does not declare the sandbox, while the
+  version runs with its `manifest` column, which does.
+- An export of such a version carries the column's manifest, so its `manifest.json` is rewritten
+  and its `signature.sig` dropped (`withCatalogManifest`, `services/bundle-assembly.ts`): an
+  importer with `AFPS_SIGNATURE_POLICY=required` refuses it, and importing it into an instance
+  that already holds the same version answers `integrity_mismatch`.
+- Agents created on the previous release during a rollback are not rewritten at the re-upgrade
+  when that release ran on this database rather than on the restored dump: the sandbox row the
+  first upgrade wrote is still there, so the window stays closed. Restoring the dump (below) removes
+  the row, and the re-upgrade rewrites them like any other.
+
+Malformed: a manifest that is not an object (JSON `null`, an array) or whose `dependencies`,
+`dependencies.integrations`, `integrations_configuration` or `"@appstrate/sandbox"` entry is
+present but not an object is listed by organization and package and left untouched; it keeps the
+boot refused. Fix it by hand, then re-run. A package with no draft (a NULL `draft_manifest`) has no
+manifest there and is neither counted nor written.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0071-declare-sandbox.ts [--apply]`;
+under PGlite, the database named and the app stopped (`lib/database-target.ts`). `--apply` exits 1
+unless the boot guard's count is then 0, and a second `--apply` writes nothing. Counts unmeasured:
+rehearse on a restored production dump and record them in the Log.
+
+Rollback: restore the `pg_dump`. Run by the previous release, a rewritten agent declares an
+integration that release does not ship, and its run is refused.

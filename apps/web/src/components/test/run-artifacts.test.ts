@@ -8,7 +8,12 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { partialArtifactFailures, artifactFailureCodeKey } from "../run-artifacts.ts";
+import {
+  ARTIFACT_FAILURE_CODES,
+  artifactFailureCodeKey,
+  isWholeOutputsFailure,
+  partialArtifactFailures,
+} from "../run-artifacts.ts";
 
 describe("partialArtifactFailures", () => {
   it("returns the failed list when the summary is partial", () => {
@@ -16,13 +21,17 @@ describe("partialArtifactFailures", () => {
       status: "partial",
       published: 1,
       failed: [
-        { name: "outputs/big.csv", code: "file_too_large" },
-        { name: "outputs/late.md", code: "conflict" },
+        { name: "outputs/", code: "listing_truncated" },
+        { name: "big.csv", code: "file_too_large" },
+        { name: "late.md", code: "conflict" },
+        { name: "extra.md", code: "file_limit" },
       ],
     });
     expect(failures).toEqual([
-      { name: "outputs/big.csv", code: "file_too_large" },
-      { name: "outputs/late.md", code: "conflict" },
+      { name: "outputs/", code: "listing_truncated" },
+      { name: "big.csv", code: "file_too_large" },
+      { name: "late.md", code: "conflict" },
+      { name: "extra.md", code: "file_limit" },
     ]);
   });
 
@@ -47,9 +56,29 @@ describe("artifactFailureCodeKey", () => {
     expect(artifactFailureCodeKey("quota_exceeded")).toBe("run.artifacts.code.quota_exceeded");
     expect(artifactFailureCodeKey("conflict")).toBe("run.artifacts.code.conflict");
     expect(artifactFailureCodeKey("upload_failed")).toBe("run.artifacts.code.upload_failed");
+    expect(artifactFailureCodeKey("file_limit")).toBe("run.artifacts.code.file_limit");
+    expect(artifactFailureCodeKey("listing_truncated")).toBe(
+      "run.artifacts.code.listing_truncated",
+    );
+    expect(artifactFailureCodeKey("unsafe_name")).toBe("run.artifacts.code.unsafe_name");
+    expect(ARTIFACT_FAILURE_CODES.map(artifactFailureCodeKey)).not.toContain(
+      "run.artifacts.code.unknown",
+    );
   });
 
   it("falls back to the `unknown` key for an unrecognised code (never a raw key)", () => {
     expect(artifactFailureCodeKey("something_new")).toBe("run.artifacts.code.unknown");
+  });
+});
+
+describe("isWholeOutputsFailure", () => {
+  it("recognises the row the summary names `outputs/` (the folder, not a file)", () => {
+    expect(isWholeOutputsFailure("outputs/")).toBe(true);
+  });
+
+  it("leaves file rows alone, including a file whose path starts with `outputs`", () => {
+    expect(isWholeOutputsFailure("report.md")).toBe(false);
+    expect(isWholeOutputsFailure("outputs/report.md")).toBe(false);
+    expect(isWholeOutputsFailure("outputs")).toBe(false);
   });
 });

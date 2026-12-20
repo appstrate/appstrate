@@ -17,7 +17,15 @@ const RUN_SIZE = { type: "string", enum: [...RUN_SIZES] };
 /** The run-size resource of an agent in a space, answered by both verbs of `…/run-size`. */
 const AGENT_RUN_SIZE_RESPONSE = {
   type: "object",
-  required: ["run_size", "organization", "in_force", "default_size", "applied", "sizes"],
+  required: [
+    "run_size",
+    "organization",
+    "in_force",
+    "default_size",
+    "applied",
+    "sandboxed",
+    "sizes",
+  ],
   properties: {
     run_size: {
       ...NULLABLE_RUN_SIZE,
@@ -48,7 +56,12 @@ const AGENT_RUN_SIZE_RESPONSE = {
     applied: {
       type: "boolean",
       description:
-        "Whether this instance's execution backend applies run sizes; when false the size is stored but changes no run's memory or CPU.",
+        "Whether a run of this agent is sized: this instance's execution backend applies run sizes, and the run has a sandbox (`sandboxed`). When false the size is stored but changes no run's memory or CPU.",
+    },
+    sandboxed: {
+      type: "boolean",
+      description:
+        "Whether a run of this agent has a sandbox, the machine a size applies to: the agent declares an integration with a local source, which runs it in its container; a run without one executes in the platform process. Judged on the manifest a launch without a version runs.",
     },
     sizes: {
       type: "array",

@@ -36,6 +36,7 @@ import {
   dataScriptCommands,
   migrationRefusalDataScripts,
   parseMigrationRefusalDataScripts,
+  parsePendingDataScripts,
   stopAppstrateService,
 } from "../../src/lib/install/tier123.ts";
 
@@ -293,6 +294,31 @@ async function mkShim(dir: string, name: string, body: string): Promise<void> {
   if (body.length > 0) await chmod(path, 0o755);
 }
 
+describe("parsePendingDataScripts", () => {
+  // The platform's boot failure, as its JSON log line carries it.
+  const refusal = JSON.stringify({
+    level: "error",
+    msg: "Boot failed — exiting",
+    error:
+      "Error: Pending one-off data script(s):\n" +
+      "- scripts/migration/0071-declare-sandbox.ts (on upgrading to this release): 3 pending. " +
+      "Stored agents do not declare `@appstrate/sandbox` (…). To clear it: run `bun scripts/migration/0071-declare-sandbox.ts` (dry run).\n" +
+      "Refusing to boot until each script above has run: run them, then restart.\n    at assertNoPendingDataScripts",
+  });
+
+  it("names each script of the last refusal once, however many restarts logged it", () => {
+    expect(parsePendingDataScripts(`${refusal}\n${refusal}\n`)).toEqual([
+      "scripts/migration/0071-declare-sandbox.ts",
+    ]);
+  });
+
+  it("answers null for logs that hold no such refusal", () => {
+    expect(
+      parsePendingDataScripts('{"level":"error","msg":"Boot failed","error":"no key"}'),
+    ).toBeNull();
+  });
+});
+
 const DRIZZLE_DIR = join(import.meta.dir, "..", "..", "..", "..", "packages", "db", "drizzle");
 
 /** The statement of migration `tag` that holds its refusals: its first. */
@@ -491,10 +517,10 @@ describe("stopAppstrateService", () => {
 describe("dataScriptCommands", () => {
   it("runs each script as a dry run then applied, with the release's image, then starts the stack", () => {
     expect(
-      dataScriptCommands("appstrate-x", ["scripts/migration/0073-org-tool-approvals.ts"]),
+      dataScriptCommands("appstrate-x", ["scripts/migration/0071-declare-sandbox.ts"]),
     ).toEqual([
-      "docker compose --project-name appstrate-x run --rm --no-deps appstrate bun scripts/migration/0073-org-tool-approvals.ts",
-      "docker compose --project-name appstrate-x run --rm --no-deps appstrate bun scripts/migration/0073-org-tool-approvals.ts --apply",
+      "docker compose --project-name appstrate-x run --rm --no-deps appstrate bun scripts/migration/0071-declare-sandbox.ts",
+      "docker compose --project-name appstrate-x run --rm --no-deps appstrate bun scripts/migration/0071-declare-sandbox.ts --apply",
       "docker compose --project-name appstrate-x up -d",
     ]);
   });

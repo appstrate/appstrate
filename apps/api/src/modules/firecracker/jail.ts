@@ -18,7 +18,7 @@
  *     `--daemonize` redirects stdio to /dev/null and detaches;
  *     `--new-pid-ns` clone()s a child and the PARENT jailer exits 0
  *     immediately (no waitpid — the child's exit status is never
- *     propagated), which would break `waitForExit` and the crash log.
+ *     propagated), which would break the VMM exit watch and the crash log.
  *     pid-namespace isolation is deferred until we track the VMM via
  *     the pidfile the jailer writes instead of the spawn handle.
  *

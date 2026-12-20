@@ -27,7 +27,7 @@ APPSTRATE_VERSION=pr-482
 ```
 
 All 8 images share the tag, so this single variable moves the whole stack
-(`appstrate`, `appstrate-pi`, `appstrate-sidecar`, and the five
+(`appstrate`, `appstrate-sidecar`, and the six
 `appstrate-mcp-runner-*` images).
 
 ### Pre-pull on slow links (important)

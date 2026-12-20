@@ -15,6 +15,7 @@ import {
   launchOverrideLayer,
   missingIntegrationConnection,
   resolveConnectionsForRun,
+  sandboxMissingFor,
   toLaunchOverrides,
   translateResolutionError,
   unavailableMemberError,
@@ -28,6 +29,7 @@ import { pinsBindingActor } from "./admin-pins-in-force.ts";
 import { defaultsInForce } from "./defaults-in-force.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import type { Actor } from "../lib/actor.ts";
+import { assertSandboxBackend } from "./orchestrator/sandbox-backends.ts";
 
 /**
  * The verdicts about the schedule's own connection choice: an open choice, an unreachable pick, an
@@ -205,7 +207,7 @@ export async function assertScheduleConnectionsChosen(params: {
 }): Promise<ResolutionFieldError[] | null> {
   const writeFor = scheduleWriteFor(params.caller, params.actor);
   const manifestCache = await seedPinnedIntegrationManifests(params);
-  const { resolutionErrors, warnings } = await collectAgentReadiness({
+  const { resolutionErrors, resolved, warnings } = await collectAgentReadiness({
     agent: params.agent,
     orgId: params.orgId,
     spaceId: params.spaceId,
@@ -217,7 +219,18 @@ export async function assertScheduleConnectionsChosen(params: {
   const unchosen = resolutionErrors.filter(
     (e) => isScheduleOwned(e) && !(writeFor === "member" && e.code === "must_choose_connection"),
   );
-  if (unchosen.length === 0) return writeFor === "member" ? null : warnings;
+  if (unchosen.length === 0) {
+    if (writeFor === "member") return null;
+    // The fire's sandbox verdict (`run-pipeline.ts`), on the set this actor's connections carry.
+    // Another member's schedule is not judged on what its actor holds: its fire tells it.
+    const agentManifest = params.agent.manifest as unknown as Record<string, unknown>;
+    if (
+      await sandboxMissingFor(agentManifest, { resolved, errors: resolutionErrors }, manifestCache)
+    ) {
+      assertSandboxBackend();
+    }
+    return warnings;
+  }
   switch (writeFor) {
     case "self":
       throw missingIntegrationConnection(unchosen.map(translateResolutionError));

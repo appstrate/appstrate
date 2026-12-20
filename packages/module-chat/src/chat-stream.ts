@@ -5,7 +5,7 @@
  * satellite (routes/chat.ts) with two changes:
  *
  *   1. Identity: the satellite carried two audience-bound OAuth tokens; the
- *      module's loopback calls carry a short-lived bearer it mints (loopback-auth.ts).
+ *      module's loopback calls carry a short-lived bearer it mints (@appstrate/runner-pi/loopback-token).
  *   2. Persistence: server-authoritative. This route writes the user turn
  *      before inference and the assistant turn when the stream finalizes
  *      (see persistence.ts). Generation runs through a resumable producer
@@ -38,14 +38,14 @@ import { platformMcpSurfaceKey } from "./pi-chat/mcp-surface-cache.ts";
 import { selfOrigin } from "./self.ts";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import type { ChatSkillStatusEntry } from "@appstrate/db/schema";
-import { mintLoopbackToken, mintMcpLoopbackToken } from "./loopback-auth.ts";
+import { mintLoopbackToken, mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import {
   materializeUserAttachments,
   uploadResolutionsChunk,
   withStoredHistoryFiles,
 } from "./attachments.ts";
 import { runPiChat, type PiChatInput } from "./pi-chat/engine.ts";
-import { resolvePiChatModelBinding } from "./pi-chat/model-binding.ts";
+import { resolvePiChatModelBinding } from "@appstrate/runner-pi/model-binding";
 import { acquirePiChatSlot, chatCapacityError } from "./pi-chat/concurrency.ts";
 import { callerGrants, turnPermissions, turnUsesDrafts } from "./turn-permissions.ts";
 import { buildSystemPrompt, buildCallerContextBlock, type ChatEnv } from "./prompt.ts";
@@ -376,15 +376,13 @@ export async function handleChatStream(
 
   const origin = selfOrigin();
   // Single platform-call seam: re-enter the platform app in-process (or loopback
-  // fetch when not wired) for every PLATFORM read the turn makes (/api/models
-  // and the MCP hops).
+  // fetch when not wired) for every platform call the turn makes: /api/models,
+  // the MCP hops and inference (the proxy binding's `dispatch`), so no bearer
+  // crosses a socket or an HTTP proxy of the environment.
   // Auth + RBAC run each hop.
   //
-  // Inference is the exception and does NOT ride this seam: the proxy binding
-  // hands pi-ai a `baseUrl` string built from `origin`, and pi-ai opens a real
-  // loopback socket to it. That is why `CHAT_SELF_ORIGIN` must actually resolve
-  // on this host, and why the binding needs a bearer *minter* (see below) rather
-  // than a header captured once.
+  // The binding still needs a bearer *minter* (see below) rather than a header
+  // captured once.
   const platformFetch = dispatchFetch(deps);
 
   // The proxy surfaces are bearer-only (cookies refused — CSRF model):
@@ -698,6 +696,7 @@ export async function handleChatStream(
     subscription,
     origin,
     mintBearer: mintInferenceAuth,
+    dispatch: platformFetch,
   });
   if (resolution.status === "needs-reconnection") {
     // The oauth credential is dead → tell the client to reconnect rather than

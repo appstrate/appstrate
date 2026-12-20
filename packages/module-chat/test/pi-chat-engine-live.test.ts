@@ -34,12 +34,14 @@ import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import {
   createPiOAuthModelBinding,
   createPiProxyModelBinding,
-} from "../src/pi-chat/model-binding.ts";
+} from "@appstrate/runner-pi/model-binding";
 import { acquirePiChatSlot } from "../src/pi-chat/concurrency.ts";
 import { runPiChat, type PiChatInput } from "../src/pi-chat/engine.ts";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
+import { chatLargeResultStore, openTurnLargeResults } from "../src/pi-chat/large-results.ts";
+import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { logger } from "../src/logger.ts";
-import { loadPiCodingAgentSdk } from "@appstrate/runner-pi";
+import { loadPiCodingAgentSdk, type ExtensionAPI } from "@appstrate/runner-pi";
 import { getPiModel, piModelDialect } from "@appstrate/runner-pi/pi-model";
 import type { OrgModel } from "../src/llm.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
@@ -88,6 +90,25 @@ let mcpSurface: StubSurface = EMPTY_SURFACE;
 let mcpConnects = 0;
 /** `tools/call` requests the stub answered. Reset in `afterEach`. */
 let mcpToolCalls = 0;
+/** `tools/list` requests the stub answered. */
+let mcpToolLists = 0;
+/**
+ * When set, answers every `tools/call` of the stub by tool name and arguments, in place of
+ * `mcpSurface.call`. Reset in `afterEach`.
+ */
+let mcpAnswer: ((name: string, args: Record<string, unknown>) => unknown) | null = null;
+
+/** A tool call the provider stub sends the model's way. */
+interface ConnectorCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+/**
+ * When set, decides the tool call (or none: the answer text) of provider request `step` from that
+ * request's raw body, in place of `mcpSurface.call`. Reset in `afterEach`.
+ */
+let providerScript: ((step: number, body: string) => ConnectorCall | undefined) | null = null;
 
 /**
  * The platform MCP endpoint, serving {@link mcpSurface}. The engine THROWS if its handshake
@@ -98,13 +119,19 @@ async function mcpResponse(req: Request): Promise<Response> {
     mcpConnects++;
     if (mcpConnectGate) await mcpConnectGate;
   }
+  if (req.headers.get("mcp-method") === "tools/list") mcpToolLists++;
   const { instructions, tools, call } = mcpSurface;
   return modernMcpHandler({
     ...(instructions ? { instructions } : {}),
     tools: tools.map((descriptor) => ({
       descriptor: descriptor as AppstrateToolDefinition["descriptor"],
-      handler: async () => {
+      handler: async (args) => {
         mcpToolCalls++;
+        if (mcpAnswer) {
+          return mcpAnswer(descriptor.name, args) as Awaited<
+            ReturnType<AppstrateToolDefinition["handler"]>
+          >;
+        }
         return (
           capture.bodies.length === call?.steps
             ? call.result
@@ -116,7 +143,8 @@ async function mcpResponse(req: Request): Promise<Response> {
 }
 
 /** The connector call the stub drives on provider request `step`, if it drives one. */
-function connectorCall(step: number) {
+function connectorCall(step: number): ConnectorCall | undefined {
+  if (providerScript) return providerScript(step, capture.bodies.at(-1)!);
   const call = mcpSurface.call && step <= mcpSurface.call.steps ? mcpSurface.call : undefined;
   return (
     call && {
@@ -126,7 +154,6 @@ function connectorCall(step: number) {
     }
   );
 }
-type ConnectorCall = NonNullable<ReturnType<typeof connectorCall>>;
 
 /** An OpenAI chat-completions SSE stream: role, text or a tool call, stop + usage. */
 function openAiSse(call?: ConnectorCall): Response {
@@ -387,6 +414,8 @@ afterEach(() => {
   providerStreamFailure = null;
   anthropicCompletion = undefined;
   mcpToolCalls = 0;
+  mcpAnswer = null;
+  providerScript = null;
   mcpSurface = EMPTY_SURFACE;
 });
 
@@ -439,6 +468,8 @@ async function runTurn(
     createSession?: PiChatInput["createSession"];
     surfaceKey?: string;
     requestId?: string;
+    buildMcpTools?: PiChatInput["buildMcpTools"];
+    windDownGraceMs?: number;
   } = {},
 ) {
   const binding =
@@ -469,6 +500,8 @@ async function runTurn(
       messages: turn.messages ?? userTurn("dis bonjour"),
       readAttachment: turn.readAttachment,
       createSession: turn.createSession,
+      ...(turn.buildMcpTools ? { buildMcpTools: turn.buildMcpTools } : {}),
+      ...(turn.windDownGraceMs !== undefined ? { windDownGraceMs: turn.windDownGraceMs } : {}),
       system: "You are a helpful assistant.",
       generation: turn.generation ?? {},
       platformMcp: {
@@ -1433,6 +1466,36 @@ describe("runPiChat against a stub provider", () => {
     expect(capture.bodies[0]).not.toContain("Updated system prompt section");
   }, 30_000);
 
+  it("sends inference through the binding's dispatch, never over a socket to its origin", async () => {
+    // The origin never resolves: a request sent over the global fetch would fail the turn, so
+    // only the in-process seam (the platform app re-entered) can answer.
+    capture.bodies.length = 0;
+    const dispatched: string[] = [];
+    const dispatch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(String(input), init);
+      dispatched.push(request.url);
+      const url = new URL(request.url);
+      return fetch(`${ORIGIN}${url.pathname}${url.search}`, {
+        method: request.method,
+        headers: request.headers,
+        body: await request.arrayBuffer(),
+      });
+    }) as typeof fetch;
+    const binding = createPiProxyModelBinding({
+      model: orgModel(),
+      origin: "http://in-process.appstrate.invalid",
+      mintBearer: () => "bearer",
+      dispatch,
+    })!;
+    const { chunks } = await runTurn(() => "bearer", undefined, undefined, { binding });
+    expect(chunks.filter((c) => c.type === "error")).toEqual([]);
+    expect(capture.bodies.length).toBeGreaterThan(0);
+    expect(dispatched.length).toBe(capture.bodies.length);
+    expect(dispatched.every((url) => url.startsWith("http://in-process.appstrate.invalid/"))).toBe(
+      true,
+    );
+  }, 30_000);
+
   it("mints a NEW bearer per provider request rather than reusing one", async () => {
     // The guard against the 60 s loopback token outliving a multi-step turn. If
     // the auth extension were dropped, the header would be the inert runtime
@@ -1947,4 +2010,240 @@ describe("runPiChat against a stub provider", () => {
     // it is what actually served the handshake.
     expect(chunks.at(-1)?.type).toBe("finish");
   }, 30_000);
+
+  describe("a tool result too large for the model's context", () => {
+    const NEEDLE = "NEEDLE-42 sits on this line";
+    /** 200 KiB of rows, the needle in the middle: far over the turn's inline budget. */
+    const LARGE = Array.from({ length: 4_000 }, (_, i) =>
+      i === 2_000 ? NEEDLE : `row ${String(i).padStart(4, "0")} ${"x".repeat(40)}`,
+    ).join("\n");
+    const LINK = /appstrate:\/\/tool-output\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+/;
+    const SEARCH = {
+      name: "search",
+      description: "Search the stub's operations.",
+      inputSchema: { type: "object", properties: { query: { type: "string" } } },
+    };
+    const call = (step: number, name: string, args: unknown): ConnectorCall => ({
+      id: `call_large_${step}`,
+      name,
+      arguments: JSON.stringify(args),
+    });
+
+    it("links it, lets the model read it by pattern, and keeps nothing once the stream drains", async () => {
+      capture.bodies.length = 0;
+      mcpSurface = { tools: [SEARCH] };
+      mcpAnswer = () => ({ content: [{ type: "text", text: LARGE }] });
+      let keptDuringTurn = 0;
+      providerScript = (step, body) => {
+        if (step === 1) return call(step, "search", { query: "rows" });
+        if (step === 2) {
+          keptDuringTurn = chatLargeResultStore().bytesUsed();
+          return call(step, "read_resource", { uri: body.match(LINK)![0], pattern: "NEEDLE-42" });
+        }
+        return undefined;
+      };
+
+      const { chunks } = await runTurn(() => "bearer-large");
+
+      expect(chunks.at(-1)?.type).toBe("finish");
+      expect(capture.bodies).toHaveLength(3);
+      // The model saw the link notice, never the 200 KiB.
+      expect(capture.bodies[1]).toContain(
+        "Result too large to show inline, kept at appstrate://tool-output/",
+      );
+      expect(capture.bodies[1]).not.toContain(NEEDLE);
+      // Its pattern read came back with the matching line.
+      expect(capture.bodies[2]).toContain(NEEDLE);
+      expect(keptDuringTurn).toBeGreaterThanOrEqual(LARGE.length);
+      // The turn's links went with it.
+      expect(chatLargeResultStore().bytesUsed()).toBe(0);
+    }, 30_000);
+
+    it("releases a stopped turn's links", async () => {
+      capture.bodies.length = 0;
+      mcpSurface = { tools: [SEARCH] };
+      mcpAnswer = () => ({ content: [{ type: "text", text: LARGE }] });
+      const stop = new AbortController();
+      let keptDuringTurn = 0;
+      providerScript = (step) => {
+        if (step === 1) return call(step, "search", { query: "rows" });
+        keptDuringTurn = chatLargeResultStore().bytesUsed();
+        stop.abort();
+        return undefined;
+      };
+
+      await runTurn(() => "bearer-large-stop", stop.signal);
+
+      expect(stop.signal.aborted).toBe(true);
+      expect(keptDuringTurn).toBeGreaterThanOrEqual(LARGE.length);
+      expect(chatLargeResultStore().bytesUsed()).toBe(0);
+    }, 30_000);
+
+    it("cuts it with a note when the chat's pool is full, and the turn ends normally", async () => {
+      capture.bodies.length = 0;
+      mcpSurface = { tools: [SEARCH] };
+      mcpAnswer = () => ({ content: [{ type: "text", text: LARGE }] });
+      providerScript = (step) => (step === 1 ? call(step, "search", { query: "rows" }) : undefined);
+      const tiny = createLargeResultStore({
+        maxBytesPerOwner: 16 * 1024 * 1024,
+        maxTotalBytes: 1024,
+      });
+      const tinyTurn = openTurnLargeResults(
+        { orgId: "org_live", userId: "user_live" },
+        { store: tiny },
+      );
+
+      try {
+        const { result } = await recordingWarnAndError(() =>
+          runTurn(() => "bearer-large-full", undefined, undefined, {
+            buildMcpTools: (opts) => buildPlatformMcpTools({ ...opts, largeResults: tinyTurn }),
+          }),
+        );
+
+        const types = result.chunks.map((chunk) => chunk.type);
+        expect(types.at(-1)).toBe("finish");
+        expect(types).not.toContain("error");
+        expect(capture.bodies[1]).toContain("spill unavailable: blob store full");
+        expect(capture.bodies[1]).not.toContain("kept at appstrate://tool-output/");
+        expect(tiny.bytesUsed()).toBe(0);
+      } finally {
+        tinyTurn.release();
+      }
+    }, 30_000);
+
+    it("refuses a link to a tool that finishes after its turn ended, and keeps nothing", async () => {
+      // A result received before the stop, whose finish still awaits the record of the spaces it
+      // read when the turn ends: it links after the turn released its links, or not at all.
+      capture.bodies.length = 0;
+      mcpSurface = {
+        tools: [
+          {
+            ...SEARCH,
+            inputSchema: {
+              type: "object",
+              properties: { query: { type: "string" }, space_id: { type: "string" } },
+            },
+          },
+        ],
+      };
+      mcpAnswer = () => ({
+        content: [{ type: "text", text: LARGE }],
+        structuredContent: { searched_spaces: ["spc_live"] },
+      });
+      providerScript = (step) => (step === 1 ? call(step, "search", { query: "rows" }) : undefined);
+      const stop = new AbortController();
+      let openTouch!: () => void;
+      const touched = new Promise<void>((resolve) => (openTouch = resolve));
+      let late: Promise<unknown> | undefined;
+      const buildMcpTools: NonNullable<PiChatInput["buildMcpTools"]> = async (opts) => {
+        const built = await buildPlatformMcpTools({
+          ...opts,
+          organization: {
+            ...opts.organization,
+            touch: async () => {
+              stop.abort();
+              await touched;
+            },
+          },
+        });
+        type Tool = Parameters<ExtensionAPI["registerTool"]>[0];
+        return {
+          ...built,
+          extensionFactories: built.extensionFactories.map(
+            (factory) => (pi: ExtensionAPI) =>
+              factory(
+                Object.create(pi, {
+                  registerTool: {
+                    value: (tool: Tool) =>
+                      pi.registerTool({
+                        ...tool,
+                        execute: (...args: Parameters<Tool["execute"]>) => {
+                          const running = tool.execute(...args);
+                          if (tool.name === "search") {
+                            late = running.then(
+                              () => "finished",
+                              (err: unknown) => err,
+                            );
+                          }
+                          return running;
+                        },
+                      }),
+                  },
+                }) as ExtensionAPI,
+              ),
+          ),
+        };
+      };
+
+      try {
+        await runTurn(() => "bearer-large-late", stop.signal, undefined, {
+          buildMcpTools,
+          windDownGraceMs: 100,
+        });
+      } finally {
+        openTouch();
+      }
+
+      expect(stop.signal.aborted).toBe(true);
+      const outcome = await late;
+      expect(outcome).toBeInstanceOf(Error);
+      expect(String(outcome)).toContain("This chat turn has ended");
+      expect(chatLargeResultStore().bytesUsed()).toBe(0);
+    }, 30_000);
+
+    it("releases a turn's links when its stream cannot be built", () => {
+      const store = chatLargeResultStore();
+      const opened = spyOn(store, "open");
+      const disposed = spyOn(store, "dispose");
+      try {
+        const input = {
+          slot: { release: () => {} },
+          modelBinding: createPiProxyModelBinding({
+            model: orgModel(),
+            origin: ORIGIN,
+            mintBearer: () => "bearer-unbuilt",
+          })!,
+          presetId: "preset_live",
+          modelLabel: LIVE_MODEL_LABEL,
+          orgId: "org_live",
+          userId: "user_live",
+          chatSessionId: null,
+          messages: userTurn("dis bonjour"),
+          system: "You are a helpful assistant.",
+          generation: {},
+          get platformMcp(): PiChatInput["platformMcp"] {
+            throw new Error("platform MCP unavailable");
+          },
+          abortSignal: new AbortController().signal,
+          onError: (error: unknown) => String(error),
+          recordUsage: () => {},
+        } as PiChatInput;
+        expect(() => runPiChat(input)).toThrow("platform MCP unavailable");
+        expect(opened).toHaveBeenCalledTimes(1);
+        expect(disposed).toHaveBeenCalledTimes(1);
+        expect(disposed.mock.calls[0]![0]).toEqual(opened.mock.calls[0]![0]);
+      } finally {
+        opened.mockRestore();
+        disposed.mockRestore();
+      }
+    });
+
+    it("asks the platform for no tool list on a turn served from the cached surface", async () => {
+      mcpSurface = { tools: [SEARCH] };
+      mcpAnswer = () => ({ content: [{ type: "text", text: "two operations" }] });
+      const turn = { surfaceKey: `engine-live-list:${crypto.randomUUID()}` };
+      mcpToolLists = 0;
+      await runTurn(() => "bearer-list-miss", undefined, undefined, turn);
+      expect(mcpToolLists).toBe(1);
+
+      // The cached turn calls a tool, so its client connects lazily: it still lists nothing.
+      capture.bodies.length = 0;
+      providerScript = (step) => (step === 1 ? call(step, "search", { query: "x" }) : undefined);
+      const { chunks } = await runTurn(() => "bearer-list-hit", undefined, undefined, turn);
+
+      expect(chunks.at(-1)?.type).toBe("finish");
+      expect(capture.bodies[1]).toContain("two operations");
+      expect(mcpToolLists).toBe(1);
+    }, 30_000);
+  });
 });

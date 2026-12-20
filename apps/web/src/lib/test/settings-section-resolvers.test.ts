@@ -16,7 +16,7 @@ const agent = (granted: string[], readsSchedules = false) => ({
   readsSchedules,
 });
 
-const ALL = { integrations: true, inputs: true };
+const ALL = { integrations: true, inputs: true, sandboxed: true };
 
 describe("the section an agent's Configuration opens", () => {
   it("is the model for a reader who configures it, else the first section they open", () => {
@@ -38,31 +38,42 @@ describe("the section an agent's Configuration opens", () => {
   });
 
   it("lists a section only when the agent has something to configure in it", () => {
-    const ids = (declares: { integrations: boolean; inputs: boolean }) =>
+    const ids = (declares: { integrations: boolean; inputs: boolean; sandboxed: boolean }) =>
       agentConfigurationSections(declares).map((item) => item.id);
     expect(ids(ALL)).toEqual(["model", "proxy", "size", "inputs", "connections", "schedules"]);
-    expect(ids({ integrations: false, inputs: true })).toEqual([
+    expect(ids({ integrations: false, inputs: true, sandboxed: true })).toEqual([
       "model",
       "proxy",
       "size",
       "inputs",
       "schedules",
     ]);
-    expect(ids({ integrations: true, inputs: false })).toEqual([
+    expect(ids({ integrations: true, inputs: false, sandboxed: true })).toEqual([
       "model",
       "proxy",
       "size",
       "connections",
       "schedules",
     ]);
+    // The run size sizes the sandbox: an agent without one has none to set.
+    expect(ids({ ...ALL, sandboxed: false })).toEqual([
+      "model",
+      "proxy",
+      "inputs",
+      "connections",
+      "schedules",
+    ]);
   });
 
   it("treats a hidden section as an unknown name", () => {
-    const none = { integrations: false, inputs: false };
+    const none = { integrations: false, inputs: false, sandboxed: false };
     expect(resolveAgentConfigurationSection("connections", agent(["agents:configure"]), none)).toBe(
       "model",
     );
     expect(resolveAgentConfigurationSection("inputs", agent(["agents:configure"]), none)).toBe(
+      "model",
+    );
+    expect(resolveAgentConfigurationSection("size", agent(["agents:configure"]), none)).toBe(
       "model",
     );
     // The first section the reader opens skips a hidden one too.
@@ -74,14 +85,17 @@ describe("the section an agent's Configuration opens", () => {
   it("reads what an agent declares from its detail", () => {
     const wrapper = (properties: object) => ({ schema: { type: "object", properties } });
     expect(
-      agentDeclares({ dependencies: { integrations: [] }, input: wrapper({}) as never }),
-    ).toEqual({ integrations: false, inputs: false });
+      agentDeclares({ dependencies: { integrations: [] }, input: wrapper({}) as never }, false),
+    ).toEqual({ integrations: false, inputs: false, sandboxed: false });
     expect(
-      agentDeclares({
-        dependencies: { integrations: [{}] },
-        input: wrapper({ city: { type: "string" } }) as never,
-      }),
-    ).toEqual({ integrations: true, inputs: true });
+      agentDeclares(
+        {
+          dependencies: { integrations: [{}] },
+          input: wrapper({ city: { type: "string" } }) as never,
+        },
+        true,
+      ),
+    ).toEqual({ integrations: true, inputs: true, sandboxed: true });
   });
 });
 

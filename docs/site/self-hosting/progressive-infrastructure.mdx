@@ -1,14 +1,14 @@
 ---
 title: Progressive Infrastructure
-description: Appstrate's tier model, execution backends and modules, from a zero-install setup to a full production stack.
+description: Appstrate's tier model, sandbox backends and modules, from a zero-install setup to a full production stack.
 ---
 
-Appstrate resolves its infrastructure at boot from the environment variables that are set. Each missing service is replaced by an in-process fallback, so you can start with nothing but Bun and add services one at a time. The adapters live in `apps/api/src/infra/` and are chosen from `DATABASE_URL`, `REDIS_URL`, `S3_BUCKET` and `RUN_ADAPTER`.
+Appstrate resolves its infrastructure at boot from the environment variables that are set. Each missing service is replaced by an in-process fallback, so you can start with nothing but Bun and add services one at a time. The adapters live in `apps/api/src/infra/` and are chosen from `DATABASE_URL`, `REDIS_URL` and `S3_BUCKET`; the sandbox backend is chosen from `SANDBOX_ADAPTER`.
 
 Three things are configured independently:
 
 1. The **tier**: which data services you run (PostgreSQL, Redis, S3).
-2. The **execution backend**: where agent runs execute (`RUN_ADAPTER`).
+2. The **sandbox backend**: what starts the sandbox of a run that needs one (`SANDBOX_ADAPTER`).
 3. The **modules**: which optional features load (`MODULES`).
 
 ## Tiers
@@ -22,21 +22,22 @@ Three things are configured independently:
 
 The installer's recommended single-node stack is **Tier 2**. All file traffic, uploads included, goes through the platform on `APP_URL`, so a separate object store adds a container without adding capability on one node. Bundled MinIO stays private inside the Compose network. To let browsers upload straight to a public S3 endpoint (multi-node setups), set `S3_PUBLIC_ENDPOINT`. See the [self-hosting README](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md) for the proxy and bucket-policy notes.
 
-The tier is chosen at install time: see [Install](/get-started/install). On Tier 0 the queue is in memory and its cron evaluator polls every 30 seconds, so nothing is shared across instances. The Docker tiers run the Compose templates of `examples/self-hosting/` (see [Docker Compose](/self-hosting/docker-compose)), which all default `RUN_ADAPTER` to `docker`.
+The tier is chosen at install time: see [Install](/get-started/install). On Tier 0 the queue is in memory and its cron evaluator polls every 30 seconds, so nothing is shared across instances. The Docker tiers run the Compose templates of `examples/self-hosting/` (see [Docker Compose](/self-hosting/docker-compose)), and the installer writes `SANDBOX_ADAPTER=docker` to `.env` on those tiers.
 
-## Execution backends
+## Sandbox backends
 
-`RUN_ADAPTER` selects the backend that runs each agent. The id is resolved against a registry at boot, and an unknown id is a fatal error that lists the registered backends.
+Every run's agent loop runs in the platform process. A run gets a sandbox only when its agent declares an integration that runs locally: `@appstrate/sandbox` (a terminal and files on a workspace) or any other integration with a local MCP server (`source.kind: "local"`). `SANDBOX_ADAPTER` selects the backend that starts that sandbox. The id is resolved against a registry once the modules have loaded, and an unknown id is a fatal error that lists the registered backends.
 
-| Backend       | Isolation                                                                | Use it for                                                                    | Requirements and notes                                                                                                                                     |
-| ------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `process`     | None. The agent and its sidecar are host subprocesses                    | Local development and evaluation only. The code default, and what Tier 0 uses | Refuses to spawn `source.kind: "local"` integrations, with no override: run them on `docker` or `firecracker`                                              |
-| `docker`      | One internal network, an agent container and a sidecar container per run | Production. The installer's Compose files set it as the default               | Needs the Docker socket (`DOCKER_SOCKET`, default `/var/run/docker.sock`)                                                                                  |
-| `firecracker` | One microVM per run, behind a guest firewall                             | Early preview. See [Firecracker](/self-hosting/firecracker) for what it suits | Needs the `firecracker` module in `MODULES`, a KVM host running the `appstrate-runner` daemon, and `FIRECRACKER_RUNNER_URL` and `FIRECRACKER_RUNNER_TOKEN` |
+`SANDBOX_ADAPTER` has no default, and an empty value counts as unset. Without it the instance has no sandbox backend: agents with no local integration run, with no container, and a run that needs a sandbox is refused at launch (`409 sandbox_backend_missing`, naming the variable). That is what Tier 0 gives you unless you pass `--sandbox-adapter docker` to the installer. No backend runs model-written commands without isolation.
 
-For Firecracker, pass `--run-adapter firecracker` to `appstrate install`. It writes `RUN_ADAPTER`, `MODULES` (the default set plus `firecracker`) and the runner settings, and either installs the daemon on this host (`--host-ip`) or prints the one-liner for a remote KVM host (`--runner-url` and `--runner-token`). Topology, requirements, hardening status and known limits are in [FIRECRACKER.md](https://github.com/appstrate/appstrate/blob/main/docs/architecture/FIRECRACKER.md).
+| Backend       | Isolation                                                                                         | Use it for                                                                    | Requirements and notes                                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `docker`      | One internal network, a sidecar container and one runner container per local integration, per run | Production. The installer writes it on the Docker tiers                       | Needs the Docker socket (`DOCKER_SOCKET`, default `/var/run/docker.sock`)                                                                                  |
+| `firecracker` | One microVM per run, behind a guest firewall                                                      | Early preview. See [Firecracker](/self-hosting/firecracker) for what it suits | Needs the `firecracker` module in `MODULES`, a KVM host running the `appstrate-runner` daemon, and `FIRECRACKER_RUNNER_URL` and `FIRECRACKER_RUNNER_TOKEN` |
 
-Never use `process` for anything multi-tenant. See [Isolation and Security](/self-hosting/isolation-and-security) for what the isolation protects and what it does not.
+For Firecracker, pass `--sandbox-adapter firecracker` to `appstrate install`. It writes `SANDBOX_ADAPTER`, `MODULES` (the default set plus `firecracker`) and the runner settings, and either installs the daemon on this host (`--host-ip`) or prints the one-liner for a remote KVM host (`--runner-url` and `--runner-token`). Topology, requirements, hardening status and known limits are in [FIRECRACKER.md](https://github.com/appstrate/appstrate/blob/main/docs/architecture/FIRECRACKER.md).
+
+See [Isolation and Security](/self-hosting/isolation-and-security) for what the isolation protects and what it does not.
 
 ## Modules
 
@@ -56,7 +57,7 @@ Opt-in, append them to `MODULES`:
 
 | Module                            | What it provides                                                                                                                 |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `firecracker`                     | The Firecracker execution backend (see above)                                                                                    |
+| `firecracker`                     | The Firecracker sandbox backend (see above)                                                                                      |
 | `@appstrate/module-observability` | OpenTelemetry traces and metrics. See [Monitoring](/self-hosting/monitoring)                                                     |
 | `@appstrate/module-claude-code`   | Lets an organization use a Claude subscription instead of an API key. Check the provider's terms before enabling it              |
 | `@appstrate/module-codex`         | Lets an organization use a ChatGPT subscription instead of an API key. Check the provider's terms before enabling it             |
@@ -77,12 +78,12 @@ Migrations are applied automatically at boot and there is no built-in rollback. 
 ## What happens at boot
 
 - Pending core migrations are applied under an advisory lock, unless `MIGRATIONS_ON_BOOT=verify`: boot then applies nothing and refuses to start while a migration is pending, naming each and the fix (`bun packages/db/src/migrate.ts`). `verify` requires `DATABASE_URL`. The `@appstrate/module-billing` journal is not covered, the module applies it itself. The tier Compose templates also run a one-shot `migrate` service first, so a bad migration fails `docker compose up` before the platform binds a port.
-- Runs left in `running` or `pending` by a previous process are stopped and finalized as `failed` ("Server restarted while run was in progress") when their heartbeat is older than `RUN_STALL_THRESHOLD_SECONDS`. A run that is still heartbeating carries on. On Docker, orphaned `appstrate-exec-*` networks are reclaimed too.
+- Runs left in `running` or `pending` by a previous process are stopped and finalized as `failed` ("The platform stopped before this run finished. Please retry."). On Docker, orphaned `appstrate-exec-*` networks are reclaimed too.
 - System packages shipped in the image are synced to the database.
-- On Docker, the agent and sidecar images are pre-pulled, and a warmer keeps them on the host so `docker image prune -a` cannot force a cold pull on the next run (`RUNTIME_IMAGE_WARM_INTERVAL_SECONDS`).
+- On Docker, the sidecar and `pi` runner images are pre-pulled, and a warmer keeps them on the host so `docker image prune -a` cannot force a cold pull on the next run (`RUNTIME_IMAGE_WARM_INTERVAL_SECONDS`).
 - Until the platform is serving (system packages synced, realtime listeners and metering recovery up), `/health` answers `503` with `status: "starting"`. Orphan-run cleanup and the first runtime initialization (image pre-pull) run after that, in the background: until they finish, launches (agent runs, inline runs, a connect login that starts a sidecar, not remote runs) answer `503` `run_capacity_starting` with `Retry-After: 5` and `/health` answers `200` with `status: "degraded"`.
-- On shutdown the platform drains in-flight work for up to 30 seconds. The shipped root Compose file sets `stop_grace_period: 45s` to leave room for it.
+- On shutdown the platform stops admitting runs and waits up to 30 seconds for the runs it hosts to finish. It then finalizes the runs it still hosts or still queues as `failed`, with the same error as the boot pass above, and only then stops the sandbox backend. The shipped Compose files set `stop_grace_period: 65s` to leave room for the whole sequence.
 
 ## Recommendation
 
-For production on one node, use Tier 2 behind a TLS reverse proxy with `RUN_ADAPTER=docker`. Use Tier 3, or your own S3 endpoint, when you want object storage or run several platform instances. Tiers 0 and 1 are for evaluation, development and staging.
+For production on one node, use Tier 2 behind a TLS reverse proxy with `SANDBOX_ADAPTER=docker`. Use Tier 3, or your own S3 endpoint, when you want object storage or run several platform instances. Tiers 0 and 1 are for evaluation, development and staging.

@@ -243,7 +243,7 @@ function createInstruments(m: Meter): void {
   // already lands across them.
   containerSpawn = m.createHistogram("appstrate.run.container_spawn", {
     unit: "s",
-    description: "Time to provision the isolation boundary + sidecar/agent workloads.",
+    description: "Time to start a run's sandbox until its sidecar answers.",
     advice: { explicitBucketBoundaries: [0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30] },
   });
   llmLatency = m.createHistogram("appstrate.llm.latency", {

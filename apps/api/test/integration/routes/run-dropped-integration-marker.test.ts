@@ -30,7 +30,6 @@ import { seedPackage, seedPublishedVersion } from "../../helpers/seed.ts";
 import { insertToolBlocks, policyTarget } from "../../helpers/tool-policy.ts";
 import { apiIntegrationManifest, httpHeaderDelivery } from "../../helpers/integration-manifests.ts";
 import {
-  createFakeOrchestrator,
   inlineAgentManifest as inlineManifest,
   seedConnectionTestIntegration,
   seedIntegrationConnection,
@@ -38,10 +37,13 @@ import {
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
 import { INTEGRATION_DROPPED_EVENT } from "../../../src/services/run-context-builder.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
+import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
 
 const app = getTestApp();
+
+/** The instance's sandbox backend for these launches: their agents declare a local integration. */
+let fakeSandbox: FakeSandbox | undefined;
 
 const INTEGRATION = "@dropmark/svc";
 
@@ -49,11 +51,11 @@ describe("run launch — dropped-integration marker in run_logs", () => {
   let ctx: TestContext;
 
   beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
+    fakeSandbox = useFakeSandboxBackend();
   });
 
   afterAll(() => {
-    _setOrchestratorForTesting(null);
+    fakeSandbox?.close();
   });
 
   beforeEach(async () => {

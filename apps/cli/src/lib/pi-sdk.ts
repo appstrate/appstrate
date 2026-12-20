@@ -8,7 +8,7 @@
  * SDK directly — enforced by the `no-restricted-imports` ESLint guard
  * (see `eslint.config.mjs`). The CLI's surface is tiny (`Api`, `Model`
  * types only), but routing it through a barrel keeps the swap-cost
- * uniform with `runner-pi` and `runtime-pi`.
+ * uniform with `runner-pi`.
  *
  * Re-exports preserve type identity (`export type { ... }`).
  *

@@ -216,6 +216,22 @@ export async function waitForAppstrate(appUrl: string, timeoutMs = 120_000): Pro
   }
 }
 
+/** The start of the refusal the platform logs while a release's data scripts are pending. */
+const PENDING_DATA_SCRIPTS_REFUSAL = "Pending one-off data script(s):";
+
+/**
+ * The data scripts the platform's last refusal names (`assertNoPendingDataScripts`, logged as
+ * its boot failure), by repository path, or `null` when `logs` hold no such refusal.
+ */
+export function parsePendingDataScripts(logs: string): string[] | null {
+  const at = logs.lastIndexOf(PENDING_DATA_SCRIPTS_REFUSAL);
+  if (at === -1) return null;
+  const scripts = [...logs.slice(at).matchAll(/- (scripts\/migration\/[\w.-]+\.ts) \(/g)].map(
+    (match) => match[1]!,
+  );
+  return scripts.length > 0 ? [...new Set(scripts)] : null;
+}
+
 /**
  * How a migration's refusal names a data script this release's image carries (the `RAISE
  * EXCEPTION` of a `packages/db/drizzle` migration that needs the script run first).
@@ -237,6 +253,32 @@ export function parseMigrationRefusalDataScripts(output: string): string[] | nul
     .filter((line) => !line.includes("RAISE EXCEPTION"))
     .flatMap((line) => [...line.matchAll(RUN_WITH_THIS_RELEASE)].map((match) => match[1]!));
   return scripts.length > 0 ? [...new Set(scripts)] : null;
+}
+
+/**
+ * The data scripts the `appstrate` service refused to boot on, read from its last logs, or
+ * `null` when it did not stop on that refusal.
+ */
+export async function pendingDataScriptsRefusal(
+  dir: string,
+  projectName: string,
+): Promise<string[] | null> {
+  const res = await runCommand(
+    "docker",
+    [
+      "compose",
+      "--project-name",
+      projectName,
+      "logs",
+      "--no-log-prefix",
+      "--tail",
+      "500",
+      "appstrate",
+    ],
+    { cwd: dir },
+  );
+  if (!res.ok) return null;
+  return parsePendingDataScripts(`${res.stdout}\n${res.stderr}`);
 }
 
 /**

@@ -164,9 +164,9 @@ export function recordRunTerminal(attrs: { status: string; errorCode?: string })
 }
 
 /**
- * Time to provision the isolation boundary + sidecar/agent workloads.
- * `errorType` is present on failure only (`boundary` | `workload`) and
- * clamped provider-side.
+ * Time to start a run's sandbox until its sidecar answers. `errorType` is
+ * present on failure only (`boundary`: the sandbox did not start; `workload`:
+ * its sidecar never answered) and clamped provider-side.
  */
 export function recordContainerSpawn(durationMs: number, attrs?: { errorType?: string }): void {
   provider?.recordContainerSpawn(durationMs, attrs);

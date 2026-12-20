@@ -58,6 +58,7 @@ import {
   listingDeadline,
   listRemoteTools,
   offeredRemoteToolNames,
+  withheldToolRefusal,
   withConnectOffers,
   type RemoteToolCatalog,
   type RemoteToolsCaller,
@@ -483,6 +484,24 @@ async function remoteTools(
     return [remoteTool(name, upstream, !catalog.listed)];
   });
   const named = query.name;
+  const withheld =
+    named === undefined || shown.has(named)
+      ? undefined
+      : catalog.withheld.find((tool) => remoteToolName(namespace, tool.name) === named);
+  if (withheld) {
+    // A tool the organization approved, withheld by the listing: refused as the REST door refuses it.
+    return { refused: withheldToolRefusal({ scope: caller.scope, integrationId }, withheld) };
+  }
+  if (named !== undefined && !catalog.listed && !shown.has(named)) {
+    // A tool holding an approval is judged on the listing: unread, it is refused as the REST door
+    // refuses it, never left unknown.
+    const pinned = exposeRemoteTools(integrationId, namespace, [
+      ...unblockedApprovedToolNames(policy),
+    ]).get(named);
+    if (pinned !== undefined) {
+      return { refused: catalogUnavailable(integrationId, pinned, catalog.listingFailure) };
+    }
+  }
   if (
     named !== undefined &&
     !catalog.listed &&

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Console retention + read tests (issue #819, phase 4) — the Firecracker
- * orchestrator's archive-on-teardown, prune, and console-read paths. No
- * KVM: the console is a plain file we author, host commands are faked, and
- * every assertion is about the on-disk archive + the read contract.
+ * Console retention tests — the Firecracker orchestrator's archive-on-teardown
+ * and prune paths. No KVM: the console is a plain file we author, host
+ * commands are faked, and every assertion is about the on-disk archive.
  */
 
 import { describe, it, expect, beforeEach, afterEach, afterAll } from "bun:test";
@@ -14,7 +13,10 @@ import { join, resolve } from "node:path";
 import { _resetFirecrackerEnvCacheForTesting } from "../../runner/host-env.ts";
 import { FirecrackerOrchestrator } from "../../orchestrator.ts";
 import { fakeHostExec } from "../helpers/fake-host-exec.ts";
-import { readyOrchestrator as readyOrch } from "../helpers/orchestrator-fixture.ts";
+import {
+  allocateSandbox,
+  readyOrchestrator as readyOrch,
+} from "../helpers/orchestrator-fixture.ts";
 
 function readyOrchestrator(): FirecrackerOrchestrator {
   return readyOrch(fakeHostExec().exec);
@@ -22,8 +24,6 @@ function readyOrchestrator(): FirecrackerOrchestrator {
 
 /** Private-method access, same Reflect precedent as the sibling lifecycle test. */
 interface ArchiveInternals {
-  consoleArchiveDir(): string;
-  archiveConsole(runId: string, tail: string): Promise<void>;
   pruneConsoleArchive(dir: string): Promise<void>;
 }
 const internals = (orch: FirecrackerOrchestrator): ArchiveInternals =>
@@ -61,31 +61,46 @@ afterAll(() => {
 });
 
 describe("console archive-on-teardown", () => {
-  it("archives the last 256 KiB of the console before the workspace is deleted", async () => {
+  it("archives the last 256 KiB of the console before the run dir is deleted", async () => {
     const orch = readyOrchestrator();
-    const runId = "run_archive";
-    const boundary = await orch.createIsolationBoundary(runId);
+    const id = "run_archive";
+    const vm = await allocateSandbox<{ consolePath: string }>(orch, id);
 
     // A console larger than the retained tail — only the last 256 KiB survives.
     const head = "H".repeat(300 * 1024);
     const tail = "T".repeat(256 * 1024);
-    const consolePath = join(boundary.id, "console.log");
-    await writeFile(consolePath, head + tail);
+    await writeFile(vm.consolePath, head + tail);
 
-    await orch.removeIsolationBoundary(boundary);
+    await orch.stopSandbox(id);
 
-    // Workspace (with console.log) is gone; the archived tail remains.
-    expect(await Bun.file(consolePath).exists()).toBe(false);
-    const archived = await Bun.file(join(archiveDir, `${runId}.log`)).text();
+    // Run dir (with console.log) is gone; the archived tail remains.
+    expect(await Bun.file(vm.consolePath).exists()).toBe(false);
+    const archived = await Bun.file(join(archiveDir, `${id}.log`)).text();
     expect(archived.length).toBe(256 * 1024);
     expect(archived).toBe(tail);
   });
 
-  it("does not write an archive file for a run that never produced a console", async () => {
+  it("does not write an archive file for a sandbox that never produced a console", async () => {
     const orch = readyOrchestrator();
-    const boundary = await orch.createIsolationBoundary("run_no_console");
-    await orch.removeIsolationBoundary(boundary);
+    await allocateSandbox(orch, "run_no_console");
+    await orch.stopSandbox("run_no_console");
     expect(await Bun.file(join(archiveDir, "run_no_console.log")).exists()).toBe(false);
+  });
+
+  it("archives a crashed predecessor's console during the orphan sweep", async () => {
+    const orphanDir = join(dataDir, "run_orphan");
+    await mkdir(orphanDir, { recursive: true });
+    await writeFile(
+      join(orphanDir, "state.json"),
+      JSON.stringify({ runId: "run_orphan", tapDevice: "afc9" }),
+    );
+    await writeFile(join(orphanDir, "console.log"), "last words\n");
+
+    const report = await readyOrchestrator().cleanupOrphans();
+
+    expect(report.sandboxes).toBe(1);
+    expect(await Bun.file(join(orphanDir, "console.log")).exists()).toBe(false);
+    expect(await Bun.file(join(archiveDir, "run_orphan.log")).text()).toBe("last words\n");
   });
 
   it("prunes the archive to the 100 most recent files", async () => {
@@ -110,40 +125,5 @@ describe("console archive-on-teardown", () => {
     expect(remaining).not.toContain("run_004.log");
     expect(remaining).toContain("run_005.log");
     expect(remaining).toContain("run_104.log");
-  });
-});
-
-describe("readConsole", () => {
-  it("serves the live console while the workload exists", async () => {
-    const orch = readyOrchestrator();
-    const runId = "run_live_read";
-    const boundary = await orch.createIsolationBoundary(runId);
-    await writeFile(join(boundary.id, "console.log"), "live console output\n");
-
-    const text = await orch.readConsole(runId, 64 * 1024);
-    expect(text).toBe("live console output\n");
-  });
-
-  it("falls back to the archive after teardown", async () => {
-    const orch = readyOrchestrator();
-    await internals(orch).archiveConsole("run_gone", "archived tail\n");
-
-    const text = await orch.readConsole("run_gone", 64 * 1024);
-    expect(text).toBe("archived tail\n");
-  });
-
-  it("returns null when neither a live nor an archived console exists", async () => {
-    const orch = readyOrchestrator();
-    expect(await orch.readConsole("run_unknown", 1024)).toBeNull();
-  });
-
-  it("clamps an over-cap tail request down to the maximum", async () => {
-    const orch = readyOrchestrator();
-    const big = "X".repeat(300 * 1024);
-    await internals(orch).archiveConsole("run_big", big);
-
-    // Ask for far more than the cap — served at most 256 KiB.
-    const text = await orch.readConsole("run_big", 10 * 1024 * 1024);
-    expect(text?.length).toBe(256 * 1024);
   });
 });

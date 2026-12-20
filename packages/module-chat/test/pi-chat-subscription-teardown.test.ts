@@ -28,7 +28,7 @@
 
 import { describe, it, expect } from "bun:test";
 import type { UIMessage, UIMessageChunk } from "ai";
-import { createPiProxyModelBinding } from "../src/pi-chat/model-binding.ts";
+import { createPiProxyModelBinding } from "@appstrate/runner-pi/model-binding";
 import { runPiChat, type PiChatInput } from "../src/pi-chat/engine.ts";
 import type { PiChatSession } from "../src/pi-chat/turn-control.ts";
 import type { OrgModel } from "../src/llm.ts";

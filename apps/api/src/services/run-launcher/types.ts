@@ -7,6 +7,7 @@ import type { ResolvedModel } from "../org-models.ts";
 import type { ResolvedAgentResources } from "../run-limits.ts";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { DroppedIntegration } from "../integration-spawn-resolver.ts";
+import type { ServedWithoutConnection } from "../integration-connection-resolver.ts";
 
 export type { ToolMeta, TokenUsage };
 
@@ -85,8 +86,6 @@ export interface AppstrateRunPlan {
    * upload-consume — the plan carries only metadata, never the content.
    */
   files?: FileReference[];
-  /** Packaged bundle ZIP — injected as `/workspace/agent-package.afps`. */
-  agentPackage?: Buffer | null;
 
   // --- Integrations ---
   /**
@@ -98,4 +97,6 @@ export interface AppstrateRunPlan {
   integrations?: ReadonlyArray<import("@appstrate/core/sidecar-types").IntegrationSpawnSpec>;
   /** Declared integrations (or connections) the run starts without — named in the prompt. */
   droppedIntegrations?: ReadonlyArray<DroppedIntegration>;
+  /** The integrations served without a credential: a server asking for one is refused as such. */
+  servedWithoutConnection?: ReadonlyArray<ServedWithoutConnection>;
 }

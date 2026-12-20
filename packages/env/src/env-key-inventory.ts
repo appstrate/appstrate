@@ -83,6 +83,7 @@ export const PLATFORM_ENV_NAMESPACES: ReadonlySet<string> = new Set([
   "RUNNER",
   "RUNTIME",
   "S3",
+  "SANDBOX",
   "SIDECAR",
   "SMTP",
   "STORAGE",
