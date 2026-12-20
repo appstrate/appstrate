@@ -1127,10 +1127,6 @@ program
     "Requested sink lifetime in seconds (server clamps to REMOTE_RUN_SINK_MAX_TTL_SECONDS)",
   )
   .option(
-    "--proxy <id>",
-    "Proxy id to associate with the run (overrides per-space run-config inheritance)",
-  )
-  .option(
     "--connection <integration>=<connection-id>",
     "Connection the run binds to an integration (repeatable). Several values for one integration form its set under --remote; a run executed locally binds one connection per integration. Sent as the launch's connection_overrides — the answer to a must_choose_connection refusal, whose output lists the candidates.",
     collect,
@@ -1171,7 +1167,6 @@ program
       report: parseReportMode(opts.report),
       reportFallback: parseReportFallback(opts.reportFallback),
       sinkTtl: parseSinkTtl(opts.sinkTtl),
-      proxy: typeof opts.proxy === "string" ? opts.proxy : undefined,
       connectionOverrides: parseConnectionFlags(opts.connection as string[]),
       // Same `--no-X` mapping: commander stores the negated flag at
       // `opts.inherit === false`. Default (no flag) is `undefined` →

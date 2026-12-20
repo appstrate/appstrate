@@ -8,7 +8,7 @@ import { refusalMessage, toastError } from "../lib/mutation-error";
 
 export type TestResult = components["schemas"]["TestResult"];
 
-/** Structural subset of the typed `$api.useMutation` result for the `POST .../{id}/test` endpoints (models, proxies, credentials). */
+/** Structural subset of the typed `$api.useMutation` result for the `POST .../{id}/test` endpoints (models, credentials). */
 interface TestMutation {
   mutateAsync: (variables: { params: { path: { id: string } } }) => Promise<TestResult>;
 }

@@ -397,7 +397,7 @@ export async function triggerInlineRun(params: {
     launchOrigin,
     traceparent,
   } = params;
-  const { manifest, prompt, modelIdOverride, proxyIdOverride, launchOverrides } = preflight;
+  const { manifest, prompt, modelIdOverride, launchOverrides } = preflight;
 
   // `parseRequestInput` already collapses an effectively-empty input to
   // `undefined`; map that to NULL so an input-less inline run persists
@@ -442,7 +442,6 @@ export async function triggerInlineRun(params: {
       consumedFileIds: parsed.consumedFiles?.map((file) => file.id),
       modelIds: modelIdOverride ? [modelIdOverride] : [],
       generationConfigOverride: parsed.generationConfigOverride ?? null,
-      proxyIds: proxyIdOverride ? [proxyIdOverride] : [],
       spaceId,
       apiKeyId,
       launchOrigin,

@@ -2158,8 +2158,8 @@ export function createIntegrationsRouter() {
       const scope = getSpaceScope(c);
       const item = await getSpaceDefault(scope, packageId);
       // Bare resource, or 204 when no default is set — the resource PUT
-      // answers (plus its `schedules_disabled_count`), as the models/proxies
-      // default endpoints do.
+      // answers (plus its `schedules_disabled_count`), as the models
+      // default endpoint does.
       if (!item) return c.body(null, 204);
       return c.json(item);
     },

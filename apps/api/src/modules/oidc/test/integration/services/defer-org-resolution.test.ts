@@ -188,7 +188,7 @@ describe("deferOrgResolution in auth pipeline", () => {
     // A SPACE-level write, which arrives only after `requireSpaceContext`
     // unions the space slice — precisely the step a stray empty ceiling would
     // clamp back to nothing.
-    const spaceLevel = await app.request("/api/agents/@deferorg%2Fnope/proxy", {
+    const spaceLevel = await app.request("/api/agents/@deferorg%2Fnope/run-size", {
       headers: {
         Authorization: `Bearer ${token}`,
         "X-Org-Id": orgId,

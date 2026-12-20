@@ -42,7 +42,13 @@ import { onboardingSteps } from "../lib/onboarding-entry";
 import { useBreadcrumb } from "../stores/breadcrumb-store";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { useRouteHandle } from "../hooks/use-route-handle";
-import { CONFIGURATION_TAB } from "../lib/settings-section-href";
+import {
+  CONFIGURATION_TAB,
+  INTEGRATION_CONFIGURATION_SECTIONS,
+} from "../lib/settings-section-href";
+import { AgentDetailSplit } from "./agent-detail/agent-detail-split";
+import { agentConfigurationSections } from "../lib/agent-configuration-sections";
+import { SCHEDULE_SETTINGS_SECTIONS } from "../lib/schedule-options";
 import { SETTINGS_RAIL_ROWS, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
 import { usePermissions } from "../hooks/use-permissions";
@@ -247,13 +253,13 @@ function ListTabBlocks({
   );
 }
 
-/** A framed two-pane tab (`AgentDetailSplit`); `children` is the section's blocks, a form's by default. */
-export function RailPanelBlocks({ children }: { children?: ReactNode }) {
+/** A framed two-pane tab (`AgentDetailSplit`): `rows` rail rows, then `children` (a form by default). */
+export function RailPanelBlocks({ rows, children }: { rows: number; children?: ReactNode }) {
   return (
     <Card className="@container/split overflow-hidden">
       <div className="grid min-h-[610px] grid-cols-1 @xl/split:grid-cols-[14rem_minmax(0,1fr)]">
         <div className="bg-card hidden flex-col gap-2 border-r p-3 @xl/split:flex">
-          {Array.from({ length: 5 }, (_, i) => (
+          {Array.from({ length: rows }, (_, i) => (
             <Skeleton key={i} className="h-7 w-full" />
           ))}
         </div>
@@ -279,6 +285,29 @@ export function RailPanelBlocks({ children }: { children?: ReactNode }) {
         </div>
       </div>
     </Card>
+  );
+}
+
+/**
+ * A run's Résultats tab before its sections are known (`RunResultsView`'s own frame): the rail's
+ * rows, then the open section's text. The page's skeleton and the view draw this one.
+ */
+export function RunResultsSkeleton() {
+  return (
+    <AgentDetailSplit
+      data-run-results-split
+      railClassName="p-3"
+      rail={
+        <div className="flex flex-col gap-0.5">
+          <Skeleton className="h-8 w-full" />
+          <Skeleton className="h-8 w-full" />
+        </div>
+      }
+    >
+      <section className="min-w-0 p-6">
+        <TextSkeleton lines={4} />
+      </section>
+    </AgentDetailSplit>
   );
 }
 
@@ -357,6 +386,13 @@ const PACKAGE_TAB_COUNT: Record<PackageType, number> = { agent: 4, integration: 
  */
 const PACKAGE_HEADER_CONTROLS: Record<PackageType, number> = { agent: 2, integration: 2, skill: 1 };
 
+/** The Configuration rail's rows: its heading, then the sections every package of the type shows. */
+const CONFIGURATION_RAIL_ROWS: Record<"agent" | "integration", number> = {
+  agent:
+    1 + agentConfigurationSections({ integrations: false, inputs: false, sandboxed: true }).length,
+  integration: 1 + INTEGRATION_CONFIGURATION_SECTIONS.length,
+};
+
 /**
  * A package's page while its detail loads (and its route's fallback): its
  * family's list as the parent, and its name when the list was read on the way here.
@@ -383,8 +419,8 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
       meta={false}
       actions={PACKAGE_HEADER_CONTROLS[type]}
       panel={
-        tab === CONFIGURATION_TAB ? (
-          <RailPanelBlocks />
+        type !== "skill" && tab === CONFIGURATION_TAB ? (
+          <RailPanelBlocks rows={CONFIGURATION_RAIL_ROWS[type]} />
         ) : tab === "memory" ? (
           <MemoryTabBlocks />
         ) : tab === "runs" || tab === "connections" ? (
@@ -433,7 +469,9 @@ export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
         tab === "journal" ? (
           <JournalTabBlocks />
         ) : tab === "results" ? (
-          <RailPanelBlocks />
+          <div className="bg-card overflow-hidden rounded-lg border">
+            <RunResultsSkeleton />
+          </div>
         ) : (
           <RunOverviewSkeleton />
         )
@@ -513,7 +551,7 @@ export function ScheduleDetailSkeleton() {
       meta={false}
       panel={
         tab === "settings" ? (
-          <RailPanelBlocks />
+          <RailPanelBlocks rows={1 + SCHEDULE_SETTINGS_SECTIONS.length} />
         ) : tab === "runs" ? (
           <ListTabBlocks />
         ) : (

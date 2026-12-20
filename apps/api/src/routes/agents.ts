@@ -28,7 +28,6 @@ import {
   type SpacePackageSettings,
 } from "../services/package-settings.ts";
 import { changedInputFields, recordSettingsChanges } from "../services/package-settings-audit.ts";
-import { assertProxyChoiceExists } from "../services/org-proxies.ts";
 import {
   resolveAgentRunVersion,
   selectorlessAgentManifest,
@@ -81,7 +80,6 @@ import {
 import { sandboxBackendResources } from "../services/orchestrator/sandbox-backends.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
-export const proxyIdSchema = z.object({ proxyId: z.string().nullable() }).strict();
 export const agentRunSizeSchema = z.object({ run_size: runSizeSchema.nullable() }).strict();
 export const modelIdSchema = z
   .object({
@@ -322,15 +320,6 @@ export async function agentInputSchema(
 
 type SettingLevels = { space: SpacePackageSettings; organization: OrgPackageSettings };
 
-/** The proxy resource: the space's own choice (`null` inherits) beside its organization's, and the one in force. */
-function proxySetting({ space, organization }: SettingLevels) {
-  return {
-    proxyId: space.proxyId,
-    organization: { proxyId: organization.proxyId },
-    in_force: scalarsInForce(space, organization).proxy,
-  };
-}
-
 /** The model resource: the space's own choice (`null` inherits) beside its organization's, and the one in force. */
 function modelSetting({ space, organization }: SettingLevels) {
   return {
@@ -421,22 +410,6 @@ export function createAgentsRouter() {
     },
   );
 
-  // GET /api/agents/:scope/:name/proxy — get agent proxy configuration.
-  // Permission BEFORE `requireAgent()`, as on every agent route: that
-  // middleware 404s on an unknown agent, so the reverse order answers "does
-  // this agent exist?" to a caller that is not allowed to read agents at all —
-  // 403-vs-404 enumerates the space's private catalog. The order is
-  // enforced by `test/integration/middleware/agent-lookup-permission-order.test.ts`.
-  router.get(
-    `/${SCOPED_PACKAGE_ROUTE}/proxy`,
-    requirePermission("agents", "read"),
-    requireAgent(),
-    async (c) => {
-      const agent = c.get("package");
-      return c.json(proxySetting(await readSettingLevels(getSpaceScope(c), agent.id)));
-    },
-  );
-
   // GET /api/agents/:scope/:name/connection-readiness — bulk integration
   // connection readiness for the agent: run-blocking verdict (activation and
   // connections, the resolver the run-kickoff 409 uses, on the same pinned
@@ -485,37 +458,13 @@ export function createAgentsRouter() {
     },
   );
 
-  // PUT /api/agents/:scope/:name/proxy — set agent proxy override (admin-only)
-  router.put(
-    `/${SCOPED_PACKAGE_ROUTE}/proxy`,
-    requirePermission("agents", "configure"),
-    requireAgent(),
-    async (c) => {
-      const agent = c.get("package");
-      const scope = getSpaceScope(c);
-      const data = await readJsonBody(c, proxyIdSchema);
-      await assertProxyChoiceExists(scope.orgId, data.proxyId);
-
-      const { space: before } = await readSettingLevels(scope, agent.id);
-      await updateSpacePackage(scope, agent.id, { proxyId: data.proxyId });
-      const levels = await readSettingLevels(scope, agent.id);
-
-      await recordSettingsChanges(c, [
-        {
-          packageId: agent.id,
-          level: "space",
-          spaceId: scope.spaceId,
-          changes: { proxyId: [before.proxyId, levels.space.proxyId] },
-        },
-      ]);
-
-      // The bare proxy-setting resource, as GET /agents/:scope/:name/proxy answers it.
-      return c.json(proxySetting(levels));
-    },
-  );
-
   // GET /api/agents/:scope/:name/run-size — the agent's run size in this space
   // and the sizes this instance offers.
+  // Permission BEFORE `requireAgent()`, as on every agent route: that
+  // middleware 404s on an unknown agent, so the reverse order answers "does
+  // this agent exist?" to a caller that is not allowed to read agents at all —
+  // 403-vs-404 enumerates the space's private catalog. The order is
+  // enforced by `test/integration/middleware/agent-lookup-permission-order.test.ts`.
   router.get(
     `/${SCOPED_PACKAGE_ROUTE}/run-size`,
     requirePermission("agents", "read"),

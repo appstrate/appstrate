@@ -103,6 +103,10 @@ export interface SidecarLaunchSpec {
    * here (→ its `SIDECAR_AUTH_TOKEN` env var).
    */
   sidecarAuthToken?: string;
+  /**
+   * The instance's upstream egress proxy (`PROXY_URL`), handed to the sidecar as `PROXY_URL`.
+   * Absent: no upstream proxy.
+   */
   proxyUrl?: string;
   /** See {@link SidecarConfig.modelContextWindow}. */
   modelContextWindow?: number;

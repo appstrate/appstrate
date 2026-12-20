@@ -51,7 +51,7 @@ describe("EmptyStateAction", () => {
   it("hides a route action too", () => {
     const html = render(
       <EmptyStateAction
-        action={{ label: "Ajouter", to: "/o/acme/settings/proxies", hidden: true }}
+        action={{ label: "Ajouter", to: "/o/acme/settings/models", hidden: true }}
       />,
     );
     expect(html).toBe("");

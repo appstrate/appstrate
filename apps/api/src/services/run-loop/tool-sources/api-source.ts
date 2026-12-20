@@ -55,6 +55,7 @@ import {
 import { withBufferedBody, type runCallGate } from "@appstrate/runner-pi/large-result";
 import type { Actor } from "../../../lib/actor.ts";
 import { ApiError } from "../../../lib/errors.ts";
+import { instanceUpstreamProxy } from "../../../lib/instance-egress.ts";
 import { trackAudit } from "../../audit.ts";
 import { recordConnectionCalls } from "../../credential-proxy/call-journal.ts";
 import {
@@ -186,8 +187,6 @@ export function apiToolSource(input: {
   cookies: RunCookieJar;
   /** The run's ceiling on calls in flight, shared by every `api_call` source of the run. */
   inFlight: RunCallGate;
-  /** The run's outbound proxy: every `api_call` leaves through it. */
-  proxyUrl: string | null;
   /**
    * The run's workspace in its sandbox: a `{ fromFile }` body is read from it and
    * `responseMode.toFile` writes to it. `null`: the inline arguments only.
@@ -233,7 +232,7 @@ export function apiToolSource(input: {
     const slot = await input.inFlight.acquire(callSignal);
     let result: CallToolResult;
     try {
-      result = await callApi(spec, run, parsed.data, input.proxyUrl, input.cookies, callSignal);
+      result = await callApi(spec, run, parsed.data, input.cookies, callSignal);
     } finally {
       slot.release();
     }
@@ -324,7 +323,6 @@ async function callApi(
   spec: IntegrationSpawnSpec,
   run: ApiCallRun,
   args: ApiCallArgs,
-  proxyUrl: string | null,
   cookies: RunCookieJar,
   signal: AbortSignal,
 ): Promise<CallToolResult> {
@@ -391,7 +389,8 @@ async function callApi(
       body,
       substituteBody: args.substituteBody === true,
       maxResponseBytes: getCredentialProxyLimits().max_response_bytes,
-      ...(proxyUrl ? { proxyUrl } : {}),
+      // The instance's egress route, never the run's to choose.
+      upstreamProxy: instanceUpstreamProxy(),
       // The run's own jar, keyed by its id: the proxy writes only with a positive TTL, which this
       // in-memory store does not apply (the run's lifetime bounds the jar).
       cookieJar: cookies.store,

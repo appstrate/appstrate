@@ -7,7 +7,6 @@ import { hasInputFields } from "./agent-input";
 
 const AGENT_CONFIGURATION_SECTIONS = [
   { id: "model", labelKey: "detail.configuration.model" },
-  { id: "proxy", labelKey: "detail.configSectionProxy" },
   { id: "size", labelKey: "detail.configSectionRunSize" },
   { id: "inputs", labelKey: "detail.configuration.inputsShort" },
   { id: "connections", labelKey: "detail.configuration.connections" },
@@ -57,7 +56,6 @@ const CONNECTIONS_PERMISSION = "integrations:read";
 /** The schedules ask `readsSchedules` instead. */
 export const SECTION_PERMISSION: Partial<Record<ConfigurationSection, string>> = {
   model: "agents:configure",
-  proxy: "agents:configure",
   size: "agents:configure",
   inputs: "agents:configure",
   connections: CONNECTIONS_PERMISSION,

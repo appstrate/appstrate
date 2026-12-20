@@ -62,10 +62,6 @@ const OrgSettingsModelsPage = lazyPage(
   () => import("../pages/org-settings/models"),
   "OrgSettingsModelsPage",
 );
-const OrgSettingsProxiesPage = lazyPage(
-  () => import("../pages/org-settings/proxies"),
-  "OrgSettingsProxiesPage",
-);
 const OrgSettingsOAuthPage = lazyPage(
   () => import("../pages/org-settings/oauth"),
   "OrgSettingsOAuthPage",
@@ -122,10 +118,6 @@ const SETTINGS: Record<SettingsPath, PageEntry> = {
     skeleton: <SettingsTableSkeleton />,
   },
   "/o/:org/settings/models": { page: <OrgSettingsModelsPage />, skeleton: <ModelsPageSkeleton /> },
-  "/o/:org/settings/proxies": {
-    page: <OrgSettingsProxiesPage />,
-    skeleton: <SettingsTableSkeleton />,
-  },
   "/o/:org/settings/oauth": { page: <OrgSettingsOAuthPage />, skeleton: fields },
   "/o/:org/settings/billing": { page: <OrgSettingsBillingPage />, skeleton: fields },
 };

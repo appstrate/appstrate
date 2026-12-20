@@ -2,7 +2,7 @@
 
 /**
  * Where a package's settings land at each level, and what the write refreshes: a space's section
- * writes the space's own doors (`/api/agents/…/model`, `/proxy`, `/run-size`, `…/input-settings`)
+ * writes the space's own doors (`/api/agents/…/model`, `/run-size`, `…/input-settings`)
  * and refreshes the organization's settings, whose overrides move; « Tous les espaces » writes the
  * organization's (`PATCH /api/org-packages/…/settings`), refreshing the reads of its type alone.
  */
@@ -17,7 +17,6 @@ const { client } = await import("../../api/client.ts");
 const { render } = await import("../../test/render.tsx");
 const { useUpdateIntegrationSettings } = await import("../use-integrations.ts");
 const { useSetAgentModel } = await import("../use-models.ts");
-const { useSetAgentProxy } = await import("../use-proxies.ts");
 const { useSetAgentRunSize } = await import("../use-run-size.ts");
 const { useSaveInputSettings } = await import("../use-mutations.ts");
 const { useUpdateOrgPackageSettings } = await import("../use-org-package-settings.ts");
@@ -63,12 +62,6 @@ describe("a space's settings", () => {
           mounted(() => useSetAgentModel(AGENT)).mutateAsync({ modelId: "m_x", generation: null }),
         "model",
         { modelId: "m_x", generation: null },
-      ],
-      [
-        "PUT",
-        () => mounted(() => useSetAgentProxy(AGENT)).mutateAsync("prx_us"),
-        "proxy",
-        { proxyId: "prx_us" },
       ],
       [
         "PUT",
@@ -119,7 +112,6 @@ describe("a space's write", () => {
 
   it("refreshes the organization's settings, whose overrides it moves", async () => {
     expect(await invalidatesOrgSettings(() => useSetAgentModel(AGENT), "m_x")).toBe(true);
-    expect(await invalidatesOrgSettings(() => useSetAgentProxy(AGENT), "prx_us")).toBe(true);
     expect(await invalidatesOrgSettings(() => useSetAgentRunSize(AGENT), "m")).toBe(true);
     expect(
       await invalidatesOrgSettings(() => useSaveInputSettings(AGENT), {
@@ -139,10 +131,10 @@ describe("a space's write", () => {
 describe("the organization's settings", () => {
   it("write the organization's door, merged", async () => {
     const organization = mounted(() => useUpdateOrgPackageSettings(AGENT, "agent"));
-    expect(await sent(() => organization.save({ proxyId: "prx_us" }))).toEqual({
+    expect(await sent(() => organization.save({ run_size: "m" }))).toEqual({
       method: "PATCH",
       path: "/api/org-packages/{scope}/{name}/settings",
-      body: { proxyId: "prx_us" },
+      body: { run_size: "m" },
     });
   });
 

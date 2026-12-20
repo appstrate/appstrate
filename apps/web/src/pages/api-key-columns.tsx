@@ -59,7 +59,7 @@ export function useApiKeyColumns({
     },
     {
       id: "status",
-      header: t("proxies.col.status"),
+      header: t("table.column.status"),
       width: 80,
       cell: (key) =>
         isApiKeyExpired(key.expiresAt) ? (

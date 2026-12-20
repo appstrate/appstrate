@@ -32,6 +32,7 @@ import {
 import type { SandboxBackend } from "@appstrate/core/platform-types";
 import { providesWorkspace } from "@appstrate/core/integration";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { getEnv } from "@appstrate/env";
 import { recordContainerSpawn } from "@appstrate/core/telemetry";
 import { createMcpHttpClient, type AppstrateMcpClient } from "@appstrate/mcp-transport";
 import {
@@ -243,10 +244,7 @@ export interface SandboxSession {
 
 export interface OpenSandboxSessionInput {
   runId: string;
-  plan: Pick<
-    AppstrateRunPlan,
-    "bundle" | "runToken" | "proxyUrl" | "timeout" | "resources" | "llmConfig"
-  >;
+  plan: Pick<AppstrateRunPlan, "bundle" | "runToken" | "timeout" | "resources" | "llmConfig">;
   /**
    * The run's local specs, under the namespaces the platform allocated (`mcpNamespaceSlot`): the
    * sidecar takes them as given (`namespaces: "given"`).
@@ -350,10 +348,12 @@ function sidecarLaunchSpec(
   sidecarAuthToken: string,
 ): SidecarLaunchSpec {
   const { plan } = input;
+  // The instance's egress route, never the run's to choose.
+  const proxyUrl = getEnv().PROXY_URL;
   return {
     runToken: plan.runToken,
     sidecarAuthToken,
-    ...(plan.proxyUrl ? { proxyUrl: plan.proxyUrl } : {}),
+    ...(proxyUrl ? { proxyUrl } : {}),
     ...(plan.llmConfig.contextWindow != null
       ? { modelContextWindow: plan.llmConfig.contextWindow }
       : {}),

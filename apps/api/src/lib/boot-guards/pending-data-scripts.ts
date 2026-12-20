@@ -30,6 +30,64 @@ async function count(database: PendingDatabase, query: SQL): Promise<number> {
   return row?.pending ?? 0;
 }
 
+export const RETIRED_PROXY_PERMISSIONS = [
+  "proxies:read",
+  "proxies:write",
+  "proxies:delete",
+] as const;
+
+export interface RetiredProxyItem {
+  table: string;
+  column: string;
+  /**
+   * `rows`: the table goes whole; `selection`: a proxy id; `array` / `delimited`: a permission
+   * column; `audit-url`: the `url`, credentials included, a proxy route recorded in `after`.
+   */
+  kind: "rows" | "selection" | "array" | "delimited" | "audit-url";
+  /** The table carries an `updated_at` the write bumps. */
+  touch: boolean;
+}
+
+/**
+ * What `scripts/migration/0075-retire-run-proxy-selection.ts` retires, in its order, which it
+ * imports: the `0075` entry counts exactly what the script clears. Deleted with that entry.
+ * `device_codes.scope` is not in it: `/device/code` stores the scope an anonymous caller posts, so
+ * counting it would let one request refuse the next boot, and the token exchange narrows it to
+ * the client's scopes.
+ */
+export const RETIRED_RUN_PROXY_SELECTION: readonly RetiredProxyItem[] = [
+  { table: "org_proxies", column: "id", kind: "rows", touch: false },
+  { table: "organizations", column: "default_proxy_id", kind: "selection", touch: true },
+  { table: "org_package_settings", column: "proxy_id", kind: "selection", touch: true },
+  { table: "space_packages", column: "proxy_id", kind: "selection", touch: true },
+  { table: "package_schedules", column: "proxy_id_override", kind: "selection", touch: true },
+  { table: "api_keys", column: "scopes", kind: "array", touch: false },
+  { table: "oauth_clients", column: "scopes", kind: "array", touch: false },
+  { table: "oauth_clients", column: "client_credentials_scopes", kind: "array", touch: false },
+  { table: "oauth_consents", column: "scopes", kind: "array", touch: false },
+  { table: "oauth_refresh_tokens", column: "scopes", kind: "array", touch: false },
+  { table: "oauth_access_tokens", column: "scopes", kind: "array", touch: false },
+  { table: "space_roles", column: "permissions", kind: "array", touch: true },
+  { table: "cli_refresh_tokens", column: "scope", kind: "delimited", touch: false },
+  { table: "audit_events", column: "after", kind: "audit-url", touch: false },
+];
+
+/** The row-level condition of `r`: what `0075 --apply` removes. */
+export function retiredProxyWhere(r: RetiredProxyItem): string {
+  switch (r.kind) {
+    case "rows":
+      return "TRUE";
+    case "selection":
+      return `${r.column} IS NOT NULL`;
+    case "array":
+      return `${r.column} && ARRAY[${RETIRED_PROXY_PERMISSIONS.map((p) => `'${p}'`).join(", ")}]::text[]`;
+    case "delimited":
+      return `${r.column} ~ '(^|\\s)proxies:(read|write|delete)(\\s|$)'`;
+    case "audit-url":
+      return `resource_type = 'proxy' AND action IN ('proxy.created', 'proxy.updated') AND ${r.column} ? 'url'`;
+  }
+}
+
 /**
  * What `scripts/migration/0071-declare-sandbox.ts` writes and selects, which it imports: the
  * `0071` entry counts exactly what the script rewrites. Deleted with that entry.
@@ -157,6 +215,31 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "and `seedRunLog` (`apps/api/test/helpers/seed.ts`), the `chatMessages`, `runLogs` and " +
       "`ChatMessageContent` declarations (`packages/db/src/schema`), then drop `chat_messages` and " +
       "`run_logs` by a drizzle migration.",
+  },
+  {
+    script: "scripts/migration/0075-retire-run-proxy-selection.ts",
+    opens: "upgrade",
+    // `RETIRED_RUN_PROXY_SELECTION`, each with `retiredProxyWhere`: what `0075` clears.
+    pending: (database) =>
+      count(
+        database,
+        sql.raw(
+          `SELECT (${RETIRED_RUN_PROXY_SELECTION.map(
+            (r) => `(SELECT count(*) FROM ${r.table} WHERE ${retiredProxyWhere(r)})`,
+          ).join(" + ")})::int AS pending`,
+        ),
+      ),
+    consequence:
+      "Run proxy selection not retired: custom proxies, an organization default, a package's or " +
+      "a schedule's proxy choice, `proxies:*` grants or proxy audit urls are still stored. This " +
+      "release reads none of it: every run leaves through `PROXY_URL` (or none), the choices " +
+      "silently ignored, and a stored audit url may carry a proxy's credentials in clear.",
+    removeWhen:
+      "the release after the one that ships `0075`: delete this entry, " +
+      "`RETIRED_RUN_PROXY_SELECTION`, `retiredProxyWhere`, `RETIRED_PROXY_PERMISSIONS` and their " +
+      "test, and script `0075` with them (it imports them), and add the drizzle migration " +
+      'scripts/migration/README.md gives in "0075", with the RETIRED declarations of the TS ' +
+      "schema, the `org_proxies` entry of `ENCRYPTED_COLUMNS` and `proxyId` in `StoredOrgField`.",
   },
 ];
 

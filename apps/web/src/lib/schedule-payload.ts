@@ -10,7 +10,6 @@ export type ActorValue = { userId?: string; endUserId?: string };
 export interface RunOverridesValue {
   model_id_override?: string;
   generation_config_override?: ModelGenerationSettings;
-  proxy_id_override?: string;
   /**
    * Per-integration connection sets (the launch-override layer), replayed on every
    * schedule fire. Beats member pins and the soft default. Under an admin pin or an
@@ -68,7 +67,6 @@ export function scheduleCreatePayload(
     ...(overrides.generation_config_override
       ? { generation_config_override: overrides.generation_config_override }
       : {}),
-    ...(overrides.proxy_id_override ? { proxy_id_override: overrides.proxy_id_override } : {}),
     ...(args.versionOverride ? { version_override: args.versionOverride } : {}),
     ...(overrides.connection_overrides
       ? { connection_overrides: overrides.connection_overrides }
@@ -133,13 +131,9 @@ export function scheduleUpdatePayload(args: {
 
 export function scheduleExecutionPayload(
   overrides: RunOverridesValue,
-): Pick<
-  ScheduleUpdateBody,
-  "model_id_override" | "generation_config_override" | "proxy_id_override"
-> {
+): Pick<ScheduleUpdateBody, "model_id_override" | "generation_config_override"> {
   return {
     model_id_override: overrides.model_id_override ?? null,
     generation_config_override: overrides.generation_config_override ?? null,
-    proxy_id_override: overrides.proxy_id_override ?? null,
   };
 }

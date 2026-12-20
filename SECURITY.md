@@ -653,18 +653,18 @@ Token bucket rate limiting prevents abuse. The authenticated limiter (`rateLimit
 
 Representative limits, all read from the route registrations:
 
-| Endpoint                                                                                    | Limit                                                   | Scope               |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------- |
-| `POST /api/agents/{scope}/{name}/run`                                                       | 20/minute                                               | Per user or API key |
-| `POST /api/packages/import` · `/import-bundle` · `/import-github`                           | 10/minute each                                          | Per user or API key |
-| `POST /api/agents/{scope}/{name}/schedules`                                                 | 10/minute                                               | Per user or API key |
-| `POST /api/runs/inline` · `/api/runs/inline/validate`                                       | `INLINE_RUN_LIMITS.rate_per_min` (60)                   | Per user or API key |
-| `POST /api/runs/remote`                                                                     | `PLATFORM_RUN_LIMITS.per_org_global_rate_per_min` (200) | Per user or API key |
-| `POST /api/uploads`                                                                         | 20/minute                                               | Per user or API key |
-| `PUT /api/uploads` (signed upload sink)                                                     | 60/minute                                               | Per IP              |
-| `POST /api/auth/bootstrap/redeem`                                                           | 5/minute                                                | Per IP              |
-| `POST /api/models/test` · `/api/model-provider-credentials/test` · `/api/proxies/{id}/test` | 5/minute                                                | Per user or API key |
-| `GET /api/runs/{id}/transcript` · `GET /api/files/{id}/content`                             | 120/minute                                              | Per user or API key |
+| Endpoint                                                          | Limit                                                   | Scope               |
+| ----------------------------------------------------------------- | ------------------------------------------------------- | ------------------- |
+| `POST /api/agents/{scope}/{name}/run`                             | 20/minute                                               | Per user or API key |
+| `POST /api/packages/import` · `/import-bundle` · `/import-github` | 10/minute each                                          | Per user or API key |
+| `POST /api/agents/{scope}/{name}/schedules`                       | 10/minute                                               | Per user or API key |
+| `POST /api/runs/inline` · `/api/runs/inline/validate`             | `INLINE_RUN_LIMITS.rate_per_min` (60)                   | Per user or API key |
+| `POST /api/runs/remote`                                           | `PLATFORM_RUN_LIMITS.per_org_global_rate_per_min` (200) | Per user or API key |
+| `POST /api/uploads`                                               | 20/minute                                               | Per user or API key |
+| `PUT /api/uploads` (signed upload sink)                           | 60/minute                                               | Per IP              |
+| `POST /api/auth/bootstrap/redeem`                                 | 5/minute                                                | Per IP              |
+| `POST /api/models/test` · `/api/model-provider-credentials/test`  | 5/minute                                                | Per user or API key |
+| `GET /api/runs/{id}/transcript` · `GET /api/files/{id}/content`   | 120/minute                                              | Per user or API key |
 
 The two limits in parentheses are the schema defaults; both are operator-tunable through the `INLINE_RUN_LIMITS` / `PLATFORM_RUN_LIMITS` JSON env vars (`apps/api/src/services/run-limits.ts`).
 

@@ -100,7 +100,6 @@ const scheduleReadResponses = {
           input: { folder: "inbox", maxEmails: 50 },
           generation_config_override: null,
           model_id_override: null,
-          proxy_id_override: null,
           version_override: "1.2.0",
           connection_overrides: null,
           dependency_overrides: null,
@@ -248,11 +247,6 @@ export const schedulesPaths = {
                   description:
                     "Override the persisted model on every run triggered by this schedule. It must be bound to an organization credential (a schedule never spends a member's own credential): a model each member serves with their own is a 409 `model_credential_required`. When unset, the effective model is the agent's model in the space, else the organization default, and the same rule applies to it.",
                 },
-                proxy_id_override: {
-                  type: "string",
-                  description:
-                    "Override the persisted proxy on every run triggered by this schedule.",
-                },
                 version_override: {
                   type: "string",
                   description:
@@ -323,7 +317,6 @@ export const schedulesPaths = {
                 input: { folder: "inbox", maxEmails: 50 },
                 generation_config_override: null,
                 model_id_override: null,
-                proxy_id_override: null,
                 version_override: null,
                 connection_overrides: null,
                 dependency_overrides: null,
@@ -421,7 +414,6 @@ export const schedulesPaths = {
                   description:
                     "Same rule as on create: a model served only by each member's own credential is a 409 `model_credential_required`. Pass null to clear.",
                 },
-                proxy_id_override: { type: ["string", "null"] },
                 version_override: {
                   type: ["string", "null"],
                   description:

@@ -172,7 +172,7 @@ const PACKAGE_PLACEMENT_STATE_PROPERTIES = {
     type: "string",
     enum: ["active", "inactive", "none"],
     description:
-      "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here, the deployment's default is off and no offer to the organization reaches this space. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless an offer to the organization reaches this space (an axis of `access`), which activates it.",
+      "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model and input settings are kept. `none`: no row here, the deployment's default is off and no offer to the organization reaches this space. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless an offer to the organization reaches this space (an axis of `access`), which activates it.",
   },
   shared_by: {
     type: ["object", "null"],
@@ -997,7 +997,7 @@ export const schemas = {
   SpacePackage: {
     type: "object",
     description:
-      "A package PLACED in a space, with `enabled` and its model/proxy overrides. The row survives deactivation — every setting on it is kept — and goes away only when the placement behind it is withdrawn: the share is revoked (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`), or the package's home moves out of the space and leaves it (`keep_in_previous_home: false`, or a personal space); where an offer of the organization still reaches the space, the row stays as an offer row instead. It carries no version: outside its home space a package runs its latest published version, and its draft runs for whoever can write it.",
+      "A package PLACED in a space, with `enabled` and its model overrides. The row survives deactivation — every setting on it is kept — and goes away only when the placement behind it is withdrawn: the share is revoked (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`), or the package's home moves out of the space and leaves it (`keep_in_previous_home: false`, or a personal space); where an offer of the organization still reaches the space, the row stays as an offer row instead. It carries no version: outside its home space a package runs its latest published version, and its draft runs for whoever can write it.",
     // The spacePackageSelect projection emits every field unconditionally
     // (package_type/package_source come from the join). `object` is spec-only
     // (not on the SpacePackage shared type). Stored input values and their locks
@@ -1007,7 +1007,7 @@ export const schemas = {
     // CASING: this object deliberately mixes cases and the spec matches the
     // runtime serializer (`services/space-packages.ts:spacePackageSelect`)
     // field-for-field — spec==runtime is the hard invariant, so do NOT "normalize".
-    //   - `packageId`/`modelId`/`proxyId`/`updatedAt` are camelCase per the
+    //   - `packageId`/`modelId`/`updatedAt` are camelCase per the
     //     universal *Id / timestamp carve-out (docs/CASING_CONVENTIONS.md).
     //   - `installed_at` is snake_case: the projection aliases the COLUMN of
     //     that name, so it DIVERGES from the timestamp carve-out. Documented
@@ -1017,7 +1017,6 @@ export const schemas = {
       "packageId",
       "generation",
       "modelId",
-      "proxyId",
       "run_size",
       "enabled",
       "installed_at",
@@ -1031,7 +1030,6 @@ export const schemas = {
       packageId: { type: "string", description: "Package ID from org catalog" },
       generation: NULLABLE_GENERATION,
       modelId: { type: ["string", "null"], description: "Model override for this space" },
-      proxyId: { type: ["string", "null"], description: "Proxy override for this space" },
       run_size: {
         ...NULLABLE_RUN_SIZE,
         description:
@@ -1838,7 +1836,6 @@ export const schemas = {
       "token_usage",
       "version_label",
       "version_ref",
-      "proxy_label",
       "model_label",
       "model_source",
       "runner_name",
@@ -1978,7 +1975,6 @@ export const schemas = {
         description:
           "Unambiguous reference to the agent definition the run executed: 'draft' when the mutable draft ran with unpublished changes (or the agent has no published version), or the concrete semver (e.g. '2.1.0') when the run executed that published definition (or a draft identical to it).",
       },
-      proxy_label: { type: ["string", "null"], description: "Proxy label used at run time" },
       model_label: { type: ["string", "null"], description: "Model label used at run time" },
       model_source: {
         type: ["string", "null"],
@@ -2232,7 +2228,6 @@ export const schemas = {
       "input",
       "generation_config_override",
       "model_id_override",
-      "proxy_id_override",
       "version_override",
       "connection_overrides",
       "dependency_overrides",
@@ -2271,7 +2266,6 @@ export const schemas = {
       input: { type: ["object", "null"], additionalProperties: true },
       generation_config_override: NULLABLE_GENERATION,
       model_id_override: { type: ["string", "null"] },
-      proxy_id_override: { type: ["string", "null"] },
       version_override: { type: ["string", "null"] },
       connection_overrides: {
         type: ["object", "null"],
@@ -3277,34 +3271,6 @@ export const schemas = {
           },
         },
       },
-    },
-  },
-  OrgProxy: {
-    type: "object",
-    required: [
-      "id",
-      "label",
-      "urlPrefix",
-      "enabled",
-      "is_default",
-      "source",
-      "created_by",
-      "createdAt",
-      "updatedAt",
-    ],
-    properties: {
-      id: { type: "string" },
-      label: { type: "string" },
-      urlPrefix: {
-        type: "string",
-        description: "Proxy URL for display, its username and password both masked",
-      },
-      enabled: { type: "boolean" },
-      is_default: { type: "boolean" },
-      source: { type: "string", enum: ["built-in", "custom"] },
-      created_by: { type: ["string", "null"] },
-      createdAt: { type: "string", format: "date-time" },
-      updatedAt: { type: "string", format: "date-time" },
     },
   },
   SpaceSweepResult: {

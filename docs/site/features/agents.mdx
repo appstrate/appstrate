@@ -185,9 +185,9 @@ Attachment is **manifest-only**: edit the draft, then publish a version. There i
 
 An integration only works for an actor that holds a usable **connection** to it. Before launching, `GET /api/agents/{scope}/{name}/connection-readiness` returns one verdict covering every declared integration and whether the agent is active in the space. A launch with a missing connection answers `409 missing_integration_connection`, with one error item per integration to fix. The connection model (pins, org defaults, launch overrides) belongs to the integrations pages.
 
-## Model, proxy and generation settings
+## Model and generation settings
 
-Each space can pin a model, a proxy and generation settings (temperature, reasoning level) for an agent. The effective model is resolved at launch with this precedence:
+Each space can pin a model and generation settings (temperature, reasoning level) for an agent. The effective model is resolved at launch with this precedence:
 
 1. `modelId` in the run request;
 2. the model override of a schedule, when a schedule fires the run;
@@ -202,11 +202,11 @@ curl -X PATCH https://your-instance/api/agents/@acme/support-triage/model \
   -d '{ "modelId": "<model id>", "generation": { "temperature": 0.2, "reasoning_level": "medium" } }'
 ```
 
-Pass `"modelId": null` to go back to the organization default. Models and provider credentials are covered in [LLM Models](/integrations/llm-models). The proxy cascade is in [Proxies](/features/proxies).
+Pass `"modelId": null` to go back to the organization default. Models and provider credentials are covered in [LLM Models](/integrations/llm-models).
 
 The memory and CPU of a run come from the agent's **run size** in the space: `s`, `m` (default), `l` or `xl`, bounded by the operator ceiling `PLATFORM_RUN_LIMITS.max_run_size`. Set it in the **Run size** section of the agent's **Configuration** tab, or with `PUT /api/agents/{scope}/{name}/run-size` (`{ "run_size": "l" }`, `null` to inherit the organization's size, else the default `m`). Both need `agents:configure`. See [Configuring run sizes](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-run-sizes.md).
 
-The same per-space settings are also available through `PATCH /api/spaces/{id}/packages/{scope}/{name}` (`modelId`, `proxyId`, `generation`, `run_size`) and read back, resolved, by `GET /api/spaces/{id}/packages/{scope}/{name}/run-config`.
+The same per-space settings are also available through `PATCH /api/spaces/{id}/packages/{scope}/{name}` (`modelId`, `generation`, `run_size`) and read back, resolved, by `GET /api/spaces/{id}/packages/{scope}/{name}/run-config`.
 
 ## Running an agent
 

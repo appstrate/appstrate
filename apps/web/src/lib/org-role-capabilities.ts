@@ -12,7 +12,7 @@ interface OrgRoleCapability {
 export const ORG_ROLE_CAPABILITIES: readonly OrgRoleCapability[] = [
   {
     key: "view",
-    permissions: ["org:read", "spaces:read", "models:read", "proxies:read"],
+    permissions: ["org:read", "spaces:read", "models:read"],
   },
   // A guest does not enumerate the directory.
   { key: "directory", permissions: ["members:read"] },
@@ -32,9 +32,6 @@ export const ORG_ROLE_CAPABILITIES: readonly OrgRoleCapability[] = [
       "model-provider-credentials:write",
       "model-provider-credentials:delete",
       "model-provider-credentials:connect",
-      "proxies:read",
-      "proxies:write",
-      "proxies:delete",
     ],
   },
   { key: "settings", permissions: ["org:settings"] },

@@ -217,7 +217,6 @@ describe("CoreResources ↔ runtime catalog drift", () => {
       persistence: true,
       models: true,
       "model-provider-credentials": true,
-      proxies: true,
       "api-keys": true,
       spaces: true,
       "end-users": true,

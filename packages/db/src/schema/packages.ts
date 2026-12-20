@@ -31,6 +31,11 @@ function packageSettingsColumns() {
   return {
     modelId: text("model_id"),
     generationConfig: jsonb("generation_config").$type<ModelGenerationSettings>(),
+    /**
+     * RETIRED — a run takes the instance's `PROXY_URL`. Read only by
+     * `scripts/migration/0075-retire-run-proxy-selection.ts` and the boot guard's `0075` entry; the
+     * follow-up release drops it.
+     */
     proxyId: text("proxy_id"),
     // NULL runs the default size.
     runSize: text("run_size", { enum: RUN_SIZES }),
@@ -57,8 +62,8 @@ function runSizeValid(tableName: string) {
 /**
  * Package PLACEMENT, per space — one row per (space, package) saying the
  * package is placed in that space, with `enabled` as its state there, plus
- * everything the space chose about how it runs: the model, the proxy, the
- * generation settings, the agent's stored input values.
+ * everything the space chose about how it runs: the model, the generation
+ * settings, the run size, the agent's stored input values.
  *
  * A package is placed in a space when it is a system package, when the space
  * HOMES it (`packages.home_space_id`), or when a row here exists
@@ -115,8 +120,8 @@ export const spacePackages = pgTable(
     // foreign key (jsonb): deleting a client clears the entries naming it in
     // the same transaction. Where the integration is placed without a row,
     // recording a choice creates the row with its default activation, which
-    // then holds like any other per-space setting (model, proxy). Withdrawing the
-    // placement deletes the row and its choices: the space then inherits.
+    // then holds like any other per-space setting (model, run size). Withdrawing
+    // the placement deletes the row and its choices: the space then inherits.
     oauthClientDefaults: jsonb("oauth_client_defaults")
       .$type<Record<string, string>>()
       .notNull()

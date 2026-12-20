@@ -49,7 +49,6 @@ const ORG_ROWS = [
     row: {
       modelId: "m-org",
       generationConfig: { temperature: 0.8 },
-      proxyId: "p-org",
       runSize: "s" as const,
       blockUserConnections: true,
     },

@@ -26,15 +26,19 @@ import {
 } from "./connect-tunnel.ts";
 import { logger } from "./logger.ts";
 import { redactUrlForLog } from "./redact.ts";
+import type { UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
+
+const UPSTREAM_CONNECT_REPLY_TIMEOUT_MS = 30_000;
 
 /**
  * One runner's forward proxy (a spec declaring `network: "proxy"`): its own listener, admitting
  * that runner alone, refusing every internal address (the platform API included), and chaining
- * through the run's upstream proxy when one is set.
+ * through the instance's upstream proxy (`PROXY_URL`) when one is set.
  */
 interface ForwardProxyDeps {
-  /** The run's upstream egress proxy; absent = direct egress. */
-  proxyUrl?: string;
+  /** The instance's `PROXY_URL`: every target leaves through it, no direct fallback. */
+  upstreamProxy: UpstreamProxy | null;
+  upstreamReplyTimeoutMs?: number;
   /** `0` picks an ephemeral port. */
   listenPort: number;
   listenHost: string;
@@ -55,42 +59,15 @@ export interface ForwardProxyResult {
   address: () => { port: number; host: string };
 }
 
-/** The upstream egress proxy to chain through, or `null` for direct egress. */
-function parseUpstreamProxy(
-  proxyUrl: string | undefined,
-): { host: string; port: number; auth: string | null } | null {
-  if (!proxyUrl) return null;
-  try {
-    const url = new URL(proxyUrl);
-    // HTTPS upstream proxies are not supported — the forward proxy connects via plain TCP.
-    if (url.protocol === "https:") {
-      logger.warn(
-        "HTTPS upstream proxy not supported, connection will use plain TCP — proxy may reject",
-        { proxyUrl: url.origin },
-      );
-    }
-    return {
-      host: url.hostname,
-      port: parseInt(url.port) || (url.protocol === "https:" ? 443 : 80),
-      auth: url.username
-        ? "Basic " + btoa(decodeURIComponent(url.username) + ":" + decodeURIComponent(url.password))
-        : null,
-    };
-  } catch {
-    // The value is not logged: a proxy URL can carry `user:pass`.
-    logger.warn("Invalid proxy URL, ignoring");
-    return null;
-  }
-}
-
 export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
   const { listenPort, listenHost } = deps;
   const isBlockedHostFn = deps.isBlockedHostFn ?? isBlockedHost;
   const resolveHostFn = deps.resolveHostFn;
+  const upstreamReplyTimeoutMs = deps.upstreamReplyTimeoutMs ?? UPSTREAM_CONNECT_REPLY_TIMEOUT_MS;
 
   const MAX_CONNECT_HEADER_SIZE = 16_384; // 16 KB — CONNECT response headers should be tiny
 
-  const upstream = parseUpstreamProxy(deps.proxyUrl);
+  const upstream = deps.upstreamProxy;
 
   /** Always-on SSRF blocklist (private ranges, link-local, metadata, the platform, …). */
   function isAllowedTarget(hostname: string): boolean {
@@ -150,28 +127,36 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
 
     const cleaned = withoutHopByHop(req.headers);
 
-    const forward = (options: RequestOptions) =>
-      forwardHttpRequest(req, res, options, (err) =>
-        logger.error("Forward proxy HTTP error", {
-          target: redactUrlForLog(targetUrl),
-          error: err.message,
-        }),
+    const forward = (options: RequestOptions, refuseProxyAuth = false) =>
+      forwardHttpRequest(
+        req,
+        res,
+        options,
+        (err) =>
+          logger.error("Forward proxy HTTP error", {
+            target: redactUrlForLog(targetUrl),
+            error: err.message,
+          }),
+        { refuseProxyAuth },
       );
 
     if (upstream) {
       // Chained: the upstream proxy resolves the target remotely — no local
       // DNS to pin. Connect to the proxy itself.
-      forward({
-        hostname: upstream.host,
-        port: upstream.port,
-        path: targetUrl,
-        method: req.method,
-        headers: {
-          ...cleaned,
-          host: parsed.host,
-          ...(upstream.auth ? { "Proxy-Authorization": upstream.auth } : {}),
+      forward(
+        {
+          hostname: upstream.host,
+          port: upstream.port,
+          path: targetUrl,
+          method: req.method,
+          headers: {
+            ...cleaned,
+            host: parsed.host,
+            ...(upstream.authorization ? { "Proxy-Authorization": upstream.authorization } : {}),
+          },
         },
-      });
+        true,
+      );
       return;
     }
 
@@ -219,7 +204,9 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
       // Chain through authenticated upstream proxy
       const proxySocket = netConnectWithTimeout(upstream.port, upstream.host, () => {
         let connectReq = `CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n`;
-        if (upstream.auth) connectReq += `Proxy-Authorization: ${upstream.auth}\r\n`;
+        if (upstream.authorization) {
+          connectReq += `Proxy-Authorization: ${upstream.authorization}\r\n`;
+        }
         connectReq += "\r\n";
         proxySocket.write(connectReq);
       });
@@ -250,8 +237,8 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
         proxySocket.off("data", onData);
 
         const headerStr = combined.subarray(0, headerEnd).toString();
-        const status = parseInt(headerStr.split(" ")[1] ?? "0");
-        if (status === 200) {
+        const status = Number(/^HTTP\/1\.[01] (\d{3})/.exec(headerStr)?.[1] ?? 0);
+        if (status >= 200 && status < 300) {
           established = true;
           clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
           const remaining = combined.subarray(headerEnd + 4);
@@ -260,12 +247,19 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
           relaySockets(clientSocket, proxySocket);
         } else {
           logger.warn("Upstream CONNECT rejected", { target, status });
-          clientSocket.write(`HTTP/1.1 ${status} Upstream Rejected\r\n\r\n`);
+          // A 407 asks the sidecar, not the agent, for credentials; no status line or a 1xx-3xx
+          // is the proxy failing: both are 502. Another error status is relayed.
+          const relayed = status >= 400 && status <= 599 && status !== 407 ? status : 502;
+          const reason = relayed === 502 ? "Bad Gateway" : "Upstream Rejected";
+          clientSocket.write(`HTTP/1.1 ${relayed} ${reason}\r\n\r\n`);
           clientSocket.destroy();
           proxySocket.destroy();
         }
       };
       proxySocket.on("data", onData);
+      proxySocket.setTimeout(upstreamReplyTimeoutMs, () => {
+        if (!established) proxySocket.destroy(new Error("upstream proxy did not answer in time"));
+      });
       // Half-open allowed: an upstream proxy that hangs up without answering must still fail.
       proxySocket.once("end", () => {
         if (!established) proxySocket.destroy(new Error("upstream proxy closed before answering"));

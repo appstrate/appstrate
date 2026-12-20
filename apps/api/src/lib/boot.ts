@@ -41,11 +41,12 @@ import { reconcileBootstrapTokenAtBoot } from "./bootstrap-token.ts";
 import { initRealtime } from "../services/realtime.ts";
 import { retryUntilSuccess } from "./retry-until-success.ts";
 import { initCacheBus } from "./cache-bus.ts";
-import { initSystemProxies } from "../services/proxy-registry.ts";
 import { initSystemModelProviderKeys } from "../services/model-registry.ts";
 import { initSystemIntegrations } from "../services/integration-client-registry.ts";
 import { registerModelProviders } from "../services/model-providers/registry.ts";
 import { initRunLimits } from "../services/run-limits.ts";
+import { upstreamProxyAddress } from "@appstrate/afps-shared/upstream-proxy";
+import { instanceUpstreamProxy } from "./instance-egress.ts";
 import { initProxyLimits } from "../services/proxy-limits.ts";
 import { initSystemPackages, syncSystemPackagesToDb } from "../services/system-packages.ts";
 import { listOrphanRunIds } from "../services/state/runs.ts";
@@ -263,9 +264,9 @@ export async function bootCritical(): Promise<void> {
   // Same fail-fast contract as initRunLimits — strict Zod, unknown keys reject.
   await bootStep("critical", "init-proxy-limits", () => initProxyLimits());
 
-  // Load system proxies from SYSTEM_PROXIES env var
-  await bootStep("critical", "init-system-proxies", () => initSystemProxies());
-  logger.info("System proxies loaded");
+  // Only the address is logged: the value can carry credentials.
+  const egress = instanceUpstreamProxy();
+  logger.info("Run egress route", { route: egress ? upstreamProxyAddress(egress) : "direct" });
 
   // Load system provider keys + models from SYSTEM_PROVIDER_KEYS env var
   await bootStep("critical", "init-system-model-provider-keys", () =>

@@ -152,7 +152,7 @@ function startRunMode(): ReturnType<typeof createApp> {
         readiness,
         ...(env.givenNamespaces ? { givenNamespaces: true } : {}),
         ...(env.runnerResources ? { runnerResources: env.runnerResources } : {}),
-        ...(env.proxyUrl ? { upstreamProxyUrl: env.proxyUrl } : {}),
+        ...(env.upstreamProxy ? { upstreamProxy: env.upstreamProxy } : {}),
       },
       runtimeDeps,
       (adapter) => bootTeardown.adapterPrepared(adapter),

@@ -116,7 +116,7 @@ describe("space package activate/configure/deactivate — permission is per pack
       app.request(`/api/spaces/${spaceId}/packages/${AGENT}`, {
         method: "PATCH",
         headers: authHeaders(spaceAdmin, { "Content-Type": "application/json" }),
-        body: JSON.stringify({ proxyId: null }),
+        body: JSON.stringify({ run_size: null }),
       });
     const deactivate = (spaceId: string) =>
       app.request(`/api/spaces/${spaceId}/packages/${AGENT}`, {
@@ -143,7 +143,7 @@ describe("space package activate/configure/deactivate — permission is per pack
       app.request(`/api/spaces/${runs.id}/packages/${pkg}`, {
         method: "PATCH",
         headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-        body: JSON.stringify({ proxyId: null }),
+        body: JSON.stringify({ run_size: null }),
       });
     const del = (pkg: string, ctx: TestContext) =>
       app.request(`/api/spaces/${runs.id}/packages/${pkg}`, {
@@ -204,7 +204,7 @@ describe("space package activate/configure/deactivate — permission is per pack
       app.request(`/api/spaces/${runs.id}/packages/${pkg}`, {
         method: "PATCH",
         headers: authHeaders(spaceAdmin, { "Content-Type": "application/json" }),
-        body: JSON.stringify({ proxyId: null }),
+        body: JSON.stringify({ run_size: null }),
       });
     const del = (pkg: string) =>
       app.request(`/api/spaces/${runs.id}/packages/${pkg}`, {

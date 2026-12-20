@@ -3,7 +3,7 @@
 /**
  * RBAC on the agent-config + space-package READ surface.
  *
- * The agent-config GETs (the agent list, `…/proxy`, `…/run-size`, `…/model`)
+ * The agent-config GETs (the agent list, `…/run-size`, `…/model`)
  * and the two `/api/spaces/:id/packages` reads each carry a `requirePermission`
  * guard. The `router.use` guards on the
  * spaces router only prove the space belongs to the org — org ownership is
@@ -45,7 +45,6 @@ interface Route {
 function agentReadRoutes(): Route[] {
   return [
     { label: "agents list", path: "/api/agents" },
-    { label: "agent proxy", path: `/api/agents/${AGENT_ID}/proxy` },
     { label: "agent run size", path: `/api/agents/${AGENT_ID}/run-size` },
     { label: "agent model", path: `/api/agents/${AGENT_ID}/model` },
   ];
@@ -152,8 +151,6 @@ describe("agent-config + space-package GET routes — read permission", () => {
     const rawKey = await keyWithScopes(["spaces:read"]);
 
     for (const path of [
-      `/api/agents/${AGENT_ID}/proxy`,
-      "/api/agents/@testorg/no-such-agent/proxy",
       `/api/agents/${AGENT_ID}/run-size`,
       "/api/agents/@testorg/no-such-agent/run-size",
       `/api/agents/${AGENT_ID}/model`,

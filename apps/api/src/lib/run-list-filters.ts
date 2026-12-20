@@ -47,7 +47,6 @@ const RUN_LIST_FIELD_FLAGS = {
   token_usage: true,
   version_label: true,
   version_ref: true,
-  proxy_label: true,
   model_label: true,
   model_source: true,
   generation: true,

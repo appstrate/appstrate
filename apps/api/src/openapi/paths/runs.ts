@@ -209,7 +209,6 @@ const runReadResponses = {
           },
           version_label: "1.2.0",
           version_ref: "1.2.0",
-          proxy_label: null,
           model_label: "Claude Sonnet 4",
           model_source: "system",
           runner_name: null,
@@ -345,11 +344,6 @@ const canonicalRunsPaths = {
                   description:
                     "Per-run temperature/reasoning override. A custom temperature is rejected only when explicitly unsupported; a reasoning level is accepted only when explicitly supported. Omitted properties inherit the agent defaults.",
                 },
-                proxyId: {
-                  type: "string",
-                  description:
-                    'Proxy ID override for this run, or "none" to disable proxying. Takes priority over agent and org defaults.',
-                },
                 connection_overrides: runConnectionOverrides,
                 dependency_overrides: {
                   type: "object",
@@ -418,7 +412,6 @@ const canonicalRunsPaths = {
                 token_usage: null,
                 version_label: "1.2.0",
                 version_ref: "1.2.0",
-                proxy_label: null,
                 model_label: "Claude Sonnet 4",
                 model_source: "org",
                 runner_name: null,
@@ -692,7 +685,6 @@ const canonicalRunsPaths = {
                 },
                 connection_overrides: runConnectionOverrides,
                 modelId: { type: ["string", "null"] },
-                proxyId: { type: ["string", "null"] },
                 generation: {
                   $ref: "#/components/schemas/ModelGenerationSettings",
                   description:
@@ -779,7 +771,6 @@ const canonicalRunsPaths = {
                 token_usage: null,
                 version_label: null,
                 version_ref: "draft",
-                proxy_label: null,
                 model_label: "Claude Sonnet 4",
                 model_source: "org",
                 runner_name: null,
@@ -936,7 +927,6 @@ const canonicalRunsPaths = {
                     "same bounds as on the launch surfaces.",
                 },
                 modelId: { type: ["string", "null"] },
-                proxyId: { type: ["string", "null"] },
                 generation: {
                   $ref: "#/components/schemas/ModelGenerationSettings",
                   description:
@@ -1253,7 +1243,6 @@ const canonicalRunsPaths = {
                 token_usage: null,
                 version_label: "1.2.0",
                 version_ref: "1.2.0",
-                proxy_label: null,
                 model_label: "Claude Sonnet 4",
                 model_source: "org",
                 runner_name: null,
@@ -1343,9 +1332,9 @@ const canonicalRunsPaths = {
                       // Mirrors the `.strict()` Zod variant in
                       // `routes/runs-remote.ts` — an unknown key inside
                       // `source` is a 400, not a silent drop. In particular
-                      // `modelId`/`proxyId` are NOT accepted here (a remote
-                      // run resolves no platform model); they remain valid on
-                      // the classic agent-run endpoint only.
+                      // `modelId` is NOT accepted here (a remote run resolves
+                      // no platform model); it remains valid on the classic
+                      // agent-run endpoint only.
                       additionalProperties: false,
                       required: ["kind", "manifest", "prompt"],
                       properties: {

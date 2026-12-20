@@ -10,7 +10,7 @@ import { namedSpaceSchema } from "./integrations.ts";
  */
 
 const INHERITANCE =
-  "Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. " +
+  "Model and run size: a space's own value, else the organization's, else the organization-wide default. " +
   "The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; " +
   "locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's.";
 
@@ -29,7 +29,7 @@ const overridingSpaces = {
       ...namedSpaceSchema.properties,
       value: {
         description:
-          "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value.",
+          "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value.",
       },
       can_reset: {
         type: "boolean",
@@ -63,7 +63,6 @@ const ORG_PACKAGE_SETTINGS = {
     "packageId",
     "modelId",
     "generation",
-    "proxyId",
     "run_size",
     "values",
     "block_user_connections",
@@ -73,10 +72,6 @@ const ORG_PACKAGE_SETTINGS = {
     packageId: { type: "string" },
     modelId: { type: ["string", "null"], description: "Agent only; null = none." },
     generation: { ...NULLABLE_GENERATION, description: "Agent only; null = none." },
-    proxyId: {
-      type: ["string", "null"],
-      description: "Agent only; `none` disables the proxy, null = none stored.",
-    },
     run_size: { ...NULLABLE_RUN_SIZE, description: "Agent only; null = none." },
     values: {
       type: "object",
@@ -89,14 +84,13 @@ const ORG_PACKAGE_SETTINGS = {
     },
     overrides: {
       type: "object",
-      required: ["model", "proxy", "run_size", "block_user_connections", "values"],
+      required: ["model", "run_size", "block_user_connections", "values"],
       additionalProperties: false,
       description:
-        "Per setting, the spaces that set their own value, with that value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. " +
+        "Per setting, the spaces that set their own value, with that value, ordered by name: for model, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. " +
         "A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
       properties: {
         model: overridingSpaces,
-        proxy: overridingSpaces,
         run_size: overridingSpaces,
         block_user_connections: overridingSpaces,
         values: { type: "object", additionalProperties: overridingValueSpaces },
@@ -134,9 +128,9 @@ export const orgPackagesPaths = {
       tags: ["Packages"],
       summary: "Update the organization's settings of an agent or integration",
       description:
-        "Merge semantics: an absent field is unchanged and null clears a nullable one. `values` merges at the level of the input field, not recursively (not RFC 7396's merge): an input field sent replaces its whole value, an object included; `null` removes it; a field not sent is unchanged; `values` itself is not nullable. An agent takes `modelId`, `generation`, `proxyId`, `run_size` and `values`; " +
+        "Merge semantics: an absent field is unchanged and null clears a nullable one. `values` merges at the level of the input field, not recursively (not RFC 7396's merge): an input field sent replaces its whole value, an object included; `null` removes it; a field not sent is unchanged; `values` itself is not nullable. An agent takes `modelId`, `generation`, `run_size` and `values`; " +
         "an integration takes `block_user_connections`; a field of the other type is a 400 naming it. " +
-        "`modelId` must name a model of the organization or a system preset, `proxyId` a proxy of the organization, a system one or `none` (404 otherwise); an absent `generation` keeps the stored one, reconciled against the model. " +
+        "`modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation` keeps the stored one, reconciled against the model. " +
         "The merged `values` are held to the agent's input schema. Audited as `package.settings_updated` with `after.level: organization`, `before` / `after` reduced to the settings that changed and `after.fields` naming the input fields that changed, never their values. A body that changes nothing writes and audits nothing. " +
         "No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). " +
         `${INHERITANCE} ${notConfigurable}`,
@@ -150,7 +144,6 @@ export const orgPackagesPaths = {
               properties: {
                 modelId: { type: ["string", "null"], minLength: 1 },
                 generation: NULLABLE_GENERATION,
-                proxyId: { type: ["string", "null"], minLength: 1 },
                 run_size: NULLABLE_RUN_SIZE,
                 values: { type: "object", additionalProperties: true },
                 block_user_connections: { type: "boolean" },
@@ -180,9 +173,9 @@ export const orgPackagesPaths = {
       tags: ["Packages"],
       summary: "Return spaces to the organization's value of an agent or integration setting",
       description:
-        "In each space of `space_ids`, one transaction for all: `model` clears the space's model and its generation settings, `proxy` and `run_size` clear its own, `block_user_connections` lifts its own block, `value` removes the input field `field` from its stored values (its locks kept). " +
+        "In each space of `space_ids`, one transaction for all: `model` clears the space's model and its generation settings, `run_size` clears its own, `block_user_connections` lifts its own block, `value` removes the input field `field` from its stored values (its locks kept). " +
         "Each space then inherits the organization's level, and each space written is audited as `package.settings_updated` with `after.level: space`, `before` holding what it cleared (an input value is named in `after.fields`, never recorded). A space keeping no value of its own is left as is. " +
-        "An agent takes `model`, `proxy`, `run_size` and `value`, an integration `block_user_connections`; another setting is a 400 naming it. `field` is required with `value` and refused otherwise. " +
+        "An agent takes `model`, `run_size` and `value`, an integration `block_user_connections`; another setting is a 400 naming it. `field` is required with `value` and refused otherwise. " +
         "The whole request is refused, nothing written, when one space is not one the caller sees the package in (404, as an unknown space), one where the caller lacks `agents:configure` (`integrations:configure` for the block) (403), or, with `value`, one that locks `field` (400 `input_field_locked`, whatever the field's default or optional status: unlock it in the space first): the `can_reset` of `overrides`. " +
         "An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included. " +
         notConfigurable,
@@ -197,7 +190,7 @@ export const orgPackagesPaths = {
               properties: {
                 setting: {
                   type: "string",
-                  enum: ["model", "proxy", "run_size", "block_user_connections", "value"],
+                  enum: ["model", "run_size", "block_user_connections", "value"],
                 },
                 field: {
                   type: "string",

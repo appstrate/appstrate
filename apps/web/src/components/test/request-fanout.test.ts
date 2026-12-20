@@ -184,11 +184,10 @@ describe("agent page", () => {
 });
 
 describe("the agent page", () => {
-  // The org's models and proxies are shown only by the agent's Configuration. The page itself
-  // reads neither: the configuration sections and the model alert each read their own.
-  it("does not read the model and proxy lists", () => {
+  // The org's models are shown only by the agent's Configuration. The page itself does not read
+  // them: the configuration sections and the model alert each read their own.
+  it("does not read the model list", () => {
     const detail = read("../../pages/agent-detail.tsx");
-    expect(detail).not.toContain("useProxies(");
     expect(detail).not.toContain("useModels(");
     expect(detail).toContain("<ModelRequiredAlert");
   });

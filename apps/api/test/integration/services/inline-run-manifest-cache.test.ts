@@ -19,7 +19,7 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 // Imported for its module-level boot: this suite calls the services directly,
-// and they read singletons (`initRunLimits`, the model/proxy registries) that
+// and they read singletons (`initRunLimits`, the model registry) that
 // only the app helper initialises.
 import "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";

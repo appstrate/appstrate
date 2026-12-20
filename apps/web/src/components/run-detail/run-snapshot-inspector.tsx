@@ -201,7 +201,6 @@ export function RunSnapshotInspector({
                     />
                   </Fact>
                 )}
-                {run.proxy_label && <Fact label={t("run.infoProxy")}>{run.proxy_label}</Fact>}
                 <Fact label={t("run.infoRunId")}>
                   <span className="font-mono break-all">{run.id}</span>
                 </Fact>

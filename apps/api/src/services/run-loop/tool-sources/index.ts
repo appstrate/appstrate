@@ -75,11 +75,6 @@ export interface OpenRunToolSourcesInput {
   /** A required integration failed to start: the caller stops the run with a dedicated error. */
   onRequiredFailure: (integrationId: string, error: unknown) => void;
   /**
-   * The run's outbound proxy (`plan.proxyUrl`). Its `api_call`s leave through it; a remote MCP
-   * server is reached directly. May carry `user:password@`.
-   */
-  proxyUrl?: string | null;
-  /**
    * Starts the run's sandbox for its local specs, under the namespaces allocated here; called
    * once, and only when the run has a local spec. Absent: a local spec is refused.
    */
@@ -145,7 +140,6 @@ async function openSources(
   // One ceiling for the run, whichever integration a call goes through.
   const inFlight = runCallGate();
   const cookies = runCookieJar();
-  const proxyUrl = input.proxyUrl ?? null;
   let sandbox: Promise<SandboxSession> | undefined;
   const apiSources = new WeakSet<ToolSource>();
   const openSpec = async (spec: IntegrationSpawnSpec): Promise<OpenedSpec> => {
@@ -160,7 +154,6 @@ async function openSources(
         run: host,
         inFlight,
         cookies,
-        proxyUrl,
         workspace: input.workspace ?? null,
         emit: input.emit,
       });

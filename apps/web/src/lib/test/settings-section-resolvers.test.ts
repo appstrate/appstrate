@@ -30,7 +30,7 @@ describe("the section an agent's Configuration opens", () => {
   });
 
   it("is the one named when it is a Configuration section, locked or not", () => {
-    expect(resolveAgentConfigurationSection("proxy", agent([]), ALL)).toBe("proxy");
+    expect(resolveAgentConfigurationSection("size", agent([]), ALL)).toBe("size");
     // A definition section is the sheet's: not opened here.
     expect(resolveAgentConfigurationSection("schema", agent(["agents:configure"]), ALL)).toBe(
       "model",
@@ -40,17 +40,15 @@ describe("the section an agent's Configuration opens", () => {
   it("lists a section only when the agent has something to configure in it", () => {
     const ids = (declares: { integrations: boolean; inputs: boolean; sandboxed: boolean }) =>
       agentConfigurationSections(declares).map((item) => item.id);
-    expect(ids(ALL)).toEqual(["model", "proxy", "size", "inputs", "connections", "schedules"]);
+    expect(ids(ALL)).toEqual(["model", "size", "inputs", "connections", "schedules"]);
     expect(ids({ integrations: false, inputs: true, sandboxed: true })).toEqual([
       "model",
-      "proxy",
       "size",
       "inputs",
       "schedules",
     ]);
     expect(ids({ integrations: true, inputs: false, sandboxed: true })).toEqual([
       "model",
-      "proxy",
       "size",
       "connections",
       "schedules",
@@ -58,7 +56,6 @@ describe("the section an agent's Configuration opens", () => {
     // The run size sizes the sandbox: an agent without one has none to set.
     expect(ids({ ...ALL, sandboxed: false })).toEqual([
       "model",
-      "proxy",
       "inputs",
       "connections",
       "schedules",

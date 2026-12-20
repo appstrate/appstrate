@@ -283,7 +283,6 @@ describeRequiresRedis("scheduler service", () => {
           cronExpression: "0 9 * * *",
           generationConfigOverride: { temperature: 0, reasoning_level: "high" },
           modelIdOverride: "model_abc",
-          proxyIdOverride: "prx_xyz",
           versionOverride: "1.2.3",
         },
       );
@@ -293,7 +292,6 @@ describeRequiresRedis("scheduler service", () => {
         reasoning_level: "high",
       });
       expect(schedule.model_id_override).toBe("model_abc");
-      expect(schedule.proxy_id_override).toBe("prx_xyz");
       expect(schedule.version_override).toBe("1.2.3");
     });
 
@@ -309,7 +307,6 @@ describeRequiresRedis("scheduler service", () => {
 
       expect(schedule.generation_config_override).toBeNull();
       expect(schedule.model_id_override).toBeNull();
-      expect(schedule.proxy_id_override).toBeNull();
       expect(schedule.version_override).toBeNull();
     });
   });
@@ -541,7 +538,6 @@ describeRequiresRedis("scheduler service", () => {
           cronExpression: "0 9 * * *",
           generationConfigOverride: { reasoning_level: "low" },
           modelIdOverride: "model_init",
-          proxyIdOverride: "prx_init",
           versionOverride: "1.0.0",
         },
       );
@@ -556,7 +552,6 @@ describeRequiresRedis("scheduler service", () => {
       );
       expect(partialUpdate!.generation_config_override).toEqual({ reasoning_level: "low" });
       expect(partialUpdate!.model_id_override).toBe("model_init");
-      expect(partialUpdate!.proxy_id_override).toBe("prx_init");
       expect(partialUpdate!.version_override).toBe("1.0.0");
 
       // Explicit null clears the override (UI's "Inherit" sentinel).
@@ -567,7 +562,6 @@ describeRequiresRedis("scheduler service", () => {
         {
           generationConfigOverride: null,
           modelIdOverride: null,
-          proxyIdOverride: null,
           versionOverride: null,
         },
         null,
@@ -575,7 +569,6 @@ describeRequiresRedis("scheduler service", () => {
       );
       expect(cleared!.generation_config_override).toBeNull();
       expect(cleared!.model_id_override).toBeNull();
-      expect(cleared!.proxy_id_override).toBeNull();
       expect(cleared!.version_override).toBeNull();
     });
 

@@ -25,7 +25,6 @@ import { requirePackageContentRead } from "../middleware/guards.ts";
 import { getPackage } from "../services/package-catalog.ts";
 import { storedInputValues } from "../services/input-resolution.ts";
 import { generationForModelPatch } from "../services/org-models.ts";
-import { assertProxyChoiceExists } from "../services/org-proxies.ts";
 import { runSizeSchema } from "../services/run-limits.ts";
 import {
   listSettingOverrides,
@@ -47,7 +46,6 @@ export const orgPackageSettingsPatchSchema = z
   .object({
     modelId: z.string().min(1).nullable().optional(),
     generation: modelGenerationSettingsSchema.nullable().optional(),
-    proxyId: z.string().min(1).nullable().optional(),
     run_size: runSizeSchema.nullable().optional(),
     values: z.record(z.string(), z.unknown()).optional(),
     block_user_connections: z.boolean().optional(),
@@ -58,7 +56,7 @@ type OrgSettingsBody = z.infer<typeof orgPackageSettingsPatchSchema>;
 
 /** The fields each package type has; a field of another type is a 400. */
 const FIELDS_BY_TYPE: Record<"agent" | "integration", readonly (keyof OrgSettingsBody)[]> = {
-  agent: ["modelId", "generation", "proxyId", "run_size", "values"],
+  agent: ["modelId", "generation", "run_size", "values"],
   integration: ["block_user_connections"],
 };
 
@@ -83,7 +81,7 @@ export const resetSpaceIdsSchema = z
 /** Body of `POST /api/org-packages/{scope}/{name}/settings/reset`: the PATCH's spellings. */
 export const orgPackageSettingsResetSchema = z
   .object({
-    setting: z.enum(["model", "proxy", "run_size", "block_user_connections", "value"]),
+    setting: z.enum(["model", "run_size", "block_user_connections", "value"]),
     field: z.string().min(1).optional(),
     space_ids: resetSpaceIdsSchema,
   })
@@ -101,7 +99,6 @@ const RESETS: Record<
   { type: "agent" | "integration"; setting: ResetTarget["setting"] }
 > = {
   model: { type: "agent", setting: "model" },
-  proxy: { type: "agent", setting: "proxy" },
   run_size: { type: "agent", setting: "runSize" },
   value: { type: "agent", setting: "value" },
   block_user_connections: { type: "integration", setting: "blockUserConnections" },
@@ -122,13 +119,11 @@ async function wire(
     packageId: pkg.id,
     modelId: settings.modelId,
     generation: settings.generationConfig,
-    proxyId: settings.proxyId,
     run_size: settings.runSize,
     values: settings.values,
     block_user_connections: settings.blockUserConnections,
     overrides: {
       model: wireSpaces(overrides.model),
-      proxy: wireSpaces(overrides.proxy),
       run_size: wireSpaces(overrides.runSize),
       block_user_connections: wireSpaces(overrides.blockUserConnections),
       values: Object.fromEntries(
@@ -239,7 +234,6 @@ export function createOrgPackagesRouter() {
         body.modelId === undefined && body.generation !== undefined
           ? (await readOrgPackageSettings(orgId, pkg.id)).modelId
           : null;
-      await assertProxyChoiceExists(orgId, body.proxyId);
       const patch: OrgSettingsPatch = {
         modelId: body.modelId,
         generationConfig: await generationForModelPatch(
@@ -249,7 +243,6 @@ export function createOrgPackagesRouter() {
           { modelId: storedModelId, inheritedModelId: null },
           "generation",
         ),
-        proxyId: body.proxyId,
         runSize: body.run_size,
         blockUserConnections: body.block_user_connections,
         values:
@@ -263,7 +256,6 @@ export function createOrgPackagesRouter() {
           changes: {
             modelId: [before.modelId, after.modelId],
             generation: [before.generationConfig, after.generationConfig],
-            proxyId: [before.proxyId, after.proxyId],
             runSize: [before.runSize, after.runSize],
             blockUserConnections: [before.blockUserConnections, after.blockUserConnections],
           },
