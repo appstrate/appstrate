@@ -16,6 +16,7 @@ import { authHeaders, createTestContext, type TestContext } from "../../helpers/
 import { seedPackage, seedPublishedVersion } from "../../helpers/seed.ts";
 import { assertDbCount } from "../../helpers/assertions.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 
 const app = getTestApp();
@@ -85,7 +86,11 @@ describe("POST /api/runs/remote under the sandbox's network ceiling", () => {
   function launch(source: Record<string, unknown>) {
     return app.request("/api/runs/remote", {
       method: "POST",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      headers: {
+        ...authHeaders(ctx),
+        "Content-Type": "application/json",
+        ...RUNNER_PROTOCOL_HEADERS,
+      },
       body: JSON.stringify({ source, spaceId: ctx.defaultSpaceId, input: {} }),
     });
   }

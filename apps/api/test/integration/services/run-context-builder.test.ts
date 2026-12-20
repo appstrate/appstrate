@@ -30,7 +30,7 @@ import { getPackage } from "../../../src/services/package-catalog.ts";
 import { resolveModelCascade } from "../../../src/services/org-models.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { truncateAll } from "../../helpers/db.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import {
   seedOrgModel,

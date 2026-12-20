@@ -8880,6 +8880,11 @@ export interface components {
              * @enum {string|null}
              */
             run_size?: "s" | "m" | "l" | "xl" | null;
+            /**
+             * @description The network ceiling the code the agent runs in its sandbox started under (the instance's `SANDBOX_EGRESS` at launch): `open`, it reaches the Internet; `closed`, it reaches none and only the agent's integrations reach the outside. `null` for a run with no such code (its agent does not declare `@appstrate/sandbox`) and for a run launched before the mode was recorded.
+             * @enum {string|null}
+             */
+            sandbox_egress?: "open" | "closed" | null;
             /** @description Human-friendly label for the runner that triggered the run — CLI host (`os.hostname()`), GitHub Action workflow, or whatever the caller passes via `X-Appstrate-Runner-Name`. Stamped at INSERT and never updated. */
             runner_name?: string | null;
             /** @description Free-form classifier driving the dashboard icon (`cli`, `github-action`, …). Sourced from `X-Appstrate-Runner-Kind` or inferred from the auth context. */

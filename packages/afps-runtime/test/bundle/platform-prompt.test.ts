@@ -40,7 +40,7 @@ describe("renderPlatformPrompt", () => {
         context: ctx(),
         runsInAgentImage: true,
         ...(sandboxEgress ? { sandboxEgress } : {}),
-      });
+      }).systemPrompt;
       expect(out).toContain("Outbound HTTP/HTTPS is available");
       expect(out).toContain("run `pip install` before the first import");
       expect(out).not.toContain("Network access**: none");
@@ -56,7 +56,7 @@ describe("renderPlatformPrompt", () => {
         sandboxEgress: "closed",
         workspaceTmpfsSizeMb: 512,
         ...(sandbox ? { sandbox } : {}),
-      });
+      }).systemPrompt;
       expect(out).toContain("**Network access**: none.");
       expect(out).toContain("refused by the platform's policy, not by an outage");
       expect(out).toContain("through your integration tools");
