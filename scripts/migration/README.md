@@ -1925,6 +1925,55 @@ Rows: UNMEASURED; rehearse on a restored dump.
 
 Rollback: restore the `pg_dump`; the previous release reads only the former addresses.
 
+## Detail — Tool approvals at the organization alone (script `0073`, drizzle `0135`)
+
+The organization alone approves an integration's tools (#2695). Drizzle `0135` drops
+`integration_tool_approvals.space_id` and rebuilds the one-unread-notice index of
+`integration_tools_review` without the space. It refuses first, applying nothing, while a space
+approval (`space_id IS NOT NULL`) remains, or two unread review notices of one recipient for the
+same integration. `0073` deletes both in one transaction: a space approval's tool waits for the
+organization's review (fail closed; the organization's own approvals are untouched), and of the
+repeated notices the newest is kept. Its dry run prints both counts; a database where both are 0
+needs no `--apply`.
+
+**Run it with the release's image or checkout, the app stopped, BEFORE the migrations**: the
+previous release's image does not carry it, and `0135` drops the column it reads.
+
+1. Stop the app and `pg_dump` the database.
+2. Run the dry run, read the two counts, then run it with `--apply` (it exits 1 unless none is
+   left; a second run finds nothing):
+   - Compose (`examples/self-hosting/`), with the release's `docker-compose.yml` and `.env` in
+     place: `docker compose stop appstrate`, then
+     `docker compose run --rm --no-deps appstrate bun scripts/migration/0073-org-tool-approvals.ts`, then the same
+     command with `--apply`.
+   - Checkout: `set -a && . ./.env && set +a && bun scripts/migration/0073-org-tool-approvals.ts [--apply]`.
+   - `deploy/` (Coolify) and the embedded database: "Where each command runs" above.
+3. Apply the migrations and start: `docker compose up -d` (the `migrate` service, then the
+   platform), or start a platform that migrates at boot.
+
+Until `0073` has run, the migrations fail with:
+
+`<n> space tool approval(s) and <n> duplicate unread tool review notice(s) remain: run scripts/migration/0073-org-tool-approvals.ts --apply with this release (app stopped), then migrate again`
+
+A PostgreSQL database then stays at `0134`: drizzle applies the pending migrations in one
+transaction. On Compose, `docker compose up -d` exits 1 on
+`service "migrate" didn't complete successfully: exit 1` and the message is in
+`docker compose logs migrate`, after the statement the error quotes. By then Compose has replaced
+the previous release's platform container with one it has not started (seen on Compose 2.35), so
+the platform is down until steps 2 and 3 are done.
+
+`appstrate install` reads that refusal when the `docker compose up -d` of an upgrade fails, from
+what the `migrate` container printed since it last started. It recognises any migration's refusal
+worded `run scripts/migration/<script>.ts --apply with this release`: it keeps the new
+`docker-compose.yml` and `.env`, stops the `appstrate` service, prints the commands of steps 2 and
+3 with its project name, and exits non-zero. Any other failure, a refusal that names a script at
+an earlier release's tag included, restores the previous files as before.
+
+Rows: UNMEASURED; rehearse on a restored dump.
+
+Rollback: restore the `pg_dump`. `0135` is one-way at boot (the beta.76 image reads
+`integration_tool_approvals.space_id`), and what `0073` deleted is not rebuilt.
+
 ## Detail — drizzle 0132 to 0134 (no data script)
 
 None of the three needs a script: boot applies them. Take the `pg_dump` before the deploy all the

@@ -40,10 +40,11 @@ import {
 import {
   assertDockerAvailable,
   checkDockerNetworkBudget,
+  dataScriptCommands,
   dockerComposeUp,
   findRunningComposeProject as findRunningComposeProjectImport,
-  dataScriptCommands,
   isDockerAvailable,
+  migrationRefusalDataScripts,
   pendingDataScriptsRefusal,
   stopAppstrateService,
   waitForAppstrate,
@@ -1854,9 +1855,10 @@ async function installDockerTier(
   // regression where someone drops the catch block is caught by the
   // helper's own unit test rather than needing a full install E2E to
   // notice the silent coverage loss.
-  // A release whose one-off data scripts are pending refuses to boot until they run. Its
-  // migrations are applied by then, so the previous version is no fallback: the upgrade keeps the
-  // new configuration, stops the platform and names the scripts to run with this release's image.
+  // A release whose one-off data scripts are pending refuses until they run: a migration that
+  // needs one first applies nothing, and a platform whose migrations are applied refuses to boot.
+  // Either way only this release's image carries the scripts, so the previous configuration is
+  // no fallback: the upgrade keeps the new one, stops the platform and names the commands to run.
   // Assigned inside the step: typed so the check after it is not narrowed to `null`.
   let pendingDataScripts = null as string[] | null;
   await runWithRollback(
@@ -1905,11 +1907,19 @@ async function installDockerTier(
       // Bring stack up. The project name is pinned via `--project-name`
       // rather than baked into the compose template, so two installs
       // under different dirs get isolated namespaces.
-      await withSpinner(
-        `Starting Appstrate (docker compose --project-name ${project.name} up -d)`,
-        () => dockerComposeUp(dir, project.name),
-        "Containers up",
-      );
+      try {
+        await withSpinner(
+          `Starting Appstrate (docker compose --project-name ${project.name} up -d)`,
+          () => dockerComposeUp(dir, project.name),
+          "Containers up",
+        );
+      } catch (err) {
+        if (mode !== "upgrade") throw err;
+        pendingDataScripts = await migrationRefusalDataScripts(dir, project.name);
+        if (!pendingDataScripts) throw err;
+        await stopAppstrateService(dir, project.name);
+        return;
+      }
 
       // Healthcheck.
       try {
