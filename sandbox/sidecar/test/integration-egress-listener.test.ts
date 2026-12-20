@@ -1070,4 +1070,60 @@ describe("integration-egress-listener (#543)", () => {
       expect(events.some((e) => e.reason === "preamble-timeout")).toBe(false);
     });
   });
+
+  // An empty policy is what a closed sandbox gets: every refusal says why, per RFC 9209.
+  describe("refusal marker (Proxy-Status)", () => {
+    const denyAll = {
+      allowsAuthority: () => false,
+      skipsSsrfFloor: () => false,
+      isSelf: () => false,
+    };
+    const proxyStatusOf = (response: string) =>
+      response
+        .split("\r\n\r\n")[0]!
+        .split("\r\n")
+        .find((line) => /^proxy-status:/i.test(line))
+        ?.replace(/^proxy-status:\s*/i, "");
+    const requests = (target: string) => [
+      connectTo(target),
+      `GET http://${target}/ HTTP/1.1\r\nHost: ${target}\r\nConnection: close\r\n\r\n`,
+    ];
+
+    for (const [label, target, overrides, error] of [
+      ["not authorized", "public.example:443", {}, "http_request_denied"],
+      ["the SSRF floor", "169.254.169.254:80", {}, "destination_ip_prohibited"],
+      [
+        "an unresolvable name",
+        "nxdomain.example:443",
+        {
+          egressPolicy: { ...denyAll, allowsAuthority: () => true },
+          resolveHostFn: async () => {
+            throw new Error("NXDOMAIN");
+          },
+        },
+        "dns_error",
+      ],
+      [
+        "another runner",
+        "public.example:443",
+        { isPeerAllowed: async () => false },
+        "http_request_denied",
+      ],
+    ] as const) {
+      it(`marks a refusal for ${label}: 403, error=${error}, the connection closed`, async () => {
+        const { handle } = await makeListener({
+          isBlockedHostFn: undefined,
+          egressPolicy: denyAll,
+          resolveHostFn: async () => ["93.184.216.34"],
+          ...overrides,
+        });
+        for (const request of requests(target)) {
+          const response = await exchange(handle.address().port, [request]);
+          expect(statusOf(response)).toBe(403);
+          expect(proxyStatusOf(response)).toBe(`appstrate-sidecar; error=${error}`);
+          expect(response).toMatch(/\r\nconnection: close\r\n/i);
+        }
+      });
+    }
+  });
 });

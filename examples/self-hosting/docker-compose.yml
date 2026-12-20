@@ -261,6 +261,8 @@ services:
       # through with NO fallback: unset or empty means no sandbox, and a
       # run that needs one is refused at launch naming this variable.
       - SANDBOX_ADAPTER=${SANDBOX_ADAPTER}
+      # Sandbox network ceiling (`open` | `closed`); the schema owns the default.
+      - SANDBOX_EGRESS
       # ── Capacity caps (operator-tunable passthrough) ─────────────
       # The platform reads the `api_call` request-body cap itself;
       # `pickOperatorSidecarEnv` (packages/runner-pi) forwards the MCP

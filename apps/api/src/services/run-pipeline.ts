@@ -703,6 +703,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         modelCredentialId: pinnedCredentialId,
         modelConnectionLabel,
         runSize,
+        sandboxEgress: plan.sandboxEgress ?? null,
         payerUserId: plan.llmConfig.payerUserId ?? null,
         consumedFileIds: params.consumedFileIds,
       },

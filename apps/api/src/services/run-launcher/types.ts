@@ -8,6 +8,7 @@ import type { ResolvedAgentResources } from "../run-limits.ts";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { DroppedIntegration } from "../integration-spawn-resolver.ts";
 import type { ServedWithoutConnection } from "../integration-connection-resolver.ts";
+import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 
 export type { ToolMeta, TokenUsage };
 
@@ -97,4 +98,6 @@ export interface AppstrateRunPlan {
   droppedIntegrations?: ReadonlyArray<DroppedIntegration>;
   /** The integrations served without a credential: a server asking for one is refused as such. */
   servedWithoutConnection?: ReadonlyArray<ServedWithoutConnection>;
+  /** `SANDBOX_EGRESS` at launch, set iff one of `integrations` requested a network of its own. */
+  sandboxEgress?: SandboxEgress;
 }

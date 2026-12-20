@@ -32,6 +32,7 @@ import {
   scheduleDisabledReasonEnum,
   RUN_SIZES,
 } from "./enums.ts";
+import { SANDBOX_EGRESS_MODES } from "@appstrate/core/sandbox-egress";
 import { user } from "./auth.ts";
 import { spaces, endUsers } from "./spaces.ts";
 import { apiKeys, organizations, modelProviderCredentials } from "./organizations.ts";
@@ -340,6 +341,8 @@ export const runs = pgTable(
      * created before the column existed).
      */
     runSize: text("run_size", { enum: RUN_SIZES }),
+    /** `SANDBOX_EGRESS` at launch; NULL = no sandbox runner requested a network, or not recorded. */
+    sandboxEgress: text("sandbox_egress", { enum: SANDBOX_EGRESS_MODES }),
     /**
      * The member whose own credential pays this run's inference: set iff
      * `model_source = 'user'`, stamped at launch, the one fact every later
@@ -479,6 +482,10 @@ export const runs = pgTable(
     check(
       "runs_run_size_valid",
       sql`run_size IS NULL OR run_size IN (${sql.raw(RUN_SIZES.map((v) => `'${v}'`).join(", "))})`,
+    ),
+    check(
+      "runs_sandbox_egress_valid",
+      sql`sandbox_egress IS NULL OR sandbox_egress IN (${sql.raw(SANDBOX_EGRESS_MODES.map((v) => `'${v}'`).join(", "))})`,
     ),
     // A remote runner brings its own model and credentials.
     check(

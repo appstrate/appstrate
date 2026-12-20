@@ -1,5 +1,5 @@
 {
-  "id": "40149e10-643e-4fbe-a2d7-a4d0a7ee70de",
+  "id": "cfd045b5-8f2e-4083-b1ab-103c31171e75",
   "prevId": "008e0a29-bae0-4d30-af38-6038f5cb4122",
   "version": "7",
   "dialect": "postgresql",
@@ -4899,6 +4899,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "sandbox_egress": {
+          "name": "sandbox_egress",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "payer_user_id": {
           "name": "payer_user_id",
           "type": "text",
@@ -5358,6 +5364,10 @@
         "runs_run_size_valid": {
           "name": "runs_run_size_valid",
           "value": "run_size IS NULL OR run_size IN ('s', 'm', 'l', 'xl')"
+        },
+        "runs_sandbox_egress_valid": {
+          "name": "runs_sandbox_egress_valid",
+          "value": "sandbox_egress IS NULL OR sandbox_egress IN ('open', 'closed')"
         },
         "runs_remote_has_no_platform_model": {
           "name": "runs_remote_has_no_platform_model",
@@ -6886,13 +6896,6 @@
           "notNull": true,
           "default": false
         },
-        "default_enforced": {
-          "name": "default_enforced",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "auto_provisioned": {
           "name": "auto_provisioned",
           "type": "boolean",
@@ -7121,10 +7124,6 @@
         "ioc_default_reaches_all": {
           "name": "ioc_default_reaches_all",
           "value": "NOT \"integration_oauth_clients\".\"is_default\" OR \"integration_oauth_clients\".\"all_team_spaces\""
-        },
-        "ioc_enforced_is_default": {
-          "name": "ioc_enforced_is_default",
-          "value": "NOT \"integration_oauth_clients\".\"default_enforced\" OR \"integration_oauth_clients\".\"is_default\""
         },
         "ioc_auto_reaches_all": {
           "name": "ioc_auto_reaches_all",

@@ -98,6 +98,16 @@ import {
 } from "./integration-manifest-helpers.ts";
 import { runnerGrants } from "./runner-grants.ts";
 import { isSystemPackage } from "./system-packages.ts";
+import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
+
+/** A requested network under the ceiling; a connection's `egress`, spread after, replaces deny-all. */
+function networkUnder(
+  sandboxEgress: SandboxEgress,
+): Pick<IntegrationSpawnSpec, "network" | "egress"> {
+  return sandboxEgress === "open"
+    ? { network: "proxy" }
+    : { egress: { authorizedUris: [], declaredUris: [], allowAllUris: false } };
+}
 
 interface ResolveIntegrationsInput {
   orgId: string;
@@ -129,6 +139,8 @@ interface ResolveIntegrationsInput {
    * dropped, since the byte route would refuse its fetch.
    */
   integrationVersions: ResolvedIntegrationVersionMap;
+  /** The operator's network ceiling a runner's requested network is granted under. */
+  sandboxEgress: SandboxEgress;
 }
 
 /**
@@ -172,6 +184,8 @@ interface ResolveIntegrationSpawnsResult {
   readonly dropped: DroppedIntegration[];
   /** Selected `api_call`/`api_upload` tools the space blocks: removed here, so no run serves them. */
   readonly unavailable: UnavailableSelectedTool[];
+  /** The ceiling a spawned runner's requested network went under; absent when none requested one. */
+  readonly sandboxEgress?: SandboxEgress;
 }
 
 type IntegrationDrop = Omit<DroppedIntegration, "integrationId">;
@@ -180,6 +194,7 @@ interface ResolveOneResult {
   readonly specs: readonly IntegrationSpawnSpec[];
   readonly drops: readonly IntegrationDrop[];
   readonly unavailable: readonly { name: string; reason: UnavailableToolReason }[];
+  readonly requestsNetwork?: true;
 }
 
 function drop(reason: IntegrationDropReason, detail?: string): ResolveOneResult {
@@ -286,6 +301,7 @@ export async function resolveIntegrationSpawns(
           entry.auth_key,
           input.manifestCache,
           input.integrationVersions[entry.id],
+          input.sandboxEgress,
         );
       } catch (err) {
         // Every failure (not active / not connected / unusable manifest) stays a
@@ -317,7 +333,13 @@ export async function resolveIntegrationSpawns(
     for (const entry of outcome.drops) dropped.push({ integrationId, ...entry });
     for (const tool of outcome.unavailable) unavailable.push({ integrationId, ...tool });
   });
-  return { specs, dropped, unavailable };
+  const requestsNetwork = outcomes.some((outcome) => outcome.requestsNetwork);
+  return {
+    specs,
+    dropped,
+    unavailable,
+    ...(requestsNetwork ? { sandboxEgress: input.sandboxEgress } : {}),
+  };
 }
 
 /** One spec per bound connection; `toolAllowlist: undefined` is the §4.4 wildcard. */
@@ -332,6 +354,7 @@ async function resolveOne(
   requiredAuthKey: string | undefined,
   manifestCache: IntegrationManifestCache | undefined,
   frozenVersion: ResolvedIntegrationVersionMap[string] | undefined,
+  sandboxEgress: SandboxEgress,
 ): Promise<ResolveOneResult> {
   // (a) Package exists + integration type. The manifest is read through the
   // per-run `manifestCache`, which `resolveRunIntegrationVersions` seeds at
@@ -563,8 +586,9 @@ async function resolveOne(
       : null;
   // Past the bound a listing is read with, nothing is announced from the declaration.
   const declaredTools = declared && declared.length <= OBSERVED_TOOLS_MAX_COUNT ? declared : null;
-  // The run's size and the proxy network, granted to a system package only.
+  // The run's size and a network, granted to a system package only.
   const grants = runnerGrants(integrationId, manifest);
+  const networked = specSourceKind === "local" && grants.proxyNetwork;
 
   // What every spec of this integration shares; `server` differs per connection with a templated URL.
   const specBase = (server: typeof serverSpec) => ({
@@ -578,7 +602,7 @@ async function resolveOne(
     },
     ...workspaceMount,
     ...(declaredTools ? { declaredTools } : {}),
-    ...(specSourceKind === "local" && grants.proxyNetwork ? { network: "proxy" as const } : {}),
+    ...(networked ? networkUnder(sandboxEgress) : {}),
     ...(specSourceKind === "local" && grants.sized ? { sized: true as const } : {}),
   });
   const approvedByTool = approvedFingerprintsByTool(policy);
@@ -647,6 +671,7 @@ async function resolveOne(
       ],
       drops: [],
       unavailable: unavailableTools,
+      ...(networked ? { requestsNetwork: true as const } : {}),
     };
   }
 
@@ -718,7 +743,12 @@ async function resolveOne(
       });
     }
   }
-  return { specs, drops, unavailable: specs.length > 0 ? unavailableTools : [] };
+  return {
+    specs,
+    drops,
+    unavailable: specs.length > 0 ? unavailableTools : [],
+    ...(networked && specs.length > 0 ? { requestsNetwork: true as const } : {}),
+  };
 }
 
 /** The spec's `manifest.server`: the fields the sidecar reads, those unset left out. */

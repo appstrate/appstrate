@@ -3,7 +3,7 @@
 /**
  * Shared HTTP CONNECT-tunnel primitives.
  *
- * Both a runner's own {@link createForwardProxy} (`network: "proxy"`) and the
+ * Both a runner's own forward proxy (`network: "proxy"`) and the
  * per-connection plain egress listener ({@link createIntegrationEgressListener})
  * terminate `CONNECT host:port` and relay absolute-form `http://`
  * requests. This module is the ONE implementation of the mechanical parts they
@@ -16,6 +16,23 @@ import { connect as netConnect } from "node:net";
 import type { Socket } from "node:net";
 
 import { API_CALL_TIMEOUT_MS, HOP_BY_HOP_HEADERS } from "@appstrate/afps-runtime/resolvers";
+
+/** RFC 9209 §2.3 error type of a refusal a sidecar listener answers itself. */
+export type ProxyRefusal = "http_request_denied" | "destination_ip_prohibited" | "dns_error";
+
+/** RFC 9209 `Proxy-Status` member of a refusal the sidecar answered (the platform's is `appstrate`). */
+export function proxyStatus(error: ProxyRefusal): string {
+  return `appstrate-sidecar; error=${error}`;
+}
+
+/** A refused `CONNECT`'s whole answer, written before the socket is destroyed. */
+export function connectRefusal(error: ProxyRefusal): string {
+  return (
+    "HTTP/1.1 403 Forbidden\r\n" +
+    `Proxy-Status: ${proxyStatus(error)}\r\n` +
+    "Content-Length: 0\r\nConnection: close\r\n\r\n"
+  );
+}
 
 /** Idle window after which a relayed tunnel is torn down (no data flowing). */
 const TUNNEL_IDLE_TIMEOUT_MS = 120_000; // 2 min
