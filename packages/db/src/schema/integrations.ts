@@ -366,6 +366,12 @@ export const integrationOauthClients = pgTable(
     /** Optional pre-registered redirect URI; falls back to the platform default at connect time. */
     redirectUri: text("redirect_uri"),
     isDefault: boolean("is_default").notNull().default(false),
+    /**
+     * The organization enforces its default: every space connects through this client, whatever
+     * the space chose. Only the org default carries it (`ioc_enforced_is_default`), and it moves
+     * with the flag when the default changes.
+     */
+    defaultEnforced: boolean("default_enforced").notNull().default(false),
     // Provenance: `true` for a client minted automatically via DCR/CIMD at
     // connect time (remote MCP public client), `false` for an admin-registered
     // (BYO-app) client. Multi-custom registration is an oauth2-classic feature;
@@ -399,6 +405,8 @@ export const integrationOauthClients = pgTable(
       .where(sql`${table.autoProvisioned}`),
     // The default every space inherits reaches every space.
     check("ioc_default_reaches_all", sql`NOT ${table.isDefault} OR ${table.allTeamSpaces}`),
+    // Only the org default is enforced.
+    check("ioc_enforced_is_default", sql`NOT ${table.defaultEnforced} OR ${table.isDefault}`),
     // A machine client serves the whole organization; its reach is not edited.
     check("ioc_auto_reaches_all", sql`NOT ${table.autoProvisioned} OR ${table.allTeamSpaces}`),
     // The refresh error and its date are written and cleared together.

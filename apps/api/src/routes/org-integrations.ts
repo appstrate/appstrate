@@ -24,7 +24,10 @@ import {
 import { invalidRequest, notFound } from "../lib/errors.ts";
 import { requireOrgWideCredential } from "../middleware/require-org-wide-credential.ts";
 import { loadManifestOrThrow } from "../services/integration-connections.ts";
-import { setOrgDefaultIntegrationClient } from "../services/oauth-clients.ts";
+import {
+  setOrgDefaultClientEnforcement,
+  setOrgDefaultIntegrationClient,
+} from "../services/oauth-clients.ts";
 import { recordAuditFromContext, recordAuditsFromContext } from "../services/audit.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import { pinAuditResourceId, removeOwnAdminPin } from "../services/integration-pins-service.ts";
@@ -65,6 +68,7 @@ import {
 import {
   auditToolPolicy,
   clientCaller,
+  clientList,
   governanceEffectAudit,
   oauthClientListHandlers,
   integrationDefaultAudit,
@@ -120,6 +124,9 @@ export const approveToolsSchema = z
   })
   .strict();
 
+/** Body of `PUT …/default-client/enforcement`: the whole state of the enforcement. */
+export const defaultClientEnforcementSchema = z.object({ enforced: z.boolean() }).strict();
+
 /** Body of a reset of team spaces to the organization's admin pin or default. */
 export const orgIntegrationResetSchema = z.object({ space_ids: resetSpaceIdsSchema }).strict();
 
@@ -172,6 +179,27 @@ export function createOrgIntegrationsRouter() {
     configure,
     orgWide,
     clients.setDefault,
+  );
+  router.put(
+    "/:scope{@[^/]+}/:name/auths/:authKey/default-client/enforcement",
+    configure,
+    orgWide,
+    async (c) => {
+      const packageId = packageIdOf(c);
+      const authKey = c.req.param("authKey")!;
+      const body = await readJsonBody(c, defaultClientEnforcementSchema);
+      const scope = getOrgScope(c);
+      const { seen } = await clientCaller(c);
+      await setOrgDefaultClientEnforcement(scope, packageId, authKey, body.enforced, seen);
+      const list = await clientList(c, scope, packageId, authKey);
+      await recordAuditFromContext(c, {
+        action: "integration.default_client.enforcement_set",
+        resourceType: "integration",
+        resourceId: `${packageId}#${authKey}`,
+        after: { enforced: body.enforced, clientRef: list.org_default_ref },
+      });
+      return c.json(list);
+    },
   );
 
   const scopeSetsPath = "/:scope{@[^/]+}/:name/auths/:authKey/scope-sets";

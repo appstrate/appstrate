@@ -508,6 +508,7 @@ describe("integration OAuth clients by reach", () => {
         default: null,
         automatic: null,
         org_default_ref: null,
+        default_enforced: false,
       });
       const orgRow = await seedOrgClient("org-client", true);
       const adopted = await seedAdoption({ access: WHOLE_ORG_ACCESS });

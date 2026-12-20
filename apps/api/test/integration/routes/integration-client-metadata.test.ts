@@ -1218,6 +1218,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       token_endpoint_auth_method: "none",
       redirect_uri: `${CALLBACK}/${tagX}`,
       isDefault: true,
+      defaultEnforced: false,
       autoProvisioned: true,
       issuer: "https://honest-x.example.com",
       secretKeyUnavailable: false,

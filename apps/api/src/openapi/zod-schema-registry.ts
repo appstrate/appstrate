@@ -142,6 +142,7 @@ import {
   orgPackageSettingsResetSchema,
 } from "../routes/org-packages.ts";
 import {
+  defaultClientEnforcementSchema,
   orgIntegrationResetSchema,
   scopeSetCreateSchema,
   scopeSetUpdateSchema,
@@ -720,6 +721,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client",
     jsonSchema: toJsonSchema(setOrgDefaultClientSchema),
     description: "Select the org-level default OAuth client for an integration auth",
+  },
+  {
+    method: "PUT",
+    path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement",
+    jsonSchema: toJsonSchema(defaultClientEnforcementSchema),
+    description: "Enforce or release the org-level default OAuth client of an integration auth",
   },
   {
     method: "PUT",

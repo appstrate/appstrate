@@ -665,12 +665,13 @@ type ClientListEnvelope =
   paths[typeof SPACE_CLIENTS]["get"]["responses"]["200"]["content"]["application/json"];
 
 /**
- * A level's clients, the one new connections use, the org default, and on a space list what the
- * space resolves to without its own choice (`automatic`).
+ * A level's clients, the one new connections use, the org default and whether the organization
+ * enforces it, on a space list what the space resolves to without its own choice (`automatic`),
+ * and on an organization list what enforcing the default overrides (`off_default`).
  */
 export interface IntegrationClientList extends Pick<
   ClientListEnvelope,
-  "default" | "automatic" | "org_default_ref"
+  "default" | "automatic" | "org_default_ref" | "default_enforced" | "off_default"
 > {
   clients: IntegrationClient[];
 }
@@ -681,6 +682,8 @@ function toClientList(envelope: ClientListEnvelope): IntegrationClientList {
     default: envelope.default,
     automatic: envelope.automatic,
     org_default_ref: envelope.org_default_ref,
+    default_enforced: envelope.default_enforced,
+    off_default: envelope.off_default,
   };
 }
 
@@ -835,6 +838,21 @@ export function useSetOrgDefaultIntegrationClient() {
     mutationFn: async (vars: { params: AuthPath; body: SetOrgDefaultClientBody }) => {
       const { data } = await client.PUT(
         "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client",
+        { params: { path: orgAuthPath(vars.params.path) }, body: vars.body },
+      );
+      return data;
+    },
+    onSuccess,
+  });
+}
+
+/** Enforce the organization's default OAuth client on every space, or release it. */
+export function useSetOrgDefaultClientEnforcement() {
+  const onSuccess = useClientMutationSuccess();
+  return useMutation({
+    mutationFn: async (vars: { params: AuthPath; body: { enforced: boolean } }) => {
+      const { data } = await client.PUT(
+        "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement",
         { params: { path: orgAuthPath(vars.params.path) }, body: vars.body },
       );
       return data;

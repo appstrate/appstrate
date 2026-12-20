@@ -54,6 +54,7 @@ function DEFS(ref: string, inherited: boolean, orgRef?: string | null) {
     default: { client_ref: ref, inherited },
     automatic: null,
     org_default_ref: orgRef === undefined ? (inherited ? ref : null) : orgRef,
+    default_enforced: false,
   };
 }
 
@@ -65,6 +66,7 @@ function rowsFor(space: IntegrationClient[], org?: IntegrationClient[]) {
       default: null,
       automatic: null,
       org_default_ref: null,
+      default_enforced: false,
     },
   );
 }
@@ -81,6 +83,7 @@ describe("clientRows", () => {
         default: { client_ref: "every_a", inherited: false },
         automatic: null,
         org_default_ref: "every_a",
+        default_enforced: false,
       },
     );
 
@@ -117,6 +120,7 @@ describe("clientRows", () => {
           default: { client_ref: orgDefault, inherited: false },
           automatic: null,
           org_default_ref: orgDefault,
+          default_enforced: false,
         },
       ).map((r) => r.client.client_ref);
     const order = ["every_a", "here_1", "every_b", "here_2"];
@@ -147,12 +151,39 @@ describe("clientRows", () => {
     expect(chosen[0]).toMatchObject({ spaceChoice: true, orgDefault: false });
   });
 
+  it("names no space's stored choice as a default while the organization enforces its own", () => {
+    const badges = (enforced: boolean) =>
+      clientRows(
+        {
+          clients: [everywhere("every_a"), client("here_1")],
+          default: { client_ref: "every_a", inherited: true },
+          automatic: { client_ref: "every_a" },
+          org_default_ref: "every_a",
+          default_enforced: enforced,
+        },
+        {
+          clients: [everywhere("every_a"), client("here_1", {}, ["spc_here"])],
+          default: { client_ref: "every_a", inherited: false },
+          automatic: null,
+          org_default_ref: "every_a",
+          default_enforced: enforced,
+        },
+      ).map((row) => defaultBadges(row, "spc_here"));
+
+    expect(badges(true)).toEqual([[{ kind: "org" }], []]);
+    expect(badges(false)).toEqual([
+      [{ kind: "org" }],
+      [{ kind: "space", spaceId: "spc_here", working: true }],
+    ]);
+  });
+
   it("in « Tous les espaces », reads the org list alone: no client reaches a working space", () => {
     const rows = clientRows(undefined, {
       clients: [everywhere("every_a"), client("here_1")],
       default: { client_ref: "every_a", inherited: false },
       automatic: null,
       org_default_ref: "every_a",
+      default_enforced: false,
     });
 
     expect(
@@ -171,6 +202,7 @@ describe("clientRows", () => {
         default: { client_ref: "every_a", inherited: false },
         automatic: null,
         org_default_ref: "every_a",
+        default_enforced: false,
       },
     );
 
@@ -187,12 +219,14 @@ describe("clientRows", () => {
         default: null,
         automatic: null,
         org_default_ref: null,
+        default_enforced: false,
       },
       {
         clients: [everywhere("every_a", { connection_count: 5 })],
         default: null,
         automatic: null,
         org_default_ref: null,
+        default_enforced: false,
       },
     );
 
@@ -212,6 +246,7 @@ describe("defaultBadges", () => {
         default: { client_ref: "every_a", inherited: false },
         automatic: null,
         org_default_ref: "every_a",
+        default_enforced: false,
       },
     )[0]!;
 
@@ -248,6 +283,7 @@ describe("defaultBadges", () => {
         default: null,
         automatic: null,
         org_default_ref: null,
+        default_enforced: false,
       },
     )[0]!;
 
@@ -274,6 +310,7 @@ describe("default client choices", () => {
       default: { client_ref: "every_a", inherited: false },
       automatic: null,
       org_default_ref: "every_a",
+      default_enforced: false,
     },
   );
 
@@ -340,7 +377,13 @@ describe("defaultClient", () => {
     const clients = [everywhere("every_a"), client("here_1")];
     expect(defaultClient({ clients, ...DEFS("here_1", false) })?.client_ref).toBe("here_1");
     expect(
-      defaultClient({ clients, default: null, automatic: null, org_default_ref: null }),
+      defaultClient({
+        clients,
+        default: null,
+        automatic: null,
+        org_default_ref: null,
+        default_enforced: false,
+      }),
     ).toBeUndefined();
     expect(defaultClient(undefined)).toBeUndefined();
   });

@@ -34,6 +34,7 @@ function renderTable({
   automatic = null,
   permissions = ORG_MANAGER,
   personalState,
+  enforced = false,
 }: {
   overview: boolean;
   loaded?: boolean;
@@ -43,6 +44,8 @@ function renderTable({
   permissions?: string[];
   /** The working space is the reader's personal one, the integration's `availability.state` there. */
   personalState?: "active" | "inactive" | "none";
+  /** The organization enforces its default. */
+  enforced?: boolean;
 }) {
   const queryClient = memberSpaceClient([
     { ...testSpace("spc_a", permissions), personal: personalState !== undefined },
@@ -79,6 +82,8 @@ function renderTable({
     default: level === "space" ? spaceDefault : { client_ref: "org_a", inherited: false },
     automatic: level === "space" ? automatic : null,
     org_default_ref: "org_a",
+    default_enforced: enforced,
+    ...(level === "org" ? { off_default: { space_count: 1, connection_count: 2 } } : {}),
     data: clients,
   });
   if (loaded) {
@@ -150,6 +155,41 @@ describe("the default-client fields", () => {
     for (const ref of ["org_a", "sp_1", "sp_9"]) {
       expect(html).toContain(`oauth-client-access-${ref}`);
     }
+  });
+
+  it("offers the organization's manager the enforcement switch, off by default", () => {
+    const html = renderTable({ overview: false });
+    expect(html).toContain("enforce-org-client-primary");
+    expect(html).toContain("Imposer ce client à tous les espaces");
+    expect(html).not.toContain("L'organisation impose son client par défaut");
+    // Drawn in « Tous les espaces » too: the rule is the organization's.
+    expect(renderTable({ overview: true })).toContain("enforce-org-client-primary");
+  });
+
+  it("draws no enforcement switch for who does not manage the organization's clients", () => {
+    const html = renderTable({
+      overview: false,
+      permissions: ["integrations:read", "integrations:configure"],
+    });
+    expect(html).toContain("space-default-client-primary");
+    expect(html).not.toContain("enforce-org-client-primary");
+  });
+
+  it("while the organization enforces its default, the space's field reads as text with the reason", () => {
+    const html = renderTable({
+      overview: false,
+      enforced: true,
+      spaceDefault: { client_ref: "org_a", inherited: true },
+      automatic: { client_ref: "org_a" },
+    });
+    expect(html).toContain("L'organisation impose son client par défaut");
+    // No select for the space: its testid sits on a paragraph, naming the enforced client.
+    expect(html).toMatch(
+      /<p[^>]*data-testid="space-default-client-primary">org_a\.apps\.example\.com<\/p>/,
+    );
+    expect(html).toMatch(
+      /aria-checked="true"[^>]*data-testid="enforce-org-client-primary"|data-testid="enforce-org-client-primary"[^>]*aria-checked="true"/,
+    );
   });
 
   it("waits with one field per field to come, plus the organization's heading", () => {

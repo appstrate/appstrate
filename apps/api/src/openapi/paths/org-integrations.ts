@@ -21,6 +21,7 @@ import {
   setPinRequestBody,
   blockTools409,
   blockToolsRequestBody,
+  defaultClientEnforcementBodySchema,
   integrationClientsListSchema,
   listSchemaOf,
   scopeSetCreateBodySchema,
@@ -317,7 +318,8 @@ export const orgIntegrationsPaths = {
       description:
         "Flags a manual client reaching every space (`access.all_team_spaces` true) " +
         "the organization default, which every space that has not chosen its own default inherits. The " +
-        "default cannot be cleared. Any other `client_ref` is a 400. " +
+        "default cannot be cleared, and an enforcement of it follows the new default. Any other " +
+        "`client_ref` is a 400. " +
         "Returns the refreshed client list. " +
         `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, authKeyParam],
@@ -334,6 +336,47 @@ export const orgIntegrationsPaths = {
         "409": {
           description:
             "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement": {
+    put: {
+      operationId: "setOrgDefaultIntegrationClientEnforcement",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Enforce or release the organization default OAuth client of an integration auth",
+      description:
+        "Enforced, every connect of this auth in any space of the organization goes through the " +
+        "organization default, whatever the space chose: a space chooses no default, a `client_ref` " +
+        "naming another client is refused on the connect doors, and no client short of every team " +
+        "space is registered, each with 409 `oauth_client_enforced`. A connect started before the " +
+        "enforcement through another client stores nothing when it completes. The enforcement " +
+        "follows the default when another client becomes it, and leaves with it when the default " +
+        "is deleted or narrowed. The choices the spaces hold are kept and apply again once " +
+        "released. Connections other clients minted are left as they are and keep refreshing: " +
+        "`off_default` on the client list counts them. Returns the refreshed client list. " +
+        `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+      parameters: [...packageParams, authKeyParam],
+      requestBody: jsonBody(defaultClientEnforcementBodySchema),
+      responses: {
+        "200": {
+          description: "Enforcement set; the organization's OAuth clients",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: integrationClientsListSchema } },
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "`oauth_client_default_missing`: the organization has no default client to enforce.",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {

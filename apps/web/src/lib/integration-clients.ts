@@ -55,7 +55,11 @@ export function automaticClient(
   return list && listed(list, list.automatic?.client_ref);
 }
 
-/** One row per client, in creation order. `orgList` is undefined without the permission; the space list in « Tous les espaces ». */
+/**
+ * One row per client, in creation order. `orgList` is undefined without the permission; the space
+ * list in « Tous les espaces ». While the organization enforces its default, the choices the spaces
+ * stored apply nowhere, so no row is a space's default.
+ */
 export function clientRows(
   spaceList: IntegrationClientList | undefined,
   orgList: IntegrationClientList | undefined,
@@ -63,6 +67,7 @@ export function clientRows(
   const here = new Set((spaceList?.clients ?? []).map((client) => client.client_ref));
   const spaceChoiceRef = spaceList?.default?.inherited ? null : spaceList?.default?.client_ref;
   const orgDefaultRef = (orgList ?? spaceList)?.org_default_ref ?? null;
+  const enforced = (orgList ?? spaceList)?.default_enforced ?? false;
   const rows = new Map<string, ClientRow>();
   for (const client of [...(orgList?.clients ?? []), ...(spaceList?.clients ?? [])]) {
     if (rows.has(client.client_ref)) continue;
@@ -71,7 +76,7 @@ export function clientRows(
       reachesHere: here.has(client.client_ref),
       spaceChoice: client.client_ref === spaceChoiceRef,
       orgDefault: client.client_ref === orgDefaultRef,
-      defaultSpaceIds: client.default_in_space_ids ?? [],
+      defaultSpaceIds: enforced ? [] : (client.default_in_space_ids ?? []),
     });
   }
   return [...rows.values()].sort(

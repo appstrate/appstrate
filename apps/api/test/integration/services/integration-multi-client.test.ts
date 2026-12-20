@@ -576,6 +576,7 @@ describe("integration multi-client", () => {
         default: null,
         automatic: null,
         org_default_ref: null,
+        default_enforced: false,
       });
     });
 
@@ -781,6 +782,7 @@ describe("integration multi-client", () => {
         token_endpoint_auth_method: null,
         redirect_uri: null,
         isDefault: wholeOrg,
+        defaultEnforced: false,
         autoProvisioned: false,
         issuer: null,
         secretKeyUnavailable: false,

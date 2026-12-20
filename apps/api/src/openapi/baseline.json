@@ -9596,7 +9596,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "This organization already adopted that platform client for this auth (`system_client_already_adopted`).",
+            "description": "`system_client_already_adopted`: this organization already adopted that platform client for this auth. `oauth_client_enforced`: the organization enforces its default client, and the new one would not reach every team space.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -10131,7 +10131,8 @@
                     "hasMore",
                     "default",
                     "automatic",
-                    "org_default_ref"
+                    "org_default_ref",
+                    "default_enforced"
                   ],
                   "properties": {
                     "object": {
@@ -10145,6 +10146,26 @@
                       "type": ["string", "null"],
                       "format": "uuid",
                       "description": "The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own."
+                    },
+                    "default_enforced": {
+                      "type": "boolean",
+                      "description": "Whether the organization enforces its default (`PUT /api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement`). While `true`, a connect in any space uses the organization default, whatever the space chose: `default` and `automatic` name it on a space list, and a space's choice of a default, a `client_ref` naming another client on a connect, and the registration of a client short of every team space are each refused with 409 `oauth_client_enforced`. The choices the spaces already hold are kept and apply again once released."
+                    },
+                    "off_default": {
+                      "type": "object",
+                      "description": "Organization lists only, when the organization has a default: what enforcing it overrides, counted across every space of the organization, the ones the caller cannot see included.",
+                      "required": ["space_count", "connection_count"],
+                      "properties": {
+                        "space_count": {
+                          "type": "integer",
+                          "description": "The spaces whose own choice names another client."
+                        },
+                        "connection_count": {
+                          "type": "integer",
+                          "description": "The connections of this auth another registered client minted. Enforcement leaves them as they are: it holds for new connections and reconnects."
+                        }
+                      },
+                      "additionalProperties": false
                     },
                     "default": {
                       "type": ["object", "null"],
@@ -10245,7 +10266,7 @@
                             "items": {
                               "type": "string"
                             },
-                            "description": "Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed."
+                            "description": "Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed. While the organization enforces its default (`default_enforced`), these stored choices are kept and apply nowhere."
                           },
                           "auto_provisioned": {
                             "type": "boolean"
@@ -10296,7 +10317,7 @@
         "operationId": "setDefaultIntegrationClient",
         "tags": ["Integrations"],
         "summary": "Set the default OAuth client for an integration auth",
-        "description": "Choose which client mints NEW connections in this space (the model-provider `setDefaultModel` analogue): any manual client reaching the space. `client_ref: null` drops the choice: the space's default is then resolved when read (the organization default reaching it, else its one reaching client; with several and none chosen, a connect without `client_ref` is a 409 `oauth_client_default_missing`). Any `client_ref` not usable in the space is a 400. Existing connections are bound to the client that minted them and are unaffected. Returns the refreshed clients list. Requires `integrations:configure`, which is never granted to an API key.",
+        "description": "Choose which client mints NEW connections in this space (the model-provider `setDefaultModel` analogue): any manual client reaching the space. `client_ref: null` drops the choice: the space's default is then resolved when read (the organization default reaching it, else its one reaching client; with several and none chosen, a connect without `client_ref` is a 409 `oauth_client_default_missing`). A choice is refused with 409 `oauth_client_enforced` while the organization enforces its default; `client_ref: null` is not. Any `client_ref` not usable in the space is a 400. Existing connections are bound to the client that minted them and are unaffected. Returns the refreshed clients list. Requires `integrations:configure`, which is never granted to an API key.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -10365,7 +10386,8 @@
                     "hasMore",
                     "default",
                     "automatic",
-                    "org_default_ref"
+                    "org_default_ref",
+                    "default_enforced"
                   ],
                   "properties": {
                     "object": {
@@ -10379,6 +10401,26 @@
                       "type": ["string", "null"],
                       "format": "uuid",
                       "description": "The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own."
+                    },
+                    "default_enforced": {
+                      "type": "boolean",
+                      "description": "Whether the organization enforces its default (`PUT /api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement`). While `true`, a connect in any space uses the organization default, whatever the space chose: `default` and `automatic` name it on a space list, and a space's choice of a default, a `client_ref` naming another client on a connect, and the registration of a client short of every team space are each refused with 409 `oauth_client_enforced`. The choices the spaces already hold are kept and apply again once released."
+                    },
+                    "off_default": {
+                      "type": "object",
+                      "description": "Organization lists only, when the organization has a default: what enforcing it overrides, counted across every space of the organization, the ones the caller cannot see included.",
+                      "required": ["space_count", "connection_count"],
+                      "properties": {
+                        "space_count": {
+                          "type": "integer",
+                          "description": "The spaces whose own choice names another client."
+                        },
+                        "connection_count": {
+                          "type": "integer",
+                          "description": "The connections of this auth another registered client minted. Enforcement leaves them as they are: it holds for new connections and reconnects."
+                        }
+                      },
+                      "additionalProperties": false
                     },
                     "default": {
                       "type": ["object", "null"],
@@ -10479,7 +10521,7 @@
                             "items": {
                               "type": "string"
                             },
-                            "description": "Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed."
+                            "description": "Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed. While the organization enforces its default (`default_enforced`), these stored choices are kept and apply nowhere."
                           },
                           "auto_provisioned": {
                             "type": "boolean"
@@ -10526,7 +10568,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides.",
+            "description": "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides. `oauth_client_enforced`: the organization enforces its default client.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -11008,7 +11050,7 @@
                   "client_ref": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the space may send it: `integrations:configure` there; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (a manual client reaching it): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client bounds where the connection serves: a reconnect through a client that does not reach every space the connection is used in is refused with 409 `client_reach_too_narrow`. While an organization pin or the organization's default names the connection, so is one through a client of the organization off the team axis (`all_team_spaces` false), with an empty `space_ids`: what it misses are the team spaces to come. Omitted, the effective default is used and every member connects through it; a reconnect the default cannot serve (none resolves, or it would be refused) keeps the connection's current client when that one serves it, and otherwise answers the default's refusal."
+                    "description": "The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the space may send it: `integrations:configure` there; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (a manual client reaching it): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides, 409 `oauth_client_enforced` for a client other than the organization default while the organization enforces it. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client bounds where the connection serves: a reconnect through a client that does not reach every space the connection is used in is refused with 409 `client_reach_too_narrow`. While an organization pin or the organization's default names the connection, so is one through a client of the organization off the team axis (`all_team_spaces` false), with an empty `space_ids`: what it misses are the team spaces to come. Omitted, the effective default is used and every member connects through it; a reconnect the default cannot serve (none resolves, or it would be refused) keeps the connection's current client when that one serves it, and otherwise answers the default's refusal."
                   }
                 },
                 "additionalProperties": false
@@ -11065,7 +11107,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`system_client_unavailable` or `client_reach_too_narrow` for a `client_ref` (see its description). Without a `client_ref`, the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.",
+            "description": "`system_client_unavailable`, `oauth_client_enforced` or `client_reach_too_narrow` for a `client_ref` (see its description). Without a `client_ref`, the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11157,7 +11199,7 @@
                   "client_ref": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the space may send it: `integrations:configure` there; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (a manual client reaching it): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client bounds where the connection serves: a reconnect through a client that does not reach every space the connection is used in is refused with 409 `client_reach_too_narrow`. While an organization pin or the organization's default names the connection, so is one through a client of the organization off the team axis (`all_team_spaces` false), with an empty `space_ids`: what it misses are the team spaces to come. Omitted, the effective default is used and every member connects through it; a reconnect the default cannot serve (none resolves, or it would be refused) keeps the connection's current client when that one serves it, and otherwise answers the default's refusal."
+                    "description": "The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the space may send it: `integrations:configure` there; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (a manual client reaching it): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides, 409 `oauth_client_enforced` for a client other than the organization default while the organization enforces it. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client bounds where the connection serves: a reconnect through a client that does not reach every space the connection is used in is refused with 409 `client_reach_too_narrow`. While an organization pin or the organization's default names the connection, so is one through a client of the organization off the team axis (`all_team_spaces` false), with an empty `space_ids`: what it misses are the team spaces to come. Omitted, the effective default is used and every member connects through it; a reconnect the default cannot serve (none resolves, or it would be refused) keeps the connection's current client when that one serves it, and otherwise answers the default's refusal."
                   }
                 },
                 "additionalProperties": false
@@ -11216,7 +11258,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`system_client_unavailable` or `client_reach_too_narrow` for a `client_ref` (see its description).",
+            "description": "`system_client_unavailable`, `oauth_client_enforced` or `client_reach_too_narrow` for a `client_ref` (see its description).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14097,7 +14139,8 @@
                     "hasMore",
                     "default",
                     "automatic",
-                    "org_default_ref"
+                    "org_default_ref",
+                    "default_enforced"
                   ],
                   "properties": {
                     "object": {
@@ -14111,6 +14154,26 @@
                       "type": ["string", "null"],
                       "format": "uuid",
                       "description": "The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own."
+                    },
+                    "default_enforced": {
+                      "type": "boolean",
+                      "description": "Whether the organization enforces its default (`PUT /api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement`). While `true`, a connect in any space uses the organization default, whatever the space chose: `default` and `automatic` name it on a space list, and a space's choice of a default, a `client_ref` naming another client on a connect, and the registration of a client short of every team space are each refused with 409 `oauth_client_enforced`. The choices the spaces already hold are kept and apply again once released."
+                    },
+                    "off_default": {
+                      "type": "object",
+                      "description": "Organization lists only, when the organization has a default: what enforcing it overrides, counted across every space of the organization, the ones the caller cannot see included.",
+                      "required": ["space_count", "connection_count"],
+                      "properties": {
+                        "space_count": {
+                          "type": "integer",
+                          "description": "The spaces whose own choice names another client."
+                        },
+                        "connection_count": {
+                          "type": "integer",
+                          "description": "The connections of this auth another registered client minted. Enforcement leaves them as they are: it holds for new connections and reconnects."
+                        }
+                      },
+                      "additionalProperties": false
                     },
                     "default": {
                       "type": ["object", "null"],
@@ -14211,7 +14274,7 @@
                             "items": {
                               "type": "string"
                             },
-                            "description": "Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed."
+                            "description": "Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed. While the organization enforces its default (`default_enforced`), these stored choices are kept and apply nowhere."
                           },
                           "auto_provisioned": {
                             "type": "boolean"
@@ -14268,7 +14331,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Set the organization default OAuth client of an integration auth",
-        "description": "Flags a manual client reaching every space (`access.all_team_spaces` true) the organization default, which every space that has not chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. Returns the refreshed client list. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).",
+        "description": "Flags a manual client reaching every space (`access.all_team_spaces` true) the organization default, which every space that has not chosen its own default inherits. The default cannot be cleared, and an enforcement of it follows the new default. Any other `client_ref` is a 400. Returns the refreshed client list. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -14330,7 +14393,8 @@
                     "hasMore",
                     "default",
                     "automatic",
-                    "org_default_ref"
+                    "org_default_ref",
+                    "default_enforced"
                   ],
                   "properties": {
                     "object": {
@@ -14344,6 +14408,26 @@
                       "type": ["string", "null"],
                       "format": "uuid",
                       "description": "The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own."
+                    },
+                    "default_enforced": {
+                      "type": "boolean",
+                      "description": "Whether the organization enforces its default (`PUT /api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement`). While `true`, a connect in any space uses the organization default, whatever the space chose: `default` and `automatic` name it on a space list, and a space's choice of a default, a `client_ref` naming another client on a connect, and the registration of a client short of every team space are each refused with 409 `oauth_client_enforced`. The choices the spaces already hold are kept and apply again once released."
+                    },
+                    "off_default": {
+                      "type": "object",
+                      "description": "Organization lists only, when the organization has a default: what enforcing it overrides, counted across every space of the organization, the ones the caller cannot see included.",
+                      "required": ["space_count", "connection_count"],
+                      "properties": {
+                        "space_count": {
+                          "type": "integer",
+                          "description": "The spaces whose own choice names another client."
+                        },
+                        "connection_count": {
+                          "type": "integer",
+                          "description": "The connections of this auth another registered client minted. Enforcement leaves them as they are: it holds for new connections and reconnects."
+                        }
+                      },
+                      "additionalProperties": false
                     },
                     "default": {
                       "type": ["object", "null"],
@@ -14444,7 +14528,7 @@
                             "items": {
                               "type": "string"
                             },
-                            "description": "Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed."
+                            "description": "Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed. While the organization enforces its default (`default_enforced`), these stored choices are kept and apply nowhere."
                           },
                           "auto_provisioned": {
                             "type": "boolean"
@@ -14492,6 +14576,277 @@
           },
           "409": {
             "description": "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement": {
+      "put": {
+        "operationId": "setOrgDefaultIntegrationClientEnforcement",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "Enforce or release the organization default OAuth client of an integration auth",
+        "description": "Enforced, every connect of this auth in any space of the organization goes through the organization default, whatever the space chose: a space chooses no default, a `client_ref` naming another client is refused on the connect doors, and no client short of every team space is registered, each with 409 `oauth_client_enforced`. A connect started before the enforcement through another client stores nothing when it completes. The enforcement follows the default when another client becomes it, and leaves with it when the default is deleted or narrowed. The choices the spaces hold are kept and apply again once released. Connections other clients minted are left as they are and keep refreshing: `off_default` on the client list counts them. Returns the refreshed client list. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          },
+          {
+            "name": "authKey",
+            "in": "path",
+            "required": true,
+            "description": "Auth key as declared in the manifest's `auths` map.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["enforced"],
+                "properties": {
+                  "enforced": {
+                    "type": "boolean",
+                    "description": "`true` enforces the organization default on every space; `false` releases it, and each space's stored choice applies again."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Enforcement set; the organization's OAuth clients",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "object",
+                    "data",
+                    "hasMore",
+                    "default",
+                    "automatic",
+                    "org_default_ref",
+                    "default_enforced"
+                  ],
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": ["list"]
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "org_default_ref": {
+                      "type": ["string", "null"],
+                      "format": "uuid",
+                      "description": "The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own."
+                    },
+                    "default_enforced": {
+                      "type": "boolean",
+                      "description": "Whether the organization enforces its default (`PUT /api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement`). While `true`, a connect in any space uses the organization default, whatever the space chose: `default` and `automatic` name it on a space list, and a space's choice of a default, a `client_ref` naming another client on a connect, and the registration of a client short of every team space are each refused with 409 `oauth_client_enforced`. The choices the spaces already hold are kept and apply again once released."
+                    },
+                    "off_default": {
+                      "type": "object",
+                      "description": "Organization lists only, when the organization has a default: what enforcing it overrides, counted across every space of the organization, the ones the caller cannot see included.",
+                      "required": ["space_count", "connection_count"],
+                      "properties": {
+                        "space_count": {
+                          "type": "integer",
+                          "description": "The spaces whose own choice names another client."
+                        },
+                        "connection_count": {
+                          "type": "integer",
+                          "description": "The connections of this auth another registered client minted. Enforcement leaves them as they are: it holds for new connections and reconnects."
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "default": {
+                      "type": ["object", "null"],
+                      "description": "The client a connect uses by default at the listed level, or `null` when there is none. On a space list it is resolved at read time, nothing stored: the space's own choice (`inherited: false`); otherwise the organization default when it reaches the space, else the one client reaching it (`inherited: true`); `null` when several reach it and none is chosen, where a connect without `client_ref` is a 409 `oauth_client_default_missing`. On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default.",
+                      "required": ["client_ref", "inherited"],
+                      "properties": {
+                        "client_ref": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "inherited": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "automatic": {
+                      "type": ["object", "null"],
+                      "description": "What « Automatique » resolves to on a space list, the space's own choice aside: the organization default when it reaches the space, else the one client reaching it; `null` when several reach it and none is the organization default, and always `null` on an organization list. Resolved at read time, like `default`.",
+                      "required": ["client_ref"],
+                      "properties": {
+                        "client_ref": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "client_ref",
+                          "access",
+                          "allowed_actions",
+                          "default_in_use",
+                          "system_client_ref",
+                          "available",
+                          "client_id",
+                          "client_id_fingerprint",
+                          "last_refresh_error",
+                          "last_refresh_error_at",
+                          "auto_provisioned",
+                          "has_client_secret",
+                          "token_endpoint_auth_method",
+                          "redirect_uri",
+                          "connection_count",
+                          "createdAt"
+                        ],
+                        "properties": {
+                          "client_ref": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "access": {
+                            "$ref": "#/components/schemas/ReachAccess",
+                            "description": "Where the client serves beyond its integration's home space (always reached; a platform integration has none), as PUT .../oauth-clients/{clientId}/access takes it. `space_ids` names only the spaces the caller can see (an organization administrator sees them all)."
+                          },
+                          "allowed_actions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": ["edit", "delete", "manage_access"]
+                            },
+                            "description": "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise by its integration's governance: `integrations:configure` in the integration's home space, `org-integrations:configure` for a platform integration. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. `delete` is absent while `default_in_use` is true."
+                          },
+                          "default_in_use": {
+                            "type": "boolean",
+                            "description": "True for the organization default while another manual client reaches every space: deleting it or narrowing its access is refused (409 `default_client_in_use`) until that client is made the default. False otherwise."
+                          },
+                          "system_client_ref": {
+                            "type": ["string", "null"],
+                            "description": "The id of the platform client this client adopts (one of the auth's `system_clients`), or `null` for a client registered with its own credentials."
+                          },
+                          "available": {
+                            "type": "boolean",
+                            "description": "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise."
+                          },
+                          "client_id": {
+                            "type": ["string", "null"],
+                            "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`."
+                          },
+                          "client_id_fingerprint": {
+                            "type": ["string", "null"],
+                            "description": "For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client."
+                          },
+                          "last_refresh_error": {
+                            "type": ["string", "null"],
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                          },
+                          "last_refresh_error_at": {
+                            "type": ["string", "null"],
+                            "format": "date-time"
+                          },
+                          "default_in_space_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed. While the organization enforces its default (`default_enforced`), these stored choices are kept and apply nowhere."
+                          },
+                          "auto_provisioned": {
+                            "type": "boolean"
+                          },
+                          "has_client_secret": {
+                            "type": "boolean"
+                          },
+                          "token_endpoint_auth_method": {
+                            "type": ["string", "null"],
+                            "enum": ["client_secret_post", "client_secret_basic", "none", null],
+                            "description": "Method declared for this client, overriding the manifest's. `none` = PUBLIC client (no secret at the provider). `null` = undeclared."
+                          },
+                          "redirect_uri": {
+                            "type": ["string", "null"]
+                          },
+                          "connection_count": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "The connections of the organization this client minted. Deleting the client deletes exactly these, so zero means it can be deleted without losing a connection."
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "When the client was registered; client lists are ordered by it."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`oauth_client_default_missing`: the organization has no default client to enforce.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"

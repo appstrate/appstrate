@@ -31,6 +31,7 @@ const list: IntegrationClientList = {
   default: { client_ref: "org_a", inherited: true },
   automatic: null,
   org_default_ref: "org_a",
+  default_enforced: false,
 };
 
 describe("clientChoiceOptions", () => {
@@ -42,6 +43,16 @@ describe("clientChoiceOptions", () => {
       { clientRef: "org_a", name: "org_a.apps.example.com", everywhere: true },
     ]);
     expect(options.defaultRef).toBe("org_a");
+  });
+
+  it("offers the organization default alone while the organization enforces it", () => {
+    const options = clientChoiceOptions({ ...list, default_enforced: true });
+
+    expect(options.choices.map((c) => c.clientRef)).toEqual(["org_a"]);
+    expect(options.defaultRef).toBe("org_a");
+    expect(
+      clientChoiceOffered({ mayChoose: true, oauth2: true, autoProvisioned: false, ...options }),
+    ).toBe(false);
   });
 
   it("has no preselected default when the list names none", () => {
@@ -96,6 +107,7 @@ describe("clientChoiceOffered", () => {
       default: null,
       automatic: null,
       org_default_ref: null,
+      default_enforced: false,
     }).choices;
     expect(orgOnly).toHaveLength(1);
     expect(clientChoiceOffered({ ...base, choices: orgOnly })).toBe(false);
