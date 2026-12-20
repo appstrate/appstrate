@@ -110,6 +110,8 @@ import {
   retryContent,
   hasBubbleContent,
 } from "./agent-prompt-part.ts";
+import { refusedTurnIdOf } from "./chat-thread.ts";
+import { useResendTurn } from "./turn-retry.ts";
 import { DirectiveText } from "./directive-chip.tsx";
 import { namesSeveralAgents } from "./directive-send.ts";
 import { readableDirectives } from "../directives.ts";
@@ -877,6 +879,7 @@ export function MessageError() {
     return turnErrorState(message, t, can, orgHref, providedByMembers(modelConfigs, model));
   }, [message, t, can, orgHref, modelConfigs, models, selectedId]);
   const aui = useAui();
+  const resend = useResendTurn();
   if (!errorState) return null;
   return (
     <Alert
@@ -898,6 +901,12 @@ export function MessageError() {
                   variant="outline"
                   size="sm"
                   onClick={() => {
+                    // A send the server refused was never stored: it is sent again as it was.
+                    const refused = refusedTurnIdOf(message);
+                    if (refused !== null) {
+                      resend(refused);
+                      return;
+                    }
                     // The retry names the agent the failed turn launched, or the launch is lost.
                     // Read at the click: a selector on the thread would run on every chunk.
                     const asked = precedingUserMessage(
