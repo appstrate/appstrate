@@ -84,6 +84,25 @@ describe("RunSnapshotInspector — the run's facts", () => {
     expect(html).toContain(agentsFr["runs.detailsExpired"]);
   });
 
+  it("names the network ceiling the run's sandbox started under", () => {
+    const open = overview(published({ sandbox_egress: "open" }));
+    expect(open).toMatch(
+      new RegExp(
+        `${agentsFr["run.infoSandboxEgress"]}</dt><dd[^>]*>${agentsFr["run.sandboxEgress.open"]}</dd>`,
+      ),
+    );
+    expect(open).not.toContain(agentsFr["run.sandboxEgress.closedHelp"]);
+
+    const closed = overview(published({ sandbox_egress: "closed" }));
+    expect(closed).toContain(agentsFr["run.sandboxEgress.closed"]);
+    expect(closed).toContain(agentsFr["run.sandboxEgress.closedHelp"]);
+  });
+
+  it("says nothing about the network of a run without a sandbox", () => {
+    const html = overview(published({ sandbox_egress: null }));
+    expect(html).not.toContain(agentsFr["run.infoSandboxEgress"]);
+  });
+
   it("tells a never-measured usage from a measured zero", () => {
     // `token_usage` is NULL on a run that failed before reaching the model:
     // that is "never measured", not a confident 0.

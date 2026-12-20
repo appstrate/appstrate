@@ -107,6 +107,7 @@ import { guardedFetch, SsrfBlockedError } from "@appstrate/afps-shared/guarded-f
 import { isHttpFieldValue } from "@appstrate/afps-shared/delivery-http";
 import { findCause } from "@appstrate/core/error-cause";
 import type { CertMinter } from "./integration-cert-minter.ts";
+import { connectRefusal, proxyStatus, type ProxyRefusal } from "./connect-tunnel.ts";
 import type { CallJournal, DispatchedCall } from "./call-reporter.ts";
 
 // ─────────────────────────────────────────────
@@ -504,7 +505,7 @@ async function handleInboundConnection(
   });
 
   if (!(await deps.admitted)) {
-    rawSocket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+    rawSocket.write(connectRefusal("http_request_denied"));
     rawSocket.destroy();
     emit({ kind: "connect-rejected", reason: "peer-not-allowed", peer: peerAddress(rawSocket) });
     return;
@@ -956,7 +957,7 @@ async function forwardInnerRequest(
       : null;
     if (refusal) {
       emit({ kind: "request-refused", url, reason: refusal.reason });
-      return new Response(refusal.body, { status: 403 });
+      return refusedBy(refusal.body, "http_request_denied");
     }
     targetUrl = result.url;
     if (result.bodyText !== null) body = Buffer.from(result.bodyText, "utf-8");
@@ -970,7 +971,7 @@ async function forwardInnerRequest(
   // it): an unauthorized request is refused, never forwarded un-injected.
   if (!egressPolicy.allowsUrl(targetUrl)) {
     emit({ kind: "request-refused", url, reason: "not-authorized" });
-    return new Response("MITM listener: target not authorized", { status: 403 });
+    return refusedBy("MITM listener: target not authorized", "http_request_denied");
   }
 
   const callerHeaderNames: string[] = [];
@@ -998,7 +999,7 @@ async function forwardInnerRequest(
   };
 
   const built = buildAction();
-  if ("refusal" in built) return new Response(built.refusal.body, { status: 403 });
+  if ("refusal" in built) return refusedBy(built.refusal.body, "http_request_denied");
   const { action } = built;
 
   const outboundHeaders = buildOutboundHeaders(
@@ -1045,14 +1046,19 @@ async function forwardInnerRequest(
     // resolution included, sends nothing; any other failure may follow a sent request.
     if (err instanceof SsrfBlockedError && err.reason !== "resolution-failed") {
       emit({ kind: "request-refused", url, reason: "target blocked by SSRF policy" });
-      return new Response("MITM listener: target blocked by SSRF policy", { status: 403 });
+      return refusedBy("MITM listener: target blocked by SSRF policy", "destination_ip_prohibited");
     }
     if (!(err instanceof SsrfBlockedError)) {
       const timedOut = findCause(err, (e) => e.name === "TimeoutError") !== undefined;
       journalCall(timedOut ? "upstream_timeout" : "upstream_unreachable", null);
     }
     emit({ kind: "upstream-error", url, error: errorClass(err) });
-    return new Response("MITM listener: upstream request failed", { status: 502 });
+    return new Response("MITM listener: upstream request failed", {
+      status: 502,
+      ...(err instanceof SsrfBlockedError
+        ? { headers: { "Proxy-Status": proxyStatus("dns_error") } }
+        : {}),
+    });
   }
 
   // Recovery paths converge here:
@@ -1152,6 +1158,11 @@ async function forwardInnerRequest(
     headerInjected: lastAction.injectedHeader !== null,
   });
   return passthroughResponse(response);
+}
+
+/** A request refused by the egress policy, marked so a client tells it from an upstream 403. */
+function refusedBy(body: string, error: ProxyRefusal): Response {
+  return new Response(body, { status: 403, headers: { "Proxy-Status": proxyStatus(error) } });
 }
 
 const INVALID_CREDENTIAL = "credential is not a valid header value";

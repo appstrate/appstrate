@@ -69,6 +69,7 @@ const RUN_LIST_FIELD_FLAGS = {
   schedule_name: true,
   model_connection_label: true,
   run_size: true,
+  sandbox_egress: true,
   connections_used: true,
   integrations_unbound: true,
   unread: true,

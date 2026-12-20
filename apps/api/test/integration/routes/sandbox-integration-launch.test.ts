@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
+import { _resetCacheForTesting } from "@appstrate/env";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -301,5 +302,57 @@ describe("on an instance with no sandbox backend, the set the run carries decide
       expect(((await res.json()) as Launched).code).toBe("missing_integration_connection");
       expect(await db.select().from(runs)).toEqual([]);
     });
+  });
+});
+
+describe("the sandbox's network ceiling, recorded on the run", () => {
+  const LOCAL = "@alpha/local-svc";
+  const previous = process.env.SANDBOX_EGRESS;
+
+  beforeEach(() => {
+    process.env.SANDBOX_EGRESS = "closed";
+    _resetCacheForTesting();
+  });
+
+  afterEach(() => {
+    if (previous === undefined) delete process.env.SANDBOX_EGRESS;
+    else process.env.SANDBOX_EGRESS = previous;
+    _resetCacheForTesting();
+  });
+
+  async function launched(res: Response) {
+    expect(res.status, await res.clone().text()).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const read = await app.request(`/api/runs/${id}`, {
+      headers: { ...authHeaders(ctx), "X-Space-Id": ctx.defaultSpaceId },
+    });
+    expect(read.status).toBe(200);
+    const [row] = await db.select().from(runs).where(eq(runs.id, id));
+    return {
+      row: row!.sandboxEgress,
+      dto: ((await read.json()) as { sandbox_egress: string | null }).sandbox_egress,
+    };
+  }
+
+  it("is `closed` on the row and the run under SANDBOX_EGRESS=closed for a sandbox agent", async () => {
+    expect(await launched(await launch())).toEqual({ row: "closed", dto: "closed" });
+  });
+
+  it("is null for an agent whose only local runner requests no network", async () => {
+    await seedConnectionTestIntegration(ctx, LOCAL);
+    await seedIntegrationConnection(ctx, LOCAL);
+    const res = await app.request("/api/runs/inline", {
+      method: "POST",
+      headers: {
+        ...authHeaders(ctx),
+        "X-Space-Id": ctx.defaultSpaceId,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        manifest: inlineAgentManifest([LOCAL], { required: [LOCAL] }),
+        prompt: "Search for something.",
+      }),
+    });
+    expect(await launched(res)).toEqual({ row: null, dto: null });
   });
 });

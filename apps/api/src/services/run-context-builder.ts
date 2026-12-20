@@ -38,6 +38,7 @@ import type {
 import type { ResolvedConnectionMap, RunIntegrationUnbound } from "@appstrate/core/integration";
 import type { ModelCost } from "@appstrate/core/module";
 import { sandboxBackendResources } from "./orchestrator/sandbox-backends.ts";
+import { getEnv } from "@appstrate/env";
 import {
   reconcileModelGenerationSettings,
   resolveModelGenerationSettings,
@@ -201,6 +202,7 @@ export async function buildRunContext(params: {
         }
       : {}),
     integrationVersions: params.resolvedIntegrationVersions,
+    sandboxEgress: getEnv().SANDBOX_EGRESS,
     ...(params.manifestCache ? { manifestCache: params.manifestCache } : {}),
   });
   // Guard against an unhandled rejection when a step below throws before
@@ -334,6 +336,7 @@ export async function buildRunContext(params: {
     specs: integrationSpawns,
     dropped: droppedIntegrations,
     unavailable: unavailableTools,
+    sandboxEgress,
   } = await integrationSpawnsPromise;
 
   const configuredRunSize = params.runSize !== undefined ? params.runSize : spaceSettings?.runSize;
@@ -358,6 +361,7 @@ export async function buildRunContext(params: {
     ...(params.servedWithoutConnection?.length
       ? { servedWithoutConnection: params.servedWithoutConnection }
       : {}),
+    ...(sandboxEgress ? { sandboxEgress } : {}),
   };
 
   return {

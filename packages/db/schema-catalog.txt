@@ -674,6 +674,7 @@ column runs.run_origin run_origin not null default 'platform'::run_origin
 column runs.run_size text
 column runs.runner_kind text
 column runs.runner_name text
+column runs.sandbox_egress text
 column runs.schedule_id text
 column runs.sink_closed_at timestamp with time zone
 column runs.sink_expires_at timestamp with time zone
@@ -1140,6 +1141,7 @@ constraint runs runs_pkey PRIMARY KEY (id)
 constraint runs runs_proxy_route_has_model CHECK (((inference_route <> 'proxy'::inference_route) OR (model_id IS NOT NULL)))
 constraint runs runs_remote_has_no_platform_model CHECK (((run_origin = 'platform'::run_origin) OR ((model_source IS NULL) AND (model_id IS NULL) AND (inference_route IS NULL))))
 constraint runs runs_run_size_valid CHECK (((run_size IS NULL) OR (run_size = ANY (ARRAY['s'::text, 'm'::text, 'l'::text, 'xl'::text]))))
+constraint runs runs_sandbox_egress_valid CHECK (((sandbox_egress IS NULL) OR (sandbox_egress = ANY (ARRAY['open'::text, 'closed'::text]))))
 constraint runs runs_schedule_id_package_schedules_id_fk FOREIGN KEY (schedule_id) REFERENCES package_schedules(id) ON DELETE SET NULL
 constraint runs runs_space_id_spaces_id_fk FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE
 constraint runs runs_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES "user"(id) ON DELETE SET NULL

@@ -473,7 +473,9 @@ plane, started on the run's first plain-CONNECT runner spawn: with only
 MITM-delivery runners nothing holds `127.0.0.1:53` and their lookups fail
 closed. The redirected flow keeps
 the output interface it was first routed to (eth0), hence its own accept
-rule in the filter chain. The supervisor starts the sidecar with ambient
+rule in the filter chain. Under `SANDBOX_EGRESS=closed` a runner needs no rule
+of its own: these rules already leave it the loopback only, and its egress
+listener there refuses every destination (`SIDECAR.md`). The supervisor starts the sidecar with ambient
 `CAP_NET_BIND_SERVICE` and `CAP_KILL` (`setpriv --ambient-caps`): only the
 sidecar can hold :53/:80/:443 — the unprivileged port floor is untouched —
 and it can signal a runner process on its pool uid, so a runner that ignores

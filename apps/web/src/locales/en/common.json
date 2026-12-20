@@ -344,6 +344,7 @@
   "apiError.model_not_configured": "No model is configured for this agent. Pick one or set the organization's default model.",
   "apiError.run_capacity_starting": "Run execution is still starting up, retry in a few seconds.",
   "apiError.sandbox_backend_missing": "This instance has no sandbox, which this action needs (the terminal and files, or a local integration). Contact its administrator.",
+  "apiError.sandbox_egress_unenforceable": "This agent declares an integration that runs in a sandbox, and this instance closes the sandbox's network. A remote run executes on your own machine, whose network the platform cannot restrict: run the agent on the platform instead.",
   "apiError.model_credential_missing": "This model's key is gone. Choose its models again under Settings › Organization settings › Models.",
   "apiError.model_needs_reconnection": "This model's key must be reconnected.",
   "apiError.model_disabled": "The default model must stay accessible to the organization. First pick another default model, or give access back to this one.",

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
+import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 import { buildPlatformPrompt } from "../../src/services/run-launcher/prompt-builder.ts";
 import type {
   AppstrateRunPlan,
@@ -141,6 +142,8 @@ interface PromptContext {
   spawnedIntegrations?: string[];
   /** The local integration giving the run its workspace, and how its runner runs. */
   sandbox?: { serverType: string; sized: boolean };
+  /** The network ceiling the plan records for the run's sandbox. */
+  sandboxEgress?: SandboxEgress;
 }
 
 const SANDBOX = "@appstrate/sandbox";
@@ -200,6 +203,7 @@ function splitLegacy(ctx: PromptContext): {
     resources: ctx.resources ?? defaultTestAgentResources(),
     files: ctx.files,
     ...(ctx.droppedIntegrations ? { droppedIntegrations: ctx.droppedIntegrations } : {}),
+    ...(ctx.sandboxEgress ? { sandboxEgress: ctx.sandboxEgress } : {}),
     ...(ctx.spawnedIntegrations || sandboxSpec
       ? {
           integrations: [
@@ -447,6 +451,28 @@ describe("buildEnrichedPrompt — the sandbox's compute allocation", () => {
       promptWithEnv(adapter, undefined, { sandbox: PI_SANDBOX, resources: resources(3072, 5) }),
     );
     expect(prompt).not.toContain("**Compute**");
+  });
+});
+
+describe("buildEnrichedPrompt — the sandbox's network", () => {
+  it("offers direct HTTP and package installs under open egress", () => {
+    const prompt = promptWithEnv("docker", undefined, {
+      sandbox: PI_SANDBOX,
+      sandboxEgress: "open",
+    });
+    expect(prompt).toContain("Outbound HTTP/HTTPS is available");
+    expect(prompt).toContain("run `pip install` before the first import");
+  });
+
+  it("states no network and no package installs under closed egress", () => {
+    const prompt = promptWithEnv("docker", undefined, {
+      sandbox: PI_SANDBOX,
+      sandboxEgress: "closed",
+    });
+    expect(prompt).toContain("**Network access**: none.");
+    expect(prompt).toContain("Nothing else is installed, and nothing else can be.");
+    expect(prompt).not.toContain("Outbound HTTP/HTTPS is available");
+    expect(prompt).not.toContain("`pip install` before");
   });
 });
 
