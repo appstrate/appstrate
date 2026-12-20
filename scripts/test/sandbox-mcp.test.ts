@@ -158,6 +158,14 @@ describe("the tools on the workspace", () => {
     ).toContain(workspace);
   });
 
+  it("flags a command that exits non-zero, its output kept, and no other", async () => {
+    const failed = await call("bash", { command: "echo before; exit 3" });
+    expect(failed.isError).toBe(true);
+    expect(text(failed)).toContain("before");
+    expect(text(failed)).toContain("Command exited with code 3");
+    expect((await call("bash", { command: "true" })).isError).toBeUndefined();
+  });
+
   it("aborts a running command on notifications/cancelled and answers nothing", async () => {
     const pending = server.handle({
       jsonrpc: "2.0",

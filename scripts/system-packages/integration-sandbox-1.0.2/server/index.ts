@@ -113,6 +113,12 @@ interface ToolResultBlock {
   mimeType?: string;
 }
 
+/** What a Pi tool answers: `bash` flags a command that exited non-zero with `isError`, the others throw. */
+interface PiToolResult {
+  content: ToolResultBlock[];
+  isError?: boolean;
+}
+
 interface PiToolDefinition {
   name: string;
   description: string;
@@ -124,7 +130,7 @@ interface PiToolDefinition {
     signal?: AbortSignal,
     onUpdate?: unknown,
     ctx?: unknown,
-  ) => Promise<{ content: ToolResultBlock[] }>;
+  ) => Promise<PiToolResult>;
 }
 
 /** How a tool's path argument is confined: `write` for the workspace only, `read` for it and the scratch directory. */
@@ -164,8 +170,8 @@ export const SANDBOX_TOOL_NAMES = ["bash", "read", "write", "edit", "grep", "fin
 export interface Sandbox {
   /** `tools/list` entries: the SDK's name, description and parameter schema (`bash`'s completed). */
   list(): { name: string; description: string; inputSchema: unknown }[];
-  /** One `tools/call`. Throws on an unknown tool or a refused path; a tool failure throws too. */
-  call(name: string, args: unknown, signal: AbortSignal): Promise<{ content: ToolResultBlock[] }>;
+  /** One `tools/call`. Throws on an unknown tool or a refused path; a tool failure throws or is flagged. */
+  call(name: string, args: unknown, signal: AbortSignal): Promise<PiToolResult>;
 }
 
 /**
@@ -364,7 +370,14 @@ export function createServer(sandbox: Sandbox): {
             controller.signal,
           );
           if (controller.signal.aborted) return null;
-          return { jsonrpc: "2.0", id, result: { content: toMcpContent(result.content) } };
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              ...(result.isError ? { isError: true } : {}),
+              content: toMcpContent(result.content),
+            },
+          };
         } catch (err) {
           if (controller.signal.aborted) return null;
           if (err instanceof UnknownToolError) {

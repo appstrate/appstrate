@@ -502,17 +502,18 @@ export function activityCounts(
     .join(" · ");
 }
 
-/** What a call's detail shows: its unwrapped output, and what its failure says. */
+/**
+ * What a call's detail shows: its unwrapped output, and what its failure says. A flagged failure is
+ * text in a chat's transcript and an MCP result in a run's, both read through `outcomePayloadOf`;
+ * its output is left out once its message says it.
+ */
 export function toolCallOutcome(item: ToolCallItem): { output: unknown; error?: string } {
   const response = item.response;
   if (!response) return { output: undefined };
-  const result = response.is_error ? undefined : response.response;
   const error =
-    item.state === "error"
-      ? extractErrorMessage(response.is_error ? response.response : outcomePayloadOf(result))
-      : undefined;
+    item.state === "error" ? extractErrorMessage(outcomePayloadOf(response.response)) : undefined;
   return {
-    output: result === undefined ? undefined : unwrapToolResult(result),
+    output: response.is_error && error ? undefined : unwrapToolResult(response.response),
     ...(error ? { error } : {}),
   };
 }
