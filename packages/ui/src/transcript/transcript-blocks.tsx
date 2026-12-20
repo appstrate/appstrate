@@ -65,13 +65,17 @@ export interface BlockRendering {
   slots?: TranscriptSlots | undefined;
 }
 
-/** The function drawing one block of `blocks`. */
+/**
+ * The function drawing one block of `blocks`. `autoOpen` is the reader's preference
+ * (`activity-auto-open.ts`), read by the component that draws, never handed by a host.
+ */
 export function blockRenderer(
   blocks: readonly TranscriptBlock[],
   state: BlockRendering,
+  autoOpen: boolean,
 ): (block: TranscriptBlock) => React.ReactNode {
   const { open, onOpenChange, running, focusEntryId, itemActions, agentGlyph, slots } = state;
-  const opened = openBlocks(blocks, { open, running, focusEntryId });
+  const opened = openBlocks(blocks, { open, running, autoOpen, focusEntryId });
   const tail = blocks[blocks.length - 1];
 
   const itemOpen = (item: TranscriptItem) =>

@@ -7,7 +7,7 @@
  * does show; what a read run draws is its items by the shared renderer, drawn here from entries.
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import type * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PublicTranscriptEntry, RunLaunchedStepData } from "@appstrate/core/transcript";
@@ -26,6 +26,7 @@ import {
   transcriptItems,
   type ToolCallItem,
 } from "../src/transcript/transcript-rows.ts";
+import { setActivityAutoOpenEnabled } from "../src/transcript/activity-auto-open.ts";
 import { ActivityRail } from "../src/transcript/activity-line.tsx";
 import { TranscriptMarkdownContext } from "../src/transcript/transcript-markdown.ts";
 import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
@@ -313,6 +314,8 @@ function block(
   );
 }
 
+afterEach(() => setActivityAutoOpenEnabled(false));
+
 describe("NestedRunBlock", () => {
   it("folded, says the run and what it is at, its page one click away", () => {
     const html = render(block(launched("running"), false, { status: "running" }));
@@ -361,8 +364,13 @@ describe("NestedRunBlock", () => {
     expect(html).not.toContain("run.starting");
     expect(html).toContain("transcript.run.running");
     expect(html).toContain('data-run-id="run_1"');
-    expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain("transcript.run.loading");
+    // Folded on its status line, nothing read, for a reader who does not follow the work.
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("transcript.run.loading");
+    setActivityAutoOpenEnabled(true);
+    const followed = render(block(item, undefined, { aroundRunning: true }));
+    expect(followed).toContain('aria-expanded="true"');
+    expect(followed).toContain("transcript.run.loading");
     expect(html).toContain('href="/agents/@acme/digest/runs/run_1"');
   });
 
@@ -382,7 +390,18 @@ describe("NestedRunBlock", () => {
     expect(html).not.toContain("max-height");
   });
 
+  it("stays folded in flight for a reader who does not follow the work, their click opening it", () => {
+    const running = render(block(launched("pending"), undefined, { status: "running" }));
+    expect(running).toContain('aria-expanded="false"');
+    expect(running).toContain("transcript.run.running");
+    expect(running).not.toContain("transcript.run.loading");
+    expect(render(block(launched("pending"), true, { status: "running" }))).toContain(
+      'aria-expanded="true"',
+    );
+  });
+
   it("reads open while the host reports the run running, folded once it settled", () => {
+    setActivityAutoOpenEnabled(true);
     const running = render(block(launched("pending"), undefined, { status: "running" }));
     expect(running).toContain('aria-expanded="true"');
     expect(running).toContain("transcript.run.loading");
@@ -391,6 +410,7 @@ describe("NestedRunBlock", () => {
   });
 
   it("reads a launch open while the transcript around it runs, never from a settled one", () => {
+    setActivityAutoOpenEnabled(true);
     expect(render(block(launched("pending"), undefined, { aroundRunning: true }))).toContain(
       'aria-expanded="true"',
     );
@@ -528,6 +548,9 @@ describe("NestedRunBlock", () => {
           running={running}
         />,
       );
+    expect(view({}, true)).toContain('aria-expanded="false"');
+    expect(view({ "tool:c1": true }, true)).toContain('aria-expanded="true"');
+    setActivityAutoOpenEnabled(true);
     expect(view({}, true)).toContain('aria-expanded="true"');
     expect(view({ "tool:c1": false }, true)).toContain('aria-expanded="false"');
     expect(view({}, false)).toContain('aria-expanded="false"');

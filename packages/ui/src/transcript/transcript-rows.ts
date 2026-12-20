@@ -408,13 +408,15 @@ export function blockIndexOfEntry(blocks: readonly TranscriptBlock[], entryId: s
 
 /**
  * The blocks drawn open. A block is as the reader set it (`open`); left alone, it is open while it
- * is the last block of a transcript still growing, and while it holds the entry a link names.
+ * is the last block of a transcript still growing, for a reader who follows the work (`autoOpen`,
+ * `activity-auto-open.ts`), and while it holds the entry a link names.
  */
 export function openBlocks(
   blocks: readonly TranscriptBlock[],
   state: {
     open: Readonly<Record<string, boolean>>;
     running: boolean;
+    autoOpen: boolean;
     focusEntryId?: string | null | undefined;
   },
 ): Set<string> {
@@ -424,7 +426,7 @@ export function openBlocks(
     if (block.kind !== "activity" && block.kind !== "steps") continue;
     const open =
       state.open[block.id] ??
-      ((state.running && block === tail) ||
+      ((state.autoOpen && state.running && block === tail) ||
         (!!state.focusEntryId &&
           block.items.some((item) => itemHoldsEntry(item, state.focusEntryId!))));
     if (open) ids.add(block.id);

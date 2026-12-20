@@ -8,9 +8,10 @@
  * transcript holding it ({@link TranscriptBlocks}), in that transcript's flow (it scrolls with it,
  * nothing of its own), and any run inside it the same way. Its system instructions and its
  * user-role messages (its prompt, its instruction) are its page's, never drawn here. A long run stays light: its activities are
- * folded, and a folded panel is unmounted. It reads open while it is known to run (the host
- * reports it running, or the transcript around it still runs) and folded once settled, until the
- * reader toggles it. Its transcript is read from its first opening on, never before. A run already
+ * folded, and a folded panel is unmounted. For a reader who follows the work
+ * (`activity-auto-open.ts`) it reads open while it is known to run (the host reports it running,
+ * or the transcript around it still runs) and folded once settled; otherwise folded throughout.
+ * The reader's toggle holds either way. Its transcript is read from its first opening on, never before. A run already
  * open higher up is not opened again: its line says so and links to its page.
  */
 
@@ -27,6 +28,7 @@ import {
   ActivityRail,
   ActivityTrigger,
 } from "./activity-line.tsx";
+import { useActivityAutoOpenEnabled } from "./activity-auto-open.ts";
 import { CallLine, CallName } from "./call-step.tsx";
 import { isTerminalRunStatus, runCallLabel, runSummary, type RunCall } from "./run-call.ts";
 import { NestedRunHostContext, OpenRunsContext } from "./nested-run-host.ts";
@@ -136,9 +138,11 @@ export function NestedRunBlock({
     (slot?.status !== undefined ||
       item.state === "running" ||
       (aroundRunning && item.state !== "interrupted"));
-  // A launch's stored `pending` says nothing of a run launched by a settled transcript: only a
+  // A run in flight is open for a reader who follows the work, like the activity a transcript is
+  // on. A launch's stored `pending` says nothing of a run launched by a settled transcript: only a
   // reported status opens that one, so a reloaded history does not flash open.
-  const shown = open ?? (goes && (slot?.status !== undefined || aroundRunning));
+  const autoOpen = useActivityAutoOpenEnabled();
+  const shown = open ?? (autoOpen && goes && (slot?.status !== undefined || aroundRunning));
   // Read from its first opening on, so a folded run keeps counting its steps.
   const [opened, setOpened] = React.useState(shown);
   if (shown && !opened) setOpened(true);

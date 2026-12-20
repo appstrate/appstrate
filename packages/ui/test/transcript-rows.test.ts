@@ -271,24 +271,29 @@ describe("transcriptBlocks", () => {
     expect(transcriptBlocks(items, { fold: false })).toHaveLength(items.length);
   });
 
-  it("opens what the reader opened, the tail of a growing transcript, and the linked entry", () => {
+  it("opens what the reader opened and the linked entry", () => {
     const blocks = transcriptBlocks(items, { fold: true });
     const activity = blocks[1]!.id;
     const steps = blocks[4]!.id;
-    expect([...openBlocks(blocks, { open: {}, running: false })]).toEqual([]);
-    expect([...openBlocks(blocks, { open: { [activity]: true }, running: false })]).toEqual([
-      activity,
-    ]);
-    expect([...openBlocks(blocks, { open: {}, running: false, focusEntryId: "6" })]).toEqual([
-      steps,
-    ]);
+    const settled = { open: {}, running: false, autoOpen: true };
+    expect([...openBlocks(blocks, settled)]).toEqual([]);
+    expect([...openBlocks(blocks, { ...settled, open: { [activity]: true } })]).toEqual([activity]);
+    expect([...openBlocks(blocks, { ...settled, focusEntryId: "6" })]).toEqual([steps]);
     // The response's entry names its call's activity.
-    expect([...openBlocks(blocks, { open: {}, running: false, focusEntryId: "3" })]).toEqual([
-      activity,
-    ]);
+    expect([...openBlocks(blocks, { ...settled, focusEntryId: "3" })]).toEqual([activity]);
+  });
+
+  it("opens the tail of a growing transcript only for a reader who follows the work", () => {
     const growing = transcriptBlocks(items.slice(0, 2), { fold: true });
-    expect(openBlocks(growing, { open: {}, running: true }).has(growing[1]!.id)).toBe(true);
-    expect(openBlocks(growing, { open: { [growing[1]!.id]: false }, running: true }).size).toBe(0);
+    const tail = growing[1]!.id;
+    const following = { open: {}, running: true, autoOpen: true };
+    expect([...openBlocks(growing, following)]).toEqual([tail]);
+    expect(openBlocks(growing, { ...following, autoOpen: false }).size).toBe(0);
+    // The reader's own choice holds either way.
+    expect(openBlocks(growing, { ...following, open: { [tail]: false } }).size).toBe(0);
+    expect([
+      ...openBlocks(growing, { open: { [tail]: true }, running: true, autoOpen: false }),
+    ]).toEqual([tail]);
   });
 
   it("reads an activity's facts: lookups, actions, failures, reasoning runs", () => {
