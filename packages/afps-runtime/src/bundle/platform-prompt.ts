@@ -19,6 +19,7 @@ import type { ExecutionContext } from "../types/execution-context.ts";
 import { isFileField } from "@appstrate/afps-shared/file-field";
 import type { PromptViewUpload } from "./prompt-renderer.ts";
 import type { BundleSkill } from "./bundle-resources.ts";
+import { PI_SKILLS_DIR } from "./workspace-layout.ts";
 import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 import { jsonText } from "@appstrate/afps-shared/json-text";
 
@@ -192,6 +193,13 @@ export interface PlatformPromptOptions {
   sandbox?: {
     readTool: string;
     skills: ReadonlyArray<BundleSkill>;
+    /**
+     * `readTool` is no tool of the sandbox: the agent selected none that reads a workspace
+     * file. Skills and integration docs are then read by URI with it, as without a sandbox,
+     * and the input files are listed where they sit in the workspace, with no tool named to
+     * read them. The sandbox and its machine are described all the same.
+     */
+    documentsByUri?: true;
   };
 }
 
@@ -324,13 +332,21 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   // Without a sandbox no runner announces the skills, so the prompt does, in Pi's own shape.
   // Nor does it when the workspace is a sandbox the loop reaches through its tools.
   const listedSkills = opts.noSandbox ?? opts.sandbox;
+  // Which tool reads a document is a question apart from whether the run has a sandbox: a
+  // sandbox whose read tool the agent did not select has its documents read by URI too.
+  const byUri = opts.noSandbox ?? (opts.sandbox?.documentsByUri ? opts.sandbox : undefined);
   if (listedSkills && listedSkills.skills.length > 0) {
     sections.push("### Skills");
     sections.push(
       "The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, " +
         `read its \`<location>\` with the ${inlineCode(listedSkills.readTool)} tool before acting. ` +
-        (opts.noSandbox
-          ? "The skill's other files are read the same way: replace `SKILL.md` in that URI with the file's path relative to the skill.\n"
+        (byUri
+          ? "The skill's other files are read the same way: replace `SKILL.md` in that URI with the file's path relative to the skill." +
+            // Where a script the skill ships is run from.
+            (opts.sandbox
+              ? ` They also sit in your workspace, under \`${PI_SKILLS_DIR}/\` at the path that follows \`skill://\`.`
+              : "") +
+            "\n"
           : "The skill's other files sit beside it, in the same directory of your workspace (paths are relative to the workspace root).\n"),
     );
     sections.push("<available_skills>");
@@ -352,8 +368,8 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
       "The following integrations are available in this run. Their tools are listed with your other tools, prefixed by the integration's namespace.",
     );
     sections.push(
-      opts.noSandbox
-        ? `When an integration lists a \`<location>\`, read it with the ${inlineCode(opts.noSandbox.readTool)} tool before your first call to that integration's tools.\n`
+      byUri
+        ? `When an integration lists a \`<location>\`, read it with the ${inlineCode(byUri.readTool)} tool before your first call to that integration's tools.\n`
         : opts.sandbox
           ? `When an integration lists a \`<location>\`, read that file with the ${inlineCode(opts.sandbox.readTool)} tool before your first call to that integration's tools. The path is relative to the workspace root.\n`
           : "When an integration lists a `<location>`, read that file with your file-read tool before your first call to that integration's tools. The path is relative to your working directory.\n",
@@ -441,7 +457,9 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
       opts.noSandbox
         ? ""
         : opts.sandbox
-          ? `\nRead them with the ${inlineCode(opts.sandbox.readTool)} tool (paths are relative to the workspace root).\n`
+          ? opts.sandbox.documentsByUri
+            ? "\nPaths are relative to the workspace root.\n"
+            : `\nRead them with the ${inlineCode(opts.sandbox.readTool)} tool (paths are relative to the workspace root).\n`
           : "\nRead the files directly from the filesystem (paths are relative to cwd).\n",
     );
   }

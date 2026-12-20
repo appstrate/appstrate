@@ -2,9 +2,10 @@
 // Copyright 2026 Appstrate
 
 /**
- * The three forms of the platform prompt, pinned whole on one bundle: the
- * loop in its own workspace (`appstrate run`), the loop with no workspace,
- * and the loop outside a workspace it reaches through a sandbox's tools.
+ * The forms of the platform prompt, pinned whole on one bundle: the loop in
+ * its own workspace (`appstrate run`), the loop with no workspace, and the
+ * loop outside a workspace it reaches through a sandbox's tools, whether or
+ * not one of them reads a file.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -55,7 +56,10 @@ const bundle: Bundle = {
   integrity: "sha256-stub",
 };
 
-function render(form: { noSandboxReadTool?: string; sandboxReadTool?: string }): PlatformPrompt {
+function render(
+  form: { noSandboxReadTool?: string; sandboxReadTool?: string; sandboxUriReadTool?: string },
+  machine: { sandboxEgress?: "open" | "closed" } = {},
+): PlatformPrompt {
   const uploadPath = form.noSandboxReadTool ? "appstrate://run-input/brief.txt" : "files/brief.txt";
   return renderPlatformPrompt(
     buildPlatformPromptInputs(
@@ -70,6 +74,7 @@ function render(form: { noSandboxReadTool?: string; sandboxReadTool?: string }):
         deliverables: true,
         uploads: [{ name: "brief.txt", path: uploadPath, size: 12, type: "text/plain" }],
         availableIntegrationIds: ["@acme/docs"],
+        ...machine,
         ...form,
       },
     ),
@@ -176,9 +181,69 @@ describe("platform prompt forms", () => {
     });
   });
 
-  it("refuses the two outside-the-loop forms together", () => {
-    expect(() => render({ noSandboxReadTool: "read_resource", sandboxReadTool: "x" })).toThrow(
-      "exclusive",
-    );
+  it("the loop outside a sandbox's workspace, with no tool of it that reads a file", () => {
+    expect(render({ sandboxUriReadTool: "read_resource" })).toMatchSnapshot();
+  });
+
+  describe("a sandbox with no tool that reads a file", () => {
+    const NO_SANDBOX = "you have no file system, shell or network access of your own";
+
+    it("is described with its machine under open egress", () => {
+      const { systemPrompt } = render({ sandboxUriReadTool: "read_resource" });
+      expect(systemPrompt).toContain(
+        "You execute a specific task in an isolated, ephemeral workspace that you reach through your tools.",
+      );
+      expect(systemPrompt).toContain("- **Network access**: Outbound HTTP/HTTPS is available.");
+      expect(systemPrompt).toContain("- **Compute**: hard sandbox limits: 1024 MiB RAM");
+      expect(systemPrompt).toContain("## Deliverables");
+      expect(systemPrompt).not.toContain(NO_SANDBOX);
+    });
+
+    it("is told its network is closed under closed egress", () => {
+      const { systemPrompt } = render(
+        { sandboxUriReadTool: "read_resource" },
+        { sandboxEgress: "closed" },
+      );
+      expect(systemPrompt).toContain("- **Network access**: none.");
+      expect(systemPrompt).not.toContain("Outbound HTTP/HTTPS is available");
+      expect(systemPrompt).not.toContain(NO_SANDBOX);
+    });
+
+    it("has skills and integration docs read by URI, and names no tool for its files", () => {
+      const { systemPrompt, task } = render({ sandboxUriReadTool: "read_resource" });
+      expect(systemPrompt).toContain("<location>skill://@acme/report-style/SKILL.md</location>");
+      expect(systemPrompt).toContain(
+        "<location>integration://@acme/docs/INTEGRATION.md</location>",
+      );
+      expect(systemPrompt).toContain("with the `read_resource` tool before acting.");
+      expect(systemPrompt).toContain(
+        "They also sit in your workspace, under `.pi/skills/` at the path that follows `skill://`.",
+      );
+      expect(systemPrompt).toContain(
+        "read it with the `read_resource` tool before your first call",
+      );
+      expect(task).toContain("The following files are in your workspace:");
+      expect(task).toContain("→ `files/brief.txt`");
+      expect(task).toContain("Paths are relative to the workspace root.");
+      expect(task).not.toContain("read_resource");
+      expect(task).not.toContain("Read them with");
+    });
+  });
+
+  it("the form without a sandbox is the only one told it has no machine", () => {
+    const { systemPrompt } = render({ noSandboxReadTool: "read_resource" });
+    expect(systemPrompt).toContain("you have no file system, shell or network access of your own");
+    expect(systemPrompt).not.toContain("**Network access**");
+    expect(systemPrompt).not.toContain("workspace");
+  });
+
+  it("refuses two outside-the-loop forms together", () => {
+    for (const pair of [
+      { noSandboxReadTool: "read_resource", sandboxReadTool: "x" },
+      { noSandboxReadTool: "read_resource", sandboxUriReadTool: "x" },
+      { sandboxReadTool: "x", sandboxUriReadTool: "read_resource" },
+    ]) {
+      expect(() => render(pair)).toThrow("exclusive");
+    }
   });
 });

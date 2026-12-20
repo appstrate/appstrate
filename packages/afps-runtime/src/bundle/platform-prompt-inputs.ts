@@ -133,6 +133,14 @@ export type BuildPlatformPromptInputsOverrides = Partial<
    * workspace, where the run places them. Exclusive with `noSandboxReadTool`.
    */
   sandboxReadTool?: string;
+  /**
+   * The run's workspace is a sandbox the loop reaches through its tools, of
+   * which the agent selected none that reads a file, and this tool reads a
+   * document by URI: the prompt takes its sandbox form, with the bundle's
+   * skills and integration docs located by their URI. Exclusive with the two
+   * above.
+   */
+  sandboxUriReadTool?: string;
 };
 
 /**
@@ -157,13 +165,20 @@ export function buildPlatformPromptInputs(
   const root = bundle.packages.get(bundle.root);
   const rootManifest = root?.manifest as Record<string, unknown> | undefined;
 
-  const { availableIntegrationIds, noSandboxReadTool, sandboxReadTool, ...promptOverrides } =
-    overrides;
-  if (noSandboxReadTool !== undefined && sandboxReadTool !== undefined) {
+  const {
+    availableIntegrationIds,
+    noSandboxReadTool,
+    sandboxReadTool,
+    sandboxUriReadTool,
+    ...promptOverrides
+  } = overrides;
+  const readTools = [noSandboxReadTool, sandboxReadTool, sandboxUriReadTool];
+  if (readTools.filter((tool) => tool !== undefined).length > 1) {
     throw new Error(
-      "buildPlatformPromptInputs: `noSandboxReadTool` and `sandboxReadTool` are exclusive",
+      "buildPlatformPromptInputs: `noSandboxReadTool`, `sandboxReadTool` and `sandboxUriReadTool` are exclusive",
     );
   }
+  const byUri = noSandboxReadTool !== undefined || sandboxUriReadTool !== undefined;
   const available = new Set(availableIntegrationIds ?? []);
 
   const inputSchema = asPromptSchema(readInputSchema(rootManifest));
@@ -175,10 +190,9 @@ export function buildPlatformPromptInputs(
     ...(readTimeoutSeconds(bundle) !== undefined
       ? { timeoutSeconds: readTimeoutSeconds(bundle)! }
       : {}),
-    integrations: integrationsFromBundle(
-      bundle,
-      noSandboxReadTool !== undefined ? integrationDocUri : undefined,
-    ).filter((integ) => available.has(integ.id)),
+    integrations: integrationsFromBundle(bundle, byUri ? integrationDocUri : undefined).filter(
+      (integ) => available.has(integ.id),
+    ),
     ...(noSandboxReadTool !== undefined
       ? { noSandbox: { readTool: noSandboxReadTool, skills: skillsFromBundle(bundle) } }
       : {}),
@@ -187,6 +201,15 @@ export function buildPlatformPromptInputs(
           sandbox: {
             readTool: sandboxReadTool,
             skills: skillsFromBundle(bundle, (id, file) => `${PI_SKILLS_DIR}/${id}/${file}`),
+          },
+        }
+      : {}),
+    ...(sandboxUriReadTool !== undefined
+      ? {
+          sandbox: {
+            readTool: sandboxUriReadTool,
+            skills: skillsFromBundle(bundle),
+            documentsByUri: true as const,
           },
         }
       : {}),
