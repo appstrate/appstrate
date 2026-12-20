@@ -873,12 +873,7 @@ function ConversationInner({
           rows.map((s) => (s.id === id ? { ...s, generating: false } : s)),
         ),
       );
-      // The settling turn's `chat_session_update` frame usually lands a few ms earlier and has
-      // already started this read: join it instead of cancelling it for an identical one.
-      void queryClient.invalidateQueries(
-        { queryKey: orgSessionsQueryKey(listOrgId) },
-        { cancelRefetch: false },
-      );
+      void queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey(listOrgId) });
     }
     wasGenerating.current = generating;
   }, [generating, id, isPersisted, listOrgId, filterSpaceId, getScope, queryClient]);
