@@ -2,7 +2,7 @@
 
 ## Project Vision
 
-Appstrate is an open-source platform for running autonomous AI agents in sandboxed Docker containers. It enables users to connect providers, configure agents, and let AI agents process their data autonomously.
+Appstrate is an open-source platform for running autonomous AI agents, with a sandboxed workspace (Docker containers or a Firecracker microVM) for the ones that execute code. It enables users to connect providers, configure agents, and let AI agents process their data autonomously.
 
 ## Governance Model
 

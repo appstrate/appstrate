@@ -8654,7 +8654,7 @@ export interface components {
             /** @description Per-(app, package) monotonic counter assigned at run creation. Stable identifier for UI display. */
             runNumber: number | null;
             /**
-             * @description Which runner drives this run: 'platform' (server-managed Docker container) or 'remote' (caller's host via signed events).
+             * @description Which runner drives this run: 'platform' (the platform hosts the agent loop) or 'remote' (caller's host via signed events).
              * @enum {string|null}
              */
             runOrigin: "platform" | "remote" | null;
@@ -8903,7 +8903,7 @@ export interface components {
             /** @description Per-(app, package) monotonic counter assigned at run creation. Stable identifier for UI display. */
             runNumber?: number | null;
             /**
-             * @description Which runner drives this run: 'platform' (server-managed Docker container) or 'remote' (caller's host via signed events).
+             * @description Which runner drives this run: 'platform' (the platform hosts the agent loop) or 'remote' (caller's host via signed events).
              * @enum {string|null}
              */
             runOrigin?: "platform" | "remote" | null;
