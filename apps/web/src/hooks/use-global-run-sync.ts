@@ -9,6 +9,7 @@ import { canReadRuns } from "@appstrate/core/permissions";
 import { realtimeOrgUrl } from "@appstrate/core/realtime-url";
 import { SESSIONS_QUERY_KEY as CHAT_SESSIONS_QUERY_KEY } from "@appstrate/module-chat/unread";
 import { chatSessionUpdateEventSchema } from "@appstrate/shared-types";
+import { applyCacheEffects } from "../lib/cache-effects";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
 import { followSseStream } from "@appstrate/ui/sse-reconnect";
 import { useViewAsHeader } from "../stores/view-as-store";
@@ -71,36 +72,33 @@ function readContextChatSessionId(init: unknown): unknown {
   return params?.query?.context_chat_session_id;
 }
 
-/** `sessionId` undefined (reconnect, unparsable frame) → unscoped. */
-function invalidateChatSession(
-  qc: QueryClient,
-  sessionId: string | undefined,
-  options?: InvalidateOptions,
-) {
-  void qc.invalidateQueries(
-    { predicate: (q) => matchesChatSessionQuery(q.queryKey, sessionId) },
-    options,
-  );
+/**
+ * The reads a frame moves. A read in flight left before the frame, and React Query joins rather
+ * than restarts one that holds no data yet (a conversation's detail on every mount): it is awaited
+ * and followed by one read, never cancelled, never taken for the answer (`applyCacheEffects`).
+ */
+function refreshChatSession(qc: QueryClient, sessionId: string | undefined) {
+  void applyCacheEffects(qc, [{ refresh: (key) => matchesChatSessionQuery(key, sessionId) }]);
 }
 
 /**
- * A turn emits one frame per write, in bursts (≥5 within ~25 ms when it settles), and each
- * invalidation restarts the reads in flight. Long enough to hold a burst and the echo of the
- * mark-read it triggers, short enough that the burst's last write (the spinner going off) shows
- * well ahead of the list's own backstop poll.
+ * A turn emits one frame per write, in bursts (≥5 within ~25 ms when it settles). Long enough to
+ * hold a burst and the echo of the mark-read it triggers, short enough that the burst's last
+ * write (the spinner going off) shows well ahead of the list's own backstop poll.
  */
 const CHAT_SESSION_WINDOW_MS = 500;
 
 /**
- * The `chat_session_update` frames of one conversation: the first one invalidates at once (the
- * spinner, the unread badge and the title react within a round trip), the ones behind it share
- * one invalidation per window. Exported for its test.
+ * The `chat_session_update` frames of one conversation (`undefined`: a frame that cannot be read,
+ * every conversation): the first one refreshes at once (the spinner, the unread badge and the
+ * title react within a round trip), the ones behind it share one refresh per window. Exported for
+ * its test.
  */
 export function createChatSessionInvalidator(
   getQueryClient: () => QueryClient,
   delayMs = CHAT_SESSION_WINDOW_MS,
 ): KeyedThrottle<string | undefined> {
-  return createKeyedThrottle((sessionId) => invalidateChatSession(getQueryClient(), sessionId), {
+  return createKeyedThrottle((sessionId) => refreshChatSession(getQueryClient(), sessionId), {
     delayMs,
     leading: true,
   });
@@ -277,7 +275,10 @@ export function trackStreamGaps(
         gap = true;
         return;
       }
-      invalidateChatSession(qc, undefined, KEEP_IN_FLIGHT);
+      void qc.invalidateQueries(
+        { predicate: (q) => matchesChatSessionQuery(q.queryKey, undefined) },
+        KEEP_IN_FLIGHT,
+      );
       // A stream dropped in a loop would otherwise sweep the run caches at ~1 Hz.
       if (now - lastRunReconcileAt >= RUN_RECONCILE_MIN_INTERVAL_MS) {
         lastRunReconcileAt = now;
