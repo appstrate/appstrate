@@ -33,7 +33,7 @@ const entries: PublicTranscriptEntry[] = [
     id: "3",
     turn_id: "trn_1",
     kind: "step",
-    type: "log",
+    type: "retry",
     level: "info",
     data: { message: "lecture" },
   },

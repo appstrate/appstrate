@@ -40,7 +40,7 @@ const entries: PublicTranscriptEntry[] = [
     id: "5",
     turn_id: "trn_1",
     kind: "step",
-    type: "log",
+    type: "retry",
     level: "info",
     data: { message: "hello" },
   },
@@ -100,6 +100,59 @@ describe("TranscriptView", () => {
     expect(html).toContain("hello");
     expect(html).toContain('data-entry-id="5"');
     expect(html).toContain("bg-accent/60");
+  });
+
+  it("draws what the agent told its user whole, as its text, outside any group", () => {
+    const told: PublicTranscriptEntry[] = [
+      { id: "1", turn_id: "trn_1", kind: "step", type: "runtime_ready", level: "info", data: {} },
+      {
+        id: "2",
+        turn_id: "trn_1",
+        kind: "step",
+        type: "log",
+        level: "info",
+        data: { message: "Starting: **drafting** the speech.\nSecond line." },
+      },
+      {
+        id: "3",
+        turn_id: "trn_1",
+        kind: "step",
+        type: "log",
+        level: "error",
+        data: { message: "The source is down." },
+      },
+    ];
+    const blocks = transcriptBlocks(transcriptItems(told, [], { running: false }), { fold: true });
+    const view = (markdown?: (text: string) => React.ReactNode) => {
+      const log = (
+        <TranscriptView
+          blocks={blocks}
+          open={{}}
+          onOpenChange={() => {}}
+          running={false}
+          aria-label="Journal"
+        />
+      );
+      return renderToStaticMarkup(
+        <TranscriptTextContext value={{ t, locale: "en" }}>
+          {markdown ? (
+            <TranscriptMarkdownContext value={markdown}>{log}</TranscriptMarkdownContext>
+          ) : (
+            log
+          )}
+        </TranscriptTextContext>,
+      );
+    };
+    const plain = view();
+    // No group, no cut: both messages are on screen with nothing opened.
+    expect(plain).not.toContain("transcript.steps");
+    expect(plain).toContain("whitespace-pre-wrap");
+    expect(plain).toContain("Second line.");
+    expect(plain).toContain("The source is down.");
+    expect(plain).toContain("text-destructive");
+    expect(view((text) => <div data-markdown="">{text}</div>)).toContain(
+      '<div data-markdown="">Starting: **drafting** the speech.',
+    );
   });
 
   it("draws every line flat when nothing folds, with each line's actions", () => {

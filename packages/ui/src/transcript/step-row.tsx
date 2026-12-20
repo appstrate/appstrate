@@ -12,7 +12,6 @@ import {
   RefreshCwIcon,
   RepeatIcon,
   RocketIcon,
-  ScrollTextIcon,
   SettingsIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -40,7 +39,6 @@ const STEP_ICONS: Record<string, LucideIcon> = {
   reprompt: RepeatIcon,
   output: FileOutputIcon,
   file_published: FileUpIcon,
-  log: ScrollTextIcon,
   runtime_ready: RocketIcon,
 };
 
