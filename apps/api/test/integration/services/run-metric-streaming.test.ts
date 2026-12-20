@@ -24,7 +24,10 @@ import { eventData } from "../../helpers/sse.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedAgent, seedRun } from "../../helpers/seed.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
-import { persistRunEvent } from "../../../src/services/run-launcher/appstrate-event-sink.ts";
+import {
+  persistRunEvent,
+  runUsageSnapshot,
+} from "../../../src/services/run-launcher/appstrate-event-sink.ts";
 import {
   addSubscriber,
   removeSubscriber,
@@ -33,7 +36,9 @@ import {
 } from "../../../src/services/realtime.ts";
 import { _resetRunMetricBroadcasterForTests } from "../../../src/services/run-metric-broadcaster.ts";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
+import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { runs } from "@appstrate/db/schema";
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -84,8 +89,12 @@ describe("run_metric end-to-end (event write-through → SSE)", () => {
     } as RunEvent;
   }
 
-  /** Drive one metric through the ingestion write-through (ledger on). */
-  function persistMetric(e: RunEvent) {
+  /** One metric's writes as ingestion makes them: the usage on the run row, then the ledger. */
+  async function persistMetric(e: RunEvent) {
+    await db
+      .update(runs)
+      .set({ tokenUsage: runUsageSnapshot(e) })
+      .where(eq(runs.id, runId));
     return persistRunEvent(db, { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, runId, e, {
       writeLedger: true,
       modelSource: null,

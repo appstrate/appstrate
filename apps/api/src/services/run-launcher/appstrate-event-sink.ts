@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Run-event write-through — appends the run's transcript entries, snapshots token usage onto
- * the run row, and upserts the run's `llm_usage` runner row.
+ * Run-event write-through — appends the run's transcript entries and upserts the run's
+ * `llm_usage` runner row. It never writes the run row: the ingestion transaction does, once
+ * (`persistEventAndAdvance`), with the usage {@link runUsageSnapshot} reads from the event.
  *
  * A runner row's `cost_usd` is computed HERE, server-side, from the run's
  * kickoff rate snapshot (`runs.model_cost`) and the token counts the runner
  * reports — never from the `cost` the container reports; see
  * {@link resolveRunnerCost}.
  *
- * This module is the single writer of the `llm_usage` runner rows and the
- * single reader/writer of `runs.tokenUsage`.
+ * This module is the single writer of the `llm_usage` runner rows.
  */
 
 import type { RunEvent } from "@appstrate/afps-runtime/types";
@@ -23,7 +23,7 @@ import { recordLlmUsageReliably } from "../llm-usage-retry.ts";
 import { resolvePricingStatus } from "../pricing-provenance.ts";
 import { cumulativeCostUsd } from "../token-cost.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
-import { isServedByLlmProxy, updateRun } from "../state/runs.ts";
+import { isServedByLlmProxy } from "../state/runs.ts";
 import { appendTranscriptEntry, eventRejectedStep } from "../state/transcript.ts";
 import type { InferenceRoute } from "@appstrate/db/schema";
 import { logger } from "../../lib/logger.ts";
@@ -32,9 +32,17 @@ import type { TokenUsage } from "./types.ts";
 import { scheduleRunMetricBroadcast } from "../run-metric-broadcaster.ts";
 
 /**
+ * The running-total token usage a metric event leaves on `runs.token_usage`, replaced whole;
+ * null for any other event and for a metric without a readable usage.
+ */
+export function runUsageSnapshot(event: RunEvent): TokenUsage | null {
+  return readRunMetric(event)?.usage ?? null;
+}
+
+/**
  * Dispatch one {@link RunEvent} through the platform write-through table: a transcript entry is
  * appended (an invalid one is replaced by an `event_rejected` warning step), a metric feeds the
- * run's usage and ledger, any other event writes nothing. `executor` is a parameter so the
+ * run's ledger, any other event writes nothing. `executor` is a parameter so the
  * ingestion path can pass its transaction: the `runs.last_event_sequence` CAS and the write
  * commit together.
  */
@@ -87,15 +95,6 @@ export async function persistRunEvent(
   if (metric.tiersDropped)
     logger.warn("usage: malformed tier bands dropped", { runId, seam: "metric" });
 
-  // Token usage is a running-total snapshot on the run row.
-  if (usage) {
-    await updateRun(
-      scope,
-      runId,
-      { tokenUsage: usage as unknown as Record<string, unknown> },
-      executor,
-    );
-  }
   // Ledger row — only the ingestion path opts in. A runner write is never
   // retried asynchronously (a replay past settlement is refused): it throws
   // and aborts the ingestion transaction, so the sequence never advances

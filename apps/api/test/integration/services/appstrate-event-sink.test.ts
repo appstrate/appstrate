@@ -3,7 +3,7 @@
 /**
  * Tests for {@link persistRunEvent} — the stateless write-through used by
  * the ingestion hot path. Covers the transcript entries it appends (and
- * refuses), the `runs.tokenUsage` snapshot, and the `llm_usage` ledger
+ * refuses), the token usage it reads from a metric, and the `llm_usage` ledger
  * row (including the fail-closed `writeLedger` default).
  *
  * Incremental reduction belongs to the runtime’s `foldEvent`, covered by
@@ -19,6 +19,7 @@ import { seedAgent, seedRun } from "../../helpers/seed.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
   persistRunEvent,
+  runUsageSnapshot,
   writeRunnerLedgerRow,
 } from "../../../src/services/run-launcher/appstrate-event-sink.ts";
 import { logger } from "../../../src/lib/logger.ts";
@@ -177,7 +178,7 @@ describe("persistRunEvent", () => {
       .where(and(eq(llmUsage.runId, runId), eq(llmUsage.source, "runner")));
   }
 
-  it("appstrate.metric → single runner ledger row + tokenUsage snapshot when writeLedger is on", async () => {
+  it("appstrate.metric → single runner ledger row + no run-row write when writeLedger is on", async () => {
     // 300×3/1e6 + 125×15/1e6 = 0.0009 + 0.001875. The container's 0.003 differs
     // from that on purpose — it must not be what lands.
     await persistPlatformMetric({ input_tokens: 300, output_tokens: 125 }, 0.003);
@@ -188,19 +189,16 @@ describe("persistRunEvent", () => {
     expect(ledgerRows[0]!.inputTokens).toBe(300);
     expect(ledgerRows[0]!.outputTokens).toBe(125);
 
-    // runs.tokenUsage is a running-total snapshot (whole-object replace).
+    // The ingestion transaction writes the run row, once (`persistEventAndAdvance`).
     const [runRow] = await db.select().from(runs).where(eq(runs.id, runId));
-    expect(runRow?.tokenUsage).toMatchObject({
-      input_tokens: 300,
-      output_tokens: 125,
-    });
+    expect(runRow?.tokenUsage).toBeNull();
 
     // runs.cost is intentionally NOT asserted here — the metric branch schedules a
     // fire-and-forget run_metric broadcast that also refreshes runs.cost
     // (monotonic-max guarded) so a mid-run UI refresh sees the latest
     // value rather than null until finalize. That write race is covered
     // end-to-end by run-metric-broadcaster.test.ts; this test focuses on
-    // the synchronous ledger + tokenUsage write-through.
+    // the synchronous ledger write-through.
   });
 
   it("concurrent metric writes for the same run land at most one runner row (max wins)", async () => {
@@ -267,7 +265,7 @@ describe("persistRunEvent", () => {
 
   // Pins the FAIL-CLOSED default: a caller that never mentions `writeLedger`
   // must not touch the billing ledger — note the absent opts argument below.
-  it("writeLedger off (default) → metric event still writes tokenUsage but no ledger row", async () => {
+  it("writeLedger off (default) → a metric event writes no ledger row", async () => {
     await persist(
       event("appstrate.metric", {
         usage: { input_tokens: 10, output_tokens: 5 },
@@ -280,10 +278,13 @@ describe("persistRunEvent", () => {
       .from(llmUsage)
       .where(and(eq(llmUsage.runId, runId), eq(llmUsage.source, "runner")));
     expect(rows).toHaveLength(0);
+  });
 
-    // The token snapshot still lands on runs.tokenUsage even without ledger.
-    const [runRow] = await db.select().from(runs).where(eq(runs.id, runId));
-    expect(runRow?.tokenUsage).toMatchObject({ input_tokens: 10, output_tokens: 5 });
+  it("runUsageSnapshot reads a metric's usage, and nothing from another event", () => {
+    const usage = { input_tokens: 10, output_tokens: 5 };
+    expect(runUsageSnapshot(event("appstrate.metric", { usage }))).toEqual(usage);
+    expect(runUsageSnapshot(event("appstrate.metric", { cost: 0.5 }))).toBeNull();
+    expect(runUsageSnapshot(event("acme.other", { usage }))).toBeNull();
   });
 
   // Pricing provenance of the RUNNER row (issue #1025 §C). The container
@@ -603,16 +604,13 @@ describe("persistRunEvent", () => {
       // same snapshot forever (#1501).
       const warnSpy = spyOn(logger, "warn").mockImplementation(() => {});
       try {
-        await persistLedger(
-          event("appstrate.metric", {
-            usage: { input_tokens: "lots", output_tokens: 300 },
-            cost: 0.5,
-          }),
-          { modelSource: "org", modelCost: rates },
-        );
+        const metric = event("appstrate.metric", {
+          usage: { input_tokens: "lots", output_tokens: 300 },
+          cost: 0.5,
+        });
+        await persistLedger(metric, { modelSource: "org", modelCost: rates });
         expect(await runnerRow()).toBeUndefined();
-        const [runRow] = await db.select().from(runs).where(eq(runs.id, runId));
-        expect(runRow?.tokenUsage).toBeNull();
+        expect(runUsageSnapshot(metric)).toBeNull();
         expect(
           warnSpy.mock.calls.filter(([message]) => message.includes("malformed usage dropped")),
         ).toHaveLength(1);
@@ -624,21 +622,18 @@ describe("persistRunEvent", () => {
     it("malformed tier bands are dropped and logged, the counters kept", async () => {
       const warnSpy = spyOn(logger, "warn").mockImplementation(() => {});
       try {
-        await persistLedger(
-          event("appstrate.metric", {
-            usage: {
-              input_tokens: 900,
-              output_tokens: 300,
-              tiers: [{ input_tokens_above: 0, input_tokens: 900 }],
-            },
-          }),
-          { modelSource: "org", modelCost: rates },
-        );
+        const metric = event("appstrate.metric", {
+          usage: {
+            input_tokens: 900,
+            output_tokens: 300,
+            tiers: [{ input_tokens_above: 0, input_tokens: 900 }],
+          },
+        });
+        await persistLedger(metric, { modelSource: "org", modelCost: rates });
         const row = await runnerRow();
         expect(row!.inputTokens).toBe(900);
         expect(row!.outputTokens).toBe(300);
-        const [runRow] = await db.select().from(runs).where(eq(runs.id, runId));
-        expect(runRow?.tokenUsage).toEqual({ input_tokens: 900, output_tokens: 300 });
+        expect(runUsageSnapshot(metric)).toEqual({ input_tokens: 900, output_tokens: 300 });
         expect(
           warnSpy.mock.calls.filter(([message]) => message.includes("tier bands dropped")),
         ).toHaveLength(1);
