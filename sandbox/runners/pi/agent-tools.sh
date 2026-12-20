@@ -29,6 +29,8 @@
 # A venv is never externally-managed, its sys.path is rooted in its own site-packages (always
 # present), and its path follows whatever python3 the base image ships. It belongs to the user, so
 # `pip install` works without root.
+# The Firecracker guest runs a runner on a pool uid and loses the image's `ENV`: its rootfs chains
+# a venv per runner uid onto this one (`apps/api/src/modules/firecracker/scripts/Dockerfile.rootfs`).
 #
 # Common data libraries are baked into the venv:
 #   - openpyxl   Excel read/write: concrete demand from office-automation skills

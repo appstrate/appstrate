@@ -40,6 +40,12 @@ import {
 const SIDECAR_BIN = "/usr/local/bin/sidecar";
 /** Setuid wrapper the sidecar uses to spawn each integration runner under its own pool uid. */
 const RUNNER_EXEC_WRAPPER = "/usr/local/bin/appstrate-runner-exec";
+/**
+ * Where the rootfs keeps one Python venv per runner uid, named by the uid (Dockerfile.rootfs). The
+ * sidecar puts a `pi` runner on its own: the runner image's `ENV` does not reach an exported
+ * filesystem.
+ */
+const RUNNER_VENVS = "/opt/agent-venvs";
 const CONFIG_PATH = "/config/config.json";
 
 /**
@@ -202,6 +208,7 @@ export function sidecarLaunch(cfg: GuestConfig): {
       ...cfg.sidecar.env,
       APPSTRATE_RUNNER_EXEC: RUNNER_EXEC_WRAPPER,
       APPSTRATE_RUNNER_UIDS: GUEST_RUNNER_UIDS,
+      APPSTRATE_RUNNER_VENVS: RUNNER_VENVS,
       HOME: SIDECAR_HOME as string,
       TMPDIR: SIDECAR_TMPDIR as string,
     },

@@ -109,6 +109,25 @@ function parseRunnerUidPool(raw: string | undefined): RunnerUidPool | string {
 }
 
 /**
+ * What the `pi` runner image's `ENV` gives its container, for a runner the guest starts on `uid`:
+ * the Python venv first on `PATH` and named in `VIRTUAL_ENV`. An exported filesystem carries no
+ * image `ENV`, and the image's venv belongs to the container's one uid, so the guest rootfs keeps
+ * a venv per runner uid under `APPSTRATE_RUNNER_VENVS`, named by the uid (Dockerfile.rootfs).
+ * Empty for another runtime, as in docker (only the `pi` image carries a venv), and without the
+ * directory.
+ */
+function piRunnerPythonEnv(
+  runtime: string | undefined,
+  uid: number,
+  path: string | undefined,
+): Record<string, string> {
+  const venvs = process.env.APPSTRATE_RUNNER_VENVS;
+  if (runtime !== "pi" || !venvs) return {};
+  const venv = join(venvs, String(uid));
+  return { VIRTUAL_ENV: venv, PATH: [join(venv, "bin"), path].filter(Boolean).join(":") };
+}
+
+/**
  * Fail-closed gate on the only thing that makes a host subprocess a
  * boundary: the ability to land each runner on a uid of its own.
  *
@@ -529,6 +548,10 @@ export function createProcessIntegrationRuntimeAdapter({
         await ensurePlane();
       }
       const procEnv: Record<string, string> = { ...spec.spawnEnv };
+      Object.assign(
+        procEnv,
+        piRunnerPythonEnv(spec.manifest.server?.type, uid, procEnv.PATH ?? process.env.PATH),
+      );
       if (egress) {
         // Proxy routing for BOTH listener kinds (MITM + plain CONNECT).
         Object.assign(procEnv, buildProxyEnvBlock(egress.proxyUrl));
