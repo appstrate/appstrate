@@ -7,8 +7,9 @@
  * will drop to) and the rootfs Dockerfile (the passwd entries). A drift
  * would let the wrapper hand out a uid the firewall does not know, or one
  * without a passwd entry and private group (the wrapper refuses it) — so the
- * three are pinned together here, along with the group layout: a private
- * group per runner, `workspace` only through the wrapper's --workspace.
+ * three are pinned together here, along with the group layout (a private
+ * group per runner, `workspace` only through the wrapper's --workspace) and
+ * the Python venv the rootfs bakes for each pool uid.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -55,6 +56,16 @@ describe("runner uid pool contract", () => {
     expect(capture(dockerfile, upgGroup)).toBe(GUEST_RUNNER_UID_FIRST);
     expect(capture(dockerfile, upgUser)).toBe(GUEST_RUNNER_UID_FIRST);
     expect(dockerfile).toMatch(/chmod 700 "\/home\/runner\$i"/);
+  });
+
+  it("Dockerfile.rootfs bakes each pool uid a Python venv under the directory the supervisor names", () => {
+    // Its own loop: the count and the uid base are the pool's, and the path is the one the
+    // supervisor hands the sidecar as APPSTRATE_RUNNER_VENVS (pinned in guest-supervisor.test.ts).
+    const venvLoop = dockerfile.slice(dockerfile.indexOf("image_site="));
+    expect(capture(venvLoop, /for i in \$\(seq 0 (\d+)\)/)).toBe(GUEST_RUNNER_UID_COUNT - 1);
+    expect(capture(venvLoop, /uid="\$\(\((\d+) \+ i\)\)"/)).toBe(GUEST_RUNNER_UID_FIRST);
+    expect(venvLoop).toContain('venv="/opt/agent-venvs/$uid"');
+    expect(venvLoop).toMatch(/chmod 700 "\$venv"/);
   });
 
   it("Dockerfile.rootfs creates the workspace group", () => {

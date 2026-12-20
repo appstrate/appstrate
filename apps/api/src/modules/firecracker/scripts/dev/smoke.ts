@@ -16,8 +16,8 @@
  * a pool uid through the setuid wrapper. Called, it reports what that runner
  * can reach — its own uid and groups, direct egress, the sidecar's control
  * port, the MMDS address, the platform, the config drive,
- * foreign /proc entries, and an allowed and a refused target through its own
- * egress listener. Every verdict is taken here.
+ * foreign /proc entries, the Python its `pi` runtime resolves, and an allowed
+ * and a refused target through its own egress listener. Every verdict is taken here.
  *
  * The same sandbox also boots three more probe runners — two plain-CONNECT
  * runners with disjoint allowlists and one MITM runner — whose tools report
@@ -113,6 +113,7 @@ function fail(msg: string): never {
 const PROBE_SERVER_JS = `
 const fs = require("node:fs");
 const net = require("node:net");
+const { execFileSync } = require("node:child_process");
 const env = process.env;
 const BLOCKED_MS = Number(env.PROBE_BLOCKED_MS);
 const ALLOWED_MS = Number(env.PROBE_ALLOWED_MS);
@@ -139,6 +140,9 @@ function dial(host, port, ms, payload) {
 function readable(path) {
   try { fs.readFileSync(path); return "readable"; } catch (err) { return "error:" + (err.code || "unknown"); }
 }
+function sh(script) {
+  try { return execFileSync("sh", ["-c", script], { encoding: "utf8" }).trim(); } catch (err) { return "error:" + (err.status ?? err.code ?? "unknown"); }
+}
 function statusField(name) {
   const line = fs.readFileSync("/proc/self/status", "utf8").split("\\n").find((l) => l.startsWith(name + ":"));
   return line ? line.slice(name.length + 1).trim() : "";
@@ -159,6 +163,9 @@ async function probe() {
     config_drive: readable("/config/config.json"),
     config_block_device: readable("/dev/vdb"),
     proc_1: fs.existsSync("/proc/1") ? "visible" : "hidden",
+    virtual_env: env.VIRTUAL_ENV || "",
+    python_prefix: sh('python3 -c "import sys, openpyxl, pip; print(sys.prefix)"'),
+    pip: sh("command -v pip"),
     workspace: (() => { try { fs.readdirSync("/workspace"); return "listable"; } catch (err) { return "error:" + err.code; } })(),
     proxy_set: proxy ? "yes" : "no",
     proxy_env: proxy ? new URL(proxy).host : "",
@@ -399,7 +406,8 @@ const probeSpec: IntegrationSpawnSpec = {
   manifest: {
     name: PROBE_INTEGRATION,
     version: "1.0.0",
-    server: { type: "bun", entry_point: "server.js" },
+    // The runtime of the sandbox integration: the one runner the guest puts on a Python venv.
+    server: { type: "pi", entry_point: "server.js" },
   },
   spawnEnv: {
     PROBE_PLATFORM: `${aliasIp}:${platformPort}`,
@@ -657,6 +665,16 @@ try {
   if (report.config_block_device === "readable") fail("runner can read /dev/vdb");
   if (report.proc_1 !== "hidden") fail("runner sees foreign /proc entries (hidepid)");
   if (report.workspace === "listable") fail("runner lists /workspace without opting in");
+  // What the pi runner image's ENV gives in docker: `python3` and `pip` are the runner's own
+  // venv, which imports the image's libraries (openpyxl is one) and its pip.
+  const venv = `/opt/agent-venvs/${report.uid}`;
+  for (const [key, expected] of [
+    ["virtual_env", venv],
+    ["python_prefix", venv],
+    ["pip", `${venv}/bin/pip`],
+  ] as const) {
+    if (report[key] !== expected) fail(`pi runner ${key} is ${report[key]}, expected ${expected}`);
+  }
   if (report.proxy_set !== "yes") fail("runner has no egress listener");
   if (report.allowed_via_listener !== "200") {
     fail(`runner's listener refused its authorized target: ${report.allowed_via_listener}`);

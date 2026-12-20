@@ -82,6 +82,50 @@ RUN apk add --no-cache nftables setpriv nodejs python3 libstdc++ libgcc openssl 
       && chmod 700 "/home/runner$i" || exit 1; \
     done
 
+# A `pi` runner's Python. The runner image puts its venv (`/opt/agent-venv`, see
+# sandbox/runners/pi/agent-tools.sh) first on PATH through an `ENV` line and gives it to the one
+# uid its container runs on. Neither reaches the guest: an exported filesystem carries no `ENV`,
+# and a runner here is a pool uid, which does not own that venv. So each pool uid gets a venv of
+# its own at /opt/agent-venvs/<uid>, owner-only like its home: `python3` there is the system
+# interpreter, a `.pth` line appends the image venv's site-packages (its libraries and pip
+# import from it, read-only), and `pip install` writes into the runner's own venv, which comes
+# first on `sys.path`. The image venv's `pip` script cannot serve (its shebang names the image
+# venv's interpreter), so each venv carries a `pip` that runs the module on its own interpreter.
+# The supervisor names the directory to the sidecar (APPSTRATE_RUNNER_VENVS), which puts a `pi`
+# runner on its uid's venv. The build ends on a self-test as a pool uid, under the PATH init.sh
+# exports: `python3` and `pip` are its venv's, the image libraries are on `sys.path`, pip imports,
+# its own site-packages is writable, the image venv and a sibling's venv are not.
+RUN <<'SH'
+set -eu
+purelib='import sysconfig; print(sysconfig.get_path("purelib"))'
+image_site="$(/opt/agent-venv/bin/python3 -c "$purelib")"
+for i in $(seq 0 63); do
+  uid="$((1100 + i))"
+  venv="/opt/agent-venvs/$uid"
+  /usr/bin/python3 -m venv --without-pip "$venv"
+  echo "$image_site" > "$("$venv/bin/python3" -c "$purelib")/agent-venv.pth"
+  printf '#!/bin/sh\nexec "$(dirname "$0")/python3" -m pip "$@"\n' > "$venv/bin/pip"
+  chmod 755 "$venv/bin/pip"
+  ln -s pip "$venv/bin/pip3"
+  chown -R "$uid:$uid" "$venv"
+  chmod 700 "$venv"
+done
+setpriv --reuid 1100 --regid 1100 --clear-groups \
+  env HOME=/home/runner0 VIRTUAL_ENV=/opt/agent-venvs/1100 IMAGE_SITE="$image_site" \
+  PATH=/opt/agent-venvs/1100/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  sh -eu -c '
+    test "$(command -v pip)" = /opt/agent-venvs/1100/bin/pip
+    python3 -c "
+import os, sys, sysconfig, pip
+assert sys.prefix == os.environ[\"VIRTUAL_ENV\"], sys.prefix
+assert os.environ[\"IMAGE_SITE\"] in sys.path, sys.path
+assert os.access(sysconfig.get_path(\"purelib\"), os.W_OK)
+assert not os.access(os.environ[\"IMAGE_SITE\"], os.W_OK)
+assert not os.access(\"/opt/agent-venvs/1101\", os.X_OK)
+"
+  '
+SH
+
 # `server.type: "uv"` runners (uvx alongside, same as the docker runner).
 COPY --from=uv /uv /uvx /usr/local/bin/
 

@@ -65,12 +65,13 @@ describe("guest supervisor", () => {
     ).toBe(true);
   });
 
-  it("hands the sidecar its launch env plus the runner wrapper and pool", () => {
+  it("hands the sidecar its launch env plus the runner wrapper, pool and Python venvs", () => {
     expect(sidecarLaunch(CONFIG).env).toEqual({
       PORT: "8080",
       RUN_TOKEN: "t",
       APPSTRATE_RUNNER_EXEC: "/usr/local/bin/appstrate-runner-exec",
       APPSTRATE_RUNNER_UIDS: GUEST_RUNNER_UIDS,
+      APPSTRATE_RUNNER_VENVS: "/opt/agent-venvs",
       HOME: "/run/appstrate-sidecar/home",
       TMPDIR: "/run/appstrate-sidecar/tmp",
     });

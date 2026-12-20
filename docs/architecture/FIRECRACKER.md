@@ -581,6 +581,15 @@ and its start fails.
    setgid file and that no file carries a capability. One uid per runner lets the sidecar attribute
    every loopback connection to one runner and keeps each runner's HOME,
    files and `/proc/<pid>/environ` out of its siblings' reach.
+   A `pi` runner (the sandbox integration's runtime) also needs the Python
+   venv its image gives a container through `ENV`, which an exported
+   filesystem does not carry, and which the image's one uid owns: the rootfs
+   bakes a venv per pool uid at `/opt/agent-venvs/<uid>`, owner-only, whose
+   interpreter imports the image venv's libraries and pip read-only and
+   installs into itself. The supervisor names that directory to the sidecar
+   as `APPSTRATE_RUNNER_VENVS`, and the process adapter puts a `pi` runner's
+   own venv first on its `PATH` and in `VIRTUAL_ENV`. The image build tests
+   one as a pool uid.
 4. The sidecar ends — its own lifetime deadline, a crash, or a stop — and the
    supervisor powers off (`reboot=k` → VMM exit). A stop arrives as the host's
    `SendCtrlAltDel`, which the guest routes to the supervisor as `SIGINT`

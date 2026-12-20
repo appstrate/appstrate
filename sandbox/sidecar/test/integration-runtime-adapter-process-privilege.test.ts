@@ -53,6 +53,19 @@ function localSpec(): IntegrationSpawnSpec {
   } as IntegrationSpawnSpec;
 }
 
+/** The JSON a runner wrote to `path` before exiting, waited for up to 2 s. */
+async function readDump<T>(path: string): Promise<T> {
+  const deadline = Date.now() + 2_000;
+  for (;;) {
+    try {
+      return JSON.parse(await readFile(path, "utf8")) as T;
+    } catch {
+      if (Date.now() > deadline) throw new Error(`runner never flushed its dump at ${path}`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+}
+
 describe("process adapter — privilege-drop gate", () => {
   let bundleRoot: string;
   let previousRunnerExec: string | undefined;
@@ -222,18 +235,7 @@ describe("process adapter — privilege-drop gate", () => {
       // called by the MCP Client during `connect`).
       await spawned.transport.start();
 
-      const deadline = Date.now() + 2_000;
-      type Dump = { argv: string[]; marker?: string; uid?: string };
-      let parsed: Dump | null = null;
-      for (;;) {
-        try {
-          parsed = JSON.parse(await readFile(dump, "utf8")) as Dump;
-          break;
-        } catch {
-          if (Date.now() > deadline) throw new Error("runner never flushed its argv dump");
-          await new Promise((r) => setTimeout(r, 10));
-        }
-      }
+      const parsed = await readDump<{ argv: string[]; marker?: string; uid?: string }>(dump);
       // Compare on the bundle-relative tail: macOS resolves the tmpdir
       // through its `/private` symlink, so the absolute paths differ by
       // prefix even when they name the same file.
@@ -245,6 +247,57 @@ describe("process adapter — privilege-drop gate", () => {
       await spawned.transport.close().catch(() => {});
       await adapter.shutdown();
     } finally {
+      await wrapper.restore();
+    }
+  });
+
+  it("puts a pi runner on its own uid's Python venv, and no other runtime", async () => {
+    // The pi runner image's `ENV` (venv first on PATH, VIRTUAL_ENV) does not reach a guest
+    // runner: without this the sandbox's `python3` is the system one, with none of the image's
+    // libraries, and `pip install` is refused as externally managed.
+    const wrapper = await installPassthroughRunnerExec();
+    const previousVenvs = process.env.APPSTRATE_RUNNER_VENVS;
+    process.env.APPSTRATE_RUNNER_VENVS = "/opt/agent-venvs";
+    const adapter = createHermeticProcessAdapter();
+    await adapter.prepare("run-venv");
+    type EnvDump = { venv?: string; path?: string };
+    const runnerEnv = async (runtime: "pi" | "bun"): Promise<EnvDump> => {
+      const dump = join(bundleRoot, `${runtime}-env.json`);
+      await writeFile(
+        join(bundleRoot, `${runtime}.ts`),
+        `import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(dump)}, JSON.stringify({venv: process.env.VIRTUAL_ENV, path: process.env.PATH})); process.exit(0);\n`,
+      );
+      const spec = localSpec();
+      const spawned = await adapter.spawn({
+        runId: "run-venv",
+        spec: {
+          ...spec,
+          integrationId: `@orga/${runtime}-runner`,
+          manifest: { ...spec.manifest, server: { type: runtime, entry_point: `${runtime}.ts` } },
+        } as IntegrationSpawnSpec,
+        bundleRoot,
+        egress: null,
+        workspaceHandle: null,
+        onStderrLine: () => {},
+      });
+      await spawned.transport.start();
+      const env = await readDump<EnvDump>(dump);
+      await spawned.transport.close().catch(() => {});
+      return env;
+    };
+
+    try {
+      // One uid per spawn, in pool order: the pi runner takes the first.
+      const venv = `/opt/agent-venvs/${FIXTURE_RUNNER_UIDS.first}`;
+      expect(await runnerEnv("pi")).toEqual({
+        venv,
+        path: `${venv}/bin:${process.env.PATH}`,
+      });
+      expect(await runnerEnv("bun")).toEqual({ path: process.env.PATH });
+      await adapter.shutdown();
+    } finally {
+      if (previousVenvs === undefined) delete process.env.APPSTRATE_RUNNER_VENVS;
+      else process.env.APPSTRATE_RUNNER_VENVS = previousVenvs;
       await wrapper.restore();
     }
   });
