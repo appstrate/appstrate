@@ -127,8 +127,6 @@ export function useRunStatus(
     // below needs to know whether anything else will ever report on this run.
     // NOTE this says the tail is OPENABLE, not that it ever opened — see the
     // `onRefused` fallback for the case where the connection never lands.
-    // A terminal `initialStatus` opts out: nothing more will be emitted, and
-    // the one-shot read below then owns the produced-file read.
     const sseUrl = buildRunSseUrl({
       runId,
       orgId,
@@ -140,10 +138,6 @@ export function useRunStatus(
       hasSseContext: !!sseUrl,
     });
 
-    /**
-     * Read the authoritative produced-file set. The files are unioned into
-     * whatever is already there, so a failure leaves the line as it was.
-     */
     const readProducedFiles = async (): Promise<void> => {
       if (!readsFiles) return;
       try {
@@ -178,9 +172,8 @@ export function useRunStatus(
           setDuration((prev) => prev ?? run.duration ?? undefined);
         if (run.error) setError((prev) => prev ?? run.error ?? undefined);
         // No live tail will ever open (missing org/space context, or the
-        // line mounted on an already-terminal status): this read is the last
-        // word on a terminal run, so it also fires the produced-file read.
-        // With a tail, the `run_update` snapshot below fires it instead.
+        // line mounted on an already-terminal status):
+        // this read is the last word on a terminal run.
         if (!willTail && isTerminalRunStatus(run.status)) await readProducedFiles();
       } catch {
         // ignore — SSE remains the source of truth
@@ -215,7 +208,6 @@ export function useRunStatus(
       if (update.error) setError(update.error);
       if (isTerminalRunStatus(update.status) && !swept) {
         swept = true;
-        // The authoritative produced-file read, then the tail ends.
         void (async () => {
           try {
             if (!cancelled) await readProducedFiles();
@@ -233,8 +225,8 @@ export function useRunStatus(
       // The tail was OPENABLE, not necessarily OPEN. A refusal the server would
       // repeat (a 401, a 403, a proxy answering something other than an event
       // stream) ends it for good: no `run_update` will ever arrive, and the
-      // one-shot run read declined the produced-file read precisely because
-      // `willTail` was true — so without this the line keeps an empty
+      // one-shot run read declined the produced-file read precisely
+      // because `willTail` was true — so without this the line keeps an empty
       // `producedFiles` FOREVER.
       onRefused: () => {
         if (!cancelled) void readProducedFiles();
