@@ -333,10 +333,10 @@ export function renderRunnerUnit(config: RunnerConfig): string {
     } else {
       socketDirLines.push(
         "# UDS transport: custom socket dir — pre-created OUTSIDE the sandbox",
-        "# (`+` prefix; ReadWritePaths on a missing dir is a no-op and the daemon",
-        "# cannot mkdir a parent under ProtectSystem=strict), then carved writable.",
+        "# (`+` prefix: the daemon cannot mkdir a parent under ProtectSystem=strict),",
+        "# then carved writable. `-` on the path: see the /run/netns carve-out.",
         `ExecStartPre=+/bin/mkdir -p ${socketDir}`,
-        `ReadWritePaths=${socketDir}`,
+        `ReadWritePaths=-${socketDir}`,
       );
     }
   }
@@ -359,7 +359,7 @@ export function renderRunnerUnit(config: RunnerConfig): string {
     "User=root",
     // `+` runs OUTSIDE the sandbox (privileged, ignores ProtectSystem): pre-create
     // /run/netns so the boot net-probe's `ip netns add` has a writable parent on a
-    // host where `ip netns` has never run (ReadWritePaths on a missing dir is a no-op).
+    // host where `ip netns` has never run — /run is a tmpfs, so after every reboot.
     "ExecStartPre=+/bin/mkdir -p /run/netns",
     `ExecStart=${RUNNER_BIN_PATH}`,
     `EnvironmentFile=${RUNNER_ENV_PATH}`,
@@ -386,7 +386,13 @@ export function renderRunnerUnit(config: RunnerConfig): string {
     // ProtectSystem=strict also makes /run read-only, but the boot net-probe's
     // `ip netns add` writes under /run/netns — carve just that path writable
     // (paired with the ExecStartPre above that guarantees the dir exists).
-    "ReadWritePaths=/run/netns",
+    // The `-` is load-bearing: systemd sets up the mount namespace for EVERY
+    // Exec* process, the `+` ExecStartPre included, and without `-` a missing
+    // path fails that setup (status 226/NAMESPACE) — so the mkdir that would
+    // create the dir never runs, and after a reboot the unit crash-loops into
+    // `failed`. With `-` the mkdir's namespace skips the absent path, and
+    // ExecStart's, set up after it, finds the dir and carves it writable.
+    "ReadWritePaths=-/run/netns",
     ...socketDirLines,
     "ProtectHome=true",
     "ProtectClock=true",

@@ -633,7 +633,11 @@ describe("renderRunnerUnit", () => {
     // writable /tmp is required or boundary creation fails EROFS under ProtectSystem.
     expect(unit).toContain("PrivateTmp=true");
     // /run/netns writable + pre-created for the boot net-probe's `ip netns add`.
-    expect(unit).toContain("ReadWritePaths=/run/netns");
+    // The `-` lets the unit start when /run/netns is absent (every reboot):
+    // without it systemd 255 fails the mount namespace of the `+` mkdir itself
+    // with 226/NAMESPACE before that mkdir can create the dir.
+    expect(unit).toContain("ReadWritePaths=-/run/netns");
+    expect(unit).not.toContain("ReadWritePaths=/run/netns");
     expect(unit).toContain("ExecStartPre=+/bin/mkdir -p /run/netns");
     expect(unit).toContain("WorkingDirectory=/srv/runner");
     // cgroup-v2 delegation for the jailer's per-VM appstrate-fc slices.
@@ -674,11 +678,12 @@ describe("renderRunnerUnit", () => {
 
   it("UDS at a custom parent dir: pre-creates it (privileged) and carves it writable", () => {
     const unit = renderRunnerUnit({ ...config, socketPath: "/srv/sockets/runner.sock" });
-    // ReadWritePaths on a missing dir is a no-op and the sandboxed daemon
-    // cannot mkdir it under ProtectSystem=strict — the `+` ExecStartPre is
-    // what guarantees the dir exists on a fresh host.
+    // The sandboxed daemon cannot mkdir it under ProtectSystem=strict — the `+`
+    // ExecStartPre is what guarantees the dir exists on a fresh host, and the
+    // `-` keeps a missing dir from failing that ExecStartPre's own namespace.
     expect(unit).toContain("ExecStartPre=+/bin/mkdir -p /srv/sockets");
-    expect(unit).toContain("ReadWritePaths=/srv/sockets");
+    expect(unit).toContain("ReadWritePaths=-/srv/sockets");
+    expect(unit).not.toContain("ReadWritePaths=/srv/sockets");
     expect(unit).not.toContain("RuntimeDirectory=");
     expect(unit).not.toContain("RuntimeDirectoryMode=");
   });
