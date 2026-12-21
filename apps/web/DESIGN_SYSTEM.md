@@ -437,9 +437,10 @@ only the open tab's panel.
    `HealthIssueBadge`), with a link to where it is fixed or read. A cancelled run
    is a neutral one (« Run annulé »: who stopped it as the platform records it,
    and when), never a fact among the Exécution facts.
-   A card known only after the page is drawn (« Runs enfants », read off the transcript) comes
+   A card known only after the page is drawn (« Runs lancés », read off the transcript) comes
    last at every width, so its arrival moves nothing: it closes the left column from `xl`, the
-   page below. No skeleton stands for it: most runs launch none.
+   page below. The page skeleton holds no place for it; once the transcript is read, it shows
+   one row per recorded launch while its list loads.
    **A run served by another model than the one chosen** is told after the launch, never as
    a band (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's
    overview (the chosen model, the one that served, a link to the agent's model setting),

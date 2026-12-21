@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CornerLeftUp } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api, type components } from "../../api/client";
+import { useRunAgentName } from "../../hooks/use-run-agent-name";
 import { useRunPageHref } from "../../hooks/use-run-page-href";
 import { useCurrentOrgId } from "../../hooks/use-scope";
 import { runKeys } from "../../lib/query-keys";
@@ -35,23 +36,33 @@ export function RunParentLink({ run }: { run: EnrichedRun }) {
         parentId ? qc.getQueryData<Run>(runKeys.detail(orgId, run.spaceId, parentId)) : undefined,
     },
   );
-  if (isQueryInFlight(query)) return <SkeletonLine className="w-32 text-xs" />;
+  if (isQueryInFlight(query)) return <SkeletonLine className="w-52 max-w-full text-xs" />;
   if (!query.data) return null;
-  return <ParentLink parent={query.data} />;
+  return <ParentLink parent={query.data} elsewhere={query.data.spaceId !== run.spaceId} />;
 }
 
-function ParentLink({ parent }: { parent: Run }) {
+function ParentLink({
+  parent,
+  elsewhere,
+}: {
+  parent: Run;
+  /** It ran in another space than the run it launched. */
+  elsewhere: boolean;
+}) {
   const { t } = useTranslation("agents");
   const href = useRunPageHref(parent);
+  const agentName = useRunAgentName({ spanning: elsewhere });
   if (!href) return null;
+  const label = t("runs.parentRun", { agent: agentName(parent), number: parent.runNumber });
   return (
     <Link
       to={href}
       state={{ runNumber: parent.runNumber }}
-      className="text-muted-foreground hover:text-foreground inline-flex shrink-0 items-center gap-1 text-xs"
+      title={label}
+      className="text-muted-foreground hover:text-foreground inline-flex max-w-full min-w-0 items-center gap-1 text-xs"
     >
-      <CornerLeftUp size={12} aria-hidden />
-      {t("runs.parentRun", { number: parent.runNumber })}
+      <CornerLeftUp size={12} className="shrink-0" aria-hidden />
+      <span className="truncate">{label}</span>
     </Link>
   );
 }

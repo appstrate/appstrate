@@ -12,7 +12,8 @@
  *   warning or an error stays in view, a line of its own;
  * - per-turn token counts are not items: the `turn_end` step closing a chat turn is the chat's
  *   footer, never a line;
- * - a `run_launched` step is no line either: it gives the call that launched the run its run.
+ * - a `run_launched` step is no line either: it gives the call that launched the run its run, and
+ *   a step telling runs ended gives that call how its run ended.
  *
  * A filter or a search in force folds nothing: the reader is looking for lines.
  */
@@ -24,6 +25,7 @@ import {
   type RunLaunchedStepData,
 } from "@appstrate/core/transcript";
 import { MODEL_ERROR_CATEGORIES } from "@appstrate/core/model-error";
+import type { TerminalRunStatus } from "@appstrate/core/run-status";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { LiveTranscriptMessage } from "./transcript-state.ts";
 import {
@@ -39,7 +41,7 @@ import {
   type ToolResponsePart,
 } from "./tool-presentation.ts";
 import { reasoningSaysMore, reasoningTitle } from "./reasoning-title.ts";
-import { isRunCall } from "./run-call.ts";
+import { isRunCall, isTerminalRunStatus } from "./run-call.ts";
 import type { TranscriptTranslate } from "./transcript-text.ts";
 
 type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
@@ -90,6 +92,8 @@ export interface ToolCallItem {
   response?: ToolResponsePart;
   /** The run the call launched, as the platform recorded it at launch (a `run_launched` step). */
   launched?: RunLaunchedStepData;
+  /** How that run ended, when a later step told the model ({@link endedRuns}). */
+  runEnded?: TerminalRunStatus;
   state: ToolCallState;
   live: boolean;
 }
@@ -147,6 +151,24 @@ function partialArguments(content: string): unknown {
 }
 
 /**
+ * The runs a step told the model ended (`{ id, packageId, status }` each), the same in a run
+ * (`child_run_ended`) and in a conversation (the `reprompt` that opened a turn for them);
+ * `undefined` for any other step.
+ */
+function endedRuns(step: StepEntry): Record<string, unknown>[] | undefined {
+  const data = asRecordOrNull(step.data);
+  const tells =
+    step.type === "child_run_ended" || (step.type === "reprompt" && data?.reason === "runs_ended");
+  if (!tells) return undefined;
+  return Array.isArray(data?.runs)
+    ? data.runs.flatMap((run) => {
+        const record = asRecordOrNull(run);
+        return record ? [record] : [];
+      })
+    : [];
+}
+
+/**
  * The items of a transcript, in order: the stored entries, then the messages in progress.
  * `running`: the transcript still grows, so a call without its response is still running.
  */
@@ -158,11 +180,15 @@ export function transcriptItems(
   const responses = new Map<string, { part: ToolResponsePart; entryId: string }>();
   const calls = new Set<string>();
   const launches = new Map<string, RunLaunchedStepData>();
+  const ends = new Map<unknown, TerminalRunStatus>();
   for (const entry of entries) {
     if (entry.kind === "step") {
       const launch =
         entry.type === "run_launched" ? runLaunchedStepDataSchema.safeParse(entry.data) : null;
       if (launch?.success) launches.set(launch.data.tool_call_id, launch.data);
+      for (const { id, status } of endedRuns(entry) ?? []) {
+        if (typeof status === "string" && isTerminalRunStatus(status)) ends.set(id, status);
+      }
       continue;
     }
     if (entry.role === "tool") {
@@ -180,6 +206,7 @@ export function transcriptItems(
   ): ToolCallItem => {
     const answered = responses.get(call.id);
     const launched = launches.get(call.id);
+    const runEnded = launched && ends.get(launched.runId);
     const presentation = answered?.part.presentation ?? call.presentation;
     return {
       kind: "tool",
@@ -193,6 +220,7 @@ export function transcriptItems(
       lookup: call.lookup === true,
       ...(answered ? { response: answered.part } : {}),
       ...(launched ? { launched } : {}),
+      ...(runEnded ? { runEnded } : {}),
       state: callState(answered?.part, running),
       live: isLive,
     };
@@ -537,13 +565,14 @@ const STEP_LABEL_KEYS: Record<string, string> = {
   child_run_ended: "transcript.step.child_run_ended",
 };
 
-/** The runs a step says ended: each agent (or run id) with its status, as the run reads. */
-function endedRunsText(runs: unknown, t: TranscriptTranslate): string | undefined {
-  if (!Array.isArray(runs)) return undefined;
+/** Each run that ended, its agent (or its id) with its status, as the run reads. */
+function endedRunsText(
+  runs: readonly Record<string, unknown>[],
+  t: TranscriptTranslate,
+): string | undefined {
   const lines = runs.flatMap((run) => {
-    const record = asRecordOrNull(run);
-    const name = stringOf(record?.packageId) ?? stringOf(record?.id);
-    const status = stringOf(record?.status);
+    const name = stringOf(run.packageId) ?? stringOf(run.id);
+    const status = stringOf(run.status);
     if (!name) return [];
     return [status ? `${name} · ${t(`run.status.${status}`)}` : name];
   });
@@ -563,16 +592,14 @@ export function stepText(
   // deadline cut carries `deadline_ms` alone.
   const deadlineCut =
     step.type === "deadline" && data.deadline_ms !== undefined && data.fraction === undefined;
-  const runsEnded = step.type === "reprompt" && data.reason === "runs_ended";
+  const ended = endedRuns(step);
   const label = t(
     deadlineCut
       ? "transcript.step.deadline_cut"
-      : runsEnded
+      : ended && step.type === "reprompt"
         ? "transcript.step.runs_ended"
         : (STEP_LABEL_KEYS[step.type] ?? "transcript.step.other"),
-    step.type === "child_run_ended"
-      ? { count: Array.isArray(data.runs) ? data.runs.length : 1 }
-      : undefined,
+    step.type === "child_run_ended" ? { count: ended?.length || 1 } : undefined,
   );
   let detail: string | undefined;
   switch (step.type) {
@@ -589,18 +616,13 @@ export function stepText(
       detail = category && message ? `${category} · ${message}` : (message ?? category);
       break;
     }
-    case "child_run_ended":
-      detail = endedRunsText(data.runs, t);
-      break;
     case "compaction":
     case "output":
     case "runtime_ready":
       detail = undefined;
       break;
     default:
-      detail = runsEnded
-        ? endedRunsText(data.runs, t)
-        : (stringOf(data.message) ?? stringOf(data.code));
+      detail = ended ? endedRunsText(ended, t) : (stringOf(data.message) ?? stringOf(data.code));
   }
   return detail ? { label, detail } : { label };
 }

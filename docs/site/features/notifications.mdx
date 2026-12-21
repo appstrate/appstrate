@@ -18,7 +18,7 @@ The feed holds what needs the recipient's attention, decided when the notificati
 
 An `agent_message` payload carries the `packageId`, the `title` and the `message` the agent wrote, and its `runId` is the run that sent it. The `notify` call of an inline agent's run is refused. An agent has `notify` only when its manifest selects it under `integrations_configuration["@appstrate/platform"].tools`; it is not one of the integration's default tools. The message is not instant: the bell shows it at its next refresh, which happens when the run ends, when the live connection reconnects, and every five minutes. Opening the run reads it, like a `run_failed`.
 
-A scheduled run that is refused before it starts (a missing package, a connection that no longer resolves) is a `failed` run like any other, and is notified. A run that succeeds or is cancelled is not notified: it is only unread (below). Runs of an inline agent are never notified, since their result is already in front of the caller.
+A scheduled run that is refused before it starts (a missing package, a connection that no longer resolves) is a `failed` run like any other, and is notified. A run that succeeds or is cancelled is not notified: it is only unread (below). Runs of an inline agent are never notified, since their result is already in front of the caller; nor are the runs a chat conversation launched, which shows their result, nor [child runs](/features/tools#child-runs), whose end is told to the run that launched them.
 
 ```bash
 # Newest first, unread only, 20 per page
@@ -41,7 +41,7 @@ There is no dedicated notification stream. The web app re-reads the feed when a 
 
 ## Unread runs
 
-Every finished run, notified or not, becomes **unread** for its recipients (the same people as above) when it reaches a terminal status (`success`, `failed`, `timeout` or `cancelled`). Runs of an inline agent are never unread. Opening a run reads it, and reads its notification too when it had one; reading a notification in the feed leaves the run unread.
+A finished run, notified or not, becomes **unread** for its recipients (the same people as above) when it reaches a terminal status (`success`, `failed`, `timeout` or `cancelled`). Runs of an inline agent, runs launched from a chat conversation and [child runs](/features/tools#child-runs) are never unread. Opening a run reads it, and reads its notification too when it had one; reading a notification in the feed leaves the run unread.
 
 That state is served with the runs, computed for the caller:
 

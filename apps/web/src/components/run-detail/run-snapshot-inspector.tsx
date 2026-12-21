@@ -159,7 +159,7 @@ export function RunSnapshotInspector({
           </div>
         )}
         <RunWarnings run={run} modelFallback={modelFallback} />
-        {/* The child runs arrive after the page: last at every width, they move nothing. From `xl`
+        {/* The launched runs arrive after the page: last at every width, they move nothing. From `xl`
             they close the left column, the right one spanning both rows. */}
         <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)] xl:grid-rows-[auto_1fr] xl:gap-y-0">
           <div className="grid min-w-0 content-start gap-6 lg:grid-cols-2">

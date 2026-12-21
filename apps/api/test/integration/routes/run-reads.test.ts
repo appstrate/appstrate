@@ -819,6 +819,39 @@ describe("Run read state (per-recipient)", () => {
       expect(await notificationsOf(outside.id)).toHaveLength(1);
       expect(await unreadCount(authHeaders(ctx))).toBe(1);
     });
+
+    it("creates no row and no notification for a child run: its tree's root is what is told", async () => {
+      const root = await seedFinishedRun({
+        agentName: "lead",
+        actor: { userId: ctx.user.id },
+        status: "failed",
+      });
+      const launched = (over: Partial<Parameters<typeof seedRun>[0]>) =>
+        seedRun({
+          packageId: root.packageId!,
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          userId: ctx.user.id,
+          originRunId: root.id,
+          ...over,
+        });
+      for (const status of ["success", "failed", "timeout"] as const) {
+        const child = await launched({ status, rootRunId: root.id });
+        await recordRunFinished(scope(), child.id);
+        expect(await rowsOf(child.id)).toHaveLength(0);
+        expect(await notificationsOf(child.id)).toHaveLength(0);
+      }
+      expect(await rowsOf(root.id)).toHaveLength(1);
+      expect(await notificationsOf(root.id)).toHaveLength(1);
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([root.id]);
+      expect(await bellCount(authHeaders(ctx))).toBe(1);
+
+      // Launched by a run through the MCP server: it belongs to no tree, and nobody else is told.
+      const viaMcp = await launched({ status: "failed" });
+      await recordRunFinished(scope(), viaMcp.id);
+      expect(await rowsOf(viaMcp.id)).toHaveLength(1);
+      expect(await notificationsOf(viaMcp.id)).toHaveLength(1);
+    });
   });
 
   // ─── end-user recipient mark path (polymorphic actorMatch) ──

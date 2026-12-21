@@ -63,15 +63,18 @@ export interface RunCall {
 
 /**
  * The run `item` launched, or `null` for a call that launched none. The response, once there, is
- * what the call says of its run; before it, the platform's record of the launch names the run.
+ * what the call says of its run; before it, the platform's record of the launch names the run. An
+ * end the transcript told later (`ToolCallItem.runEnded`) outlives a launch's stored `pending`.
  */
 export function runCallOf(item: ToolCallItem): RunCall | null {
   const launch = isRunLaunchCall(item.name, item.arguments);
-  const { response, launched } = item;
+  const { response, launched, runEnded } = item;
   if (!launch && !launched) return null;
-  // A run resource names the run of a launch only: a read returning one is not that run.
-  const resource = launch && response && !response.is_error ? runResource(response.response) : null;
-  const runId = (typeof resource?.id === "string" ? resource.id : null) ?? launched?.runId ?? null;
+  // A failed run is an error response carrying that run. Where the platform recorded the launch, a
+  // response naming another run says nothing of this one.
+  const named = response ? runResource(response.response) : null;
+  const resource = launched && named?.id !== launched.runId ? null : named;
+  const runId = launched?.runId ?? (typeof resource?.id === "string" ? resource.id : null);
   if (!runId) {
     if (!response) return { runId: null, launchFailed: false };
     return item.state !== "success" ? { runId: null, launchFailed: true } : null;
@@ -80,20 +83,18 @@ export function runCallOf(item: ToolCallItem): RunCall | null {
     // Only the launch's record names the run yet.
     return {
       runId,
+      ...(runEnded ? { status: runEnded } : {}),
       spaceId: launched?.spaceId,
       packageId: launched?.packageId,
       launchFailed: false,
     };
   }
-  const fromResource = resource?.id === runId;
-  const status = fromResource && typeof resource.status === "string" ? resource.status : undefined;
+  const status = runEnded ?? (typeof resource?.status === "string" ? resource.status : undefined);
   const spaceId =
     response.acted_space_ids?.[response.acted_space_ids.length - 1] ??
-    (fromResource && typeof resource.spaceId === "string" ? resource.spaceId : launched?.spaceId);
+    (typeof resource?.spaceId === "string" ? resource.spaceId : launched?.spaceId);
   const packageId =
-    fromResource && typeof resource.packageId === "string"
-      ? resource.packageId
-      : launched?.packageId;
+    typeof resource?.packageId === "string" ? resource.packageId : launched?.packageId;
   return {
     runId,
     ...(status ? { status } : {}),

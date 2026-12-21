@@ -17,7 +17,7 @@ const { RunParentLink } = await import("../run-parent-link.tsx");
 const { RunSnapshotInspector } = await import("../run-snapshot-inspector.tsx");
 const { createBroadInvalidator, handleSSEMessage } =
   await import("../../../hooks/use-global-run-sync.ts");
-const { agentsKeys, runKeys } = await import("../../../lib/query-keys.ts");
+const { ACROSS_SPACES, agentsKeys, runKeys } = await import("../../../lib/query-keys.ts");
 const { makeRun } = await import("../../../test/run-fixture.ts");
 const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
@@ -33,8 +33,8 @@ const published = (over: Partial<EnrichedRun> = {}) =>
 const child = (over: Partial<EnrichedRun> = {}) =>
   published({ id: "run_c", runNumber: 7, agent_name: "reporter", ...over });
 
-const parent = published({ id: "run_p", runNumber: 3 });
-const TITLE = "Runs enfants";
+const parent = published({ id: "run_p", runNumber: 3, agent_name: "reporter" });
+const TITLE = "Runs lancés";
 
 const inAtelier = (node: React.ReactElement, queryClient: QueryClient) =>
   renderInSpace(node, { queryClient, spanning: false, rest: "runs" });
@@ -241,13 +241,20 @@ describe("RunParentLink", () => {
     });
     const html = link(queryClient);
     expect(html).toContain('href="/o/acme/s/spc_b/agents/@acme/reporter/runs/run_p"');
-    expect(html).toContain("Lancé par le run #3");
+    // The stamped name stands in until the agents are read, then the name the card shows.
+    expect(html).toContain('title="Lancé par reporter, run #3"');
+    queryClient.setQueryData(agentsKeys.list("org_1", ACROSS_SPACES), [
+      { id: "@acme/reporter", display_name: "Rapport trimestriel" },
+    ]);
+    const named = link(queryClient);
+    expect(named).toContain('title="Lancé par Rapport trimestriel, run #3"');
+    expect(named).toContain('<span class="truncate">Lancé par Rapport trimestriel, run #3</span>');
   });
 
   it("takes the parent from its page just left, with no read", () => {
     const queryClient = memberSpaceClient(SPACES);
     queryClient.setQueryData(runKeys.detail("org_1", "spc_a", "run_p"), parent);
-    expect(link(queryClient)).toContain("Lancé par le run #3");
+    expect(link(queryClient)).toContain("Lancé par reporter, run #3");
     expect(queryOf(queryClient, PARENT_PATH).isStale()).toBe(false);
   });
 

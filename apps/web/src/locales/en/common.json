@@ -367,6 +367,7 @@
   "apiError.run_tree_actor_missing": "This run acts for nobody: it cannot launch a child run.",
   "apiError.run_tree_cap_reached": "This run tree already has as many runs in progress as it may have: wait for one to end or cancel one.",
   "apiError.run_tree_integration_not_held": "A child run can only use the integrations of the run that launches it: {{message}}",
+  "apiError.run_tree_rate_limited": "The runs of this tree launch child runs too fast. Wait a moment before trying again.",
   "apiError.run_tree_tool_not_held": "A child run can only use the tools of the run that launches it: {{message}}",
   "apiError.run_tree_skill_not_held": "A child run can only use the skills of the run that launches it: {{message}}",
   "apiError.run_tree_connection_not_held": "A child run can only use the connections of the run that launches it: {{message}}",

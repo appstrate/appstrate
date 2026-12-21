@@ -367,6 +367,7 @@
   "apiError.run_tree_actor_missing": "Ce run n'agit pour personne : il ne peut pas lancer de run enfant.",
   "apiError.run_tree_cap_reached": "Cette arborescence de runs compte déjà le maximum de runs en cours : attendez qu'un run se termine ou annulez-en un.",
   "apiError.run_tree_integration_not_held": "Un run enfant n'utilise que les intégrations du run qui le lance : {{message}}",
+  "apiError.run_tree_rate_limited": "Les runs de cette arborescence lancent des runs enfants trop vite. Patientez un instant avant de réessayer.",
   "apiError.run_tree_tool_not_held": "Un run enfant n'utilise que les outils du run qui le lance : {{message}}",
   "apiError.run_tree_skill_not_held": "Un run enfant n'utilise que les skills du run qui le lance : {{message}}",
   "apiError.run_tree_connection_not_held": "Un run enfant n'utilise que les connexions du run qui le lance : {{message}}",
