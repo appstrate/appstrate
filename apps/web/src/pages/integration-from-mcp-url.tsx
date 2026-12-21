@@ -43,6 +43,7 @@ import {
   useToolSnapshotRefresh,
 } from "../hooks/use-integrations";
 import { useSheetOpens } from "../hooks/use-sheet-opens";
+import { useToolBatchReview } from "../hooks/use-tool-batch-review";
 import { encodeIconDataUri } from "../lib/icon-image";
 import { packageRest } from "../lib/addresses";
 import { decidesTools, hasOAuthAuth } from "../lib/integration-tool-policy";
@@ -225,6 +226,10 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
   // Begun by the publish step and shown by the next one: held here, both outlive their step.
   const read = useToolSnapshotRefresh(packageId);
   const decision = useDecideTools(packageId);
+  const review = useToolBatchReview(
+    policy.data && !read.isPending ? toolBatch(policy.data) : null,
+    decision,
+  );
   const sheet = useSheetPath();
   const { opens } = useSheetOpens();
   const [withoutAccount, setWithoutAccount] = useState(false);
@@ -247,19 +252,18 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
   );
   const snapshot = toolSnapshot(detail, availability, published);
   const listed = snapshot ? snapshot.summary !== null : null;
-  const batch = toolBatch(policy.data ?? { tools: [], listed: [], approvals: [] });
+  const readState = read.isPending ? "pending" : read.error ? "failed" : "idle";
   const phase = wizardToolsPhase({
     decides,
     governed: snapshot !== undefined && !detail.allow_undeclared_tools,
     settling: detail.proxy_connection.status === "not_published" && integration.isFetching,
-    read: read.isPending ? "pending" : read.error ? "failed" : "idle",
+    read: readState,
     listed: listed === true,
     policy: policy.data
-      ? { rule: policy.data.tool_admission, waiting: batch.tools.length }
+      ? { rule: policy.data.tool_admission, waiting: review.tools.length }
       : policy.error
         ? "failed"
         : "loading",
-    deciding: decision.isPending,
     refused: (decision.data?.refused.length ?? 0) > 0,
     later: decideLater,
   });
@@ -274,11 +278,7 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
     tools: phase,
   });
   if (step === "loading") return <TextSkeleton lines={6} />;
-  const version = wizardPublishVersion({
-    published,
-    publishedVersion: detail.manifest.version,
-    draftVersion: draft.data.manifest?.version,
-  });
+  const version = wizardPublishVersion(draft.data.manifest?.version);
   const detailPath = studio(packageRest("integration", packageId));
   const name = detail.display_name;
 
@@ -316,7 +316,6 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
             packageId={packageId}
             draft={draft.data}
             version={version}
-            published={published}
             onPublished={() => {
               if (availability === "available") read.run();
             }}
@@ -327,7 +326,7 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
       {step === "tools" && phase !== "loading" && phase !== "settled" && (
         <ToolsStep
           phase={phase}
-          batch={batch}
+          review={review}
           policyError={policy.error}
           futureAllowed={policy.data?.tool_admission === "auto"}
           scoped={hasOAuthAuth(getAuths(manifest))}
@@ -345,6 +344,7 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
             policy: policy.data,
             open: detail.allow_undeclared_tools,
             listed,
+            read: readState,
           })}
           detailPath={detailPath}
           toolsPath={opens(packageId) ? sheet(packageId, { tab: "tools" }) : null}

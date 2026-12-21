@@ -6,23 +6,22 @@
  * server's changes is left alone. A done decision closes the dialog, unless the server refused tools.
  */
 
-import { useState } from "react";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Ban, Check } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { Spinner } from "@appstrate/ui/components/spinner";
 import { useDecideTools } from "../../hooks/use-integrations";
+import { useToolBatchReview } from "../../hooks/use-tool-batch-review";
 import {
   approvalsOf,
   splitBySelection,
   type RefusedTool,
-  type toolBatch,
+  type ToolBatch,
 } from "../../lib/tool-batch-decision";
 import { Modal } from "../modal";
 import { ToolBatchList, type ToolBatchListProps } from "./tool-batch-list";
 import { ToolBatchRefusals } from "./tool-batch-refusals";
-
-type ToolBatch = ReturnType<typeof toolBatch>;
 
 /** The dialog's body. The refusals come last, beside the button that was pressed. */
 export function ToolBatchReviewBody({
@@ -105,13 +104,12 @@ export function ToolBatchReviewDialog({
 }) {
   const { t } = useTranslation("agents");
   const decide = useDecideTools(packageId);
-  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
-  // The policy is read again before the write settles: until then the dialog keeps what was sent.
-  const [sent, setSent] = useState(batch);
-  const { tools, undecidable } = decide.isPending ? sent : batch;
-  const { selected } = splitBySelection(tools, unticked);
+  const review = useToolBatchReview(batch, decide);
+  const { selected } = splitBySelection(review.tools, review.unticked);
+  const content = useRef<HTMLDivElement>(null);
   const write = (decision: Parameters<typeof decide.mutate>[0]) => {
-    setSent(batch);
+    // The pressed button is disabled by the write, then by the emptied selection.
+    content.current?.focus({ preventScroll: true });
     decide.mutate(decision, {
       onSuccess: ({ refused }) => {
         if (refused.length === 0) onClose();
@@ -139,16 +137,15 @@ export function ToolBatchReviewDialog({
         />
       }
     >
-      <ToolBatchReviewBody
-        tools={tools}
-        undecidable={undecidable}
-        unticked={unticked}
-        onChange={setUnticked}
-        disabled={decide.isPending}
-        scoped={scoped}
-        nameOf={nameOf}
-        refused={decide.data?.refused ?? []}
-      />
+      <div ref={content} tabIndex={-1} className="min-w-0 outline-none">
+        <ToolBatchReviewBody
+          {...review}
+          disabled={decide.isPending}
+          scoped={scoped}
+          nameOf={nameOf}
+          refused={decide.data?.refused ?? []}
+        />
+      </div>
     </Modal>
   );
 }

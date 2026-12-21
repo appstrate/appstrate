@@ -43,6 +43,9 @@ const UNDECIDABLE_LABEL: Record<UndecidableTool["reason"] | "mixed", string> = {
   mixed: "integrationTools.batch.undecidable.mixed",
 };
 
+/** Past this many tools the groups start folded: the decision stays in reach. */
+const MAX_UNFOLDED = 10;
+
 interface ReviewContext {
   /** The integration has an OAuth auth: a tool's scopes are shown. */
   scoped: boolean;
@@ -152,12 +155,14 @@ function ToolBatchRow({
 
 function ToolBatchGroupSection({
   group,
+  defaultOpen,
   unticked,
   onChange,
   disabled,
   ...review
 }: ReviewContext & {
   group: ToolBatchGroup;
+  defaultOpen: boolean;
   unticked: ReadonlySet<string>;
   onChange: (unticked: ReadonlySet<string>) => void;
   disabled: boolean;
@@ -169,7 +174,7 @@ function ToolBatchGroupSection({
   return (
     <FieldSet className="min-w-0 gap-0" data-testid={`tool-batch-group-${group.id}`}>
       <FieldLegend className="sr-only">{label}</FieldLegend>
-      <Collapsible defaultOpen className="overflow-hidden rounded-lg border">
+      <Collapsible defaultOpen={defaultOpen} className="overflow-hidden rounded-lg border">
         <div className="bg-muted/40 flex items-center gap-2 px-3 py-1">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <Checkbox
@@ -202,7 +207,7 @@ function ToolBatchGroupSection({
               data-testid={`tool-batch-group-count-${group.id}`}
             >
               {t("integrationTools.batch.count", {
-                count: splitBySelection(group.tools, unticked).selected.length,
+                selected: splitBySelection(group.tools, unticked).selected.length,
                 total: group.tools.length,
               })}
             </span>
@@ -260,12 +265,15 @@ export function ToolBatchList({
   scoped,
   nameOf,
 }: ToolBatchListProps) {
+  const unfolded = tools.length <= MAX_UNFOLDED;
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="tool-batch-list">
       {groupBatchTools(tools).map((group) => (
         <ToolBatchGroupSection
-          key={group.id}
+          // A decision can leave few enough tools to unfold them.
+          key={`${group.id}:${unfolded}`}
           group={group}
+          defaultOpen={unfolded}
           unticked={unticked}
           onChange={onChange}
           disabled={disabled}

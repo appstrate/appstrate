@@ -3,7 +3,7 @@
 // The guided addition of an integration from an MCP server URL. Nothing of the wizard is stored:
 // its step is read from the package.
 
-import { bumpVersion, compareVersionsDesc, isValidVersion } from "@appstrate/core/semver";
+import { isValidVersion } from "@appstrate/core/semver";
 import { CONNECTION_META_KEY } from "@appstrate/core/integration";
 import { getSource } from "../components/integration-editor/utils";
 import type { paths } from "../api/schema";
@@ -197,10 +197,10 @@ export type ProxyConnectionStatus =
   paths["/api/integrations/{packageId}"]["get"]["responses"][200]["content"]["application/json"]["proxy_connection"]["status"];
 
 /**
- * `must_choose` gets its choice where a call is made (the server read, an agent); `not_required` (AFPS §7.2) and `optional` have
- * nothing to connect first. A never-published integration (`not_published`) hides the
- * connection's own verdict, which the proxy cannot judge before the first publish, so the step
- * reads whether an account exists, or « Continuer sans compte »; the publish step follows.
+ * `must_choose` gets its choice where a call is made (the server read, an agent); `not_required`
+ * (AFPS §7.2) and `optional` have nothing to connect first. A never-published integration
+ * (`not_published`) hides the connection's own verdict, which the proxy cannot judge before the
+ * first publish, so the step reads whether an account exists, or « Continuer sans compte ».
  */
 function connectionProceeds(
   status: ProxyConnectionStatus,
@@ -281,14 +281,15 @@ interface IntegrationWizardFacts {
   tools: WizardToolsPhase;
 }
 
-/** Published, the tools say whether a decision is still asked for. */
+/** Published, the tools say whether a decision is still asked for: deciding needs no connection. */
 export function integrationWizardStep(facts: IntegrationWizardFacts): IntegrationWizardStep {
   if (!facts.remote) return "notRemote";
   if (!facts.active) return "inactive";
+  if (facts.published && facts.tools === "loading") return "loading";
+  if (facts.published && facts.tools !== "settled" && facts.tools !== "unread") return "tools";
   if (!connectionProceeds(facts.connection, facts.connected, facts.withoutAccount))
     return "connect";
   if (!facts.published) return "publish";
-  if (facts.tools === "loading") return "loading";
   return facts.tools === "settled" ? "ready" : "tools";
 }
 
@@ -313,10 +314,8 @@ export interface WizardToolsFacts {
   read: "idle" | "pending" | "failed";
   /** A listing of the server is stored. */
   listed: boolean;
-  /** `waiting`: the tools a decision can approve. */
+  /** `waiting`: the tools on screen, or to put there. */
   policy: "loading" | "failed" | { rule: ToolAdmission; waiting: number };
-  /** The decision is being written, the refresh of the policy included. */
-  deciding: boolean;
   /** The last decision left tools the server refused to approve. */
   refused: boolean;
   /** « Décider plus tard ». */
@@ -327,7 +326,6 @@ export function wizardToolsPhase(facts: WizardToolsFacts): WizardToolsPhase {
   const { read, policy } = facts;
   if (!facts.decides || !facts.governed || facts.later)
     return facts.settling ? "loading" : "settled";
-  if (facts.deciding) return "waiting";
   if (read === "pending") return "reading";
   if (policy === "failed") return "unavailable";
   // Once this session read the server the step is on screen: it keeps its place.
@@ -338,9 +336,12 @@ export function wizardToolsPhase(facts: WizardToolsFacts): WizardToolsPhase {
   return facts.listed || policy.rule === "auto" ? "settled" : "unread";
 }
 
+/** What a server never listed is said to be, by this session's read of it. */
+const UNLISTED = { idle: "unread", pending: "reading", failed: "readFailed" } as const;
+
 /** What « Intégration prête » says of the tools. */
 export type WizardToolsOutcome =
-  | { kind: "unknown" | "open" | "unread" | "none" }
+  | { kind: "unknown" | "open" | "none" | (typeof UNLISTED)[keyof typeof UNLISTED] }
   | { kind: "decided"; allowed: number; blocked: number; waiting: number };
 
 export function wizardToolsOutcome(facts: {
@@ -350,6 +351,7 @@ export function wizardToolsOutcome(facts: {
   open: boolean;
   /** Whether the server was listed; `null` for a server that cannot be. */
   listed: boolean | null;
+  read: WizardToolsFacts["read"];
 }): WizardToolsOutcome {
   if (facts.open) return { kind: "open" };
   if (!facts.policy) return { kind: "unknown" };
@@ -362,13 +364,13 @@ export function wizardToolsOutcome(facts: {
   };
   if (counts.allowed + counts.blocked + counts.waiting > 0) return { kind: "decided", ...counts };
   if (facts.listed === null) return { kind: "unknown" };
-  return { kind: facts.listed ? "none" : "unread" };
+  return { kind: facts.listed ? "none" : UNLISTED[facts.read] };
 }
 
 /** Known for sure: an agent given the integration would have nothing to call. */
 export function noToolCallable(outcome: WizardToolsOutcome): boolean {
   if (outcome.kind === "decided") return outcome.allowed === 0;
-  return outcome.kind === "unread" || outcome.kind === "none";
+  return outcome.kind !== "unknown" && outcome.kind !== "open";
 }
 
 export function isRemoteSource(manifest: Record<string, unknown>): boolean {
@@ -392,23 +394,9 @@ export function wizardResumePath(wizardAddress: string, packageId: string): stri
   return `${wizardAddress}?${new URLSearchParams({ package: packageId })}`;
 }
 
-/** The draft's own version until a publish, then the next minor — never below the draft's. */
-export function wizardPublishVersion(facts: {
-  published: boolean;
-  publishedVersion: unknown;
-  draftVersion: unknown;
-}): string | null {
-  const draft =
-    typeof facts.draftVersion === "string" && isValidVersion(facts.draftVersion)
-      ? facts.draftVersion
-      : null;
-  if (!facts.published) return draft;
-  const next =
-    typeof facts.publishedVersion === "string"
-      ? bumpVersion(facts.publishedVersion, "minor")
-      : null;
-  if (!next) return null;
-  return draft && compareVersionsDesc(draft, next) < 0 ? draft : next;
+/** The first version published: the draft's own, when it is one. */
+export function wizardPublishVersion(draftVersion: unknown): string | null {
+  return typeof draftVersion === "string" && isValidVersion(draftVersion) ? draftVersion : null;
 }
 
 /** The wizard publishes at its own step; the manual way creates as every dialog does. */

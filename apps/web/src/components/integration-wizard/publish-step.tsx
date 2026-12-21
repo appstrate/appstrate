@@ -3,11 +3,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router";
 import { ChevronDown } from "lucide-react";
 import type { OrgPackageItemDetail } from "@appstrate/shared-types";
 import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
-import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import {
   Collapsible,
@@ -24,24 +22,22 @@ import { usePermissions } from "../../hooks/use-permissions";
 import { useUpdatePackage } from "../../hooks/use-mutations";
 import { useCreateVersion, type Versioned } from "../../hooks/use-packages";
 import { errorMessage } from "../../lib/mutation-error";
-import { packageRest } from "../../lib/addresses";
 import { docsChoice, wizardPublishBody } from "../../lib/integration-wizard";
 import { WizardSection } from "./wizard-section";
-import { useStudioPath, useCurrentSpaceId, useCurrentOrgId } from "../../hooks/use-scope";
+import { useCurrentSpaceId, useCurrentOrgId } from "../../hooks/use-scope";
 import { scopeHeader } from "../../lib/scoping-headers";
 
 /** What publishing asks of the role in the package's home. */
 const INTEGRATION_WRITE = ["integrations:write"] as const;
 
 /**
- * One save and one publish: the draft's first version, or the next. No tool is declared here: the
- * page reads the server's own listing once the version is published (`onPublished`).
+ * One save and one publish: the draft's first version. No tool is declared here: the page reads the
+ * server's own listing once the version is published (`onPublished`).
  */
 export function PublishStep({
   packageId,
   draft,
   version,
-  published,
   onPublished,
 }: {
   packageId: string;
@@ -49,8 +45,6 @@ export function PublishStep({
   draft: Versioned<OrgPackageItemDetail>;
   /** The version published. */
   version: string;
-  /** A version is already published: the draft's other changes ship with this one. */
-  published: boolean;
   /** Called once per version published, before the page leaves this step. */
   onPublished: () => void;
 }) {
@@ -78,7 +72,6 @@ export function PublishStep({
           packageId={packageId}
           draft={draft}
           version={version}
-          published={published}
           onPublished={onPublished}
         />
       )}
@@ -90,16 +83,13 @@ function PublishFlow({
   packageId,
   draft,
   version,
-  published,
   onPublished,
 }: {
   packageId: string;
   draft: Versioned<OrgPackageItemDetail>;
   version: string;
-  published: boolean;
   onPublished: () => void;
 }) {
-  const studio = useStudioPath();
   const { can } = usePermissions();
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
@@ -128,8 +118,6 @@ function PublishFlow({
   const [docsWritten, setDocsWritten] = useState(false);
   // Set once the draft is saved: a failed publish is retried alone, on that save.
   const [saved, setSaved] = useState<{ etag: string | null }>();
-  // Read when the step opens: our own save sets it afterwards.
-  const [unarchivedAtMount] = useState(draft.has_unarchived_changes === true);
   // A publish refused because the draft moved after our save: the next submit saves it again.
   const [draftMoved, setDraftMoved] = useState(false);
   const update = useUpdatePackage("integration", packageId);
@@ -188,10 +176,6 @@ function PublishFlow({
         setIncludeDocs(next);
         unsave();
       }}
-      // Changes held at mount may be files the step cannot see, or an earlier save of its own: the
-      // whole draft is published, so the step warns.
-      otherDraftChanges={published && unarchivedAtMount}
-      detailPath={studio(packageRest("integration", packageId))}
       version={version}
       onSubmit={() => void submit()}
       // Published, the button stays busy until the page reads the version and leaves this step: a
@@ -215,8 +199,6 @@ export function PublishForm({
   saveError,
   publishError,
   draftMoved = false,
-  otherDraftChanges,
-  detailPath,
 }: {
   /** The server's identity read, when it answered: its instructions and warnings. */
   proposal: { instructions: string | null; warnings: { code: string; message: string }[] } | null;
@@ -230,9 +212,6 @@ export function PublishForm({
   publishError: unknown;
   /** The publish found the draft changed since the save: the next submit saves it again. */
   draftMoved?: boolean;
-  /** The draft already differs from the published version: those changes are published too. */
-  otherDraftChanges: boolean;
-  detailPath: string;
 }) {
   const { t } = useTranslation("agents");
   return (
@@ -263,16 +242,6 @@ export function PublishForm({
         </div>
       )}
       <div className="border-border flex flex-col gap-3 border-t pt-4">
-        {otherDraftChanges && (
-          <Alert variant="warning" data-testid="integration-wizard-draft-changes">
-            <AlertDescription>
-              {t("integrationWizard.publish.otherDraftChanges", { version })}{" "}
-              <Link className="underline underline-offset-4" to={detailPath}>
-                {t("integrationWizard.publish.reviewDraft")}
-              </Link>
-            </AlertDescription>
-          </Alert>
-        )}
         {saveError != null && (
           <p role="alert" className="text-destructive text-sm">
             {errorMessage(saveError)}

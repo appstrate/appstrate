@@ -79,7 +79,7 @@ describe("ToolBatchList", () => {
     // One mixed group: one dash, no tick in its box.
     expect(html.split("lucide-minus")).toHaveLength(2);
     expect(html.split("lucide-check")).toHaveLength(4);
-    expect(html).toContain(">1 sélectionné sur 2<");
+    expect(html).toContain(">1 sur 2<");
     expect(
       checked(list({ tools, unticked: new Set(["delete"]) }), "tool-batch-group-tick-write"),
     ).toBe("false");
@@ -99,6 +99,16 @@ describe("ToolBatchList", () => {
     const html = list({ tools: [batchTool("delete")] });
     expect(html).not.toContain("tool-batch-group-readOnly");
     expect(html).toContain("tool-batch-group-write");
+  });
+
+  it("folds its groups past ten tools, mounting no row, the boxes and counts still there", () => {
+    const many = Array.from({ length: 11 }, (_, i) => batchTool(`t${i}`, { readOnly: i > 0 }));
+    const folded = list({ tools: many });
+    expect(folded).not.toContain("tool-batch-row-");
+    expect(checked(folded, "tool-batch-group-tick-readOnly")).toBe("true");
+    expect(folded).toContain(">10 sur 10<");
+    expect(folded).toContain(">1 sur 1<");
+    expect(list({ tools: many.slice(1) })).toContain("tool-batch-row-t10");
   });
 
   it("marks a tool that replaces an approved definition, and only it", () => {

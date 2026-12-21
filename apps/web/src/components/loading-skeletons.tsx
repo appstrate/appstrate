@@ -882,7 +882,7 @@ export function ToolsTabSkeleton() {
  * `ToolBatchList`'s shape: a group's header, then its tools (a box, a name, a description). Blocks
  * alone: the screen around it says in words what is awaited.
  */
-export function ToolBatchListSkeleton({ rows = 4 }: { rows?: number }) {
+export function ToolBatchListSkeleton() {
   return (
     <div
       className="overflow-hidden rounded-lg border"
@@ -896,7 +896,7 @@ export function ToolBatchListSkeleton({ rows = 4 }: { rows?: number }) {
         <Skeleton className="mx-2 size-4 rounded" />
       </div>
       <div className="divide-y border-t">
-        {Array.from({ length: rows }, (_, i) => (
+        {Array.from({ length: 4 }, (_, i) => (
           <div key={i} className="flex items-start gap-2 px-3 py-4">
             <Skeleton className="size-4 rounded" />
             <div className="flex min-w-0 flex-1 flex-col gap-2">

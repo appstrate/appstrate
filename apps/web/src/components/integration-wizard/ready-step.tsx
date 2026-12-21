@@ -23,6 +23,8 @@ const READY_DESCRIPTION: Partial<Record<ProxyConnectionStatus, string>> = {
 const TOOLS_SENTENCE: Record<Exclude<WizardToolsOutcome["kind"], "decided">, string> = {
   unknown: "integrationWizard.ready.tools.unknown",
   open: "integrationWizard.ready.tools.open",
+  reading: "integrationWizard.ready.tools.reading",
+  readFailed: "integrationWizard.ready.tools.readFailed",
   unread: "integrationWizard.ready.tools.unread",
   none: "integrationWizard.ready.tools.none",
 };

@@ -64,6 +64,7 @@ interface Facts {
   policy?: ToolPolicy;
   open?: boolean;
   transport?: string;
+  connection?: string;
 }
 
 function seeded({
@@ -73,6 +74,7 @@ function seeded({
   policy,
   open = false,
   transport = "streamable-http",
+  connection = published ? "not_required" : "not_published",
 }: Facts): QueryClient {
   const qc = memberSpaceClient([
     testSpace("spc_a", ["integrations:read", "agents:write", ...permissions]),
@@ -102,7 +104,7 @@ function seeded({
       active: true,
       auths: [],
       allow_undeclared_tools: open,
-      proxy_connection: { status: published ? "not_required" : "not_published", imposed: false },
+      proxy_connection: { status: connection, imposed: false },
       tool_snapshot: published ? { connection_id: null, listed_at: "2026-12-21T10:00:00Z" } : null,
     },
   );
@@ -156,6 +158,12 @@ describe("the wizard of a published integration", () => {
     const reader = page(facts);
     expect(reader).toContain(ready);
     expect(reader).toContain(t("integrationWizard.ready.tools.unknown"));
+  });
+
+  it("asks for the tools before a connection the reader does not have", () => {
+    const html = page({ published: true, policy: pending, connection: "none" });
+    expect(html).toContain(title);
+    expect(page({ published: true, policy: allowed, connection: "none" })).not.toContain(ready);
   });
 
   it("asks nothing for an open catalog, nor for a server that cannot be listed", () => {

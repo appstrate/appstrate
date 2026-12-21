@@ -1040,9 +1040,12 @@ surface that picks a model uses this component.
 - **A queue to decide** (the tools waiting for a review) is never a stack of cards under the
   table. One item opens a state `Modal` from its row (`ToolReviewDialog`); the decision closes it.
   From two items, the warning notice that counts the queue also opens a batch dialog
-  (`ToolBatchReviewDialog`): one checkbox list, everything ticked, each item's detail expanding in
-  place (never a nested dialog), and the decisions in the footer with their count. It says what
-  becomes of the unticked items, and stays open to name the ones the server refused.
+  (`ToolBatchReviewDialog`): one checkbox list, everything ticked, its groups folded past ten
+  items, each item's detail expanding in place (never a nested dialog), and the decisions in the
+  footer with their count. It says what becomes of the unticked items, and stays open to name the
+  ones the server refused, the focus on them. The list is frozen while it is open
+  (`useToolBatchReview`): a refetch never slips an unseen item into the decision, and after a
+  decision what still waits comes back unticked (a failed write keeps the ticks).
 - **Closing a form modal abandons its input**, whichever way (Annuler, a click outside,
   Escape, Back): the form is mounted only while the modal is open (`{open && <Form />}`), so it reopens empty on a creation and on the stored values on an
   edition. Never keep a draft in a component that stays mounted while the modal is closed.

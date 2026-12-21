@@ -26,7 +26,7 @@ import {
   useToolSnapshotRefresh,
   type IntegrationDetailWire,
 } from "../../hooks/use-integrations";
-import { useOrgDetail } from "../../hooks/use-org";
+import { useMemberName } from "../../hooks/use-actor-name";
 import { formatDateField } from "../../lib/format-date";
 import {
   declarableTools,
@@ -40,7 +40,6 @@ import {
 } from "../../lib/integration-tool-policy";
 import type { ToolSnapshot } from "../../lib/integration-tool-snapshot";
 import { usePanelListParams } from "../../lib/list-params";
-import { memberLabel } from "../../lib/members";
 import type { MenuAction } from "../../lib/menu-action";
 import {
   admittedByRule,
@@ -197,11 +196,7 @@ export function IntegrationToolsTab({
   const { t } = useTranslation(["agents", "common"]);
   const writes = useOrgToolPolicyActions(packageId);
   const admission = useSetToolAdmission(packageId);
-  const members = useOrgDetail({ enabled: decides }).data?.members;
-  const nameOf = (userId: string) => {
-    const member = members?.find((candidate) => candidate.userId === userId);
-    return member ? memberLabel(member) : null;
-  };
+  const nameOf = useMemberName({ enabled: decides });
   const list = usePanelListParams({ status: "toolStatus", q: "toolSearch" });
   // The tool whose scopes are edited, or "new" for a tool added by name.
   const [policyTarget, setPolicyTarget] = useState<string | null>(null);

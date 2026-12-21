@@ -9,6 +9,7 @@ import { asRecord } from "@appstrate/core/safe-json";
 import { ApiError } from "../api/errors";
 import {
   reviewItems,
+  reviewKey,
   type ReviewItem,
   type ToolAdmission,
   type ToolDefinition,
@@ -40,11 +41,13 @@ function isReadOnly(definition: ToolDefinition): boolean {
   return annotations.readOnlyHint === true && annotations.destructiveHint !== true;
 }
 
-/** The organization's pending tools: those a decision can approve, and those it cannot. */
-export function toolBatch(policy: Pick<ToolPolicy, "tools" | "listed" | "approvals">): {
+export interface ToolBatch {
   tools: BatchTool[];
   undecidable: UndecidableTool[];
-} {
+}
+
+/** The organization's pending tools: those a decision can approve, and those it cannot. */
+export function toolBatch(policy: Pick<ToolPolicy, "tools" | "listed" | "approvals">): ToolBatch {
   const tools: BatchTool[] = [];
   const undecidable: UndecidableTool[] = [];
   for (const { name, organization_status, policy: declared } of policy.tools) {
@@ -82,10 +85,61 @@ export function groupBatchTools(tools: readonly BatchTool[]): ToolBatchGroup[] {
   return groups.filter((group) => group.tools.length > 0);
 }
 
+/** A batch on screen: frozen, so that a decision covers what was shown and nothing else. */
+export interface ToolBatchReview {
+  batch: ToolBatch;
+  unticked: ReadonlySet<string>;
+  /** The settled decision this batch comes after, by its `submittedAt`. */
+  decidedAt: number;
+  /** A decision settled since the first display. */
+  decided: boolean;
+}
+
+/** A decision's mutation: when it was last sent (`0` for never), its state and its refusals. */
+export interface ToolDecisionState {
+  isPending: boolean;
+  submittedAt: number;
+  /** Absent once the write failed. */
+  data?: { refused: readonly RefusedTool[] };
+}
+
+/** The definitions a tool waits at, as one comparable value. */
+const definitionsOf = (tool: BatchTool) => tool.items.map(reviewKey).sort().join("\n");
+
 /**
- * The names left unticked once `names` are ticked, or not. The selection is kept as what is
- * unticked: a tool a refetch brings is then ticked, as every tool is at first.
+ * The review to show for the tools waiting now (`live`; `null` while they are being read). The
+ * first display ticks everything. Once a decision settles, the list is what still waits, ticked
+ * only where it was, at the same definitions and not refused: a failed write keeps the selection,
+ * and nothing the reader was not shown is carried along.
  */
+export function followToolBatch(
+  review: ToolBatchReview | null,
+  live: ToolBatch | null,
+  { isPending, submittedAt, data }: ToolDecisionState,
+): ToolBatchReview | null {
+  if (!live) return null;
+  if (!review) return { batch: live, unticked: new Set(), decidedAt: submittedAt, decided: false };
+  const settled = !isPending && submittedAt !== review.decidedAt;
+  // An empty list has nothing to protect: the first tools to come take its place.
+  const filled = review.batch.tools.length === 0 && live.tools.length > 0;
+  if (!settled && !filled) return review;
+  const decided = review.decided || settled;
+  const refused = new Set(data?.refused.map((tool) => tool.name));
+  const kept = new Set(
+    splitBySelection(review.batch.tools, review.unticked)
+      .selected.filter((tool) => !refused.has(tool.name))
+      .map(definitionsOf),
+  );
+  const unticked = decided ? live.tools.filter((tool) => !kept.has(definitionsOf(tool))) : [];
+  return {
+    batch: live,
+    unticked: new Set(unticked.map((tool) => tool.name)),
+    decidedAt: settled ? submittedAt : review.decidedAt,
+    decided,
+  };
+}
+
+/** The names left unticked once `names` are ticked, or not. */
 export function withTicked(
   unticked: ReadonlySet<string>,
   names: readonly string[],
@@ -99,7 +153,7 @@ export function withTicked(
   return next;
 }
 
-/** The tools ticked and the others, among those listed now. */
+/** The tools ticked, and the others. */
 export function splitBySelection(
   tools: readonly BatchTool[],
   unticked: ReadonlySet<string>,

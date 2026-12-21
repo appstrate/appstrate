@@ -12,7 +12,7 @@ import type { ReactElement } from "react";
 import { installThemeEnv } from "../../test/theme-env.ts";
 import type { DiscoveryResult } from "../../lib/integration-wizard.ts";
 import type { TestIdProps } from "../../test/testid-walker.tsx";
-import type { BatchTool } from "../../lib/tool-batch-decision.ts";
+import type { BatchTool, ToolBatch } from "../../lib/tool-batch-decision.ts";
 
 installThemeEnv({ location: { origin: "https://app.example.test" } });
 
@@ -21,6 +21,7 @@ const { ReviewStep } = await import("../integration-wizard/review-step.tsx");
 const { PublishForm, PublishStep } = await import("../integration-wizard/publish-step.tsx");
 const { ReadyStep } = await import("../integration-wizard/ready-step.tsx");
 const { ToolsStep } = await import("../integration-wizard/tools-step.tsx");
+const { useToolBatchReview } = await import("../../hooks/use-tool-batch-review.ts");
 const { render: renderAt } = await import("../../test/render.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { findElement } = await import("../../test/testid-walker.tsx");
@@ -329,17 +330,13 @@ describe("the review", () => {
 });
 
 describe("the publish step", () => {
-  const choice = (
-    over: { otherDraftChanges?: boolean; pending?: boolean; draftMoved?: boolean } = {},
-  ) =>
+  const choice = (over: { pending?: boolean; draftMoved?: boolean } = {}) =>
     render(
       <PublishForm
         proposal={null}
         includeDocs
         onIncludeDocsChange={noop}
-        otherDraftChanges={over.otherDraftChanges ?? false}
-        detailPath="/o/acme/s/spc_a/integrations/@org/acme"
-        version="1.1.0"
+        version="1.0.0"
         onSubmit={noop}
         pending={over.pending ?? false}
         saveError={null}
@@ -350,21 +347,14 @@ describe("the publish step", () => {
   it("declares no tool to pick and names the version it publishes", () => {
     const html = choice();
     expect(html).not.toContain("integration-wizard-tool-");
-    expect(html).toContain("Publier la version 1.1.0");
-  });
-
-  it("warns that the draft's other unpublished changes ship with it", () => {
-    expect(choice()).not.toContain("integration-wizard-draft-changes");
-    const html = choice({ otherDraftChanges: true });
-    expect(html).toContain("integration-wizard-draft-changes");
-    expect(html).toContain('href="/o/acme/s/spc_a/integrations/@org/acme"');
+    expect(html).toContain("Publier la version 1.0.0");
   });
 
   it("says the draft moved after a publish refused with 412, and offers the full submit again", () => {
     expect(choice()).not.toContain("integration-wizard-draft-moved");
     const html = choice({ draftMoved: true });
     expect(html).toContain("integration-wizard-draft-moved");
-    expect(html).toContain("Publier la version 1.1.0");
+    expect(html).toContain("Publier la version 1.0.0");
   });
 
   it("offers the server's instructions as INTEGRATION.md, with the truncation warning", () => {
@@ -376,13 +366,11 @@ describe("the publish step", () => {
         }}
         includeDocs
         onIncludeDocsChange={noop}
-        version="1.1.0"
+        version="1.0.0"
         onSubmit={noop}
         pending={false}
         saveError={null}
         publishError={null}
-        otherDraftChanges={false}
-        detailPath="/o/acme/s/spc_a/integrations/@org/acme"
       />,
     );
     expect(html).toContain(agentsFr["integrationWizard.publish.docs"]);
@@ -392,37 +380,12 @@ describe("the publish step", () => {
   });
 });
 
-describe("the publish step, resumed", () => {
+describe("the publish step, where the reader cannot write the home", () => {
   const source = {
     kind: "remote",
     remote: { url: "https://mcp.acme.test/mcp", transport: "streamable-http" },
   };
-  const step = (draft: Record<string, unknown>, hasUnarchivedChanges: boolean) =>
-    render(
-      <PublishStep
-        packageId="@org/acme"
-        draft={
-          {
-            id: "@org/acme",
-            manifest: draft,
-            home_writable: true,
-            has_unarchived_changes: hasUnarchivedChanges,
-            etag: '"3"',
-          } as unknown as Parameters<typeof PublishStep>[0]["draft"]
-        }
-        version="1.1.0"
-        published
-        onPublished={noop}
-      />,
-    );
-  const draft = { name: "@org/acme", version: "1.1.0", display_name: "Acme", source };
-
-  it("follows the server flag has_unarchived_changes: the publication ships the whole draft", () => {
-    expect(step(draft, true)).toContain("integration-wizard-draft-changes");
-    const clean = step(draft, false);
-    expect(clean).toContain("integration-wizard-publish");
-    expect(clean).not.toContain("integration-wizard-draft-changes");
-  });
+  const draft = { name: "@org/acme", version: "1.0.0", display_name: "Acme", source };
 
   it("asks a caller who cannot write the home for nothing", () => {
     const html = render(
@@ -433,8 +396,7 @@ describe("the publish step, resumed", () => {
             typeof PublishStep
           >[0]["draft"]
         }
-        version="1.1.0"
-        published
+        version="1.0.0"
         onPublished={noop}
       />,
     );
@@ -458,8 +420,7 @@ describe("the publish step, resumed", () => {
             home_space_id: "spc_a",
           } as unknown as Parameters<typeof PublishStep>[0]["draft"]
         }
-        version="1.1.0"
-        published
+        version="1.0.0"
         onPublished={noop}
       />,
       { spanning: false, queryClient: memberSpaceClient([home]) },
@@ -495,9 +456,14 @@ describe("the tools step", () => {
     variables: undefined,
     mutate: noop,
   };
+  const shown = (batch: ToolBatch): Props["review"] => ({
+    ...batch,
+    unticked: new Set(),
+    onChange: noop,
+  });
   const propsOf = (phase: Props["phase"], over: Partial<Props>): Props => ({
     phase,
-    batch: { tools: [], undecidable: [] },
+    review: shown({ tools: [], undecidable: [] }),
     policyError: null,
     futureAllowed: false,
     scoped: false,
@@ -515,10 +481,10 @@ describe("the tools step", () => {
     new RegExp(`<[a-z]+ [^>]*data-testid="${testId}"[^>]*>`).exec(html)?.[0] ?? "";
 
   it("offers every waiting tool ticked, for every space, or to decide later", () => {
-    const html = step("waiting", { batch: two });
+    const html = step("waiting", { review: shown(two) });
     expect(tag(html, "tool-batch-tick-search")).toContain('aria-checked="true"');
     expect(html).toContain("tous les espaces de l’organisation");
-    expect(html).toContain("Autoriser les 2 outils");
+    expect(html).toContain("Autoriser 2 outils");
     expect(tag(html, "integration-wizard-allow")).not.toMatch(/ (data-)?disabled=/);
     expect(html).toContain(later);
     // Nothing unticked: nothing is announced as blocked.
@@ -528,11 +494,11 @@ describe("the tools step", () => {
   it("asks for the tools to come only where the organization still reviews them", () => {
     const future = agentsFr["integrationWizard.tools.future"];
     const freezes = agentsFr["integrationTools.review.scope"];
-    const html = step("waiting", { batch: two });
+    const html = step("waiting", { review: shown(two) });
     expect(tag(html, "integration-wizard-consequence")).toBe("");
     expect(html).toContain(future);
     expect(html).toContain(freezes);
-    const auto = step("waiting", { batch: two, futureAllowed: true });
+    const auto = step("waiting", { review: shown(two), futureAllowed: true });
     expect(auto).not.toContain(future);
     expect(auto).not.toContain(freezes);
   });
@@ -596,9 +562,9 @@ describe("the tools step", () => {
   type Controls = (prop: string) => TestIdProps;
   /** The step after `acts`, one per pass: an edit made while it renders re-renders it. */
   const used = (over: Partial<Props>, ...acts: ((control: Controls) => void)[]) => {
-    const props = propsOf("waiting", { batch: two, ...over });
     function Probe() {
-      const tree = ToolsStep(props);
+      const review = useToolBatchReview(two, { isPending: false, submittedAt: 0 });
+      const tree = ToolsStep(propsOf("waiting", { review, ...over }));
       acts.shift()?.(
         (prop) => findElement<TestIdProps>(tree, (element) => prop in element.props)!.props,
       );
@@ -617,7 +583,7 @@ describe("the tools step", () => {
   it("says what the unticked tools become before the click", () => {
     const html = used({}, untick("delete"));
     expect(html).toContain("1 outil décoché sera bloqué pour toute l’organisation.");
-    expect(html).toContain(agentsFr["integrationWizard.tools.submit_one"]);
+    expect(html).toContain("Autoriser 1 outil");
     const none = used({}, untick("search", "delete"));
     expect(none).toContain(agentsFr["integrationWizard.tools.nonePicked"]);
     expect(none).not.toContain("décochés seront bloqués");
@@ -626,6 +592,22 @@ describe("the tools step", () => {
 
   it("no longer says a changed tool comes back for review once the future ones are allowed", () => {
     expect(used({}, allowFuture)).not.toContain(agentsFr["integrationTools.review.scope"]);
+  });
+
+  it("unticks the rule for the future tools once a decision is written, not when it failed", () => {
+    let written = noop;
+    const mutate = ((_decision: unknown, options: { onSuccess: () => void }) => {
+      expect(Object.keys(options)).toEqual(["onSuccess"]);
+      written = options.onSuccess;
+    }) as Props["decision"]["mutate"];
+    const decision = { ...idle, mutate };
+    const freezes = agentsFr["integrationTools.review.scope"];
+    expect(used({ decision }, allowFuture, click)).not.toContain(freezes);
+    const refused = (control: Controls) => {
+      click(control);
+      written();
+    };
+    expect(used({ decision }, allowFuture, refused)).toContain(freezes);
   });
 
   it("sends the ticked tools as shown, the others to block, and no rule unless asked", () => {
@@ -695,10 +677,12 @@ describe("the ready step", () => {
     expect(before(partial, AGENT_LINK, TOOLS_LINK)).toBe(true);
   });
 
-  it("says a server not read, and claims nothing where nothing is known", () => {
-    const unread = ready({ kind: "unread" });
-    expect(said(unread)).toBe(agentsFr["integrationWizard.ready.tools.unread"]);
-    expect(before(unread, TOOLS_LINK, AGENT_LINK)).toBe(true);
+  it("says a server not read, or being read, and claims nothing where nothing is known", () => {
+    for (const kind of ["unread", "reading", "readFailed"] as const) {
+      const html = ready({ kind });
+      expect(said(html)).toBe(agentsFr[`integrationWizard.ready.tools.${kind}`]);
+      expect(before(html, TOOLS_LINK, AGENT_LINK)).toBe(true);
+    }
     const unknown = ready({ kind: "unknown" });
     expect(said(unknown)).toBe(agentsFr["integrationWizard.ready.tools.unknown"]);
     expect(before(unknown, AGENT_LINK, TOOLS_LINK)).toBe(true);

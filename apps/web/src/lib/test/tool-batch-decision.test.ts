@@ -5,6 +5,7 @@ import { ApiError } from "../../api/errors.ts";
 import type { ToolPolicy } from "../integration-tool-policy.ts";
 import {
   approvalsOf,
+  followToolBatch,
   groupBatchTools,
   selectionState,
   splitBySelection,
@@ -12,6 +13,7 @@ import {
   withTicked,
   writeToolDecision,
   type ToolApprovalItem,
+  type ToolBatchReview,
   type ToolDecisionSenders,
 } from "../tool-batch-decision.ts";
 
@@ -147,13 +149,82 @@ describe("the selection", () => {
     expect(selectionState(tools, new Set(["a", "b"]))).toBe("none");
   });
 
-  it("ticks a tool a refetch brings", () => {
-    const { selected, unselected } = splitBySelection(
-      batchOf([listed("a"), listed("b"), listed("new")]).tools,
-      new Set(["a", "gone"]),
-    );
-    expect(selected.map((entry) => entry.name)).toEqual(["b", "new"]);
+  it("splits the tools shown, a name no longer among them left out", () => {
+    const { selected, unselected } = splitBySelection(tools, new Set(["a", "gone"]));
+    expect(selected.map((entry) => entry.name)).toEqual(["b"]);
     expect(unselected.map((entry) => entry.name)).toEqual(["a"]);
+  });
+});
+
+describe("followToolBatch", () => {
+  const NEVER = { isPending: false, submittedAt: 0 };
+  const first = batchOf([listed("a"), listed("b")]);
+  /** `b` changed its definition, and `c` arrived. */
+  const later = batchOf([listed("b", undefined, "fp-2"), listed("c")]);
+  const empty = batchOf([]);
+  const shown = followToolBatch(null, first, NEVER);
+  const selected = (review: ToolBatchReview | null) =>
+    splitBySelection(review!.batch.tools, review!.unticked).selected.map((tool) => tool.name);
+
+  it("ticks everything at first, and shows nothing while the tools are read", () => {
+    expect(selected(shown)).toEqual(["a", "b"]);
+    expect(followToolBatch(null, null, NEVER)).toBeNull();
+  });
+
+  it("keeps what was shown whatever the policy becomes, until the decision settles", () => {
+    expect(followToolBatch(shown, later, NEVER)).toBe(shown);
+    expect(followToolBatch(shown, empty, NEVER)).toBe(shown);
+    expect(followToolBatch(shown, later, { isPending: true, submittedAt: 5 })).toBe(shown);
+  });
+
+  it("then shows what still waits, a changed or new tool unticked, and keeps that", () => {
+    const settled = { isPending: false, submittedAt: 5 };
+    const next = followToolBatch(shown, later, settled)!;
+    expect(next.batch).toBe(later);
+    expect(selected(next)).toEqual([]);
+    expect(followToolBatch(next, first, settled)).toBe(next);
+  });
+
+  it("keeps the ticks of a write that failed, its blocks gone through or not", () => {
+    const failed = { isPending: false, submittedAt: 5 };
+    const three = batchOf([listed("a"), listed("b"), listed("c")]);
+    const picked = { ...followToolBatch(null, three, NEVER)!, unticked: new Set(["c"]) };
+    const retried = followToolBatch(
+      picked,
+      batchOf([listed("a"), listed("b"), listed("c")]),
+      failed,
+    );
+    expect(selected(retried)).toEqual(["a", "b"]);
+    expect(selected(followToolBatch(picked, first, failed))).toEqual(["a", "b"]);
+  });
+
+  it("unticks a refused tool, though its definition is the one shown", () => {
+    const data = { refused: [{ name: "b", code: "tool_approvals_limit" as const }] };
+    const written = { isPending: false, submittedAt: 5, data };
+    expect(selected(followToolBatch(shown, first, written))).toEqual(["a"]);
+  });
+
+  it("unticks a tool that waits at one more definition than shown", () => {
+    const more = batchOf([listed("a"), listed("b"), listed("b", undefined, "fp-2")]);
+    const settled = { isPending: false, submittedAt: 5 };
+    expect(selected(followToolBatch(shown, more, settled))).toEqual(["a"]);
+  });
+
+  it("takes in the first tools to come: ticked, unless a decision was already made", () => {
+    const settled = { isPending: false, submittedAt: 5 };
+    expect(selected(followToolBatch(followToolBatch(null, empty, NEVER), first, NEVER))).toEqual([
+      "a",
+      "b",
+    ]);
+    const done = followToolBatch(shown, empty, settled);
+    expect(selected(followToolBatch(done, later, settled))).toEqual([]);
+  });
+
+  it("starts afresh after a new read of the server", () => {
+    const settled = { isPending: false, submittedAt: 5 };
+    const decided = followToolBatch(shown, later, settled);
+    const reading = followToolBatch(decided, null, settled);
+    expect(selected(followToolBatch(reading, later, settled))).toEqual(["b", "c"]);
   });
 });
 

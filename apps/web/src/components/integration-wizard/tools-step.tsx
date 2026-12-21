@@ -6,17 +6,17 @@
  * holds the reader back: « Décider plus tard » leaves every tool waiting.
  */
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { PendingButton } from "@/components/app-ui/pending-button";
+import { useMemberName } from "../../hooks/use-actor-name";
 import type { useDecideTools, useToolSnapshotRefresh } from "../../hooks/use-integrations";
-import { useOrgDetail } from "../../hooks/use-org";
+import type { useToolBatchReview } from "../../hooks/use-tool-batch-review";
 import type { ToolSnapshot } from "../../lib/integration-tool-snapshot";
 import type { WizardToolsPhase } from "../../lib/integration-wizard";
-import { memberLabel } from "../../lib/members";
-import { approvalsOf, splitBySelection, type toolBatch } from "../../lib/tool-batch-decision";
+import { approvalsOf, splitBySelection } from "../../lib/tool-batch-decision";
 import { ServerReadControl } from "../integration-editor/server-read-control";
 import { ToolBatchList } from "../integration-tools/tool-batch-list";
 import { ToolBatchRefusals } from "../integration-tools/tool-batch-refusals";
@@ -24,11 +24,10 @@ import { ToolBatchListSkeleton } from "../loading-skeletons";
 import { ErrorState } from "../page-states";
 import { WizardSection } from "./wizard-section";
 
-type ToolBatch = ReturnType<typeof toolBatch>;
-
 export interface ToolsStepProps {
   phase: Exclude<WizardToolsPhase, "loading" | "settled">;
-  batch: ToolBatch;
+  /** The tools on screen and which are ticked. */
+  review: ReturnType<typeof useToolBatchReview>;
   policyError: unknown;
   /** The organization already allows the tools to come: nothing to ask. */
   futureAllowed: boolean;
@@ -44,7 +43,7 @@ export interface ToolsStepProps {
 
 export function ToolsStep({
   phase,
-  batch,
+  review,
   policyError,
   futureAllowed,
   scoped,
@@ -55,26 +54,28 @@ export function ToolsStep({
 }: ToolsStepProps) {
   const { t } = useTranslation("agents");
   const consequenceId = useId();
-  const members = useOrgDetail().data?.members;
-  const nameOf = (userId: string) => {
-    const member = members?.find((candidate) => candidate.userId === userId);
-    return member ? memberLabel(member) : null;
-  };
-  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
+  const nameOf = useMemberName();
   const [allowFuture, setAllowFuture] = useState(false);
-  // What was submitted stays on screen while it is written, whatever a refresh brings meanwhile.
-  const [submitted, setSubmitted] = useState<ToolBatch>();
-  const shown = decision.isPending && submitted ? submitted : batch;
-  const { selected, unselected } = splitBySelection(shown.tools, unticked);
+  const { selected, unselected } = splitBySelection(review.tools, review.unticked);
   const refused = decision.data?.refused ?? [];
 
+  // The pressed button is disabled or gone while its request runs: the focus waits on the status.
+  const status = useRef<HTMLParagraphElement>(null);
+  const focusStatus = () => status.current?.focus({ preventScroll: true });
+  const readServer = (connectionId?: string) => {
+    focusStatus();
+    read.run(connectionId);
+  };
   const submit = () => {
-    setSubmitted(batch);
-    decision.mutate({
-      approve: approvalsOf(selected),
-      block: unselected.map((tool) => tool.name),
-      ...(allowFuture ? { rule: "auto" as const } : {}),
-    });
+    focusStatus();
+    decision.mutate(
+      {
+        approve: approvalsOf(selected),
+        block: unselected.map((tool) => tool.name),
+        ...(allowFuture ? { rule: "auto" as const } : {}),
+      },
+      { onSuccess: () => setAllowFuture(false) },
+    );
   };
 
   const consequence =
@@ -93,14 +94,16 @@ export function ToolsStep({
     >
       {/* One live region for the whole step: the end of the read is announced where it was awaited. */}
       <p
+        ref={status}
+        tabIndex={-1}
         role="status"
-        className="text-sm empty:hidden"
+        className="text-sm outline-none empty:hidden"
         data-testid="integration-wizard-tools-status"
       >
         {phase === "reading"
           ? t("integrationWizard.tools.reading")
           : phase === "waiting"
-            ? t("integrationTools.review.notice", { count: shown.tools.length })
+            ? t("integrationTools.review.notice", { count: review.tools.length })
             : phase === "unread"
               ? t(
                   read.error
@@ -129,17 +132,14 @@ export function ToolsStep({
           blockedBy={snapshot.refreshBlock}
           isPending={read.isPending}
           error={read.error}
-          onRun={read.run}
+          onRun={readServer}
           buttonTestId="integration-wizard-read"
         />
       )}
       {phase === "waiting" && (
         <>
           <ToolBatchList
-            tools={shown.tools}
-            undecidable={shown.undecidable}
-            unticked={unticked}
-            onChange={setUnticked}
+            {...review}
             disabled={decision.isPending}
             scoped={scoped}
             nameOf={nameOf}

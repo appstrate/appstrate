@@ -112,10 +112,11 @@ Either decision closes the review.
 - A definition too large to be kept cannot be reviewed, so it cannot be approved (`tool_definition_unavailable`).
 - A hidden tool cannot be approved (`409 tool_hidden`).
 
-When several tools wait, **Review all** in the notice opens them in one dialog, grouped by what the server annotates: **Read-only**, and **Write or unspecified**. The annotation is the server's own word: it groups the tools, it approves nothing. Every tool is ticked at first, and each opens in place on the same review as above.
+When several tools wait, **Review all** in the notice opens them in one dialog, grouped by what the server annotates: **Read-only**, and **Write or unspecified**. The annotation is the server's own word: it groups the tools, it approves nothing. Every tool is ticked at first, and each opens in place on the same review as above. Past ten tools the groups start folded.
 
 - **Approve** or **Block** applies to the ticked tools, each approved at every definition shown. The others stay pending, and the rule does not change.
-- A tool whose approval the platform refuses is named with the reason and stays pending; the others are approved.
+- The list does not change while it is open: a decision covers the definitions you were shown, and a tool that changed meanwhile is refused.
+- A tool whose approval the platform refuses is named with the reason and stays pending; the others are approved. The list then shows what still waits, with nothing ticked.
 - A waiting tool that cannot be approved (its definition is too large, or no snapshot contains it) is counted under the list, not offered.
 
 A **Tools to review** notification goes to the people who decide when a snapshot brings a new or changed tool that is `pending` for the organization: the writers of the integration's home space receive it in that space, the other holders of `org-integrations:configure` in the organization's default space. An open catalog with no pinned tool notifies nobody. It leads to the sheet's **Tools** tab. Each person has at most one unread notice per integration: a new listing does not stack another.

@@ -433,8 +433,19 @@ describe("integrationWizardStep — the tools", () => {
     for (const tools of ["reading", "unread", "unavailable", "waiting", "refused"] as const) {
       expect(integrationWizardStep({ ...facts, tools })).toBe("tools");
       expect(integrationWizardStep({ ...facts, tools, published: false })).toBe("publish");
-      expect(integrationWizardStep({ ...facts, tools, connection: "none" })).toBe("connect");
     }
+  });
+
+  it("needs a connection to read the server, none to decide on what it listed", () => {
+    const without = { ...facts, connection: "none" as const, connected: false };
+    for (const tools of ["reading", "waiting", "refused", "unavailable"] as const) {
+      expect(integrationWizardStep({ ...without, tools })).toBe("tools");
+      expect(integrationWizardStep({ ...without, tools, published: false })).toBe("connect");
+    }
+    // Not known yet: no connection is asked for before it is.
+    expect(integrationWizardStep({ ...without, tools: "loading" })).toBe("loading");
+    expect(integrationWizardStep({ ...without, tools: "unread" })).toBe("connect");
+    expect(integrationWizardStep({ ...without, tools: "settled" })).toBe("connect");
   });
 
   it("is not ready while it does not know yet", () => {
@@ -450,7 +461,6 @@ describe("wizardToolsPhase", () => {
     read: "idle",
     listed: true,
     policy: { rule: "review", waiting: 2 },
-    deciding: false,
     refused: false,
     later: false,
   };
@@ -498,8 +508,7 @@ describe("wizardToolsPhase", () => {
     expect(phase({ policy: "failed" })).toBe("unavailable");
   });
 
-  it("keeps the step while a decision is written, then on its refusals", () => {
-    expect(phase({ deciding: true, policy: nothing })).toBe("waiting");
+  it("keeps the step on the refusals of the last decision", () => {
     expect(phase({ refused: true, policy: nothing })).toBe("refused");
     expect(phase({ refused: true })).toBe("waiting");
     expect(phase({ refused: true, policy: nothing, later: true })).toBe("settled");
@@ -520,7 +529,7 @@ describe("wizardToolsOutcome", () => {
     })),
   });
   const outcome = (over: Partial<Parameters<typeof wizardToolsOutcome>[0]> = {}) =>
-    wizardToolsOutcome({ policy: policy(), open: false, listed: true, ...over });
+    wizardToolsOutcome({ policy: policy(), open: false, listed: true, read: "idle", ...over });
 
   it("counts the organization's decisions, a tool no longer listed left out", () => {
     const counted = outcome({
@@ -536,6 +545,20 @@ describe("wizardToolsOutcome", () => {
     expect(outcome()).toEqual({ kind: "none" });
     expect(noToolCallable(outcome({ listed: false }))).toBe(true);
     expect(noToolCallable(outcome())).toBe(true);
+  });
+
+  it("tells a server being read, and one that could not be, from one never read", () => {
+    for (const [read, kind] of [
+      ["pending", "reading"],
+      ["failed", "readFailed"],
+    ] as const) {
+      const unlisted = outcome({ listed: false, read });
+      expect(unlisted).toEqual({ kind });
+      expect(noToolCallable(unlisted)).toBe(true);
+      // A stored listing answers, whatever became of the last read.
+      expect(outcome({ read })).toEqual({ kind: "none" });
+      expect(outcome({ policy: undefined, listed: false, read })).toEqual({ kind: "unknown" });
+    }
   });
 
   it("claims nothing it does not know, and never that an agent has nothing to call", () => {
@@ -633,35 +656,10 @@ describe("isRemoteSource", () => {
 });
 
 describe("wizardPublishVersion", () => {
-  it("publishes the draft's own version first", () => {
-    expect(
-      wizardPublishVersion({
-        published: false,
-        publishedVersion: undefined,
-        draftVersion: "1.0.0",
-      }),
-    ).toBe("1.0.0");
-    expect(
-      wizardPublishVersion({ published: false, publishedVersion: undefined, draftVersion: 3 }),
-    ).toBeNull();
-  });
-
-  it("bumps the minor of the published version afterwards", () => {
-    const base = { published: true, draftVersion: "1.0.0" };
-    expect(wizardPublishVersion({ ...base, publishedVersion: "1.0.0" })).toBe("1.1.0");
-    expect(wizardPublishVersion({ ...base, publishedVersion: "2.3.4" })).toBe("2.4.0");
-    expect(wizardPublishVersion({ ...base, publishedVersion: undefined })).toBeNull();
-  });
-});
-
-describe("wizardPublishVersion — never lower", () => {
-  it("keeps a draft version already past the next minor, and labels that one", () => {
-    const facts = { published: true, publishedVersion: "1.0.0" };
-    expect(wizardPublishVersion({ ...facts, draftVersion: "2.0.0" })).toBe("2.0.0");
-    expect(wizardPublishVersion({ ...facts, draftVersion: "1.1.0" })).toBe("1.1.0");
-    expect(wizardPublishVersion({ ...facts, draftVersion: "1.0.5" })).toBe("1.1.0");
-    // A draft version that is not semver never wins.
-    expect(wizardPublishVersion({ ...facts, draftVersion: "next" })).toBe("1.1.0");
+  it("publishes the draft's own version, when it is one", () => {
+    expect(wizardPublishVersion("1.0.0")).toBe("1.0.0");
+    expect(wizardPublishVersion("next")).toBeNull();
+    expect(wizardPublishVersion(3)).toBeNull();
   });
 });
 
