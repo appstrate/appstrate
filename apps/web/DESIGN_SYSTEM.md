@@ -1037,11 +1037,12 @@ surface that picks a model uses this component.
   `default` with no step, and where none resolves « Ajouter une connexion » is disabled with the
   reason; « Ajouter » (pending) waits while the client list loads, and a row's « Reconnecter »
   (disabled) while an administrator's does.
-- **A queue to decide one by one** (the tools waiting for a review) is one state `Modal`, opened
-  from a row (`rowAction`) or from the warning notice that counts the queue, never a stack of
-  cards under the table. It follows its item by identity, not by position, keys its body on it
-  and moves the focus there on each change; a decision moves on to the next item, the last one
-  closes it; ‹ › walk the queue at the footer's start (`ToolPolicyView`).
+- **A queue to decide** (the tools waiting for a review) is never a stack of cards under the
+  table. One item opens a state `Modal` from its row (`ToolReviewDialog`); the decision closes it.
+  From two items, the warning notice that counts the queue also opens a batch dialog
+  (`ToolBatchReviewDialog`): one checkbox list, everything ticked, each item's detail expanding in
+  place (never a nested dialog), and the decisions in the footer with their count. It says what
+  becomes of the unticked items, and stays open to name the ones the server refused.
 - **Closing a form modal abandons its input**, whichever way (Annuler, a click outside,
   Escape, Back): the form is mounted only while the modal is open (`{open && <Form />}`), so it reopens empty on a creation and on the stored values on an
   edition. Never keep a draft in a component that stays mounted while the modal is closed.
