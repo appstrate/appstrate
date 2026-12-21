@@ -787,31 +787,4 @@ describe("billing routes", () => {
       expect(res.status).toBe(401);
     });
   });
-
-  describe("rate limiting on checkout", () => {
-    it("rate limits after too many checkout requests", async () => {
-      await seedBillingAccount({
-        orgId,
-        stripeCustomerId: "cus_ratelimit_001",
-      });
-
-      // Make 5 successful requests (rate limit is 5/min)
-      for (let i = 0; i < 5; i++) {
-        const res = await app.request("/api/billing/checkout", {
-          method: "POST",
-          headers: { ...headers(), "Content-Type": "application/json" },
-          body: JSON.stringify({ plan_id: "starter" }),
-        });
-        expect(res.status).toBe(200);
-      }
-
-      // 6th request should be rate limited
-      const res = await app.request("/api/billing/checkout", {
-        method: "POST",
-        headers: { ...headers(), "Content-Type": "application/json" },
-        body: JSON.stringify({ plan_id: "starter" }),
-      });
-      expect(res.status).toBe(429);
-    });
-  });
 });

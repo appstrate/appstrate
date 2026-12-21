@@ -47,10 +47,10 @@
  * before the sidecar receives its spawn plan.
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, exists, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
-import { packageDistTags, packages } from "@appstrate/db/schema";
+import { packageDistTags, packages, packageVersions } from "@appstrate/db/schema";
 import { ApiError, notFound } from "../lib/errors.ts";
 import {
   getLatestVersionInfo,
@@ -263,5 +263,20 @@ export async function selectorlessAgentManifest(
 
 /** ON clause for the package's `latest` dist-tag — at most one row per package. */
 export function latestTagJoin(packageIdColumn: AnyPgColumn) {
-  return and(eq(packageDistTags.packageId, packageIdColumn), eq(packageDistTags.tag, "latest"));
+  return and(
+    eq(packageDistTags.packageId, packageIdColumn),
+    eq(packageDistTags.tag, "latest"),
+    // No foreign key ties the tag to a version of its own package.
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(packageVersions)
+        .where(
+          and(
+            eq(packageVersions.id, packageDistTags.versionId),
+            eq(packageVersions.packageId, packageIdColumn),
+          ),
+        ),
+    ),
+  );
 }
