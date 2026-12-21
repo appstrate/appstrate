@@ -15,7 +15,7 @@
 
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FilePlus2, ListPlus, Pencil, Plus, Trash2, Undo2, Wrench } from "lucide-react";
+import { Check, FilePlus2, ListPlus, Pencil, Plus, Trash2, Undo2, Wrench } from "lucide-react";
 import { asRecord } from "@appstrate/core/safe-json";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
@@ -206,7 +206,7 @@ export function IntegrationToolsTab({
   const root = useRef<HTMLDivElement>(null);
   const closeReviewAll = () => {
     setReviewsAll(false);
-    // The last decision removes the notice, and with it the button the focus would return to.
+    // The last decision removes the control that opened the dialog, where the focus would return.
     requestAnimationFrame(() => {
       if (document.activeElement === document.body) root.current?.focus({ preventScroll: true });
     });
@@ -245,8 +245,9 @@ export function IntegrationToolsTab({
     tools: decidable.map((tool) => ({ ...tool, permissions: byName.get(tool.name)?.permissions })),
     undecidable,
   };
-  // A lone tool is reviewed from its row.
-  const canReviewAll = decides && pending.length > 1 && decidable.length > 0;
+  const canApproveAll = decides && decidable.length > 0;
+  const approveAllLabel = t("integrationTools.batch.review.open", { count: decidable.length });
+  const openReviewAll = () => setReviewsAll(true);
   const changed = pending.filter((row) => row.changed).length;
   // Approvals a stricter rule never withdraws: a change that grants some is confirmed first.
   const changeRule = (rule: ToolAdmission) => {
@@ -364,15 +365,15 @@ export function IntegrationToolsTab({
               role="note"
               data-testid="tool-review-notice"
               action={
-                canReviewAll && (
+                canApproveAll && (
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => setReviewsAll(true)}
-                    data-testid="tool-review-all"
+                    onClick={openReviewAll}
+                    data-testid="tool-approve-all"
                   >
-                    {t("integrationTools.batch.review.open")}
+                    {approveAllLabel}
                   </Button>
                 )
               }
@@ -423,13 +424,22 @@ export function IntegrationToolsTab({
               filters={status.filters}
               onReset={list.reset}
               actions={
-                edit && (
+                (edit || canApproveAll) && (
                   <PageActionsMenu
                     actions={[
+                      {
+                        id: "approve-all",
+                        label: approveAllLabel,
+                        icon: Check,
+                        hidden: !canApproveAll,
+                        onSelect: openReviewAll,
+                        testId: "tool-approve-all-menu",
+                      },
                       {
                         id: "add-tool",
                         label: t("integrationEditor.toolsPolicy.addTool"),
                         icon: Plus,
+                        hidden: !edit,
                         onSelect: () => setPolicyTarget("new"),
                       },
                       {
@@ -437,7 +447,7 @@ export function IntegrationToolsTab({
                         label: t("integrationTools.declare.all"),
                         icon: ListPlus,
                         hidden: toDeclare.length === 0,
-                        onSelect: () => edit.onChange(declareTools(edit.manifest, toDeclare)),
+                        onSelect: () => edit?.onChange(declareTools(edit.manifest, toDeclare)),
                         testId: "tool-declare-all",
                       },
                     ]}

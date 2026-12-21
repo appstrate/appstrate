@@ -112,7 +112,7 @@ Either decision closes the review.
 - A definition too large to be kept cannot be reviewed, so it cannot be approved (`tool_definition_unavailable`).
 - A hidden tool cannot be approved (`409 tool_hidden`).
 
-When several tools wait, **Review all** in the notice opens them in one dialog, grouped by what the server annotates: **Read-only**, and **Write or unspecified**. The annotation is the server's own word: it groups the tools, it approves nothing. Every tool is ticked at first, and each opens in place on the same review as above. Past ten tools the groups start folded.
+**Approve the N tools…** (**Approve the tool…** when only one can be approved), in the notice and in the **Actions** menu of the list, opens every waiting tool in one dialog, grouped by what the server annotates: **Read-only**, and **Write or unspecified**. The annotation is the server's own word: it groups the tools, it approves nothing. Every tool is ticked at first, and each opens in place on the same review as above. Past ten tools the groups start folded.
 
 - **Approve** or **Block** applies to the ticked tools, each approved at every definition shown. The others stay pending, and the rule does not change.
 - The list does not change while it is open: a decision covers the definitions you were shown, and a tool that changed meanwhile is refused.
@@ -135,7 +135,7 @@ The draft's changes (declarations, scopes, the wildcard) apply when it is publis
 
 ### An integration created from an MCP URL
 
-An integration created [from an MCP URL](/integrations/custom-integrations#pack-import-publish) declares no tool. Its server is read right after the publish, and the wizard's last step asks which **Tools to approve**, with the same list as **Review all**. Above the list, the step says when the server was read without a connection and when the list is truncated, as the **Tools** tab does. One difference: a tool left unticked there is **blocked** for the organization, not left pending, and the step says how many before you confirm. **Decide later** leaves them all pending. The rule stays **Hold for review** unless you tick **Also approve future additions and changes**; it is left unchanged when an approval is refused.
+An integration created [from an MCP URL](/integrations/custom-integrations#pack-import-publish) declares no tool. Its server is read right after the publish, and the wizard's last step asks which **Tools to approve**, with the same list as the **Tools** tab's [dialog for every waiting tool](#review-the-tools). Above the list, the step says when the server was read without a connection and when the list is truncated, as the **Tools** tab does. One difference: a tool left unticked there is **blocked** for the organization, not left pending, and the step says how many before you confirm. **Decide later** leaves them all pending. The rule stays **Hold for review** unless you tick **Also approve future additions and changes**; it is left unchanged when an approval is refused.
 
 ## Block a tool
 

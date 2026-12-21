@@ -1040,11 +1040,12 @@ surface that picks a model uses this component.
 - **A queue to decide** (the tools waiting for a review) is never a stack of cards under the
   table. One item opens a state `Modal` from its row (`ToolReviewDialog`); the decision closes it.
   A blocked item nobody approved opens it from its switch: approving also lifts the block.
-  From two items, the warning notice that counts the queue also opens a batch dialog
-  (`ToolBatchReviewDialog`): one checkbox list, everything ticked, its groups folded past ten
-  items, each item's detail expanding in place (never a nested dialog), and the decisions in the
-  footer with their count. It says what becomes of the unticked items, and stays open to name the
-  ones the server refused, the focus on them. The list is frozen while it is open
+  The warning notice that counts the queue and the list's « Actions » menu also open a batch
+  dialog (`ToolBatchReviewDialog`), from one item, under the same label, which says the decision
+  and its count (« Approuver les 3 outils… »): one checkbox list, everything ticked, its groups
+  folded past ten items, each item's detail expanding in place (never a nested dialog), and the
+  decisions in the footer with their count. It says what becomes of the unticked items, and stays
+  open to name the ones the server refused, the focus on them. The list is frozen while it is open
   (`useToolBatchReview`): a refetch never slips an unseen item into the decision, and after a
   decision what still waits comes back unticked (a failed write keeps the ticks).
 - **Closing a form modal abandons its input**, whichever way (Annuler, a click outside,

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The review of every tool waiting for the organization at once, opened from the tab's notice: all
- * ticked, then approved or blocked together. An unticked tool keeps waiting, and the rule for the
- * server's changes is left alone. A done decision closes the dialog, unless the server refused tools.
+ * The review of every tool waiting for the organization at once, opened from the tab's notice or
+ * its list's « Actions » menu: all ticked, then approved or blocked together. An unticked tool
+ * keeps waiting, and the rule for the server's changes is left alone. A done decision closes the
+ * dialog, unless the server refused tools.
  */
 
 import { useRef } from "react";

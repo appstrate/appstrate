@@ -4,6 +4,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import type { IntegrationManifestView } from "@appstrate/shared-types";
 import { installThemeEnv } from "../../../test/theme-env.ts";
 import type { ToolPolicy } from "../../../lib/integration-tool-policy.ts";
+import type { MenuAction } from "../../../lib/menu-action.ts";
 import { toolSnapshot, type ToolSnapshot } from "../../../lib/integration-tool-snapshot.ts";
 
 installThemeEnv();
@@ -187,7 +188,7 @@ describe("IntegrationToolsTab", () => {
     });
   });
 
-  describe("reviewing every pending tool at once", () => {
+  describe("approving every pending tool at once", () => {
     const pendingTools = (listed: string[], unlisted: string[] = []): ToolPolicy => ({
       ...POLICY,
       listed: listed.map((name) => ({
@@ -201,18 +202,66 @@ describe("IntegrationToolsTab", () => {
         tool(name, { status: "pending", organization_status: "pending", origin: "listed" }),
       ),
     });
-    const offered = (decides: boolean, policy: ToolPolicy) =>
-      tab({ decides, oauth: false, policy }).includes('data-testid="tool-review-all"');
+    /** The notice's button and the list's « Actions » entries, as the reader is offered them. */
+    const offered = (
+      policy: ToolPolicy,
+      { decides, edit }: { decides: boolean; edit?: Record<string, unknown> },
+    ) => {
+      let tree: unknown;
+      function Probe() {
+        tree = IntegrationToolsTab({
+          packageId: "@acme/notes",
+          detail: { manifest: manifest({}), allow_undeclared_tools: false },
+          policy,
+          remote: true,
+          decides,
+          forkable: false,
+          edit: edit && { manifest: edit, onChange: () => {} },
+        });
+        return null;
+      }
+      renderInOrganization(<Probe />);
+      const toolbar = findElement<{ actions: unknown }>(tree, ({ props }) => "onReset" in props)!;
+      const menu = findElement<{ actions: MenuAction[] }>(
+        toolbar.props.actions,
+        ({ props }) => "actions" in props,
+      );
+      const html = tab({ decides, oauth: false, policy, edit });
+      return {
+        notice: /data-testid="tool-approve-all"[^>]*>([^<]*)</.exec(html)?.[1] ?? null,
+        // `null`: no menu at all, rather than an empty one.
+        menu:
+          menu?.props.actions.filter((action) => !action.hidden).map((action) => action.label) ??
+          null,
+      };
+    };
+    const ONE = "Approuver l’outil…";
+    const ADD = "Ajouter une politique d’outil";
+    const DECLARE = "Déclarer tous les outils listés";
 
-    it("is offered on the notice to whoever decides", () => {
-      expect(offered(true, pendingTools(["a", "b"]))).toBe(true);
-      expect(offered(false, pendingTools(["a", "b"]))).toBe(false);
+    it("is offered on the notice and in the list's menu, from one tool", () => {
+      const decider = { decides: true };
+      expect(offered(pendingTools(["a"]), decider)).toEqual({ notice: ONE, menu: [ONE] });
+      const two = "Approuver les 2 outils…";
+      expect(offered(pendingTools(["a", "b"]), decider)).toEqual({ notice: two, menu: [two] });
     });
 
-    it("is not offered for a lone tool, nor when none can be approved", () => {
-      expect(offered(true, pendingTools(["a"]))).toBe(false);
-      expect(offered(true, pendingTools([], ["a", "b"]))).toBe(false);
-      expect(offered(true, pendingTools(["a"], ["b"]))).toBe(true);
+    it("counts the tools that can be approved, and is not offered when none can", () => {
+      const decider = { decides: true };
+      expect(offered(pendingTools(["a"], ["b"]), decider)).toEqual({ notice: ONE, menu: [ONE] });
+      expect(offered(pendingTools([], ["a", "b"]), decider)).toEqual({ notice: null, menu: null });
+    });
+
+    it("comes before the draft's own actions, for a writer who decides", () => {
+      const both = offered(pendingTools(["a"]), { decides: true, edit: DRAFT });
+      expect(both).toEqual({ notice: ONE, menu: [ONE, ADD, DECLARE] });
+    });
+
+    it("is not offered to who does not decide: a writer keeps the draft's actions, a reader has no menu", () => {
+      const writer = offered(pendingTools(["a"]), { decides: false, edit: DRAFT });
+      expect(writer).toEqual({ notice: null, menu: [ADD, DECLARE] });
+      const reader = offered(pendingTools(["a"]), { decides: false });
+      expect(reader).toEqual({ notice: null, menu: null });
     });
   });
 

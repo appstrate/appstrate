@@ -226,8 +226,8 @@ test("tools left for later are reviewed together on the « Outils » tab", async
 
     await page.getByRole("link", { name: "Ouvrir l’onglet Outils", exact: true }).click();
     await expect(page).toHaveURL(/#tools$/);
-    await page.getByRole("button", { name: "Tout examiner", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Examiner les outils en attente" });
+    await page.getByRole("button", { name: "Approuver les 3 outils…", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Outils en attente" });
     await dialog.getByRole("checkbox", { name: "Écriture ou non précisé" }).click();
     await expect(tick(page, "delete_note")).not.toBeChecked();
     await dialog.getByRole("button", { name: "Approuver 2 outils", exact: true }).click();
@@ -248,6 +248,70 @@ test("tools left for later are reviewed together on the « Outils » tab", async
     await expect(toolsStep).toBeVisible();
     await expect(tick(page, "delete_note")).toBeChecked();
     await expect(tick(page, "list_notes")).toHaveCount(0);
+  });
+});
+
+test("the pending tools are approved from the list's menu or the notice, down to the last one", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx,
+}) => {
+  const integration = `@${browserCtx.org.orgSlug}/notes`;
+  await withMcpServer(notesServer(), async (url) => {
+    await createDraft(apiClient, integration, url);
+    await page.goto(
+      addressesOf(browserCtx.org).studio(
+        `integrations/new/mcp?package=${encodeURIComponent(integration)}`,
+      ),
+    );
+    await publish(page);
+    await page.getByRole("button", { name: "Décider plus tard", exact: true }).click();
+    await page.getByRole("link", { name: "Ouvrir l’onglet Outils", exact: true }).click();
+
+    const tab = page.getByTestId("integration-tools-tab");
+    const menu = tab.getByRole("button", { name: "Actions", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Outils en attente", exact: true });
+    const fromMenu = async (label: string) => {
+      await menu.click();
+      await page.getByRole("menuitem", { name: label, exact: true }).click();
+      await expect(dialog).toBeVisible();
+    };
+
+    await fromMenu("Approuver les 3 outils…");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(menu).toBeFocused();
+
+    await fromMenu("Approuver les 3 outils…");
+    await tick(page, "delete_note").click();
+    await dialog.getByRole("button", { name: "Approuver 2 outils", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(menu).toBeFocused();
+
+    // One tool left: the same dialog, from the same two places.
+    const last = "Approuver l’outil…";
+    const notice = page.getByTestId("tool-review-notice");
+    await fromMenu(last);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeFocused();
+    await notice.getByRole("button", { name: last, exact: true }).click();
+    await expect(tick(page, "delete_note")).toBeChecked();
+    await dialog.getByRole("button", { name: "Approuver 1 outil", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    // The notice left with its button: the focus stays in the tab, never on the page's body.
+    await expect(notice).toHaveCount(0);
+    await expect
+      .poll(() => tab.evaluate((element) => element.contains(document.activeElement)))
+      .toBe(true);
+    await menu.click();
+    await expect(page.getByRole("menuitem").first()).toBeVisible();
+    await expect(page.getByTestId("tool-approve-all-menu")).toHaveCount(0);
+
+    expect((await readPolicy(apiClient, integration)).statuses).toEqual({
+      list_notes: "available",
+      read_note: "available",
+      delete_note: "available",
+    });
   });
 });
 
