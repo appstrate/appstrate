@@ -64,7 +64,7 @@ import {
 
 /**
  * Subprocess-mode interpreter mapping. Symmetric with
- * RUNNER_IMAGE_BY_TYPE in the docker adapter — adding a new runtime
+ * DEFAULT_RUNNER_IMAGE_BY_TYPE in the docker adapter — adding a new runtime
  * requires updating both.
  */
 const HOST_INTERPRETER_BY_TYPE: Record<
@@ -328,9 +328,9 @@ export function isHostPathSafeForMount(hostPath: string): boolean {
  * AFPS §7.6 (CC-5) — materialise `delivery.files` for the process
  * adapter. Subprocesses share the host filesystem, so we attempt to write
  * each entry at the manifest-declared absolute path, with the owner bits of
- * the requested mode and no other: the sidecar, the agent and the runners
- * share this filesystem on different uids, so a group or other bit would open
- * the credential to the agent. The runner reads its file because the exec
+ * the requested mode and no other: the sidecar and the runners share this
+ * filesystem on different uids, so a group or other bit would open the
+ * credential to a sibling runner. The runner reads its file because the exec
  * wrapper gives it the file (`--own`, see the spawn below). When that fails (typically a dev machine without write permission
  * to `/run/`, `/etc/`, …), we fall back to a per-run scratch dir under the
  * sidecar's tmp space and surface the actual path via an env var

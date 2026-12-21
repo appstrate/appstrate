@@ -13,14 +13,14 @@ export const chatEnvSchema = z.object({
     emptyAsUnset,
     z.coerce.number().int().positive().optional(),
   ),
-  /** Must stay on-host: the caller's cookie/Authorization is forwarded on that hop. */
+  /** Must stay on-host: a request to it carries a bearer minted for the caller. */
   CHAT_SELF_ORIGIN: z.preprocess(
     emptyAsUnset,
     z
       .url()
       .refine((url) => LOOPBACK_HOSTS.has(URL.parse(url)?.hostname ?? ""), {
         message:
-          "must be a loopback origin — the chat module forwards the caller's cookie/Authorization on this hop and must never send them off-host",
+          "must be a loopback origin — the chat module's requests to it carry a bearer minted for the caller, which must never leave the host",
       })
       .optional(),
   ),

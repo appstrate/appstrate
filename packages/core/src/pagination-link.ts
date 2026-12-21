@@ -18,39 +18,22 @@ interface LinkBase {
 function linkUrl(c: Context, publicOrigin: string, param: string, cursor: string | number): string {
   const source = new URL(c.req.url);
   const url = new URL(`${source.pathname}${source.search}`, publicOrigin);
-  // Cursor params are mutually exclusive: a stale inbound one would break the next hop.
-  url.searchParams.delete("startingAfter");
-  url.searchParams.delete("endingBefore");
   url.searchParams.set(param, String(cursor));
   return url.toString();
 }
 
-/**
- * Stripe-style keyset: `next` → `?startingAfter=<lastId>`, `prev` →
- * `?endingBefore=<firstId>` (when the caller knows a previous page exists).
- */
+/** Stripe-style keyset: `next` → `?startingAfter=<lastId>`. */
 export function setCursorLinkHeader({
   c,
   publicOrigin,
   hasMore,
   lastId,
-  firstId,
-  hasPrev = false,
 }: LinkBase & {
   /** Id of the last row on this page; required when `hasMore`. */
   lastId?: string | undefined;
-  /** Id of the first row on this page; required when `hasPrev`. */
-  firstId?: string | undefined;
-  hasPrev?: boolean;
 }): void {
-  const links: string[] = [];
-  if (hasMore && lastId) {
-    links.push(`<${linkUrl(c, publicOrigin, "startingAfter", lastId)}>; rel="next"`);
-  }
-  if (hasPrev && firstId) {
-    links.push(`<${linkUrl(c, publicOrigin, "endingBefore", firstId)}>; rel="prev"`);
-  }
-  if (links.length > 0) c.header("Link", links.join(", "));
+  if (!hasMore || !lastId) return;
+  c.header("Link", `<${linkUrl(c, publicOrigin, "startingAfter", lastId)}>; rel="next"`);
 }
 
 /** Append-only sequence: `next` → `?after=<lastId>` (a transcript's entry position). */

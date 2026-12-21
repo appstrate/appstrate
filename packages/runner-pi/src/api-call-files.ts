@@ -111,7 +111,7 @@ interface ShapeApiCallResponseOptions {
   toFile?: string;
   toolCallId: string;
   runId: string;
-  emit: RuntimeEventEmitter;
+  emit?: RuntimeEventEmitter;
   /** Reads a `resource_link` the result points to (a body kept aside for being large). */
   readResource: ReadResource;
 }

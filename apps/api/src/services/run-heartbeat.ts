@@ -3,9 +3,8 @@
 /**
  * A run's proof of life: `runs.last_heartbeat_at`, the column the stall watchdog reads.
  *
- * One write with two callers: the signed heartbeat route, for a runner in a container or on a
- * remote host, and {@link startRunHeartbeat}, the pump the platform process runs for each loop it
- * hosts itself. It is not bounded by the first event: the host IS the runner, so it attests for
+ * One write with two callers: the signed heartbeat route, for a remote runner, and
+ * {@link startRunHeartbeat}, the pump the platform process runs for each loop it hosts. It is not bounded by the first event: the host IS the runner, so it attests for
  * the whole life of the loop, the start of its sandbox included.
  */
 

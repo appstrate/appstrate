@@ -41,20 +41,19 @@ import {
   localIntegrationManifest,
   httpHeaderDelivery,
 } from "../../helpers/integration-manifests.ts";
-import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
+import {
+  createOrgModel,
+  waitForRunPipelineSettled,
+} from "../../helpers/run-connection-fixtures.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { getApiKeyAllowedScopes } from "../../../src/lib/permissions.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
-import {
-  createOrgModel,
-  resolveModelCascade,
-  setDefaultModel,
-} from "../../../src/services/org-models.ts";
+import { resolveModelCascade, setDefaultModel } from "../../../src/services/org-models.ts";
 import { usableInSpace } from "../../../src/services/connection-reach.ts";
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 
@@ -305,7 +304,6 @@ describe("what the organization's level takes", () => {
 
   it("refuses an unknown field, a wrong type and an unknown model", async () => {
     expect((await patch(AGENT, { bogus: 1 })).status).toBe(400);
-    expect((await patch(AGENT, { proxyId: "none" })).status).toBe(400);
     expect((await patch(AGENT, { run_size: "huge" })).status).toBe(400);
     expect((await patch(AGENT, { values: { topic: { nested: true } } })).status).toBe(400);
     expect((await patch(AGENT, { modelId: "no-such-model" })).status).toBe(404);
@@ -1325,20 +1323,5 @@ describe("the setting in force, as every read of a space shows it", () => {
 
     await send("PUT", `/api/agents/${AGENT}/run-size`, { run_size: "s" });
     expect(await spaceEvents()).toHaveLength(3);
-  });
-
-  it("no longer records the retired audit names", async () => {
-    await send("PUT", `/api/agents/${AGENT}/run-size`, { run_size: "s" });
-    for (const retired of [
-      "agent.run_size_updated",
-      "agent.model_updated",
-      "agent.input_settings_updated",
-      "package.org_settings_updated",
-      "package.placement.updated",
-    ]) {
-      expect(await db.select().from(auditEvents).where(eq(auditEvents.action, retired))).toEqual(
-        [],
-      );
-    }
   });
 });

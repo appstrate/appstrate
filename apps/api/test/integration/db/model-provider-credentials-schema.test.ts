@@ -17,6 +17,7 @@ import { modelProviderCredentials, organizations } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext } from "../../helpers/auth.ts";
+import { seedModelConfigFor } from "../../helpers/seed.ts";
 
 describe("model_provider_credentials table schema", () => {
   beforeEach(async () => {
@@ -29,6 +30,7 @@ describe("model_provider_credentials table schema", () => {
       .insert(modelProviderCredentials)
       .values({
         orgId: ctx.orgId,
+        configId: await seedModelConfigFor(ctx.orgId, "openai"),
         label: "OpenAI prod",
         providerId: "openai",
         credentialsEncrypted: "v1:k1:dummy-opaque-blob",
@@ -54,6 +56,7 @@ describe("model_provider_credentials table schema", () => {
       .insert(modelProviderCredentials)
       .values({
         orgId: ctx.orgId,
+        configId: await seedModelConfigFor(ctx.orgId, "test-oauth"),
         label: "Test OAuth personal",
         providerId: "test-oauth",
         credentialsEncrypted: "v1:k1:another-opaque-blob",
@@ -72,6 +75,7 @@ describe("model_provider_credentials table schema", () => {
     const ctx = await createTestContext({ orgSlug: "mpc-cascade" });
     await db.insert(modelProviderCredentials).values({
       orgId: ctx.orgId,
+      configId: await seedModelConfigFor(ctx.orgId, "openai"),
       label: "to be cascaded",
       providerId: "openai",
       credentialsEncrypted: "v1:k1:opaque",
@@ -99,6 +103,7 @@ describe("model_provider_credentials table schema", () => {
     await db.insert(modelProviderCredentials).values([
       {
         orgId: ctx.orgId,
+        configId: await seedModelConfigFor(ctx.orgId, "openai"),
         label: "OpenAI prod",
         providerId: "openai",
         credentialsEncrypted: "v1:k1:blob-a",
@@ -106,6 +111,7 @@ describe("model_provider_credentials table schema", () => {
       },
       {
         orgId: ctx.orgId,
+        configId: await seedModelConfigFor(ctx.orgId, "openai"),
         label: "OpenAI staging",
         providerId: "openai",
         credentialsEncrypted: "v1:k1:blob-b",

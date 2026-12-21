@@ -46,7 +46,7 @@ import {
   seedProxyIntegration,
 } from "../../helpers/credential-proxy-fixtures.ts";
 import { remoteIntegrationManifest } from "../../helpers/integration-manifests.ts";
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 
 const ID = "@acme/files";
 const BASE = `/api/integrations/${ID}/tool-policy`;

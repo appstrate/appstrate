@@ -6,12 +6,11 @@
  * that read the master encryption keyring (`./encryption.ts` → `@appstrate/env`
  * → `CONNECTION_ENCRYPTION_KEY`).
  *
- * Deliberately split out of `integration-credentials.ts`: the sidecar imports
- * only the pure delivery planners + types from that module, so keeping these
- * decryptors here means the sidecar's runtime graph never references
- * `encryption.ts`/`@appstrate/env` and never carries code that reads the master
- * key. Platform-only — credentials are decrypted on the host and served to the
- * sidecar already rendered.
+ * Deliberately split out of `integration-credentials.ts`, whose types the
+ * sidecar imports: keeping these decryptors here means the sidecar's runtime
+ * graph never references `encryption.ts`/`@appstrate/env` and never carries
+ * code that reads the master key. Platform-only: the sidecar receives the
+ * decrypted fields and their rendered delivery plans.
  */
 
 import { decryptCredentialEnvelope } from "./encryption.ts";
@@ -22,9 +21,9 @@ import { toCredentialStringMap } from "./integration-credentials.ts";
  * outputs** to a flat `Record<string, string>` (`toCredentialStringMap`:
  * non-string values JSON-encoded, null/absent left out).
  *
- * Used by both the live credentials resolver (sidecar-facing) and the
- * token-refresh path, which need the credentials as a string map to
- * feed into header injection / token-endpoint POST bodies. Returns only
+ * Read wherever the platform needs the credentials as a string map: the
+ * credential resolvers (header injection, `{$credential.<field>}` templates)
+ * and the token refresh. Returns only
  * the `outputs` plane of the structured envelope (spec §4.6) — bootstrap
  * `inputs` (login secrets) are NEVER returned here, so the injection path
  * can never reference them. Throws on decryption failure (key rotation

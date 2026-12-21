@@ -236,16 +236,14 @@ async function runLogin(
 
   // Step 6 — persist both the tokens and the profile in one pass.
   //
-  // A 2.x server MUST issue both `refresh_token` and
-  // `refresh_expires_in`. A missing `refresh_token` means pre-2.x;
-  // a missing `refresh_expires_in` means a non-conforming proxy
-  // stripped the field. Either way the CLI refuses the login rather
-  // than fabricating an expiry — a hallucinated 30-day window would
-  // mask a real protocol mismatch and leak into the keyring.
+  // The server issues both `refresh_token` and `refresh_expires_in`. A
+  // response missing either is non-conforming, and the CLI refuses the
+  // login rather than fabricating an expiry — a hallucinated 30-day window
+  // would mask a real protocol mismatch and leak into the keyring.
   if (!token.refreshToken) {
     throw new Error(
-      "Server did not issue a refresh token — the instance may be running a pre-2.x Appstrate. " +
-        "Upgrade the server, or use `--instance` to target a 2.x instance.",
+      "Server did not issue a refresh token — the response is non-conforming. " +
+        "Check the server version and any middleware transforming the /api/auth/cli/token response, then retry.",
     );
   }
   if (token.refreshExpiresIn === undefined) {

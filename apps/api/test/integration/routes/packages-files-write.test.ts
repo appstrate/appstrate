@@ -3,7 +3,7 @@
 /** One manifest/file update, one optimistic token, all package types. */
 
 import { etagVersion, ifMatch } from "../../helpers/etag.ts";
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { auditEvents, packages } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
@@ -33,6 +33,8 @@ import {
   SYSTEM_STORAGE_NAMESPACE,
 } from "../../../src/services/package-items/storage.ts";
 import { unzipPackageArchive } from "../../../src/services/package-archive.ts";
+import { mutatePackageDraftFiles } from "../../../src/services/package-files.ts";
+import { logger } from "../../../src/lib/logger.ts";
 import { DraftPackageCatalog } from "../../../src/services/run-launcher/draft-package-catalog.ts";
 import { uploadFile } from "@appstrate/db/storage";
 import {
@@ -807,6 +809,42 @@ describe("PATCH /api/packages/{type}/{scope}/{name}", () => {
         "scripts/run.py",
       ]);
       expect(entries.find((e) => e.path === "SKILL.md")!.inline).toBe(SKILL_MD);
+    });
+
+    it("leaves the restored latest version without unpublished changes", async () => {
+      expect((await publish("1.0.0")).status).toBe(201);
+      expect((await saveFiles([{ op: "write", path: "docs/a.md", text: "a" }])).status).toBe(200);
+      const res = await restore("1.0.0");
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ has_unarchived_changes: false });
+    });
+
+    it("keeps the unpublished changes of a save landing right after the restore's write", async () => {
+      expect((await publish("1.0.0")).status).toBe(201);
+      // Queued on the draft lock while the restore still holds it, so it is served next.
+      let save: Promise<unknown> | undefined;
+      const spy = spyOn(logger, "info").mockImplementation(((message: string) => {
+        if (save || message !== "Package draft tree written") return;
+        save = mutatePackageDraftFiles(
+          { id: SKILL_ID, type: "skill", orgId: ctx.orgId },
+          {
+            precondition: { imported: true },
+            mutate: (files) => ({ ...files, "docs/late.md": encoder.encode("late") }),
+          },
+        );
+      }) as typeof logger.info);
+      try {
+        expect((await restore("1.0.0")).status).toBe(200);
+        await save;
+      } finally {
+        spy.mockRestore();
+      }
+
+      expect(Object.keys(await storedTree())).toContain("docs/late.md");
+      const detail = await app.request(`/api/packages/skills/${SKILL_ID}`, {
+        headers: authHeaders(ctx),
+      });
+      expect(await detail.json()).toMatchObject({ has_unarchived_changes: true });
     });
 
     it("refuses a batch composed against the pre-restore tree, rather than losing it", async () => {

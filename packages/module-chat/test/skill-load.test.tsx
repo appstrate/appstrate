@@ -37,7 +37,6 @@ function conversationOf(ids: string[], held = true, chars = 100): ConversationSk
     setPin: () => {},
     setDiscovery: () => {},
     reset: () => {},
-    pinCited: async () => {},
     takeForTurn: () => undefined,
   };
 }

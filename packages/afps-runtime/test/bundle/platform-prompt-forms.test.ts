@@ -2,8 +2,8 @@
 // Copyright 2026 Appstrate
 
 /**
- * The forms of the platform prompt, pinned whole on one bundle: the loop in
- * its own workspace (`appstrate run`), the loop with no workspace, and the
+ * The forms of the platform prompt, pinned whole on one bundle: the loop on
+ * the user's machine (`appstrate run`), the loop with no workspace, and the
  * loop outside a workspace it reaches through a sandbox's tools, whether or
  * not one of them reads a file.
  */
@@ -82,7 +82,7 @@ function render(
 }
 
 describe("platform prompt forms", () => {
-  it("the loop in its own workspace", () => {
+  it("the loop on the user's machine", () => {
     expect(render({})).toMatchSnapshot();
   });
 

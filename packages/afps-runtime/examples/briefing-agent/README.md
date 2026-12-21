@@ -50,8 +50,7 @@ bun bin/afps.ts conformance
 
 ### Replay the scripted events deterministically
 
-The old `afps test` wrapper is gone — drive the sink + reducer contract
-from a 10-line bun script instead:
+Fold the scripted events with the reducer from a short bun script:
 
 ```ts
 // replay.ts

@@ -26,7 +26,6 @@
  */
 
 import type { ModelProviderDefinition } from "@appstrate/core/module";
-import { isAliasClientShape } from "@appstrate/core/model-swap";
 import { LLM_PROXY_ROUTES, isProxiedApiShape } from "@appstrate/runner-pi/llm-proxy-routes";
 import { listCatalogModels, lookupCatalogModel, piProviderOf } from "../model-catalog.ts";
 
@@ -52,8 +51,7 @@ const _byId = new Map<string, ModelProviderDefinition>();
  * Also throws when an `authMode: "oauth2"` provider omits
  * `modelDiscovery: { mode: "static" }` — see {@link assertSubscriptionNeverEnumerated} —
  * when an api-key provider's shape is not one the LLM proxy serves — see
- * {@link assertApiKeyShapeProxied} — when any provider declares the alias
- * client dialect — see {@link assertNotAliasClientShape} — and when two providers would share a
+ * {@link assertApiKeyShapeProxied} — and when two providers would share a
  * family no registered provider stands for — see {@link assertOneConfigurationProviderPerFamily}.
  */
 export function registerModelProvider(def: ModelProviderDefinition): void {
@@ -84,7 +82,6 @@ function assertRegistrable(def: ModelProviderDefinition, batch: ReadonlySet<stri
   }
   assertSubscriptionNeverEnumerated(def);
   assertApiKeyShapeProxied(def);
-  assertNotAliasClientShape(def);
   validateCatalogReferences(def);
   assertInferenceProbeable(def);
 }
@@ -116,20 +113,6 @@ function assertApiKeyShapeProxied(def: ModelProviderDefinition): void {
       `Model provider ${JSON.stringify(def.providerId)} is an api_key provider on apiShape ` +
         `${JSON.stringify(def.apiShape)}, which the platform LLM proxy does not serve ` +
         `(served: ${Object.keys(LLM_PROXY_ROUTES).join(", ")}).`,
-    );
-  }
-}
-
-/**
- * `pi-messages` is pi-ai's vendor-neutral dialect (`ALIAS_CLIENT_API_SHAPE`), never a
- * vendor protocol: no provider declares it, whatever the auth mode.
- */
-function assertNotAliasClientShape(def: ModelProviderDefinition): void {
-  if (isAliasClientShape(def.apiShape)) {
-    throw new Error(
-      `Model provider ${JSON.stringify(def.providerId)} declares apiShape ` +
-        `${JSON.stringify(def.apiShape)}, the client dialect of aliased runs — not a vendor ` +
-        `protocol a provider can serve.`,
     );
   }
 }

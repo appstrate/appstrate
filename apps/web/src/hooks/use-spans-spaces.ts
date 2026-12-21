@@ -12,9 +12,9 @@ export function useSpansSpaces(): boolean {
   return all || sheet;
 }
 
-/** `plain` in a space; under « Tous les espaces » `named` with `{{space}}`, empty until known. */
-export function useWorkingSpaceWording(ns: string) {
-  const { t } = useTranslation(ns);
+/** `plain` in a space; under « Tous les espaces » `named` with `{{space}}`, empty until known (`settings` keys). */
+export function useWorkingSpaceWording() {
+  const { t } = useTranslation("settings");
   const spanning = useSpansSpaces();
   const space = useSpaceLabelOf()(useCurrentSpaceId());
   return (plain: string, named: string, options: Record<string, unknown> = {}): string =>

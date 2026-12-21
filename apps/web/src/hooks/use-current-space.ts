@@ -19,7 +19,7 @@ import {
 import { useAddress, useCurrentOrgId, useCurrentSpaceId, useStudioSpace } from "./use-scope";
 import { useOwnPersonalSpaceId, useSpaces } from "./use-spaces";
 
-/** The one offered first under « Tous les espaces »; never where a page acts. */
+/** The one the role preview offers first where the address names none; never where a page acts. */
 function useLastSpaceId(): string | null {
   const orgId = useCurrentOrgId();
   const userId = useStore(authStore, (s) => s.user?.id);

@@ -120,16 +120,13 @@ describe("Invitation space assignments", () => {
       expect(body.detail).toContain(foreignRole.id);
     });
 
-    it("refuses a retired `app_` space id as malformed, not as missing", async () => {
-      // The pre-`spc_` shape resolves to no space, so without the shape check
-      // it reported "space not found" — the same silence `SPACE_ID_RE` exists
-      // to end, and the one answer that hides a stale id from its author.
+    it("refuses a malformed space id as malformed, not as missing", async () => {
+      // Without the shape check it would answer "space not found", which hides
+      // a mistyped id from its author.
       const res = await invite({
-        email: "legacy-id@test.com",
+        email: "malformed-id@test.com",
         role: "member",
-        space_assignments: [
-          { spaceId: "app_2c9f7f60-6a4b-4a3f-9c1f-2f0a1f3c5d77", preset_role: "viewer" },
-        ],
+        space_assignments: [{ spaceId: "spc_1", preset_role: "viewer" }],
       });
 
       expect(res.status).toBe(400);

@@ -5,7 +5,6 @@ import { truncateBillingTables } from "../../helpers/db.ts";
 import { seedBillingAccount } from "../../helpers/seed.ts";
 import { seedOrgMembers } from "../../helpers/org-queries.ts";
 import { resetStripeMock } from "../../helpers/stripe.ts";
-import { flushBillingRedis } from "../../helpers/redis.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { mockAuditEntries, resetMockAudit } from "../../helpers/mock-platform.ts";
 import { useBillingTestSeams } from "../../helpers/setup.ts";
@@ -36,7 +35,6 @@ describe("billing audit trail", () => {
   beforeEach(async () => {
     await truncateBillingTables();
     resetStripeMock();
-    await flushBillingRedis();
     resetMockAudit();
     seedOrgMembers(orgId, [
       { userId: "user-owner", email: "owner@example.com", role: "owner" },

@@ -561,16 +561,10 @@ describe("createConsoleSink — human mode, steps", () => {
     expect(streams.stdout).toBe("→ Context summarized — 90000 → 12000 tokens\n");
   });
 
-  it("prints the CLI's boot time; the runner's session setup only in verbose mode", async () => {
-    const boot = stepEvent("runtime_ready", "info", { extensions: 2, total_to_ready_ms: 39 });
-    const session = stepEvent("runtime_ready", "info", { session_setup_ms: 800 });
-    const sink = streams.sink();
-    await sink.handle(boot);
-    await sink.handle(session);
+  it("prints the boot time", async () => {
+    const boot = { total_to_ready_ms: 39, session_setup_ms: 8 };
+    await streams.sink().handle(stepEvent("runtime_ready", "info", boot));
     expect(streams.stdout).toBe("→ runtime ready in 39ms\n");
-    const verbose = memoryStreams();
-    await verbose.sink({ verbosity: "verbose" }).handle(session);
-    expect(verbose.stdout).toBe("→ session ready in 800ms\n");
   });
 
   it("prints a message of the `log` tool", async () => {

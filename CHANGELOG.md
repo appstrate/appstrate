@@ -8,7 +8,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Upgrade and client changes
 
+- **BREAKING**: saving or importing an integration refuses the SSE transport (`source.remote.transport: "sse"`), and an unknown key or a wrong type in `connect._meta["dev.appstrate/connect"]`. An integration already stored with the SSE transport stays readable; a run that requires it is refused with `409 integration_transport_unsupported`, and one that does not starts without it, with a launch warning of the same code. Set `streamable-http` and the server's Streamable HTTP URL.
+- The login tool of a connection (`connect.tool`) is never offered to an agent, wherever the manifest names it.
 - **BREAKING** (spec readers, generated clients): the OpenAPI spec describes the manifest a package or inline-run route takes, where it declared an open object or pointed outside itself. `AgentManifest` is no longer a reference to `https://schemas.afps.dev/v0/agent.schema.json`: like the new `SkillManifest` and `IntegrationManifest`, it is the JSON Schema generated from the validator the server applies (`author` optional, `schema_version` required), and the spec holds no external `$ref` any more. They type `manifest` on `createAgent`, `updateAgent`, `createSkill`, `updateSkill`, `createIntegrationPackage`, `updateIntegrationPackage`, `runInline`, `validateInlineRun` and the inline source of `createRemoteRun`. The server accepts and refuses the same manifests as before (an inline run still fills a missing `display_name` from `name`); a client generated from the spec now types them. `AgentDetail.manifest`, a read, is an open object like every other manifest a response carries: the spec no longer promises an `author` on it.
+- **BREAKING**: `PATCH /api/end-users/{id}` clears `name`, `email` or `externalId` when it is sent as `null`, which was ignored before. An absent field is still left unchanged.
+- An end-user `email` already used in the space is refused with `409 email_taken`, on create and on update, instead of a `500`.
+- `DELETE /api/orgs/{orgId}/invitations/{invitationId}` answers `404` when the invitation is not pending (already accepted, cancelled or expired) or does not exist, instead of `204`.
+- `GET /api/spaces/{id}/packages` answers `400` to an unknown `?type=`, naming the parameter, instead of a `500`.
+- `GET /api/files` and `GET /api/orgs/{orgId}/files` send a `Link` header with `rel="next"` when another page follows, as the other cursor lists do.
+- A new webhook secret is standard base64 after its `whsec_` prefix, instead of URL-safe base64, so any Standard Webhooks library reads it. Existing secrets are unchanged and keep signing the same way.
+- `appstrate run` tells the agent that it runs directly on the user's machine, with the user's rights and nothing isolating it. A run reported to an instance needs `mcp_url` and `heartbeat_url` in the instance's answer; the CLI no longer derives them when they are missing.
+- **BREAKING**: `appstrate run` refuses the model API `pi-messages` (`--model-api`, `APPSTRATE_MODEL_API`) as unknown. No model was served through it.
+- **BREAKING**: a package version can no longer be yanked. Nothing in the platform ever set the flag, so no version is affected unless an operator marked one by hand (Operators, below). `yanked` and `yanked_reason` leave the version responses, `X-Yanked` leaves the file and download responses, and a remote run no longer answers `410 version_yanked`. Withdraw a version by deleting it.
+- `GET /api/spaces` only reads: it no longer creates the caller's personal space when it is missing. Every membership comes with one.
+- An upload with no recorded owner is refused with `404`, as another member's is. Every upload records its owner, a member (API keys included) or an end user.
+- `POST /api/runs/remote` no longer returns `workspace_url` or `files_url`, whose routes did not exist.
+- The finalize request of a remote run ignores `artifacts`.
+- The signed run routes answer `404` for a run the platform hosts.
+- `tool_blocked_in_space` says whether the space or the organization blocked the tool. The code is unchanged.
+- An integration the launch resolved no version of is dropped from the run as `not_found`, instead of being read from its draft.
+- `appstrate run --report` tells the agent that an integration using the SSE transport has an invalid server address, instead of "no connection is bound".
+- **BREAKING**: `POST /api/orgs/{orgId}/chat` no longer reads the `X-Model-Id` header. Name the model in the body, `modelId`; a turn that sends only the header runs on the organization's default model.
+- In a conversation's transcript, a run that finished after its turn is announced by the `run_notice` of a `turn_end` step (run, space, agent, status, files) instead of an assistant message in French, and the `deadline` step of a turn cut short no longer carries a `message`. Announcements already stored are unchanged.
 
 ### MCP clients
 
@@ -22,11 +43,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Operators
 
+- An integration that delivers its credential over HTTP fails to start, with the cause, when the sidecar cannot create the run's certificate authority. It used to start without its credential.
+- `appstrate install` restores the previous version when a migration asks for a data script the new release no longer ships, instead of leaving the instance stopped on a script it cannot run.
+- The upgrade floor stays `v1.0.0-beta.75` with its data scripts run (#1787). The scripts below it are no longer in the image: an older database upgrades to `v1.0.0-beta.74`, then to `v1.0.0-beta.75`, running each one's scripts with that release's image, before this release. The boot no longer checks scripts `0048` and `0062`, which `v1.0.0-beta.75` already required.
 - The live model catalog is built from the catalog Pi publishes on pi.dev for the Pi version an instance runs, several times a day between Pi releases, instead of from the latest Pi npm package: models Pi adds between its releases now reach instances (for example Mistral 5 Flash and Mistral 5 Nano on Pi 1.10.0). Nothing changes on an instance; its file's `source_version` is now the catalog's revision, `sha256-…`.
+- The scopes stored with a space's Google or GitHub sign-in are now requested, in addition to the provider's default scopes. They were stored but never sent, so check the ones already saved: the provider asks the user for them, or refuses the sign-in if it does not know them.
+- A chat turn on a Claude or Codex subscription sends its requests as a run does: a token the provider refuses is renewed once and the request sent again, and `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` and `LLM_PROXY_STREAM_IDLE_TIMEOUT_MS` apply to it. Codex turns go over HTTP instead of a WebSocket.
+- Billing checkout, plan change and portal are limited by the platform's own rate limiter, each at 5 requests per minute per user, instead of 5 per minute per organization.
+- Billing e-mails are written in each recipient's language, French when the address has no account or its account no language.
+- A run hosted by the platform no longer sends its `api_call.*`, `integration_tool.*` and `resource.spilled` events through the run ingestion, where nothing read them. `appstrate run --json` still prints them.
+- **BREAKING** (modules): `onRunStatusChange` no longer receives `cost` and `modelSource`.
+- Script `0076` gives a personal space to every member who has none. The release refuses to boot while one is left: on its first start it applies its migrations, then refuses. Run `0076-provision-personal-spaces.ts` with the platform environment loaded, as a dry run, then with `--apply`, and start again (`scripts/migration/README.md`, "0076").
+- Drizzle `0140` drops what no code reads (#2052, #2456): the table `package_shares`, `model_provider_credentials.base_url_override`, `org_models.provider_id`, `org_models.credential_id`, `org_models.source`, `package_versions.yanked` and `package_versions.yanked_reason`. `config_id` becomes NOT NULL on `model_provider_credentials` and `org_models`, and a webhook delivery's `status` is `success` or `failed` only. It is one-way, and the previous release fails on the columns it drops: stop the app and take a `pg_dump` before migrating. It refuses to apply, changing nothing and saying what to do, while the database holds a `package_shares` row (script `0048`, from the tag `v1.0.0-beta.75`), a connection or a model without `config_id` (script `0062`, same tag), a yanked version, or a delivery stored as `pending`.
 
 ### Dashboard
 
 - In a transcript (the chat and a run's Journal), an activity made of reasoning alone, with no tool call, opens on its text in one click: the line under it that repeated its label, with a second disclosure, is gone.
+- Stopping a chat turn works whichever replica receives the request. With several replicas, a stop that reached another one than the turn's did nothing.
+- The announcement of a run that finished after its turn is worded in the reader's language.
+- A package's version history no longer has a status column and filter: every version listed is published.
 
 ## [1.0.0-beta.77] - 2026-12-21
 
@@ -431,7 +466,7 @@ that resolve a resource's space from a database row use `withAuthorizedRow` from
 
 ### Upgrade and client changes
 
-- Follow the [upgrade procedure through migration 0113](docs/deployment/UPGRADE_0113.md) before migrating the schema and reopening traffic.
+- Follow the [upgrade procedure through migration 0113](https://github.com/appstrate/appstrate/blob/v1.0.0-beta.77/docs/deployment/UPGRADE_0113.md) before migrating the schema and reopening traffic.
 - Reconnecting an integration in place requires a matching account identity and instance. A connection without a comparable identity needs a new connection and explicit reassignment of its shares, pins and schedules. Personal connection policies still apply.
 - MCP clients can validate both successful `run_and_wait` responses and structured refusals against the tool’s declared output schema. Each run processes remote resource reads one at a time, limited to 48 MiB on the wire and 32 MiB of decoded contents. A concurrent read waits for the previous one to complete.
 - Space and organization run lists require timestamps with a time and timezone. Send an RFC 3339 instant for date filters.
@@ -479,7 +514,7 @@ The three skill modes of a chat conversation (`auto`, `manual`, `strict`) become
 
 ## [1.0.0-beta.70] - 2026-11-19
 
-The Apple Silicon CLI builds on the supported macOS 15 runner. Production upgrades directly from beta.68 using the [maintenance procedure](docs/deployment/BETA_69.md). The beta.69 tag stopped before CLI signing. Its client and operator changes are described below.
+The Apple Silicon CLI builds on the supported macOS 15 runner. Production upgrades directly from beta.68 using the [maintenance procedure](https://github.com/appstrate/appstrate/blob/v1.0.0-beta.77/docs/deployment/BETA_69.md). The beta.69 tag stopped before CLI signing. Its client and operator changes are described below.
 
 ## [1.0.0-beta.69] - 2026-11-18
 
@@ -501,7 +536,7 @@ If an active skill archive becomes unavailable, the served skill catalogue retur
 
 ### Operators
 
-Follow the [beta.68 to beta.69 maintenance procedure](docs/deployment/BETA_69.md) for the ordering of package publication, database and object backups, signatures and schema migrations.
+Follow the [beta.68 to beta.69 maintenance procedure](https://github.com/appstrate/appstrate/blob/v1.0.0-beta.77/docs/deployment/BETA_69.md) for the ordering of package publication, database and object backups, signatures and schema migrations.
 
 - **Run `scripts/migration/0052-run-reads.sql` once after deploying** (drizzle
   `0103` creates `run_reads` and renames the stored run notifications to
@@ -4166,7 +4201,7 @@ pin` or `no pin: name the set`: the latter's next fire answers
   and the sidecar at boot, `appstrate run --model-source preset` before any
   call. A preset run therefore needs the CLI and the instance at the same
   version. `ModelSwapBacking.dialect` is a required field of `@appstrate/core`:
-  its next release is a major. Plan: `docs/plans/live-model-catalog.md`, step 1.
+  its next release is a major. See `docs/architecture/MODEL_CATALOG.md`.
 - **`claude-sonnet-5-5` replaces `claude-sonnet-5` among the featured models**
   of the `anthropic` and `claude-code` providers (#1705), now that the pinned
   Pi registry (`@earendil-works/pi-ai` 1.0.4) records it; existing
@@ -4330,7 +4365,7 @@ pin` or `no pin: name the set`: the latter's next fire answers
   reach. The file lives in memory: a model bound from it runs without its
   catalog defaults until a restarted process has read the channel. The channel
   cannot forge a file or roll a running process back; it can withhold a newer
-  one. Plan: `docs/plans/live-model-catalog.md`, step 2.
+  one. See `docs/architecture/MODEL_CATALOG.md`.
 - **Live model catalog, producer** (#1731): `scripts/build-model-catalog.ts`
   and `.github/workflows/publish-model-catalog.yml` build, every six hours and
   per Pi version in use, the file instances read. Of the latest Pi package

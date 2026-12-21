@@ -115,6 +115,21 @@ export async function startOidcSignup(redirectTo?: string, loginHint?: string): 
 }
 
 /**
+ * Why a callback established nothing: `invalid`, the attempt cannot be completed (another one
+ * replaced it, or its stored half is gone); `refused`, the server answered an error, in `reason`.
+ */
+export class OidcCallbackError extends Error {
+  constructor(
+    public code: "invalid" | "refused",
+    message: string,
+    public reason = "",
+  ) {
+    super(message);
+    this.name = "OidcCallbackError";
+  }
+}
+
+/**
  * Handle the authorize callback: validate `state`, exchange the code (tokens
  * are discarded), return the post-login redirect.
  *
@@ -135,10 +150,10 @@ export async function handleOidcCallback(): Promise<{ redirectTo: string }> {
   const error = params.get("error");
 
   if (error) {
-    throw new Error(`OIDC error: ${error}`);
+    throw new OidcCallbackError("refused", `OIDC error: ${error}`, error);
   }
   if (!code || !state) {
-    throw new Error("Missing code or state in callback");
+    throw new OidcCallbackError("invalid", "Missing code or state in callback");
   }
 
   const storedState = sessionStorage.getItem(OIDC_STATE_KEY);
@@ -155,10 +170,10 @@ export async function handleOidcCallback(): Promise<{ redirectTo: string }> {
   }
 
   if (state !== storedState) {
-    throw new Error("State mismatch — possible CSRF attack");
+    throw new OidcCallbackError("invalid", "State mismatch — possible CSRF attack");
   }
   if (!codeVerifier) {
-    throw new Error("Missing code verifier — session may have expired");
+    throw new OidcCallbackError("invalid", "Missing code verifier — session may have expired");
   }
 
   // `oidcGuardsPlugin` rejects a grant without `resource` (RFC 8707).
@@ -181,7 +196,11 @@ export async function handleOidcCallback(): Promise<{ redirectTo: string }> {
 
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    throw new Error(`Token exchange failed: ${res.status} ${detail.slice(0, 200)}`);
+    throw new OidcCallbackError(
+      "refused",
+      `Token exchange failed: ${res.status} ${detail.slice(0, 200)}`,
+      `HTTP ${res.status}`,
+    );
   }
 
   return { redirectTo };

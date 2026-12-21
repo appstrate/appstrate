@@ -134,11 +134,7 @@ describe("model-providers runtime registry", () => {
           modelDiscovery: { mode: "static" },
           oauth: {
             clientId: "x",
-            authorizationUrl: "https://example.com/authorize",
-            tokenUrl: "https://example.com/token",
             refreshUrl: "https://example.com/token",
-            scopes: ["openid"],
-            pkce: "S256",
           },
         }),
       );
@@ -248,11 +244,7 @@ describe("model-providers runtime registry", () => {
   describe("subscription providers are never enumerated", () => {
     const oauthConfig = {
       clientId: "x",
-      authorizationUrl: "https://example.com/authorize",
-      tokenUrl: "https://example.com/token",
       refreshUrl: "https://example.com/token",
-      scopes: ["openid"],
-      pkce: "S256",
     } as const;
 
     it("refuses an oauth2 provider that omits modelDiscovery", () => {
@@ -297,19 +289,6 @@ describe("model-providers runtime registry", () => {
         }),
       );
       expect(getModelProvider("codex")?.apiShape).toBe("openai-codex-responses");
-    });
-
-    it("refuses the alias client dialect on any auth mode", () => {
-      expect(() =>
-        registerModelProvider(
-          fakeDef("pi-oauth", {
-            apiShape: "pi-messages",
-            authMode: "oauth2",
-            modelDiscovery: { mode: "static" },
-          }),
-        ),
-      ).toThrow(/"pi-oauth".*"pi-messages".*client dialect/s);
-      expect(getModelProvider("pi-oauth")).toBeNull();
     });
   });
 
@@ -374,11 +353,7 @@ describe("model-providers runtime registry", () => {
           modelDiscovery: { mode: "static" },
           oauth: {
             clientId: "x",
-            authorizationUrl: "https://example.com/authorize",
-            tokenUrl: "https://example.com/token",
             refreshUrl: "https://example.com/token",
-            scopes: [],
-            pkce: "S256",
           },
           hooks: { extractTokenIdentity },
         }),

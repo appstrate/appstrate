@@ -130,8 +130,6 @@ function makeCtx(): MeteredForwardContext {
 const SWAP = {
   alias: "appstrate-large",
   real: REAL,
-  clientApiShape: "openai-responses" as const,
-  backingApiShape: "openai-responses" as const,
 };
 
 /** Resolve once the out-of-band SSE tap has handed its usage to the meter. */

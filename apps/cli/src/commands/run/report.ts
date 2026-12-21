@@ -26,7 +26,7 @@
  */
 
 import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION } from "@appstrate/afps-runtime/events";
-import { HttpSink, runServiceUrl, sameOriginRunUrl } from "@appstrate/afps-runtime/sinks";
+import { HttpSink, sameOriginRunUrl } from "@appstrate/afps-runtime/sinks";
 import { UNAVAILABLE_INTEGRATION_REASONS, type Bundle } from "@appstrate/afps-runtime/bundle";
 import { parseScopedName } from "@appstrate/core/naming";
 import { providesWorkspace, type ConnectionOverrides } from "@appstrate/core/integration";
@@ -85,7 +85,6 @@ export interface ReportSession {
 interface ReportContextSnapshot {
   os: string;
   cliVersion: string;
-  gitSha?: string;
   bundle: { name: string; version: string };
 }
 
@@ -208,8 +207,8 @@ export async function startReportSession(
     id: string;
     url: string;
     finalize_url: string;
-    mcp_url?: string;
-    heartbeat_url?: string;
+    mcp_url: string;
+    heartbeat_url: string;
     secret: string;
     expiresAt: string;
     warnings?: unknown;
@@ -222,8 +221,8 @@ export async function startReportSession(
   try {
     eventsUrl = sameOriginRunUrl(ctx.instance, payload.url, "events");
     finalizeUrl = sameOriginRunUrl(ctx.instance, payload.finalize_url, "finalize");
-    mcpUrl = runServiceUrl(eventsUrl, "mcp", payload.mcp_url);
-    heartbeatUrl = runServiceUrl(eventsUrl, "heartbeat", payload.heartbeat_url);
+    mcpUrl = sameOriginRunUrl(ctx.instance, payload.mcp_url, "mcp");
+    heartbeatUrl = sameOriginRunUrl(ctx.instance, payload.heartbeat_url, "heartbeat");
   } catch (err) {
     throw new ReportStartError(
       err instanceof Error ? err.message : "Invalid run service URL in registration response",
@@ -243,6 +242,12 @@ export async function startReportSession(
   };
 }
 
+/** The warnings that are not about a connection, by the reason the platform's own run gives. */
+const WARNING_REASONS: Record<string, keyof typeof UNAVAILABLE_INTEGRATION_REASONS | undefined> = {
+  integration_not_active: "not_active",
+  integration_transport_unsupported: "remote_source_invalid",
+};
+
 /**
  * Integrations the run is bound to none of, one per id, for "Unavailable Integrations", with the
  * reason worded as the platform's own prompt words it.
@@ -255,13 +260,8 @@ export function unavailableIntegrations(
     if (!field?.startsWith("integrations.")) continue;
     const id = field.slice("integrations.".length);
     if (!byId.has(id)) {
-      // The run binds `[]` whatever the cause; only a switched-off integration reads otherwise.
-      byId.set(
-        id,
-        code === "integration_not_active"
-          ? UNAVAILABLE_INTEGRATION_REASONS.not_active
-          : UNAVAILABLE_INTEGRATION_REASONS.unbound,
-      );
+      // The run binds `[]` whatever the cause; a code with no reason of its own reads as unbound.
+      byId.set(id, UNAVAILABLE_INTEGRATION_REASONS[WARNING_REASONS[code] ?? "unbound"]);
     }
   }
   return [...byId].map(([id, reason]) => ({ id, reason }));
@@ -372,7 +372,6 @@ function truncateSnapshot(snap: ReportContextSnapshot): Record<string, unknown> 
     cliVersion: snap.cliVersion,
     bundle: snap.bundle,
   };
-  if (snap.gitSha) obj.gitSha = snap.gitSha;
   const serialized = JSON.stringify(obj);
   if (serialized.length > CONTEXT_SNAPSHOT_MAX_BYTES) {
     // Defensive trim — the server rejects oversized snapshots, this

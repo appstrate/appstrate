@@ -177,7 +177,7 @@ async function seedRunFor(
     actor: withActor ? actorFromIds(ctx.user.id, null) : null,
     apiKeyId: null,
     resolvedConnections,
-    resolvedIntegrationVersions: null,
+    resolvedIntegrationVersions: { [ID]: { source: "draft", version: null } },
   };
 }
 

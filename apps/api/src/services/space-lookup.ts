@@ -63,12 +63,8 @@ export async function assertSpaceInScope(scope: SpaceScope): Promise<void> {
 }
 
 /**
- * The personal space `userId` owns in `orgId`, or `null` — a pure READ: a path that WITHDRAWS
- * something must not provision a space to then find nothing in it (`ensurePersonalSpaceFor` is
- * the one that creates).
- *
- * `DELETE …/shares/{spaceId}` is the caller: revoking a share that was never
- * made must not be the act that brings the recipient's space into existence.
+ * The personal space `userId` owns in `orgId`, or `null`. A pure READ: the membership write
+ * provisions it (`ensurePersonalSpace`).
  */
 export async function findPersonalSpace(orgId: string, userId: string): Promise<SpaceRow | null> {
   const [space] = await db

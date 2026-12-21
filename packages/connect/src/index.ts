@@ -42,8 +42,8 @@ export { ClientAuthInvariantError, withOfflineAccess, withProvenScopes } from ".
 
 // Credential-proxy primitives, in the shape the /api/credential-proxy/proxy
 // route's service layer consumes them. Only what a barrel consumer actually
-// imports is re-exported here; `applyInjectedCredentialHeader`
-// and `buildInjectedCredentialHeader` are reached through the subpath.
+// imports is re-exported here; `buildInjectedCredentialHeader` is reached
+// through the subpath.
 export { applyInjectedCredentialHeaderToHeaders } from "./proxy-primitives.ts";
 export type { ProxyCredentialsPayload } from "./proxy-primitives.ts";
 
@@ -62,11 +62,6 @@ export type {
   HttpDeliveryPlan,
   IntegrationCredentialsWire,
 } from "./integration-credentials.ts";
-
-// CA cert planner for the HTTPS credential proxy (§5.4.1). Its types are
-// reached through `@appstrate/connect/proxy-ca-planner` (the sidecar's MITM
-// listener names `CaBundle`); nothing imports them from this barrel.
-export { planCaBundle } from "./proxy-ca-planner.ts";
 
 // Shared OAuth token-refresh request shape (consumed by integration-side refresh too).
 export type { RefreshContext } from "./token-refresh.ts";

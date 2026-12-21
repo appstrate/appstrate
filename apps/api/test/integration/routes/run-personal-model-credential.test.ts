@@ -46,12 +46,13 @@ import {
   setModelConfigSide,
 } from "../../helpers/seed.ts";
 import {
+  createOrgModel,
   inlineAgentManifest,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
-import { createOrgModel, loadModel, setDefaultModel } from "../../../src/services/org-models.ts";
+import { loadModel, setDefaultModel } from "../../../src/services/org-models.ts";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
@@ -468,6 +469,7 @@ describe("run admission — the credential a run spends is the one admitted", ()
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
+      getAccountLocale: async () => "fr",
       services: {} as ModuleInitContext["services"],
     };
   }

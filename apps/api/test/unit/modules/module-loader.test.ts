@@ -27,7 +27,10 @@ import {
   collectModulePermissions,
 } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
-import { selectSandboxBackend } from "../../../src/services/orchestrator/sandbox-backends.ts";
+import {
+  _setSandboxBackendForTesting,
+  getSandboxBackend,
+} from "../../../src/services/orchestrator/sandbox-backends.ts";
 import type { SandboxBackend } from "@appstrate/core/platform-types";
 import type {
   AppstrateModule,
@@ -88,6 +91,7 @@ function mockCtx(): ModuleInitContext {
     getOrgOwnerEmails: async () => [],
     getOrgMembers: async () => [],
     getOrgName: async () => null,
+    getAccountLocale: async () => "fr",
     services: {} as ModuleInitContext["services"],
   };
 }
@@ -160,22 +164,34 @@ describe("module-loader", () => {
       initialize: async () => {},
       shutdown: async () => {},
       cleanupOrphans: async () => ({ sandboxes: 0, workspaces: 0 }),
-      ensureImages: async () => {},
       startSandbox: async (spec) => ({ id: spec.id, controlUrl: "http://127.0.0.1:1" }),
       stopSandbox: async () => {},
       listSandboxes: async () => [],
     };
 
+    let savedAdapter: string | undefined;
+    function configure(adapter: string | undefined): void {
+      if (adapter === undefined) delete process.env.SANDBOX_ADAPTER;
+      else process.env.SANDBOX_ADAPTER = adapter;
+      _resetCacheForTesting();
+      _setSandboxBackendForTesting(undefined);
+    }
+    beforeEach(() => {
+      savedAdapter = process.env.SANDBOX_ADAPTER;
+    });
+    afterEach(() => configure(savedAdapter));
+
     it("makes a contributed backend selectable under its id", async () => {
       const mod = mockModule("vm-module", {
         sandboxBackends: () => ({ vm: { create: () => vmBackend } }),
       });
-      expect(selectSandboxBackend("vm")).toBeNull();
+      configure("vm");
+      expect(() => getSandboxBackend()).toThrow(/Unknown SANDBOX_ADAPTER "vm"/);
       await loadModulesFromInstances([mod], mockCtx());
-      expect(selectSandboxBackend("vm")).toBe(vmBackend);
+      expect(getSandboxBackend()).toBe(vmBackend);
       // A reset drops the contribution with the module.
       resetModules();
-      expect(selectSandboxBackend("vm")).toBeNull();
+      expect(() => getSandboxBackend()).toThrow(/Unknown SANDBOX_ADAPTER "vm"/);
     });
 
     it("fails the load on an id core already registers, naming both owners", async () => {
@@ -185,7 +201,8 @@ describe("module-loader", () => {
       await expect(loadModulesFromInstances([mod], mockCtx())).rejects.toThrow(
         /"core" and "rogue-module" both declared sandbox backend "docker"/,
       );
-      expect(selectSandboxBackend("docker")).not.toBe(vmBackend);
+      configure("docker");
+      expect(getSandboxBackend()).not.toBe(vmBackend);
     });
 
     it("fails the load when two modules declare the same id", async () => {
@@ -1372,11 +1389,7 @@ describe("module-loader", () => {
             authMode: "oauth2",
             oauth: {
               clientId: "x",
-              authorizationUrl: "https://example.com/authorize",
-              tokenUrl: "https://example.com/token",
               refreshUrl: "https://example.com/token",
-              scopes: ["openid"],
-              pkce: "S256",
             },
             hooks: { extractTokenIdentity },
           },

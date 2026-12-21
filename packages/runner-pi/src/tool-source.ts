@@ -27,6 +27,7 @@ import { mcpToolForwardFactory, type McpToolForwardOptions } from "./mcp-forward
 import type { PiToolResult } from "./pi-tool-result.ts";
 import type { ExtensionFactory } from "./pi-sdk.ts";
 import type { RuntimeEventEmitter } from "./runtime-event.ts";
+import { untilAborted } from "./until-aborted.ts";
 
 /** A tool as a source defines it. */
 export interface ToolSourceDefinition {
@@ -128,17 +129,6 @@ interface ToolSourceFactories {
 type Readiness =
   | { state: "ready"; real: ReadonlyMap<string, ToolSourceDefinition> }
   | { state: "failed"; error: unknown };
-
-/** `work`'s outcome, or `signal`'s reason once it aborts first. */
-function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (!signal) return work;
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
-  });
-}
 
 /** One source's definition of an exposed tool, and that source's readiness. */
 interface Route {

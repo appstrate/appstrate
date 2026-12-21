@@ -2,7 +2,6 @@
 
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -17,6 +16,9 @@ export interface UnsavedBlocker {
   state: "blocked" | "unblocked";
   /** Other forms are dirty too: leaving discards them all, so "save and leave" is not offered. */
   othersDirty: boolean;
+  /** Leaves without saving: every draft asked about is dropped. */
+  discard: () => void;
+  /** Leaves once the draft is saved. */
   proceed: () => void;
   reset: () => void;
 }
@@ -29,17 +31,16 @@ interface Guard {
   path: string;
   place: EditorPlace;
   dirty: boolean;
-  /** `allowNavigation`, or a scope change the user agreed to: the draft is let go. */
+  /** The user agreed to leave: the draft no longer blocks, until its form is clean again. */
   skip: boolean;
-  /** Drops the draft, so a form that outlives a scope change is clean and guarded again. */
+  /** Drops the draft: a form can outlive the leave, when only the space or the persona changes. */
   discard: () => void;
 }
 
-/** A leave decision waiting on the user, shown by the one form it names. */
+/** A leave decision waiting on the user, shown by the form of the first draft it names. */
 interface Ask {
-  id: symbol;
-  othersDirty: boolean;
-  proceed: () => void;
+  guards: Guard[];
+  leave: () => void;
   reset: () => void;
 }
 
@@ -60,15 +61,13 @@ const subscribeAsk = (listener: () => void) => {
 };
 const getAsk = () => ask;
 
-/** The form a blocked navigation would discard first, chosen when the router asks. */
-let leaving: Omit<Ask, "proceed" | "reset"> | null = null;
+/** The drafts a blocked navigation leaves, read when the router asks. */
+let leaving: Guard[] = [];
 
 const shouldBlock: BlockerFunction = ({ nextLocation }) => {
-  const dirty = dirtyGuards();
   const to = new URL(createPath(nextLocation), window.location.origin);
-  const guard = dirty.find((g) => leavesEditor(new URL(g.path, to), to, g.place));
-  leaving = guard ? { id: guard.id, othersDirty: dirty.length > 1 } : null;
-  return leaving !== null;
+  leaving = dirtyGuards().filter((g) => leavesEditor(new URL(g.path, to), to, g.place));
+  return leaving.length > 0;
 };
 
 /**
@@ -78,8 +77,8 @@ const shouldBlock: BlockerFunction = ({ nextLocation }) => {
 export function UnsavedChangesGuard() {
   const blocker = useBlocker(shouldBlock);
   useEffect(() => {
-    if (blocker.state !== "blocked" || !leaving) return;
-    const mine: Ask = { ...leaving, proceed: blocker.proceed, reset: blocker.reset };
+    if (blocker.state !== "blocked" || leaving.length === 0) return;
+    const mine: Ask = { guards: leaving, leave: blocker.proceed, reset: blocker.reset };
     setAsk(mine);
     return () => {
       if (ask === mine) setAsk(null);
@@ -97,40 +96,46 @@ export function UnsavedChangesGuard() {
   return null;
 }
 
-/** Store scope changes can unmount editors without changing the URL. Guard before mutating stores. */
-export function requestScopeChange(action: () => void): void {
-  const dirty = dirtyGuards();
-  if (dirty.length === 0) {
+/**
+ * A change of persona (entering or leaving « Voir en tant que », and changing organization, which
+ * leaves it) is a store write: it redraws every form with no navigation for the router's blocker
+ * to stop, so it asks here first, for every dirty form. A plain navigation needs none of this.
+ */
+export function requestPersonaChange(action: () => void): void {
+  const guards = dirtyGuards();
+  if (guards.length === 0) {
     action();
     return;
   }
   setAsk({
-    id: dirty[0]!.id,
-    othersDirty: dirty.length > 1,
-    proceed: () => {
+    guards,
+    leave: () => {
       setAsk(null);
-      // "Leave without saving" drops every draft. `skip` covers the navigation the change
-      // may start before the forms re-render clean; a clean form clears it and is guarded
-      // again (a form that stays mounted, such as the organization's page, included).
-      for (const guard of dirtyGuards()) {
-        guard.skip = true;
-        guard.discard();
-      }
       action();
     },
     reset: () => setAsk(null),
   });
 }
 
+/** `skip` covers the navigations the leave starts before the forms re-render clean. */
+function proceed({ guards, leave }: Ask) {
+  for (const guard of guards) guard.skip = true;
+  leave();
+}
+
 const noop = () => {};
+const UNBLOCKED: UnsavedBlocker = {
+  state: "unblocked",
+  othersDirty: false,
+  discard: noop,
+  proceed: noop,
+  reset: noop,
+};
 
 export function useUnsavedChanges(
   isDirty: boolean,
   discard: () => void,
-): {
-  blocker: UnsavedBlocker;
-  allowNavigation: (allowed?: boolean) => void;
-} {
+): { blocker: UnsavedBlocker } {
   const location = useLocation();
   const place = useContext(EditorPlaceContext);
   const [id] = useState(() => Symbol());
@@ -147,18 +152,19 @@ export function useUnsavedChanges(
       guards.delete(id);
     };
   }, [id, isDirty]);
-  const allowNavigation = useCallback((allowed = true) => {
-    guard.current.skip = allowed;
-  }, []);
   const asked = useSyncExternalStore(subscribeAsk, getAsk, getAsk);
-  const mine = asked?.id === id ? asked : null;
+  const mine = asked?.guards[0]?.id === id ? asked : null;
+  if (!mine) return { blocker: UNBLOCKED };
   return {
     blocker: {
-      state: mine ? "blocked" : "unblocked",
-      othersDirty: mine?.othersDirty ?? false,
-      proceed: mine?.proceed ?? noop,
-      reset: mine?.reset ?? noop,
+      state: "blocked",
+      othersDirty: mine.guards.length > 1,
+      discard: () => {
+        for (const guard of mine.guards) guard.discard();
+        proceed(mine);
+      },
+      proceed: () => proceed(mine),
+      reset: mine.reset,
     },
-    allowNavigation,
   };
 }

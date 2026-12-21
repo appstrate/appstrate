@@ -85,7 +85,7 @@ export function toBundleApiError(err: unknown): ApiError | null {
 
   switch (err.code) {
     // A dependency pin that resolves to nothing — an unsatisfiable range or a
-    // never-published skill. Fail loud BEFORE the container starts, never a
+    // never-published skill. Fail loud BEFORE the run starts, never a
     // silent draft fallback. The detail names the unresolved deps and
     // the fix.
     case "DEPENDENCY_UNRESOLVED":

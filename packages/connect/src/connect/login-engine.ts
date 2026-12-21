@@ -301,20 +301,6 @@ function passesSuccessCriteria(res: LoginResponse, criteria?: ArazzoCriterion[])
   return criteria.every((c) => evaluateCriterion(c, res));
 }
 
-/**
- * @internal — visible for tests. Returns true iff every Arazzo criterion
- * passes given the response shape. Same signature as the private
- * {@link passesSuccessCriteria}.
- */
-export function evaluateSuccessCriteriaForTest(
-  status: number,
-  headers: Headers,
-  bodyText: string,
-  criteria: ArazzoCriterion[],
-): boolean {
-  return passesSuccessCriteria(loginResponse(status, headers, bodyText), criteria);
-}
-
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object";
 
 /**

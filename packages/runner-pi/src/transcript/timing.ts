@@ -65,7 +65,7 @@ function nudgeText(remainingSeconds: number, timeoutSeconds: number, final: bool
     return (
       `Time check: about ${remainingSeconds} seconds remain of your ${timeoutSeconds}-second budget. ` +
       "Stop starting new work — finish the step you are on and deliver your result through the " +
-      "appropriate tool now. Anything not delivered before the budget ends is lost with this container."
+      "appropriate tool now. Anything not delivered before the budget ends is lost."
     );
   }
   return (

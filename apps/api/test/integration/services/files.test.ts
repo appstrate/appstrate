@@ -112,7 +112,7 @@ const resolveInSpace = (
 /** Stage an upload row + write its bytes into the uploads bucket (FS). */
 async function stageUpload(
   scope: { orgId: string; spaceId: string },
-  createdBy: string | null,
+  owner: string | { endUserId: string },
   name: string,
   bytes: Uint8Array,
   mime = "text/plain",
@@ -120,7 +120,7 @@ async function stageUpload(
   const up = await createUpload({
     orgId: scope.orgId,
     spaceId: scope.spaceId,
-    createdBy,
+    ...(typeof owner === "string" ? { createdBy: owner } : { createdBy: null, ...owner }),
     name,
     size: bytes.byteLength,
     mime,
@@ -164,13 +164,7 @@ async function seedRunRow(
     packageId: extra.packageId ?? null,
     originChatSessionId: extra.chatSessionId ?? null,
     input: extra.input ?? null,
-    // Sink context so the materialization-failure path can route its terminal
-    // transition through `synthesiseFinalize` (getRunSinkContext requires a
-    // non-null sink secret; finalize never decrypts it). Mirrors production,
-    // where createRun stamps these before materializeRunUploads runs.
     runOrigin: "platform",
-    sinkSecretEncrypted: "test-sink-secret",
-    sinkExpiresAt: new Date(Date.now() + 3_600_000),
     startedAt: new Date(),
   });
   return id;
@@ -363,7 +357,7 @@ describe("files service + routes", () => {
     const ownerActor: Actor = { type: "end_user", id: euOwner.id };
 
     const bytes = new TextEncoder().encode("end-user doc");
-    const uploadId = await stageUpload(scope, null, "eu.txt", bytes);
+    const uploadId = await stageUpload(scope, { endUserId: euOwner.id }, "eu.txt", bytes);
     const runId = await seedRunRow(scope, { endUserId: euOwner.id });
     const doc = await createFileFromUpload(scope, ownerActor, uploadId, { runId });
 
@@ -1978,7 +1972,12 @@ describe("files service + routes", () => {
       userId: null,
       endUserId: eu.id,
     });
-    const up = await stageUpload(scope, null, "eu-up.txt", new TextEncoder().encode("eu upload"));
+    const up = await stageUpload(
+      scope,
+      { endUserId: eu.id },
+      "eu-up.txt",
+      new TextEncoder().encode("eu upload"),
+    );
     const upload = await createFileFromUpload(scope, euActor, up, { runId });
 
     // Own run's agent_output → 200; own user_upload → 200.

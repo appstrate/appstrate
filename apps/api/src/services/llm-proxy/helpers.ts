@@ -45,8 +45,8 @@ import { invalidRequest } from "../../lib/errors.ts";
  * which meant a browser tab left open held a dead upstream connection
  * indefinitely.
  *
- * The hosted run loop bounds its own model streams with the same value
- * (`services/run-launcher/in-process.ts`), so an operator reading a timeout in
+ * A subscription's model streams, which the loop opens itself, are bounded with the same value
+ * (`services/model-providers/subscription-requests.ts`), so an operator reading a timeout in
  * one log does not have to ask which path produced it.
  *
  * Operator-overridable via `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS`. The "first frame within

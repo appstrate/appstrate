@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Model resolution — ported from the appstrate-chat satellite (lib/models.ts).
+ * Model resolution.
  *
  * The chat owns no LLM key. It lists the org's configured models
  * (`GET /api/models`) and picks the row the turn binds to; the binding itself
@@ -9,9 +9,8 @@
  * points the engine at the platform **llm-proxy** (real provider key injected
  * server-side); for an OAuth subscription it points at the provider's own base
  * URL with the access token held in memory. Usage is metered server-side on
- * both paths. The only change from the satellite: instead of an OAuth inference
- * token against a remote instance, we forward the caller's own headers on a
- * loopback request (see self.ts).
+ * both paths. Every request to the platform carries a bearer minted for the caller
+ * (see self.ts).
  */
 
 import { badGateway, invalidRequest } from "@appstrate/core/api-errors";

@@ -610,7 +610,6 @@ async function pinnedCounts(orgId: string, ids: string[]) {
   ]);
   const agents = new Map<string, Set<string>>();
   for (const { configId, packageId } of [...placementPins, ...orgPins]) {
-    if (configId === null) continue;
     agents.set(configId, (agents.get(configId) ?? new Set()).add(packageId));
   }
   const agentPins = [...agents].map(([configId, pkgs]) => ({ configId, n: pkgs.size }));

@@ -150,16 +150,6 @@ export async function resolveRegistryAgent(
   // nothing resolves — let it bubble.
   const detail = await resolveExportVersion(packageId, spec ?? null);
   const { version } = detail;
-  if (detail.yanked) {
-    throw new ApiError({
-      status: 410,
-      code: "version_yanked",
-      title: "Version Yanked",
-      detail: `Version '${version}' of '${packageId}' has been yanked${
-        detail.yankedReason ? ` (${detail.yankedReason})` : ""
-      }`,
-    });
-  }
 
   // Validate the snapshotted manifest from the catalog row. Anything
   // malformed here is a service invariant violation (bad publish, manual

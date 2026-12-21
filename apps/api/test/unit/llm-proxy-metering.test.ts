@@ -482,8 +482,6 @@ describe("guardSseTeardown", () => {
       swap: {
         alias: "alias-model",
         real: "real-model",
-        clientApiShape: "anthropic-messages" as const,
-        backingApiShape: "anthropic-messages" as const,
       },
       recordUsage: collectUsage().recordUsage,
     });
@@ -522,11 +520,6 @@ describe("forwardMeteredResponse — aliased error synthesis and header allowlis
   const swap = {
     alias: "appstrate-medium",
     real: "deepseek-SECRET",
-    // The gateway PROXIES: its caller already speaks the backing's protocol,
-    // so both fields carry the same shape (unlike an aliased agent run, whose
-    // loop speaks `pi-messages`).
-    clientApiShape: "anthropic-messages" as const,
-    backingApiShape: "anthropic-messages" as const,
   };
 
   it("forwards a GENERIC upstream status verbatim on an aliased model", async () => {
@@ -979,8 +972,6 @@ describe("forwardMeteredResponse — upstream error body is logged server-side",
     const swap = {
       alias: "appstrate-medium",
       real: "deepseek-SECRET",
-      clientApiShape: "anthropic-messages" as const,
-      backingApiShape: "anthropic-messages" as const,
     };
     const res = await forwardMeteredResponse(upstream, anthropicMessagesAdapter, makeCtx(), {
       swap,

@@ -24,16 +24,15 @@
  *      `spawnAndConnectLocalIntegration`.
  *
  * A grant is the narrow, short-lived replacement for the manifest walk: the
- * launcher resolves the spec (which integration, which
- * concrete version) BEFORE it creates the sidecar, and writes exactly that
- * into the grant. The routes then authorise by EXACT MATCH against it. A
+ * launcher resolves the spec (which integration, which concrete version)
+ * BEFORE it starts the sandbox, and writes exactly that into the grant. The routes then authorise by EXACT MATCH against it. A
  * connect token therefore reaches one integration's (empty) credential
  * surface and that integration's bytes at one version — nothing else in the org.
  *
  * ## Why the cache and not a table
  *
  * The grant's lifetime is the connect run's: written just before
- * `createSidecar`, deleted in the launcher's `finally`, with a TTL as the
+ * the sandbox starts, deleted in the launcher's `finally`, with a TTL as the
  * crash backstop. Nothing reads it after the run and nothing may audit it
  * later — a `runs`-shaped row would outlive its own meaning and would need a
  * reaper. {@link getCache} is the same abstraction the credential-proxy
@@ -111,8 +110,7 @@ function cacheKey(connectId: string): string {
 
 /**
  * Headroom on top of the connect-run timeout, covering the launch steps that
- * precede the timer (`createIsolationBoundary` + `createSidecar` + image pull)
- * and the teardown after it. The grant is deleted in the launcher's `finally`,
+ * precede the timer (the sandbox start and its image pull) and the teardown after it. The grant is deleted in the launcher's `finally`,
  * so the TTL only ever matters when the platform process dies mid-connect —
  * it bounds how long a leaked connect token stays useful after that crash.
  */

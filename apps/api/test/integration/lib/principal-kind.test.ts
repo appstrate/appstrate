@@ -24,7 +24,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { seedApiKey, seedPackage, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 // The minting secret is process-local to that file: importing it by path gets
 // the instance whose strategy the running app verifies against.
 import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";

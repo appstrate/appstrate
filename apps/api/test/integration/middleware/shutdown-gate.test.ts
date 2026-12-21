@@ -26,6 +26,7 @@ import { encrypt } from "@appstrate/connect";
 import { sign } from "@appstrate/afps-runtime/events";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
 import { signRunToken } from "../../../src/lib/run-token.ts";
@@ -60,7 +61,7 @@ function signedHeaders(body: string): Record<string, string> {
     body,
     secret: RUN_SECRET,
   });
-  return { "Content-Type": "application/json", ...headers };
+  return { "Content-Type": "application/json", ...RUNNER_PROTOCOL_HEADERS, ...headers };
 }
 
 function postSigned(path: string, payload: Record<string, unknown>): Promise<Response> {
@@ -98,7 +99,7 @@ describe("shutdown gate", () => {
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       status: "running",
-      runOrigin: "platform",
+      runOrigin: "remote",
       sinkSecretEncrypted: encrypt(RUN_SECRET),
       sinkExpiresAt: new Date(Date.now() + 3_600_000),
       startedAt: new Date(),

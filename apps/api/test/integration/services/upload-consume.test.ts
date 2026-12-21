@@ -39,20 +39,12 @@ const UPLOAD_BUCKET = "uploads";
 const PDF_BYTES = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]); // %PDF-1.4\n
 
 /**
- * The acting principal for peek/consume. `UploadAccessContext.actor` is
- * REQUIRED — the ownership gate has no "skip" mode — and the rows seeded below
- * are unattributed (`createdBy: null`), which any actor may consume; the
- * creator-vs-stranger matrix is covered by `upload-hardening.test.ts`.
+ * `{ orgId, spaceId, actor }` for a test context, whose user owns the uploads seeded with it.
+ * The creator-vs-stranger matrix is covered by `upload-hardening.test.ts`.
  */
-const TEST_ACTOR: Actor = { type: "user", id: "usr_upload_consume_test" };
-
-/** `{ orgId, spaceId, actor }` for a test context. */
-function access(ctx: { orgId: string; defaultSpaceId: string }): {
-  orgId: string;
-  spaceId: string;
-  actor: Actor;
-} {
-  return { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, actor: TEST_ACTOR };
+function access(ctx: { orgId: string; defaultSpaceId: string; user: { id: string } }) {
+  const actor: Actor = { type: "user", id: ctx.user.id };
+  return { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, actor };
 }
 
 /**
@@ -73,7 +65,7 @@ const drainSink: UploadStreamSink = async (stream) => {
 };
 
 async function seedUpload(
-  ctx: { orgId: string; spaceId: string },
+  ctx: { orgId: string; spaceId: string; actor: Actor },
   opts: {
     id: string;
     bytes: Buffer;
@@ -92,7 +84,7 @@ async function seedUpload(
     id: opts.id,
     orgId: ctx.orgId,
     spaceId: ctx.spaceId,
-    createdBy: null,
+    createdBy: ctx.actor.id,
     storageKey,
     name: "file.pdf",
     mime: opts.mime ?? "application/pdf",

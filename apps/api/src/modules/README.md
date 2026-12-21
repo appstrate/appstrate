@@ -177,7 +177,7 @@ The built-in modules that contribute permissions (`webhooks`, `oidc`, `mcp`) use
 `level` is the discriminant (RBAC spec §3.4). Every permission string belongs
 to exactly one level: `level: "org"` takes `grantTo` (org roles) and
 `level: "space"` takes `presets` (space-role presets — `admin`, `builder`,
-`operator`, `viewer`). There is no default and no fallback; pick the level from
+`operator`, `runner`, `viewer`). There is no default and no fallback; pick the level from
 where the resource's rows live. Listing the same resource twice with different
 `actions` is how per-action granularity is expressed, and both entries must
 declare the same level.
@@ -414,11 +414,11 @@ dead surface.
 
 The hook is dispatched for **every** run and **every** chat turn, not for a subset the platform pre-selected. Each dispatch carries neutral execution facts, and the module turns them into a decision:
 
-- **`credentialSource`** — whose credential is spent on inference: `"system"` (platform-supplied credential or system model preset), `"org"` (the organization's own BYOK key or OAuth subscription), or — `run` only — `null` when a remote-origin run resolves its model later on its own host (any inference it then routes through the system model proxy is admitted at that seam instead).
-- **`executionPlane`** — whose compute runs the work: `"platform"` (a sandbox the platform operates, or its own chat process — always the case for `chat`) or `"remote"` (caller-supplied host).
+- **`credentialSource`** — whose credential is spent on inference: `"system"` (platform-supplied credential or system model preset), `"org"` (the organization's own BYOK key or OAuth subscription), `"user"` (a member's own credential), or — `run` only — `null` when a remote-origin run resolves its model later on its own host (any inference it then routes through the system model proxy is admitted at that seam instead).
+- **`executionPlane`** — whose compute runs the work: `"platform"` (the platform process and the sandboxes it operates — always the case for `chat`) or `"remote"` (caller-supplied host).
 - **`timeoutSeconds`** (`run` only) — the effective post-ceiling upper bound on platform compute occupancy, or `null` at a seam that does not own the run's compute and must therefore contribute nothing for it (NOT "unknown, assume the worst" — that double-counts).
 
-**Deciding that an operation consumes nothing is the module's job**, not the platform's. The platform used to skip the hook whenever the organization brought its own credential; that assumption breaks as soon as platform compute is accounted for, since a BYOK run still occupies a platform-operated sandbox. A module that only cares about platform-supplied inference reproduces the old outcome by returning `null` when `credentialSource !== "system"`.
+**Deciding that an operation consumes nothing is the module's job**, not the platform's. A BYOK run still occupies platform compute, so the hook is dispatched for it too. A module that only cares about platform-supplied inference returns `null` when `credentialSource !== "system"`.
 
 An operation the organization supplies entirely by itself — `credentialSource !== "system"` **and** `executionPlane !== "platform"`, i.e. a remote BYOK run — should be short-circuited with `null` before the handler reads any of its own state (no DB round-trip, no account lookup): there is nothing for the platform to account for.
 
@@ -426,7 +426,7 @@ Three seams dispatch it: run preflight (once per run launch), the chat surface (
 
 ## Auth strategies
 
-Modules can contribute custom authentication strategies that run in the request pipeline **before** core auth (Bearer ask\_ API key → session cookie). This is how OIDC/JWT, mTLS, SAML, webhook-HMAC, and similar auth mechanisms plug in without touching `apps/api/src/index.ts`.
+Modules can contribute custom authentication strategies that run in the request pipeline **before** core auth (Bearer `apst_` API key → session cookie). This is how OIDC/JWT, mTLS, SAML, webhook-HMAC, and similar auth mechanisms plug in without touching `apps/api/src/index.ts`.
 
 A strategy is a plain object implementing `AuthStrategy` from `@appstrate/core/module`. The `@appstrate/core/bearer` subpath used below first ships in core **6.0.0** — on an earlier core, parse the `Authorization` header yourself (same RFC 9110 §11.4 rule as the comment in the example).
 
@@ -509,7 +509,7 @@ const myModule: AppstrateModule = {
 
 The return type is `unknown[]` at the core contract level (to keep Better Auth types out of `@appstrate/core`, which is published on npm). Modules that want strong typing can import `BetterAuthPluginList` from `@appstrate/db/auth` and annotate their return value — the boot integration site narrows `unknown[]` to the correct type via a cast.
 
-**Lifecycle.** `createAuth()` runs exactly once at boot, after `loadModules()`. By then every module has been initialized and had the chance to declare its plugin contributions. The Better Auth singleton is then constructed with `[...basePlugins, ...modulePlugins]`. The `auth` export is a Proxy that forwards to the singleton — do not read properties off `auth` at module-evaluation time (before boot), only at request time inside handlers.
+**Lifecycle.** `createAuth()` runs exactly once at boot, after `loadModules()`. By then every module has been initialized and had the chance to declare its plugin contributions. The Better Auth singleton is then constructed with `[...basePlugins, ...extraPlugins]`. The `auth` export is a Proxy that forwards to the singleton — do not read properties off `auth` at module-evaluation time (before boot), only at request time inside handlers.
 
 ## End-user run visibility
 

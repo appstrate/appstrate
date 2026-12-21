@@ -281,15 +281,14 @@ describe("largeResultFinisher", () => {
 describe("largeResultFinisher with a workspace", () => {
   const finisher = (port = memoryWorkspace()) => {
     const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
-    const events: unknown[] = [];
     const finish = largeResultFinisher(store.open(owner), {
-      workspace: { port, runId: "run_1", emit: (e) => void events.push(e) },
+      workspace: { port, runId: "run_1" },
     });
-    return { port, store, events, finish };
+    return { port, store, finish };
   };
 
   it("copies text above the inline cap into resources/ and gives the model its path", async () => {
-    const { port, events, finish } = finisher();
+    const { port, finish } = finisher();
     const large = JSON.stringify({ rows: "r".repeat(DEFAULT_INLINE_OUTPUT_TOKENS * 4) });
     const finished = await finish({ content: [{ type: "text", text: large }] }, ctx);
 
@@ -300,7 +299,6 @@ describe("largeResultFinisher with a workspace", () => {
     const text = finished.content.map((b) => (b as { text?: string }).text ?? "").join("\n");
     expect(text).toContain(written[0]!);
     expect(text).not.toContain(READ_RESOURCE_TOOL);
-    expect(events).toHaveLength(1);
   });
 
   it("keeps an api_call's status line inline, out of the file its large body goes to", async () => {

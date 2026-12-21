@@ -679,7 +679,7 @@ export async function listActivePackages(
   );
 }
 
-/** Active skill placements and their non-yanked latest archive in one statement.
+/** Active skill placements and their latest archive in one statement.
  * Only shipped trees need the overlay here. An org draft is read under its draft lock.
  */
 export async function listServedSkillPlacements(orgId: string, spaceIds: readonly string[]) {
@@ -698,7 +698,6 @@ export async function listServedSkillPlacements(orgId: string, spaceIds: readonl
       latest: {
         version: packageVersions.version,
         integrity: packageVersions.integrity,
-        yanked: packageVersions.yanked,
       },
     })
     .from(packages)

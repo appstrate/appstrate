@@ -3,8 +3,8 @@
 /**
  * The model level of the composer's tools panel, on every format. Lists the org's configured models
  * (`GET /api/models`, the same catalog the server resolves against) and surfaces
- * the chosen preset id; the panel forwards it per turn via the `X-Model-Id`
- * header. The list itself is the dashboard's: `ModelPickerList` from
+ * the chosen preset id; the panel sends it with each turn as
+ * `modelId`. The list itself is the dashboard's: `ModelPickerList` from
  * `@appstrate/ui`, models grouped by who pays, the unusable ones greyed with
  * their reason. Only a dead model is disabled: one nothing pays for yet stays
  * pickable, the server answering its turn with the "add your key" path. A model the

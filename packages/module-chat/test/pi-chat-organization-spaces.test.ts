@@ -30,6 +30,7 @@ import {
   type PiHistoryModel,
 } from "../src/pi-chat/transcript-session.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
+import { TURN, requestOf } from "./turn-fixture.ts";
 
 /** Nothing listens here: a hop that escapes the injected fetch throws. */
 const ORIGIN = "http://127.0.0.1:1";
@@ -195,8 +196,8 @@ function transcript(searchKinds?: string[]) {
     return undefined;
   });
 
-  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init);
+  const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const req = requestOf(input, init);
     const url = new URL(req.url);
     if (url.pathname.startsWith("/api/mcp/")) return mcp(req);
     if (req.method === "POST" && url.pathname.endsWith("/run")) {
@@ -257,11 +258,13 @@ async function tools(
     organization: { ...organizationOf(transport, failingTouch), ...scope },
     fileDelivery: { image: false, pdf: false },
     signal: new AbortController().signal,
-    turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0 },
+    turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0, turn: TURN },
     fetch: transport.fetch,
   });
   const registered: RegisteredTool[] = [];
-  const pi = { registerTool: (tool: RegisteredTool) => registered.push(tool) } as ExtensionAPI;
+  const pi = {
+    registerTool: (tool: RegisteredTool) => registered.push(tool),
+  } as unknown as ExtensionAPI;
   for (const factory of built.extensionFactories) factory(pi);
   return {
     built,
@@ -274,6 +277,7 @@ const text = (result: { content: Array<{ text: string }> }) => result.content[0]
 
 const userEntry = (id: string, content: string): TranscriptEntry => ({
   id,
+  turn_id: "trn_1",
   kind: "message",
   role: "user",
   parts: [{ type: "text", content }],

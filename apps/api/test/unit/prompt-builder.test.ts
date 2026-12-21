@@ -657,7 +657,7 @@ describe("buildEnrichedPrompt — dependency doc companions", () => {
   // skill→SKILL.md, integration→INTEGRATION.md.
   // None of their content is rendered into the platform prompt: an
   // integration is listed with the location of its INTEGRATION.md, and a
-  // skill's SKILL.md is loaded only when the skill is activated in-container.
+  // skill's SKILL.md is loaded only when the skill is activated.
   it("lists spawned integrations with a location iff they ship INTEGRATION.md, never its content", () => {
     const prompt = buildEnrichedPrompt(
       baseContext({

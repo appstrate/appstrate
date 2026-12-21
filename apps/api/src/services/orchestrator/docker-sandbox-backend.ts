@@ -52,7 +52,6 @@ import { bounded } from "../../lib/bounded.ts";
 import {
   SANDBOX_DEADLINE_LABEL,
   SIDECAR_CONTROL_PORT,
-  VerifiedImages,
   WORKSPACE_MOUNT_PATH,
   createRunBoundary,
   createRunSidecar,
@@ -170,12 +169,6 @@ function loopbackControlUrl(
 const runsInContainer = () => Bun.file("/.dockerenv").exists();
 
 export class DockerSandboxBackend implements SandboxBackend {
-  /**
-   * Images verified present in this process's lifetime. An optimisation only:
-   * `createContainer` heals a pruned image by pulling it.
-   */
-  private readonly verifiedImages = new VerifiedImages();
-
   /** The periodic expiry passes, from the first `initialize()` to `shutdown()`. */
   private expiry: {
     timer: ReturnType<typeof setTimeout> | null;
@@ -210,7 +203,7 @@ export class DockerSandboxBackend implements SandboxBackend {
     // The sidecar, the runner of the `pi` runtime (the sidecar starts it on
     // this same engine) and the init image of a disk-backed workspace, pulled
     // once off the first sandbox's critical path; the holder's empty image is
-    // imported.
+    // imported. `createContainer` pulls back an image pruned since.
     const images = [env.SIDECAR_IMAGE, env.RUNNER_IMAGE_PI, env.WORKSPACE_INIT_IMAGE];
     const [platformNetwork] = await Promise.all([
       docker.detectPlatformNetwork(),
@@ -219,7 +212,6 @@ export class DockerSandboxBackend implements SandboxBackend {
       // The shared egress network, re-resolved by name on every use.
       docker.ensureNetwork(docker.EGRESS_NETWORK_NAME),
     ]);
-    this.verifiedImages.add(...images);
     if (platformNetwork === null && (await (this.options.inContainer ?? runsInContainer)())) {
       // Without a shared network a sandbox's control port is published on the HOST's loopback,
       // which a container reaches only in host network mode: nothing here can tell that mode
@@ -366,10 +358,6 @@ export class DockerSandboxBackend implements SandboxBackend {
       }
     });
     return stopped;
-  }
-
-  async ensureImages(images: readonly string[]): Promise<void> {
-    await this.verifiedImages.ensure(images);
   }
 
   /**

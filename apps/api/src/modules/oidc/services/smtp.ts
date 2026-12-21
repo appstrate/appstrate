@@ -32,12 +32,12 @@ import { createTransport, type Transporter } from "nodemailer";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { decryptCredentials, encryptCredentials } from "@appstrate/connect";
+import { createCache } from "@appstrate/core/cache";
 import { resolveAndCheckHost } from "@appstrate/core/ssrf";
 import { getEnv } from "@appstrate/env";
 import type { SmtpConfigView } from "@appstrate/shared-types";
 import { spaceSmtpConfigs } from "@appstrate/db/schema";
 import type { OAuthClientRecord } from "./oauth-admin.ts";
-import { createTtlCache } from "./ttl-cache.ts";
 import { logger } from "../../../lib/logger.ts";
 import { decryptStoredCredential } from "../../../lib/stored-credential.ts";
 
@@ -62,7 +62,7 @@ interface UpsertSmtpConfigInput {
 }
 
 const INSTANCE_CACHE_KEY = "__instance__";
-const cache = createTtlCache<ResolvedSmtpConfig>("oidc:smtp-cache-invalidate");
+const cache = createCache<ResolvedSmtpConfig | null>({ name: "oidc-space-smtp", ttlMs: 60_000 });
 
 export interface SpiedSmtpSend {
   source: "per-space" | "instance";
@@ -165,7 +165,7 @@ async function buildTransport(row: SmtpRow): Promise<Transporter | null> {
 }
 
 async function resolvePerAppSmtp(spaceId: string): Promise<ResolvedSmtpConfig | null> {
-  return cache.getOrLoad(spaceId, async () => {
+  const load = async (): Promise<ResolvedSmtpConfig | null> => {
     const [row] = await db
       .select()
       .from(spaceSmtpConfigs)
@@ -181,19 +181,17 @@ async function resolvePerAppSmtp(spaceId: string): Promise<ResolvedSmtpConfig | 
       source: "per-space",
       tenantRealm: `end_user:${spaceId}`,
     };
-  });
+  };
+  return cache.get(spaceId, load, { store: (v) => v !== null });
 }
 
 function resolveInstanceSmtp(): ResolvedSmtpConfig | null {
-  const cached = cache.get(INSTANCE_CACHE_KEY);
-  if (cached !== undefined) return cached;
+  const cached = cache.peek(INSTANCE_CACHE_KEY);
+  if (cached) return cached;
 
   const env = getEnv();
   const enabled = !!(env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS && env.SMTP_FROM);
-  if (!enabled) {
-    cache.set(INSTANCE_CACHE_KEY, null);
-    return null;
-  }
+  if (!enabled) return null;
 
   const transport =
     env.SMTP_HOST === "__test_json__"
@@ -226,14 +224,14 @@ export async function resolveSmtpForClient(
   return resolveInstanceSmtp();
 }
 
-/** Evict the cached per-space transport (call on upsert/delete). Publishes to pub/sub. */
-export async function invalidateSmtpCache(spaceId: string): Promise<void> {
-  await cache.delete(spaceId);
+/** Evict the cached per-space transport on every replica (call on upsert/delete). */
+export function invalidateSmtpCache(spaceId: string): void {
+  cache.invalidate(spaceId);
 }
 
 /** Test-only: clear the entire cache. */
 export function _clearSmtpCacheForTesting(): void {
-  cache.clearForTesting();
+  cache.clear();
 }
 
 // ───────────────────────── Admin CRUD ─────────────────────────
@@ -272,7 +270,7 @@ export async function upsertSmtpConfig(
       set: values,
     })
     .returning();
-  await invalidateSmtpCache(spaceId);
+  invalidateSmtpCache(spaceId);
   return mapRow(row!);
 }
 
@@ -281,7 +279,7 @@ export async function deleteSmtpConfig(spaceId: string): Promise<boolean> {
     .delete(spaceSmtpConfigs)
     .where(eq(spaceSmtpConfigs.spaceId, spaceId))
     .returning({ id: spaceSmtpConfigs.spaceId });
-  await invalidateSmtpCache(spaceId);
+  invalidateSmtpCache(spaceId);
   return deleted.length > 0;
 }
 

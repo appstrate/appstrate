@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `PI_SDK_VERSION` is what a Pi session tells the platform's LLM proxy it was
- * built against. A hardcoded string rots, and a repo whose packages pinned
- * DIFFERENT pi-ai versions would make the header lie. Both are pinned here:
- * every manifest declaring pi-ai agrees, and agrees with the constant.
+ * `PI_SDK_VERSION` names the pi-ai build the model catalog is made for. Every
+ * manifest declaring pi-ai must agree with it, and so with each other.
  */
 
 import { readdir } from "node:fs/promises";

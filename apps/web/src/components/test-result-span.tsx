@@ -7,18 +7,16 @@ import { refusalMessage } from "../lib/mutation-error";
 /**
  * Inline connection-test result — green latency on success, red message on
  * failure. Shared by every "test this credential/model" surface so the
- * success/failure rendering never forks. The caller supplies the i18n keys for
- * its own namespace (`{ latency }` / `{ message }` interpolation).
+ * success/failure rendering never forks. The caller supplies the success key
+ * (`{ latency }` interpolation).
  */
 export function TestResultSpan({
   result,
   successKey,
-  failedKey,
   wrap = false,
 }: {
   result: TestResult;
   successKey: string;
-  failedKey: string;
   /** On a line of its own (a form's body): the whole sentence wraps instead of truncating. */
   wrap?: boolean;
 }) {
@@ -26,7 +24,7 @@ export function TestResultSpan({
   const accepted =
     result.ok && result.status !== undefined && (result.status < 200 || result.status > 299);
   // The outcome is named by its code, as a sentence of its own; a code with no sentence
-  // keeps the server's message behind the caller's "Échec :" lead.
+  // keeps the server's message behind the "Échec :" lead.
   const failure = result.error
     ? refusalMessage({ code: result.error, message: result.message })
     : null;
@@ -34,7 +32,7 @@ export function TestResultSpan({
     ? t("test.acceptedWithStatus", { ns: "common", status: result.status, latency: result.latency })
     : result.ok
       ? t(successKey, { latency: result.latency })
-      : (failure ?? t(failedKey, { message: result.message }));
+      : (failure ?? t("credentials.testFailed", { message: result.message }));
   const tone = accepted ? "text-warning" : result.ok ? "text-green-500" : "text-destructive";
   if (wrap) return <span className={`block text-sm break-words ${tone}`}>{message}</span>;
   return (

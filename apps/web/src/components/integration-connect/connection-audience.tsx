@@ -60,15 +60,7 @@ function renderPerson(item: StackItem, className: string) {
 }
 
 /** Up to `max` people (the named ones first), the rest counted as « +N ». */
-export function AudienceStack({
-  summary,
-  max = 3,
-  testId,
-}: {
-  summary: AudienceSummary;
-  max?: number;
-  testId?: string;
-}) {
+export function AudienceStack({ summary, max = 3 }: { summary: AudienceSummary; max?: number }) {
   if (summary.total === 0) return null;
   return (
     <TileStack
@@ -76,7 +68,6 @@ export function AudienceStack({
       keyOf={(item) => item.id}
       tileClass={PERSON_TILE}
       max={max}
-      testId={testId}
       render={renderPerson}
     />
   );

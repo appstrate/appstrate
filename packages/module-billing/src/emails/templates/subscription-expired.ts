@@ -5,13 +5,13 @@ import { wrapBillingLayout, ctaButton } from "../layout.ts";
 
 const strings = {
   fr: {
-    subject: "Votre abonnement Appstrate a expire",
-    heading: "Abonnement expire",
-    body: "Votre abonnement est termine. Votre compte a ete bascule sur le plan Free avec 0 credit disponible.",
-    details: "Pour continuer a executer vos agents, reabonnez-vous a un plan payant.",
-    button: "Se reabonner",
+    subject: "Votre abonnement Appstrate a expiré",
+    heading: "Abonnement expiré",
+    body: "Votre abonnement est terminé. Votre compte a été basculé sur le plan Free avec 0 crédit disponible.",
+    details: "Pour continuer à exécuter vos agents, réabonnez-vous à un plan payant.",
+    button: "Se réabonner",
     footer:
-      "Vos agents et configurations sont conserves \u2014 ils seront disponibles des que vous vous reabonnerez.",
+      "Vos agents et configurations sont conservés \u2014 ils seront disponibles dès que vous vous réabonnerez.",
   },
   en: {
     subject: "Your Appstrate subscription has expired",

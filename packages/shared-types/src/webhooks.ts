@@ -28,7 +28,7 @@ export interface WebhookDelivery {
   id: string;
   eventId: string;
   eventType: string;
-  status: "pending" | "success" | "failed";
+  status: "success" | "failed";
   statusCode: number | null;
   latency: number | null;
   attempt: number;

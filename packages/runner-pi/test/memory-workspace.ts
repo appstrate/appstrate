@@ -21,8 +21,6 @@ export function memoryWorkspace(
   o: {
     /** Entries a listing returns before it says it was truncated, as the gateway's bound does. */
     listMaxEntries?: number;
-    /** Serve `stat`, as a port that can ask for one path does. */
-    stat?: boolean;
   } = {},
 ): MemoryWorkspace {
   const files = new Map<string, Uint8Array>();
@@ -32,7 +30,7 @@ export function memoryWorkspace(
   const reads: string[] = [];
   const calls: MemoryWorkspace["calls"] = [];
   const clean = (path: string) => path.replace(/^\.\//, "").replace(/\/$/, "");
-  const port: MemoryWorkspace = {
+  return {
     files,
     reads,
     calls,
@@ -87,16 +85,14 @@ export function memoryWorkspace(
         ? { entries: entries.slice(0, max), truncated: true }
         : { entries, truncated: false };
     },
-  };
-  if (o.stat) {
-    port.stat = async (path, so) => {
+    async stat(path, so) {
       calls.push({ op: "stat", path, signal: so?.signal !== undefined });
+      so?.signal?.throwIfAborted();
       const target = clean(path);
       const bytes = files.get(target);
       if (bytes) return { path: target, type: "file", size: bytes.byteLength };
       const isDir = [...files.keys()].some((f) => f.startsWith(`${target}/`));
       return isDir ? { path: target, type: "dir", size: 0 } : null;
-    };
-  }
-  return port;
+    },
+  };
 }

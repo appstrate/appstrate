@@ -36,7 +36,7 @@ import {
 } from "../../helpers/tool-policy.ts";
 import { seedSpace, seedSpaceMember, seedSpacePackage } from "../../helpers/seed.ts";
 import { drainAudits } from "../../../src/services/audit.ts";
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 
 const ID = "@acme/files";
 

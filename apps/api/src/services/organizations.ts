@@ -464,8 +464,8 @@ export async function getOrgMemberWithProfile(orgId: string, userId: string) {
  * THE membership door. Every path that creates one goes through it (org
  * creation via `provisionOrg`, invitation accept, OIDC auto-provision,
  * bootstrap), because a member without their personal space has nowhere
- * private to work and nothing to receive a share into (RBAC spec §3.6). There
- * is deliberately no bare-insert variant to reach for.
+ * private to work (RBAC spec §3.6). There is deliberately no bare-insert
+ * variant to reach for.
  *
  * ON CONFLICT DO NOTHING makes the membership half idempotent AND
  * transaction-safe. A plain INSERT that hits the (org_id, user_id) PK would

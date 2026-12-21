@@ -100,21 +100,19 @@ export async function resolveLiveIntegrationCredentials(
     connectionId: string;
     connectionSource: string;
     /**
-     * Snapshot from `runs.resolved_integration_versions`. When present,
-     * `[integrationId]` pins the manifest VERSION this resolver reads — so the
-     * delivery/auth plan a mid-run MITM refresh injects matches the version the
-     * spawn resolver used at kickoff. Absent (legacy / soft-resolved) → draft.
+     * Snapshot from `runs.resolved_integration_versions`: `[integrationId]` pins the
+     * manifest VERSION this resolver reads, so the delivery/auth plan a mid-run MITM
+     * refresh injects matches the version the spawn resolver used at kickoff.
      */
-    resolvedIntegrationVersions?: Record<string, ResolvedIntegrationVersion> | null;
+    resolvedIntegrationVersions: Record<string, ResolvedIntegrationVersion> | null;
   },
   trigger: RunRefreshTrigger = { kind: "expiring" },
 ): Promise<IntegrationCredentialsWire> {
   const actor = requireRunActor(integrationId, context.actor);
 
-  const manifest = await loadIntegrationManifest(
-    integrationId,
-    context.resolvedIntegrationVersions?.[integrationId] ?? null,
-  );
+  const frozenVersion = context.resolvedIntegrationVersions?.[integrationId];
+  if (!frozenVersion) throw notFound(`Run has no resolved version for '${integrationId}'`);
+  const manifest = await loadIntegrationManifest(integrationId, frozenVersion);
   await assertIntegrationActive(integrationId, context.spaceId);
 
   const auths = (manifest.auths ?? {}) as Record<string, AfpsManifestAuth>;
@@ -171,11 +169,11 @@ export async function resolveLiveIntegrationCredentials(
       integrationId,
       authKey,
       declaredAuthKeys: Object.keys(auths),
-      manifestVersion: pinnedManifestVersionLabel(context, integrationId),
+      manifestVersion: frozenVersionLabel(frozenVersion),
     });
     throw conflict(
       "integration_auth_undeclared",
-      `Integration '${integrationId}' version ${pinnedManifestVersionLabel(context, integrationId)} ` +
+      `Integration '${integrationId}' version ${frozenVersionLabel(frozenVersion)} ` +
         `does not declare auth '${authKey}', which this run's connection was created against ` +
         `(declared auths: ${Object.keys(auths).join(", ")}). The auth was renamed or removed ` +
         `after the connection was made: re-connect '${integrationId}' against a declared auth, ` +
@@ -291,12 +289,6 @@ export async function resolveLiveIntegrationCredentials(
     fields: Object.freeze({ ...fields }),
     // Rendered from the post-refresh fields.
     authorizedUris: Object.freeze(renderAuthAuthorizedUris(authDef, fields, variables)),
-    // AFPS §7.3 (RFC 8707) names this field `resource`.
-    ...(authDef.resource !== undefined ? { resource: authDef.resource } : {}),
-    ...(connection.expiresAt ? { expiresAt: connection.expiresAt.toISOString() } : {}),
-    ...(connection.scopesGranted.length > 0
-      ? { scopesGranted: Object.freeze([...connection.scopesGranted]) }
-      : {}),
   });
   out.expiresAtEpochMs[authKey] = expiresAtEpochMs;
   const streak = upstreamRejectionStreak(connection);
@@ -312,10 +304,8 @@ export async function resolveLiveIntegrationCredentials(
 
 async function loadIntegrationManifest(
   integrationId: string,
-  frozenVersion: ResolvedIntegrationVersion | null,
+  frozenVersion: ResolvedIntegrationVersion,
 ): Promise<IntegrationManifest> {
-  // Read AT the version frozen for this run so the delivery/auth plan
-  // matches the spawn. No frozen entry → draft (legacy / soft-resolved).
   const res = await readIntegrationManifestForRun(integrationId, frozenVersion);
   if (res.ok) return res.manifest;
   switch (res.failure.kind) {
@@ -340,18 +330,12 @@ async function loadIntegrationManifest(
 /**
  * Printable label for the integration manifest version this run reads:
  * the semver frozen at kickoff, or the snapshot's `source` (`draft`/`system`,
- * which carry no semver), or `"draft"` when nothing was frozen at all (legacy /
- * soft-resolved runs). Used in the error messages that report a
+ * which carry no semver). Used in the error messages that report a
  * manifest/connection mismatch, where naming the version IS the diagnosis —
  * "auth 'primary' is not declared" is unactionable without knowing by what.
  */
-function pinnedManifestVersionLabel(
-  context: { resolvedIntegrationVersions?: Record<string, ResolvedIntegrationVersion> | null },
-  integrationId: string,
-): string {
-  const entry = context.resolvedIntegrationVersions?.[integrationId] ?? null;
-  if (!entry) return "draft";
-  return entry.version ?? entry.source;
+function frozenVersionLabel(frozen: ResolvedIntegrationVersion): string {
+  return frozen.version ?? frozen.source;
 }
 
 /**
@@ -366,9 +350,6 @@ function pinnedManifestVersionLabel(
  *   authKey               → auth_key
  *   authType              → auth_type
  *   authorizedUris        → authorized_uris
- *   scopesGranted         → scopes_granted
- *   identityClaims        → identity_claims
- *   expiresAt             → expires_at
  *   deliveryPlans         → delivery_plans
  *   expiresAtEpochMs      → expires_at_epoch_ms
  *   rejectionStreak       → rejection_streak
@@ -376,25 +357,16 @@ function pinnedManifestVersionLabel(
  *   headerName            → header_name           (per delivery plan)
  *   headerPrefix          → header_prefix         (per delivery plan)
  *   allowServerOverride   → allow_server_override (per delivery plan)
- *
- * `resource` (RFC 8707) passes through unchanged.
  */
 export function serializeIntegrationCredentialsWire(
   wire: IntegrationCredentialsWire,
 ): Record<string, unknown> {
-  const auths = wire.auths.map((a) => {
-    const out: Record<string, unknown> = {
-      auth_key: a.authKey,
-      auth_type: a.authType,
-      fields: a.fields,
-      authorized_uris: a.authorizedUris,
-    };
-    if (a.resource !== undefined) out.resource = a.resource;
-    if (a.expiresAt !== undefined) out.expires_at = a.expiresAt;
-    if (a.scopesGranted !== undefined) out.scopes_granted = a.scopesGranted;
-    if (a.identityClaims !== undefined) out.identity_claims = a.identityClaims;
-    return out;
-  });
+  const auths = wire.auths.map((a) => ({
+    auth_key: a.authKey,
+    auth_type: a.authType,
+    fields: a.fields,
+    authorized_uris: a.authorizedUris,
+  }));
 
   const delivery_plans: Record<string, unknown> = {};
   for (const [k, plan] of Object.entries(wire.deliveryPlans)) {

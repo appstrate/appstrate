@@ -13,12 +13,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import {
-  defaultRunVersion,
-  isVersioned,
-  replayVersion,
-  VERSION_DRAFT,
-} from "../version-selector.ts";
+import { defaultRunVersion, replayVersion, VERSION_DRAFT } from "../version-selector.ts";
 
 describe("defaultRunVersion", () => {
   it("runs the working copy for a caller who can write the package in its home", () => {
@@ -33,14 +28,6 @@ describe("defaultRunVersion", () => {
     // `home_writable` is absent until the package read lands. Guessing `draft`
     // there is exactly the run the server answers 403 `draft_not_writable` to.
     expect(defaultRunVersion(undefined)).toBeUndefined();
-  });
-
-  it("answers with absence, not the word `published`", () => {
-    // What the plain Run button sends: nobody picked anything, so nothing is
-    // sent. The "Run with options" modal starts its `<Select>` on
-    // `VERSION_PUBLISHED` instead and sends that word — a control the user
-    // saw and left alone is a pick. Both resolve to the same definition.
-    expect(isVersioned(defaultRunVersion(false))).toBe(false);
   });
 });
 

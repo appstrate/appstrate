@@ -7,7 +7,7 @@ import { useAppConfig } from "../hooks/use-app-config";
  * from the injected app config — no API call. Renders nothing when the build
  * identity is absent (source runs without a stamped version).
  */
-export function AppVersion({ className }: { className?: string }) {
+export function AppVersion() {
   const { version } = useAppConfig();
 
   if (!version) return null;
@@ -16,7 +16,7 @@ export function AppVersion({ className }: { className?: string }) {
 
   return (
     <span
-      className={`text-muted-foreground font-mono text-xs ${className ?? ""}`}
+      className="text-muted-foreground font-mono text-xs"
       title={version.commit ? `${version.app} (${version.commit})` : version.app}
     >
       {label}

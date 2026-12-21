@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import * as React from "react";
 import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 
 import { cn } from "../cn.ts";
@@ -9,17 +8,13 @@ import type { WithClassName } from "./primitive-props.ts";
 function ScrollArea({
   className,
   children,
-  viewportProps,
   ...props
-}: WithClassName<ScrollAreaPrimitive.Root.Props> & {
-  viewportProps?: Pick<React.ComponentProps<"div">, "ref" | "onScroll">;
-}) {
+}: WithClassName<ScrollAreaPrimitive.Root.Props>) {
   return (
     <ScrollAreaPrimitive.Root className={cn("relative overflow-hidden", className)} {...props}>
       <ScrollAreaPrimitive.Viewport
         data-slot="scroll-area-viewport"
         className="h-full w-full rounded-[inherit] outline-none"
-        {...viewportProps}
       >
         {children}
       </ScrollAreaPrimitive.Viewport>

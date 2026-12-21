@@ -120,7 +120,10 @@ function render(
 }
 
 /** The first element under `node` whose props satisfy `match`. */
-function findElement(node: ReactNode, match: (props: Record<string, unknown>) => boolean) {
+function findElement(
+  node: ReactNode,
+  match: (props: Record<string, unknown>) => boolean,
+): ReactElement<Record<string, unknown>> | undefined {
   if (!node || typeof node !== "object") return undefined;
   if (Array.isArray(node)) {
     for (const child of node) {

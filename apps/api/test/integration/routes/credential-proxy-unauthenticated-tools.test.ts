@@ -793,7 +793,7 @@ describe("the typed tools of an unauthenticated remote integration", () => {
       });
     });
 
-    it("counts the tools its server lists that the space has yet to approve", async () => {
+    it("counts the tools its server lists that the organization has yet to approve", async () => {
       await seedProxyIntegration(ctx, undeclaring());
 
       const { body } = await list();

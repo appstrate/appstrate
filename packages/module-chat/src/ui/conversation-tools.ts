@@ -20,8 +20,6 @@ export type ConversationToolStatus = "running" | "success" | "error";
 
 export interface ConversationToolCall {
   toolCallId: string;
-  /** The assistant message holding the call. */
-  messageId: string;
   /** 1-based: the conversation's assistant turn the call belongs to. */
   turn: number;
   toolName: string;
@@ -69,11 +67,7 @@ const byMessages = new WeakMap<
   { running: boolean; tools: ConversationTools }
 >();
 
-function toolCall(
-  message: AssistantThreadMessage,
-  turn: number,
-  item: ToolCallItem,
-): ConversationToolCall {
+function toolCall(turn: number, item: ToolCallItem): ConversationToolCall {
   // A call cut short in a turn that ended (`interrupted`) failed.
   const status = item.state === "running" || item.state === "success" ? item.state : "error";
   const { output, error } = toolCallOutcome(item);
@@ -82,7 +76,6 @@ function toolCall(
   const spaceId = callSpaceOf(item);
   return {
     toolCallId: item.callId,
-    messageId: message.id,
     turn,
     toolName: item.name,
     input: item.arguments,
@@ -105,9 +98,7 @@ function messageCalls(
   const cached = byMessage.get(message);
   if (cached && cached.turn === turn && cached.turnRuns === turnRuns) return cached.calls;
   const calls = transcriptItems(message.entries, [], { running: turnRuns }).flatMap((item) =>
-    item.kind === "tool" && item.entryId !== item.responseEntryId
-      ? [toolCall(message, turn, item)]
-      : [],
+    item.kind === "tool" && item.entryId !== item.responseEntryId ? [toolCall(turn, item)] : [],
   );
   byMessage.set(message, { turn, turnRuns, calls });
   return calls;

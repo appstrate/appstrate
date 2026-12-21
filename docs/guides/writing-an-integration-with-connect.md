@@ -6,10 +6,10 @@ selects a strategy purely from the manifest. This guide maps each declaration to
 strategy it selects, shows the minimal manifest for each, and covers the surrounding
 v2 model (sources, delivery vocabulary, per-tool policy, scope catalog).
 
-> Spec: [`afps-spec/spec.md`](../../../afps-spec/spec.md) §3.5 + §7.1–§7.12.
-> Canonical examples: [`afps-spec/examples/integration-oauth2`](../../../afps-spec/examples/integration-oauth2/manifest.json),
-> [`integration-apikey`](../../../afps-spec/examples/integration-apikey/manifest.json),
-> [`integration-basic`](../../../afps-spec/examples/integration-basic/manifest.json).
+> Spec: [`afps-spec/spec.md`](https://github.com/afps-spec/afps-spec/blob/main/spec.md) §3.5 + §7.1–§7.12.
+> Canonical examples: [`afps-spec/examples/integration-oauth2`](https://github.com/afps-spec/afps-spec/blob/main/examples/integration-oauth2/manifest.json),
+> [`integration-apikey`](https://github.com/afps-spec/afps-spec/blob/main/examples/integration-apikey/manifest.json),
+> [`integration-basic`](https://github.com/afps-spec/afps-spec/blob/main/examples/integration-basic/manifest.json).
 > Schema reference: `@afps-spec/schema` (`integrationManifestSchema`, `connectSchema`,
 > `deliverySchema`, `authMethod`).
 > Platform source of truth: `apps/api/src/services/connect/registry.ts` (`resolveStrategy`).
@@ -58,7 +58,7 @@ reached. The authentication layer (`auths`) is applied on top, regardless of sou
 | `source.kind` | Sub-object                                                                   | When to use                                                                                   |
 | ------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `local`       | `source.server: { type, entry_point, mcp_config, tools? }` — declared inline | Local stdio MCP server (Node, Python, binary) shipped inside the integration archive          |
-| `remote`      | `source.remote: { url, transport: "streamable-http" \| "sse" }`              | Hosted MCP endpoint (Google MCP, Anthropic-hosted MCPs, Composio, Linear, …)                  |
+| `remote`      | `source.remote: { url, transport: "streamable-http" }`                       | Hosted MCP endpoint (Google MCP, Anthropic-hosted MCPs, Composio, Linear, …)                  |
 | `none`        | _(no sub-object)_                                                            | Serverless integration — no MCP server; reaches upstream via the `api_call` vendor capability |
 
 ```jsonc
@@ -765,7 +765,7 @@ fields under the `dev.appstrate/connect` vendor extension key in `_meta` (§10).
           "run_at": "run-start",
           "persist_login_secret": true,
           "reauth_on": [401],
-          "outputs": ["JSESSIONID"]
+          "produces": ["JSESSIONID"]
         }
       }
     },
@@ -790,40 +790,22 @@ fields under the `dev.appstrate/connect` vendor extension key in `_meta` (§10).
 - `reauth_on` (array of integers) — upstream HTTP status codes that trigger a re-run
   mid-run (typically `[401]`). The MITM proxy signals the sandbox to re-mint the
   session.
-- `outputs` (array of strings) — the authoritative set of injectable names the tool
-  produces. These are the names you can reference in `delivery.*.value` as
-  `{$credential.<name>}`.
+- `produces` (array of strings) — the authoritative set of injectable names the tool
+  returns: once declared, a login returning any other name fails. These are the names you can
+  reference in `delivery.*.value` as `{$credential.<name>}`.
 - `delivery.http` — a session cookie is sent as a `Cookie` header whose value names the
   cookie. AFPS also defines `in: "cookie"` and `in: "query"`; the import refuses both,
   only `in: "header"` is implemented.
 
-> **Either-or form — but only one of the two is executed today.** The
-> spec-natural location `connect.tool.name` is where the name BELONGS, and it is
-> what `getConnectToolNames` (`@appstrate/core/integration`) reads to hide the
-> login primitive from the model's tool catalog. The executing path does not
-> read it: `OrchestratedStrategy` resolves the name from the vendor-extension
-> form `connect._meta["dev.appstrate/connect"].tool` with no fallback, so a
-> manifest carrying ONLY the spec-natural name is hidden from the catalog and
-> then fails at connect with `Auth '<key>' has no connect.tool declaration`.
+> **Where the tool is named.** `connect.tool` must be present for either orchestrated mode.
+> The name is read from `connect._meta["dev.appstrate/connect"].tool`, else from the AFPS
+> location `connect.tool.name`; one of the two is enough, and the first wins when both are set.
+> The same reading (`connectToolName`, `@appstrate/core/integration`) runs the tool and hides it
+> from the agent.
 >
-> The divergence runs the other way too, and that half is quieter: a manifest
-> carrying ONLY the vendor-extension form connects fine, but `getConnectToolNames`
-> returns `[]` for it, so the login primitive is never added to the hide set and
-> stays in the model's tool catalog — the agent can see and call the credential
-> -acquisition tool. Nothing fails; the §"auto-hidden" claim below simply is not
-> true for that manifest. An author who followed the previous version of this
-> note (which blessed the vendor-only form as "accepted for back-compat") is
-> shipping exactly that today.
->
-> Until the two readers agree, **declare the name in both places** — that is one
-> instruction with two independent reasons, one per direction. The fix is
-> one shared `connectToolName(auth)` checking both locations, called from
-> `getConnectToolNames` and from `OrchestratedStrategy`; the divergence is
-> tracked, not designed.
->
-> The other Appstrate-specific fields (`run_at`, `persist_login_secret`,
-> `reauth_on`, `outputs`) live under `_meta["dev.appstrate/connect"]`
-> regardless.
+> The other Appstrate-specific fields (`run_at`, `persist_login_secret`, `reauth_on`,
+> `produces`) live under `_meta["dev.appstrate/connect"]` only. An unknown key there is refused
+> when the manifest is written.
 
 ---
 
@@ -844,7 +826,7 @@ down.
         "dev.appstrate/connect": {
           "tool": "perform_login",
           "run_at": "link",
-          "outputs": ["session_cookie"]
+          "produces": ["session_cookie"]
         }
       }
     },
@@ -1375,25 +1357,3 @@ rejects it.
   connection, not by the author (§7.12, §8.6): the platform egress-checks it like any
   user-supplied URL, and treats every URL a response to it hands back (discovery
   documents, `WWW-Authenticate`, redirects) the same way.
-
-## What changed since 1.x
-
-- Field names are **snake_case** (`authorization_endpoint`, `token_endpoint`,
-  `scope_catalog`, `required_scopes`, `authorized_uris`, `allow_all_uris`, …) — the
-  1.x camelCase forms (`authorizationUrl`, `tokenUrl`, `availableScopes`,
-  `authorizedUris`) are gone.
-- Discovery-first OAuth2 via `issuer` + RFC 8414 / OIDC well-known probing; manual
-  endpoints are an override, not the only configuration shape.
-- `resource` (RFC 8707) replaces the informal `audience` field.
-- `delivery` is mandatory and explicit — `http` (proxy injection) /
-  `env` (MCPB-compatible) / `files` (mTLS, service-account JSON).
-- New auth type `mtls`; auth type `oauth1` is removed.
-- `tools_policy` (renamed from 1.x `tools`) is the per-tool policy table; `hidden_tools`
-  suppresses canonical-catalog entries.
-- New `source` discriminator (`local | remote | none`) decouples the capability surface
-  from the authentication layer.
-- The `definition.*` namespace (`authMode`, `oauth2`, `credentialTransform`,
-  `credentialEncoding`, `uploadProtocols`, `authorizedUris`, `allowAllUris`,
-  `availableScopes`) and `x-*` extension keys are 1.x — all 1.x knobs are now
-  expressed under the snake_case `auths.<key>.*` and `source.*` vocabulary, with
-  consumer-specific extensions under `_meta` (§10).

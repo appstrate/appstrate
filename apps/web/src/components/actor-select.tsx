@@ -36,8 +36,6 @@ interface ActorSelectProps {
   onChange: (value: ActorValue | undefined) => void;
   /** Trigger label shown when nothing is selected. */
   placeholder?: string;
-  /** Include end-users in the list. Defaults to true. */
-  includeEndUsers?: boolean;
   disabled?: boolean;
 }
 
@@ -53,13 +51,7 @@ interface Option {
  * execution identity is chosen. End-users are searched server-side
  * (debounced) so large tenants aren't capped; members are filtered in-memory.
  */
-export function ActorSelect({
-  value,
-  onChange,
-  placeholder,
-  includeEndUsers = true,
-  disabled,
-}: ActorSelectProps) {
+export function ActorSelect({ value, onChange, placeholder, disabled }: ActorSelectProps) {
   const { t } = useTranslation(["agents", "common"]);
   const [open, setOpen] = useState(false);
 
@@ -106,15 +98,14 @@ export function ActorSelect({
   const { data: endUserPage } = endUsersQuery;
   // The search is debounced, then fetched: both are waiting, not "no result". A refetch under
   // results already drawn is not (they stay), so only a read with no data yet counts.
-  const endUsersPending =
-    includeEndUsers && (isQueryInFlight(endUsersQuery) || query !== debouncedQuery);
+  const endUsersPending = isQueryInFlight(endUsersQuery) || query !== debouncedQuery;
   const pending = membersPending || endUsersPending;
   const endUsers = useMemo(
     () =>
-      (includeEndUsers ? (endUserPage?.data ?? []) : []).filter(
+      (endUserPage?.data ?? []).filter(
         (eu) => eu.id === initialEndUserId || mayGovernScheduleActor({ endUserId: eu.id }, caller),
       ),
-    [includeEndUsers, endUserPage, initialEndUserId, caller],
+    [endUserPage, initialEndUserId, caller],
   );
 
   const memberOptions = useMemo<Option[]>(() => {

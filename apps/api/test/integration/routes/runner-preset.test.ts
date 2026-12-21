@@ -47,12 +47,15 @@ import {
   configIdOf,
 } from "../../helpers/seed.ts";
 import { deactivatePackage } from "../../../src/services/space-packages.ts";
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { presetPermissions } from "../../../src/lib/permissions.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
-import { createOrgModel, setDefaultModel } from "../../../src/services/org-models.ts";
-import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
+import { setDefaultModel } from "../../../src/services/org-models.ts";
+import {
+  createOrgModel,
+  waitForRunPipelineSettled,
+} from "../../helpers/run-connection-fixtures.ts";
 
 const app = getTestApp();
 

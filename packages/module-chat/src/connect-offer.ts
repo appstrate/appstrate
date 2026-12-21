@@ -329,20 +329,12 @@ export function mergeConnectOffers(lists: readonly ConnectOffer[][]): ConnectOff
 }
 
 /**
- * Read the typed `connectOffers` off a persisted tool output (top level, or one
- * `output` level down for bridges that nest the result). Shape-checked — this
- * is the ONLY sanctioned way for the UI to obtain connect URLs from a tool
- * result produced after the typed channel shipped.
+ * Read the typed `connectOffers` off a tool output. Shape-checked — this is the ONLY
+ * sanctioned way for the UI to obtain connect URLs from a tool result.
  */
 export function readConnectOffers(result: unknown): ConnectOffer[] {
   if (result == null || typeof result !== "object") return [];
-  const o = result as Record<string, unknown>;
-  const direct = asConnectOffers(o.connectOffers);
-  if (direct.length > 0) return direct;
-  if (o.output != null && typeof o.output === "object") {
-    return asConnectOffers((o.output as Record<string, unknown>).connectOffers);
-  }
-  return [];
+  return asConnectOffers((result as Record<string, unknown>).connectOffers);
 }
 
 function asConnectOffers(value: unknown): ConnectOffer[] {

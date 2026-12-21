@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { escapeHtml } from "@appstrate/core/html";
 import { linkValiditySentence, type EmailPropsMap, type RenderedEmail } from "@appstrate/emails";
-import { wrapBillingLayout, ctaButton, escapeHtml } from "../layout.ts";
+import { wrapBillingLayout, ctaButton } from "../layout.ts";
 
 const strings = {
   fr: {

@@ -24,7 +24,7 @@
  * falling through. A shared connection is never bound implicitly. A `must_choose_connection` item
  * lists every serving connection, least privilege first. A layer with no row or key is absent;
  * `[]` wins and binds none, as an empty floor does with no addition. With nothing to bind (or
- * switched off in the space), a `required` integration is an error, any other binds none with a
+ * switched off in the space, or on a transport the run cannot open), a `required` integration is an error, any other binds none with a
  * warning carrying the same code — `integration_unbound` (an empty set) aside — unless it is
  * served without a credential (`servedWithoutConnection`). Equal labels in a
  * bound set (two owners') get ` (n)` in set order: the snapshot and the sidecar read the same names.
@@ -47,6 +47,7 @@ import {
   resolveEffectiveToolSelection,
   expandScopesGranted,
   getIntegrationSourceKind,
+  getRemoteSource,
   missingScopesForConnection,
   partitionScopesByAuthCatalog,
   scopesNotCovered,
@@ -182,6 +183,8 @@ interface ResolveConnectionsInput {
   includeInert?: boolean;
   /** Declared integrations switched off in `spaceId`: never walked through the cascade. */
   inactive?: { spaceId: string; integrationIds: ReadonlySet<string> };
+  /** The caller opens each remote integration's server: one on a transport it cannot open is a gap. */
+  opensRemoteServers?: boolean;
   /** The fallback binds nothing: the actor's own serving connections are a choice, one included. */
   noFallback?: boolean;
   /** The caller calls no server without a credential (a remote run): optional connections too. */
@@ -257,6 +260,19 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
         gapOf(req, {
           code: "integration_not_active",
           message: integrationNotActiveMessage(req.integrationId, input.inactive.spaceId),
+        }),
+      );
+      continue;
+    }
+    if (input.opensRemoteServers && getRemoteSource(req.manifest)?.transport === "sse") {
+      record(
+        req.integrationId,
+        gapOf(req, {
+          code: "integration_transport_unsupported",
+          message:
+            `Integration '${req.integrationId}' uses the SSE transport, which the platform does not ` +
+            `support — its manifest must give the server's Streamable HTTP URL with ` +
+            `source.remote.transport "streamable-http"`,
         }),
       );
       continue;
@@ -1228,6 +1244,7 @@ export async function resolveConnectionsForRun(
     actorUserId,
     actorEndUserId,
     includeInert: input.includeInert ?? false,
+    opensRemoteServers: true,
     noFallback: input.noFallback,
     noServeWithoutConnection: input.noServeWithoutConnection,
     inactive: {
@@ -1409,6 +1426,7 @@ const TITLE_BY_CODE: Record<ResolutionItem["code"], string> = {
   auth_key_on_unauthenticated_integration: "Integration Declares No Auth Method",
   required_integration_unbound: "Required Integration Bound To No Connection",
   integration_not_active: "Integration Not Active",
+  integration_transport_unsupported: "Integration Transport Not Supported",
   integration_unbound: "Integration Bound To No Connection — Run Proceeds Without It",
   integration_served_without_connection: "Integration Served Without A Connection",
 };

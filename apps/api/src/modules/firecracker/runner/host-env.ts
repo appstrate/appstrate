@@ -65,8 +65,8 @@ const firecrackerEnvSchema = z.object({
   // socket) — the guest supervisor (root) fetches them at boot over the
   // link-local 169.254.169.254 interface and injects them in-process,
   // then the guest firewall clamps MMDS shut for every uid. "config-drive"
-  // is the pre-MMDS behavior (all credentials materialised onto the
-  // read-only ext4 config drive) — an escape hatch for bisecting a boot
+  // materialises all credentials onto the read-only ext4 config
+  // drive — an escape hatch for bisecting a boot
   // regression or developing without the broker.
   FIRECRACKER_CREDENTIAL_BROKER: z.enum(["mmds", "config-drive"]).default("mmds"),
   // Prebuilt guest-artifact resolution. At boot the

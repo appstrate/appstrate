@@ -24,11 +24,8 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { connect as tlsConnect } from "node:tls";
 import { connect as netConnect } from "node:net";
-import {
-  planCaBundle,
-  type IntegrationCredentialsPayload,
-  type HttpDeliveryPlan,
-} from "@appstrate/connect";
+import type { IntegrationCredentialsPayload, HttpDeliveryPlan } from "@appstrate/connect";
+import { planCaBundle } from "@appstrate/connect/proxy-ca-planner";
 import { createOpensslCertGenerator } from "../ca-cert-openssl.ts";
 import { createCertMinter } from "../integration-cert-minter.ts";
 import { compileRunnerEgressPolicy } from "../ssrf.ts";
@@ -97,9 +94,7 @@ async function makeCaBundle() {
   const gen = createOpensslCertGenerator({ workDir });
   return planCaBundle({
     runId: "mitm-test",
-    tmpfsRoot: workDir,
     generator: gen,
-    serverCommonName: "localhost",
     notAfterSeconds: 3600,
   });
 }
@@ -254,7 +249,6 @@ describe("MITM listener — CONNECT preamble", () => {
     };
     const listener = createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
       minter,
       credentials: creds,
       ...permissiveEgress,
@@ -335,7 +329,6 @@ describe("MITM listener — strip + inject end-to-end", () => {
 
     const listener = createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
       minter,
       credentials: creds,
       ...permissiveEgress,
@@ -398,7 +391,6 @@ describe("MITM listener — strip + inject end-to-end", () => {
 
     const listener = createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
       minter,
       credentials: creds,
       ...permissiveEgress,
@@ -476,7 +468,6 @@ describe("MITM listener — 401 refresh + retry", () => {
 
     const listener = createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
       minter,
       credentials: creds,
       ...permissiveEgress,
@@ -542,7 +533,6 @@ describe("MITM listener — 401 refresh + retry", () => {
 
     const listener = createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
       minter,
       credentials: creds,
       ...permissiveEgress,
@@ -599,7 +589,6 @@ describe("MITM listener — 401 refresh + retry", () => {
       );
       const listener = createIntegrationMitmListener({
         journal: (call) => journaled.push(call),
-        caBundle: bundle,
         minter,
         credentials: creds,
         ...permissiveEgress,
@@ -669,7 +658,6 @@ describe("MITM listener — 401 refresh + retry", () => {
       const resolutions = new Map<string, number>();
       const listener = createIntegrationMitmListener({
         journal: (call) => journaled.push(call),
-        caBundle: bundle,
         minter,
         credentials: creds,
         ...permissiveEgress,
@@ -742,7 +730,6 @@ describe("MITM listener — 401 refresh + retry", () => {
       });
       const listener = createIntegrationMitmListener({
         journal: (call) => reported.push(call.credential?.revision),
-        caBundle: bundle,
         minter,
         credentials: creds,
         ...permissiveEgress,
@@ -799,7 +786,6 @@ describe("MITM listener — 401 refresh + retry", () => {
       );
       const listener = createIntegrationMitmListener({
         journal: null,
-        caBundle: bundle,
         minter,
         credentials: creds,
         ...permissiveEgress,
@@ -876,7 +862,6 @@ describe("MITM listener — connect.tool re-login (P3)", () => {
 
       const listener = createIntegrationMitmListener({
         journal: null,
-        caBundle: bundle,
         minter,
         credentials: creds,
         ...permissiveEgress,
@@ -937,7 +922,6 @@ describe("MITM listener — connect.tool re-login (P3)", () => {
 
     const listener = createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
       minter,
       credentials: creds,
       ...permissiveEgress,
@@ -1002,7 +986,6 @@ describe("MITM listener — connect.tool re-login (P3)", () => {
 
       const listener = createIntegrationMitmListener({
         journal: null,
-        caBundle: bundle,
         minter,
         credentials: creds,
         ...permissiveEgress,
@@ -1060,7 +1043,6 @@ describe("MITM listener — connect.tool re-login (P3)", () => {
 
     const listener = createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
       minter,
       credentials: creds,
       ...permissiveEgress,
@@ -1107,7 +1089,6 @@ describe("MITM listener — telemetry", () => {
 
     const listener = createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
       minter,
       credentials: creds,
       ...permissiveEgress,
@@ -1155,7 +1136,6 @@ describe("MITM listener — SSRF floor", () => {
 
       const listener = createIntegrationMitmListener({
         journal: null,
-        caBundle: bundle,
         minter,
         credentials: creds,
         ...permissiveEgress,
@@ -1212,7 +1192,6 @@ describe("MITM listener — SSRF floor", () => {
 
       const listener = createIntegrationMitmListener({
         journal: null,
-        caBundle: bundle,
         minter,
         credentials: creds,
         ...permissiveEgress,
@@ -1260,7 +1239,6 @@ describe("MITM listener — SSRF floor", () => {
 
     const listener = createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
       minter,
       credentials: creds,
       ...permissiveEgress,
@@ -1312,7 +1290,6 @@ describe("MITM listener — SSRF floor", () => {
 
       const listener = createIntegrationMitmListener({
         journal: null,
-        caBundle: bundle,
         minter,
         credentials: creds,
         ...permissiveEgress,
@@ -1359,7 +1336,6 @@ describe("MITM listener — SSRF floor", () => {
 
     const listener = createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
       minter,
       credentials: creds,
       ...permissiveEgress,
@@ -1407,7 +1383,6 @@ describe("MITM listener — SSRF floor", () => {
 
     const listener = createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
       minter,
       credentials: creds,
       ...permissiveEgress,
@@ -1452,7 +1427,6 @@ describe("MITM listener — SSRF floor", () => {
 
       const listener = createIntegrationMitmListener({
         journal: null,
-        caBundle: bundle,
         minter,
         credentials: creds,
         ...permissiveEgress,
@@ -1497,7 +1471,6 @@ describe("MITM listener — proxyUrl shape", () => {
     };
     const listener = createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
       minter,
       credentials: creds,
       ...permissiveEgress,
@@ -1520,12 +1493,19 @@ describe("MITM listener — egress allowlist (#1458)", () => {
       caCertPem: bundle.pems.caCertPem,
       caKeyPem: bundle.pems.caKeyPem,
     });
+    /** Every host a leaf was asked for. */
+    const minted: string[] = [];
     const events: MitmListenerEvent[] = [];
     const recorded = makeRecordingFetch(async () => new Response("ok", { status: 200 }));
     const listener = createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
-      minter,
+      minter: {
+        ...minter,
+        mintForHost: (host) => {
+          minted.push(host);
+          return minter.mintForHost(host);
+        },
+      },
       credentials: {
         current: () => payload("v", "oauth2", { access_token: "t" }, ["https://api.test.local/**"]),
         deliveryPlans: () => ({ v: plan("Authorization", "t") }),
@@ -1537,7 +1517,7 @@ describe("MITM listener — egress allowlist (#1458)", () => {
       ...overrides,
     });
     await listener.ready;
-    return { listener, caCertPem: bundle.pems.caCertPem, minter, events, calls: recorded.calls };
+    return { listener, caCertPem: bundle.pems.caCertPem, minted, events, calls: recorded.calls };
   }
 
   /** Status code of the listener's reply to a raw CONNECT (0 when closed silently). */
@@ -1560,7 +1540,7 @@ describe("MITM listener — egress allowlist (#1458)", () => {
 
   runIfOpenssl("refuses a peer that is not the owning runner before the CONNECT", async () => {
     const peers: string[] = [];
-    const { listener, minter, events, calls } = await setup({
+    const { listener, minted, events, calls } = await setup({
       isPeerAllowed: async ({ address }) => {
         peers.push(address);
         return false;
@@ -1573,7 +1553,7 @@ describe("MITM listener — egress allowlist (#1458)", () => {
       expect(events).toEqual([
         { kind: "connect-rejected", reason: "peer-not-allowed", peer: "127.0.0.1" },
       ]);
-      expect(minter.cacheSize).toBe(0);
+      expect(minted).toEqual([]);
       expect(calls.length).toBe(0);
     } finally {
       await listener.close();
@@ -1583,7 +1563,7 @@ describe("MITM listener — egress allowlist (#1458)", () => {
   runIfOpenssl("refuses an off-list SNI before minting a cert or resolving it", async () => {
     const authorities: Array<[string, number]> = [];
     const resolved: string[] = [];
-    const { listener, caCertPem, minter, events, calls } = await setup({
+    const { listener, caCertPem, minted, events, calls } = await setup({
       egressPolicy: {
         allowsAuthority: (host, port) => {
           authorities.push([host, port]);
@@ -1617,7 +1597,7 @@ describe("MITM listener — egress allowlist (#1458)", () => {
         port: 443,
       });
       expect(resolved).toEqual([]);
-      expect(minter.cacheSize).toBe(0);
+      expect(minted).toEqual([]);
       expect(calls.length).toBe(0);
     } finally {
       await listener.close();
@@ -1627,7 +1607,7 @@ describe("MITM listener — egress allowlist (#1458)", () => {
   runIfOpenssl(
     "answers 403 to an off-list URL without reaching upstream, and still injects on-list",
     async () => {
-      const { listener, caCertPem, events, calls } = await setup({
+      const { listener, caCertPem, minted, events, calls } = await setup({
         egressPolicy: {
           allowsAuthority: () => true,
           allowsUrl: (url) => url.startsWith("https://api.test.local/allowed/"),
@@ -1660,6 +1640,7 @@ describe("MITM listener — egress allowlist (#1458)", () => {
         expect(calls.length).toBe(1);
         expect(calls[0]!.url).toBe("https://api.test.local/allowed/items");
         expect((calls[0]!.init.headers as Headers).get("Authorization")).toBe("Bearer t");
+        expect(new Set(minted)).toEqual(new Set(["api.test.local"]));
       } finally {
         await listener.close();
       }
@@ -1668,7 +1649,7 @@ describe("MITM listener — egress allowlist (#1458)", () => {
   runIfOpenssl(
     "refuses a CONNECT to a port the pattern does not grant instead of forwarding to 443 (#1588)",
     async () => {
-      const { listener, caCertPem, minter, events, calls } = await setup({
+      const { listener, caCertPem, minted, events, calls } = await setup({
         egressPolicy: runnerPolicy(["https://api.test.local/**"]),
       });
       try {
@@ -1689,7 +1670,7 @@ describe("MITM listener — egress allowlist (#1458)", () => {
           host: "api.test.local",
           port: 8443,
         });
-        expect(minter.cacheSize).toBe(0);
+        expect(minted).toEqual([]);
         expect(calls.length).toBe(0);
       } finally {
         await listener.close();
@@ -1843,7 +1824,6 @@ describe("MITM listener — per-SNI inner servers are off the loopback", () => {
   ) {
     return createIntegrationMitmListener({
       journal: null,
-      caBundle: bundle,
       minter: createCertMinter({
         caCertPem: bundle.pems.caCertPem,
         caKeyPem: bundle.pems.caKeyPem,

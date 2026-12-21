@@ -331,9 +331,6 @@ export class RemoteFirecrackerSandboxBackend implements SandboxBackend {
     return { sandboxes: parsed.data.sandboxes, workspaces: 0 };
   }
 
-  /** No image to pull: the sidecar and the runners are the guest rootfs, installed with the daemon. */
-  async ensureImages(_images: readonly string[]): Promise<void> {}
-
   async startSandbox(spec: SandboxStartSpec): Promise<SandboxHandle> {
     const forwarder = this.forwarder;
     if (!forwarder) {

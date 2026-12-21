@@ -61,6 +61,34 @@ export interface SubscriptionChatModel {
   accessToken: string;
 }
 
+/** The credential of a subscription's model requests. */
+export interface ModelRequestAuth {
+  /** The credential for the next request. */
+  current(): Promise<string>;
+  /** A new credential, after the provider refused the last one with HTTP 401. */
+  renewed(): Promise<string>;
+  /** Whether a failure of {@link current} or {@link renewed} means the credential is dead. */
+  isDead(error: unknown): boolean;
+}
+
+/** The two bounds of a model stream. */
+export interface ModelStreamBounds {
+  /** From the request to the provider's response headers. */
+  firstResponseMs: number;
+  /** Between two chunks of the provider's response body. */
+  idleMs: number;
+}
+
+/**
+ * How the model requests of a loop this process hosts reach a subscription's provider: a run's
+ * and a chat turn's alike. The token is read on each request, so a loop that outlives it goes on.
+ */
+export interface SubscriptionModelRequests {
+  fetch: typeof fetch;
+  auth: ModelRequestAuth;
+  bounds: ModelStreamBounds;
+}
+
 /**
  * Outcome of resolving the chosen model row for a chat turn.
  *   - `{ subscription: false }` — an API-key / unknown provider → the same
@@ -69,8 +97,8 @@ export interface SubscriptionChatModel {
  *     credential is dead (oauth flagged needs-reconnection, or a stored secret
  *     that no longer decrypts) → the chat surfaces a reconnect prompt. Nothing
  *     is resolvable either way, so this is purely which error the user sees.
- *   - `{ subscription: true, model }` — an oauth2 model with a fresh token → the
- *     engine talks to the provider directly with it, instead of the llm-proxy.
+ *   - `{ subscription: true, model, requests }` — an oauth2 model with a fresh token → the
+ *     engine talks to the provider directly, as `requests` says, instead of the llm-proxy.
  *
  * `connectionLabel` names the model connection that serves the turn, for the transcript;
  * absent when none does, and for a built-in or aliased model, whose backing is not shown.
@@ -78,7 +106,12 @@ export interface SubscriptionChatModel {
 export type ChatModelResolution =
   | { subscription: false; connectionLabel?: string }
   | { subscription: true; needsReconnection: true }
-  | { subscription: true; model: SubscriptionChatModel; connectionLabel?: string };
+  | {
+      subscription: true;
+      model: SubscriptionChatModel;
+      requests: SubscriptionModelRequests;
+      connectionLabel?: string;
+    };
 
 /**
  * A chat composer file attachment to resolve to a durable file. The chat module

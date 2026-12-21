@@ -27,6 +27,7 @@ import { sign, TRANSCRIPT_ENTRY_EVENT, transcriptStep } from "@appstrate/afps-ru
 import { boundTranscriptEntry, TRANSCRIPT_PART_BYTE_LIMIT } from "@appstrate/core/transcript";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage } from "../../helpers/seed.ts";
 import {
@@ -52,6 +53,7 @@ function signedHeaders(body: string) {
     "webhook-id": headers["webhook-id"],
     "webhook-timestamp": headers["webhook-timestamp"],
     "webhook-signature": headers["webhook-signature"],
+    ...RUNNER_PROTOCOL_HEADERS,
   };
 }
 
@@ -63,7 +65,7 @@ async function seedRunWithSink(ctx: TestContext, packageId: string): Promise<str
     orgId: ctx.orgId,
     spaceId: ctx.defaultSpaceId,
     status: "running",
-    runOrigin: "platform",
+    runOrigin: "remote",
     sinkSecretEncrypted: encrypt(RUN_SECRET),
     sinkExpiresAt: new Date(Date.now() + 3600_000),
     startedAt: new Date(),

@@ -5,23 +5,18 @@
  *
  * The MITM listener accepts a `CONNECT host:port` from the integration
  * MCP subprocess, then needs to present a TLS certificate to the inner
- * client whose Common Name / SAN matches `host`. We cannot reuse the
- * single leaf cert {@link createOpensslCertGenerator} produces (its SAN
- * is bound to the CN — typically `localhost`) because TLS clients
- * verify SAN against the SNI hostname. So we mint a fresh leaf for
- * every new SNI host, signed by the run CA (`ca-cert-openssl.ts`), and
- * cache it for the rest of the run.
+ * client whose Common Name / SAN matches `host`: TLS clients verify the SAN
+ * against the SNI hostname. So we mint a leaf for every new SNI host, signed
+ * by the run CA (`ca-cert-openssl.ts`), and cache it for the rest of the run.
  *
- * Crypto invariants (same as {@link createOpensslCertGenerator}):
- *   - Authority Key Identifier on the leaf (POC #3a, Python 3.14+).
- *   - Subject Key Identifier (hash).
- *   - Extended Key Usage: TLS Web Server Authentication.
- *   - subjectAltName: DNS:<host>.
+ * Extensions of the leaf (`mintLeafCert`): Authority Key Identifier, Subject
+ * Key Identifier (hash), Extended Key Usage TLS Web Server Authentication,
+ * `subjectAltName` `DNS:<host>`.
  *
- * The CA key never touches disk except for the 50ms window where openssl
- * needs it as input — we write it to a per-host workdir, sign, then
- * unlink immediately. Disk hygiene matters because /run/afps is tmpfs
- * but the workdir may live under {@link os.tmpdir()} which is not.
+ * openssl reads the CA key from disk: the first mint stages it (mode `0600`)
+ * in a private directory (mode `0700`) under the work directory, where it
+ * stays until {@link CertMinter.dispose}. A leaf's own files are removed as
+ * soon as it is read.
  *
  * Performance note: ~80 ms per mint on a 2024 MBP. The runtime caches
  * by SNI host — second connection to the same host reuses the cached
@@ -74,10 +69,6 @@ export interface MintedLeaf {
 export interface CertMinter {
   /** Mint or fetch from cache a leaf cert for the given SNI host. */
   mintForHost(host: string): Promise<MintedLeaf>;
-  /** Current cache size (for telemetry / tests). */
-  readonly cacheSize: number;
-  /** Drop every cached cert. Tests use this; production rarely needs it. */
-  resetCache(): void;
   /**
    * Wipe the on-disk session workdir — including the staged CA **private
    * key** (`ca.key`). MUST be called at run teardown: on the process adapter
@@ -122,10 +113,9 @@ export function createCertMinter(options: CertMinterOptions): CertMinter {
   const notAfterSeconds = options.notAfterSeconds ?? 3600;
   const capacity = Math.max(1, options.cacheCapacity ?? 256);
 
-  // The CA key needs to be on disk for openssl to read it. Stage it
-  // once into a per-minter workdir at creation time — much cheaper than
-  // re-writing on every mint. The file lives until `resetCache()` or
-  // process exit; both lifecycles are scoped to the run.
+  // The CA key needs to be on disk for openssl to read it. Stage it once,
+  // on the first mint — much cheaper than re-writing on every one. The file
+  // lives until `dispose()`.
   const sessionDir = path.join(baseWorkDir, `afps-mint-${randomUUID()}`);
   const caCertStaged = path.join(sessionDir, "ca.crt");
   const caKeyStaged = path.join(sessionDir, "ca.key");
@@ -178,12 +168,6 @@ export function createCertMinter(options: CertMinterOptions): CertMinter {
       }
       return leaf;
     },
-    get cacheSize() {
-      return cache.size;
-    },
-    resetCache() {
-      cache.clear();
-    },
     async dispose() {
       cache.clear();
       staged = null;
@@ -217,11 +201,9 @@ async function mintLeaf(
   const id = randomUUID().slice(0, 8);
   const keyPath = path.join(sessionDir, `leaf-${id}.key`);
   const certPath = path.join(sessionDir, `leaf-${id}.crt`);
-  // Random 128-bit serial per leaf instead of `-CAcreateserial`/`ca.srl`.
-  // The shared serial file is a read-modify-write that races when the MITM
-  // listener mints leaves for distinct SNI hosts concurrently — two mints
-  // could read the same serial and emit colliding-serial certs under one CA,
-  // or corrupt `ca.srl`. A random serial removes the shared state entirely.
+  // Random 128-bit serial per leaf: the MITM listener mints leaves for
+  // distinct SNI hosts concurrently, and openssl's serial file
+  // (`-CAcreateserial`) is a read-modify-write they would race on.
   const serial = `0x${randomBytes(16).toString("hex")}`;
 
   try {
@@ -229,21 +211,19 @@ async function mintLeaf(
       spawn,
       bin: opensslBin,
       workDir: sessionDir,
-      cn: input.host,
-      sans: [input.host],
+      host: input.host,
       days: input.days,
       caCertPath: input.caCertPath,
       caKeyPath: input.caKeyPath,
-      serial: { mode: "set", value: serial },
+      serial,
       keyPath,
       certPath,
       makeError,
     });
     return { host: input.host, certPem, keyPem };
   } finally {
-    // Best-effort cleanup — leave nothing behind on the happy path. On
-    // failure the per-leaf files stay so an operator can rerun openssl
-    // by hand. The CA key staged at session level is independent.
+    // Best-effort cleanup, on failure too. The CA key staged at session level
+    // is independent.
     await Promise.all([keyPath, certPath].map((p) => fs.rm(p, { force: true }).catch(() => {})));
   }
 }

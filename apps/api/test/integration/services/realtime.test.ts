@@ -469,14 +469,6 @@ describe("realtime service (integration)", () => {
         "actor-less",
       ]);
     });
-
-    it("gives an end-user its own run's metrics, not only its status", async () => {
-      // Both payloads carry the run's actor, so one rule gates the two
-      // channels: an end-user subscriber receives its own run's frames on each.
-      const filter = { ...SCOPE, endUserId: "eu-mine", readAll: false };
-      expect(await framesFor(filter, "run_update")).toEqual(["end-user"]);
-      expect(await framesFor(filter, "run_metric")).toEqual(["end-user"]);
-    });
   });
 
   // ── channel subscription filter ─────────────────────────────

@@ -120,18 +120,17 @@ function RunDetailBody() {
 
   const markRead = useMarkRunRead();
 
-  // Mark the run read when viewing it terminal. Keyed on `status`: the SSE run patch carries
-  // `status` (see `runUpdateToRunPatch`), so a run that finalizes while the page is open acts
-  // the moment status flips terminal. Idempotent server-side (no-op for a non-recipient /
-  // already-read), and `status` is stable once terminal so the effect does not re-fire.
+  // Mark the run read when viewing it terminal. A run that finalizes while the page is open is
+  // refetched on its terminal frame, which brings `unread`; a run already read writes nothing.
+  const unread = run?.unread;
   useEffect(() => {
     const terminal = !!status && !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
-    if (run && runId && terminal) {
+    if (run && runId && terminal && unread) {
       markRead.mutate({
         params: { path: { id: runId }, header: scopeHeader({ spaceId: run.spaceId }) },
       });
     }
-  }, [status, runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [status, runId, unread]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A re-run runs where the run ran: its own space (the page's read space under all).
   const launcher = useRunLauncher(packageId);

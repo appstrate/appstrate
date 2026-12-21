@@ -45,8 +45,7 @@ export function resetRateLimiters(): void {
  * One consequence to keep in mind when adding routes: TWO registered patterns
  * bound to the SAME handler are two buckets, so a client that alternates
  * between them gets twice the budget the endpoint declares. That is why an
- * endpoint gets exactly one registered spelling — the `/api/documents…` aliases
- * that used to need collapsing here are gone.
+ * endpoint gets exactly one registered spelling.
  */
 function limiterPath(c: Context<AppEnv>): string {
   const pattern = c.req.routePath;
@@ -193,7 +192,7 @@ export const rateLimitMcp = createRateLimitMiddleware({
 });
 
 /**
- * Bearer token-based rate limiter for internal container routes, keyed on the
+ * Bearer token-based rate limiter for the internal run-token routes, keyed on the
  * HMAC-verified run id: a token that does not verify shares one `invalid`
  * bucket, so a forged token naming a run cannot spend that run's budget.
  */
@@ -243,8 +242,8 @@ export const rateLimitByRunId = createRateLimitMiddleware({
  * with unsigned garbage. But with nothing in front, every attempt (including a
  * flood of random runIds) costs one DB round-trip.
  *
- * A plain per-request IP limiter cannot fill that slot: run containers and CI
- * runners sit behind one NAT egress address, so a whole instance's signed,
+ * A plain per-request IP limiter cannot fill that slot: remote runners (a CI
+ * fleet, an office) sit behind one NAT egress address, so all their signed,
  * legitimate event traffic shares a single IP bucket, and any cap tight enough
  * to matter would throttle production. So this limiter counts only FAILURES:
  *

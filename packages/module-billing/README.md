@@ -18,10 +18,9 @@ managers. Apache-2.0, like the rest of the repository.
   validated by this module's own Zod schema (`src/env.ts`) and documented in
   `docs/ENV.md`.
 - **Stored names carry an `ee` prefix.** The `ee_*` tables, the
-  `drizzle.ee_migrations` journal, the `ee:` Redis key prefix and the
-  `ee-stripe-subscription:` advisory-lock key live in deployed databases and
-  Redis, so they keep their spelling. No other name in the module carries it,
-  and a new name never does.
+  `drizzle.ee_migrations` journal and the `ee-stripe-subscription:`
+  advisory-lock key live in deployed databases, so they keep their spelling. No
+  other name in the module carries it, and a new name never does.
 - **Tests** run under the repository's harness — see "Testing" at the bottom.
 - **No lockstep.** `@appstrate/core` is a `workspace:*` dependency, so there is
   no npm publish, no version gate and no peer range to keep in step.
@@ -34,7 +33,7 @@ The module implements the `AppstrateModule` contract from `@appstrate/core/modul
 appstrate (platform)                     billing (this module)
 ────────────────────                     ─────────────────────
 boot.ts → loadModules()  ──import──→     src/index.ts (default export: AppstrateModule)
-  module-loader.ts                         ├── init(ctx) — DB, Redis, migrations, billing sweeper
+  module-loader.ts                         ├── init(ctx) — DB, migrations, billing sweeper
   ↓ success                                ├── hooks: { beforeUsage } — unified admission gate (run|chat)
   features → { billing: true }             ├── events: { onOrgCreate, onOrgDelete, onOrgMemberRemove } — free tier, drain, cleanup
   callHook("beforeUsage", ...)             ├── createRouter() — billing routes
@@ -42,7 +41,7 @@ boot.ts → loadModules()  ──import──→     src/index.ts (default expor
   ↓ failure (module absent)                ├── permissionsContribution() — `billing:read|manage` (level: "org")
                                            ├── principalPermissions — billing managers hold the same two
   core defaults, hooks are no-ops          ├── emailOverrides — branded transactional emails
-                                           └── shutdown() — drain sweeper, close Redis + DB pool
+                                           └── shutdown() — drain sweeper, close DB pool
 ```
 
 Billing is NOT done in a hook. The module consumes the platform's append-only
@@ -146,10 +145,9 @@ These seven tables live in the **platform** database (`DATABASE_URL`). `migrateB
 
 ## Stack
 
-The repository's (Bun, Hono, Drizzle, PostgreSQL, Redis), plus:
+The repository's (Bun, Hono, Drizzle, PostgreSQL), plus:
 
 - **Stripe** (`stripe` SDK) — checkout, customer portal, webhooks
-- **ioredis** — rate limiting middleware (separate connection from BullMQ, `ee:` key prefix)
 
 ## Code Structure
 
@@ -163,9 +161,7 @@ packages/module-billing/
 │   ├── platform.ts           # Holder for the PlatformServices handle injected at init(ctx)
 │   ├── http-errors.ts        # ApiError → RFC 9457 problem+json, the envelope core routes emit
 │   ├── db.ts                 # Drizzle client + migrator (lazy init on DATABASE_URL, ee_migrations journal)
-│   ├── redis.ts              # ioredis client (lazy init, ee: prefix)
 │   ├── logger.ts             # Creates and exports a pino logger instance via @appstrate/core/logger createLogger()
-│   ├── middleware.ts          # Rate limiting for billing routes (RBAC is core's requireModulePermission)
 │   ├── platform-org-queries.ts # Holder for the two ModuleInitContext org queries the module keeps after init()
 │   ├── billing/
 │   │   ├── managers.ts        # Billing managers: resolver, set replacement, principal-permission invalidation
@@ -469,7 +465,8 @@ resolves ids to `{ userId, email, role }` and simply OMITS an id that is not a
 member of that org, which is what makes one call serve both the membership
 refusal above and the manager address book. `src/platform-org-queries.ts` holds
 the pair captured at `init(ctx)`, typed as a `Pick` of `ModuleInitContext` so
-the shape stays core's to define.
+the shape stays core's to define. `getAccountLocale(email)` is the language each
+recipient's email is written in: `fr` for an address without an account.
 
 ### Org deletion and the Stripe cancellation
 
@@ -563,30 +560,6 @@ happen across such a window, and only the first is guarded:
    never ran and the platform cascade took their `llm_usage` rows with them.
    Nothing can recover that revenue after the fact — it is the cost of the window,
    and worth knowing before opening one.
-
-### Moving an existing deployment
-
-A deployment whose billing tables sit in a database of their own moves them with
-`scripts/migration/0010-ee-tables-into-platform-db.ts` at the repository root:
-`EE_SOURCE_DATABASE_URL` names the database holding them, `DATABASE_URL` the
-platform one. Without `--apply` it counts both sides and writes nothing.
-
-The source prefix is DETECTED, not assumed. The expected one is `cloud_*` at
-migration level `0003`: this package and the move into the platform database
-ship in the same release, so no deployment ever ran `0004` (billing managers,
-`billing_email`, `billing_cc`) or `0005` (the rename to `ee_*`) against a
-database of its own. The copy therefore takes the columns the two sides share —
-a target-only column takes its default, a table only the TARGET declares
-(`ee_billing_managers`, absent from a `cloud_*` source) copies nothing — and every check runs BEFORE the target is migrated.
-
-It refuses, exit `1` and nothing written, a source that mixes both prefixes, an
-`ee_`/`cloud_` table it does not move, a source column the target does not
-declare (that one would lose data) and a target already holding `ee_*` rows — so
-a second `--apply` refuses rather than double-counting. A missing variable exits
-`2`. Otherwise `--apply` migrates the target, copies every table in one
-transaction, prints the source and target count of each and exits non-zero on
-any mismatch. Run it with the platform stopped, and rehearse it on a restored
-copy first — the CHANGELOG entry carries the full order.
 
 ### One-off data repair
 

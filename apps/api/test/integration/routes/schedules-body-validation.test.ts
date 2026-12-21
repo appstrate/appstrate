@@ -145,11 +145,6 @@ describe("POST /api/agents/:scope/:name/schedules — body validation", () => {
     await expectRejectedField(res, "config");
   });
 
-  it("rejects proxy_id_override, `none` included: a schedule does not choose its egress route", async () => {
-    const res = await post({ cron_expression: "0 9 * * 1-5", proxy_id_override: "none" });
-    await expectRejectedField(res, "proxy_id_override");
-  });
-
   it("rejects an empty or non-uuid connection id inside a connection_overrides set", async () => {
     // An id that matches no row is refused per fire, not per write, so the
     // frozen pin would answer 201 here and fail for ever after.
@@ -397,13 +392,6 @@ describe("PATCH /api/schedules/:id — body validation", () => {
     ]);
     const [row] = await db.select().from(schedules).where(eq(schedules.id, scheduleId));
     expect(row!.connectionOverrides).toBeNull();
-  });
-
-  it("rejects proxy_id_override, `none` included, and applies nothing of the patch", async () => {
-    const res = await put({ enabled: false, proxy_id_override: "none" });
-    await expectRejectedField(res, "proxy_id_override");
-    const [row] = await db.select().from(schedules).where(eq(schedules.id, scheduleId));
-    expect(row!.enabled).toBe(true);
   });
 
   it("rejects an unknown field with 400 instead of applying the rest of the patch", async () => {

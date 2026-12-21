@@ -316,8 +316,8 @@ describe("realtime — connection_update channel (actor + tenant filter)", () =>
   });
 
   it("skips a subscriber with no actor identity (anti-leak default)", async () => {
-    // Anti-leak guard: a malformed subscriber without userId AND without
-    // endUserId must NOT receive connection events, even if the
+    // Anti-leak guard: a malformed subscriber without userId must NOT
+    // receive connection events, even if the
     // space matches. Regression here would silently fan out every
     // member's connection state.
     const send = mock((_e: RealtimeEvent) => {});
@@ -329,7 +329,7 @@ describe("realtime — connection_update channel (actor + tenant filter)", () =>
         readAll: true,
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
-        // No userId, no endUserId.
+        // No userId.
       },
       send,
     });

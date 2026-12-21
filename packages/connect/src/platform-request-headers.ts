@@ -3,7 +3,7 @@
 /**
  * The headers describing the platform's own inbound request: who called, through what, under
  * which tenancy. They address the platform or were added on the way to it, so no proxy sends one
- * to an upstream; the credential proxy and both LLM proxies read this one rule, and each sets its
+ * to an upstream; the credential proxy and the LLM gateway read this one rule, and each sets its
  * upstream's own auth on what remains.
  *   - the caller's platform credential: `authorization`, `cookie`;
  *   - where and as whom it acts: `x-org-id`, `x-space-id`, `x-run-id`, `x-view-as`;
@@ -22,8 +22,8 @@ const PLATFORM_REQUEST_HEADERS: ReadonlySet<string> = new Set([
   "x-org-id",
   "x-space-id",
   "x-run-id",
-  // `VIEW_AS_HEADER` (`@appstrate/core/permissions`), named here so the sidecar, which reads this
-  // rule, does not load the permission catalog; the unit test holds the two together.
+  // `VIEW_AS_HEADER` (`@appstrate/core/permissions`), named here so this rule does not load the
+  // permission catalog; the unit test holds the two together.
   "x-view-as",
   "forwarded",
   "via",

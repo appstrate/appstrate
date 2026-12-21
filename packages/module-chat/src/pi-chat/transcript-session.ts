@@ -28,6 +28,8 @@ import { logger } from "../logger.ts";
 import { readableDirectives } from "../directives.ts";
 import { formatBytes } from "@appstrate/core/format";
 import { UNNAMED_FILE } from "../ui/run-events.ts";
+import { parseTurnEnd } from "../ui/turn-end.ts";
+import { runNoticeModelText } from "../run-notice.ts";
 import type { AttachmentImages, PiImageContent } from "./attachment-inputs.ts";
 import { PI_CHAT_CWD } from "./resource-loader.ts";
 import { AGENT_LAUNCH_REPLAY_BUDGET_CHARS, droppedLaunchText } from "../agent-launch.ts";
@@ -274,7 +276,7 @@ export interface BuildHistoryOptions {
 
 /**
  * The preset each assistant entry's turn ran on: the `model_id` of the `turn_end` closing it. A
- * turn closed by none (cut off, or a notice) names no preset.
+ * turn closed by none (cut off) names no preset.
  */
 function turnPresets(entries: readonly TranscriptEntry[]): Map<string, string | undefined> {
   const presets = new Map<string, string | undefined>();
@@ -356,6 +358,21 @@ export function buildConversationHistory(
           content: [{ type: "text", text: entry.data.text }],
           timestamp: nextTimestamp(),
         };
+      } else if (entry.type === "turn_end") {
+        // A run's notice is a turn no model wrote: the model reads it as its own earlier message.
+        const { runNotice } = parseTurnEnd(entry.data);
+        if (runNotice) {
+          message = {
+            role: "assistant",
+            content: [{ type: "text", text: runNoticeModelText(runNotice) }],
+            api: model.api,
+            provider: model.provider,
+            model: HISTORY_MODEL_SENTINEL,
+            usage: historyUsage(0),
+            stopReason: "stop",
+            timestamp: nextTimestamp(),
+          };
+        }
       }
     } else if (entry.role === "user") {
       const text = userModelText(entry, userText, launchTexts.get(entry.id));

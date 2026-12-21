@@ -7,7 +7,7 @@ import {
   refineIntegrationsConfiguration,
   skillManifestSchema as afpsSkillManifestSchema,
   tokenEndpointAuthMethodEnum as afpsTokenEndpointAuthMethodEnum,
-  dependenciesSchema as afpsDependenciesSchema,
+  type dependenciesSchema as afpsDependenciesSchema,
   scopedName as afpsScopedName,
   packageTypeEnum as afpsPackageTypeEnum,
   metaSchema as afpsMetaSchema,
@@ -21,8 +21,17 @@ import { isAppearanceColor, type AppearanceColor } from "./appearance.ts";
 export { integrationManifestSchema, type IntegrationManifest };
 
 // ─────────────────────────────────────────────
-// Base manifest schema — common fields for all package types
+// Common manifest fields, shared by all package types
 // ─────────────────────────────────────────────
+
+/**
+ * The AFPS `schema_version` every manifest this platform writes declares — the
+ * spec revision it conforms to (spec Appendix A: "producers MUST emit `0.3`").
+ * Reading does not compare against it: `@afps-spec/schema` accepts any MINOR of
+ * MAJOR 0, because published versions are immutable and many were written at an
+ * earlier MINOR.
+ */
+export const AFPS_SCHEMA_VERSION = "0.3" as const;
 
 /**
  * Regex matching scoped package names in the format `@scope/package-name`.
@@ -33,34 +42,6 @@ export { integrationManifestSchema, type IntegrationManifest };
  * structurally-equivalent literal if the internal shape changes (defensive;
  * a unit test asserts the extraction stays sound).
  */
-/**
- * Regex matching AFPS `schema_version` values (Appendix B): `MAJOR.MINOR` with
- * no leading zeros on either component. The canonical `schemaVersionField` in
- * `@afps-spec/schema` is parameterized by major version and lives as a closure
- * private inside `createSchemas` — it is not exported as a raw constant. We
- * inline the spec-mandated pattern here so the base manifest schema can enforce
- * it without binding to a specific major.
- */
-export const SCHEMA_VERSION_REGEX: RegExp = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
-
-/**
- * Highest AFPS `schema_version` MAJOR this build supports. Per spec §2.4,
- * consumers MUST reject manifests whose MAJOR exceeds the highest known
- * MAJOR — a forward-major manifest may carry breaking changes that this
- * build can't safely interpret. Higher MINOR within the same MAJOR is
- * best-effort accepted (additive-only per §2.4).
- */
-export const SUPPORTED_SCHEMA_VERSION_MAJOR = 0 as const;
-
-/**
- * The AFPS `schema_version` every manifest this platform writes declares — the
- * spec revision it conforms to (spec Appendix A: "producers MUST emit `0.3`").
- * Reading does not compare against it: any MINOR of
- * `SUPPORTED_SCHEMA_VERSION_MAJOR` is accepted, because published versions are
- * immutable and many were written at an earlier MINOR.
- */
-export const AFPS_SCHEMA_VERSION = "0.3" as const;
-
 export const scopedNameRegex: RegExp = (() => {
   // Zod 4 internal: scopedName._zod.def.checks[0]._zod.def.pattern : RegExp
   type ZodInternalCheck = { _zod?: { def?: { pattern?: RegExp } } };
@@ -87,12 +68,12 @@ export const AFPS_SCHEMA_URLS: Record<PackageType, string> = {
 
 // ── AFPS common-field shapes (§3.1) ──
 // TODO: Upstream these shapes to `@afps-spec/schema`. The canonical
-// `commonFields` table (authorObject / repositoryObject / iconObject /
-// compatibilityObject) lives inside `createSchemas` as a closure-private const;
-// promoting them to named exports would let consumers like appstrate-core import
-// them directly instead of redeclaring (drift risk). A parity snapshot test
-// below pins these locals against the canonical agent manifest schema — any
-// divergence breaks the suite.
+// `commonFields` table (authorObject / repositoryObject among them) lives inside
+// `createSchemas` as a closure-private const; promoting them to named exports
+// would let consumers like appstrate-core import them directly instead of
+// redeclaring (drift risk). The "common-field shapes" cases of
+// `test/validation.test.ts` hold these locals to the canonical agent manifest
+// schema.
 
 /** MCPB/npm-aligned author object (§3.1). */
 const authorObjectSchema = z.looseObject({
@@ -100,8 +81,6 @@ const authorObjectSchema = z.looseObject({
   email: z.string().optional(),
   url: z.string().optional(),
 });
-/** `author` accepts a bare string OR a structured object (§3.1). */
-const authorFieldSchema = z.union([z.string().min(1), authorObjectSchema]);
 
 /** MCPB/npm-aligned repository object (§3.1). */
 const repositoryObjectSchema = z.looseObject({
@@ -112,41 +91,6 @@ const repositoryObjectSchema = z.looseObject({
 /** `repository` accepts a bare string OR a structured object (§3.1). */
 const repositoryFieldSchema = z.union([z.string().min(1), repositoryObjectSchema]);
 
-/** Icon variant (MCPB-aligned, §3.1). `size` is `WIDTHxHEIGHT`. */
-const iconObjectSchema = z.looseObject({
-  src: z.string().min(1),
-  size: z
-    .string()
-    .regex(/^\d+x\d+$/, { error: 'size must be "WIDTHxHEIGHT", e.g. "128x128"' })
-    .optional(),
-  theme: z.enum(["light", "dark", "high-contrast"]).optional(),
-});
-
-/** Compatibility (MCPB-aligned, §3.1). */
-const compatibilityObjectSchema = z.looseObject({
-  platforms: z.array(z.enum(["darwin", "win32", "linux"])).optional(),
-  runtimes: z.record(z.string(), z.string()).optional(),
-  clients: z.record(z.string(), z.string()).optional(),
-});
-
-/**
- * AFPS Appendix B `META_NAMESPACE_KEY` regex — an OPTIONAL reverse-DNS namespace
- * prefix (lowercase, hyphenated, with at least one dot) followed by `/` then an
- * identifier (`[A-Za-z0-9._-]+`); a bare identifier with no `/` is also valid.
- *
- * Local copy that mirrors the AFPS 0.1 Appendix B pattern. The upstream
- * `@afps-spec/schema` package now exports its own `META_NAMESPACE_KEY_REGEX`,
- * but only from the schema module (not from the package entry point), so it
- * cannot be cleanly re-exported here. The upstream variant additionally folds
- * in the §10.1 reserved-prefix negative-lookahead; this local copy deliberately
- * OMITS that lookahead because its sole consumer
- * (`apps/api/src/services/integration-import-warnings.ts`) only emits
- * non-blocking import-time warnings — reserved-prefix keys are already
- * hard-rejected upstream at manifest-validation time and never reach the
- * warning path, so adding the lookahead here would not change behavior.
- */
-export const META_NAMESPACE_KEY_REGEX: RegExp = /^([a-z0-9-]+(\.[a-z0-9-]+)+\/)?[A-Za-z0-9._-]+$/;
-
 /**
  * `_meta` reverse-DNS extension namespace (§10). Delegates fully to the upstream
  * `@afps-spec/schema` `metaSchema`. As of AFPS 0.1 the upstream schema is STRICT:
@@ -155,56 +99,51 @@ export const META_NAMESPACE_KEY_REGEX: RegExp = /^([a-z0-9-]+(\.[a-z0-9-]+)+\/)?
  * pattern bakes in a reserved-prefix negative-lookahead). Well-formed unknown
  * namespaces are accepted (consumers MUST NOT reject them per §10.1); malformed
  * keys and reserved prefixes are hard-rejected (a malformed `_meta` key makes the
- * package malformed per §2). The earlier local soft-fail layer is gone — appstrate
- * does not own any `_meta` policy.
+ * package malformed per §2).
  */
 export const metaSchema = afpsMetaSchema;
 
-/** Base Zod schema for package manifests — common fields shared by all package types (AFPS snake_case). */
-export const manifestSchema = z.looseObject({
-  name: z.string().regex(scopedNameRegex, { error: "Must follow the format @scope/package-name" }),
-  version: z.string().min(1),
-  type: packageTypeEnum,
-  schema_version: z
-    .string()
-    .regex(SCHEMA_VERSION_REGEX, {
-      error: `schema_version must follow MAJOR.MINOR format with no leading zeros (e.g. "${AFPS_SCHEMA_VERSION}")`,
-    })
-    .refine(
-      (v) => {
-        const major = parseInt(v.split(".")[0]!, 10);
-        return Number.isFinite(major) && major <= SUPPORTED_SCHEMA_VERSION_MAJOR;
-      },
-      {
-        error: `schema_version MAJOR exceeds highest supported (${SUPPORTED_SCHEMA_VERSION_MAJOR}) — per AFPS §2.4, consumers MUST reject forward-major manifests`,
-      },
-    )
-    .optional(),
-  display_name: z.string().optional(),
-  description: z.string().optional(),
-  long_description: z.string().optional(),
-  keywords: z.array(z.string()).optional(),
-  license: z.string().optional(),
-  author: authorFieldSchema.optional(),
-  repository: repositoryFieldSchema.optional(),
-  homepage: z.string().optional(),
-  documentation: z.string().optional(),
-  support: z.string().optional(),
-  icon: z.string().optional(),
-  icons: z.array(iconObjectSchema).optional(),
-  screenshots: z.array(z.string()).optional(),
-  privacy_policies: z.array(z.string()).optional(),
-  compatibility: compatibilityObjectSchema.optional(),
-  // Flat dependency maps per AFPS §4.1: each value is a bare semver range
-  // string. Per-integration agent configuration lives in the top-level
-  // `integrations_configuration` map (§4.4). Schema is re-used from the
-  // canonical `@afps-spec/schema` package to keep appstrate from drifting.
-  dependencies: afpsDependenciesSchema,
-  _meta: metaSchema.optional(),
-});
-
-/** Inferred type from the base manifest schema. */
-export type Manifest = z.infer<typeof manifestSchema>;
+/** The fields every package type's manifest shares. {@link validateManifest} checks them per type. */
+export type Manifest = {
+  [key: string]: unknown;
+  name: string;
+  version: string;
+  type: PackageType;
+  schema_version?: string | undefined;
+  display_name?: string | undefined;
+  description?: string | undefined;
+  long_description?: string | undefined;
+  keywords?: string[] | undefined;
+  license?: string | undefined;
+  author?: string | z.infer<typeof authorObjectSchema> | undefined;
+  repository?: z.infer<typeof repositoryFieldSchema> | undefined;
+  homepage?: string | undefined;
+  documentation?: string | undefined;
+  support?: string | undefined;
+  icon?: string | undefined;
+  icons?:
+    | {
+        [key: string]: unknown;
+        src: string;
+        /** `WIDTHxHEIGHT`. */
+        size?: string | undefined;
+        theme?: "light" | "dark" | "high-contrast" | undefined;
+      }[]
+    | undefined;
+  screenshots?: string[] | undefined;
+  privacy_policies?: string[] | undefined;
+  compatibility?:
+    | {
+        [key: string]: unknown;
+        platforms?: ("darwin" | "win32" | "linux")[] | undefined;
+        runtimes?: Record<string, string> | undefined;
+        clients?: Record<string, string> | undefined;
+      }
+    | undefined;
+  /** Flat maps (AFPS §4.1): package id to bare semver range. */
+  dependencies?: z.infer<typeof afpsDependenciesSchema>;
+  _meta?: z.infer<typeof metaSchema> | undefined;
+};
 
 // ─────────────────────────────────────────────
 // Agent manifest schema — extends AFPS with core enhancements
@@ -342,10 +281,7 @@ export interface ManifestIssue {
 
 function parseWithSchema(
   schema:
-    | typeof manifestSchema
-    | typeof agentManifestSchema
-    | typeof skillManifestSchema
-    | typeof integrationManifestSchema,
+    typeof agentManifestSchema | typeof skillManifestSchema | typeof integrationManifestSchema,
   raw: unknown,
 ): ValidateManifestResult {
   // `_meta` validation is delegated entirely to the canonical per-type schema.

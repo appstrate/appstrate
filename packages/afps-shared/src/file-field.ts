@@ -2,41 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Canonical AFPS file-field predicate, used by `@appstrate/afps-runtime`'s
- * platform-prompt composer.
+ * The AFPS file-field rule. A file field is a JSON Schema string node carrying
+ * `format: "uri"` plus a `contentMediaType` (single file), or an array whose
+ * `items` are such nodes (multiple files) — NEVER `type: "file"` (AFPS §3.4).
+ * A single field's `type` is not checked.
  *
- * AFPS file fields are JSON Schema string nodes carrying `format: "uri"` plus a
- * `contentMediaType` (single file), or an array whose `items` are such nodes
- * (multiple files) — NEVER `type: "file"` (AFPS §3.4). The rule deliberately
- * does NOT require `type === "string"` on the single-field branch: that
- * preserves the historical observable behaviour of `@appstrate/core/form`'s
- * `isFileField` (its widest consumer set), and AFPS file fields are strings
- * anyway so the looser check is sound.
- *
- * Accepts a permissive `unknown` input narrowed internally so both the
- * JSONSchema7-typed core call site and the `unknown`-typed runtime call site
- * compile against one definition.
- *
- * ── `@appstrate/core/form` HAS A PARALLEL COPY OF THIS RULE, ON PURPOSE ──
- * `isMultipleFileField` is new in THIS version (0.7.0), which is not on npm
- * yet; the newest published release, 0.6.0, exports `isFileField` from this
- * subpath and nothing else. `@appstrate/core` ships as source, so a consumer's
- * `tsc` compiles core's files against the `@appstrate/afps-shared` their own
- * install resolves — importing `isMultipleFileField` from here typechecks in
- * this workspace and cannot resolve for them. Core therefore carries its own
- * copy, derived from the same single-file-node rule; `packages/core/test/
- * form.test.ts` asserts the two agree table-wide, so a change made HERE and not
- * there (or vice versa) fails that test.
- *
- * Core has ALREADY raised its floor to `^0.7.0`, so the remaining step is the
- * publish (`git tag afps-shared@0.7.0`); after it lands, core's copy is
- * replaced by an import of the two predicates. Not before.
- *
- * The helpers below (`asNode`, `isSingleFileNode`, `resolveItems`,
- * `resolveType`) are deliberately NOT exported and are not part of that plan.
- * They are implementation detail of the two predicates, they have no importer
- * anywhere, and every name this package exports is a semver commitment to
- * out-of-tree consumers that only a breaking release can take back.
+ * The predicates take `unknown`: a node read from a stored manifest can carry
+ * values its declared type says are impossible.
  */
 
 /** Narrow an `unknown` schema node to an indexable object, or `undefined`. */
@@ -98,13 +70,7 @@ export function isFileField(schema: unknown): boolean {
  * Detect a MULTIPLE-files field: an array whose `items` are a single file node.
  *
  * Shares {@link isSingleFileNode} with {@link isFileField} by construction, so
- * the two can never disagree about the same array node — they did, when
- * `@appstrate/core/form`'s `isMultipleFileField` tested
- * `!!items.contentMediaType` (truthiness) against an `isFileField` that tested
- * "declared": for `contentMediaType: ""` the field was a file field that was
- * not multiple, and the RJSF adapter rendered a single-file widget bound to an
- * array property. Core's copy is now derived the same way; see the header for
- * why it is still a copy.
+ * the two can never disagree about the same array node.
  */
 export function isMultipleFileField(schema: unknown): boolean {
   return resolveType(schema) === "array" && isSingleFileNode(resolveItems(schema));

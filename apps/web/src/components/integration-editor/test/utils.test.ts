@@ -21,7 +21,6 @@ describe("integration-editor source", () => {
       {
         kind: "remote",
         remoteUrl: "https://x.test/mcp/v1",
-        remoteTransport: "streamable-http",
         serverType: "node",
         entryPoint: "",
         command: "",
@@ -38,7 +37,6 @@ describe("integration-editor source", () => {
   const local = {
     kind: "local" as const,
     remoteUrl: "",
-    remoteTransport: "streamable-http" as const,
     serverType: "node",
     entryPoint: "server/index.ts",
     command: "bun",
@@ -127,7 +125,6 @@ describe("integration-editor source", () => {
   const remote = (remoteUrl: string) => ({
     kind: "remote" as const,
     remoteUrl,
-    remoteTransport: "streamable-http" as const,
     serverType: "node",
     entryPoint: "",
     command: "",

@@ -57,7 +57,7 @@ An organization owner or admin can offer a package to the organization from **Ma
 
 - **Who has access** (`all_team_spaces`): **All team spaces** places the package in every team space, current and future. Otherwise you choose team spaces one by one (`space_ids`), which are [shares](#sharing), not part of the offer. The team axis stands alone: it covers every team space, so `space_ids` must be empty while it is on (`400 validation_failed` on `space_ids` otherwise). Turning it on empties the list, and the spaces chosen until then keep the package through the offer (their rows become offer rows, with their on or off state, settings and schedules).
 
-With the axis `false` there is no offer; the package is active only in its home and in the team spaces of `space_ids`. A space can switch an offered package off locally. The body is strict: a missing field, an unknown one (the retired `org_offer`, `mode`, `available`) is a `400`.
+With the axis `false` there is no offer; the package is active only in its home and in the team spaces of `space_ids`. A space can switch an offered package off locally. The body is strict: a missing field, or an unknown one, is a `400`.
 
 Changing the axis needs an organization owner or admin; changing `space_ids` needs the `share` permission in the home space. Turning the team axis off for spaces `space_ids` does not name, takes the package away from the spaces it no longer reaches and disables its schedules there; the dialog asks for confirmation with the counts first. A team space listed in `space_ids` keeps the package, still running where the team axis ran it. While **All team spaces** is on, both `POST …/shares` and `DELETE …/shares/{spaceId}` of a team space are refused with `409 space_covered_by_axis`: turn the axis off first. A system package takes no `space_ids` (`400`), and a published version is required whenever the offer is created or widened.
 
@@ -93,11 +93,11 @@ Each placement reports `via` (`home`, `shared`, `organization`, `system`) and `s
 
 ## The library views
 
-| Endpoint                       | Who                                                            | What it shows                                                                                                                       |
-| ------------------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/library`             | Any member (Preview), graded by the spaces and types they read | The packages of the organization and the system, grouped by type, with the map of the spaces each is placed in and whether it runs. |
-| `GET /api/spaces/{id}/library` | Readers of that space                                          | The packages placed in this space with their state and the switch, plus the ones you could still place here.                        |
+| Endpoint                       | Who                                                  | What it shows                                                                                                                       |
+| ------------------------------ | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/library`             | Any member, graded by the spaces and types they read | The packages of the organization and the system, grouped by type, with the map of the spaces each is placed in and whether it runs. |
+| `GET /api/spaces/{id}/library` | Readers of that space                                | The packages placed in this space with their state and the switch, plus the ones you could still place here.                        |
 
-In the web app, both are the **Catalog** in the sidebar (Preview), with one page per kind of package (agents, skills, integrations) and two views: **Discover** and **By space**. API keys receive a `403` on `GET /api/library`.
+In the web app, both are the **Catalog** in the sidebar, with one page per kind of package (agents, skills, integrations) and two views: **Discover** and **By space**. API keys receive a `403` on `GET /api/library`.
 
 The agents, skills, and integrations lists of a space show only what the space can **launch**, meaning active packages. The library endpoints show what is **placed**, active or not. Each view only lists the spaces and types you may read.

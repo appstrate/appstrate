@@ -68,6 +68,7 @@ export interface OpenRunToolSourcesInput {
   requiredIntegrationIds: ReadonlySet<string>;
   /** The run's own: aborting it ends every call and the remote sessions. */
   signal: AbortSignal;
+  /** Receives the `integration_unavailable` warning of an optional integration that did not start. */
   emit: RuntimeEventEmitter;
   /** Bounds a remote server's connection and first listing, and a call's wait for its source. */
   connectDeadlineMs: number;
@@ -155,7 +156,6 @@ async function openSources(
         inFlight,
         cookies,
         workspace: input.workspace ?? null,
-        emit: input.emit,
       });
       apiSources.add(source);
       opened.hosted.push({ spec, source });
@@ -305,7 +305,6 @@ async function openSources(
     hosted.map((h) => h.source),
     {
       loopId: host.id,
-      emit: input.emit,
       verdict: (source, definition) => {
         let judge = verdicts.get(source.integrationId);
         if (!judge) {

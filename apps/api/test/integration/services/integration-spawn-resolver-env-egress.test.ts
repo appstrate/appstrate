@@ -124,7 +124,7 @@ describe("resolveIntegrationSpawns — runner egress policy (#543, #1458)", () =
     ctx = await createTestContext({ orgSlug: "orga" });
   });
 
-  it("env delivery: sets egress (no fake httpDeliveryAuths) and delivers env creds", async () => {
+  it("env delivery: sets egress (no httpDelivery) and delivers env creds", async () => {
     const spec = await resolveWith(ctx, integManifest(sessionAuth()), {
       zone: "phere",
       user: "lpayet",
@@ -141,7 +141,7 @@ describe("resolveIntegrationSpawns — runner egress policy (#543, #1458)", () =
       declaredUris: ["https://crm.example.com/**"],
       allowAllUris: false,
     });
-    expect(spec.httpDeliveryAuths).toBeUndefined();
+    expect(spec.httpDelivery).toBeUndefined();
   });
 
   it("allow_all_uris: egress carries allowAllUris", async () => {
@@ -151,10 +151,10 @@ describe("resolveIntegrationSpawns — runner egress policy (#543, #1458)", () =
       password: "secret",
     });
     expect(spec.egress?.allowAllUris).toBe(true);
-    expect(spec.httpDeliveryAuths).toBeUndefined();
+    expect(spec.httpDelivery).toBeUndefined();
   });
 
-  it("http delivery: egress is set alongside the MITM plan, same rendered list", async () => {
+  it("http delivery: egress is set alongside httpDelivery", async () => {
     const spec = await resolveWith(
       ctx,
       integManifest({ type: "api_key", authorizedUris: ["https://api.example.com/**"] }),
@@ -165,7 +165,7 @@ describe("resolveIntegrationSpawns — runner egress policy (#543, #1458)", () =
       declaredUris: ["https://api.example.com/**"],
       allowAllUris: false,
     });
-    expect(spec.httpDeliveryAuths?.main?.authorizedUris).toEqual(["https://api.example.com/**"]);
+    expect(spec.httpDelivery).toBe(true);
   });
 
   it("mtls: egress is set (the CONNECT plane relays client-cert TLS blindly)", async () => {

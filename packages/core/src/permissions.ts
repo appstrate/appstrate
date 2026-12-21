@@ -802,7 +802,7 @@ export function requireCorePermission<R extends CoreResource>(
 // unsatisfiable. The platform registers the applier at boot.
 // ---------------------------------------------------------------------------
 
-/** `spaceId` omitted: the platform resolves the pinned space, then `X-Space-Id`, then the org default. */
+/** `spaceId` omitted: the platform resolves the pinned space, else `X-Space-Id`, and refuses (400) with neither. */
 type SpaceContextApplier = (c: HonoContextLike, spaceId?: string) => Promise<void>;
 
 let _spaceContextApplier: SpaceContextApplier | null = null;

@@ -50,6 +50,7 @@ import {
   userEntriesOf,
   userText,
 } from "./chat-stream-harness.ts";
+import { subscriptionRequests } from "./subscription-requests.ts";
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
@@ -951,6 +952,7 @@ describe("handleChatStream", () => {
             accessToken: "at-test",
             credentialId: "cred_subscription_turn",
           },
+          requests: subscriptionRequests("at-test"),
         }),
       });
 

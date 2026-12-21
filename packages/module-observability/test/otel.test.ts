@@ -21,7 +21,6 @@ import {
   AggregationTemporality,
   type ResourceMetrics,
 } from "@opentelemetry/sdk-metrics";
-import { getTraceContext } from "@appstrate/core/logger";
 import {
   initObservability,
   shutdownObservability,
@@ -41,6 +40,25 @@ import {
   _resetObservabilityForTesting,
   _forceFlushForTesting,
 } from "../src/otel.ts";
+
+/** The line the shared logger writes inside a span opened on `traceparent`, in a process of its own. */
+async function loggedInsideSpan(enabled: boolean, traceparent: string): Promise<unknown> {
+  const script = `
+    import { createLogger } from "@appstrate/core/logger";
+    import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
+    import { initObservability, runWithSpan } from "./src/otel.ts";
+    await initObservability({ enabled: ${enabled}, spanExporter: new InMemorySpanExporter() });
+    await runWithSpan("HTTP GET /x", { traceparent: "${traceparent}" }, async () => {
+      createLogger("info").info("inside");
+    });
+    process.exit(0);
+  `;
+  const proc = Bun.spawn([process.execPath, "-e", script], {
+    cwd: `${import.meta.dir}/..`,
+    stdout: "pipe",
+  });
+  return JSON.parse(await new Response(proc.stdout).text());
+}
 
 function findMetric(rms: ResourceMetrics[], name: string) {
   for (const rm of rms) {
@@ -78,15 +96,9 @@ describe("observability — disabled (no-op)", () => {
   });
 
   it("does not bind a logger trace context", async () => {
-    let ctxInside: unknown;
-    await runWithSpan(
-      "noop.span",
-      { traceparent: "00-" + "a".repeat(32) + "-" + "b".repeat(16) + "-01" },
-      async () => {
-        ctxInside = getTraceContext();
-      },
-    );
-    expect(ctxInside).toBeUndefined();
+    const line = await loggedInsideSpan(false, `00-${"a".repeat(32)}-${"b".repeat(16)}-01`);
+    expect(line).toMatchObject({ msg: "inside" });
+    expect(line).not.toHaveProperty("trace_id");
   });
 
   it("metric recorders + currentTraceparent are inert (never throw)", () => {
@@ -316,21 +328,23 @@ describe("observability — enabled (in-memory exporters)", () => {
     const traceId = "0af7651916cd43dd8448eb211c80319c";
     const traceparent = `00-${traceId}-b7ad6b7169203331-01`;
 
-    let loggerTraceId: string | undefined;
     let activeSpanTraceId: string | undefined;
 
     await runWithSpan("HTTP GET /x", { traceparent }, async () => {
-      loggerTraceId = getTraceContext()?.traceId;
       activeSpanTraceId = currentSpan()?.spanContext().traceId;
     });
 
-    expect(loggerTraceId).toBe(traceId);
     expect(activeSpanTraceId).toBe(traceId);
 
     const finished = spanExporter.getFinishedSpans().find((s) => s.name === "HTTP GET /x");
     expect(finished?.spanContext().traceId).toBe(traceId);
     // The span is a child of the remote inbound span.
     expect(finished?.parentSpanContext?.spanId).toBe("b7ad6b7169203331");
+
+    expect(await loggedInsideSpan(true, traceparent)).toMatchObject({
+      msg: "inside",
+      trace_id: traceId,
+    });
   });
 
   // The scheduler queue-depth observable gauge pulls its value from the

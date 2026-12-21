@@ -89,7 +89,7 @@ export function OnboardingModelStep() {
                     </div>
                     {/* Recap list, not a picker: it shows every seeded model,
                         so a dead one must say so rather than look configured. */}
-                    {m.needs_reconnection && <ModelUnavailableBadge className="shrink-0" />}
+                    {m.needs_reconnection && <ModelUnavailableBadge />}
                     {m.is_default && (
                       <Badge variant="success" className="shrink-0 text-[0.65rem]">
                         {t("models.default")}

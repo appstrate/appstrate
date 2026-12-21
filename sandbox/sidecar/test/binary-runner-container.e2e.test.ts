@@ -77,8 +77,7 @@ describe.skipIf(!RUN)("binary local integration in the real runner image", () =>
           fetchFn: (async () => new Response(bundle)) as unknown as typeof fetch,
         },
       );
-      expect(boot.failed, JSON.stringify(boot.report)).toEqual([]);
-      expect(boot.report.adapter).toBe("docker");
+      expect(boot.failed).toEqual([]);
       const info = boot.tools.find((t) => t.descriptor.name === "binary__system_info")!;
       const res = await info.handler({}, {} as never);
       const text = (res.content?.[0] as { text?: string } | undefined)?.text ?? "{}";

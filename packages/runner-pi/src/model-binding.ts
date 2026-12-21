@@ -14,6 +14,7 @@
 import type {
   ChatUsageRecord,
   SubscriptionChatModel,
+  SubscriptionModelRequests,
   ChatModelResolution,
 } from "@appstrate/core/chat-contract";
 import type { ModelGenerationCapabilities } from "@appstrate/core/model-generation";
@@ -88,13 +89,21 @@ export interface PiProxyModelBinding extends PiChatModelBindingBase {
 
 export interface PiOAuthModelBinding extends PiChatModelBindingBase {
   authMode: "oauth2";
-  /** Fresh OAuth access token, held in memory for this loop only. */
+  /**
+   * The key the provider is registered with, held in memory for this loop only. Pi needs one to
+   * count the provider as configured; a routed request carries its own (`ModelRequestAuth`).
+   */
   runtimeApiKey: string;
   /** The in-process loop records usage because this call bypasses llm-proxy. */
   metering: { kind: "inline"; cost: ChatUsageRecord["cost"] };
 }
 
-export type ResolvedPiChatModelBinding = PiProxyModelBinding | PiOAuthModelBinding;
+/** A chat turn's binding: a subscription's carries how its requests are sent. */
+export type ResolvedPiChatModelBinding =
+  PiProxyModelBinding | (PiOAuthModelBinding & { requests: SubscriptionModelRequests });
+
+/** The part of a binding its usage row is read from. */
+type MeteredBinding = Pick<PiProxyModelBinding | PiOAuthModelBinding, "model" | "metering">;
 
 /** Who a chat usage row is attributed to. */
 export type ChatUsageOwner = Pick<
@@ -107,7 +116,7 @@ export type ChatUsageOwner = Pick<
  * priced at. Null when llm-proxy meters the binding itself, or when the requests spent nothing.
  */
 export function inlineUsageRecord(
-  binding: ResolvedPiChatModelBinding,
+  binding: MeteredBinding,
   owner: ChatUsageOwner,
   requests: readonly Partial<PiTokenCounts>[],
   durationMs: number,
@@ -126,7 +135,7 @@ export function inlineUsageRecord(
  * binding's rates). Null when llm-proxy meters the binding itself, or when nothing was spent.
  */
 export function inlineUsageRecordOf(
-  binding: ResolvedPiChatModelBinding,
+  binding: MeteredBinding,
   owner: ChatUsageOwner,
   usage: TokenUsage,
   durationMs: number,
@@ -264,7 +273,8 @@ export function resolvePiChatModelBinding(args: {
 }): PiChatModelBindingResolution {
   if (args.subscription.subscription) {
     if ("needsReconnection" in args.subscription) return { status: "needs-reconnection" };
-    const binding = createPiOAuthModelBinding(args.subscription.model, args.model);
+    const { model, requests } = args.subscription;
+    const binding = { ...createPiOAuthModelBinding(model, args.model), requests };
     return { status: "ready", binding };
   }
   const binding = createPiProxyModelBinding(args);

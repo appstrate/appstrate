@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
+import { runStatusValues, type RunStatus } from "@appstrate/core/run-status";
 import { cn } from "@appstrate/ui/cn";
 import { RunStatusIcon } from "@appstrate/ui/components/run-status";
 import { Badge } from "@appstrate/ui/components/badge";
@@ -39,9 +40,6 @@ export function MetaBadge({
   );
 }
 
-const RUN_STATUSES = ["success", "failed", "running", "pending", "timeout", "cancelled"] as const;
-type RunStatus = (typeof RUN_STATUSES)[number];
-
 export function RunStatusBadge({
   status,
   compact,
@@ -57,7 +55,7 @@ export function RunStatusBadge({
   unread?: boolean;
 }) {
   const { t } = useTranslation();
-  const variant: RunStatus = RUN_STATUSES.find((known) => known === status) ?? "pending";
+  const variant: RunStatus = runStatusValues.find((known) => known === status) ?? "pending";
   const icon = <RunStatusIcon status={status} className="h-3 w-3" />;
   const dot = unread && (
     <span className="bg-destructive absolute -top-1 -right-1 size-2 rounded-full" />

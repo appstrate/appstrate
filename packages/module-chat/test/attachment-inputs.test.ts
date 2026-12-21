@@ -17,6 +17,7 @@ type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
 function user(id: string, ...uris: string[]): UserEntry {
   return {
     id,
+    turn_id: "trn_1",
     kind: "message",
     role: "user",
     parts: [

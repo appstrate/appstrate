@@ -227,9 +227,9 @@ export async function resolveIntegrationProxyCredentials(
     for (const config of getApiCallConfigs(manifest)) {
       if (config.authKey !== authKey) continue;
       const { callBlocked, uploadBlocked } = apiCallBlocks(config, policy.blocks);
-      if (callBlocked) throw toolBlockedInSpace(input.integrationId, config.toolName);
+      if (callBlocked) throw toolBlockedInSpace(input.integrationId, config.toolName, policy);
       if (input.upload && uploadBlocked) {
-        throw toolBlockedInSpace(input.integrationId, config.uploadToolName!);
+        throw toolBlockedInSpace(input.integrationId, config.uploadToolName!, policy);
       }
     }
   };

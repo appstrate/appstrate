@@ -344,17 +344,8 @@ export const modelProviderCredentials = pgTable(
     label: text("label").notNull(),
     providerId: text("provider_id").notNull(),
     credentialsEncrypted: text("credentials_encrypted").notNull(),
-    /**
-     * RETIRED — the endpoint is the configuration's (`model_configs.base_url`). Only
-     * `scripts/migration/0062-model-configs.ts` reads it; the follow-up release drops it.
-     */
-    baseUrlOverride: text("base_url_override"),
-    /**
-     * The configuration this connection serves. Nullable only until script 0062 has
-     * filled every row (the boot guard refuses to start before); the follow-up release
-     * sets NOT NULL.
-     */
-    configId: uuid("config_id"),
+    /** The configuration this connection serves. */
+    configId: uuid("config_id").notNull(),
     /**
      * Denormalized OAuth token expiry — duplicates `blob.expiresAt` from the
      * encrypted blob to enable an efficient SQL filter in the background
@@ -438,7 +429,7 @@ export const modelProviderCredentials = pgTable(
     // Referencing-side index for the `user` SET NULL action of `suspended_by`.
     index("idx_model_provider_credentials_suspended_by").on(t.suspendedBy),
     index("idx_model_provider_credentials_config_id").on(t.configId),
-    // Tenant integrity; a NULL `config_id` passes (MATCH SIMPLE).
+    // Tenant integrity.
     foreignKey({
       name: "model_provider_credentials_config_id_org_id_fk",
       columns: [t.configId, t.orgId],
@@ -619,22 +610,8 @@ export const orgModels = pgTable(
       .references(() => organizations.id, { onDelete: "cascade" }),
     label: text("label").notNull(),
     modelId: text("model_id").notNull(),
-    /**
-     * The configuration offering this model; its connections serve it. Nullable only
-     * until script 0062 has filled every row (the boot guard refuses to start before);
-     * the follow-up release sets NOT NULL.
-     */
-    configId: uuid("config_id"),
-    /**
-     * RETIRED — the provider is the configuration's. Only
-     * `scripts/migration/0062-model-configs.ts` reads it; the follow-up release drops it.
-     */
-    providerId: text("provider_id"),
-    /**
-     * RETIRED — a model is served by its configuration's connections, not bound to one.
-     * Only `scripts/migration/0062-model-configs.ts` reads it; the follow-up release drops it.
-     */
-    credentialId: uuid("credential_id"),
+    /** The configuration offering this model; its connections serve it. */
+    configId: uuid("config_id").notNull(),
     input: jsonb("input").$type<ModelInputModality[]>(),
     contextWindow: integer("context_window"), // 200000 | null
     maxTokens: integer("max_tokens"), // 16384 | null
@@ -650,7 +627,6 @@ export const orgModels = pgTable(
     // The default model is an org-level pointer (`organizations.default_model_id`),
     // not a per-row boolean — so it can point at a system model too. See the
     // column comment on `organizations`.
-    source: text("source").notNull().default("custom"), // "built-in" | "custom"
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
@@ -662,7 +638,7 @@ export const orgModels = pgTable(
     // this, deleting one user seq-scans this table under the deletion's lock.
     index("idx_org_models_created_by").on(table.createdBy),
     index("idx_org_models_config_id").on(table.configId),
-    // Tenant integrity; a NULL `config_id` passes (MATCH SIMPLE).
+    // Tenant integrity.
     foreignKey({
       name: "org_models_config_id_org_id_fk",
       columns: [table.configId, table.orgId],
@@ -673,6 +649,5 @@ export const orgModels = pgTable(
     uniqueIndex("uq_org_models_config_model")
       .on(table.configId, table.modelId)
       .where(sql`${table.aliased} = false`),
-    check("org_models_source_valid", sql`source IN ('built-in', 'custom')`),
   ],
 );

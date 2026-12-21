@@ -719,7 +719,7 @@ export async function callerPlacementAuthority(
   const accessible = await placementAccessSpaces(c);
   const permission = packagePermission(pkg.type, "share");
   // Import may ask whether the caller can place before it knows the answer. Only record an
-  // authorized home. A user share addresses a person and never exposes their private space.
+  // authorized home.
   const record = destination.record ?? ((ids: readonly string[]) => recordDispatchSpaces(c, ids));
   const tracked =
     holdsHomeAuthority(pkg, accessible, permission) &&
