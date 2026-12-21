@@ -273,6 +273,7 @@ function cand(id: string, over: Partial<Cand> = {}): Cand {
     needs_reconnection: false,
     missing_scopes: [],
     scope_fit: "unjudged",
+    extra_scopes: [],
     is_own: false,
     allowed_actions: [],
     ...over,

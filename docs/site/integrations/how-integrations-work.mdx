@@ -91,6 +91,8 @@ Registering your own client uses `POST /api/integrations/{scope}/{name}/auths/{a
 
 `block_user_connections` (`PATCH /api/integrations/{scope}/{name}/settings`) stops members from creating their own connections for an integration in the space. There, a member uses only the connections shared into the space and the ones already made in it. Governance actions need the `integrations:configure` permission, which an API key can never hold.
 
+`refuse_broader_connections`, on the same request (or on the organization's settings, which a space cannot lift), refuses a run bound to a connection granting more of the integration's catalog scopes than the agent asks, identity scopes aside. The run answers `409 excess_scopes` with the extra scopes. It is off by default.
+
 </Step>
 </Steps>
 

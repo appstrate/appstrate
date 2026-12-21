@@ -226,7 +226,14 @@ describe("who writes and reads the organization's level", () => {
       run_size: null,
       values: { topic: "org" },
       block_user_connections: false,
-      overrides: { model: [], run_size: [], block_user_connections: [], values: {} },
+      refuse_broader_connections: false,
+      overrides: {
+        model: [],
+        run_size: [],
+        block_user_connections: [],
+        refuse_broader_connections: [],
+        values: {},
+      },
     });
   });
 
@@ -804,6 +811,7 @@ interface Overrides {
   model: Override[];
   run_size: Override[];
   block_user_connections: Override[];
+  refuse_broader_connections: Override[];
   values: Record<string, Override[]>;
 }
 
@@ -848,6 +856,7 @@ describe("the spaces keeping their own value", () => {
       model: [named(ventes, modelB)],
       run_size: [named(ventes, "s")],
       block_user_connections: [],
+      refuse_broader_connections: [],
       values: {
         tone: [namedValue(achats, "warm"), namedValue(ventes, "dry")],
         topic: [namedValue(achats, "buying")],
@@ -857,6 +866,7 @@ describe("the spaces keeping their own value", () => {
       model: [],
       run_size: [],
       block_user_connections: [named(ventes, true)],
+      refuse_broader_connections: [],
       values: {},
     });
   });

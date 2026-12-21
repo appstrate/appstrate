@@ -83,6 +83,7 @@ function candidate(id: string, label: string): Candidate {
     needs_reconnection: false,
     missing_scopes: [],
     scope_fit: "unjudged",
+    extra_scopes: [],
     is_own: true,
     allowed_actions: [],
   };
@@ -1573,6 +1574,7 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
     scopes_granted: granted,
     missing_scopes: missing,
     scope_fit: missing.length > 0 ? "missing" : "exact",
+    extra_scopes: [],
     allowed_actions: ["reconnect"],
     ...verdict,
   });

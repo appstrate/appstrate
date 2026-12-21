@@ -48,6 +48,8 @@ function packageSettingsColumns() {
     // (space_integration_defaults), since the resolver's fallback never binds a
     // shared connection.
     blockUserConnections: boolean("block_user_connections").notNull().default(false),
+    // Integration only: a run is refused a connection granting more than its agent asks.
+    refuseBroaderConnections: boolean("refuse_broader_connections").notNull().default(false),
   };
 }
 

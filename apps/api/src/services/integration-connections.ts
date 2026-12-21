@@ -868,6 +868,10 @@ interface IntegrationActivation {
   blockUserConnections: boolean;
   /** The organization's block, which holds in every space. */
   organizationBlocksUserConnections: boolean;
+  /** The space's own refusal of broader connections. */
+  refuseBroaderConnections: boolean;
+  /** The organization's, which holds in every space. */
+  organizationRefusesBroaderConnections: boolean;
 }
 
 /**
@@ -896,6 +900,8 @@ export async function resolveIntegrationActivations(
       placedByOffer: spacePackages.placedByOffer,
       blockUserConnections: spacePackages.blockUserConnections,
       organizationBlocks: orgPackageSettings.blockUserConnections,
+      refuseBroader: spacePackages.refuseBroaderConnections,
+      organizationRefuses: orgPackageSettings.refuseBroaderConnections,
     })
     .from(packages)
     .innerJoin(spaces, eq(spaces.id, spaceId))
@@ -921,6 +927,8 @@ export async function resolveIntegrationActivations(
       via: placementVia(pkg, spaceId, row),
       blockUserConnections: found?.blockUserConnections === true,
       organizationBlocksUserConnections: found?.organizationBlocks === true,
+      refuseBroaderConnections: found?.refuseBroader === true,
+      organizationRefusesBroaderConnections: found?.organizationRefuses === true,
     });
   }
   return result;
@@ -3369,8 +3377,10 @@ export async function getIntegrationAuthStatuses(
   allow_undeclared_tools: boolean;
   /** The space's own block of members' own connections. */
   block_user_connections: boolean;
+  /** The space's own refusal of connections granting more than an agent asks. */
+  refuse_broader_connections: boolean;
   /** The organization's own settings that the space inherits and cannot lift. */
-  organization: { block_user_connections: boolean };
+  organization: { block_user_connections: boolean; refuse_broader_connections: boolean };
   /**
    * The platform's own OAuth callback, from the helper connect uses. Not always the effective
    * redirect: a registered client's `redirect_uri` wins, so a consumer naming the URI to register
@@ -3426,7 +3436,11 @@ export async function getIntegrationAuthStatuses(
     default_tools: readDefaultTools(manifest),
     allow_undeclared_tools: allowsUndeclaredTools(manifest),
     block_user_connections: levels.space?.blockUserConnections ?? false,
-    organization: { block_user_connections: levels.organization?.blockUserConnections ?? false },
+    refuse_broader_connections: levels.space?.refuseBroaderConnections ?? false,
+    organization: {
+      block_user_connections: levels.organization?.blockUserConnections ?? false,
+      refuse_broader_connections: levels.organization?.refuseBroaderConnections ?? false,
+    },
     platform_redirect_uri: integrationCallbackUrl(),
     proxy_connection: await proxyConnectionVerdict(
       packageId,

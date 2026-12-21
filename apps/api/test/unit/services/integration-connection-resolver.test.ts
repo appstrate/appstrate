@@ -1163,6 +1163,20 @@ describe("rankByLeastPrivilege", () => {
       expect(fit(["openid", MODIFY], [SEND])).toBe("broader");
     });
 
+    it("does not count an identity scope as broader, a declared one included", () => {
+      const catalog = manifest.auths!.oauth!.scope_catalog!;
+      const withEmail = {
+        auths: {
+          oauth: { type: "oauth2", scope_catalog: [...catalog, { value: "email", label: "E" }] },
+        },
+      } as unknown as IntegrationManifest;
+      const [ranked] = rankByLeastPrivilege(
+        { manifest: withEmail, agentTools: [], agentScopes: [READ] },
+        [conn({ scopesGranted: ["openid", "email", READ] })],
+      );
+      expect(ranked).toMatchObject({ scopeFit: "exact", excessScopes: [] });
+    });
+
     it("passes no breadth judgement off oauth2, or on an oauth2 auth with no catalog", () => {
       expect(fit([], [], "key")).toBe("unjudged");
       expect(fit(["read", "write"], [], "bare")).toBe("unjudged");
@@ -3706,5 +3720,79 @@ describe("resolveConnections — unauthenticated integration (AFPS §7.2)", () =
         requiredAuthKey: "oauth",
       }),
     ]);
+  });
+});
+
+describe("resolveConnections — an integration refusing broader connections", () => {
+  function manifest(catalog = true): IntegrationManifest {
+    const m = oauth2Manifest() as unknown as { auths: { oauth: Record<string, unknown> } };
+    if (catalog) {
+      m.auths.oauth.scope_catalog = [
+        { value: "openid", label: "Identity" },
+        { value: "read", label: "Read" },
+        { value: "write", label: "Write" },
+      ];
+    }
+    return m as unknown as IntegrationManifest;
+  }
+  const refusing = new Set([INTEG]);
+  const run = (
+    scopesGranted: string[],
+    input: Partial<Parameters<typeof resolveConnections>[0]> = {},
+  ) =>
+    resolveConnections({
+      requirements: [requiredReq(manifest(), [], ["read"])],
+      accessibleConnections: [conn({ id: "conn_broad", scopesGranted })],
+      pins: [],
+      refusesBroader: refusing,
+      ...input,
+    });
+
+  it("refuses the bound connection, naming the extra scopes and the setting", () => {
+    const [error] = run(["openid", "read", "write"]).errors;
+    expect(error!.message).toContain("refuse_broader_connections");
+    expect(translateResolutionError(error!)).toMatchObject({
+      code: "excess_scopes",
+      title: "Excess Permissions",
+      connection_id: "conn_broad",
+      extra_scopes: ["write"],
+      remedy: "new_connection",
+      auth_key: "oauth",
+      required_scopes: ["read"],
+      owned_by_actor: true,
+    });
+  });
+
+  it("leaves it to an admin when an admin pin binds it, on every bound member", () => {
+    const fitting = conn({ scopesGranted: ["read"] });
+    const broad = conn({ scopesGranted: ["read", "write"] });
+    const result = run([], {
+      accessibleConnections: [fitting, broad],
+      pins: [pin([fitting.id, broad.id])],
+    });
+    expect(result.errors.map((e) => [e.code, e.connectionId, e.remedy])).toEqual([
+      ["excess_scopes", broad.id, "rebind_by_admin"],
+    ]);
+  });
+
+  it("changes nothing when off, the default", () => {
+    expect(run(["read", "write"], { refusesBroader: undefined }).errors).toEqual([]);
+  });
+
+  it("accepts a connection whose only excess is an identity scope", () => {
+    expect(run(["openid", "read"]).errors).toEqual([]);
+  });
+
+  it("accepts any grant on an auth with no scope catalog, which is unjudged", () => {
+    const result = run(["read", "write"], {
+      requirements: [requiredReq(manifest(false), [], ["read"])],
+    });
+    expect(result.errors).toEqual([]);
+  });
+
+  it("does not judge an inert integration, which no run binds", () => {
+    const inert = { ...req(manifest()), hasSelectedTools: false };
+    const result = run(["read", "write"], { requirements: [inert], includeInert: true });
+    expect(result.errors).toEqual([]);
   });
 });

@@ -76,10 +76,12 @@ export interface ResolutionFieldError extends ValidationFieldError {
     scopes_granted: string[];
     missing_scopes: string[];
   }[];
-  /** `needs_reconnection`: the affected row, which a replacement remedy must rebind; `insufficient_scopes`: the under-scoped row; `auth_serves_no_selected_tool`: the member to remove. */
+  /** `needs_reconnection`: the affected row, which a replacement remedy must rebind; `insufficient_scopes` / `excess_scopes`: the refused row; `auth_serves_no_selected_tool`: the member to remove. */
   connection_id?: string;
   /** `insufficient_scopes` — OAuth scopes the selected tools require that the connection lacks. */
   missing_scopes?: string[];
+  /** `excess_scopes` — OAuth scopes the connection grants that the agent does not ask for. */
+  extra_scopes?: string[];
   remedy?: InsufficientScopesRemedy;
   /**
    * The connect-flow codes (`CONNECT_FLOW_CODES`) except `needs_reconnection` — OAuth scopes the
@@ -89,7 +91,7 @@ export interface ResolutionFieldError extends ValidationFieldError {
   /** The connect-flow codes — the auth the connect flow must target (`/auths/{authKey}/connect/...`). */
   auth_key?: string;
   /**
-   * `insufficient_scopes` / `needs_reconnection` — true when the connection
+   * `insufficient_scopes` / `excess_scopes` / `needs_reconnection` — true when the connection
    * belongs to the calling actor. Only its owner may re-consent that row
    * (reconnect, or a chosen upgrade); a foreign-owned one is a read-only error.
    */

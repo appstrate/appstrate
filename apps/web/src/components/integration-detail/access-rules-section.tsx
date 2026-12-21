@@ -80,7 +80,7 @@ function SpaceBlockToggle({
   // A pending write reads the about-to-be-applied value, idle the latest fetched one.
   const shown =
     update.isPending && update.variables?.params.path.packageId === packageId
-      ? update.variables.body.block_user_connections
+      ? (update.variables.body.block_user_connections ?? blocked)
       : blocked;
   return (
     <BlockUserConnectionsField

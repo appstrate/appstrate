@@ -45,6 +45,7 @@ const RESOLUTION_ERROR_KEYS = {
   must_choose_connection: "error.mustChooseConnection",
   not_connected: "error.notConnected",
   insufficient_scopes: "error.insufficientScopes",
+  excess_scopes: "error.excessScopes",
   auth_key_mismatch: "error.authKeyMismatch",
   auth_serves_no_selected_tool: "error.authServesNoSelectedTool",
   auth_key_serves_no_selected_tool: "error.authKeyServesNoSelectedTool",

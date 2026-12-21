@@ -80,6 +80,7 @@ import {
 import {
   seedProxyIntegration,
   seedProxyConnection,
+  bearerOauthAuth,
 } from "../../helpers/credential-proxy-fixtures.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { requestedScopesOf } from "../../helpers/connection-calls.ts";
@@ -2740,5 +2741,50 @@ describe("POST /api/credential-proxy/proxy — a credential no header can carry"
     expect(rows.map((row) => [row.connectionId, row.outcome])).toEqual([
       [connectionId, "upstream_unreachable"],
     ]);
+  });
+});
+
+describe("POST /api/credential-proxy/proxy — refuse_broader_connections is a launch rule", () => {
+  afterEach(() => restoreFetch());
+
+  it("lets a call through on a connection a run would be refused: a call asks no scope", async () => {
+    await truncateAll();
+    await flushRedis();
+    const ctx = await proxyCallerContext();
+    const apiKey = await mintProxyKey(ctx);
+    const manifest = gmailManifest();
+    manifest.auths = {
+      api: {
+        ...bearerOauthAuth(["https://gmail.googleapis.com/**"]),
+        scope_catalog: [{ value: "write", label: "Write" }],
+      },
+    } as unknown as IntegrationManifest["auths"];
+    await seedProxyIntegration(ctx, manifest);
+    await db
+      .update(spacePackages)
+      .set({ refuseBroaderConnections: true })
+      .where(eq(spacePackages.packageId, INTEGRATION_ID));
+    const connectionId = await seedProxyConnection(ctx, INTEGRATION_ID, "api", {
+      access_token: "broad-token",
+    });
+    await db
+      .update(integrationConnections)
+      .set({ scopesGranted: ["write"] })
+      .where(eq(integrationConnections.id, connectionId));
+    mockUpstream(async () => new Response("{}", { status: 200 }));
+
+    const res = await app.request("/api/credential-proxy/proxy", {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "X-Org-Id": ctx.orgId,
+        "X-Space-Id": ctx.defaultSpaceId,
+        "X-Integration-Id": INTEGRATION_ID,
+        "X-Target": "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+        "X-Session-Id": uuidV4(),
+      },
+    });
+
+    expect(res.status).toBe(200);
   });
 });

@@ -217,10 +217,14 @@ import {
   listIntegrationPins,
   adminPinAudit,
   pinAuditResourceId,
-  setBlockUserConnections,
+  setConnectionSwitches,
   upsertIntegrationPin,
   type PurgedMemberPin,
 } from "../services/integration-pins-service.ts";
+import {
+  CONNECTION_SWITCH_AUDITS,
+  type ConnectionSwitch,
+} from "../services/package-settings-audit.ts";
 import {
   renameConnection,
   setConnectionAccess,
@@ -333,11 +337,16 @@ export const setOrgDefaultClientSchema = z
   })
   .strict();
 
+/** A switch not sent is left as stored; a body sends at least one. */
 export const updateSettingsSchema = z
   .object({
-    block_user_connections: z.boolean(),
+    block_user_connections: z.boolean().optional(),
+    refuse_broader_connections: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine((body) => Object.values(body).some((value) => value !== undefined), {
+    message: "Send `block_user_connections`, `refuse_broader_connections` or both",
+  });
 
 export const setPinSchema = z
   .object({
@@ -1187,6 +1196,7 @@ export function createIntegrationsRouter() {
     "source",
     "active",
     "block_user_connections",
+    "refuse_broader_connections",
     "organization",
     "user_connections_blocked",
   ] as const;
@@ -1200,7 +1210,7 @@ export function createIntegrationsRouter() {
       ...(query.id ? { ids: query.id } : {}),
       ...(query.q ? { search: query.q } : {}),
     });
-    // Decorate with `active` + `block_user_connections` flags for the current
+    // Decorate with `active` + the connection switches for the current
     // space via the shared resolver — the single source of truth, also
     // used by the agent-editor detail endpoint, so the two surfaces can never
     // diverge.
@@ -1215,7 +1225,11 @@ export function createIntegrationsRouter() {
         ...s,
         active: a.active,
         block_user_connections: a.blockUserConnections,
-        organization: { block_user_connections: a.organizationBlocksUserConnections },
+        refuse_broader_connections: a.refuseBroaderConnections,
+        organization: {
+          block_user_connections: a.organizationBlocksUserConnections,
+          refuse_broader_connections: a.organizationRefusesBroaderConnections,
+        },
         user_connections_blocked: blockBindsCaller(
           { space: a.blockUserConnections, organization: a.organizationBlocksUserConnections },
           lifts,
@@ -2081,7 +2095,7 @@ export function createIntegrationsRouter() {
   // The per-integration agent-resolution verdict is now served in bulk by
   // GET /api/agents/:scope/:name/connection-readiness (one call per agent).
 
-  // ─── Admin: block_user_connections + pins + connection metadata ──
+  // ─── Admin: connection switches + pins + connection metadata ──
 
   router.patch(
     "/:packageId{@[^/]+/[^/]+}/settings",
@@ -2091,13 +2105,19 @@ export function createIntegrationsRouter() {
       const scope = getSpaceScope(c);
       await assertIsIntegration(scope, packageId);
       const body = await readJsonBody(c, updateSettingsSchema);
-      const result = await setBlockUserConnections(scope, packageId, body.block_user_connections);
-      await recordAuditFromContext(c, {
-        action: "integration.block_user_connections.updated",
-        resourceType: "integration",
-        resourceId: packageId,
-        after: { blocked: result.blocked },
+      const written = await setConnectionSwitches(scope, packageId, {
+        blockUserConnections: body.block_user_connections,
+        refuseBroaderConnections: body.refuse_broader_connections,
       });
+      await recordAuditsFromContext(
+        c,
+        (Object.keys(written) as ConnectionSwitch[]).map((name) => ({
+          action: CONNECTION_SWITCH_AUDITS[name].action,
+          resourceType: "integration",
+          resourceId: packageId,
+          after: CONNECTION_SWITCH_AUDITS[name].after(written[name]!),
+        })),
+      );
       return c.json(await integrationDetail(c, scope, packageId, "configure"));
     },
   );

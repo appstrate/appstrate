@@ -73,6 +73,7 @@ function candidate(isOwn: boolean): Candidate {
     needs_reconnection: false,
     missing_scopes: [],
     scope_fit: "unjudged",
+    extra_scopes: [],
     is_own: isOwn,
     allowed_actions: [],
   };
