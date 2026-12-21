@@ -1452,7 +1452,8 @@ export const schemas = {
           'WHICH definition every manifest-derived field here was projected from: `draft` is the author\'s working copy, `published` a `package_versions` snapshot (the `latest` one, or the version `?version=` named). With no selector: the draft for a caller who may WRITE the agent, otherwise the latest published version, and — when nothing is published — the draft in read-only, because a package the listing shows must have a page. `definition: "draft"` together with `home_writable: false` is therefore the pair that means "never published, you are seeing the author\'s work in progress": a launch with no selector will answer `404 no_published_version`, so a client disables it and says why rather than offering a button that cannot work.',
       },
       manifest: {
-        allOf: [{ $ref: "#/components/schemas/StoredAgentManifest" }],
+        type: "object",
+        additionalProperties: true,
         description: "Full manifest object (user agents only)",
       },
       prompt: { type: "string", description: "Agent prompt markdown (user agents only)" },

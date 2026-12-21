@@ -15,7 +15,7 @@
 import { validate, compileErrors, type ParserOptions } from "@readme/openapi-parser";
 
 const OPTIONS = {
-  // Skip external $ref resolution (AFPS schema URLs) — validated separately by afps-spec repo
+  // The spec is self-contained: a reference outside it is never fetched.
   resolve: { external: false },
 } satisfies ParserOptions;
 

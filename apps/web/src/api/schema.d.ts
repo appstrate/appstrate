@@ -6652,7 +6652,9 @@ export interface components {
              */
             definition: "draft" | "published";
             /** @description Full manifest object (user agents only) */
-            manifest?: components["schemas"]["StoredAgentManifest"];
+            manifest?: {
+                [key: string]: unknown;
+            };
             /** @description Agent prompt markdown (user agents only) */
             prompt?: string;
             /**
@@ -6807,7 +6809,7 @@ export interface components {
                 };
             };
         };
-        /** @description Agent manifest (AFPS agent, `type: "agent"`). Appstrate's extensions live under `_meta` keys of the `dev.appstrate/` namespace (`_meta["dev.appstrate/*"]`, AFPS §10). `name` is the package id (`@scope/name`). `version` is a semver version (`1.2.0`, not `1.2`). Each value under `dependencies.skills` and `dependencies.integrations` is a semver RANGE (`^1.2.0`, `1.2.0`, `*`), never a dist-tag such as `latest`. `dependencies` holds versions only: the tools, scopes, `auth_key` and `required` of an integration go in `integrations_configuration`, whose every key must also be a key of `dependencies.integrations`. `input` and `output` are wrappers, `{ schema: { type: "object", properties: { … } } }`, never a bare JSON Schema. */
+        /** @description Agent manifest (AFPS agent, `type: "agent"`). Appstrate's extensions live under `_meta` keys of the `dev.appstrate/` namespace (`_meta["dev.appstrate/*"]`, AFPS §10). `version` is a semver version (`1.2.0`, not `1.2`). Each value under `dependencies.skills` and `dependencies.integrations` is a semver range (`^1.2.0`, `1.2.0`, `*`), never a dist-tag such as `latest`. `dependencies` holds versions only: the tools, scopes, `auth_key` and `required` of an integration go in `integrations_configuration`, whose every key must also be a key of `dependencies.integrations`. */
         AgentManifest: {
             name: string;
             version: string;
@@ -7455,7 +7457,7 @@ export interface components {
             /** @description Whether the integration declares `auths`. `false` for an unauthenticated integration (AFPS §7.2): it injects no credential and binds no connection. */
             authenticated: boolean;
         };
-        /** @description Integration manifest (AFPS integration, `type: "integration"`). `name` is the package id (`@scope/name`). `version` is a semver version (`1.2.0`, not `1.2`). Each value under `dependencies.skills` and `dependencies.integrations` is a semver RANGE (`^1.2.0`, `1.2.0`, `*`), never a dist-tag such as `latest`. Each auth declares at least one `authorized_uris` entry unless it sets `allow_all_uris: true`, which an auth whose credential is injected over HTTP may not. */
+        /** @description Integration manifest (AFPS integration, `type: "integration"`). `version` is a semver version (`1.2.0`, not `1.2`). Each value under `dependencies.skills` and `dependencies.integrations` is a semver range (`^1.2.0`, `1.2.0`, `*`), never a dist-tag such as `latest`. */
         IntegrationManifest: ({
             name: string;
             version: string;
@@ -9236,7 +9238,7 @@ export interface components {
             /** @description Highest run number this schedule ever produced; 0 when it never fired. */
             last_run_number: number;
         };
-        /** @description Skill manifest (AFPS skill, `type: "skill"`). `name` is the package id (`@scope/name`). `version` is a semver version (`1.2.0`, not `1.2`). Each value under `dependencies.skills` and `dependencies.integrations` is a semver RANGE (`^1.2.0`, `1.2.0`, `*`), never a dist-tag such as `latest`. The `name` and `description` an agent reads are the frontmatter of `SKILL.md`, a different namespace from this `name`. */
+        /** @description Skill manifest (AFPS skill, `type: "skill"`). `version` is a semver version (`1.2.0`, not `1.2`). Each value under `dependencies.skills` and `dependencies.integrations` is a semver range (`^1.2.0`, `1.2.0`, `*`), never a dist-tag such as `latest`. */
         SkillManifest: {
             name: string;
             version: string;
@@ -9482,146 +9484,6 @@ export interface components {
             rehomed_packages: number;
             /** @description Packages this space homed that no other space had placed: deleted */
             deleted_packages: number;
-        };
-        /** @description An agent manifest as stored: the fields of `AgentManifest`, which a write must satisfy. A read returns the manifest as it was saved, so a rule added since is not guaranteed on it. */
-        StoredAgentManifest: {
-            name?: string;
-            version?: string;
-            /** @constant */
-            type?: "agent";
-            display_name?: string;
-            description?: string;
-            long_description?: string;
-            keywords?: string[];
-            license?: string;
-            author?: string | ({
-                name?: string;
-                email?: string;
-                url?: string;
-            } & {
-                [key: string]: unknown;
-            });
-            repository?: string | ({
-                type?: string;
-                url?: string;
-                directory?: string;
-            } & {
-                [key: string]: unknown;
-            });
-            homepage?: string;
-            documentation?: string;
-            support?: string;
-            icon?: string;
-            icons?: ({
-                src?: string;
-                size?: string;
-                /** @enum {string} */
-                theme?: "light" | "dark" | "high-contrast";
-            } & {
-                [key: string]: unknown;
-            })[];
-            screenshots?: string[];
-            privacy_policies?: string[];
-            compatibility?: {
-                platforms?: ("darwin" | "win32" | "linux")[];
-                runtimes?: {
-                    [key: string]: string;
-                };
-                clients?: {
-                    [key: string]: string;
-                };
-            } & {
-                [key: string]: unknown;
-            };
-            /** @description AFPS schema version this manifest targets, in MAJOR.MINOR format (e.g. "0.0"). Distinct from the package "version" field, which uses full MAJOR.MINOR.PATCH semver. */
-            schema_version?: string;
-            dependencies?: {
-                skills?: {
-                    [key: string]: string;
-                };
-                integrations?: {
-                    [key: string]: string;
-                };
-            } & {
-                [key: string]: unknown;
-            };
-            _meta?: {
-                [key: string]: {
-                    [key: string]: unknown;
-                };
-            };
-            integrations_configuration?: {
-                [key: string]: {
-                    tools?: string[] | "*";
-                    scopes?: string[];
-                    auth_key?: string;
-                    /** @description Whether an execution of the agent needs a credential for this integration to start (default false). See AFPS §4.4. */
-                    required?: boolean;
-                } & {
-                    [key: string]: unknown;
-                };
-            };
-            input?: {
-                schema?: {
-                    [key: string]: unknown;
-                } & {
-                    /** @constant */
-                    type?: "object";
-                };
-                file_constraints?: {
-                    [key: string]: {
-                        accept?: string;
-                        max_size?: number;
-                    } & {
-                        [key: string]: unknown;
-                    };
-                };
-                ui_hints?: {
-                    [key: string]: {
-                        placeholder?: string;
-                    } & {
-                        [key: string]: unknown;
-                    };
-                };
-                property_order?: string[];
-                _meta?: {
-                    [key: string]: {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            output?: {
-                schema?: {
-                    [key: string]: unknown;
-                } & {
-                    /** @constant */
-                    type?: "object";
-                };
-                file_constraints?: {
-                    [key: string]: {
-                        accept?: string;
-                        max_size?: number;
-                    } & {
-                        [key: string]: unknown;
-                    };
-                };
-                ui_hints?: {
-                    [key: string]: {
-                        placeholder?: string;
-                    } & {
-                        [key: string]: unknown;
-                    };
-                };
-                property_order?: string[];
-                _meta?: {
-                    [key: string]: {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            timeout?: number;
-        } & {
-            [key: string]: unknown;
         };
         TestResult: {
             ok: boolean;

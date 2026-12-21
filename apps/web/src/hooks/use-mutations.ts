@@ -9,7 +9,8 @@ import {
 } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
-import { client, type components } from "../api/client";
+import { client, type components, type paths } from "../api/client";
+import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { splitPackageRef } from "../lib/package-paths";
@@ -398,9 +399,14 @@ export function invalidateCreatedPackage(qc: QueryClient, type: PackageType): vo
   if (type === "integration") void invalidateIntegrationQueries(qc);
 }
 
+type UpdatePackageBody = NonNullable<
+  paths[`/api/packages/${(typeof PACKAGE_TYPE_ROUTE_SEGMENT)[PackageType]}/{scope}/{name}`]["patch"]["requestBody"]
+>["content"]["application/json"];
+
 export function useUpdatePackage(type: PackageType, packageId: string) {
   const qc = useQueryClient();
   const spaceId = useCurrentSpaceId();
+  const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
     // Callers build `body` via `packageUpdateBody` and never send `content`: the primary file is written as a file operation.
     meta: { errorHandledByCaller: true },
@@ -415,34 +421,14 @@ export function useUpdatePackage(type: PackageType, packageId: string) {
         operations?: import("../lib/package-file-tree").PackageFileWriteOperation[];
       };
     }): Promise<{ id: string; etag: string | null }> => {
-      const params = {
-        path: splitPackageRef(packageId),
-        header: { "If-Match": etag, ...scopeHeader({ spaceId }) },
-      };
-      // The same boundary as a creation: the editor holds a dynamic object, the server validates it.
-      const sent = (() => {
-        switch (type) {
-          case "agent":
-            return client.PATCH("/api/packages/agents/{scope}/{name}", {
-              params,
-              body: { ...body, manifest: body.manifest as components["schemas"]["AgentManifest"] },
-            });
-          case "skill":
-            return client.PATCH("/api/packages/skills/{scope}/{name}", {
-              params,
-              body: { ...body, manifest: body.manifest as components["schemas"]["SkillManifest"] },
-            });
-          case "integration":
-            return client.PATCH("/api/packages/integrations/{scope}/{name}", {
-              params,
-              body: {
-                ...body,
-                manifest: body.manifest as components["schemas"]["IntegrationManifest"],
-              },
-            });
-        }
-      })();
-      const { data, response } = await sent;
+      const { data, response } = await client.PATCH(`/api/packages/${segment}/{scope}/{name}`, {
+        params: {
+          path: splitPackageRef(packageId),
+          header: { "If-Match": etag, ...scopeHeader({ spaceId }) },
+        },
+        // The same boundary as a creation: the editor holds a dynamic object, the server validates it.
+        body: body as UpdatePackageBody,
+      });
       return { id: data!.id, etag: response.headers.get("ETag") };
     },
     onSuccess: () => {

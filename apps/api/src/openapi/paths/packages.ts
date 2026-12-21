@@ -225,6 +225,10 @@ const OWNER_ACCESS_ACTIVATION_SEQUENCE =
   "(3) one space at a time, each switch that still differs and that step 2 did not settle: `POST /api/spaces/{id}/packages` to switch the package on, `DELETE /api/spaces/{id}/packages/{scope}/{name}` to switch it off, or, for a caller without the type's `share` in the home, `DELETE /api/packages/{scope}/{name}/shares/{spaceId}` to withdraw it from a space. " +
   "A refused step leaves every step answered before it in force: nothing is rolled back, and the steps after it are not sent. Re-read the package and plan the remaining steps on what it now holds, then send them in the same order. Replaying a step whose effect already stands is harmless (the same access writes nothing, a switch-on of an active package answers `200`, a switch-off of a placement already off `204`), except a withdrawal from, or a switch-off in, a space the package no longer holds, which answers `404`. A `409 package_has_no_version` at step 2 or 3 is resolved by publishing a version, then resuming.";
 
+const UPDATED_MANIFEST_DESCRIPTION =
+  "When sent, the complete manifest: it replaces the draft's. Its `name` must stay the package's " +
+  "id (`400` otherwise). Omitted, the stored manifest is kept.";
+
 const fileOperationsProperty = {
   type: "array",
   minItems: 1,
@@ -1551,8 +1555,7 @@ export const packagesPaths = {
               properties: {
                 manifest: {
                   allOf: [{ $ref: "#/components/schemas/SkillManifest" }],
-                  description:
-                    "When sent, the complete manifest: it replaces the draft's. Its `name` must stay the package's id (`400` otherwise). Omitted, the stored manifest is kept.",
+                  description: UPDATED_MANIFEST_DESCRIPTION,
                 },
                 content: { type: "string" },
                 operations: fileOperationsProperty,
@@ -1797,8 +1800,7 @@ export const packagesPaths = {
               properties: {
                 manifest: {
                   allOf: [{ $ref: "#/components/schemas/AgentManifest" }],
-                  description:
-                    "When sent, the complete manifest: it replaces the draft's. Its `name` must stay the package's id (`400` otherwise). Omitted, the stored manifest is kept.",
+                  description: UPDATED_MANIFEST_DESCRIPTION,
                 },
                 content: { type: "string" },
                 operations: fileOperationsProperty,
@@ -2853,8 +2855,7 @@ export const packagesPaths = {
               properties: {
                 manifest: {
                   allOf: [{ $ref: "#/components/schemas/IntegrationManifest" }],
-                  description:
-                    "When sent, the complete manifest: it replaces the draft's. Its `name` must stay the package's id (`400` otherwise). Omitted, the stored manifest is kept.",
+                  description: UPDATED_MANIFEST_DESCRIPTION,
                 },
                 content: { type: "string" },
                 operations: fileOperationsProperty,

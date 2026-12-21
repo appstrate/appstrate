@@ -383,18 +383,19 @@ function fileResourceLink(doc: RunAndWaitFile): {
 /** Each response of an operation without its body and headers: its status and description. */
 function responseStatuses(responses: unknown): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries(asRecord(responses) ?? {}).map(([status, response]) => {
-      const description = asRecord(response)?.description;
-      return [status, typeof description === "string" ? { description } : {}];
-    }),
+    Object.entries(asRecord(responses) ?? {}).map(([status, response]) => [
+      status,
+      { description: asRecord(response)?.description },
+    ]),
   );
 }
 
 /**
  * The invoke-ready definition of one operation, the payload `describe` returns for it: parameters
- * and request body with every component schema they reference inlined. A call is built from the
- * request alone, and response bodies are most of an operation's definition: they and their schemas
- * are returned only with `includeResponses`; otherwise each response is its status and description.
+ * and request body, with the component schemas they reference beside them. A call is built from
+ * the request alone, and response bodies are most of an operation's definition: they and their
+ * schemas are returned only with `includeResponses`; otherwise each response is its status and
+ * description.
  */
 function describePayload(
   op: CatalogOperation,
@@ -983,14 +984,6 @@ async function searchIntegrationKind({
  */
 export const MAX_DESCRIBE_IDS = 10;
 
-/** What one `describe` call asks of each item it names. */
-interface DescribeRequest {
-  /** The call's `space_id`, as sent. */
-  namedSpace: unknown;
-  /** An operation's response bodies and headers, beside its request definition. */
-  includeResponses: boolean;
-}
-
 /** `ids` read: absent, its distinct ids in order, or why it is refused. */
 function describeIds(raw: unknown): { list?: string[] } | { refusal: Refusal } {
   if (raw === undefined) return {};
@@ -1055,10 +1048,10 @@ function buildDescribeTool(
       "Return everything needed to act on an item search returned, by its `kind` and `id`; pass " +
       `\`ids\` instead to describe up to ${MAX_DESCRIBE_IDS} items of one kind in one call: the ` +
       "tools you are about to call, all at once, rather than one describe per tool. " +
-      "An `operation`: its OpenAPI request definition (parameters, request body) with every " +
-      "component schema they reference inlined, each response's status and description, and its " +
-      "space_rule for invocation; pass `include_responses: true` only when you need the response " +
-      "bodies, which are several times the size of the rest. An operation can be described before choosing a space" +
+      "An `operation`: its OpenAPI request definition (parameters, request body), the component " +
+      "schemas they reference (`referenced_schemas`), each response's status and description, and " +
+      "its space_rule for invocation; pass `include_responses: true` only when you need the " +
+      "response bodies, which are several times the size of the rest. An operation can be described before choosing a space" +
       (invokes ? ", to build a valid invoke_operation call (its `id` is the `operation_id`)" : "") +
       "; whether your role clears the route's guards (`granted`) and the permissions it requires " +
       "in the space of the call (`required_permissions`). `target_space_permissions` are decided in the " +
@@ -1113,8 +1106,7 @@ function buildDescribeTool(
           type: "boolean",
           description:
             "For an `operation` only: also return each response's body schema and headers, with " +
-            "the component schemas they reference. Default false: a call is built from the " +
-            "parameters and the request body alone.",
+            "the component schemas they reference. Default false.",
         },
       },
       required: ["kind"],
@@ -1155,18 +1147,14 @@ function buildDescribeTool(
       });
     }
     const includeResponses = args.include_responses;
-    if (includeResponses !== undefined && typeof includeResponses !== "boolean") {
+    // As `search` refuses a filter of a kind it does not search: only an operation has responses.
+    if (
+      includeResponses !== undefined &&
+      (typeof includeResponses !== "boolean" || kind !== "operation")
+    ) {
       return refusalResult({
         code: "invalid_argument",
-        error: "include_responses must be a boolean.",
-        arguments: ["include_responses"],
-      });
-    }
-    // Only an operation has responses: asking for them of another kind would return nothing.
-    if (includeResponses === true && kind !== "operation") {
-      return refusalResult({
-        code: "invalid_argument",
-        error: "include_responses applies to kind `operation` only.",
+        error: "`include_responses` is a boolean, for kind `operation` only.",
         arguments: ["include_responses"],
       });
     }
@@ -1174,26 +1162,23 @@ function buildDescribeTool(
       const refusal = integrationKindRefusal(ctx);
       if (refusal) return refusalResult(refusal);
     }
-    const request: DescribeRequest = {
-      namedSpace: args.space_id,
-      includeResponses: includeResponses === true,
-    };
-    if (!ids.list) return describeOne(kind!, id!, request, extra);
-    const results = await Promise.all(
-      ids.list.map((one) => describeOne(kind!, one, request, extra)),
-    );
+    const describe = (one: string) =>
+      describeOne(kind!, one, args.space_id, includeResponses === true, extra);
+    if (!ids.list) return describe(id!);
+    const results = await Promise.all(ids.list.map(describe));
     return batchDescribeResult(kind!, ids.list, results);
   };
 
   const describeOne = async (
     kind: DiscoveryKind,
     id: string,
-    request: DescribeRequest,
+    namedSpace: unknown,
+    includeResponses: boolean,
     extra: AppstrateRequestExtra,
   ): Promise<CallToolResult> => {
     if (kind === "integration_tool") return describeIntegrationTool(integrations, id, extra.signal);
     const start = performance.now();
-    const result = await describeItem(kind, id, request);
+    const result = await describeItem(kind, id, namedSpace, includeResponses);
     // An unknown operationId is not an event.
     if (kind !== "operation" || !result.isError) {
       emit(ctx, {
@@ -1208,7 +1193,8 @@ function buildDescribeTool(
   const describeItem = async (
     kind: DiscoveryKind,
     id: string,
-    { namedSpace, includeResponses }: DescribeRequest,
+    namedSpace: unknown,
+    includeResponses: boolean,
   ): Promise<CallToolResult> => {
     switch (kind) {
       case "agent": {

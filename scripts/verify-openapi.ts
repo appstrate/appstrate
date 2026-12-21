@@ -45,7 +45,6 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, normalize, relative } from "node:path";
 import { lintFromString, createConfig } from "@redocly/openapi-core";
 import { sseEventSchemas } from "../apps/api/src/openapi/sse-events.ts";
-import { manifestSchemas } from "../apps/api/src/openapi/manifest-schemas.ts";
 import type { OpenApiSchemaEntry } from "@appstrate/core/module";
 import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
 import { resolveRef } from "./lib/openapi-pointer.ts";
@@ -226,27 +225,29 @@ try {
     ),
   ]);
   // The manifest components are JSON Schemas generated from the validators the server applies
-  // (`openapi/manifest-schemas.ts`). Their conditional branches (`if` / `then` / `not` / `anyOf`)
-  // name a property the enclosing schema declares, and wrap a single branch in `allOf`: both are
-  // what these two rules report, and neither can be rewritten here without leaving the generator.
-  // Scoped to those components and those two rules; every other rule still reads them.
-  const GENERATED_SCHEMA_RULES = new Set([
-    "no-required-schema-properties-undefined",
-    "no-illogical-composition-keywords",
-  ]);
-  const generatedSchemaPointers = Object.keys(manifestSchemas).map(
-    (name) => `#/components/schemas/${name}/`,
-  );
+  // (`openapi/manifest-schemas.ts`), where a branch (`if` / `then` / `anyOf` / `allOf`) lists as
+  // `required` a property that the schema around it declares, and one `allOf` holds a single
+  // branch. One entry per rule and component that reports it: `${ruleId}@${pointer prefix}`.
+  const GENERATED_SCHEMA_EXEMPTIONS = [
+    "no-required-schema-properties-undefined@#/components/schemas/AgentManifest/",
+    "no-required-schema-properties-undefined@#/components/schemas/IntegrationManifest/",
+    "no-illogical-composition-keywords@#/components/schemas/IntegrationManifest/",
+  ];
+  const usedExemptions = new Set<string>();
   const problems = rawProblems.filter((p) => {
-    const pointer = p.location?.[0]?.pointer ?? "";
-    if (
-      GENERATED_SCHEMA_RULES.has(p.ruleId) &&
-      generatedSchemaPointers.some((prefix) => pointer.startsWith(prefix))
-    ) {
-      return false;
-    }
-    return !LINT_ALLOWLIST.has(`${p.ruleId}@${pointer}`);
+    const key = `${p.ruleId}@${p.location?.[0]?.pointer ?? ""}`;
+    const exemption = GENERATED_SCHEMA_EXEMPTIONS.find((prefix) => key.startsWith(prefix));
+    if (exemption) usedExemptions.add(exemption);
+    return !exemption && !LINT_ALLOWLIST.has(key);
   });
+  // An exemption that suppresses nothing would pre-approve the next finding under its prefix.
+  const staleExemptions = GENERATED_SCHEMA_EXEMPTIONS.filter((e) => !usedExemptions.has(e));
+  if (staleExemptions.length > 0) {
+    exitCode = 1;
+    console.log(
+      `  Lint exemption(s) that suppress nothing, to delete:\n    ${staleExemptions.join("\n    ")}\n`,
+    );
+  }
 
   const errors = problems.filter((p) => p.severity === "error");
   const warnings = problems.filter((p) => p.severity === "warn");
