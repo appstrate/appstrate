@@ -967,6 +967,13 @@ export function useAgentsConsumingIntegration(packageId: string | undefined, spa
   );
 }
 
+/** Either level's refusal holds, and nobody is exempt from it. */
+export function refusesBroaderConnections(
+  detail: Pick<IntegrationDetailWire, "refuse_broader_connections" | "organization">,
+): boolean {
+  return detail.refuse_broader_connections || detail.organization.refuse_broader_connections;
+}
+
 type IntegrationSettingsBody =
   paths["/api/integrations/{packageId}/settings"]["patch"]["requestBody"]["content"]["application/json"];
 

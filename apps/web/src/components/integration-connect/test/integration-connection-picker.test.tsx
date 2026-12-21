@@ -128,8 +128,18 @@ const DETAIL_KEY = $api.queryOptions("get", "/api/integrations/{packageId}", {
   },
 }).queryKey;
 
-function withDetail(qc: QueryClient): QueryClient {
-  qc.setQueryData(DETAIL_KEY, { manifest: MANIFEST, auths: [] });
+/** An integration refusing broader connections at neither level, unless said. */
+function detailOf(refused = { space: false, organization: false }) {
+  return {
+    manifest: MANIFEST,
+    auths: [],
+    refuse_broader_connections: refused.space,
+    organization: { refuse_broader_connections: refused.organization },
+  };
+}
+
+function withDetail(qc: QueryClient, refused?: Parameters<typeof detailOf>[0]): QueryClient {
+  qc.setQueryData(DETAIL_KEY, detailOf(refused));
   return qc;
 }
 
@@ -155,8 +165,9 @@ function renderPicker(
   runBlocking: boolean,
   persistence?: Persistence,
   required = false,
+  refused?: { space: boolean; organization: boolean },
 ): string {
-  const qc = withDetail(new QueryClient());
+  const qc = withDetail(new QueryClient(), refused);
   qc.setQueryData(READINESS_KEY, readiness(res, runBlocking, required));
   return render(
     <IntegrationConnectionPicker
@@ -183,6 +194,7 @@ function PickerProbe({
   agentTools,
   agentScopes,
   openPopup,
+  refusesBroader,
   onPicker,
 }: {
   persistence: ConnectionPickerPersistence;
@@ -192,6 +204,7 @@ function PickerProbe({
   agentTools?: string[] | "*";
   agentScopes?: string[];
   openPopup?: ConnectionPickerDeps["openPopup"];
+  refusesBroader?: boolean;
   onPicker: (picker: ConnectionPicker | null) => void;
 }) {
   onPicker(
@@ -205,6 +218,7 @@ function PickerProbe({
         agentScopes,
         persistence,
         version,
+        refusesBroader,
       },
       openPopup ? { openPopup } : {},
     ),
@@ -1589,19 +1603,20 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
       agentScopes?: string[];
       openPopup?: OpenPopup;
       pinned?: string[];
+      refusesBroader?: boolean;
+      inert?: boolean;
     } = {},
   ): ConnectionPicker {
     const qc = new QueryClient();
-    qc.setQueryData(
-      READINESS_KEY,
-      readiness(
-        resolution({
-          candidates,
-          can_add_connection: opts.canAdd ?? true,
-          member_pinned_connection_ids: opts.pinned ?? null,
-        }),
-      ),
+    const verdict = readiness(
+      resolution({
+        candidates,
+        can_add_connection: opts.canAdd ?? true,
+        member_pinned_connection_ids: opts.pinned ?? null,
+      }),
     );
+    verdict.integrations[0]!.inert = opts.inert ?? false;
+    qc.setQueryData(READINESS_KEY, verdict);
     const pickers: Array<ConnectionPicker | null> = [];
     render(
       <PickerProbe
@@ -1611,6 +1626,7 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
         agentTools={opts.agentTools}
         agentScopes={opts.agentScopes}
         openPopup={opts.openPopup}
+        refusesBroader={opts.refusesBroader}
         onPicker={(p) => pickers.push(p)}
       />,
       { queryClient: qc },
@@ -1665,6 +1681,10 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
   }
 
   const underScoped = (conn: Candidate): PickerProblem => ({ kind: "underScoped", conn });
+  const broad = (id: string, extra = ["labels"]): Candidate => ({
+    ...scoped(id, ["read", ...extra], [], { scope_fit: "broader" }),
+    extra_scopes: extra,
+  });
 
   it("lists the connections in the order the server ranked them", () => {
     const picker = pickerOver([
@@ -1883,9 +1903,66 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
     expect(await asked({})).toEqual({ scopes: [], named: false });
   });
 
+  it("says once what the bound connections grant beyond the agent, and gates nothing", () => {
+    const picker = pickerOver([broad(WEB), broad(DB, ["labels", "send"])], { pinned: [WEB, DB] });
+    expect(picker.grantedBeyond).toEqual(["Labels", "Send"]);
+    expect(picker.problems).toEqual([]);
+    expect(picker.gatesRun).toBe(false);
+    // Nothing bound yet: nothing to say.
+    expect(pickerOver([broad(WEB), broad(DB)]).grantedBeyond).toEqual([]);
+
+    const html = renderPicker(
+      resolution({ candidates: [broad(WEB)], resolved_connection_ids: [WEB] }),
+      false,
+    );
+    expect(html.split(`data-testid="member-pick-broader-${INTEGRATION}"`)).toHaveLength(2);
+    expect(html).toContain(t("broaderThanAgent"));
+    expect(html).not.toContain("member-pick-excess-warning");
+  });
+
+  it("refuses a bound broader connection where the integration does, naming its extra scopes", () => {
+    const conn = broad(WEB);
+    const picker = pickerOver([conn], { pinned: [WEB], refusesBroader: true });
+    expect(picker.problems).toEqual([{ kind: "excessScopes", conn }]);
+    expect(picker.grantedBeyond).toEqual([]);
+    const line = t("excessScopesLine", { name: WEB, scopes: "Labels" });
+    expect(fieldsHtml(picker)).toContain(`member-pick-modal-excess-warning-${WEB}`);
+    expect(fieldsHtml(picker)).toContain(line);
+    // The resolver judges no inert requirement.
+    const inert = pickerOver([conn], { pinned: [WEB], refusesBroader: true, inert: true });
+    expect(inert.problems).toEqual([]);
+  });
+
+  it("offers a refused broader connection a new one, never an upgrade", () => {
+    const conn = broad(WEB);
+    const picker = withConnect(pickerOver([conn], { refusesBroader: true }));
+    const html = render(<>{actionsOf({ kind: "excessScopes", conn }, picker)}</>);
+    expect(html).toContain(`member-pick-new-for-agent-${WEB}`);
+    expect(html).not.toContain(`member-pick-upgrade-${WEB}`);
+  });
+
+  it.each([
+    { space: true, organization: false },
+    { space: false, organization: true },
+  ])("says the refusal in the cell, whichever level sets it (%o)", (refused) => {
+    const res = resolution({
+      candidates: [broad(WEB)],
+      resolved_connection_ids: [WEB],
+      error_code: "excess_scopes",
+    });
+    for (const locked of [res, { ...res, admin_pinned_connection_ids: [WEB] }]) {
+      const html = renderPicker(locked, true, undefined, false, refused);
+      expect(html).toContain(`member-pick-excess-warning-${WEB}`);
+      // The seeded manifest declares no catalog: the raw scope.
+      expect(html).toContain(t("excessScopesLine", { name: WEB, scopes: "labels" }));
+      expect(html).not.toContain(`member-pick-broader-${INTEGRATION}`);
+    }
+  });
+
   it("shows each row's grant against the agent, and offers a connection with its scopes", () => {
     const exact = scoped(DB, ["read", "send"]);
-    const broader = scoped(LABELS, ["read", "send", "labels"], [], { scope_fit: "broader" });
+    const broader = broad(LABELS, ["labels"]);
+    broader.scopes_granted = ["read", "send", "labels"];
     const short = scoped(WEB, ["read"], ["send"]);
     const html = fieldsHtml(pickerOver([short, broader, exact], { agentScopes: ["send"] }));
     const row = (id: string) => {
@@ -1894,9 +1971,9 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
       return html.slice(start, next === -1 ? undefined : next);
     };
     expect(row(DB)).toContain(">Send · Read</span>");
-    expect(row(DB)).not.toContain(t("broaderThanAgent"));
+    expect(row(DB)).not.toContain(t("extraScopes", { scopes: "Labels" }));
     expect(row(LABELS)).toContain(">Send · Labels +1</span>");
-    expect(row(LABELS)).toContain(t("broaderThanAgent"));
+    expect(row(LABELS)).toContain(t("extraScopes", { scopes: "Labels" }));
     expect(row(WEB)).toContain(t("missingScopes", { scopes: "Send" }));
     expect(html).toContain(`member-pick-add-${INTEGRATION}-primary`);
     expect(html).toContain(t("newWithAgentScopes"));

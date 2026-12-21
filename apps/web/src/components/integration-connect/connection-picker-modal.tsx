@@ -330,7 +330,11 @@ function CandidateLines({
         />
       )}
       {c.scope_fit === "broader" && (
-        <span className="italic">{t("detail.integrationMemberPicker.broaderThanAgent")}</span>
+        <span className="italic" title={c.extra_scopes.join(" ")}>
+          {t("detail.integrationMemberPicker.extraScopes", {
+            scopes: picker.extraScopeLabels(c).join(", "),
+          })}
+        </span>
       )}
     </span>
   );
@@ -339,7 +343,8 @@ function CandidateLines({
 /**
  * An expired connection with a verifiable account can be renewed by its owner. An under-scoped one: a new
  * connection with the agent's scopes first; upgrading in place widens the grant of every agent
- * bound to it, so the owner gets it second, behind a confirmation.
+ * bound to it, so the owner gets it second, behind a confirmation. A refused broader one takes
+ * the new connection alone: a re-consent only adds scopes.
  */
 export function ProblemActions({
   problem,
@@ -355,7 +360,7 @@ export function ProblemActions({
   onUpgradeTarget: (id: string | null) => void;
 }) {
   const { t } = useTranslation(["agents", "settings", "common"]);
-  if (problem.kind !== "dead" && problem.kind !== "underScoped") return null;
+  if (!("conn" in problem)) return null;
   const { conn } = problem;
   const { oauthPending, busy } = picker;
   const canUseMethod = picker.authKeys.includes(conn.auth_key);
@@ -411,6 +416,10 @@ export function ProblemActions({
         {create}
       </div>
     );
+  }
+
+  if (problem.kind === "excessScopes") {
+    return create ? <div className="flex flex-wrap gap-1.5">{create}</div> : null;
   }
 
   if (!canCreate && !canFix) return null;

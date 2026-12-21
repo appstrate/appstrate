@@ -337,6 +337,15 @@ describe("sharedChoices", () => {
     expect(ids([entry([cand("a"), cand("b", { missing_scopes: ["mail.send"] })])])).toEqual(["a"]);
   });
 
+  it("marks a connection broader than the agent, unofferable where it is refused", () => {
+    const [group] = sharedChoices(
+      [entry([cand("a"), cand("b", { scope_fit: "broader", extra_scopes: ["send"] })])],
+      ACTOR,
+      {},
+    );
+    expect(group!.candidates.map((c) => c.broader)).toEqual([false, true]);
+  });
+
   it("caps the choice at the per-integration maximum less the locked ones", () => {
     const [free] = sharedChoices([entry([cand("a")])], ACTOR, {});
     expect(free!.max).toBe(MAX_CONNECTIONS_PER_INTEGRATION);

@@ -416,3 +416,13 @@ describe("requiredNoneLabel", () => {
     ).toBeNull();
   });
 });
+
+describe("connectionStatus — a refused broader connection", () => {
+  it("is not ready: the run is refused like under any unhealthy connection", () => {
+    const refused = resolution({ source: "member_pin", error_code: "excess_scopes" });
+    expect(describeResolution(refused).resolved).toBe(false);
+    expect(
+      connectionStatus({ connection_required: true, run_blocking: true, resolution: refused }),
+    ).toBe("required");
+  });
+});

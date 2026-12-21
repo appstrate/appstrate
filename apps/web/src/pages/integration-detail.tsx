@@ -263,6 +263,17 @@ export function IntegrationConfiguration({
                   packageId={packageId}
                   blocked={detail.block_user_connections}
                   blockedByOrganization={detail.organization.block_user_connections}
+                  broader={
+                    // What the resolver can judge: an oauth2 auth with a scope catalog.
+                    Object.values(detail.manifest.auths ?? {}).some(
+                      (auth) => auth.type === "oauth2" && (auth.scope_catalog?.length ?? 0) > 0,
+                    )
+                      ? {
+                          refused: detail.refuse_broader_connections,
+                          refusedByOrganization: detail.organization.refuse_broader_connections,
+                        }
+                      : undefined
+                  }
                   existingOnly={detail.auths.length === 0}
                   scopeSets={<ScopeSetsSection packageId={packageId} detail={detail} />}
                 />

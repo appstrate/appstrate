@@ -36,12 +36,18 @@ function renderSection(
     blockedByOrganization = false,
     permissions = ["integrations:read", "integrations:configure"],
     blockingSpaces = [],
+    broader,
+    refusedByOrganization = false,
+    refusingSpaces = [],
   }: {
     overview?: boolean;
     blockedByOrganization?: boolean;
     permissions?: string[];
     /** The organization read's spaces blocking on their own. */
     blockingSpaces?: { id: string; name: string; value: unknown; can_reset: boolean }[];
+    broader?: { refused: boolean; refusedByOrganization: boolean };
+    refusedByOrganization?: boolean;
+    refusingSpaces?: { id: string; name: string; value: unknown; can_reset: boolean }[];
   } = {},
 ): string {
   // Two spaces: « Tous les espaces » is offered only across several.
@@ -84,9 +90,11 @@ function renderSection(
       run_size: null,
       values: {},
       block_user_connections: blockedByOrganization,
+      refuse_broader_connections: refusedByOrganization,
       overrides: {
         model: [],
         run_size: [],
+        refuse_broader_connections: refusingSpaces,
         block_user_connections: blockingSpaces,
         values: {},
       },
@@ -97,6 +105,7 @@ function renderSection(
       packageId={INTEGRATION}
       blocked={blocked}
       blockedByOrganization={blockedByOrganization}
+      broader={broader}
       scopeSets={scopeSets}
     />,
     { spanning: overview, queryClient, orgId: ORG_ID, spaceId: SPACE_ID },
@@ -209,5 +218,58 @@ describe("the spaces blocking on their own, in « Tous les espaces »", () => {
   it("draw nothing when no space blocks, nor in a space", () => {
     expect(renderSection(false, undefined, { overview: true })).not.toContain(NOTE);
     expect(renderSection(false, undefined, { blockingSpaces: [VENTES] })).not.toContain(NOTE);
+  });
+});
+
+describe("connections broader than the agent", () => {
+  const TOGGLE_BROADER = /<button[^>]*data-testid="refuse-broader-connections-toggle"[^>]*>/;
+  const OPEN = { refused: false, refusedByOrganization: false };
+  const ORG_CONFIGURES = ["integrations:read", "org-integrations:configure"];
+
+  it("has no setting where nothing can be judged", () => {
+    for (const overview of [false, true]) {
+      expect(renderSection(false, undefined, { overview })).not.toContain("refuse-broader");
+    }
+  });
+
+  it("follows who may create connections, allowed or refused, with its hint", () => {
+    const html = renderSection(false, undefined, { broader: OPEN });
+    expect(html.indexOf("refuse-broader-connections-section")).toBeGreaterThan(
+      html.indexOf("block-user-connections-section"),
+    );
+    expect(html).toContain(t("integration.admin.broader.title"));
+    expect(html).toContain(t("integration.admin.broader.allowed"));
+    expect(html.match(TOGGLE_BROADER)?.[0]).toContain(
+      'aria-describedby="broader-connections-hint"',
+    );
+  });
+
+  it("reads « Imposé par l’organisation », disabled, under an organization's refusal", () => {
+    const html = renderSection(false, undefined, {
+      broader: { refused: false, refusedByOrganization: true },
+    });
+    expect(html.match(TOGGLE_BROADER)?.[0]).toContain(' disabled=""');
+    expect(html).toContain('id="broader-connections-imposed"');
+  });
+
+  it("is the organization's in « Tous les espaces », counting the spaces refusing on their own", () => {
+    const space = { id: "spc_v", name: "Ventes", value: true, can_reset: true };
+    const open = renderSection(false, undefined, {
+      overview: true,
+      permissions: ORG_CONFIGURES,
+      broader: OPEN,
+      refusingSpaces: [space],
+    });
+    expect(open).toContain('data-testid="refuse-broader-connections-note"');
+    expect(open).toContain("Refusées dans 1 espace<");
+    const refused = renderSection(false, undefined, {
+      overview: true,
+      permissions: ORG_CONFIGURES,
+      broader: OPEN,
+      refusedByOrganization: true,
+      refusingSpaces: [space],
+    });
+    expect(refused).toContain(t("integration.admin.broader.refused"));
+    expect(refused).not.toContain('data-testid="refuse-broader-connections-note"');
   });
 });

@@ -36,7 +36,7 @@ const { $api, client } = await import("../../api/client.ts");
 const { useDeleteAdminPin, useUpsertAdminPin } = await import("../../hooks/use-integrations.ts");
 const { AMBER_TEXT } = await import("../integration-connect/connection-picker-states.tsx");
 const { ACROSS_SPACES, packageKeys } = await import("../../lib/query-keys.ts");
-const { render } = await import("../../test/render.tsx");
+const { render, renderInOrganization } = await import("../../test/render.tsx");
 const { renderInSpace } = await import("../../test/space-context.ts");
 const { findElement } = await import("../../test/testid-walker.tsx");
 const i18nModule = await import("../../i18n.ts");
@@ -116,9 +116,24 @@ function renderCard(
     /** The manifest declares no auths (AFPS §7.2). */
     noAuths?: boolean;
     apiAccess?: ApiAccess;
+    /** Seeds the picker's own detail read, so the cell draws past its skeleton. */
+    pickerDetail?: boolean;
   } = {},
 ): string {
   const qc = new QueryClient();
+  if (entry.pickerDetail) {
+    qc.setQueryData(
+      $api.queryOptions("get", "/api/integrations/{packageId}", {
+        params: { path: { packageId: GMAIL }, header },
+      }).queryKey,
+      {
+        manifest: { display_name: "Gmail", auths: { oauth: { type: "oauth2" } } },
+        auths: [],
+        refuse_broader_connections: false,
+        organization: { refuse_broader_connections: false },
+      },
+    );
+  }
   qc.setQueryData(
     ["get", "/api/integrations", "by-id", header["X-Org-Id"], header["X-Space-Id"], [GMAIL]],
     [
@@ -130,6 +145,8 @@ function renderCard(
         },
         auths: [],
         active: entry.active ?? true,
+        refuse_broader_connections: false,
+        organization: { refuse_broader_connections: false },
       },
     ],
   );
@@ -154,7 +171,8 @@ function renderCard(
           ],
     },
   );
-  return render(
+  // The drawn picker links to the integration's page: its address must name an organization.
+  return (entry.pickerDetail ? renderInOrganization : render)(
     <AgentIntegrationsBlock
       entries={[
         {
@@ -520,6 +538,8 @@ function renderAs(
         manifest: { display_name: "Gmail", auths: { oauth: { type: "oauth2" } } },
         auths: [],
         active: opts.active ?? true,
+        refuse_broader_connections: false,
+        organization: { refuse_broader_connections: false },
         ...opts.detail,
       },
     ],
@@ -1174,5 +1194,22 @@ describe("AgentIntegrationsBlock — API access", () => {
     const html = render(<ApiAccessDetails access={{ uris: ["https://a.test/**"] }} />);
     expect(html).toContain(label("apiAccessMethods", { methods: label("apiAccessAllMethods") }));
     expect(html).toContain("https://a.test/**");
+  });
+});
+
+describe("AgentIntegrationsBlock — a connection broader than the agent asks", () => {
+  it("says it once the connection is bound, without blocking the card", () => {
+    const html = renderCard(
+      unbound({
+        source: "fallback_auto",
+        warning: null,
+        resolved_connection_ids: [candidate(true).id],
+        candidates: [{ ...candidate(true), scope_fit: "broader", extra_scopes: ["send"] }],
+      }),
+      { pickerDetail: true },
+    );
+    expect(html).toContain(`member-pick-broader-${GMAIL}`);
+    expect(html).toContain(label("integrationMemberPicker.broaderThanAgent"));
+    expect(html).toContain(label("connectionsTable.ready"));
   });
 });

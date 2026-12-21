@@ -9,10 +9,13 @@ import { describeResolution } from "./integration-connect/integration-run-readin
 export type Readiness = components["schemas"]["AgentConnectionReadiness"]["integrations"][number];
 export type CandidateGroup = {
   integrationId: string;
-  candidates: Pick<
+  candidates: (Pick<
     ConnectionChoice["candidates"][number],
     "id" | "account_id" | "needs_reconnection" | "label" | "owned_by_actor"
-  >[];
+  > & {
+    /** Grants more than the agent asks: unofferable where the integration refuses it. */
+    broader?: boolean;
+  })[];
   max?: number;
   allowNone?: boolean;
 };
@@ -52,6 +55,7 @@ export function sharedChoices(
               account_id: c.account_id,
               needs_reconnection: c.needs_reconnection,
               label: c.owner_name ? `${c.label} — ${c.owner_name}` : c.label,
+              broader: c.scope_fit === "broader",
               owned_by_actor:
                 c.owner_user_id === actor.userId || c.owner_end_user_id === actor.endUserId,
             }))

@@ -202,6 +202,8 @@ describe("MissingRow", () => {
       icon: null,
       manifest: { display_name: "Slack", auths: { primary: { type: "custom" } } },
       auths: [],
+      refuse_broader_connections: false,
+      organization: { refuse_broader_connections: false },
     });
     qc.setQueryData(
       readinessKey(undefined, SPACE),
@@ -243,6 +245,76 @@ describe("MissingRow", () => {
     expect(html).toContain("compte-web");
     expect(html).not.toContain(label("detail.integrationMemberPicker.defaultBadge"));
   });
+  it("names a refused broader connection and its extra scopes (excess_scopes)", () => {
+    const SPACE = "spc_1";
+    const scope = { "X-Org-Id": ORG, "X-Space-Id": SPACE };
+    const qc = new QueryClient();
+    qc.setQueryData(
+      $api.queryOptions("get", "/api/spaces", { params: { header: { "X-Org-Id": ORG } } }).queryKey,
+      { object: "list", data: [{ id: SPACE, permissions: ["integrations:read"] }], hasMore: false },
+    );
+    qc.setQueryData(
+      $api.queryOptions("get", "/api/integrations/{packageId}", {
+        params: { path: { packageId: INTEGRATION }, header: scope },
+      }).queryKey,
+      {
+        manifest: {
+          display_name: "Slack",
+          auths: {
+            primary: { type: "oauth2", scope_catalog: [{ value: "send", label: "Envoyer" }] },
+          },
+        },
+        auths: [],
+        refuse_broader_connections: true,
+        organization: { refuse_broader_connections: false },
+      },
+    );
+    qc.setQueryData(
+      readinessKey(undefined, SPACE),
+      readiness(
+        resolution({
+          source: "member_pin",
+          error_code: "excess_scopes",
+          resolved_connection_ids: [WEB],
+          member_pinned_connection_ids: [WEB],
+          candidates: [
+            {
+              id: WEB,
+              auth_key: "primary",
+              account_id: "root@web",
+              label: "compte-web",
+              owner_user_id: "usr_me",
+              owner_end_user_id: null,
+              owner_name: "Moi",
+              scopes_granted: ["send"],
+              scope: "org",
+              spaceId: null,
+              shared_here: false,
+              shared_space_ids: [],
+              origin_space_id: null,
+              needs_reconnection: false,
+              missing_scopes: [],
+              scope_fit: "broader",
+              extra_scopes: ["send"],
+              is_own: true,
+              allowed_actions: [],
+            },
+          ],
+        }),
+        true,
+      ),
+    );
+    const html = renderRow(qc, undefined, "excess_scopes", SPACE);
+    expect(html).toContain(refusalMessage(fieldError("excess_scopes"))!);
+    expect(html).toContain(`member-pick-excess-warning-${WEB}`);
+    expect(html).toContain(
+      i18n.t("agents:detail.integrationMemberPicker.excessScopesLine", {
+        name: "compte-web",
+        scopes: "Envoyer",
+      }),
+    );
+  });
+
   describe("integration_not_active", () => {
     const SPACE = "spc_1";
     const RAW = "activate it with POST /api/spaces/spc_1/packages";
