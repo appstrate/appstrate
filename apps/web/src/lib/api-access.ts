@@ -13,7 +13,7 @@ import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 
 type ApiMethod = (typeof API_METHODS)[number];
 
-export const READ_ONLY_METHODS: readonly ApiMethod[] = ["GET", "HEAD"];
+const READ_ONLY_METHODS: readonly ApiMethod[] = ["GET", "HEAD"];
 
 export type ApiAccessMode = "full" | "readOnly" | "custom";
 
