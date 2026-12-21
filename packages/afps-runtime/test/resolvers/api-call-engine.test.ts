@@ -962,7 +962,7 @@ describe("fetchApiCall — a refused target", () => {
   }
 });
 
-describe("fetchApiCall — a redirect to a method the caller does not allow", () => {
+describe("fetchApiCall — a redirect the caller does not follow", () => {
   const post = (opts: Partial<FetchApiCallOptions>) => {
     const sent: string[] = [];
     const fetchFn = (async (_url: string, init?: RequestInit) => {
@@ -982,7 +982,7 @@ describe("fetchApiCall — a redirect to a method the caller does not allow", ()
       integrationId: "i",
       targetHost: "api.example.com",
       credentialFields: {},
-      allowsMethod: (method) => method === "POST",
+      followsRedirect: (_url, method) => method === "POST",
       fetchFn,
       resolveHost: publicResolver,
       ...opts,

@@ -91,7 +91,7 @@ export interface ApiCallSequence<C extends ApiCallCredentialSet> extends Pick<
   | "declaredUris"
   | "internalHost"
   | "refusedTarget"
-  | "allowsMethod"
+  | "followsRedirect"
   | "bodyLength"
   | "fetchFn"
   | "resolveHost"
@@ -192,7 +192,7 @@ export async function runApiCall<C extends ApiCallCredentialSet>(
     const jar = await cookies;
     const credentialFields = redactionFields(policy, set.credentials);
     try {
-      const { integrationId, internalHost, refusedTarget, allowsMethod, bodyLength } = call;
+      const { integrationId, internalHost, refusedTarget, followsRedirect, bodyLength } = call;
       const { fetchFn, resolveHost, logger } = call;
       const sent = await fetchApiCall({
         integrationId,
@@ -209,7 +209,7 @@ export async function runApiCall<C extends ApiCallCredentialSet>(
         credentialFields,
         ...(jar ? { cookies: jar } : {}),
         ...(refusedTarget ? { refusedTarget } : {}),
-        ...(allowsMethod ? { allowsMethod } : {}),
+        ...(followsRedirect ? { followsRedirect } : {}),
         ...(bodyLength !== undefined ? { bodyLength } : {}),
         ...(fetchFn ? { fetchFn } : {}),
         ...(resolveHost ? { resolveHost } : {}),

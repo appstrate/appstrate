@@ -223,16 +223,15 @@ export interface FetchApiCallOptions {
    */
   internalHost: (hostname: string) => boolean;
   /**
-   * A target refused on the initial URL and on every redirect hop that would be followed, before
-   * anything is sent to it, whatever the allowlist says. A redirect returned unfollowed is not
-   * judged: nothing is sent to it. `message` is the refusal's text.
+   * A target refused on every hop, the initial one included, before anything is sent to it,
+   * whatever the allowlist says. `message` is the refusal's text.
    */
   refusedTarget?: { matches: (url: URL) => boolean; message: string };
   /**
-   * A redirect that would be sent with a method this rejects is not followed: its 3xx goes back
-   * as is. Refused instead when the call substitutes a credential (see `returnRedirect` below).
+   * Whether the caller lets a redirect be followed, given the method it would be sent with. One it
+   * does not is answered as a redirect off `authorizedUris` is.
    */
-  allowsMethod?: (method: string) => boolean;
+  followsRedirect?: (url: URL, method: string) => boolean;
   /** The caller's cookie view; omitted = a jar living for this call's redirect chain only. */
   cookies?: CookieScope;
   integrationId: string;
@@ -310,40 +309,32 @@ export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFe
       { ...opts.init, headers, signal },
       {
         ...(refusedTarget && !gated ? { validateHop: refuseTarget } : {}),
+        // A redirect off the allowlist, or one the caller does not follow, is handed back as is
+        // (status, `Location`, body), nothing sent to that host, so the caller can fetch a signed
+        // URL itself (GitHub Actions logs → blob storage, #2154). Not when the call substitutes a
+        // credential into its URL, headers or body: an upstream routinely carries the query string
+        // into `Location`, which would hand the agent the substituted value; that hop is refused,
+        // its message naming the host only.
         returnRedirect: (url: URL, hop: number, method: string) => {
-          if (opts.allowsMethod?.(method) === false) {
-            // A `Location` may carry the substituted value back to the caller.
-            if (substitutesCredential) {
-              const host = redactCredentialHost(url.href, fields);
-              warn("Redirect refused (method)", hop, host);
-              throw redirectRefused("not_authorized", host);
-            }
-            return true;
-          }
-          // A redirect off the allowlist is not followed: its 3xx goes back to the caller
-          // as is (status, `Location`, body), nothing sent to that host, so the caller can
-          // fetch a signed URL itself (GitHub Actions logs → blob storage, #2154). Not when
-          // the call substitutes a credential into its URL, headers or body: an upstream
-          // routinely carries the query string into `Location`, which would hand the agent
-          // the substituted value; that hop stays refused, its message naming the host only.
-          return gated && !substitutesCredential && !inAllowlist(url);
+          refuseTarget(url, hop);
+          const followed =
+            (!gated || inAllowlist(url)) && (opts.followsRedirect?.(url, method) ?? true);
+          if (followed || !substitutesCredential) return !followed;
+          const host = redactCredentialHost(url.href, fields);
+          warn("Redirect refused (not authorized)", hop, host);
+          throw redirectRefused("not_authorized", host);
         },
         ...(gated
           ? {
               validateHop: (url: URL, hop: number) => {
                 refuseTarget(url, hop);
+                // A later hop off the allowlist never gets here (`returnRedirect`).
                 if (inAllowlist(url)) return;
-                if (hop === 0) {
-                  // The declared entries: a rendered one may be a secret (an exact webhook URL).
-                  throw new ApiCallRefusedError(
-                    "not_authorized",
-                    `URL not in authorized_uris allowlist. Allowed: ${declaredUris.join(", ")}`,
-                  );
-                }
-                // Reached only by a call that substitutes a credential (`returnRedirect`).
-                const host = redactCredentialHost(url.href, fields);
-                warn("Redirect refused (not in authorizedUris)", hop, host);
-                throw redirectRefused("not_authorized", host);
+                // The declared entries: a rendered one may be a secret (an exact webhook URL).
+                throw new ApiCallRefusedError(
+                  "not_authorized",
+                  `URL not in authorized_uris allowlist. Allowed: ${declaredUris.join(", ")}`,
+                );
               },
               forwardCredentials,
             }

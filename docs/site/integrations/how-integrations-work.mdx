@@ -238,11 +238,11 @@ In the agent editor, open the integration's **Allowed tools** and set **API acce
 **What is refused.** The answer is [`403 api_access_refused`](/api/errors#code-api-access-refused) and says what is allowed. The model also reads the limit in the tool's description.
 
 - A method outside `methods`.
-- A URL outside `uris`, and a redirect that would leave them.
+- A URL outside `uris`.
 - When `methods` is set: a method-override header (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`) and a `_method` query parameter.
 - When `uris` is set: the `X-Original-URL` and `X-Rewrite-URL` headers.
 
-A redirect can change the method: a `POST` answered by `303` goes on as `GET`. If `GET` is not allowed, the redirect is not followed and the `303` is returned.
+A redirect outside the limit is not followed: the call returns the `3xx`, as for a redirect outside `authorized_uris`. A redirect can also change the method: a `POST` answered by `303` goes on as `GET`, so it is not followed when `GET` is not allowed. A call that fills in a credential `{{field}}` is refused the redirect instead (`unauthorized_target`).
 
 `api_upload` goes through the same check. It is offered only when the methods can serve an upload: `POST`, plus `PATCH` for the `tus` protocol or `PUT` for the others.
 
@@ -254,7 +254,7 @@ A redirect can change the method: a `POST` answered by `303` goes on as `GET`. I
 - Some APIs choose the route from a query parameter (WordPress `rest_route`). `uris` ignores the query, so it does not see that route.
 - `*` can cover a deeper path on a server that decodes `%2F` before routing.
 - It does not cover the MCP tools of an integration. Select or block those one by one.
-- It covers the calls made for a run. Calls outside a run (chat, REST, MCP clients) have no agent and keep the caller's rights. `appstrate run --report=false` counts as a call outside a run.
+- It covers the calls made for a run. Calls outside a run (chat, REST, MCP clients) have no agent and keep the caller's rights. `appstrate run --report=false` counts as a call outside a run, and `appstrate run --integrations local` calls the API with your own local credentials, without the platform: neither applies the limit.
 - A platform run keeps the limit it was launched with. A [remote run](/features/runs) of a draft reads the limit from the draft as it is at the time of the call.
 
 ## Which connection a run uses

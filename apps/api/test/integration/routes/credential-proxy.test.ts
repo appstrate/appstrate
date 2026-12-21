@@ -1179,7 +1179,7 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
   const TARGET = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
   const ELSEWHERE = "https://gmail.googleapis.com/gmail/v1/users/me/other";
 
-  it("refuses a _method query key when methods are limited, on the target and on a redirect", async () => {
+  it("refuses a _method query key when methods are limited, and follows no redirect holding one", async () => {
     const runId = await limitAgent({ methods: ["GET"] });
     for (const query of ["_method=DELETE", ".method=DELETE", "+_Method=DELETE", "_method[]=x"]) {
       const res = await call({ "X-Run-Id": runId, "X-Target": `${TARGET}?${query}` });
@@ -1188,8 +1188,7 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
     expect(upstreamAuth).toEqual([]);
 
     const hops = redirecting(302, `${ELSEWHERE}?_method=DELETE`);
-    const res = await call({ "X-Run-Id": runId });
-    expect((await problem(res)).code).toBe("api_access_refused");
+    expect((await call({ "X-Run-Id": runId })).status).toBe(302);
     expect(hops).toHaveLength(1);
   });
 
@@ -1256,7 +1255,7 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
     expect(upstreamAuth).toEqual([]);
   });
 
-  it("follows no redirect inside authorized_uris but outside the agent's uris", async () => {
+  it("returns a redirect outside the agent's uris unfollowed", async () => {
     const runId = await limitAgent({ uris: ["https://gmail.googleapis.com/gmail/**"] });
     const hops: string[] = [];
     const redirectTo = (location: string) =>
@@ -1265,19 +1264,18 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
         return new Response(null, { status: 302, headers: { Location: location } });
       });
 
-    redirectTo("https://gmail.googleapis.com/upload/x");
-    const refused = await call({ "X-Run-Id": runId });
-    expect((await problem(refused)).code).toBe("api_access_refused");
-    expect(hops).toHaveLength(1);
-    // The first hop carried the credential: the call is journaled.
-    expect((await journaled()).map((row) => row.outcome)).toEqual(["api_access_refused"]);
-
-    // A hop leaving `authorized_uris` is still the caller's 3xx, unfollowed.
-    redirectTo("https://files.example.com/signed");
-    const returned = await call({ "X-Run-Id": runId });
-    expect(returned.status).toBe(302);
-    expect(returned.headers.get("location")).toBe("https://files.example.com/signed");
-    expect(hops).toHaveLength(2);
+    // Inside `authorized_uris` or not, the caller gets the 3xx, nothing sent to its target.
+    for (const location of [
+      "https://gmail.googleapis.com/upload/x",
+      "https://files.example.com/signed",
+    ]) {
+      hops.length = 0;
+      redirectTo(location);
+      const res = await call({ "X-Run-Id": runId });
+      expect([res.status, res.headers.get("location")]).toEqual([302, location]);
+      expect(hops).toHaveLength(1);
+    }
+    expect((await journaled()).map((row) => row.outcome)).toEqual(["302", "302"]);
   });
 
   for (const carriesCredential of [true, false]) {
@@ -1342,9 +1340,7 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
         });
         // The first hop only (its URL names the pinned address, not the host).
         expect(hops).toHaveLength(1);
-        // Off the list, a gated call hands the 3xx back; an open one would follow it, so refuses.
-        if (carriesCredential && !location.startsWith(api)) expect(res.status).toBe(302);
-        else expect((await problem(res)).code).toBe("api_access_refused");
+        expect([res.status, res.headers.get("location")]).toEqual([302, location]);
       }
     });
   }

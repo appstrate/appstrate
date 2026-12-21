@@ -402,11 +402,6 @@ export async function guardedFetchChain(
       //   - 303 downgrades everything except GET/HEAD → GET.
       //   - 307/308 preserve method + body (already dropped above when
       //     crossing a host boundary).
-      // The 301/302 clause used to read `method !== "HEAD"`, which turned a
-      // 302'd PUT/PATCH/DELETE into a bodyless GET — a request the caller never
-      // made, and a silent one. `@appstrate/afps-runtime`'s credential-proxy
-      // follower always had the conformant rule; this side did not, and the
-      // two disagreed about the same response.
       const toGet =
         ((res.status === 301 || res.status === 302) && method === "POST") ||
         (res.status === 303 && method !== "GET" && method !== "HEAD");
