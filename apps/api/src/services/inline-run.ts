@@ -21,6 +21,7 @@ import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
 import type { AgentManifest, LoadedPackage } from "../types/index.ts";
 import type { Actor } from "../lib/actor.ts";
+import { isUniqueViolation } from "../lib/db-helpers.ts";
 import { logger } from "../lib/logger.ts";
 import type { InlineRunPreflightResult } from "./inline-run-preflight.ts";
 import { collectMountedFileIds, type ParsedInput } from "./input-parser.ts";
@@ -96,9 +97,9 @@ export async function insertShadowPackage(params: InsertShadowPackageParams): Pr
       autoInstalled: false,
     });
   } catch (err) {
-    // 23505 = unique_violation. Extremely unlikely with a 128-bit UUID, but
-    // surface a clean error instead of an opaque FK/PK message.
-    if (err instanceof Error && "code" in err && (err as { code: string }).code === "23505") {
+    // Extremely unlikely with a 128-bit UUID, but surface a clean error instead
+    // of an opaque PK message.
+    if (isUniqueViolation(err)) {
       // The pg driver error carries the constraint name and detail; the
       // message above deliberately does not, so attach it as `cause` rather
       // than drop it.
@@ -116,7 +117,7 @@ export async function insertShadowPackage(params: InsertShadowPackageParams): Pr
  *
  * A definition is its manifest + prompt. The declared skills are projected off
  * the manifest wherever they are needed (readiness gate; `RunPackageCatalog`
- * for the container bundle), so nothing derived has to be threaded in here.
+ * for the run's bundle), so nothing derived has to be threaded in here.
  */
 export function buildShadowLoadedPackage(
   id: string,

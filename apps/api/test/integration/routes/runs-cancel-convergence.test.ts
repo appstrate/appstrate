@@ -14,12 +14,13 @@
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { describe, it, expect, beforeEach, afterAll } from "bun:test";
 import { eq } from "drizzle-orm";
+import { encrypt } from "@appstrate/connect";
 import { db } from "@appstrate/db/client";
 import { runs, llmUsage } from "@appstrate/db/schema";
-import { encrypt } from "@appstrate/connect";
 import { sign } from "@appstrate/afps-runtime/events";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage } from "../../helpers/seed.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
@@ -39,6 +40,7 @@ function signedHeaders(secret: string, body: string) {
     "webhook-id": headers["webhook-id"],
     "webhook-timestamp": headers["webhook-timestamp"],
     "webhook-signature": headers["webhook-signature"],
+    ...RUNNER_PROTOCOL_HEADERS,
   };
 }
 
@@ -58,8 +60,6 @@ async function seedCancellableRun(
     spaceId: ctx.defaultSpaceId,
     status: overrides.status ?? "running",
     runOrigin: "platform",
-    sinkSecretEncrypted: encrypt(RUN_SECRET),
-    sinkExpiresAt: new Date(Date.now() + 3600_000),
     startedAt: new Date(),
     tokenUsage: { input_tokens: 100, output_tokens: 50 },
     ...(overrides.modelSource !== undefined ? { modelSource: overrides.modelSource } : {}),
@@ -112,6 +112,7 @@ async function installTerminalSpy(): Promise<TerminalSpy> {
     getOrgOwnerEmails: async () => [],
     getOrgMembers: async () => [],
     getOrgName: async () => null,
+    getAccountLocale: async () => "fr",
     services: {} as never,
   });
   return {
@@ -138,7 +139,7 @@ describe("POST /api/runs/:id/cancel — terminal-state convergence", () => {
     await restoreDiscoveredModules();
   });
 
-  it("cancelling a running run with cost broadcasts the SUM(llm_usage) cost", async () => {
+  it("cancelling a running run with cost records the SUM(llm_usage) cost", async () => {
     const spy = await installTerminalSpy();
     const runId = await seedCancellableRun(ctx, agentId, { modelSource: "system" });
     await seedLlmUsage(ctx, runId, 0.0551);
@@ -161,10 +162,6 @@ describe("POST /api/runs/:id/cancel — terminal-state convergence", () => {
     expect(params.orgId).toBe(ctx.orgId);
     expect(params.spaceId).toBe(ctx.defaultSpaceId);
     expect(params.status).toBe("cancelled");
-    expect(params.modelSource).toBe("system");
-    // Cost rounded — `runs.cost` is doublePrecision, llm_usage stores the
-    // exact value, so the SUM here matches what we seeded.
-    expect(params.cost).toBeCloseTo(0.0551, 4);
 
     // The terminal state landed on `runs` via finalizeRun's CAS.
     const [row] = await db
@@ -176,7 +173,7 @@ describe("POST /api/runs/:id/cancel — terminal-state convergence", () => {
     expect(row!.sinkClosedAt).not.toBeNull();
   });
 
-  it("cancelling a pending run (never reached the LLM) broadcasts without cost", async () => {
+  it("cancelling a pending run (never reached the LLM) records no cost", async () => {
     const spy = await installTerminalSpy();
     const runId = await seedCancellableRun(ctx, agentId, {
       status: "pending",
@@ -192,28 +189,13 @@ describe("POST /api/runs/:id/cancel — terminal-state convergence", () => {
     expect(spy.callCount()).toBe(1);
     const params = spy.lastParams()!;
     expect(params.status).toBe("cancelled");
-    // No llm_usage rows seeded → `cost` is omitted from the hook params.
-    expect(params.cost).toBeUndefined();
 
-    const [row] = await db.select({ status: runs.status }).from(runs).where(eq(runs.id, runId));
+    const [row] = await db
+      .select({ status: runs.status, cost: runs.cost })
+      .from(runs)
+      .where(eq(runs.id, runId));
     expect(row!.status).toBe("cancelled");
-  });
-
-  it("cancelling a BYOK run forwards modelSource='org' so the billing module skips billing", async () => {
-    const spy = await installTerminalSpy();
-    const runId = await seedCancellableRun(ctx, agentId, { modelSource: "org" });
-    await seedLlmUsage(ctx, runId, 0.1);
-
-    const res = await app.request(`/api/runs/${runId}/cancel`, {
-      method: "POST",
-      headers: authHeaders(ctx),
-    });
-    expect(res.status).toBe(200);
-
-    expect(spy.callCount()).toBe(1);
-    const params = spy.lastParams()!;
-    expect(params.modelSource).toBe("org");
-    expect(params.cost).toBeCloseTo(0.1, 4);
+    expect(row!.cost).toBeNull();
   });
 
   it("two concurrent cancels — finalizeRun's CAS lets exactly one terminal state land", async () => {
@@ -248,7 +230,6 @@ describe("POST /api/runs/:id/cancel — terminal-state convergence", () => {
     for (const params of spy.allParams()) {
       expect(params.runId).toBe(runId);
       expect(params.status).toBe("cancelled");
-      expect(params.cost).toBeCloseTo(0.02, 4);
     }
 
     // Exactly one terminal state landed on the row (CAS won by one caller).
@@ -262,7 +243,15 @@ describe("POST /api/runs/:id/cancel — terminal-state convergence", () => {
 
   it("cancel followed by a runner-posted finalize is a CAS no-op (one terminal broadcast)", async () => {
     const spy = await installTerminalSpy();
-    const runId = await seedCancellableRun(ctx, agentId, { modelSource: "system" });
+    const runId = await seedCancellableRun(ctx, agentId);
+    await db
+      .update(runs)
+      .set({
+        runOrigin: "remote",
+        sinkSecretEncrypted: encrypt(RUN_SECRET),
+        sinkExpiresAt: new Date(Date.now() + 3600_000),
+      })
+      .where(eq(runs.id, runId));
     await seedLlmUsage(ctx, runId, 0.03);
 
     // User cancels first.

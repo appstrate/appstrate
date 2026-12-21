@@ -24,7 +24,7 @@
  * an executor is a structured error rather than a silent half-acquisition.
  */
 
-import { getAppstrateConnectMeta } from "@appstrate/core/integration";
+import { connectToolName, getAppstrateConnectMeta } from "@appstrate/core/integration";
 import { invalidRequest } from "../../lib/errors.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { OAuth2Strategy } from "./oauth2-strategy.ts";
@@ -53,10 +53,9 @@ export function resolveStrategy(
       // Declarative single login request → Login.
       const connect = auth.connect as AfpsManifestConnect | undefined;
       if (connect?.login) return new LoginStrategy();
-      // AFPS: `connect.tool` is the marker object `{}`; the orchestrated
-      // tool name + `run_at` policy live under `connect._meta["dev.appstrate/connect"]`.
+      // The `run_at` policy lives under `connect._meta["dev.appstrate/connect"]`.
       const connectMeta = getAppstrateConnectMeta(connect);
-      // connect.tool + run_at:"run-start" → store-the-secret only (P2). The
+      // connect.tool + run_at:"run-start" → store-the-secret only. The
       // session is minted at each agent run by the sidecar's connect-login
       // primitive — no executor needed at dashboard connect.
       if (connect?.tool !== undefined && connectMeta?.run_at === "run-start") {
@@ -66,7 +65,7 @@ export function resolveStrategy(
       if (connect?.tool !== undefined) {
         if (!opts.connectToolExecutor) {
           throw invalidRequest(
-            `Auth tool '${connectMeta?.tool ?? "?"}' uses connect.tool (orchestrated login), which runs in the connect-run substrate and is not available on this path`,
+            `Auth tool '${connectToolName(auth) ?? "?"}' uses connect.tool (orchestrated login), which runs in the connect-run substrate and is not available on this path`,
           );
         }
         return new OrchestratedStrategy(opts.connectToolExecutor);

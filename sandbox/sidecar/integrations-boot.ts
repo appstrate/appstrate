@@ -4,8 +4,8 @@
  * Sidecar-side integration bootstrap.
  *
  * Reads the `INTEGRATIONS_TO_SPAWN_JSON` env var of the sandbox's launch
- * spec, fetches each integration's bundle bytes via the internal
- * credentials surface, materialises them on local fs, spawns the declared
+ * spec, fetches each integration's bundle bytes from the platform's internal
+ * bundle route, materialises them on local fs, spawns the declared
  * MCP subprocess through the selected {@link IntegrationRuntimeAdapter}
  * (a container under the docker backend, a subprocess in the Firecracker
  * guest), and aggregates their tools on a shared {@link McpHost}.
@@ -40,7 +40,6 @@ import { findCause } from "@appstrate/core/error-cause";
 import {
   connectMcpClient,
   isMcpProtocolError,
-  isMcpToolName,
   isRequestTimeout,
   type AppstrateMcpClient,
   type AppstrateToolDefinition,
@@ -58,7 +57,7 @@ import { SidecarEnvError } from "./env.ts";
 
 import type { CredentialBundle } from "@appstrate/connect/connect";
 
-import { McpHost, type HostRefusedTool, type McpHostRegistration } from "./mcp-host.ts";
+import { McpHost, type McpHostRegistration } from "./mcp-host.ts";
 import type { IntegrationReadiness } from "./integrations-readiness.ts";
 import { runnerKeyOf } from "./runner-peers.ts";
 import { logger } from "./logger.ts";
@@ -91,7 +90,7 @@ import {
 } from "./integration-runtime-adapter.ts";
 import { scrubSecretMaterial, truncateForScrub } from "@appstrate/mcp-transport";
 // Side-effect imports — each adapter module registers itself on load.
-// New adapters (firecracker, podman, …) plug in with one more import here.
+// New adapters plug in with one more import here.
 import "./integration-runtime-adapter-docker.ts";
 import "./integration-runtime-adapter-process.ts";
 
@@ -102,21 +101,9 @@ import "./integration-runtime-adapter-process.ts";
  */
 export type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 
-import type {
-  IntegrationBootBreadcrumb,
-  IntegrationBootReport,
-} from "@appstrate/core/sidecar-types";
 import type { WorkspaceHandle } from "@appstrate/core/platform-types";
 import type { UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
 
-/**
- * Decode the workspace handle from the sandbox backend's
- * `WORKSPACE_HANDLE_JSON` env var. Returns `null` when the var is
- * absent or malformed — the sidecar then degrades to no-workspace
- * (any opt-in local server runs without workspace access, logged as a
- * warning at spawn time). Strict shape validation: a foreign-shaped
- * JSON triggers a one-time warn but doesn't abort boot.
- */
 /**
  * Reduce a URL to `host + path` for log surfaces — drops query string
  * (signed credentials commonly land there) and credentials in the
@@ -132,6 +119,14 @@ function safeUrlForLog(url: string): string {
   }
 }
 
+/**
+ * Decode the workspace handle from the sandbox backend's
+ * `WORKSPACE_HANDLE_JSON` env var. Returns `null` when the var is
+ * absent or malformed — the sidecar then degrades to no-workspace
+ * (any opt-in local server runs without workspace access, logged as a
+ * warning at spawn time). Strict shape validation: a foreign-shaped
+ * JSON triggers a one-time warn but doesn't abort boot.
+ */
 function decodeWorkspaceHandle(): WorkspaceHandle | null {
   const raw = process.env.WORKSPACE_HANDLE_JSON;
   if (!raw) return null;
@@ -184,17 +179,19 @@ interface BootIntegrationsResult {
    * surface: every local runner's tools.
    */
   tools: AppstrateToolDefinition[];
-  spawned: IntegrationBootReport["spawned"];
-  failed: IntegrationBootReport["failed"];
-  /** The boot's summary: `ok`, what spawned and failed, and the ordered per-phase breadcrumbs. */
-  report: IntegrationBootReport;
+  /** One entry per connection that booted; the label tells apart those of one integration. */
+  spawned: Array<{
+    integrationId: string;
+    namespace: string;
+    connectionLabel?: string;
+    toolCount: number;
+    /** Listed tools the host cannot serve, with the reason. */
+    unavailableTools?: UnavailableTool[];
+  }>;
+  /** One entry per connection that did not. */
+  failed: Array<{ integrationId: string; connectionLabel?: string; error: string }>;
   /** Idempotent teardown — closes every upstream MCP client + runtime adapter. */
   shutdown: () => Promise<void>;
-}
-
-/** Breadcrumb / log prefix: N specs share an `integrationId`, the label does not. */
-function specTag(spec: IntegrationSpawnSpec): string {
-  return spec.connection ? `${spec.integrationId} [${spec.connection.label}]` : spec.integrationId;
 }
 
 function connectionLabelOf(spec: IntegrationSpawnSpec): { connectionLabel?: string } {
@@ -342,8 +339,8 @@ export async function extractBundle(bytes: Uint8Array, namespace: string): Promi
  * proxy-side. On success, the source now injects the captured session header
  * for the rest of the run.
  *
- * Throws when `spec.connectLogin` is set but no MITM source exists (CA
- * bring-up failed, or the spawn resolver didn't emit `httpDeliveryAuths`) or
+ * Throws when `spec.connectLogin` is set but no MITM source exists (the spec
+ * does not carry `httpDelivery`) or
  * when the login tool itself fails — the caller maps the throw onto the boot
  * result's `failed[]` list. Exported for unit testing; production callers go
  * through {@link bootIntegrations}.
@@ -358,7 +355,7 @@ export async function runConnectLoginHook(
   if (!cl) return;
   if (!mitmSource) {
     throw new Error(
-      "connect-login requires the integration's MITM credentials source, but none was created (CA bring-up may have failed)",
+      "connect-login requires the integration's MITM credentials source, but its spec delivers no credential over http",
     );
   }
   // Boot login and every re-login share these opts: THIS runner, never a sibling's.
@@ -410,7 +407,8 @@ export async function runConnectLoginHook(
  * Per-run CA materials shared by every MITM listener in a run: one CA per run,
  * N listeners share the minter (which lazily mints per-SNI leaf certs). The CA
  * cert PEM is materialised on local fs (mode 0444) so the runtime adapter can
- * ferry it into each runner's trust store; the private key never leaves memory.
+ * ferry it into each runner's trust store; the private key is staged on disk
+ * (mode 0600) by the minter alone, until its `dispose()`.
  */
 interface RunCaMaterials {
   bundle: CaBundle;
@@ -423,16 +421,12 @@ interface RunCaMaterials {
  * Mint a per-run CA + cert minter and materialise the cert PEM on local fs.
  * Shared by the agent-run path ({@link bootIntegrations}) and the ephemeral
  * connect-run ({@link runConnectOnce}). The caller owns error handling:
- * `bootIntegrations` degrades to env-delivery-only on failure, `runConnectOnce`
+ * `bootIntegrations` fails every integration that needs the CA, `runConnectOnce`
  * lets the throw abort the connect.
  */
 async function prepareRunCa(runId: string, dirPrefix: string): Promise<RunCaMaterials> {
   const bundle = await planCaBundle({
     runId,
-    // /run is tmpfs on the sidecar image. The planner ONLY uses tmpfsRoot for
-    // derived path strings inside the CaBundle return value — it doesn't write
-    // anything itself. We materialise the CA cert below at our own location.
-    tmpfsRoot: "/run/afps",
     notAfterSeconds: 3600,
     generator: createOpensslCertGenerator(),
   });
@@ -461,23 +455,6 @@ interface StartedLocalIntegration {
   connectMs: number;
 }
 
-/**
- * The SINGLE spawn→connect pipeline for a local (node|python|binary)
- * integration MCP server, followed by {@link registerLocalIntegration}. Used
- * identically by the agent-run path ({@link bootIntegrations}) and the
- * ephemeral connect-run ({@link runConnectOnce}); they diverge only in what
- * they do AFTER (keep the session alive for the agent vs. run the login tool
- * once + tear down).
- *
- * Steps: optional per-connection MITM listener (when `wantsMitm` && a CA is
- * available) → fetch + extract the bundle → `adapter.spawn` → open the MCP
- * client with a 30s connect race. It touches no {@link McpHost}, so several
- * connections can run it at once; registration is the caller's ordered step.
- *
- * Resources are pushed onto the caller-owned `clients` / `mitmListeners`
- * collectors AS they are created, so a throw mid-pipeline still lets the
- * caller's teardown reclaim a half-built listener/client (no leak on error).
- */
 /** Max runner-stderr lines retained per runner for failure reports. */
 const STDERR_TAIL_MAX_LINES = 20;
 /** Cap per stderr line folded into a failure report — avoids a runaway blob. */
@@ -507,10 +484,8 @@ export function scrubStderrLine(line: string): string {
 /**
  * Operator override for the per-call MCP tool timeout applied to
  * integration clients. Absent/invalid → `undefined` → the
- * MCP SDK default applies, unchanged behaviour. Third-party servers that
- * do a cold OAuth refresh on their first tool call can legitimately need
- * more. Unlike the connect deadline (a fixed constant — no writer ever set
- * `APPSTRATE_MCP_CONNECT_DEADLINE_MS`), this one IS reachable: the key is in
+ * MCP SDK default applies. Third-party servers that do a cold OAuth refresh
+ * on their first tool call can legitimately need more. The key is in
  * `SIDECAR_OPERATOR_ENV_KEYS`, so the platform forwards it into the sidecar.
  */
 export function toolTimeoutMsFromEnv(env: NodeJS.ProcessEnv = process.env): number | undefined {
@@ -520,6 +495,23 @@ export function toolTimeoutMsFromEnv(env: NodeJS.ProcessEnv = process.env): numb
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : undefined;
 }
 
+/**
+ * The SINGLE spawn→connect pipeline for a local (node|python|binary)
+ * integration MCP server, followed by {@link registerLocalIntegration}. Used
+ * identically by the agent-run path ({@link bootIntegrations}) and the
+ * ephemeral connect-run ({@link runConnectOnce}); they diverge only in what
+ * they do AFTER (keep the session alive for the agent vs. run the login tool
+ * once + tear down).
+ *
+ * Steps: the runner's own listener (MITM when `mitm` is set) → fetch + extract
+ * the bundle → `adapter.spawn` → open the MCP client with a 30s connect race.
+ * It touches no {@link McpHost}, so several connections can run it at once;
+ * registration is the caller's ordered step.
+ *
+ * Resources are pushed onto the caller-owned `clients` / `mitmListeners`
+ * collectors AS they are created, so a throw mid-pipeline still lets the
+ * caller's teardown reclaim a half-built listener/client (no leak on error).
+ */
 async function startLocalIntegration(params: {
   spec: IntegrationSpawnSpec;
   runId: string;
@@ -527,16 +519,13 @@ async function startLocalIntegration(params: {
   adapterCtx: RuntimeAdapterRunContext;
   bundleFetchOpts: BundleFetchOptions;
   /**
-   * The integration's single shared credentials Source, hoisted by the caller
-   * ({@link bootIntegrations} / {@link runConnectOnce}). The MITM listener
-   * reads/refreshes through it; the SAME instance is also handed to the
-   * connect-login hook so a run-start session is visible everywhere. `null`
-   * only when the integration needs no source (no MITM) — then no listener
-   * is mounted.
+   * What the MITM listener fronting this integration needs: the run CA, and the
+   * connection's single credentials source, which the connect-login hook shares.
+   * `null` only when nothing is delivered over http: a caller that cannot build
+   * it must fail the integration, since any other listener would let the runner's
+   * requests out without their credential.
    */
-  source: IntegrationCredentialsSource | null;
-  /** Per-run CA materials; null disables MITM (env-delivery-only path). */
-  ca: RunCaMaterials | null;
+  mitm: { ca: RunCaMaterials; source: IntegrationCredentialsSource } | null;
   /**
    * Per-run shared workspace handle decoded from the sidecar's
    * `WORKSPACE_HANDLE_JSON` env var (set by the sandbox backend).
@@ -545,8 +534,6 @@ async function startLocalIntegration(params: {
    * by the integration's `_meta["dev.appstrate/workspace"]`).
    */
   workspaceHandle: WorkspaceHandle | null;
-  /** Front this integration with a MITM listener (also needs `ca` + `source`). */
-  wantsMitm: boolean;
   /** The run size, which the adapter gives the `sized` runner only. */
   resources?: SidecarRunnerResources;
   /** The instance's `PROXY_URL`, which a `network: "proxy"` runner's forward proxy chains to. */
@@ -570,7 +557,7 @@ async function startLocalIntegration(params: {
    */
   stderrTail?: string[];
 }): Promise<StartedLocalIntegration> {
-  const { spec, runId, adapter, adapterCtx, bundleFetchOpts, ca, logLabel } = params;
+  const { spec, runId, adapter, adapterCtx, bundleFetchOpts, mitm, logLabel } = params;
 
   // One listener per connection, picked MITM-first. `egressCtx` is
   // handed to the adapter as the runner's HTTPS_PROXY:
@@ -584,20 +571,12 @@ async function startLocalIntegration(params: {
   );
   const attribute = adapter.peerAttribution();
   const isPeerAllowed: PeerCheck = async (peer) => (await attribute(peer)) === runnerKeyOf(spec);
-  // The MITM listener is mounted only when this integration wants MITM, a CA
-  // came up, AND the caller hoisted a source. When mounted, the shared
-  // `source` is what the connect-login hook drives — surfaced back to the
-  // caller as `mitmSource` (kept null when no listener exists, so the hook's
-  // "MITM required" guard still fires on a CA-bring-up failure).
-  let mitmMounted = false;
   let turns: RunnerTurns | null = null;
-  if (params.wantsMitm && ca !== null && params.source !== null) {
-    const source = params.source;
+  if (mitm) {
     turns = runnerTurns();
     const listener = createIntegrationMitmListener({
-      caBundle: ca.bundle,
-      minter: ca.minter,
-      credentials: source,
+      minter: mitm.ca.minter,
+      credentials: mitm.source,
       // Adapter decides where the listener binds so the runner can reach it
       // (0.0.0.0 for bridged networks, 127.0.0.1 when it shares the parent NS).
       host: adapterCtx.listenerBindHost,
@@ -635,9 +614,12 @@ async function startLocalIntegration(params: {
     });
     await listener.ready;
     params.mitmListeners.push(listener);
-    mitmMounted = true;
     const port = listener.address().port;
-    egressCtx = { proxyUrl: adapterCtx.proxyUrlFor(port), caCertHostPath: ca.certHostPath, policy };
+    egressCtx = {
+      proxyUrl: adapterCtx.proxyUrlFor(port),
+      caCertHostPath: mitm.ca.certHostPath,
+      policy,
+    };
     logger.info(`${logLabel} MITM listener ready`, {
       integrationId: spec.integrationId,
       localUrl: listener.proxyUrl(),
@@ -763,7 +745,7 @@ async function startLocalIntegration(params: {
   const connectMs = performance.now() - connectStart;
   // A MITM-delivered runner's upstream requests are journaled by the listener, one row each; any
   // other runner's are invisible to the sidecar, so each `tools/call` it answers is one row.
-  const journaled = params.journal && !mitmMounted ? journalToolCalls(base, params.journal) : base;
+  const journaled = params.journal && !mitm ? journalToolCalls(base, params.journal) : base;
   const wrapped = params.onCredentialRejected
     ? reportCredentialRejections(journaled, params.onCredentialRejected)
     : journaled;
@@ -771,7 +753,7 @@ async function startLocalIntegration(params: {
 
   return {
     wrapped,
-    mitmSource: mitmMounted ? params.source : null,
+    mitmSource: mitm?.source ?? null,
     turns,
     spawnMs,
     connectMs,
@@ -938,45 +920,6 @@ function reportRejectedCredential(
 }
 
 /**
- * Name the listed tools the host cannot serve in the boot report, so the shortfall reaches the
- * operator's log with its detail. Whether a run loses anything by it depends on its selection,
- * which the platform applies.
- */
-export function pushRefusedToolBreadcrumb(
-  spec: IntegrationSpawnSpec,
-  refused: readonly HostRefusedTool[],
-  breadcrumbs: IntegrationBootBreadcrumb[],
-): void {
-  if (refused.length === 0) return;
-  // Server-controlled names reach the run log: only plain tokens are quoted.
-  const shown = refused.filter(({ name }) => isMcpToolName(name)).slice(0, REFUSED_TOOLS_NAMED_MAX);
-  const named = shown
-    .map(({ name, reason, detail }) => `${name} (${reason}${detail ? `: ${detail}` : ""})`)
-    .join(", ");
-  // Unquotable names are counted in the rest.
-  const rest = refused.length - shown.length;
-  breadcrumbs.push({
-    message:
-      `${specTag(spec)}: ${refused.length} listed tool(s) not exposed` +
-      (named ? `: ${named}${rest > 0 ? ` +${rest} more` : ""}` : ""),
-    level: "info",
-    data: {
-      integrationId: spec.integrationId,
-      ...connectionLabelOf(spec),
-      refused: refused.length,
-    },
-  });
-}
-
-/** Tools named in one breadcrumb; the rest are counted. */
-const REFUSED_TOOLS_NAMED_MAX = 20;
-
-/** The refused tools as the platform receives them: the host's `detail` stays in the run log. */
-function toWireUnavailable(refused: readonly HostRefusedTool[]): UnavailableTool[] {
-  return refused.map(({ name, reason }) => ({ name, reason }));
-}
-
-/**
  * Refuse a spec this sidecar does not serve, for that integration alone: it runs local MCP
  * servers and nothing else. The platform serves a remote server, a serverless (`none`)
  * integration and every `api_call` itself (`apps/api/src/services/run-loop/tool-sources/`), and
@@ -1054,7 +997,6 @@ export async function bootIntegrations(
   const { readiness } = bundleFetchOpts;
   const spawned: BootIntegrationsResult["spawned"] = [];
   const failed: BootIntegrationsResult["failed"] = [];
-  const breadcrumbs: IntegrationBootBreadcrumb[] = [];
   const clients: AppstrateMcpClient[] = [];
   const mitmListeners: MitmListenerHandle[] = [];
   // One journal per connection (or none: an unauthenticated integration), over the run's reporter.
@@ -1068,8 +1010,8 @@ export async function bootIntegrations(
       source,
     });
 
-  // RUN_ID labels docker runner containers for the orphan reaper; a process-mode sidecar lacks
-  // it. NEVER derive it from RUN_TOKEN: labels are readable by anyone who can reach the daemon.
+  // RUN_ID labels docker runner containers for the orphan reaper. NEVER derive it from
+  // RUN_TOKEN: labels are readable by anyone who can reach the daemon.
   const runId = bundleFetchOpts.runId ?? `nosrunid-${randomUUID().slice(0, 8)}`;
 
   // Pick the runtime backend from `INTEGRATION_RUNTIME_ADAPTER`, pinned by the
@@ -1092,10 +1034,8 @@ export async function bootIntegrations(
   // it has no dependency on the adapter context, so it runs concurrently
   // with `adapter.prepare` instead of serializing after it — the boot
   // waits on the slower of the two, not their sum. The
-  // result is awaited (with its breadcrumb) right after the adapter phase.
-  const mitmIntegrationCount = specs.filter(
-    (s) => s.httpDeliveryAuths && Object.keys(s.httpDeliveryAuths).length > 0,
-  ).length;
+  // result is awaited right after the adapter phase.
+  const mitmIntegrationCount = specs.filter((s) => s.httpDelivery).length;
   const caStart = performance.now();
   const runCaPromise = mitmIntegrationCount > 0 ? prepareRunCa(runId, "afps-ca-") : null;
   // Rejection is handled at the await below; this guard only prevents an
@@ -1107,29 +1047,14 @@ export async function bootIntegrations(
   const adapterPrepareMs = performance.now() - adapterPrepareStart;
   onAdapterPrepared?.(adapter);
   // Decode the workspace handle once for the whole run — same handle is
-  // shared by every opt-in integration runner. The agent already has
-  // the underlying workspace mounted; this surfaces it to the local server
-  // runners that declared `_meta["dev.appstrate/workspace"]`.
+  // shared by every runner whose integration declared
+  // `_meta["dev.appstrate/workspace"]`.
   const workspaceHandle = decodeWorkspaceHandle();
-  if (workspaceHandle) {
-    breadcrumbs.push({
-      message: `shared workspace available (${workspaceHandle.kind})`,
-      level: "info",
-      data:
-        workspaceHandle.kind === "volume"
-          ? { kind: workspaceHandle.kind, name: workspaceHandle.name }
-          : { kind: workspaceHandle.kind, path: workspaceHandle.path },
-    });
-  }
   logger.info("integration runtime selected", {
     adapter: adapter.id,
     listenerBindHost: adapterCtx.listenerBindHost,
     integrations: specs.length,
-  });
-  breadcrumbs.push({
-    message: `runtime adapter: ${adapter.id}`,
-    level: "info",
-    data: { adapter: adapter.id, prepareMs: Math.round(adapterPrepareMs) },
+    prepareMs: Math.round(adapterPrepareMs),
   });
 
   // ─── MITM bring-up (run-CA + cert minter) ───
@@ -1139,40 +1064,29 @@ export async function bootIntegrations(
   // certs per upstream SNI host). The CA cert PEM lands on local fs so
   // the adapter can ferry it into each runner's trust store.
   let runCa: RunCaMaterials | null = null;
+  let runCaError = "";
   if (runCaPromise) {
     try {
       runCa = await runCaPromise;
-      const caMs = Math.round(performance.now() - caStart);
       logger.info("integration MITM CA minted", {
         runId,
         integrations: mitmIntegrationCount,
         caCertPath: runCa.certHostPath,
         notAfter: runCa.bundle.notAfter,
-      });
-      breadcrumbs.push({
-        message: `MITM CA minted (${mitmIntegrationCount} integration${mitmIntegrationCount === 1 ? "" : "s"}, ${caMs}ms)`,
-        level: "info",
-        data: { integrations: mitmIntegrationCount, durationMs: caMs },
+        durationMs: Math.round(performance.now() - caStart),
       });
     } catch (err) {
-      // CA bring-up failed — every MITM integration will fail to register
-      // below and land in `failed`, which aborts the run. We log + breadcrumb
-      // the root cause here so the per-connection failures downstream are
-      // attributable (typically openssl missing from the sidecar image).
+      // Without the CA no credential can be injected: `prepareConnection` fails every
+      // integration that needs one with this error (typically openssl missing from the image).
       //
       // Scrubbed for the same reason the per-spec catch below is: this message
       // is not all sidecar-authored — openssl's workdir errors quote the path
       // they were handed — and it lands in every MITM integration's `failed` error on
       // `GET /integrations`, which the platform relays into the run's log.
-      const msg = scrubSecretMaterial(err instanceof Error ? err.message : String(err));
-      logger.warn("integration MITM CA bring-up failed; HTTP-delivery integrations will skip", {
+      runCaError = scrubSecretMaterial(err instanceof Error ? err.message : String(err));
+      logger.warn("integration MITM CA bring-up failed; HTTP-delivery integrations will fail", {
         runId,
-        error: msg,
-      });
-      breadcrumbs.push({
-        message: `MITM CA bring-up failed: ${msg}`,
-        level: "warn",
-        data: { error: msg },
+        error: runCaError,
       });
     }
   }
@@ -1209,43 +1123,46 @@ export async function bootIntegrations(
       // — the MITM listener and the connect-login hook. Sharing it is what keeps
       // the refresh dedup / cooldown / re-login handler coherent across sinks.
       // Created (and its initial credentials fetched) exactly once here.
-      const hasHttpDelivery =
-        spec.httpDeliveryAuths !== undefined && Object.keys(spec.httpDeliveryAuths).length > 0;
-      if (!connection && hasHttpDelivery) {
-        throw new Error("agent-run spawn spec delivers a credential but binds no connection");
+      let mitm: Parameters<typeof startLocalIntegration>[0]["mitm"] = null;
+      if (spec.httpDelivery) {
+        if (!connection) {
+          throw new Error("agent-run spawn spec delivers a credential but binds no connection");
+        }
+        // Never started behind another listener: its requests would leave without the credential.
+        if (!runCa) {
+          throw new Error(
+            `the run's certificate authority could not be created, so this integration's credential cannot be injected: ${runCaError}`,
+          );
+        }
+        const source = createIntegrationCredentialsSource({
+          integrationId: spec.integrationId,
+          connectionId: connection.id,
+          platformApiUrl: bundleFetchOpts.platformApiUrl,
+          runToken: bundleFetchOpts.runToken,
+          initialPayload: await fetchInitialIntegrationCredentials(
+            spec.integrationId,
+            connection.id,
+            bundleFetchOpts,
+          ),
+        });
+        mitm = { ca: runCa, source };
       }
-      const source =
-        hasHttpDelivery && connection
-          ? createIntegrationCredentialsSource({
-              integrationId: spec.integrationId,
-              connectionId: connection.id,
-              platformApiUrl: bundleFetchOpts.platformApiUrl,
-              runToken: bundleFetchOpts.runToken,
-              initialPayload: await fetchInitialIntegrationCredentials(
-                spec.integrationId,
-                connection.id,
-                bundleFetchOpts,
-              ),
-            })
-          : null;
+      const source = mitm?.source ?? null;
 
       // ─── SINGLE spawn→connect pipeline (shared with connect-run) ──────────
-      // MITM is created only when the CA came up AND this integration declared
-      // `delivery.http`. `mitmSource` is returned so the connect-login hook
-      // (run-start acquisition, below) drives `setSessionOutputs` on the same
-      // source the MITM listener reads from. `spec.egress` is the
-      // fallback: a no-injection runner that still needs an outbound route gets
-      // a plain CONNECT egress listener instead.
+      // `mitmSource` is returned so the connect-login hook (run-start
+      // acquisition, below) drives `setSessionOutputs` on the same source the
+      // MITM listener reads from. A runner nothing is injected for, but which
+      // declares an outbound surface (`spec.egress`), gets a plain CONNECT
+      // egress listener instead.
       const started = await startLocalIntegration({
         spec,
         runId,
         adapter,
         adapterCtx,
         bundleFetchOpts,
-        source,
-        ca: runCa,
+        mitm,
         workspaceHandle,
-        wantsMitm: hasHttpDelivery,
         ...(bundleFetchOpts.runnerResources ? { resources: bundleFetchOpts.runnerResources } : {}),
         ...(bundleFetchOpts.upstreamProxy ? { upstreamProxy: bundleFetchOpts.upstreamProxy } : {}),
         logLabel: "integration",
@@ -1296,7 +1213,6 @@ export async function bootIntegrations(
           : served,
       );
       const { refused, listed: localListed } = registration;
-      pushRefusedToolBreadcrumb(spec, refused, breadcrumbs);
 
       // ─── P2 — connect.tool `runAt: "run-start"` session acquisition ───
       // Only the login secret was stored at dashboard connect; mint the
@@ -1312,19 +1228,13 @@ export async function bootIntegrations(
         await runConnectLoginHook(spec, runnerClient, mitmSource, allocatedNs);
       }
 
-      readiness?.ready(
-        index,
-        allocatedNs,
-        host.exposedTools(allocatedNs),
-        localListed,
-        toWireUnavailable(refused),
-      );
+      readiness?.ready(index, allocatedNs, host.exposedTools(allocatedNs), localListed, refused);
       spawned.push({
         integrationId: spec.integrationId,
         namespace: allocatedNs,
         ...connectionLabelOf(spec),
         toolCount: added,
-        ...(refused.length > 0 ? { unavailableTools: toWireUnavailable(refused) } : {}),
+        ...(refused.length > 0 ? { unavailableTools: refused } : {}),
       });
       logger.info("integration registered", {
         integrationId: spec.integrationId,
@@ -1333,35 +1243,20 @@ export async function bootIntegrations(
         adapter: adapter.id,
         ...(diagnosticId ? { diagnosticId } : {}),
         toolCount: added,
-      });
-      const loginPart = spec.connectLogin ? " · login" : "";
-      breadcrumbs.push({
-        message: `${specTag(spec)}: spawn ${Math.round(spawnMs)}ms · connect ${Math.round(connectMs)}ms${loginPart} · ready`,
-        level: "info",
-        data: {
-          integrationId: spec.integrationId,
-          ...connectionLabelOf(spec),
-          kind: "local",
-          adapter: adapter.id,
-          spawnMs: Math.round(spawnMs),
-          connectMs: Math.round(connectMs),
-          durationMs: elapsedMs(),
-          toolCount: added,
-          ...(diagnosticId ? { diagnosticId } : {}),
-        },
+        spawnMs: Math.round(spawnMs),
+        connectMs: Math.round(connectMs),
+        durationMs: elapsedMs(),
       });
     } catch (err) {
       // Scrub the failure message itself, not just the stderr tail appended
       // below. `msg` is third-party text on several paths — a `connect.tool`
       // login tool's own error prose (`parseLoginToolResult` surfaces it
       // verbatim), a `docker`/runner diagnostic that quotes back what it was
-      // given, a platform error `detail`. All of it lands in `failed[].error`
-      // and on a breadcrumb; the error is served on `GET /integrations`, which
-      // the platform relays into the run's org-visible log and to the model.
-      // Scrubbing one half of a string the caller reads whole was the bug.
+      // given, a platform error `detail`. All of it lands in `failed[].error`,
+      // served on `GET /integrations`, which the platform relays into the run's
+      // org-visible log and to the model.
       const msg = scrubSecretMaterial(err instanceof Error ? err.message : String(err));
-      const ms = elapsedMs();
-      // Append the runner's stderr tail so the boot report carries
+      // Append the runner's stderr tail so the failure report carries
       // the actual upstream cause, not just the transport-level symptom
       // (e.g. "MCP connect timeout (30s)" hiding an OAuth 405 underneath).
       const stderrSuffix =
@@ -1378,41 +1273,19 @@ export async function bootIntegrations(
         integrationId: spec.integrationId,
         ...connectionLabelOf(spec),
         error: msg,
+        durationMs: elapsedMs(),
         ...(stderrTail.length > 0 ? { stderrTail } : {}),
-      });
-      breadcrumbs.push({
-        message: `${specTag(spec)}: failed after ${ms}ms — ${msg}${stderrSuffix}`,
-        level: "error",
-        data: {
-          integrationId: spec.integrationId,
-          ...connectionLabelOf(spec),
-          kind: "local",
-          durationMs: ms,
-          error: msg,
-        },
       });
     }
   }
 
   const tools = host.buildTools();
   readiness?.finalize(tools);
-  // Every spec exits the loop via exactly one path: success (→ spawned) or the
-  // catch (→ failed), so `spawned.length + failed.length === specs.length`;
-  // `ok` holds when nothing failed.
-  const report: IntegrationBootReport = {
-    ok: failed.length === 0,
-    declaredConnections: specs.length,
-    adapter: adapter.id,
-    spawned,
-    failed,
-    breadcrumbs,
-  };
   return {
     host,
     tools,
     spawned,
     failed,
-    report,
     shutdown: async () => {
       await host.dispose().catch((err) => {
         logger.debug("integration host dispose failed", {
@@ -1511,7 +1384,7 @@ export async function runConnectOnce(
   try {
     // Per-run CA — connect-login ALWAYS needs the MITM (the login secret is
     // substituted proxy-side; there is no plaintext-arg path), so unlike
-    // `bootIntegrations` we let a CA failure throw rather than degrade.
+    // `bootIntegrations` we let a CA failure abort the whole call.
     const ca = await prepareRunCa(runId, "afps-ca-connect-");
     runCaCertHostPath = ca.certHostPath;
     runCaMinter = ca.minter;
@@ -1533,9 +1406,9 @@ export async function runConnectOnce(
       ),
     });
 
-    // Same spawn→connect→register pipeline the agent-run path uses, with `wantsMitm` forced on;
-    // the host's tools are never served (a connect run has no agent).
-    const { wrapped, mitmSource } = await startLocalIntegration({
+    // Same spawn→connect→register pipeline the agent-run path uses, always with a MITM; the
+    // host's tools are never served (a connect run has no agent).
+    const { wrapped } = await startLocalIntegration({
       // connect-run never reaches an agent — the integration spawns only
       // long enough to mint a session, so workspace exposure is a
       // non-goal. Strip any `workspaceMount` the resolver attached so the
@@ -1547,25 +1420,18 @@ export async function runConnectOnce(
       adapter,
       adapterCtx,
       bundleFetchOpts,
-      source,
-      ca,
+      mitm: { ca, source },
       // Always pass null to keep the connect-run path workspace-free
       // regardless of the sandbox backend's env.
       workspaceHandle: null,
       // connect-run always mounts the MITM listener (it provides egress too),
       // so the plain-egress fallback never applies here.
-      wantsMitm: true,
       logLabel: "connect-run",
       journal: null,
       clients,
       mitmListeners,
     });
     const { allocatedNs } = await registerLocalIntegration(host, spec, wrapped);
-    if (!mitmSource) {
-      // Unreachable: wantsMitm=true + ca!=null always builds the source. Guard
-      // narrows the type and fails loudly if that invariant ever breaks.
-      throw new Error("runConnectOnce: MITM source was not created");
-    }
 
     // Run the login tool ONCE and capture the bundle. The secret in
     // `cl.inputs` is substituted proxy-side by the MITM source.
@@ -1575,7 +1441,7 @@ export async function runConnectOnce(
       toolName: cl.toolName,
       ...(cl.produces ? { produces: cl.produces } : {}),
       inputs: cl.inputs,
-      source: mitmSource,
+      source,
       authKey: cl.authKey,
       authType: cl.authType,
       authorizedUris: cl.authorizedUris,

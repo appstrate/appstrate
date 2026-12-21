@@ -81,7 +81,8 @@ async function bootWith(
     await result.shutdown();
     return {
       toolNames,
-      report: result.report,
+      spawned: result.spawned,
+      failed: result.failed,
       entry: readiness.report().integrations[0]!,
       results,
     };
@@ -130,10 +131,9 @@ for await (const line of console) {
     } as unknown as IntegrationSpawnSpec;
     const runnerExec = await installPassthroughRunnerExec();
     try {
-      const { report, toolNames } = await bootWith(spec, serve);
-      expect(report.ok).toBe(false);
-      expect(report.spawned).toHaveLength(0);
-      expect(report.failed).toEqual([
+      const { spawned, failed, toolNames } = await bootWith(spec, serve);
+      expect(spawned).toHaveLength(0);
+      expect(failed).toEqual([
         expect.objectContaining({
           integrationId: "@vendor/flood",
           error: expect.stringContaining("tools/list holds more than 1000 tools"),
@@ -166,9 +166,9 @@ describe("bootIntegrations — every listed tool is reported", () => {
   });
 
   it("a runner advertising none is ready with none", async () => {
-    const { entry, report } = await bootTools([]);
+    const { entry, failed } = await bootTools([]);
     expect(entry).toMatchObject({ state: "ready", tools: [] });
-    expect(report.ok).toBe(true);
+    expect(failed).toEqual([]);
   });
 });
 
@@ -281,12 +281,12 @@ for await (const line of console) {
 
   it("a server whose one descriptor is 2 MiB: its listing is past the message cap, and the integration fails at once", async () => {
     const started = Date.now();
-    const { entry, report } = await bootListing(
+    const { entry, failed } = await bootListing(
       `[{ name: "huge", inputSchema: { type: "object" }, icons: [{ src: "data:image/png;base64," + "A".repeat(2 * 1024 * 1024) }] }]`,
     );
     expect(entry.state).toBe("failed");
     expect(entry.error).toContain("message cap");
-    expect(report.failed).toHaveLength(1);
+    expect(failed).toHaveLength(1);
     expect(Date.now() - started).toBeLessThan(15_000);
     expect(withinBound(entry)).toBe(true);
   });

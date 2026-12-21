@@ -33,6 +33,7 @@ import {
   useChatHarness,
   userText,
 } from "./chat-stream-harness.ts";
+import { TURN } from "./turn-fixture.ts";
 
 describe("the skills of a turn", () => {
   const h = useChatHarness();
@@ -460,7 +461,7 @@ describe("the skills of a turn", () => {
           largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
           ...platformMcp,
           signal: new AbortController().signal,
-          turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0 },
+          turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0, turn: TURN },
           fileDelivery: { image: true, pdf: true },
         });
         const registered: Array<{

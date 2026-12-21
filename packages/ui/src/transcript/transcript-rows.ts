@@ -588,8 +588,8 @@ export function stepText(
   t: TranscriptTranslate,
 ): { label: string; detail?: string } {
   const data = asRecordOrNull(step.data) ?? {};
-  // A nudge before the deadline carries its `fraction`; the chat's closing notice of a turn the
-  // deadline cut carries `deadline_ms` alone.
+  // A nudge before the deadline carries its `fraction` and says its own message; the chat's record
+  // of a turn the deadline cut carries `deadline_ms`, and is worded here.
   const deadlineCut =
     step.type === "deadline" && data.deadline_ms !== undefined && data.fraction === undefined;
   const ended = endedRuns(step);
@@ -622,7 +622,13 @@ export function stepText(
       detail = undefined;
       break;
     default:
-      detail = ended ? endedRunsText(ended, t) : (stringOf(data.message) ?? stringOf(data.code));
+      detail = deadlineCut
+        ? t("transcript.step.deadline_cut.detail", {
+            minutes: Math.max(1, Math.round(Number(data.deadline_ms) / 60_000)),
+          })
+        : ended
+          ? endedRunsText(ended, t)
+          : (stringOf(data.message) ?? stringOf(data.code));
   }
   return detail ? { label, detail } : { label };
 }

@@ -16,11 +16,5 @@ export function ModelTestResult({ result }: { result: TestResult }) {
       <span className="text-destructive text-sm">{t("models.credentialUnavailableHint")}</span>
     );
   }
-  return (
-    <TestResultSpan
-      result={result}
-      successKey="models.testSuccess"
-      failedKey="credentials.testFailed"
-    />
-  );
+  return <TestResultSpan result={result} successKey="models.testSuccess" />;
 }

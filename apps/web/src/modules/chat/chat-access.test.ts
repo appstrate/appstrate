@@ -21,7 +21,7 @@ import {
 import { spacePackagePermission } from "@appstrate/core/permissions";
 import type { SpaceGrant } from "../../lib/package-permissions.ts";
 
-/** The grant `maySetPackageActive` reads for an integration in a team space. */
+/** The grant `mayActivatePackage` reads for an integration in a team space. */
 const INTEGRATION_ACTIVATE_PERMISSION = spacePackagePermission("integration", "activate");
 
 /**

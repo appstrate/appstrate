@@ -68,17 +68,3 @@ export function resolveTurnClosure(input: {
     deadlineReached,
   };
 }
-
-/**
- * User-facing notice for a turn cut by the deadline (French — this product's UI
- * language). Says what happened, that launched runs survive the turn, and how
- * to pick their results back up.
- */
-export function turnDeadlineNoticeText(deadlineMs: number): string {
-  const minutes = Math.max(1, Math.round(deadlineMs / 60_000));
-  return (
-    `⏱️ Ce tour a atteint sa limite de temps (${minutes} minutes) et a été interrompu ici.\n\n` +
-    `Les runs déjà lancés ne sont pas annulés : ils continuent de s'exécuter en arrière-plan. ` +
-    `Envoyez-moi un message pour que je récupère leurs résultats et reprenne le travail où il s'est arrêté.`
-  );
-}

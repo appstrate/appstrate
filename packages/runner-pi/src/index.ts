@@ -76,8 +76,6 @@ export { pickOperatorSidecarEnv, SIDECAR_OPERATOR_ENV_KEYS } from "./sidecar-ope
 // `SIDECAR_OPERATOR_ENV_KEYS` is read by the API boot warning on unread env keys
 // (`apps/api/src/lib/unread-env-keys.ts`), which needs every key the platform consumes.
 
-export { emitRuntimeReady } from "./runtime-ready.ts";
-
 // The one Pi session subscriber, whatever the surface (a run here, a chat turn).
 export {
   createTranscriptDriver,
@@ -138,3 +136,4 @@ export {
 export { createConcurrencyGate, type ConcurrencySlot } from "./concurrency-gate.ts";
 
 export type { ChildRunEnd, ChildRunPort, OpenRun } from "./child-runs.ts";
+export { untilAborted } from "./until-aborted.ts";

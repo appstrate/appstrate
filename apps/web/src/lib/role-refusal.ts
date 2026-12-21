@@ -11,7 +11,7 @@
 
 import type { TFunction } from "i18next";
 import { orgPath } from "./addresses";
-import { routeVerdict, ROUTE_ACCESS, type RoutePath } from "./route-access";
+import type { RoutePath } from "./route-access";
 
 /** The search parameter of « Mon accès » naming the space whose rights its modal shows. */
 export const MY_ACCESS_SPACE_PARAM = "spaceRights";
@@ -103,34 +103,3 @@ export function roleRefusalText(
 
 /** What an action needs of a space: a permission, or a route that opens there. */
 export type SpaceNeed = { permission: string } | { route: RoutePath };
-
-/** The permissions any of which meets `need`. */
-export function needPermissions(need: SpaceNeed): readonly string[] {
-  if ("permission" in need) return [need.permission];
-  const access = ROUTE_ACCESS[need.route];
-  return "anyOf" in access ? access.anyOf : [];
-}
-
-interface RefusingSpace {
-  id: string;
-  permissions: readonly string[];
-  shows_studio: boolean;
-  personal: boolean;
-}
-
-/**
- * Whether `space` refuses `need` by the reader's role alone: the deed's object is there (`among`,
- * when given) and the role does not meet the need — the permission is not held, or the route
- * exists in that space and the role does not open it. Any other cause is not the role's.
- */
-export function roleRefusesIn(
-  space: RefusingSpace,
-  need: SpaceNeed,
-  among: readonly string[] | undefined,
-  features: Readonly<Record<string, boolean | undefined>>,
-): boolean {
-  if (among && !among.includes(space.id)) return false;
-  const can = (permission: string) => space.permissions.includes(permission);
-  if ("permission" in need) return !can(need.permission);
-  return routeVerdict(need.route, can, space.shows_studio, features, space.personal) === "denied";
-}

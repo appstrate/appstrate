@@ -1174,9 +1174,8 @@ export async function materializeRunUploads(
     // got — a clear terminal beats a silently broken run. Route through the
     // canonical convergence point (`synthesiseFinalize` → `finalizeRun`) so the
     // terminal broadcast fires like any other terminal transition, instead
-    // of writing `runs.status` directly. The run has not launched its container
-    // yet (createRun already stamped the sink secret), so this is a clean failed
-    // finalize.
+    // of writing `runs.status` directly. The run's loop has not started yet, so
+    // this is a clean failed finalize.
     await synthesiseFinalize(runId, {
       status: "failed",
       error: { message: "Failed to persist input files" },

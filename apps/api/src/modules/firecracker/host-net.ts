@@ -127,7 +127,7 @@ export function buildNftScript(params: {
   // host, docker's DNAT (prerouting, dstnat priority) rewrites the
   // destination to the container ip:port BEFORE the forward hook runs, so a
   // plain `ip daddr` match never fires and the RFC1918 deny below kills the
-  // sink traffic. `ct original` sees the pre-DNAT destination in both the
+  // sidecar's platform calls. `ct original` sees the pre-DNAT destination in both the
   // DNAT and the plain-routed case. The loopback alias is local delivery
   // only, so it has the input copy alone.
   const platformForwardAccept =
@@ -164,7 +164,7 @@ export function buildNftScript(params: {
     `    iifname ${tap} oifname ${tap} drop`,
     ...platformForwardAccept,
     // The platform alias rides the input hook (it lives on lo), so this
-    // deny never blocks sink/API traffic — only routed egress. The remote
+    // deny never blocks the sidecar's platform calls — only routed egress. The remote
     // platform accept above beats it by rule order.
     ...(denySet.length > 0 ? [`    iifname ${tap} ip daddr { ${denySet} } drop`] : []),
     `    iifname ${tap} accept`,

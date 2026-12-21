@@ -256,13 +256,10 @@ function renderStep(
       };
     }
     case "runtime_ready": {
-      // The CLI's own step carries the boot time; the runner's carries its session setup.
       const boot = numberField(data, "total_to_ready_ms");
-      if (boot !== undefined)
-        return { stream: "stdout", text: arrow(`runtime ready in ${boot}ms`) };
-      const session = numberField(data, "session_setup_ms");
-      if (verbosity !== "verbose" || session === undefined) return null;
-      return { stream: "stdout", text: dim(arrow(`session ready in ${session}ms`)) };
+      return boot === undefined
+        ? null
+        : { stream: "stdout", text: arrow(`runtime ready in ${boot}ms`) };
     }
     case "run_launched": {
       const runId = stringField(data, "runId");

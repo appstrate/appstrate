@@ -403,7 +403,7 @@ app.route("/oauth", createOAuthClientMetadataRouter());
 // Welcome route (authenticated, cookie-based — org context not required)
 app.route("/api", welcomeRouter);
 
-// Internal routes (container-to-host, auth via run token — no JWT)
+// Internal routes (sidecar to platform, auth via run token — no JWT)
 const internalRouter = createInternalRouter();
 app.route("/internal", internalRouter);
 // A platform run's own inference, metered by the llm-proxy (auth via run token).

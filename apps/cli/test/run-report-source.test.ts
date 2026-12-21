@@ -10,7 +10,6 @@
  *                  the bundle bytes.
  *   - `registry` → `{ kind: "registry", packageId, source, spec?, integrity? }`
  *                  with no manifest/prompt — server reads its own copy.
- *   - On a 400 from an old server, the CLI falls back to inline once.
  *
  * Stubs `fetch` for this module via `globalThis.fetch` (the report module
  * doesn't accept a fetchImpl injection — that's a deliberate boundary
@@ -29,6 +28,7 @@ import {
   _resolveReportSessionForTesting as resolveReportSession,
   type RunCommandOptions,
 } from "../src/commands/run.ts";
+import { CLI_VERSION } from "../src/lib/version.ts";
 import type { Bundle } from "@appstrate/afps-runtime/bundle";
 import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION } from "@appstrate/afps-runtime/events";
 import type { LocalResolverInputs } from "../src/commands/run/resolver.ts";
@@ -50,6 +50,8 @@ const SUCCESS_BODY = {
   id: "run_test_1234567890",
   url: "https://app.example.com/api/runs/run_test/events",
   finalize_url: "https://app.example.com/api/runs/run_test/events/finalize",
+  mcp_url: "https://app.example.com/api/runs/run_test/mcp",
+  heartbeat_url: "https://app.example.com/api/runs/run_test/events/heartbeat",
   secret: "ZWZmZWN0aXZlbHkgYW55dGhpbmc=",
   expiresAt: "2099-01-01T00:00:00Z",
 };
@@ -168,6 +170,34 @@ describe("startReportSession — source discrimination", () => {
       );
     });
   }
+
+  for (const [field, endpoint] of [
+    ["mcp_url", "mcp"],
+    ["heartbeat_url", "heartbeat"],
+  ] as const) {
+    it(`refuses a registration that announces no ${field}`, async () => {
+      stub.restore();
+      stub = installStubFetch(() => ok({ ...SUCCESS_BODY, [field]: undefined }));
+      await expect(
+        startReportSession(
+          { kind: "inline", bundle: makeBundle() },
+          REPORT_CTX,
+          { mode: "true", fallback: "abort" },
+          SNAPSHOT,
+        ),
+      ).rejects.toThrow(`Invalid ${endpoint} service URL`);
+    });
+  }
+
+  it("records the CLI's own version on the run", async () => {
+    await resolveReportSession(
+      { bundle: "./agent.afps", report: "true", json: true },
+      makeBundle(),
+      { kind: "path", path: "./agent.afps", label: "./agent.afps" },
+      REPORT_CTX,
+    );
+    expect(stub.calls[0]!.body.contextSnapshot).toMatchObject({ cliVersion: CLI_VERSION });
+  });
 
   it("states the runner protocol it speaks on the launch", async () => {
     await startReportSession(

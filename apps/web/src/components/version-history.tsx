@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Badge } from "@appstrate/ui/components/badge";
 import { Link } from "react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -46,7 +45,6 @@ export function VersionHistory({
   const { data: versions, isLoading, error } = usePackageVersions(type, packageId);
   const list = useLocalListParams();
   const { search } = list;
-  const states = list.values("status", ["published", "yanked"] as const);
   const restoreVersion = useRestoreVersion(type, packageId);
   const sheet = useSheetPath();
   const deleteVersion = useDeleteVersion(type, packageId);
@@ -57,28 +55,12 @@ export function VersionHistory({
   } | null>(null);
   const restoring = confirmState?.type === "restore";
 
-  const rows = (versions ?? []).filter(
-    (version) =>
-      matchesSearch(search, [version.version]) &&
-      (states.length === 0 || states.includes(version.yanked ? "yanked" : "published")),
-  );
+  const rows = (versions ?? []).filter((version) => matchesSearch(search, [version.version]));
 
   return (
     <>
       <ListToolbar
         search={{ value: search, onChange: list.setSearch, placeholder: t("version.search") }}
-        filters={[
-          {
-            id: "status",
-            label: t("version.status"),
-            values: states,
-            options: [
-              { value: "published", label: t("version.published") },
-              { value: "yanked", label: t("version.yanked") },
-            ],
-            onChange: list.setValues("status"),
-          },
-        ]}
         onReset={list.reset}
       />
       <DataTable
@@ -89,7 +71,7 @@ export function VersionHistory({
         isLoading={isLoading}
         failure={error}
         empty={
-          search || states.length ? (
+          search ? (
             <NoMatchState message={t("version.noMatch")} onReset={list.reset} />
           ) : (
             <EmptyState icon={History} message={t("version.noVersions")} compact>
@@ -124,17 +106,6 @@ export function VersionHistory({
             elastic: true,
             align: "end",
             cell: (version) => <CellDate value={version.createdAt} />,
-          },
-          {
-            id: "status",
-            header: t("version.status"),
-            width: 100,
-            elastic: true,
-            cell: (version) => (
-              <Badge variant={version.yanked ? "warning" : "secondary"}>
-                {t(version.yanked ? "version.yanked" : "version.published")}
-              </Badge>
-            ),
           },
           ...(onCompare || canRestore || canDelete
             ? [

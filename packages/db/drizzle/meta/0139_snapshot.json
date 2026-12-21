@@ -1,5 +1,5 @@
 {
-  "id": "8658846b-e5b0-4ce7-948f-0270b41b6537",
+  "id": "ce5bd3f1-4529-4fba-8c26-448bde071115",
   "prevId": "40149e10-643e-4fbe-a2d7-a4d0a7ee70de",
   "version": "7",
   "dialect": "postgresql",
@@ -4793,12 +4793,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "root_run_id": {
-          "name": "root_run_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "metadata": {
           "name": "metadata",
           "type": "jsonb",
@@ -5146,28 +5140,6 @@
           "method": "btree",
           "with": {}
         },
-        "idx_runs_root_run_status": {
-          "name": "idx_runs_root_run_status",
-          "columns": [
-            {
-              "expression": "root_run_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"runs\".\"root_run_id\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "idx_runs_org_id": {
           "name": "idx_runs_org_id",
           "columns": [
@@ -5231,7 +5203,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"runs\".\"sink_closed_at\" IS NULL AND \"runs\".\"sink_expires_at\" IS NOT NULL",
+          "where": "\"runs\".\"sink_closed_at\" IS NULL AND \"runs\".\"status\" IN ('pending', 'running')",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5340,15 +5312,6 @@
           "tableFrom": "runs",
           "tableTo": "runs",
           "columnsFrom": ["origin_run_id", "org_id"],
-          "columnsTo": ["id", "org_id"],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "runs_root_run_id_org_id_fk": {
-          "name": "runs_root_run_id_org_id_fk",
-          "tableFrom": "runs",
-          "tableTo": "runs",
-          "columnsFrom": ["root_run_id", "org_id"],
           "columnsTo": ["id", "org_id"],
           "onDelete": "set null",
           "onUpdate": "no action"

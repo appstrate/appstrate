@@ -29,7 +29,8 @@ import { _resetChatEnvForTests } from "../src/env.ts";
 import { drainTurns } from "../src/inflight.ts";
 import { acquirePiChatSlot, type PiChatSlot } from "../src/pi-chat/concurrency.ts";
 import { RUNS_ENDED_REASON, TURN_WAIT_MS } from "../src/run-reconcile.ts";
-import { stopTurn } from "../src/stop-registry.ts";
+import { parseTurnEnd } from "../src/ui/turn-end.ts";
+import { abortTurn } from "../../../apps/api/src/services/run-tracker.ts";
 import { STALE_MARKER_MIN_AGE_MS } from "../src/turn-claim.ts";
 import { withWakeBearer } from "../src/wake-auth.ts";
 import {
@@ -91,7 +92,7 @@ async function settle() {
 }
 
 const notices = (entries: readonly TranscriptEntry[]) =>
-  entries.filter((entry) => entry.kind === "message" && JSON.stringify(entry).includes("📦"));
+  entries.filter((entry) => entry.kind === "step" && parseTurnEnd(entry.data).runNotice);
 
 const wakes = (entries: readonly TranscriptEntry[]) =>
   entries.filter((entry) => entry.kind === "step" && entry.type === "reprompt");
@@ -443,7 +444,7 @@ describe("a run's end while a turn generates", () => {
     await h.postChat(SESSION, undefined, engine, { dispatch: withRuns });
     await entered;
     await end(run.id);
-    stopTurn((await h.sessionRow(SESSION))!.activeStreamId!);
+    abortTurn((await h.sessionRow(SESSION))!.activeStreamId!);
     open();
     await settle();
     expect(calls).toHaveLength(1);
@@ -475,7 +476,7 @@ describe("a woken turn is a turn like another", () => {
     expect(refused.status).toBe(409);
     expect(asRecordOrNull(await refused.json())?.code).toBe("chat_turn_in_flight");
 
-    expect(stopTurn((await h.sessionRow(SESSION))!.activeStreamId!)).toBe(true);
+    abortTurn((await h.sessionRow(SESSION))!.activeStreamId!);
     open();
     await waking;
     expect(calls).toHaveLength(1);

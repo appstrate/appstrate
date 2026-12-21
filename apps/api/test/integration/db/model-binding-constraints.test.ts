@@ -34,15 +34,22 @@ async function refusal(promise: Promise<unknown>): Promise<string> {
 }
 
 let ctx: TestContext;
+let configId: string;
 let credentialId: string;
 
 beforeEach(async () => {
   await truncateAll();
   ctx = await createTestContext({ orgSlug: "modelbinding" });
+  const [config] = await db
+    .insert(modelConfigs)
+    .values({ orgId: ctx.orgId, providerId: "openai", label: "OpenAI" })
+    .returning({ id: modelConfigs.id });
+  configId = config!.id;
   const [credential] = await db
     .insert(modelProviderCredentials)
     .values({
       orgId: ctx.orgId,
+      configId,
       label: "OpenAI",
       providerId: "openai",
       credentialsEncrypted: "v1:k1:opaque",
@@ -53,16 +60,6 @@ beforeEach(async () => {
 });
 
 describe("org_models — one model id per configuration", () => {
-  let configId: string;
-
-  beforeEach(async () => {
-    const [row] = await db
-      .insert(modelConfigs)
-      .values({ orgId: ctx.orgId, providerId: "openai", label: "OpenAI" })
-      .returning({ id: modelConfigs.id });
-    configId = row!.id;
-  });
-
   const model = (fields: { aliased?: boolean; configId?: string } = {}) =>
     db
       .insert(orgModels)
@@ -89,12 +86,8 @@ describe("org_models — one model id per configuration", () => {
     await model({ configId: other!.id });
   });
 
-  it("deletes a configuration's models and connections with it, and lets a connection go alone", async () => {
+  it("deletes a configuration's models with it, and lets a connection go alone", async () => {
     const [row] = await model();
-    await db
-      .update(modelProviderCredentials)
-      .set({ configId })
-      .where(eq(modelProviderCredentials.id, credentialId));
 
     // A connection is deleted without its models.
     await db.delete(modelProviderCredentials).where(eq(modelProviderCredentials.id, credentialId));

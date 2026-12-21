@@ -6,8 +6,7 @@
  * Unsigned decode + unsigned encode of the standard
  * `<header>.<payload>.<signature>` three-segment shape. Used by OAuth
  * model-provider modules that need to extract identity claims from
- * provider-issued access tokens or build SDK-compatible placeholder
- * tokens that the in-container LLM client can parse.
+ * provider-issued access tokens.
  *
  * Does NOT verify signatures — the runtime trusts that the OAuth dance
  * produced the token; downstream upstream backends verify server-side.

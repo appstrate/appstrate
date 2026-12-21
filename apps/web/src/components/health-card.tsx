@@ -5,19 +5,10 @@ import { Activity, CircleX, TriangleAlert } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import { Link, type To } from "react-router";
 
-export function HealthIssueBadge({
-  children,
-  blocking = false,
-  className,
-}: {
-  children: ReactNode;
-  blocking?: boolean;
-  className?: string;
-}) {
-  const Icon = blocking ? CircleX : TriangleAlert;
+export function HealthIssueBadge({ children }: { children: ReactNode }) {
   return (
-    <Badge variant={blocking ? "failed" : "warning"} className={cn("gap-1", className)}>
-      <Icon className="size-3" aria-hidden />
+    <Badge variant="warning" className="gap-1">
+      <TriangleAlert className="size-3" aria-hidden />
       {children}
     </Badge>
   );

@@ -15,7 +15,7 @@ import { RenameBody } from "../rename-modal.tsx";
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-const body = (props: { label?: string; placeholder?: string } = {}) =>
+const body = (props: { placeholder?: string } = {}) =>
   render(
     <RenameBody
       value="Perso"
@@ -33,9 +33,8 @@ describe("RenameBody", () => {
     expect(html).toContain(commonFr["rename.field"]);
   });
 
-  it("takes the caller's label and placeholder, with Cancel and Save", () => {
-    const html = body({ label: "Surnom", placeholder: "Ex : Boulot" });
-    expect(html).toContain("Surnom");
+  it("takes the caller's placeholder, with Cancel and Save", () => {
+    const html = body({ placeholder: "Ex : Boulot" });
     expect(html).toContain('placeholder="Ex : Boulot"');
     expect(html).toContain(commonFr["btn.cancel"]);
     expect(html).toContain(commonFr["btn.save"]);

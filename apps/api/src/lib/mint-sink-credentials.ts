@@ -15,8 +15,6 @@ export interface SinkCredentials {
   finalize_url: string;
   mcp_url: string;
   heartbeat_url: string;
-  workspace_url: string;
-  files_url: string;
   /** Plaintext run secret — returned once, never retrievable. */
   secret: string;
   /** ISO-8601. */
@@ -24,7 +22,7 @@ export interface SinkCredentials {
 }
 
 /**
- * Derive the sink URLs + a fresh ephemeral secret for one run. The
+ * Derive the sink URLs + a fresh ephemeral secret for one remote run. The
  * caller encrypts `secret` at rest (via `@appstrate/connect.encrypt`)
  * before persisting; only the plaintext returned here is ever handed
  * back to the CLI.
@@ -47,8 +45,6 @@ export function mintSinkCredentials(input: {
     finalize_url: `${runUrl}/events/finalize`,
     mcp_url: `${runUrl}/mcp`,
     heartbeat_url: `${runUrl}/events/heartbeat`,
-    workspace_url: `${runUrl}/workspace`,
-    files_url: `${runUrl}/files`,
     secret,
     expiresAt,
   };

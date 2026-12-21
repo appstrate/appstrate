@@ -16,6 +16,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import type { AttachmentAdapter, PendingAttachment } from "@assistant-ui/react";
 import { createChatAttachmentAdapter } from "../src/ui/attachment-adapter.ts";
 import type { AttachTarget, AttachUnavailable, UploadFile } from "../src/ui/runtime-context.ts";
 
@@ -27,6 +28,13 @@ function adapterOver(
 ) {
   // The translator echoes the KEY the adapter picked.
   return createChatAttachmentAdapter({ upload, t: (key) => key, attachTarget });
+}
+
+/** The note, added to the composer: the adapter answers one pending attachment, never a stream. */
+async function pendingNote(adapter: AttachmentAdapter): Promise<PendingAttachment> {
+  const pending = await adapter.add({ file: NOTE() });
+  if (Symbol.asyncIterator in pending) throw new Error("expected one pending attachment");
+  return pending;
 }
 
 /** An uploader recording the space of each upload. */
@@ -44,14 +52,14 @@ function recordingUpload(): { upload: UploadFile; uploads: string[] } {
 /** `err` thrown by the host uploader, for a file added in a space. */
 async function sendRejectedWith(err: unknown) {
   const adapter = adapterOver(() => Promise.reject(err));
-  return adapter.send(await adapter.add({ file: NOTE() }));
+  return adapter.send(await pendingNote(adapter));
 }
 
 describe("chat attachment adapter — the space of an upload", () => {
   it("stages a file into the personal space", async () => {
     const { upload, uploads } = recordingUpload();
     const adapter = adapterOver(upload);
-    const sent = await adapter.send(await adapter.add({ file: NOTE() }));
+    const sent = await adapter.send(await pendingNote(adapter));
     expect(uploads).toEqual(["spc_me"]);
     expect(sent.content).toMatchObject([{ type: "file", data: "upload://upl_1" }]);
   });
@@ -61,8 +69,8 @@ describe("chat attachment adapter — the space of an upload", () => {
     // not a reason to ask or to refuse: the adapter knows no other space.
     const { upload, uploads } = recordingUpload();
     const adapter = adapterOver(upload);
-    await adapter.send(await adapter.add({ file: NOTE() }));
-    await adapter.send(await adapter.add({ file: NOTE() }));
+    await adapter.send(await pendingNote(adapter));
+    await adapter.send(await pendingNote(adapter));
     expect(uploads).toEqual(["spc_me", "spc_me"]);
   });
 
@@ -70,9 +78,9 @@ describe("chat attachment adapter — the space of an upload", () => {
     const { upload, uploads } = recordingUpload();
     let target: AttachTarget = { unavailable: "loading" };
     const adapter = adapterOver(upload, () => target);
-    await expect(adapter.add({ file: NOTE() })).rejects.toThrow("composer.attachUnavailable");
+    await expect(pendingNote(adapter)).rejects.toThrow("composer.attachUnavailable");
     target = { spaceId: "spc_me" };
-    const pending = await adapter.add({ file: NOTE() });
+    const pending = await pendingNote(adapter);
     target = { unavailable: "loading" };
     await expect(adapter.send(pending)).rejects.toThrow("composer.attachUnavailable");
     expect(uploads).toEqual([]);
@@ -90,7 +98,7 @@ describe("chat attachment adapter — no personal space", () => {
       const adapter = adapterOver(recordingUpload().upload, () => ({
         unavailable: reason as AttachUnavailable,
       }));
-      await expect(adapter.add({ file: NOTE() })).rejects.toThrow(message);
+      await expect(pendingNote(adapter)).rejects.toThrow(message);
     }
   });
 });

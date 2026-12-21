@@ -23,6 +23,11 @@ function recordingSetTimeout(delays: number[], real: typeof setTimeout): typeof 
   }) as typeof setTimeout;
 }
 
+/** Bun's `typeof fetch` carries `preconnect`. */
+function stubFetch(answer: () => Promise<Response>): typeof fetch {
+  return Object.assign(answer, { preconnect: fetch.preconnect });
+}
+
 describe("sleepUnlessAborted", () => {
   it("leaves no abort listener behind once the delay elapsed", async () => {
     const controller = new AbortController();
@@ -137,7 +142,7 @@ describe("followSseStream", () => {
           onRefused: () => seen.push("refused"),
           onRetry: () => seen.push("retry"),
         },
-        async () => (fetches++, answer),
+        stubFetch(async () => (fetches++, answer)),
       );
       expect([fetches, seen]).toEqual([1, ["rejected", "refused"]]);
     }
@@ -163,7 +168,7 @@ describe("followSseStream", () => {
             if (opens.length === 2) controller.abort();
           },
         },
-        async () => answers.shift()!,
+        stubFetch(async () => answers.shift()!),
       ),
     );
     expect(opens).toEqual([false, true]);
@@ -182,13 +187,13 @@ describe("followSseStream", () => {
         "/stream",
         controller.signal,
         { onFrame: ({ event }) => frames.push(event), onClose: () => closes++ },
-        async () => {
+        stubFetch(async () => {
           // A second fetch would be a reconnection: it ends the test instead of hanging it.
           if (++fetches > 1) controller.abort();
           return eventStream(
             "event: entry\ndata: {}\n\nevent: end\ndata: \n\nevent: entry\ndata: {}\n\n",
           );
-        },
+        }),
       ),
     );
     expect(fetches).toBe(1);
@@ -201,11 +206,16 @@ describe("followSseStream", () => {
     const controller = new AbortController();
     let fetches = 0;
     await recordingWaits(() =>
-      followSseStream("/stream", controller.signal, { onFrame: () => {} }, async () => {
-        if (++fetches === 3) controller.abort();
-        if (fetches === 1) throw new TypeError("network");
-        return new Response(null, { status: 503 });
-      }),
+      followSseStream(
+        "/stream",
+        controller.signal,
+        { onFrame: () => {} },
+        stubFetch(async () => {
+          if (++fetches === 3) controller.abort();
+          if (fetches === 1) throw new TypeError("network");
+          return new Response(null, { status: 503 });
+        }),
+      ),
     );
     expect(fetches).toBe(3);
   });

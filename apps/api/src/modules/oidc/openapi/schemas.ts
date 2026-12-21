@@ -49,8 +49,8 @@ const oauthClientObject: Record<string, unknown> = {
       type: "array",
       items: { $ref: "#/components/schemas/SpaceAssignment" },
     },
-    createdAt: { type: ["string", "null"] },
-    updatedAt: { type: ["string", "null"] },
+    createdAt: { type: ["string", "null"], format: "date-time" },
+    updatedAt: { type: ["string", "null"], format: "date-time" },
   },
 };
 

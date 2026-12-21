@@ -76,10 +76,12 @@ paced `--min-interval` ms apart (3500; 3000 at least).
 
 ## Metrics
 
-Client side, ms after the request: `headers`, `firstVisible` (first reasoning or
-text delta), `firstText`, `end`. Joined from the platform's own logs:
+Client side, ms after the request: `headers` (the `202`: message stored),
+`firstVisible` (first reasoning or text on the conversation's live transcript,
+which the client opens after the `202`), `firstText`, `end` (the turn's
+`turn_end`). Joined from the platform's own logs:
 `preamble`, `phaseA`, `phaseB`, `claimTurn` (`chat preamble`), `mcpHandshake`,
-`construction`, `firstModelEvent` (`chat turn construction`), `llmProxyTtfb`
+`construction`, `firstDelta` (`chat turn construction`), `llmProxyTtfb`
 (`llm-proxy call`). From the mock: `toUpstream` (platform time before the model
 is even asked) and `relay` (upstream token → client).
 

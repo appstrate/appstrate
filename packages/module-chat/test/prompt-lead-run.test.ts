@@ -64,8 +64,8 @@ describe("the prompt's lead-run example", () => {
       {
         origin: "http://localhost",
         headers: authHeaders(ctx),
-        fetch: (async (input: RequestInfo | URL, init?: RequestInit) =>
-          app.request(new Request(input, init))) as typeof fetch,
+        fetch: (async (input: string | URL | Request, init?: RequestInit) =>
+          app.request(new Request(input as Request, init))) as typeof fetch,
       },
     );
 

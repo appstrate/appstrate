@@ -15,6 +15,7 @@
  * Failures are worded as HTTP answers (`502 …`, `504 …`): Pi's retry policy reads only the text.
  */
 
+import type { ModelRequestAuth, ModelStreamBounds } from "@appstrate/core/chat-contract";
 import { ZERO_MODEL_COST } from "./model-compat.ts";
 import {
   createAssistantMessageEventStream,
@@ -25,22 +26,14 @@ import {
   type ModelRuntime,
   type Transport,
 } from "./pi-sdk.ts";
+import { untilAborted } from "./until-aborted.ts";
 
 /**
- * The transport of a platform run's model requests: HTTP, which the injected transport and bounds
+ * The transport of a hosted loop's model requests: HTTP, which the injected transport and bounds
  * of {@link routeModelRequests} see. Pi's `"auto"` would open a
  * WebSocket first for some providers (`openai-codex-responses`), past both.
  */
 export const PLATFORM_MODEL_TRANSPORT: Transport = "sse";
-
-export interface ModelRequestAuth {
-  /** The credential for the next request. */
-  current(): Promise<string>;
-  /** A new credential, after the provider refused the last one with HTTP 401. */
-  renewed(): Promise<string>;
-  /** Whether a failure of {@link current} or {@link renewed} means the credential is dead. */
-  isDead(error: unknown): boolean;
-}
 
 /** A subscription token as the platform's token endpoint answers it. */
 export interface ModelToken {
@@ -131,13 +124,6 @@ export function tokenRequestAuth(source: {
   };
 }
 
-export interface ModelStreamBounds {
-  /** From the request to the provider's response headers. */
-  firstResponseMs: number;
-  /** Between two chunks of the provider's response body. */
-  idleMs: number;
-}
-
 export interface ModelRequestRoute {
   /** Transport of every request. Absent: the global `fetch`. */
   fetch?: typeof fetch;
@@ -152,26 +138,6 @@ const DEAD = "401 OAuth connection needs reconnection";
 const ABORTED = "Request was aborted";
 const noResponse = (ms: number) => `502 LLM request failed: no response within ${ms}ms`;
 const silent = (ms: number) => `504 LLM stream idle for ${ms}ms`;
-
-/** Settles as `pending`, or rejects with {@link ABORTED} as soon as `signal` fires. */
-function untilAborted<T>(pending: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (!signal) return pending;
-  if (signal.aborted) return Promise.reject(new Error(ABORTED));
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new Error(ABORTED));
-    signal.addEventListener("abort", onAbort, { once: true });
-    pending.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (err: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(err);
-      },
-    );
-  });
-}
 
 /** `transport`, telling `chunk` of its response's headers and of each chunk of its body. */
 function counting(transport: typeof fetch, chunk: () => void): typeof fetch {

@@ -42,11 +42,11 @@ export interface RunResult {
   cost?: number;
   /**
    * Terminal summary of the end-of-run `outputs/` sweep — how many deliverables
-   * the container published and which were LOST (upload abandoned after retries,
-   * or dropped for exceeding the per-file cap). Stamped by the runtime onto the
-   * finalize payload so the platform can persist it on the run row and surface a
-   * "partial deliverables" warning. Absent for older containers that predate the
-   * summary; `status === "partial"` iff `failed` is non-empty. Independent of the
+   * the run published and which were LOST (upload abandoned after retries,
+   * or dropped for exceeding the per-file cap). Set by a host that sweeps
+   * `outputs/` itself, which persists it on the run row and surfaces a
+   * "partial deliverables" warning. Absent when the run had no workspace to
+   * sweep; `status === "partial"` iff `failed` is non-empty. Independent of the
    * run's terminal success/failure — a successful run can still lose an artifact.
    */
   artifacts?: RunArtifactsSummary;
@@ -61,11 +61,11 @@ export interface TerminalRunResult extends RunResult {
 }
 
 /**
- * Snake-case terminal artifacts summary carried on {@link RunResult.artifacts}
- * and the finalize wire. `status` is `"partial"` exactly when `failed` is
- * non-empty. `published` counts the deliverables the sweep stored; `failed`
- * lists the ones it could NOT (each with the file name and a stable failure
- * `code` — e.g. `"file_too_large"`, `"upload_failed"`).
+ * Snake-case terminal artifacts summary carried on {@link RunResult.artifacts}.
+ * `status` is `"partial"` exactly when `failed` is non-empty. `published` counts
+ * the deliverables the sweep stored; `failed` lists the ones it could NOT (each
+ * with the file name and a stable failure `code` — e.g. `"file_too_large"`,
+ * `"upload_failed"`).
  */
 export interface RunArtifactsSummary {
   status: "complete" | "partial";

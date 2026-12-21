@@ -499,8 +499,7 @@ describe("GET /api/integrations/:packageId", () => {
     // byte-for-byte what such a row looks like in `packages.draft_manifest`.
     // Every read path re-parses through `integrationManifestSchema`, so the
     // row fails LOUDLY here instead of quietly rendering `BearerTOKEN`
-    // upstream. `scripts/migration/0005-afps-bare-auth-scheme-prefix.sql`
-    // moves those rows; this pins what happens until it is run.
+    // upstream.
     const stale = gmailManifest("@myorg/stale-prefix") as unknown as Record<string, unknown>;
     const auths = stale.auths as Record<string, { delivery: { http: { prefix: string } } }>;
     auths.api!.delivery.http.prefix = "Bearer";
@@ -511,8 +510,6 @@ describe("GET /api/integrations/:packageId", () => {
     });
     // 404, not 200: the route maps `invalid_manifest` onto "not found", so a
     // stale row presents as a missing integration rather than a bad prefix.
-    // Loud, but not self-explaining — which is exactly why 0005 is worth
-    // running rather than waiting for the failure to be diagnosed.
     expect(res.status).toBe(404);
   });
 
@@ -620,23 +617,6 @@ describe("activation goes through the spaces doors, for an integration like anyt
       .where(
         and(eq(spacePackages.spaceId, ctx.defaultSpaceId), eq(spacePackages.packageId, packageId)),
       );
-
-  it("answers 404 on the retired per-type routes", async () => {
-    // A retired name FAILS, it does not quietly keep working
-    // (`docs/NO_TRANSITIONAL_CODE.md` §1). Hono has no route left to match.
-    await seedIntegration(ctx.orgId, gmailManifest("@myorg/gmail"));
-    const activated = await app.request("/api/integrations/@myorg/gmail/activate", {
-      method: "POST",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: "{}",
-    });
-    expect(activated.status).toBe(404);
-    const deactivated = await app.request("/api/integrations/@myorg/gmail/deactivate", {
-      method: "DELETE",
-      headers: authHeaders(ctx),
-    });
-    expect(deactivated.status).toBe(404);
-  });
 
   it("activates and deactivates the integration in the current space", async () => {
     await seedIntegration(ctx.orgId, gmailManifest("@myorg/gmail"));
@@ -2109,17 +2089,11 @@ describe("PATCH/PUT/DELETE /api/integrations/:packageId/connections/:connectionI
     expect((await put({ all_team_spaces: false, space_ids: [spaceB] })).status).toBe(200);
     expect(await sharesOf(id)).toEqual([spaceB]);
 
-    // Strict, complete body; the retired axis door does not exist.
+    // Strict, complete body.
     expect((await put({ all_team_spaces: false })).status).toBe(400);
     expect(
       (await put({ all_team_spaces: false, space_ids: [], personal_spaces: "all" })).status,
     ).toBe(400);
-    const retired = await app.request(`/api/integrations/@myorg/gmail/connections/${id}/shares`, {
-      method: "PUT",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ all_team_spaces: true }),
-    });
-    expect(retired.status).toBeGreaterThanOrEqual(400);
   });
 
   it("the team axis stands alone: beside a space it is a 400, turned on it clears the shares, and no single space is added or withdrawn under it (409)", async () => {

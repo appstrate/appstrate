@@ -4,13 +4,17 @@ import { afterEach, describe, it, expect } from "bun:test";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
 import { ResultSchema } from "@modelcontextprotocol/core";
 import {
-  createInProcessPair,
   createMcpHttpClient,
   wrapClient,
   type AppstrateResourceProvider,
   type AppstrateSkillProvider,
 } from "../src/index.ts";
-import { forgetProtocolEras, handlerFetch, legacyMcpHandler } from "../src/testing.ts";
+import {
+  createInProcessPair,
+  forgetProtocolEras,
+  handlerFetch,
+  legacyMcpHandler,
+} from "../src/testing.ts";
 import { createServer } from "../src/server.ts";
 import type { SkillEntry } from "@appstrate/core/skill-uri";
 

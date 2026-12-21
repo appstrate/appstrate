@@ -16,13 +16,13 @@
 
 import { afterEach, describe, it, expect, jest } from "bun:test";
 import {
-  createInProcessPair,
   readToolIntegration,
   TOOL_INTEGRATION_META_KEY,
   wrapClient,
   type AppstrateRequestExtra,
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import { McpHost, normaliseNamespace } from "../mcp-host.ts";
 import { allocateMcpToolName } from "@appstrate/core/naming";
 

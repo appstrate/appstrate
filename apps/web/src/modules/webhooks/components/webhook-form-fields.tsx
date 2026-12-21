@@ -11,7 +11,7 @@ interface WebhookFormFieldsProps {
   onToggleEvent: (event: string) => void;
   payloadMode: "full" | "summary";
   onPayloadModeChange: (mode: "full" | "summary") => void;
-  idPrefix?: string;
+  idPrefix: string;
 }
 
 export function WebhookFormFields({
@@ -19,7 +19,7 @@ export function WebhookFormFields({
   onToggleEvent,
   payloadMode,
   onPayloadModeChange,
-  idPrefix = "",
+  idPrefix,
 }: WebhookFormFieldsProps) {
   const { t } = useTranslation("settings");
 

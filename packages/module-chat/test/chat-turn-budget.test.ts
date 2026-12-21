@@ -18,6 +18,7 @@ import {
 import type { StartRunStep } from "@appstrate/core/start-run-client";
 import { startRunStepsWithinTurnBudget } from "../src/run-budget.ts";
 import { withTurnBudgetNote } from "../src/pi-chat/mcp-tools.ts";
+import { TURN, blockText } from "./turn-fixture.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -117,14 +118,14 @@ describe("turn budget shown to the model (A5)", () => {
   it("appends to the model channel of a Pi tool result, leaving `details` as-is", () => {
     const result = withTurnBudgetNote(
       { content: [{ type: "text", text: '{"id":"run_1"}' }], details: { id: "run_1" } },
-      { deadlineAt: NOW + 90_000, stepCount: () => 5, now: () => NOW },
+      { deadlineAt: NOW + 90_000, stepCount: () => 5, turn: TURN, now: () => NOW },
     );
 
     // The original model-visible payload is preserved; the note is appended.
     expect(result.content).toHaveLength(2);
     expect(result.content[0]).toEqual({ type: "text", text: '{"id":"run_1"}' });
-    expect(result.content[1]?.text).toContain("1m30s left");
-    expect(result.content[1]?.text).toContain(`step 5/${CHAT_MAX_STEPS}`);
+    expect(blockText(result.content[1])).toContain("1m30s left");
+    expect(blockText(result.content[1])).toContain(`step 5/${CHAT_MAX_STEPS}`);
     // `details` keeps the pre-note payload. That protects no UI: the UI parses
     // `content` — the very channel the note is appended to — and nothing
     // currently reads `details`.

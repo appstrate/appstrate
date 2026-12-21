@@ -34,7 +34,7 @@ import { unwrapMcpResult } from "@appstrate/core/mcp-result";
  * shell's `artifactFailureCodeKey`). An unknown/absent status falls back to the
  * generic "finished" key, so a new status can never render a raw key.
  */
-export function runStatusLineKey(status: RunStatus | undefined): string {
+export function runStatusLineKey(status: string | undefined): string {
   switch (status) {
     case "success":
     case "failed":

@@ -2,13 +2,13 @@
 
 import { afterEach, describe, it, expect } from "bun:test";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
+import { createMcpHttpClient, wrapClient, type AppstratePromptProvider } from "../src/index.ts";
 import {
   createInProcessPair,
-  createMcpHttpClient,
-  wrapClient,
-  type AppstratePromptProvider,
-} from "../src/index.ts";
-import { forgetProtocolEras, handlerFetch, legacyMcpHandler } from "../src/testing.ts";
+  forgetProtocolEras,
+  handlerFetch,
+  legacyMcpHandler,
+} from "../src/testing.ts";
 
 const PROMPT = {
   name: "run-demo",

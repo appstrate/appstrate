@@ -41,8 +41,16 @@ import { NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
 
 let ctx: TestContext;
 
-const noticeOf = async (sessionId: string, turnId: string, orgId = ctx.orgId) => {
-  const noticesOf = async () => [{ turnId, text: "notice" }];
+const NOTICE = {
+  spaceId: "spc_1",
+  packageId: "@acme/writer",
+  status: "success",
+  files: [{ id: "file_report001", name: "report.html", size: 1 }],
+};
+
+/** Posts the notice of `runId`, whose turn is `run_notice_<runId>`. */
+const noticeOf = async (sessionId: string, runId: string, orgId = ctx.orgId) => {
+  const noticesOf = async () => [{ ...NOTICE, runId }];
   return (await persistNotices({ transcript: transcriptService, sessionId, orgId, noticesOf })) > 0;
 };
 
@@ -165,29 +173,24 @@ describe("persistNotices single-writer guard", () => {
   it("writes into an idle session", async () => {
     // Control: the guard must not be a blanket refusal. Passes before and after.
     const sessionId = await createSession();
-    const posted = await noticeOf(sessionId, "run_notice_idle");
+    const posted = await noticeOf(sessionId, "idle");
     expect(posted).toBe(true);
-    expect(await turnIds(sessionId)).toEqual(["run_notice_idle", "run_notice_idle"]);
+    expect(await turnIds(sessionId)).toEqual(["run_notice_idle"]);
   });
 
   it("closes the notice's turn, so no reader takes the conversation for open", async () => {
     const sessionId = await createSession();
-    expect(await noticeOf(sessionId, "run_notice_closed")).toBe(true);
-    expect(await noticeOf(sessionId, "run_notice_closed_next")).toBe(true);
+    expect(await noticeOf(sessionId, "closed")).toBe(true);
+    expect(await noticeOf(sessionId, "closed_next")).toBe(true);
     const entries = await transcriptService.list(ctx.orgId, sessionId, { limit: 100 });
     expect(entries.map((e) => (e.kind === "step" ? e.type : e.role))).toEqual([
-      "assistant",
       "turn_end",
-      "assistant",
       "turn_end",
     ]);
-    expect(entries[1]).toMatchObject({ data: { finish_reason: "stop" } });
-    expect(await turnIds(sessionId)).toEqual([
-      "run_notice_closed",
-      "run_notice_closed",
-      "run_notice_closed_next",
-      "run_notice_closed_next",
-    ]);
+    expect(entries[0]).toMatchObject({
+      data: { finish_reason: "stop", run_notice: { ...NOTICE, runId: "closed" } },
+    });
+    expect(await turnIds(sessionId)).toEqual(["run_notice_closed", "run_notice_closed_next"]);
   });
 
   describe("a marker whose process is gone", () => {
@@ -204,7 +207,7 @@ describe("persistNotices single-writer guard", () => {
     it("is cleared by the notice that lands over it", async () => {
       const sessionId = await createSession();
       await staleMarker(sessionId);
-      expect(await noticeOf(sessionId, "run_notice_stale")).toBe(true);
+      expect(await noticeOf(sessionId, "stale")).toBe(true);
       expect(await activeStreamId(sessionId)).toBeNull();
     });
 
@@ -224,7 +227,7 @@ describe("persistNotices single-writer guard", () => {
     const sessionId = await createSession();
     await setActiveStream(sessionId, "strm_live", UNLIMITED_SCOPE, NO_SKILL_STATUS);
 
-    const posted = await noticeOf(sessionId, "run_notice_live");
+    const posted = await noticeOf(sessionId, "live");
 
     expect(posted).toBe(false);
     expect(await turnIds(sessionId)).toEqual([]);
@@ -358,13 +361,13 @@ describe("persistNotices single-writer guard", () => {
     await storeUser(sessionId, "strm_signal", "bonjour");
     await expectSignals(seen, 1);
 
-    expect(await noticeOf(sessionId, "run_notice_signal")).toBe(true);
+    expect(await noticeOf(sessionId, "signal")).toBe(true);
     await expectSignals(seen, 2);
   });
 
   it("refuses to write into another tenant's session", async () => {
     const sessionId = await createSession();
-    const posted = await noticeOf(sessionId, "run_notice_foreign", crypto.randomUUID());
+    const posted = await noticeOf(sessionId, "foreign", crypto.randomUUID());
     expect(posted).toBe(false);
     expect(await turnIds(sessionId)).toEqual([]);
   });

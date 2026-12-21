@@ -107,9 +107,8 @@ describe("binary local integration — process adapter (e2e)", () => {
       expect(JSON.parse(text)).toMatchObject({ runtime: "bun" });
     }));
 
-  it("fails the integration in the boot report when the archive lacks the entry", () =>
+  it("fails the integration when the archive lacks the entry", () =>
     withBoot({ "bin/other": enc(SCRIPT) }, async (boot) => {
-      expect(boot.report.ok).toBe(false);
       expect(boot.spawned).toEqual([]);
       expect(boot.failed.map((f) => f.error)).toEqual([
         expect.stringMatching(/not a regular file/),

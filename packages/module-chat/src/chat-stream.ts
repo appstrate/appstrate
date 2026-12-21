@@ -79,7 +79,6 @@ import {
   touchSessionSpaces,
   type TurnConversation,
 } from "./persistence.ts";
-import { registerStopController, unregisterStopController } from "./stop-registry.ts";
 import { setActiveStream, clearActiveStream, type TurnScope } from "./turn-claim.ts";
 import {
   actingSpaces,
@@ -218,7 +217,7 @@ export async function claimTurn(
 function sentChoices(c: Context<ChatEnv>, body: z.infer<typeof chatStreamSchema>): ChatTurnChoices {
   const locale = c.req.header("X-Chat-Locale");
   return {
-    modelId: c.req.header("X-Model-Id") ?? body.modelId,
+    modelId: body.modelId,
     generation: body.generation,
     inlineRunsUseChatModel: body.inline_runs_use_chat_model,
     contextAllSpaces: body.context_all_spaces,
@@ -649,7 +648,8 @@ ${contextBlock}`;
   });
 
   const generation = new AbortController();
-  registerStopController(turnId, generation);
+  // Only an explicit stop aborts it: a client that disconnects leaves the turn running.
+  const unregisterStop = deps.turnStop.register(turnId, generation);
 
   const firstTurn =
     message !== undefined &&
@@ -754,7 +754,7 @@ ${contextBlock}`;
     .finally(async () => {
       // Idempotent: the engine frees it itself, but a turn it never reached must not keep it.
       slot.release();
-      unregisterStopController(turnId);
+      unregisterStop();
       await clearActiveStream(chatSessionId, turnId).catch(() => {});
       // The runs that ended meanwhile. A person who stopped the turn gets no other at once.
       void wakeConversation(

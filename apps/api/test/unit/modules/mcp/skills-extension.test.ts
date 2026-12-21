@@ -9,7 +9,8 @@
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { createInProcessPair, ResourceNotFoundError } from "@appstrate/mcp-transport";
+import { ResourceNotFoundError } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import {
   SKILL_DEFINITION_META_KEY,
   SKILL_LOCK_VERSION_META_KEY,

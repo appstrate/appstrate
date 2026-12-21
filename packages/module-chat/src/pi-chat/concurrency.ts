@@ -54,54 +54,6 @@ export function acquirePiChatSlot({ woken = false } = {}): PiChatSlot | null {
 }
 
 /**
- * Wrap a stream so `onClose` runs exactly once when it terminates — used to
- * release a concurrency slot after the response body has fully drained, not
- * when the producer function returns. Fires on every terminal path: normal
- * completion, downstream cancellation (client disconnected while the
- * persistence drain also stopped), and source error — so the slot can never
- * leak. (A `TransformStream` with a `flush` hook misses the cancellation path:
- * Bun does not invoke the transformer's `cancel` callback.)
- */
-export function releaseOnClose<T>(
-  stream: ReadableStream<T>,
-  onClose: () => void,
-): ReadableStream<T> {
-  let done = false;
-  const fire = () => {
-    if (done) return;
-    done = true;
-    try {
-      onClose();
-    } catch (err) {
-      logger.warn("pi chat slot release failed", { err: String(err) });
-    }
-  };
-  const reader = stream.getReader();
-  return new ReadableStream<T>({
-    async pull(controller) {
-      let result: Awaited<ReturnType<typeof reader.read>>;
-      try {
-        result = await reader.read();
-      } catch (err) {
-        fire();
-        controller.error(err);
-        return;
-      }
-      if (result.done) {
-        fire();
-        controller.close();
-        return;
-      }
-      controller.enqueue(result.value);
-    },
-    async cancel(reason) {
-      fire();
-      await reader.cancel(reason);
-    },
-  });
-}
-
-/**
  * Warn once at boot when the cap is still the built-in default.
  *
  * EVERY chat turn holds a slot for its whole duration, so this cap is the
@@ -121,7 +73,7 @@ export function warnIfDefaultChatConcurrency(): boolean {
 }
 
 /**
- * RFC 9457 `429` thrown (instead of a stream) when the Pi chat engine is at its
+ * RFC 9457 `429` thrown when the Pi chat engine is at its
  * session cap, so the client backs off rather than the instance spinning up
  * unbounded sessions.
  */

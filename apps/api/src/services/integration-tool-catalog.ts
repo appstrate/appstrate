@@ -181,13 +181,21 @@ export async function loadToolPolicy(
   );
 }
 
-/** The refusal of a tool the space blocked, whichever door the call came through. */
-export function toolBlockedInSpace(integrationId: string, toolName: string): ApiError {
+/**
+ * The refusal of a tool `policy` blocks, whichever door the call came through: it names the level
+ * that blocked it (the organization when both did), the one that can lift the block.
+ */
+export function toolBlockedInSpace(
+  integrationId: string,
+  toolName: string,
+  policy: Pick<ToolSpacePolicy, "organizationBlocks">,
+): ApiError {
+  const by = policy.organizationBlocks.includes(toolName) ? "the organization" : "this space";
   return new ApiError({
     status: 403,
     code: "tool_blocked_in_space",
     title: "Tool Blocked In This Space",
-    detail: `Tool '${toolName}' of integration '${integrationId}' is blocked in this space.`,
+    detail: `Tool '${toolName}' of integration '${integrationId}' is blocked by ${by}.`,
   });
 }
 
@@ -317,8 +325,8 @@ export interface ToolSnapshotView {
 
 interface ResolveEffectiveToolCatalogInput {
   integration: IntegrationManifest;
-  /** Judged by {@link loadToolPolicy}; `null`: no space context, nothing approved or blocked. */
-  policy: ToolSpacePolicy | null;
+  /** Judged by {@link loadToolPolicy}. */
+  policy: ToolSpacePolicy;
   snapshots: readonly ToolSnapshotView[];
 }
 
@@ -333,12 +341,12 @@ export function resolveEffectiveToolCatalog(
   const { integration, policy, snapshots } = input;
   const declared = resolveIntegrationToolCatalog({ integration });
   const open = allowsUndeclaredTools(integration);
-  const blocked = new Set(policy?.blocks ?? []);
-  const blockedByOrganization = new Set(policy?.organizationBlocks ?? []);
+  const blocked = new Set(policy.blocks);
+  const blockedByOrganization = new Set(policy.organizationBlocks);
 
   // Bounded exactly as the spawn spec and `tools/call` read them, so the verdict is theirs.
   const approvals = new Map(
-    [...(policy ? approvedFingerprintsByTool(policy) : [])].map(([name, fingerprints]) => [
+    [...approvedFingerprintsByTool(policy)].map(([name, fingerprints]) => [
       name,
       new Set(fingerprints),
     ]),
@@ -417,20 +425,13 @@ function listedDescription(listed: readonly ToolSnapshotView["tools"][number][] 
 
 export async function loadEffectiveToolCatalog(input: {
   orgId: string;
-  /** `null`: no space context, nothing approved or blocked. */
-  spaceId: string | null;
+  spaceId: string;
   packageId: string;
   manifest: IntegrationManifest;
   connectionIds: readonly (string | null)[];
 }): Promise<{ catalog: EffectiveToolEntry[]; snapshots: ToolSnapshot[] }> {
   const [policy, snapshots] = await Promise.all([
-    input.spaceId === null
-      ? null
-      : loadToolPolicy(
-          { orgId: input.orgId, spaceId: input.spaceId },
-          input.packageId,
-          input.manifest,
-        ),
+    loadToolPolicy({ orgId: input.orgId, spaceId: input.spaceId }, input.packageId, input.manifest),
     readToolSnapshots(input),
   ]);
   const catalog = resolveEffectiveToolCatalog({ integration: input.manifest, policy, snapshots });

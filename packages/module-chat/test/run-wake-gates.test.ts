@@ -87,8 +87,7 @@ describe("who a woken turn acts for", () => {
   }
 
   const noticeAlone = [
-    { kind: "message", role: "assistant" },
-    { kind: "step", type: "turn_end" },
+    { kind: "step", type: "turn_end", data: { run_notice: { status: "success" } } },
   ];
 
   it("passes the pipeline as the conversation's user, up to the model it needs", async () => {
@@ -231,7 +230,7 @@ describe("a woken turn under the role preview of the last send", () => {
     await wake();
     expect(invited).toHaveLength(1);
     const entries = await transcriptService.list(owner.orgId, sessionId, { limit: 100 });
-    expect(JSON.stringify(entries.at(-2))).toContain("📦");
+    expect(JSON.stringify(entries.at(-1))).toContain("run_notice");
   });
 
   it("refuses a wake that names another preview than the stored one", async () => {

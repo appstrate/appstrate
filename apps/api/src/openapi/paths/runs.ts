@@ -293,7 +293,7 @@ const canonicalRunsPaths = {
         "a change to the org default model between triggers applies to the next run — send " +
         "`modelId` to pin a specific model per run. " +
         "A run against a published version assembles its bundle from stored artifacts before " +
-        "the container starts, so a bad artifact fails the trigger rather than the run: `422 " +
+        "the run starts, so a bad artifact fails the trigger rather than the run: `422 " +
         "dependency_unresolved` (a pin with no published version), `422 bundle_invalid` (the " +
         "stored archive cannot be assembled), `422 bundle_signature_invalid` (rejected by " +
         "`AFPS_SIGNATURE_POLICY`), or `500 bundle_integrity_mismatch` (the stored bytes no " +
@@ -707,11 +707,8 @@ const canonicalRunsPaths = {
               additionalProperties: false,
             },
             // `input` is caller-defined JSON — nothing parses it, so this
-            // example is pure documentation and is held to a documentation
-            // standard: keep it clear of the platform's id vocabulary. It used
-            // to read `{ docId: "doc_123" }`, teaching the retired file-id
-            // prefix that migration `0044_finish_file_rename` rewrote and that
-            // `FILE_ID_RE` (`@appstrate/core/file-uri`) no longer accepts.
+            // example is pure documentation: keep it clear of the platform's id
+            // vocabulary.
             //
             // Editing it obliges you to run `bun run openapi:baseline` AND
             // `bun run generate:api`: `detect:breaking` fails while the
@@ -1319,7 +1316,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Create a remote-backed run (caller executes the agent)",
       description:
-        "Create a run whose agent process runs on the caller's host (CLI, GitHub Action, self-hosted runner) instead of inside a platform container. Returns ephemeral HMAC-signed sink credentials the caller plugs into `HttpSink` to stream `RunEvent`s back via `POST /api/runs/{id}/events`. The secret is returned exactly once and is never retrievable afterwards. Status lifecycle (`pending` → `running` → terminal) flows through the signed-event ingestion routes. Matches the quota/rate-limit gates of classic runs: `per_org_global_rate_per_min` and `max_concurrent_per_org` both apply.\n\nThe runner states the event protocol it speaks in `Appstrate-Runner-Protocol`, on this request and on every call to the run's sink (events, finalize, heartbeat, run MCP server); a missing or different version is refused with `400 runner_protocol_mismatch`, here before any run is created. The fix is `appstrate self-update`.\n\nA remote runner addresses one connection per integration (its `api_call` tool carries no connection argument), so a run whose connection cascade binds several connections to an integration is refused with `409 missing_integration_connection` carrying one `remote_binds_one_connection` item per such integration (`field: integrations.<id>`): name one in `connection_overrides` or pick one with a member pin (a set an admin pin or an enforced org default imposes is bound whole and no override or member pin narrows it: only an admin changes it), or run the agent on the platform.\n\n**Permission:** `agents:run`; an `inline` source (a manifest the body carries) also requires `agents:write`. A caller missing either half is refused an `inline` source with `403 inline_run_not_allowed_in_space` (carrying `active_in_spaces`), the same refusal as `POST /api/runs/inline`; a `registry` source asks `agents:run` alone and keeps the plain `403 forbidden`." +
+        "Create a run whose agent process runs on the caller's host (CLI, GitHub Action, self-hosted runner) instead of on the platform. Returns ephemeral HMAC-signed sink credentials the caller plugs into `HttpSink` to stream `RunEvent`s back via `POST /api/runs/{id}/events`. The secret is returned exactly once and is never retrievable afterwards. Status lifecycle (`pending` → `running` → terminal) flows through the signed-event ingestion routes. Matches the quota/rate-limit gates of classic runs: `per_org_global_rate_per_min` and `max_concurrent_per_org` both apply.\n\nThe runner states the event protocol it speaks in `Appstrate-Runner-Protocol`, on this request and on every call to the run's sink (events, finalize, heartbeat, run MCP server); a missing or different version is refused with `400 runner_protocol_mismatch`, here before any run is created. The fix is `appstrate self-update`.\n\nA remote runner addresses one connection per integration (its `api_call` tool carries no connection argument), so a run whose connection cascade binds several connections to an integration is refused with `409 missing_integration_connection` carrying one `remote_binds_one_connection` item per such integration (`field: integrations.<id>`): name one in `connection_overrides` or pick one with a member pin (a set an admin pin or an enforced org default imposes is bound whole and no override or member pin narrows it: only an admin changes it), or run the agent on the platform.\n\n**Permission:** `agents:run`; an `inline` source (a manifest the body carries) also requires `agents:write`. A caller missing either half is refused an `inline` source with `403 inline_run_not_allowed_in_space` (carrying `active_in_spaces`), the same refusal as `POST /api/runs/inline`; a `registry` source asks `agents:run` alone and keeps the plain `403 forbidden`." +
         inlineDependencyAuthorization,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -1460,8 +1457,6 @@ const canonicalRunsPaths = {
                       "finalize_url",
                       "mcp_url",
                       "heartbeat_url",
-                      "workspace_url",
-                      "files_url",
                       "secret",
                       "expiresAt",
                     ],
@@ -1486,16 +1481,6 @@ const canonicalRunsPaths = {
                         type: "string",
                         format: "uri",
                         description: "Endpoint for signed heartbeat requests.",
-                      },
-                      workspace_url: {
-                        type: "string",
-                        format: "uri",
-                        description: "Endpoint for fetching the run workspace.",
-                      },
-                      files_url: {
-                        type: "string",
-                        format: "uri",
-                        description: "Endpoint for the run's input files and output uploads.",
                       },
                       secret: {
                         type: "string",
@@ -1718,27 +1703,6 @@ const canonicalRunsPaths = {
                   minimum: 0,
                   description: "Authoritative terminal run cost in USD, written to the `runs` row.",
                 },
-                artifacts: {
-                  type: "object",
-                  description:
-                    'Terminal summary of the container\'s `outputs/` sweep, written verbatim to `runs.artifacts`. `status: "partial"` iff a deliverable was lost. Validated strictly — a malformed summary yields 400. Absent from older containers (column stays null).',
-                  required: ["status", "published", "failed"],
-                  properties: {
-                    status: { type: "string", enum: ["complete", "partial"] },
-                    published: { type: "integer", minimum: 0 },
-                    failed: {
-                      type: "array",
-                      items: {
-                        type: "object",
-                        required: ["name", "code"],
-                        properties: {
-                          name: { type: "string", maxLength: 512 },
-                          code: { type: "string", maxLength: 64 },
-                        },
-                      },
-                    },
-                  },
-                },
               },
             },
           },
@@ -1774,7 +1738,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Runner liveness keep-alive (HMAC)",
       description:
-        "Proof-of-life beacon posted by the runner itself (platform container, remote CLI, GitHub Action). Bumps `runs.last_heartbeat_at = now()` on an open-sink row — no sequence advance, no log row, no payload. The server's stall watchdog reads `last_heartbeat_at` and finalises runs whose heartbeat has slipped past the threshold, giving every runner topology one unified crash-detection path. Any authenticated event POST is an implicit heartbeat; this endpoint exists for idle periods (agent waiting on an LLM or tool for longer than the heartbeat interval).",
+        "Proof-of-life beacon posted by a remote runner (CLI, GitHub Action, self-hosted runner). Bumps `runs.last_heartbeat_at = now()` on an open-sink row — no sequence advance, no log row, no payload. The server's stall watchdog reads `last_heartbeat_at` and finalises runs whose heartbeat has slipped past the threshold, the same way for a run the platform hosts. Any authenticated event POST is an implicit heartbeat; this endpoint exists for idle periods (agent waiting on an LLM or tool for longer than the heartbeat interval).",
       parameters: [
         { name: "id", in: "path", required: true, schema: { type: "string" } },
         { name: "webhook-id", in: "header", required: true, schema: { type: "string" } },

@@ -452,7 +452,6 @@ export function startFakeSandbox(opts: FakeSandboxOptions = {}): FakeSandbox {
     async cleanupOrphans() {
       return { sandboxes: 0, workspaces: 0 };
     },
-    async ensureImages() {},
     async startSandbox(spec) {
       starts.push(spec);
       opts.onStart?.(spec);

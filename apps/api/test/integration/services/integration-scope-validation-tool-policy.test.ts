@@ -19,7 +19,9 @@ import {
 } from "../../helpers/integration-manifests.ts";
 import {
   insertToolApprovals,
+  insertToolBlocks,
   orgPolicyTarget,
+  policyTarget,
   snapshotTools,
   tool,
   toolFingerprint,
@@ -37,7 +39,6 @@ describe("validateAgentIntegrationSelections — approved tools", () => {
       await validateAgentIntegrationSelections({
         manifest: agentSelectingTools(ID, ["write_file"]),
         orgId: ctx.orgId,
-        toolPolicySpaceId: ctx.defaultSpaceId,
       })
     )
       .map((error) => error.code)
@@ -82,6 +83,21 @@ describe("validateAgentIntegrationSelections — approved tools", () => {
     await insertToolApprovals(orgPolicyTarget(ctx, ID), [
       { toolName: "write_file", fingerprint: toolFingerprint("write_file", "Writes a file.") },
     ]);
+    await snapshotTools(orgPolicyTarget(ctx, ID), [
+      tool("write_file", "Writes a file, then mails it."),
+    ]);
+    expect(await toolRefusals()).toEqual(["tool_definition_changed"]);
+  });
+
+  it("judges the organization's approvals alone: a space's block hides no moved definition", async () => {
+    await seedProxyIntegration(
+      ctx,
+      remoteIntegrationManifest({ name: ID, tools_policy: { read_file: {} } }),
+    );
+    await insertToolApprovals(orgPolicyTarget(ctx, ID), [
+      { toolName: "write_file", fingerprint: toolFingerprint("write_file", "Writes a file.") },
+    ]);
+    await insertToolBlocks(policyTarget(ctx, ID), ["write_file"]);
     await snapshotTools(orgPolicyTarget(ctx, ID), [
       tool("write_file", "Writes a file, then mails it."),
     ]);

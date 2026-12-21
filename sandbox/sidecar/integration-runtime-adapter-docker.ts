@@ -68,8 +68,7 @@ import {
  */
 const DEFAULT_RUNNER_IMAGE_BY_TYPE: Record<McpServerRuntime, string> = {
   node: "appstrate-mcp-runner-node:latest",
-  // In process mode `bun` runs as a host subprocess; in docker mode it gets
-  // its own container here, like every other runtime — keeps tier-3's
+  // `bun` gets its own container, like every other runtime, with its
   // cgroup/cap-drop/network isolation. The sidecar holds the Docker socket
   // and every integration's decrypted credentials in its own environment
   // (it runs UNPRIVILEGED, as `nobody:nobody` — see the image's `USER`
@@ -351,9 +350,7 @@ const CONTAINER_REMOVAL_POLL_MS = 100;
  *     hazards is container-specific — they are WORSE on the process adapter,
  *     which has fewer containment layers — and `/workspace` is the per-run
  *     volume SHARED with every runner of the run and chowned to the runner uid at
- *     create time, so clobbering it reaches beyond this runner. `/usr/` and
- *     `/workspace/` were passed here as this adapter's extras until the floor
- *     absorbed them.
+ *     create time, so clobbering it reaches beyond this runner.
  *   - DOCKER-ONLY: `/.docker/` (prefix) and `/.dockerenv` (file). They exist
  *     inside a runner container and mean nothing on a host filesystem.
  *
@@ -377,18 +374,13 @@ export function isContainerPathSafeForMount(containerPath: string): boolean {
  * Why a mirror rather than one flat file per `docker cp`: `docker cp` does not
  * create parent directories on the destination side, and at this point in the
  * spawn the container is still in `Created` state — the daemon answers 409 to
- * `docker exec` against a container that was never started, so the
- * `mkdir -p` pre-create this code used to attempt could never have run. The
- * mirror puts the directory entries in the tar instead, which is the only
- * mechanism available before `docker start`.
+ * `docker exec` against a container that was never started, so no `mkdir -p`
+ * can run there. The mirror puts the directory entries in the tar instead,
+ * which is the only mechanism available before `docker start`.
  *
- * Naming: the host filename IS the container-relative path. The previous flat
- * `f-<n>` scheme derived `<n>` from a counter pushed to exactly once, before
- * the loop — so EVERY entry wrote to `f-1`. The first iteration chmod'ed it to
- * the manifest mode (typically 0400) and the second iteration's `writeFile`
- * died with `EACCES`: the sidecar runs as `nobody:nobody` (see the image's
- * `USER` line) with no `CAP_DAC_OVERRIDE` to ignore its own file's mode. Any
- * integration declaring two or more `delivery.files` entries could not boot.
+ * Naming: the host filename IS the container-relative path, so two entries
+ * never share a file: once a file has the manifest mode (typically 0400), the
+ * sidecar cannot write it again (it holds no `CAP_DAC_OVERRIDE`).
  *
  * Security:
  *   - The container path is manifest-declared. The platform-side resolver
@@ -396,8 +388,7 @@ export function isContainerPathSafeForMount(containerPath: string): boolean {
  *     bytes; `isContainerPathSafeForMount` adds the kernel-managed /
  *     privilege-escalation floor. The containment check below is a third floor
  *     and the one the mirror specifically needs: a `..` that got past the first
- *     two would now escape `tempDir` on the HOST, which the flat scheme could
- *     not do.
+ *     two would escape `tempDir` on the HOST.
  *   - The staging tree lives on the SIDECAR's own filesystem, is owned by the
  *     sidecar uid, and is removed on shutdown. Mirroring puts a manifest PATH
  *     there (it is not secret — it is in the manifest); the credential BYTES
@@ -418,9 +409,8 @@ export function isContainerPathSafeForMount(containerPath: string): boolean {
  *   - The root is 0755, not the 0700 `mkdtemp` hands out. 0700 applied to `/`
  *     would leave every runner image unable to traverse its own root — all
  *     five run `USER runner:runner` (uid 1001), not root.
- *   - Staged parents are 0755, the mode `/etc` and `/run` already carry. They
- *     were 0777, on the reasoning that widening is the safe direction; it is
- *     not, because these are REAL runner directories and 0777 makes them
+ *   - Staged parents are 0755, the mode `/etc` and `/run` already carry:
+ *     these are REAL runner directories, and a wider mode would make them
  *     world-writable inside the container.
  *   - {@link STICKY_STAGED_DIRS} are the exception: `/tmp` and `/var/tmp` are
  *     1777 in every base image, and 0755 there would break every runtime that
@@ -439,9 +429,9 @@ export async function stageFileMountsOnHost(
     // directory-modes section above for why `mkdtemp`'s 0700 cannot stay.
     await chmod(root, 0o755);
     for (const [declaredPath, entry] of Object.entries(fileMounts)) {
-      // Canonicalize ONCE, then check and stage the same spelling. `resolve()`
-      // below always normalized while the check did not, so `/./usr/local/bin/gh`
-      // passed the check and then staged at `<root>/usr/local/bin/gh` — landing
+      // Canonicalize ONCE, then check and stage the same spelling: `resolve()`
+      // below normalizes, so with an unnormalized check `/./usr/local/bin/gh`
+      // would pass and then stage at `<root>/usr/local/bin/gh` — landing
       // inside the container on exactly the PATH the check exists to refuse.
       const containerPath = normalizeMountPath(declaredPath);
       // R8a — refuse paths into kernel-managed / privilege-escalation /
@@ -478,11 +468,6 @@ export async function stageFileMountsOnHost(
   return tempDir;
 }
 
-/**
- * Container directories that are sticky-world-writable in every base image and
- * must be staged that way — see {@link stageFileMountsOnHost}. Keyed by the
- * CONTAINER path, which is what the staged directory maps onto.
- */
 /**
  * uid/gid the runner images run as ({@link RUNNER_USER}). The credential files we hand them must be
  * owned by that uid or an owner-only mode (`0400`, the `delivery.files` default) locks the runner
@@ -581,6 +566,11 @@ async function dockerCpArchive(containerId: string, archive: Uint8Array): Promis
   }
 }
 
+/**
+ * Container directories that are sticky-world-writable in every base image and
+ * must be staged that way — see {@link stageFileMountsOnHost}. Keyed by the
+ * CONTAINER path, which is what the staged directory maps onto.
+ */
 const STICKY_STAGED_DIRS = new Set(["/tmp", "/var/tmp"]);
 
 /**
@@ -919,8 +909,7 @@ function createDockerIntegrationRuntimeAdapter(): IntegrationRuntimeAdapter {
       // Deliver integration credentials off-argv via a 0600 env-file. `docker
       // create` reads the file synchronously and bakes the values into the
       // container config, so we can (and do) delete it immediately after —
-      // minimising how long the decrypted secrets sit on the host fs. The
-      // container sees exactly the same env vars as before.
+      // minimising how long the decrypted secrets sit on the host fs.
       const envFileFlags: string[] = [];
       let secretEnvDir: string | null = null;
       if (Object.keys(spec.spawnEnv).length > 0) {

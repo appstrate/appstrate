@@ -43,17 +43,7 @@ function connectSpec(
     sourceKind: "local",
     manifest: { name: INTEGRATION_ID, version: "1.0.0", server },
     spawnEnv: {},
-    httpDeliveryAuths: {
-      session: {
-        authType: "custom",
-        headerName: "",
-        headerPrefix: "",
-        value: "",
-        allowServerOverride: false,
-        authorizedUris: ["https://api.example.test/**"],
-        expiresAtEpochMs: null,
-      },
-    },
+    httpDelivery: true,
     connectLogin: {
       toolName: "login",
       produces: ["session_token"],

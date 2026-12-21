@@ -72,7 +72,6 @@ export class DbPackageCatalog implements PackageCatalog {
         .select({
           version: packageVersions.version,
           integrity: packageVersions.integrity,
-          yanked: packageVersions.yanked,
         })
         .from(packageVersions)
         .where(eq(packageVersions.packageId, pkgRow.id))
@@ -131,10 +130,7 @@ export class DbPackageCatalog implements PackageCatalog {
     }
 
     const [versionRow] = await db
-      .select({
-        integrity: packageVersions.integrity,
-        yanked: packageVersions.yanked,
-      })
+      .select({ integrity: packageVersions.integrity })
       .from(packageVersions)
       .where(
         and(
@@ -206,30 +202,20 @@ export class DbPackageCatalog implements PackageCatalog {
 /**
  * Pick a version from a DB catalog row set using the same 3-step
  * resolution used by other platform endpoints: exact → dist-tag →
- * semver range. Yanked versions are visible only to exact pins.
+ * semver range.
  *
  * Exported for unit tests.
  */
 export function pickVersion(
   versionSpec: string,
-  versions: Array<{ version: string; integrity: string; yanked: boolean }>,
+  versions: Array<{ version: string; integrity: string }>,
   tags: Array<{ tag: string; version: string }>,
 ): { version: string; integrity: string } | null {
   if (versions.length === 0) return null;
 
-  // Build inputs for the canonical 3-step resolver.
-  // Yanked versions are visible only to exact pins → only `exactVersions`
-  // includes yanked rows; `rangeVersions` and `distTagMap` exclude them.
-  const nonYanked = versions.filter((v) => !v.yanked);
-  const exactVersions = versions.map((v) => v.version);
-  const rangeVersions = nonYanked.map((v) => v.version);
-  const nonYankedSet = new Set(rangeVersions);
-  const distTagMap: Record<string, string> = {};
-  for (const t of tags) {
-    if (nonYankedSet.has(t.version)) distTagMap[t.tag] = t.version;
-  }
-
-  const versionLabel = resolveVersionString(versionSpec, exactVersions, rangeVersions, distTagMap);
+  const known = versions.map((v) => v.version);
+  const distTags = Object.fromEntries(tags.map((t) => [t.tag, t.version]));
+  const versionLabel = resolveVersionString(versionSpec, known, known, distTags);
   if (versionLabel === null) return null;
 
   const row = versions.find((v) => v.version === versionLabel);

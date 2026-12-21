@@ -29,6 +29,7 @@ import {
   orgOnlyHeaders,
   type TestContext,
 } from "../../helpers/auth.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import {
   seedAgent,
   seedApiKey,
@@ -247,6 +248,7 @@ describe("view as role", () => {
 
   it("shows a guest with no space assignment an empty catalog and the role's walls", async () => {
     const privateSpace = await space("Private", "private");
+    await ensurePersonalSpaceFor(owner.orgId, owner.user.id);
     const view = persona("guest");
 
     // Empty, personal space included: a persona has no personal space, and the
@@ -427,7 +429,7 @@ describe("view as role", () => {
     });
 
     it("refuses a malformed space id at the header, not at some later field", async () => {
-      const malformed = await listSpaces("org_role=member; space=app_legacy; role=preset:viewer");
+      const malformed = await listSpaces("org_role=member; space=spc_1; role=preset:viewer");
       await expectProblem(malformed, 400, { code: "invalid_view_as", param: "X-View-As" });
       // Control: the same request with a well-shaped id gets past parsing.
       expect((await listSpaces(persona("member", "preset:viewer"))).status).toBe(200);

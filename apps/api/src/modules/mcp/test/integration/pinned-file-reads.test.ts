@@ -28,7 +28,7 @@ import { uploadStream } from "@appstrate/db/storage";
 import { eq } from "drizzle-orm";
 import { createUpload } from "../../../../services/uploads.ts";
 import { createFileFromStream, createFileFromUpload } from "../../../../services/files.ts";
-import { ensurePersonalSpaceFor } from "../../../../services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../../../../test/helpers/personal-space.ts";
 import { getMcpOrgResourceUri } from "../../../../lib/audiences.ts";
 import { overrideJwks } from "../../../oidc/services/enduser-token.ts";
 import { resetOidcGuardsLimiters } from "../../../oidc/auth/guards.ts";

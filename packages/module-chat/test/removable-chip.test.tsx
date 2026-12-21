@@ -13,7 +13,7 @@ describe("a removable chip", () => {
         Limited to Sales
       </RemovableChip>,
     );
-    const classes = /class="([^"]*text-sm[^"]*)"/.exec(out)?.[1].split(/\s+/) ?? [];
+    const classes = /class="([^"]*text-sm[^"]*)"/.exec(out)?.[1]?.split(/\s+/) ?? [];
     expect(classes).toContain("text-sm");
     expect(classes).toContain("md:text-xs");
     expect(classes).not.toContain("text-xs");

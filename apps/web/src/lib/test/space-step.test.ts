@@ -48,9 +48,6 @@ describe("preselectedStepSpace", () => {
     expect(preselectedStepSpace(all, "owner", null)).toBe("me");
     expect(preselectedStepSpace([space("b")], "owner", "gone")).toBeNull();
   });
-  it("none: never a space", () => {
-    expect(preselectedStepSpace(all, "none", "a")).toBeNull();
-  });
 });
 
 describe("settleStepPick", () => {

@@ -24,10 +24,7 @@ import { runs } from "@appstrate/db/schema";
 import { getEnv } from "@appstrate/env";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
-import {
-  REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
-  isDeadOAuthCredentialStatus,
-} from "@appstrate/core/sidecar-types";
+import { REMOTE_INTEGRATION_CONNECT_DEADLINE_MS } from "@appstrate/core/sidecar-types";
 import { readDeclaredOutputSchema } from "@appstrate/afps-shared/output-schema";
 import { readToolIntegration } from "@appstrate/mcp-transport";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
@@ -38,7 +35,6 @@ import {
   PiRunner,
   RUN_LLM_PROXY_MOUNT,
   placeRunFiles,
-  tokenRequestAuth,
   type PiRunnerOptions,
   type RunInputFile,
   type WorkspacePort,
@@ -55,8 +51,8 @@ import {
 import { logger } from "../../lib/logger.ts";
 import { actorFromIds } from "../../lib/actor.ts";
 import { isBlockedEgressUrl } from "../../lib/egress-host-guard.ts";
+import { subscriptionModelRequests } from "../model-providers/subscription-requests.ts";
 import { refreshRunOAuthToken, resolveRunOAuthToken } from "../model-providers/token-resolver.ts";
-import { ApiError } from "../../lib/errors.ts";
 import type { OAuthToken } from "../model-providers/credentials.ts";
 import { registerHostedRun } from "../run-tracker.ts";
 import { startRunHeartbeat } from "../run-heartbeat.ts";
@@ -74,7 +70,6 @@ import {
 import { createRunResourceResolver, describeRunResources } from "../run-loop/bundle-resources.ts";
 import { buildPlatformPrompt } from "./prompt-builder.ts";
 import { IN_PROCESS_PLATFORM_ORIGIN, inProcessRunTransport } from "./run-transport.ts";
-import { LLM_FIRST_RESPONSE_TIMEOUT_MS, LLM_STREAM_IDLE_TIMEOUT_MS } from "../llm-proxy/helpers.ts";
 import { assertSandboxBackend, getSandboxBackend } from "../orchestrator/sandbox-backends.ts";
 import {
   bundleManifestOf,
@@ -323,20 +318,15 @@ async function bindModel(
     const refreshToken =
       deps.refreshOAuthToken ?? ((id: string) => refreshRunOAuthToken(input.runId, id));
     const { credentialId } = delivery;
-    // A token this run can never have ends the loop with the door's error: a dead credential
-    // (410) or a refusal of the run's door (its pin, organization or payer: 403; a credential
-    // gone or not an OAuth one: 404). Any other failure (502, 503) only fails the request.
-    const auth = tokenRequestAuth({
+    // A token this run can never have ends the loop with the door's error.
+    const modelRequests = subscriptionModelRequests({
       read: () => resolveToken(credentialId, input.orgId),
       refresh: () => refreshToken(credentialId, input.orgId),
-      isDead: (error) =>
-        error instanceof ApiError &&
-        (isDeadOAuthCredentialStatus(error.status) || error.status === 403 || error.status === 404),
       onDead: fail,
     });
     // Pi only needs a key to count the provider as configured: every request carries the
-    // credential `auth` gives it, which shapes it too (an Anthropic subscription is recognised
-    // by its token). The first is resolved on the first request.
+    // credential `modelRequests` gives it, which shapes it too (an Anthropic subscription is
+    // recognised by its token). The first is resolved on the first request.
     const binding = createPiOAuthModelBinding(
       {
         modelId: llmConfig.modelId,
@@ -352,16 +342,6 @@ async function bindModel(
       },
       listed,
     );
-    // The operator's bounds of this process's model streams (`LLM_PROXY_*_TIMEOUT_MS`), the
-    // llm-proxy's own.
-    const modelRequests: PiRunnerOptions["modelRequests"] = {
-      fetch: transport.provider,
-      auth,
-      bounds: {
-        firstResponseMs: LLM_FIRST_RESPONSE_TIMEOUT_MS,
-        idleMs: LLM_STREAM_IDLE_TIMEOUT_MS,
-      },
-    };
     return { model: binding.model, apiKey: binding.runtimeApiKey, extensions: [], modelRequests };
   }
   // Every call is metered by the llm-proxy (`source = 'proxy'`), which serves the run's
@@ -622,11 +602,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
               : {}),
             finishResult: largeResultFinisher(
               budget,
-              workspace
-                ? {
-                    workspace: { port: workspace, root: placementRoot, runId, emit: sink.emit },
-                  }
-                : {},
+              workspace ? { workspace: { port: workspace, root: placementRoot, runId } } : {},
             ),
             // A sandbox lost mid-run fails the run with its own error; anything else, as an
             // integration that did not start.

@@ -7,7 +7,12 @@ import { Link, useNavigate } from "react-router";
 import { Trans, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import i18n from "../i18n";
-import type { AgentListItem, EnrichedRun, EnrichedSchedule } from "@appstrate/shared-types";
+import {
+  ACTIVE_RUN_STATUSES,
+  type AgentListItem,
+  type EnrichedRun,
+  type EnrichedSchedule,
+} from "@appstrate/shared-types";
 import { ArrowRight, Bot, MessageSquareText, Copy, LayoutDashboard, Sparkles } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import { PackageIcon } from "../components/package-icon";
@@ -228,18 +233,16 @@ function RecentRuns({
   agentName,
   agentById,
   spanning,
-  limit = 7,
 }: {
   runs: EnrichedRun[];
   agentName: (run: EnrichedRun) => string;
   agentById: Map<string, AgentListItem>;
   /** « Tous les espaces »: each row names its space. */
   spanning: boolean;
-  limit?: number;
 }) {
   return (
     <CardList>
-      {runs.slice(0, limit).map((run) => (
+      {runs.slice(0, 7).map((run) => (
         <RunRow
           key={run.id}
           run={run}
@@ -327,7 +330,9 @@ function dashboardMetrics(
   t: TFunction,
 ) {
   const running = data.runs.filter((run) => run.status === "running").length;
-  const terminal = data.runs.filter((run) => !["running", "pending"].includes(run.status));
+  const terminal = data.runs.filter(
+    (run) => !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status),
+  );
   const successful = terminal.filter((run) => run.status === "success").length;
   // No finished run has no rate: « 0 % » would read as every run failing.
   const successRate = terminal.length

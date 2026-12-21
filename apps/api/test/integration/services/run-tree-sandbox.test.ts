@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
 import { connectionCalls, files, runs, spacePackages } from "@appstrate/db/schema";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
-import { encrypt } from "@appstrate/connect";
 import { fileUri } from "@appstrate/core/file-uri";
 import type { Tool } from "@appstrate/mcp-transport";
 import {
@@ -705,8 +704,6 @@ describe("a run tree and its sandboxes", () => {
         spaceId: ctx.defaultSpaceId,
         userId: ctx.user.id,
         status: "running",
-        sinkSecretEncrypted: encrypt("sink-secret"),
-        sinkExpiresAt: new Date(Date.now() + 3_600_000),
       });
       const { signal } = trackRun(id);
       const release = registerHostedRun(id);

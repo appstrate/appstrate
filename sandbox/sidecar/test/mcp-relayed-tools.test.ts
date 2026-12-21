@@ -106,7 +106,21 @@ async function relayingSidecar(
     fetch: handlerFetch(endpoint),
   });
   expect(upstream.getProtocol()?.era).toBe(era);
-  const host = new McpHost();
+  /** The tools the host logged as rejected: `detail` says what is wrong, in this log only. */
+  const rejected: Array<{ name: string; reason: string; detail?: string }> = [];
+  const host = new McpHost({
+    onLog: ({ data }) => {
+      const event = data as {
+        event: string;
+        originalName: string;
+        reason: string;
+        detail?: string;
+      };
+      if (event.event !== "tool_rejected") return;
+      const { originalName, reason, detail } = event;
+      rejected.push({ name: originalName, reason, ...(detail === undefined ? {} : { detail }) });
+    },
+  });
   const registration = await host.register({
     connection: { label: "work", accountId: null },
     integrationId: "@test/github",
@@ -123,7 +137,7 @@ async function relayingSidecar(
     headers.set("Host", "sidecar:8080");
     return app.request(new URL(String(input)).pathname, { ...init, headers });
   }) as typeof fetch;
-  return { fetchSidecar, registration, close: () => host.dispose() };
+  return { fetchSidecar, registration, rejected, close: () => host.dispose() };
 }
 
 /** Every call the model makes: relayed tool name, value the upstream returns. */
@@ -279,7 +293,7 @@ describe("sidecar /mcp — a relayed definition the run cannot serve", () => {
   ] as const) {
     const endpoint = listingAlso(upstream, invalid);
 
-    it(`${era} upstream: serves the other tools, and reports each invalid one with what is wrong`, async () => {
+    it(`${era} upstream: serves the other tools, reports each invalid one and logs what is wrong`, async () => {
       const sidecar = await relayingSidecar({ endpoint, era });
       try {
         expect(sidecar.registration.listed.map((tool) => tool.name)).toEqual(UPSTREAM_NAMES);
@@ -300,6 +314,9 @@ describe("sidecar /mcp — a relayed definition the run cannot serve", () => {
         };
         const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
         expect(sidecar.registration.refused.toSorted(byName)).toEqual(
+          invalid.toSorted(byName).map(({ name }) => ({ name, reason: "invalid_definition" })),
+        );
+        expect(sidecar.rejected.toSorted(byName)).toEqual(
           invalid.toSorted(byName).map(({ name }) => ({
             name,
             reason: "invalid_definition",

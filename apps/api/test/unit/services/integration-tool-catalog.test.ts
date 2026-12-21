@@ -55,12 +55,12 @@ const policy = (
 function one(
   m: IntegrationManifest,
   name: string,
-  p: ReturnType<typeof policy> | null,
+  p: ReturnType<typeof policy>,
   snapshots: ToolSnapshotView[],
 ) {
   return resolveEffectiveToolCatalog({
     integration: m,
-    policy: p && judgeToolSpacePolicy(p, m),
+    policy: judgeToolSpacePolicy(p, m),
     snapshots,
   }).find((e) => e.name === name)!;
 }
@@ -68,30 +68,30 @@ function one(
 describe("resolveEffectiveToolCatalog — declared tools", () => {
   const m = manifest({ declared: ["t"] });
   it("available when listed; modified mirrors changed_at", () => {
-    expect(one(m, "t", null, [snap({ t: {} })])).toMatchObject({
+    expect(one(m, "t", policy(), [snap({ t: {} })])).toMatchObject({
       status: "available",
       origin: "declared",
       modified: false,
     });
-    expect(one(m, "t", null, [snap({ t: { changed: true } })]).modified).toBe(true);
+    expect(one(m, "t", policy(), [snap({ t: { changed: true } })]).modified).toBe(true);
   });
   it("missing when a snapshot exists and lacks it", () => {
-    expect(one(m, "t", null, [snap({ x: {} })]).status).toBe("missing");
+    expect(one(m, "t", policy(), [snap({ x: {} })]).status).toBe("missing");
   });
   it("available without any snapshot", () => {
-    expect(one(m, "t", null, []).status).toBe("available");
+    expect(one(m, "t", policy(), []).status).toBe("available");
   });
   it("never missing when any snapshot is truncated", () => {
-    expect(one(m, "t", null, [snap({ x: {} }), snap({}, true)]).status).toBe("available");
+    expect(one(m, "t", policy(), [snap({ x: {} }), snap({}, true)]).status).toBe("available");
   });
   it("missing only when every snapshot lacks it; present in one is enough", () => {
-    expect(one(m, "t", null, [snap({ x: {} }), snap({ y: {} })]).status).toBe("missing");
-    expect(one(m, "t", null, [snap({ x: {} }), snap({ t: { fp: FP_B } })]).status).toBe(
+    expect(one(m, "t", policy(), [snap({ x: {} }), snap({ y: {} })]).status).toBe("missing");
+    expect(one(m, "t", policy(), [snap({ x: {} }), snap({ t: { fp: FP_B } })]).status).toBe(
       "available",
     );
   });
   it("modified when any listing snapshot changed", () => {
-    const e = one(m, "t", null, [
+    const e = one(m, "t", policy(), [
       snap({ t: { fp: FP_A } }),
       snap({ t: { fp: FP_B, changed: true } }),
     ]);
@@ -236,7 +236,7 @@ describe("resolveEffectiveToolCatalog — hidden tools", () => {
 describe("resolveEffectiveToolCatalog — open catalog and ordering", () => {
   it("listed undeclared tools are available, origin listed", () => {
     expect(
-      one(manifest({ declared: ["d"], open: true }), "u", null, [snap({ u: {} })]),
+      one(manifest({ declared: ["d"], open: true }), "u", policy(), [snap({ u: {} })]),
     ).toMatchObject({
       status: "available",
       origin: "listed",
@@ -256,12 +256,11 @@ describe("resolveEffectiveToolCatalog — open catalog and ordering", () => {
     const open = manifest({ declared: ["d"], open: true });
     const closed = manifest({ declared: ["d"] });
     const listed = [snap({ d: { changed: true }, u: { fp: FP_B } })];
-    for (const p of [null, policy()]) {
-      expect(one(open, "d", p, listed)).toMatchObject({ status: "available", modified: true });
-      expect(one(open, "u", p, listed)).toMatchObject({ status: "available", modified: false });
-      expect(one(closed, "d", p, listed)).toMatchObject({ status: "available", modified: true });
-      expect(one(closed, "u", p, listed)).toMatchObject({ status: "pending", modified: false });
-    }
+    const none = policy();
+    expect(one(open, "d", none, listed)).toMatchObject({ status: "available", modified: true });
+    expect(one(open, "u", none, listed)).toMatchObject({ status: "available", modified: false });
+    expect(one(closed, "d", none, listed)).toMatchObject({ status: "available", modified: true });
+    expect(one(closed, "u", none, listed)).toMatchObject({ status: "pending", modified: false });
   });
   it("blocking applies on an open catalog", () => {
     expect(one(manifest({ open: true }), "u", policy([], ["u"]), [snap({ u: {} })]).status).toBe(

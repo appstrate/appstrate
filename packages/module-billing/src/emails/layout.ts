@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { orgSettingsPath } from "@appstrate/core/dashboard-addresses";
+import { escapeHtml } from "@appstrate/core/html";
 import type { SupportedLocale } from "./types.ts";
-
-export function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 interface LayoutProps {
   locale: SupportedLocale;

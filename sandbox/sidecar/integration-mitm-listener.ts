@@ -47,12 +47,12 @@
  *
  * Why unix sockets: a per-SNI server injects credentials into whatever reaches
  * it, and only the outer listener checks the peer. On a loopback TCP port any
- * process sharing the loopback (another runner, the agent — process mode and
- * the Firecracker guest) could find it and borrow this integration's
+ * process sharing the loopback (another runner of the Firecracker guest)
+ * could find it and borrow this integration's
  * credentials. The sockets live in a directory created 0700 for the sidecar,
  * so only the sidecar's own relay can connect.
  *
- * Scope discipline (what 1.2d does NOT do):
+ * What this listener does NOT do:
  *   - No HTTP-non-CONNECT proxying. MCP servers use HTTPS_PROXY and
  *     emit CONNECT; non-CONNECT is rejected with 405 to surface
  *     misconfiguration early.
@@ -88,7 +88,6 @@ import {
   type MitmAction,
   type MitmRequestContext,
 } from "@appstrate/connect/integration-mitm-planner";
-import type { CaBundle } from "@appstrate/connect/proxy-ca-planner";
 import {
   beyondBoundReason,
   credentialStaysWithinBound,
@@ -166,8 +165,8 @@ export interface MitmCredentialSource {
    * listener substitutes `{{key}}` placeholders into the outbound URL,
    * body, and inbound header values BEFORE building the credential action
    * (so the integration's login tool delivers the user's transient login
-   * secret proxy-side, never as tool input). Optional — sources that don't
-   * implement it behave exactly as before.
+   * secret proxy-side, never as tool input). Optional — with a source that
+   * doesn't implement it, nothing is substituted.
    *
    * The returned window carries the acquiring auth's `authorizedUris` so the
    * listener binds substitution to authorized targets only (see
@@ -179,7 +178,6 @@ export interface MitmCredentialSource {
 }
 
 interface CreateMitmListenerOptions {
-  caBundle: CaBundle;
   minter: CertMinter;
   credentials: MitmCredentialSource;
   /** Host to bind. Defaults to `"127.0.0.1"`. */
@@ -876,15 +874,13 @@ async function forwardInnerRequest(
   const url = eventUrl(req, authority);
 
   // Read the body up-front. Connect-login substitution (below) may need
-  // to rewrite it, and the planner check must run on the SUBSTITUTED url,
-  // so the body read can no longer be deferred past it.
+  // to rewrite it, and the planner check must run on the SUBSTITUTED url.
   let body: Buffer = Buffer.alloc(0);
   if (req.body) {
-    // Refuse on the DECLARED length first: the previous `await req.arrayBuffer()`
-    // materialised the entire body and only then compared it to the cap, so a
-    // multi-hundred-MiB POST was fully resident in a 256 MiB cgroup just to be
-    // rejected. A lying/absent Content-Length is caught by the bounded read below,
-    // which cancels the stream the moment the cap is crossed.
+    // Refuse on the DECLARED length first, so a multi-hundred-MiB POST is never
+    // resident in the sidecar's cgroup just to be rejected. A lying/absent
+    // Content-Length is caught by the bounded read below, which cancels the
+    // stream the moment the cap is crossed.
     const declared = Number(req.headers.get("content-length"));
     if (Number.isFinite(declared) && declared > maxRequestBytes) {
       emit({ kind: "request-refused", url, reason: "body too large" });
@@ -1088,10 +1084,10 @@ async function forwardInnerRequest(
   // A connect.tool session auth whose `reauth_on` deliberately EXCLUDES this
   // status (`shouldReauth` false but a re-login handler IS registered): the
   // manifest declared this 401 is NOT a session-death signal. Leave the
-  // response untouched — no stale replay, no re-login, no flag (the pre-P3
-  // pass-through). Without this gate the auth would be mistaken for a dead
-  // static credential (replayed + flagged) AND re-logged-in regardless, since
-  // `refreshOnUnauthorized` runs the handler without re-checking the status.
+  // response untouched — no stale replay, no re-login, no flag. Without this gate
+  // the auth would be mistaken for a dead static credential (replayed + flagged)
+  // AND re-logged-in regardless, since `refreshOnUnauthorized` runs the handler
+  // without re-checking the status.
   const reauthExcluded =
     got401 &&
     !connectReauth &&

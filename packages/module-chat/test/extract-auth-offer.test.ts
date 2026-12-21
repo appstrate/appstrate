@@ -4,7 +4,6 @@ import { describe, it, expect } from "bun:test";
 import {
   connectedSince,
   extractAuthOffers,
-  extractStartRunAuthOffers,
   isOfferExpired,
   offerTaken,
   isStartedRunResult,
@@ -20,7 +19,7 @@ const BODY = { auth_url: "https://accounts.google.com/o/oauth2/v2/auth?x=1", sta
 const OFFER = { connect_url: "https://app/api/integrations/connect/start?token=t" };
 
 describe("extractAuthOffers", () => {
-  it("reads the typed connectOffers at the top level and one output level down", () => {
+  it("reads the typed connectOffers", () => {
     expect(
       extractAuthOffers({
         content: [],
@@ -30,7 +29,7 @@ describe("extractAuthOffers", () => {
     // initiateIntegrationConnect returns { connect_url, expiresAt } — no state.
     expect(
       extractAuthOffers({
-        output: { connectOffers: [{ ...OFFER, expiresAt: "2026-07-15T19:08:49.000Z" }] },
+        connectOffers: [{ ...OFFER, expiresAt: "2026-07-15T19:08:49.000Z" }],
       }),
     ).toEqual([{ authUrl: OFFER.connect_url, expiresAt: "2026-07-15T19:08:49.000Z" }]);
   });
@@ -151,7 +150,7 @@ describe("extractAuthOffers", () => {
   });
 });
 
-describe("extractStartRunAuthOffers", () => {
+describe("extractAuthOffers of a start_run call", () => {
   const warning = {
     field: "integrations.@appstrate/gmail",
     code: "not_connected",
@@ -159,12 +158,8 @@ describe("extractStartRunAuthOffers", () => {
     connect_url: OFFER.connect_url,
   };
 
-  /**
-   * The parts the card renders for one call, built as the chat builds them: core's
-   * own steps, wrapped by the engine's `toPiToolResult`; every step but the last is a
-   * live (preliminary) chunk, the last is the settled tool result.
-   */
-  async function parts(run: Record<string, unknown>, maxMs?: number) {
+  /** The settled result of one call, built as the chat builds it: core's last step, wrapped by the engine. */
+  async function settled(run: Record<string, unknown>, maxMs?: number) {
     const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
       const body = String(input).endsWith("/run")
         ? { id: "run_1", packageId: "@acme/writer", status: "pending", warnings: [warning] }
@@ -173,42 +168,23 @@ describe("extractStartRunAuthOffers", () => {
         headers: { "content-type": "application/json" },
       });
     }) as typeof fetch;
-    const steps = [];
+    let payload: unknown;
     for await (const step of startRunSteps(
       { kind: "agent", scope: "@acme", name: "writer" },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl, maxMs },
     )) {
-      steps.push(step.payload);
+      payload = step.payload;
     }
-    return steps.map((payload, i) => ({
-      result: toPiToolResult(payload, splitConnectPayload),
-      isPreliminary: i < steps.length - 1,
-    }));
+    return toPiToolResult(payload, splitConnectPayload);
   }
 
-  it("withholds a started run's offers while the call is in flight (#1830)", async () => {
-    const [live] = await parts({ status: "success" });
-    expect(extractStartRunAuthOffers(live!)).toEqual([]);
-    // The same payload settled (a page reload reads only the settled result) shows them.
-    expect(extractStartRunAuthOffers({ ...live!, isPreliminary: false })).toEqual([
-      { authUrl: OFFER.connect_url },
-    ]);
-  });
-
-  it("shows them once the call settles, whether the run ended or the wait did", async () => {
-    for (const settled of [
-      (await parts({ status: "success" })).at(-1)!,
-      (await parts({ status: "running" }, 0)).at(-1)!,
+  it("reads them off the settled call, whether the run ended or the wait did", async () => {
+    for (const result of [
+      await settled({ status: "success" }),
+      await settled({ status: "running" }, 0),
     ]) {
-      expect(extractStartRunAuthOffers(settled)).toEqual([{ authUrl: OFFER.connect_url }]);
+      expect(extractAuthOffers(result)).toEqual([{ authUrl: OFFER.connect_url }]);
     }
-  });
-
-  it("shows them on a refused launch", () => {
-    const refused = { content: [], connectOffers: [OFFER] };
-    expect(extractStartRunAuthOffers({ result: refused })).toEqual([
-      { authUrl: OFFER.connect_url },
-    ]);
   });
 });
 

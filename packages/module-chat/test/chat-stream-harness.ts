@@ -152,6 +152,7 @@ export async function tokenSpaceIds(input: PiChatInput): Promise<readonly string
 }
 
 type UserBody = Extract<TranscriptEntryBody, { kind: "message"; role: "user" }>;
+type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
 
 /** A stored user entry of typed text, for seeding a conversation's earlier turns. */
 export const userText = (content: string): UserBody => ({
@@ -169,7 +170,8 @@ export const assistantText = (content: string): TranscriptEntryBody => ({
 });
 
 /** What the model reads of a stored or submitted user entry (files as pointer lines, directives as `/label`). */
-export function modelText(entry: Pick<UserBody, "parts"> & { id: string }): string {
+export function modelText(entry: TranscriptEntry): string {
+  if (entry.kind !== "message" || entry.role !== "user") throw new Error("not a user entry");
   return userModelText(entry, {
     fileDelivery: { image: false, pdf: false },
     sent: new Map(),
@@ -177,11 +179,8 @@ export function modelText(entry: Pick<UserBody, "parts"> & { id: string }): stri
 }
 
 /** The user entries among stored `entries`, as the attachment loader takes them. */
-export const userEntriesOf = (entries: readonly TranscriptEntry[]): (UserBody & { id: string })[] =>
-  entries.filter(
-    (entry): entry is UserBody & { id: string } =>
-      entry.kind === "message" && entry.role === "user",
-  );
+export const userEntriesOf = (entries: readonly TranscriptEntry[]): UserEntry[] =>
+  entries.filter((entry): entry is UserEntry => entry.kind === "message" && entry.role === "user");
 
 /** What `postChat` can override. */
 export interface PostChatOverrides {

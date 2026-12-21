@@ -495,8 +495,8 @@ role. Runs keep their connections there:
   When an integration the query relates to offers fewer tools than its server holds, or
   none, the section says why, each with a `note`: `unreachable` (its server did not
   answer the listing, `listing_failure` when the cause is known), `pending_approval`
-  (its server lists `tools` tools the space has yet to approve) or `unpublished` (it
-  has no published version).
+  (its server lists `tools` tools the organization has yet to approve) or
+  `unpublished` (it has no published version).
   `not_ready`, apart from the tools and present when not empty, lists the
   integrations active in the space you have no usable connection of and that
   offer a tool outside a run (an `api_call` tool, or a remote server's: an

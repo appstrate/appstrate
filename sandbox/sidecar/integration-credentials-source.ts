@@ -80,9 +80,6 @@ export type { IntegrationCredentialsWire };
  *   auth_key              → authKey
  *   auth_type             → authType
  *   authorized_uris       → authorizedUris
- *   scopes_granted        → scopesGranted
- *   identity_claims       → identityClaims
- *   expires_at            → expiresAt
  *   delivery_plans        → deliveryPlans
  *   expires_at_epoch_ms   → expiresAtEpochMs
  *   rejection_streak      → rejectionStreak
@@ -94,23 +91,12 @@ export type { IntegrationCredentialsWire };
 function normalizeIntegrationCredentialsWire(raw: unknown): IntegrationCredentialsWire {
   const r = (raw ?? {}) as Record<string, unknown>;
   const rawAuths = Array.isArray(r.auths) ? (r.auths as Record<string, unknown>[]) : [];
-  const auths: ResolvedAuthCredentials[] = rawAuths.map((a) => {
-    const out: ResolvedAuthCredentials = {
-      authKey: a.auth_key as string,
-      authType: a.auth_type as string,
-      fields: (a.fields ?? {}) as Readonly<Record<string, string>>,
-      authorizedUris: (a.authorized_uris ?? []) as readonly string[],
-    };
-    if (a.resource !== undefined) out.resource = a.resource as string;
-    if (a.expires_at !== undefined) out.expiresAt = a.expires_at as string;
-    if (a.scopes_granted !== undefined) {
-      out.scopesGranted = a.scopes_granted as readonly string[];
-    }
-    if (a.identity_claims !== undefined) {
-      out.identityClaims = a.identity_claims as Readonly<Record<string, string>>;
-    }
-    return out;
-  });
+  const auths: ResolvedAuthCredentials[] = rawAuths.map((a) => ({
+    authKey: a.auth_key as string,
+    authType: a.auth_type as string,
+    fields: (a.fields ?? {}) as Readonly<Record<string, string>>,
+    authorizedUris: (a.authorized_uris ?? []) as readonly string[],
+  }));
 
   const rawPlans = (r.delivery_plans ?? {}) as Record<string, Record<string, unknown>>;
   const deliveryPlans: Record<string, HttpDeliveryPlan> = {};
@@ -287,9 +273,8 @@ export interface IntegrationCredentialsSource extends MitmCredentialSource {
  *   - `null` / `undefined` / unparseable → `null` (treated as never-expiring
  *     by upstream callers).
  *
- * Defence against `Date.parse(<numeric>) === NaN` regression (#F3): the
- * earlier `Date.parse(auth.expiresAt)` call rejected numeric `expires_in`
- * payloads silently, leaving the listener with no expiry signal.
+ * `Date.parse` alone answers `NaN` for a numeric string, which would leave the
+ * listener with no expiry signal.
  */
 export function coerceExpiresAtToEpochMs(value: unknown): number | null {
   if (value === null || value === undefined) return null;
@@ -325,11 +310,10 @@ export function createIntegrationCredentialsSource(
   const logCtx = { integrationId: options.integrationId, connectionId: options.connectionId };
   let payload = options.initialPayload;
   // Transient-input substitution windows (connect-login P1). Empty by default —
-  // the MITM listener behaves byte-identically to today unless a connect-login
-  // is actively in flight. Keyed by the acquiring authKey so concurrent
-  // re-logins each retain their OWN window + delivery-plan suppression: a scalar
-  // `acquiringAuthKey` let a second login clobber the first's suppression,
-  // re-exposing a stale session mid-login (spurious 401). While a window is
+  // the MITM listener substitutes nothing unless a connect-login is actively in
+  // flight. Keyed by the acquiring authKey so concurrent re-logins each retain
+  // their OWN window + delivery-plan suppression: sharing one would re-expose a
+  // stale session mid-login (spurious 401). While a window is
   // open, the auth being (re-)acquired is not yet injectable — its delivery plan
   // is suppressed from `deliveryPlans()` so the login tool's own headers (cookie
   // jar) reach upstream untouched.
@@ -381,8 +365,7 @@ export function createIntegrationCredentialsSource(
     // Suppress EVERY in-flight acquired auth's plan so the login tool's own
     // headers (cookie jar) survive the MITM and a stale prior session is not
     // injected during a re-login. Concurrent re-logins each suppress their own
-    // authKey's plan (a scalar acquiringAuthKey used to let a second login
-    // clobber the first's suppression — the P3 fix).
+    // authKey's plan.
     if (activeWindows.size === 0) return payload.deliveryPlans;
     const rest: Record<string, HttpDeliveryPlan> = {};
     for (const [key, plan] of Object.entries(payload.deliveryPlans)) {

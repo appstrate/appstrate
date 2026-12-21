@@ -400,7 +400,7 @@ async function sseSession(
   const session = await getSessionForwardingCookies(c);
   if (!session?.user) return null;
   // This path skips the auth pipeline, so it asks `requirePlatformRealm`'s question itself.
-  if ((await sessionRealmOf(session)) !== "platform") return null;
+  if (sessionRealmOf(session) !== "platform") return null;
   return {
     user: {
       id: session.user.id,
@@ -534,21 +534,11 @@ interface SpaceStreamFilter {
   /** Caller's `runs:read-all` grant — see {@link SSEAuthResult.canReadEveryRun}. */
   readAll: boolean;
   /**
-   * Actor identity carried into the subscriber so the
-   * `connection_update` channel (and any future per-actor channel) can
-   * fan out only the rows the caller owns. Set from the SSE auth
-   * result — either `userId` (dashboard session or API key) or
-   * `endUserId` (impersonation), never both.
-   *
-   * NOTE: these SSE routes do not support `Appstrate-User` impersonation
-   * today — `validateSSEAuth` only ever resolves `userId` (the cookie
-   * user or the API-key owner). The `endUserId` branch in the
-   * `connection_update` filter (services/realtime.ts) is therefore
-   * forward-looking: the channel is effectively dashboard-member-only,
-   * and an end-user's connection rows (user_id NULL) reach no subscriber.
+   * The caller (`validateSSEAuth`: the session's user or the API key's owner), so
+   * `connection_update` fans out only the rows it owns. These routes take no
+   * `Appstrate-User`: an end-user's connection rows reach no subscriber.
    */
   userId?: string;
-  endUserId?: string;
   channels?: ReadonlySet<RealtimeChannel>;
 }
 

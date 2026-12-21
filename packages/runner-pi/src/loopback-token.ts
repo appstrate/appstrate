@@ -20,8 +20,8 @@
  *     capability is granted. Nothing else on the platform accepts this
  *     token shape, and the strategy no-matches instantly on any other header.
  *
- * A token names what issued it: a chat turn (`chatSessionId`, absent on an
- * ephemeral turn) or a run (`runId`), never both.
+ * A token names what issued it: a chat turn (`chatSessionId`) or a run (`runId`),
+ * never both.
  *
  * Two minters share this machinery:
  *
@@ -80,7 +80,7 @@ interface LoopbackIdentity {
   orgRole: string;
 }
 
-/** What minted the token: a chat turn (its persisted session; absent when ephemeral) or a run. */
+/** What minted the token: a chat turn (its session) or a run. */
 type LoopbackIssuer =
   { chatSessionId?: string | null; runId?: never } | { runId: string; chatSessionId?: never };
 
@@ -101,7 +101,7 @@ interface LoopbackClaims extends LoopbackIdentity {
    * Chat session that issued this token. Signed INTO the claims so the platform reads it
    * from a validated token, never a spoofable header: the llm-proxy attributes usage to it,
    * and a run launched with the MCP bearer may take the conversation's own files as inputs.
-   * Absent on ephemeral (unpersisted) turns and on a run's token.
+   * Absent on a run's token.
    */
   chatSessionId?: string | null;
   /** Run that issued this token, signed for the same reason; never beside `chatSessionId`. */

@@ -532,12 +532,7 @@ function ApiKeyBody(props: ApiKeyBodyProps) {
       {/* In the body: beside the footer's buttons, a long refusal pushed them out of the dialog. */}
       {testResult && (
         <div role="status">
-          <TestResultSpan
-            result={testResult}
-            successKey="credentials.testSuccess"
-            failedKey="credentials.testFailed"
-            wrap
-          />
+          <TestResultSpan result={testResult} successKey="credentials.testSuccess" wrap />
         </div>
       )}
     </FormBody>

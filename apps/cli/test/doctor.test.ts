@@ -592,19 +592,6 @@ describe("runDoctor — Firecracker runner reachability (#819)", () => {
     expect(report.firecracker).toBeUndefined();
     expect(probed).toBe(false);
   });
-
-  it("does not read the retired RUN_ADAPTER name", async () => {
-    let probed = false;
-    const report = await run(
-      "RUN_ADAPTER=firecracker\nFIRECRACKER_RUNNER_URL=http://10.0.0.9:3100\n",
-      async (url) => {
-        probed = true;
-        return { status: "ok", url };
-      },
-    );
-    expect(probed).toBe(false);
-    expect(report.sandboxBackend).toEqual({ adapter: null });
-  });
 });
 
 describe("runDoctor — sandbox backend state", () => {

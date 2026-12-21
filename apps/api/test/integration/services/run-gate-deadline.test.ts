@@ -11,7 +11,6 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
-import { encrypt } from "@appstrate/connect";
 import { getEnv } from "@appstrate/env";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
@@ -37,8 +36,6 @@ async function seedQueuedRun(ctx: TestContext, bootDeadlineAt: Date): Promise<st
     spaceId: ctx.defaultSpaceId,
     status: "pending",
     runOrigin: "platform",
-    sinkSecretEncrypted: encrypt("a".repeat(43)),
-    sinkExpiresAt: new Date(Date.now() + 3600_000),
     startedAt: new Date(),
     lastHeartbeatAt: new Date(),
     bootDeadlineAt,

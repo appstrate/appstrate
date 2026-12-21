@@ -1633,14 +1633,13 @@ export const schemas = {
   },
   AgentVersion: {
     type: "object",
-    required: ["id", "version", "integrity", "artifact_size", "yanked", "created_by", "createdAt"],
+    required: ["id", "version", "integrity", "artifact_size", "created_by", "createdAt"],
     properties: {
       id: { type: "integer" },
       packageId: { type: "string" },
       version: { type: "string", description: "Semver version string (e.g. 1.0.0)" },
       integrity: { type: "string", description: "SRI integrity hash (sha256-...)" },
       artifact_size: { type: "integer", description: "Artifact ZIP size in bytes" },
-      yanked: { type: "boolean", description: "Whether this version has been yanked" },
       created_by: { type: ["string", "null"] },
       createdAt: { type: ["string", "null"], format: "date-time" },
     },
@@ -1651,17 +1650,7 @@ export const schemas = {
   // responses so they echo the resulting version resource).
   PackageVersionDetail: {
     type: "object",
-    required: [
-      "id",
-      "version",
-      "manifest",
-      "integrity",
-      "artifact_size",
-      "yanked",
-      "yanked_reason",
-      "createdAt",
-      "dist_tags",
-    ],
+    required: ["id", "version", "manifest", "integrity", "artifact_size", "createdAt", "dist_tags"],
     properties: {
       id: { type: "integer", description: "Version row id" },
       version: { type: "string", description: "Semver version string (e.g. 1.0.0)" },
@@ -1674,8 +1663,6 @@ export const schemas = {
         type: ["string", "null"],
         description: "Primary content file extracted from the version ZIP",
       },
-      yanked: { type: "boolean", description: "Whether this version has been yanked" },
-      yanked_reason: { type: ["string", "null"] },
       integrity: { type: "string", description: "SRI integrity hash (sha256-...)" },
       artifact_size: { type: "integer", description: "Artifact ZIP size in bytes" },
       createdAt: { type: ["string", "null"], format: "date-time" },
@@ -1903,7 +1890,7 @@ export const schemas = {
       artifacts: {
         type: ["object", "null"],
         description:
-          "Terminal summary of the run's end-of-run `outputs/` sweep. `status: \"partial\"` means at least one deliverable was LOST (upload abandoned after retries, or a file over the per-file cap); `failed` lists each lost file's name + a stable code (`file_too_large`, `quota_exceeded`, `conflict`, `upload_failed`). Independent of the run `status` — a successful run can still be `partial`. Null on older runs / containers that never reported it.",
+          "Terminal summary of the run's end-of-run `outputs/` sweep. `status: \"partial\"` means at least one deliverable was LOST (upload abandoned after retries, or a file over the per-file cap); `failed` lists each lost file's name + a stable code (`file_too_large`, `quota_exceeded`, `conflict`, `upload_failed`). Independent of the run `status` — a successful run can still be `partial`. Null when the run reported none.",
         required: ["status", "published", "failed"],
         properties: {
           status: { type: "string", enum: ["complete", "partial"] },
@@ -2844,13 +2831,6 @@ export const schemas = {
             auth_type: { type: "string" },
             fields: { type: "object", additionalProperties: { type: "string" } },
             authorized_uris: { type: "array", items: { type: "string" } },
-            resource: {
-              type: "string",
-              description:
-                "RFC 8707 resource indicator declared by the manifest (`auths.{key}.resource`). AFPS §7.3 name — matches the RFC.",
-            },
-            expires_at: { type: "string", format: "date-time" },
-            scopes_granted: { type: "array", items: { type: "string" } },
           },
         },
       },

@@ -16,7 +16,6 @@ describe("buildEventEnvelope", () => {
         id: "run_123",
         status: "success",
         result: "output data",
-        input: "input data",
       },
       payloadMode: "full",
     });
@@ -31,7 +30,6 @@ describe("buildEventEnvelope", () => {
 
     const data = payload.data as { object: Record<string, unknown> };
     expect(data.object.result).toBe("output data");
-    expect(data.object.input).toBe("input data");
   });
 
   it("stamps the envelope with the registry's current API version", () => {
@@ -47,16 +45,15 @@ describe("buildEventEnvelope", () => {
     expect(payload.apiVersion).toBe(CURRENT_API_VERSION);
   });
 
-  it("strips result and input in summary mode", () => {
+  it("strips result in summary mode", () => {
     const { payload } = buildEventEnvelope({
       eventType: "run.success",
-      subject: { id: "run_123", status: "success", result: "output", input: "input" },
+      subject: { id: "run_123", status: "success", result: "output" },
       payloadMode: "summary",
     });
 
     const data = payload.data as { object: Record<string, unknown> };
     expect(data.object.result).toBeUndefined();
-    expect(data.object.input).toBeUndefined();
     expect(data.object.status).toBe("success");
   });
 

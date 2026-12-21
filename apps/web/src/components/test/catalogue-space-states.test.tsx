@@ -9,7 +9,7 @@
 import { describe, expect, it } from "bun:test";
 import type { ReactElement } from "react";
 import { installFakeStorage } from "../../test/fake-storage.ts";
-import type { LibraryPackageItem, LibrarySpace } from "../../hooks/use-library.ts";
+import type { LibraryPackageItem, LibraryResponse } from "../../hooks/use-library.ts";
 import type { CardItem } from "../../lib/package-card-item.ts";
 import type { DataColumn } from "../data-table.tsx";
 
@@ -24,7 +24,7 @@ const settingsFr = (await import("../../locales/fr/settings.json")).default;
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
 
-const SPACES: LibrarySpace[] = [
+const SPACES: LibraryResponse["spaces"] = [
   { id: "spc_on", name: "Allumé", isDefault: true },
   { id: "spc_off", name: "Éteint", isDefault: false },
   { id: "spc_none", name: "Absent", isDefault: false },

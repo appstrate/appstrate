@@ -8,15 +8,22 @@ import {
 } from "../src/token-refresh.ts";
 import type { RefreshContext } from "../src/token-refresh.ts";
 
+type FetchStub = (url: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
+function asFetch(stub: FetchStub): typeof fetch {
+  // Bun's `typeof fetch` carries `preconnect`.
+  return Object.assign(stub, { preconnect: fetch.preconnect });
+}
+
 // The SUT egress is SSRF-guarded (`oauthEgressFetch` does real DNS), so tests
 // inject a stub via `ctx.fetchImpl` rather than patching the global `fetch` —
 // a non-resolvable test hostname would (correctly) fail-close otherwise.
 function withStub<T>(
-  impl: typeof fetch,
+  impl: FetchStub,
   ctxBase: RefreshContext,
   fn: (ctx: RefreshContext) => Promise<T>,
 ): Promise<T> {
-  return fn({ ...ctxBase, fetchImpl: impl });
+  return fn({ ...ctxBase, fetchImpl: asFetch(impl) });
 }
 
 const ctx: RefreshContext = {
@@ -27,7 +34,7 @@ const ctx: RefreshContext = {
 };
 
 function responding(makeResponse: () => Response | Promise<Response>): typeof fetch {
-  return (async () => makeResponse()) as unknown as typeof fetch;
+  return asFetch(async () => makeResponse());
 }
 
 async function captureError(stub: typeof fetch): Promise<unknown> {
@@ -55,14 +62,14 @@ describe("performRefreshTokenExchange — token_endpoint_auth_method default (R8
       // tokenEndpointAuthMethod intentionally omitted
     };
     await withStub(
-      (async (_url, init) => {
-        capturedHeaders = new Headers(init?.headers as HeadersInit);
+      async (_url, init) => {
+        capturedHeaders = new Headers(init?.headers);
         capturedBody = init?.body as string;
         return new Response(JSON.stringify({ access_token: "new", token_type: "Bearer" }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
-      }) as unknown as typeof fetch,
+      },
       ctxWithoutMethod,
       (ctx) => performRefreshTokenExchange(ctx, "rt_abc", { label: "refresh" }),
     );
@@ -83,14 +90,14 @@ describe("performRefreshTokenExchange — token_endpoint_auth_method default (R8
       tokenEndpointAuthMethod: "none",
     };
     await withStub(
-      (async (_url, init) => {
-        capturedHeaders = new Headers(init?.headers as HeadersInit);
+      async (_url, init) => {
+        capturedHeaders = new Headers(init?.headers);
         capturedBody = init?.body as string;
         return new Response(JSON.stringify({ access_token: "new", token_type: "Bearer" }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
-      }) as unknown as typeof fetch,
+      },
       ctxNone,
       (ctx) => performRefreshTokenExchange(ctx, "rt_abc", { label: "refresh" }),
     );
@@ -115,14 +122,14 @@ describe("performRefreshTokenExchange — token_endpoint_auth_method default (R8
       tokenEndpointAuthMethod: "client_secret_post",
     };
     await withStub(
-      (async (_url, init) => {
-        capturedHeaders = new Headers(init?.headers as HeadersInit);
+      async (_url, init) => {
+        capturedHeaders = new Headers(init?.headers);
         capturedBody = init?.body as string;
         return new Response(JSON.stringify({ access_token: "new", token_type: "Bearer" }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
-      }) as unknown as typeof fetch,
+      },
       ctxPost,
       (ctx) => performRefreshTokenExchange(ctx, "rt_abc", { label: "refresh" }),
     );
@@ -145,10 +152,10 @@ describe("performRefreshTokenExchange — token_endpoint_auth_method default (R8
     let called = false;
     await expect(
       withStub(
-        (async () => {
+        async () => {
           called = true;
           return new Response("{}", { status: 200 });
-        }) as unknown as typeof fetch,
+        },
         ctxBlank,
         (ctx) => performRefreshTokenExchange(ctx, "rt_abc", { label: "refresh" }),
       ),
@@ -166,10 +173,10 @@ describe("performRefreshTokenExchange — token_endpoint_auth_method default (R8
     let called = false;
     await expect(
       withStub(
-        (async () => {
+        async () => {
           called = true;
           return new Response("{}", { status: 200 });
-        }) as unknown as typeof fetch,
+        },
         ctxBlank,
         (ctx) => performRefreshTokenExchange(ctx, "rt_abc", { label: "refresh" }),
       ),
@@ -182,13 +189,13 @@ describe("performRefreshTokenExchange — RFC 8707 resource (AFPS §8.6)", () =>
   async function refreshBody(resource?: string): Promise<URLSearchParams> {
     let body = "";
     await withStub(
-      (async (_url, init) => {
+      async (_url, init) => {
         body = init?.body as string;
         return new Response(JSON.stringify({ access_token: "new", token_type: "Bearer" }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
-      }) as unknown as typeof fetch,
+      },
       { ...ctx, ...(resource !== undefined ? { resource } : {}) },
       (c) => performRefreshTokenExchange(c, "rt_abc", { label: "refresh" }),
     );

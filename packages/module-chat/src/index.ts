@@ -19,10 +19,9 @@
  *   - Full-page React UI exported from `@appstrate/module-chat/ui`
  *     (`ChatPage`) — the app shell lazy-loads it behind `features.chat`.
  *
- * The conversational loop (`POST /api/orgs/:orgId/chat`) is the transplant of the
- * appstrate-chat satellite: one in-process Pi engine over the org's configured
- * models (llm-proxy for API-key models, native provider call for OAuth
- * subscriptions — no long-lived key held here either way) + the `/api/mcp` meta-tools
+ * The conversational loop (`POST /api/orgs/:orgId/chat`) is one in-process
+ * Pi engine over the org's configured models (llm-proxy for API-key models, native
+ * provider call for OAuth subscriptions — no long-lived key held here either way) + the `/api/mcp` meta-tools
  * so the assistant pilots the platform with the caller's own permissions.
  */
 
@@ -73,9 +72,8 @@ const chatModule: AppstrateModule = {
     getChatEnv();
     // Tables are centralized in the core schema — nothing to migrate.
     // Capture the platform deps once: the rate limiter, the in-process dispatcher
-    // (re-enters the platform app for /api/models and the MCP hops — loopback fetch fallback
-    // inside; inference does NOT ride it, pi-ai opens a real socket to the llm-proxy at
-    // `CHAT_SELF_ORIGIN`), and the chat-model resolution + usage metering.
+    // (re-enters the platform app for /api/models, the llm-proxy and the MCP hops), and the
+    // chat-model resolution + usage metering.
     deps = buildChatPlatformDeps(ctx);
     // No Redis → one replica: every `active_stream_id` still set belongs to a turn of the
     // process before this one. With Redis another replica may own a live turn: a stale
@@ -91,16 +89,14 @@ const chatModule: AppstrateModule = {
       }
     }
     startWakes(deps);
-    // Chat now runs entirely in-process, so its concurrency cap is a capacity
+    // Chat runs entirely in-process, so its concurrency cap is a capacity
     // decision an operator must make deliberately. Say so at boot.
     warnIfDefaultChatConcurrency();
     // Warm the Pi SDK's value graph. `loadPiCodingAgentSdk()` is a dynamic
     // import of the single most expensive module in the runtime graph (~200 ms
     // to evaluate, see `packages/runner-pi/src/pi-sdk.ts`), memoized by the ESM
-    // registry after the first call. The container entrypoint already warms it
-    // during its network-bound provisioning phase; nothing did on the API side,
-    // so the first chat turn after every deploy paid it inline, on the
-    // time-to-first-token path. Fire-and-forget: a failure here is not fatal
+    // registry after the first call: warmed here, the first chat turn after a boot
+    // does not pay it on its time-to-first-token path. Fire-and-forget: a failure here is not fatal
     // (the turn re-awaits the same import and surfaces the real error there),
     // so it is logged and swallowed rather than allowed to fail boot.
     void loadPiCodingAgentSdk().catch((err: unknown) => {

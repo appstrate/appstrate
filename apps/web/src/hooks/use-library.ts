@@ -32,8 +32,6 @@ export type LibraryResponse =
 
 export type LibraryPackageItem = LibraryResponse["packages"]["agent"][number];
 
-export type LibrarySpace = LibraryResponse["spaces"][number];
-
 /** Where one package sits in one space: how it got there (`via`) and whether it runs (`state`); `"none"` is no row here (the deployment default is off). */
 export type LibraryPlacement = LibraryPackageItem["placements"][number];
 
@@ -248,8 +246,8 @@ export function libraryRow(
 
 /**
  * The working space's « Activer »: whether its library row lets the reader switch it on, and the
- * act. Where « Accès » must be widened first (`audienceAsked`), the act leads to the package
- * sheet's « Accès » tab with the space ticked, where saving it is the activation.
+ * act. A package whose audience is asked first (`audienceAsked`) is activated from its sheet's
+ * « Accès » tab with the space ticked, where saving it is the activation.
  */
 export function usePackageActivation(
   packageId: string,
@@ -275,10 +273,10 @@ export function usePackageActivation(
   const asksAccess = !!subject && !!gate && audienceAsked(subject, gate, orgRow);
   const loading = libraryLoading || orgLoading;
   return {
-    /** Off here, and the reader may switch it on, or widen « Accès » to; not while it loads. */
-    mayActivate: !loading && !activeHere && (!!gate?.allowed || asksAccess),
-    /** Why the server refuses; `null` when allowed, asked in « Accès », or no verdict names one. */
-    refusal: asksAccess ? null : (gate?.refusal ?? null),
+    /** Off here, and the reader may switch it on; not while it loads. */
+    mayActivate: !loading && !activeHere && !!gate?.allowed,
+    /** Why the server refuses; `null` when allowed or no verdict names one. */
+    refusal: gate?.refusal ?? null,
     /** The libraries that decide `mayActivate` are still loading: a refusal is not known yet. */
     loading,
     activate: (options?: { onSuccess?: () => void }) => {

@@ -29,7 +29,7 @@ The providers available on your instance depend on the `MODULES` setting (see [E
 | OpenAI-compatible (custom endpoint)                                                             | `openai-completions`    |
 | Anthropic-compatible (custom endpoint)                                                          | `anthropic-messages`    |
 
-The two **custom endpoint** providers are the escape hatch: point a model configuration at a self-hosted or third-party server (Ollama, vLLM, LiteLLM and similar) with its `base_url`. The API-key providers all use one of the four wire formats the platform's LLM proxy serves, so inference reaches the vendor through the same sidecar path whichever one you pick.
+The two **custom endpoint** providers are the escape hatch: point a model configuration at a self-hosted or third-party server (Ollama, vLLM, LiteLLM and similar) with its `base_url`. The API-key providers all use one of the four wire formats the platform's LLM proxy serves, so inference reaches the vendor through the same path whichever one you pick.
 
 Google, Vertex, Azure OpenAI and AWS Bedrock are not native providers. To use a model served by one of them, put a gateway that exposes an OpenAI or Anthropic compatible API in front of it and connect that gateway through a custom endpoint provider.
 

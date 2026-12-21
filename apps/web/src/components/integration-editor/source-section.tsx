@@ -35,32 +35,17 @@ export function SourceSection({ manifest, onChange, serverFiles, showErrors }: S
       {source.kind === "local" && <LocalUnavailableHint inline />}
 
       {source.kind === "remote" && (
-        <>
-          <FormField
-            id="int-source-url"
-            label={t("integrationEditor.source.remoteUrl")}
-            // Text, not `url`: a URL template (`{$variable.base_url}/mcp`) is
-            // not a URL until a connection's values render it.
-            required
-            value={source.remoteUrl}
-            onChange={(v) => update({ remoteUrl: v })}
-            placeholder="https://example.com/mcp/v1"
-            description={t("integrationEditor.source.remoteUrlDesc")}
-          />
-          <FormField
-            id="int-source-transport"
-            label={t("integrationEditor.source.transport")}
-            value={source.remoteTransport}
-            // `FormField` hands back the raw `string` its widget holds. The
-            // widget is a select over these two values, so anything else is
-            // unreachable — narrow rather than coerce, so an impossible value
-            // leaves the state untouched instead of silently becoming HTTP.
-            onChange={(v) => {
-              if (v === "streamable-http" || v === "sse") update({ remoteTransport: v });
-            }}
-            enumValues={["streamable-http", "sse"]}
-          />
-        </>
+        <FormField
+          id="int-source-url"
+          label={t("integrationEditor.source.remoteUrl")}
+          // Text, not `url`: a URL template (`{$variable.base_url}/mcp`) is
+          // not a URL until a connection's values render it.
+          required
+          value={source.remoteUrl}
+          onChange={(v) => update({ remoteUrl: v })}
+          placeholder="https://example.com/mcp/v1"
+          description={t("integrationEditor.source.remoteUrlDesc")}
+        />
       )}
 
       {source.kind === "local" && (

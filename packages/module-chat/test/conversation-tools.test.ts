@@ -69,9 +69,9 @@ describe("conversationTools", () => {
         ),
       ]),
     );
-    expect(calls.map((c) => [c.toolCallId, c.messageId, c.turn, c.toolName])).toEqual([
-      ["c1", "reply:u1", 1, "get_me"],
-      ["c2", "reply:u2", 2, "invoke_operation"],
+    expect(calls.map((c) => [c.toolCallId, c.turn, c.toolName])).toEqual([
+      ["c1", 1, "get_me"],
+      ["c2", 2, "invoke_operation"],
     ]);
     expect(calls[1]?.input).toEqual({ operation_id: "createAgent" });
     expect(calls[1]?.output).toEqual({ status: 201, body: {} });

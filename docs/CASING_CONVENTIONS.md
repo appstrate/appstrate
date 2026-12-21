@@ -197,7 +197,7 @@ The profile/member family stays camelCase as a fixed set of names:
 
 **Rule**: All fields camelCase TS.
 
-**Why**: TS function-argument convention. Hook params are TS interfaces, not wire DTOs. Fields like `BeforeUsageParams.runningCount` or `RunStatusChangeParams.modelSource` are camelCase — TS contracts, not JSON wire fields. A wire value carried through a hook keeps its own interior casing (`RunConnectionMissingParams.errors` are `ValidationFieldError`s).
+**Why**: TS function-argument convention. Hook params are TS interfaces, not wire DTOs. Fields like `BeforeUsageParams.runningCount` or `RunStatusChangeParams.packageEphemeral` are camelCase — TS contracts, not JSON wire fields. A wire value carried through a hook keeps its own interior casing (`RunConnectionMissingParams.errors` are `ValidationFieldError`s).
 
 #### Carve-out 4e — Model-provider names
 
@@ -296,7 +296,7 @@ The runner→platform ingestion routes (`/api/runs/{id}/events*`) carry this voc
 
 **File**: `apps/api/src/modules/webhooks/service.ts`
 
-**Rule**: Envelope (`id`, `object`, `type`, `apiVersion`, `timestamp`, `data`) + inner payload all camelCase. `timestamp` is the Standard Webhooks payload field, an RFC 3339 string. Includes `packageId`, `resultTruncated`, `inputTruncated`, `actor: { type, id }`, `errors: [{ field, code, message, title }]`.
+**Rule**: Envelope (`id`, `object`, `type`, `apiVersion`, `timestamp`, `data`) + inner payload all camelCase. `timestamp` is the Standard Webhooks payload field, an RFC 3339 string. Includes `packageId`, `resultTruncated`, `actor: { type, id }`, `errors: [{ field, code, message, title }]`.
 
 #### Carve-out 4k — BullMQ job data
 
@@ -557,7 +557,7 @@ Authority: `afps-spec/packages/schema/src/schemas.ts`; Appstrate extensions are 
 **Mirror manifest** (snake_case on wire, projection from snake_case manifest):
 `display_name`, `schema_version`
 
-**Domain fields** (snake_case): `running_runs`, `used_by_agents`, `reused_by_agents`, `has_unarchived_changes`, `version_count`, `created_by`, `created_by_name`, `last_run`, `user_name`, `end_user_name`, `api_key_name`, `schedule_name`, `actor_name`, `actor_type`, `actor_id`, `manifest_name`, `latest_published_version`, `active_version`, `restored_version`, `total_connections`, `auto_installed`, `agent_scope`, `agent_name`, `package_ephemeral`, `inline_manifest`, `inline_prompt`, `runner_name`, `runner_kind`, `model_label`, `version_label`, `model_source`, `version_ref`, `token_usage`, `cost_pricing_status`, `cron_expression`, `connection_overrides`, `dependency_overrides`, `last_run_at`, `next_run_at`, `model_id_override`, `version_override`, `artifact_size`, `yanked_reason`, `dist_tags`, `draft_manifest`, `callback_url`, `started_at`, `completed_at`, `forked_from`, `read_at`
+**Domain fields** (snake_case): `running_runs`, `used_by_agents`, `reused_by_agents`, `has_unarchived_changes`, `version_count`, `created_by`, `created_by_name`, `last_run`, `user_name`, `end_user_name`, `api_key_name`, `schedule_name`, `actor_name`, `actor_type`, `actor_id`, `manifest_name`, `latest_published_version`, `active_version`, `restored_version`, `total_connections`, `auto_installed`, `agent_scope`, `agent_name`, `package_ephemeral`, `inline_manifest`, `inline_prompt`, `runner_name`, `runner_kind`, `model_label`, `version_label`, `model_source`, `version_ref`, `token_usage`, `cost_pricing_status`, `cron_expression`, `connection_overrides`, `dependency_overrides`, `last_run_at`, `next_run_at`, `model_id_override`, `version_override`, `artifact_size`, `dist_tags`, `draft_manifest`, `callback_url`, `started_at`, `completed_at`, `forked_from`, `read_at`
 
 **Generation settings** (snake_case — `ModelGenerationSettings`, `ModelGenerationCapabilities` in `packages/core/src/model-generation.ts`): run DTO `generation`, `generation_override`; space package and organization level `generation`; schedule `generation_config_override`; agent model and launch bodies `generation`. Interior: `temperature`, `reasoning_level`. Capabilities on `OrgModel` and registry models: `generation.{temperature, reasoning.{supported, temperature_compatible, adaptive, levels, off}}`.
 
@@ -583,7 +583,7 @@ Authority: `afps-spec/packages/schema/src/schemas.ts`; Appstrate extensions are 
 
 **MCP vocabulary on the wire** (third-party names carried as the MCP spec writes them, scoped by path in `apps/api/test/unit/openapi-casing-carve-out.test.ts`): `structuredContent` in the `result` of a `tools/call` answered by `POST /api/mcp/o/{org}[/s/{space}]` (MCP 2025-06-18), and `mimeType` of an icon in a tool call's `presentation` inside a `TranscriptEntry` (`Icon.mimeType`).
 
-**Internal sidecar↔platform wire fields** (snake_case, AFPS): the `/internal/integration-credentials/{scope}/{name}` GET + refresh endpoints emit all keys snake_case — `auth_key`, `auth_type`, `authorized_uris`, `scopes_granted`, `identity_claims`, `expires_at`, `delivery_plans`, `expires_at_epoch_ms`, `rejection_streak`, `credential_revision` (also a query parameter of the refresh endpoint and a record field of `POST /internal/integration-calls`), and per-plan `header_name`, `header_prefix`, `allow_server_override`. The TS-internal source-of-truth type `IntegrationCredentialsWire` (in `@appstrate/connect/integration-credentials`) stays camelCase per the Zone 3 convention; field-name translation happens at the JSON boundary via `serializeIntegrationCredentialsWire` (platform-side) and `normalizeIntegrationCredentialsWire` (sidecar-side). There is no carve-out for these endpoints. The RFC 8707 audience is emitted as `resource`.
+**Internal sidecar↔platform wire fields** (snake_case, AFPS): the `/internal/integration-credentials/{scope}/{name}` GET + refresh endpoints emit all keys snake_case — `auth_key`, `auth_type`, `authorized_uris`, `delivery_plans`, `expires_at_epoch_ms`, `rejection_streak`, `credential_revision` (also a query parameter of the refresh endpoint and a record field of `POST /internal/integration-calls`), and per-plan `header_name`, `header_prefix`, `allow_server_override`. The TS-internal source-of-truth type `IntegrationCredentialsWire` (in `@appstrate/connect/integration-credentials`) stays camelCase per the Zone 3 convention; field-name translation happens at the JSON boundary via `serializeIntegrationCredentialsWire` (platform-side) and `normalizeIntegrationCredentialsWire` (sidecar-side). There is no carve-out for these endpoints.
 
 **Billing wire** (`@appstrate/module-billing`): `usage_percent`, `credits_used`, `credit_quota`, `period_end`, `cancel_at_period_end`, `plan_id`, `return_url`
 
@@ -600,7 +600,7 @@ camelCase: `id`, `createdAt`, `updatedAt`, `expiresAt`, `revokedAt`, `lastUsedAt
 The snake_case twin of a 4b name is itself a bug, with an enumerated set of exceptions — the OpenAPI gate's `SNAKE_TWIN_EXCEPTIONS`, and nothing generalises from it:
 
 - the package **placement / share** family: `space_id` on `PackagePlacement`, and `user_id` inside `shared_by` on both `PackagePlacement` and `PackageShare`. They sit beside `home_space_id` in the same objects, and two ids of one kind disagreeing inside one object would cost more than either convention buys. Elsewhere in the same family `spaceId` stays camelCase: `PackageShare.spaceId` and the body of `POST …/shares`, `PackageShare.createdAt`, `SpaceAssignment.spaceId` (invitations, OAuth signup policies) and `SpaceSweepResult.spaceId`;
-- `expires_at` on the OAuth 2.0 token response (`POST /api/auth/oauth2/token`, RFC 6749 wire) and on the internal `IntegrationCredentialsResponse` (snake_case end to end, above).
+- `expires_at` on the OAuth 2.0 token response (`POST /api/auth/oauth2/token`, RFC 6749 wire).
 
 Rule of thumb: a field qualifies for the camelCase carve-out only if its literal name appears in the list above — never by suffix similarity.
 
@@ -727,4 +727,4 @@ The `/audit-casing` skill dispatches parallel opus sub-agents to verify every di
 - `packages/shared-types/src/index.ts`, `packages/shared-types/src/realtime-events.ts` — wire DTO and SSE types
 - `apps/api/src/openapi/schemas.ts` — OpenAPI components
 - `scripts/migration/README.md` — the data rewrites that move stored JSONB keys to the current spelling
-- AFPS canonical spec (snake_case authority) — <https://github.com/appstrate/afps-spec/blob/main/spec.md>
+- AFPS canonical spec (snake_case authority) — <https://github.com/afps-spec/afps-spec/blob/main/spec.md>

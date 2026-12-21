@@ -116,7 +116,7 @@ interface UnreachableIntegration {
 
 interface PendingApproval {
   integration_package_id: string;
-  /** How many tools its server lists that the space has yet to approve. */
+  /** How many tools its server lists that the organization has yet to approve. */
   tools: number;
 }
 
@@ -136,7 +136,7 @@ export interface IntegrationToolListing {
    * are listed (`catalog_unreadable`), none when they declare none.
    */
   unreachable: UnreachableIntegration[];
-  /** The remote integrations whose server lists tools the space has yet to approve. */
+  /** The remote integrations whose server lists tools the organization has yet to approve. */
   pending_approval: PendingApproval[];
   /** The integrations active here with no published version that resolves: a call outside a run reaches none of their tools. */
   unpublished: string[];

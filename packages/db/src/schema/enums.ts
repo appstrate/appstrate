@@ -88,9 +88,9 @@ export const credentialSourceEnum = pgEnum("credential_source", MODEL_PAYERS);
 
 /**
  * Distinguishes WHO controls the runner process — `platform` for
- * platform-managed Pi containers, `remote` for caller-managed runners
- * (CLI, GitHub Action, self-hosted). Closed set: every event-ingestion
- * code path branches on it, so adding a value is intentional.
+ * loops hosted in the platform process, `remote` for caller-managed runners
+ * (CLI, GitHub Action, self-hosted). Closed set: event ingestion and the
+ * signed HTTP routes branch on it, so adding a value is intentional.
  */
 export const runOriginValues = ["platform", "remote"] as const;
 export const runOriginEnum = pgEnum("run_origin", runOriginValues);
@@ -98,7 +98,8 @@ export const runOriginEnum = pgEnum("run_origin", runOriginValues);
 /**
  * Which component reaches the model vendor for a platform run's inference —
  * `proxy` for the platform LLM proxy (which then writes the run's ledger rows),
- * `sidecar` for the run's own sidecar holding an OAuth subscription token.
+ * `sidecar`: called directly with a subscription token, in the platform process;
+ * no sidecar is involved.
  */
 export const inferenceRouteValues = ["proxy", "sidecar"] as const;
 export const inferenceRouteEnum = pgEnum("inference_route", inferenceRouteValues);

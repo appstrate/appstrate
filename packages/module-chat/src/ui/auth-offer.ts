@@ -145,14 +145,6 @@ export function isOfferExpired(expiresAt: string | undefined, now = Date.now()):
   return Number.isFinite(at) && at <= now;
 }
 
-/** Withheld while the call is in flight: a connect then would append a resume turn over it. */
-export function extractStartRunAuthOffers(part: {
-  result?: unknown;
-  isPreliminary?: boolean;
-}): AuthOffer[] {
-  return part.isPreliminary ? [] : extractAuthOffers(part.result);
-}
-
 /** A started run (it has an id), not a refused launch. */
 export function isStartedRunResult(result: unknown): boolean {
   return typeof asRecordOrNull(unwrapMcpResult(result))?.id === "string";

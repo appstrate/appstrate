@@ -22,6 +22,7 @@ import { invalidRequest, notFound } from "@appstrate/core/api-errors";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { userEntryTitleText } from "./message-text.ts";
 import type { UserEntryBody } from "./user-entry.ts";
+import type { RunNotice } from "./run-notice.ts";
 import type { ChatPlatformDeps } from "./platform-services.ts";
 import { notifySessionUpdate } from "./realtime.ts";
 import { markerAfterTouch, noLiveTurn } from "./turn-claim.ts";
@@ -148,7 +149,7 @@ export async function createSession(input: {
 export async function fileSpaceId(
   orgId: string,
   fileId: string,
-  conversation: { chatSessionId: string | null; personalSpaceId: string | null },
+  conversation: { chatSessionId: string; personalSpaceId: string | null },
 ): Promise<string | undefined> {
   const { chatSessionId, personalSpaceId } = conversation;
   const [row] = await db
@@ -454,11 +455,6 @@ export function runNoticeTurnId(runId: string): string {
   return `run_notice_${runId}`;
 }
 
-export interface RunNotice {
-  turnId: string;
-  text: string;
-}
-
 /**
  * `write` behind the conversation row's lock, which a starting turn's claim contends on, if `holds`
  * is true of the row: nobody else tells what it reads as owed before it commits.
@@ -481,7 +477,7 @@ async function behindSession<T>(
 
 /**
  * Append the run notices `noticesOf` finds owed (`run-reconcile.ts`) to a conversation no live turn
- * holds, each an assistant message of its own closed turn. Returns how many.
+ * holds, each a turn of its own, whose `turn_end` step carries it (`run-notice.ts`). Returns how many.
  */
 export async function persistNotices(input: {
   transcript: ChatPlatformDeps["transcript"];
@@ -493,16 +489,19 @@ export async function persistNotices(input: {
   const written = await behindSession(input, noLiveTurn(), async (tx) => {
     const notices = await noticesOf(tx);
     let last: number | undefined;
-    for (const { turnId, text } of notices) {
-      // Closed like any turn: a reader that finds the transcript ending on an open turn takes the
-      // conversation for generating, and draws two notices in a row as one reply. The step names
-      // no model: no model answered. The replay reads no `turn_end`.
+    for (const notice of notices) {
+      // A closed turn: a reader that finds the transcript ending on an open one takes the
+      // conversation for generating. The step names no model: no model answered.
       const positions = await transcript.append(
         orgId,
-        { chatSessionId: sessionId, turnId },
+        { chatSessionId: sessionId, turnId: runNoticeTurnId(notice.runId) },
         [
-          { kind: "message", role: "assistant", parts: [{ type: "text", content: text }] },
-          { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
+          {
+            kind: "step",
+            type: "turn_end",
+            level: "info",
+            data: { finish_reason: "stop", run_notice: notice },
+          },
         ],
         tx,
       );

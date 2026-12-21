@@ -16,7 +16,7 @@ import { logger } from "../../lib/logger.ts";
 import type { ResolvedIntegrationVersionMap } from "../integration-service.ts";
 import type { ResolvedAgentResources } from "../run-limits.ts";
 import { cancelRun } from "../run-cancel.ts";
-import { untilAborted } from "../credential-proxy/mcp-over-proxy.ts";
+import { untilAborted } from "@appstrate/runner-pi";
 import type { SandboxAttachment, SandboxSession } from "./sandbox-session.ts";
 
 /** How long {@link SharedSandbox.end} waits: for its cancels, and for a lost sandbox's sharers. */
@@ -131,9 +131,7 @@ function runnerDifference(a: IntegrationSpawnSpec, b: IntegrationSpawnSpec): str
     !same((spec) => [
       Object.keys(spec.spawnEnv).sort(),
       Object.entries(spec.fileMounts ?? {}).map(([path, { mode }]) => `${path} ${mode}`),
-      Object.entries(spec.httpDeliveryAuths ?? {}).map(
-        ([key, { value: _value, expiresAtEpochMs: _expiry, ...rule }]) => [key, rule],
-      ),
+      spec.httpDelivery,
     ])
   ) {
     return "another credential delivery";

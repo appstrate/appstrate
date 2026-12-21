@@ -62,14 +62,9 @@ export function usePortal() {
 }
 
 /** The org users granted `billing:*` without being owners or admins. */
-export function useBillingManagers(options?: { enabled?: boolean }) {
+export function useBillingManagers() {
   const { enabled, header } = useOrgOnlyScope();
-  return $api.useQuery(
-    "get",
-    "/api/billing/managers",
-    { params: { header } },
-    { enabled: (options?.enabled ?? true) && enabled },
-  );
+  return $api.useQuery("get", "/api/billing/managers", { params: { header } }, { enabled });
 }
 
 /** Exact key of {@link useBillingManagers}: a save writes its answer there before invalidating, so the list never blinks back to stale. */
@@ -84,14 +79,9 @@ export function useReplaceBillingManagers() {
 }
 
 /** Where invoices, receipts and payment alerts go. */
-export function useBillingContact(options?: { enabled?: boolean }) {
+export function useBillingContact() {
   const { enabled, header } = useOrgOnlyScope();
-  return $api.useQuery(
-    "get",
-    "/api/billing/contact",
-    { params: { header } },
-    { enabled: (options?.enabled ?? true) && enabled },
-  );
+  return $api.useQuery("get", "/api/billing/contact", { params: { header } }, { enabled });
 }
 
 /** Exact key of {@link useBillingContact}, for the same reason. */

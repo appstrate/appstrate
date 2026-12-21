@@ -12,7 +12,7 @@ import {
 } from "../../helpers/auth.ts";
 import { seedApiKey, seedSpace } from "../../helpers/seed.ts";
 import { apiKeys } from "@appstrate/db/schema";
-import { hashApiKey } from "../../../src/services/api-keys.ts";
+import { generateApiKey, hashApiKey } from "../../../src/services/api-keys.ts";
 
 const app = getTestApp();
 
@@ -370,9 +370,9 @@ describe("API Keys API", () => {
     });
   });
 
-  describe("retired ask_ key format", () => {
+  describe("malformed key", () => {
     it("is refused with a 401 even when its hash is stored", async () => {
-      const rawKey = `ask_${"a1".repeat(24)}`;
+      const rawKey = `${generateApiKey()}x`;
       await seedApiKey({
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
@@ -390,9 +390,7 @@ describe("API Keys API", () => {
   });
 
   // RFC 9110 §11.4: the auth-scheme is a case-insensitive token separated
-  // from the credentials by `1*SP`. The auth pipeline's API-key branch used
-  // to sniff `startsWith("Bearer ask_")`, so a conformant client sending
-  // `authorization: bearer ask_…` got an undiagnosable 401.
+  // from the credentials by `1*SP`: a client may send `authorization: bearer …`.
   describe("API key auth accepts a non-canonical bearer scheme", () => {
     it.each(["bearer", "BEARER", "BeArEr"])("authenticates with %s", async (scheme) => {
       const apiKey = await seedApiKey({

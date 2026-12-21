@@ -45,6 +45,7 @@
  */
 
 import { db } from "@appstrate/db/client";
+import { prefixedId } from "@appstrate/db/ids";
 import {
   files,
   uploads,
@@ -258,7 +259,7 @@ export async function enqueueOrphanDeletions(
     .insert(storageDeletionJobs)
     .values(
       orphans.map((o) => ({
-        id: `sdj_${crypto.randomUUID()}`,
+        id: prefixedId("sdj"),
         bucket: o.bucket,
         storageKey: o.key,
         reason: ORPHAN_RECONCILIATION_REASON,

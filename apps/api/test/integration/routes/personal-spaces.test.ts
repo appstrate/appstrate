@@ -22,7 +22,7 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   auditEvents,
   integrationConnections,
@@ -57,13 +57,14 @@ import {
   seedSpace,
   seedSpaceMember,
 } from "../../helpers/seed.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { createBootstrapOrg } from "@appstrate/db/bootstrap-org";
+import { ensurePersonalSpace } from "@appstrate/db/provision-org";
 import { resolveOrCreateOrgMembership } from "../../../src/modules/oidc/services/orgmember-mapping.ts";
 import { removeMember } from "../../../src/services/organizations.ts";
 import { agentExecutionBlock } from "../../../src/lib/package-access.ts";
 import {
   convertPersonalSpaceToTeam,
-  ensurePersonalSpaceFor,
   emptyAndDeletePersonalSpace,
   listSweepablePersonalSpaces,
   PERSONAL_SPACE_GRACE_DAYS,
@@ -85,15 +86,16 @@ interface ListedSpace {
   orphaned_at?: string | null;
 }
 
-/** `GET /api/spaces` — the route that also repairs the caller's own space. */
+/** `GET /api/spaces`. */
 async function listSpaces(ctx: TestContext): Promise<ListedSpace[]> {
   const res = await app.request("/api/spaces", { headers: orgOnlyHeaders(ctx) });
   expect(res.status, await res.clone().text()).toBe(200);
   return ((await res.json()) as { data: ListedSpace[] }).data;
 }
 
-/** The caller's own personal space, as their listing shows it. */
+/** The caller's own personal space, provisioned, as their listing shows it. */
 async function ownPersonalSpace(ctx: TestContext): Promise<ListedSpace> {
+  await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
   const own = (await listSpaces(ctx)).filter((s) => s.personal);
   expect(own).toHaveLength(1);
   return own[0]!;
@@ -175,38 +177,6 @@ describe("personal spaces — provisioning at every membership door", () => {
     );
     expect(membership.role).toBe("member");
     expect(await personalSpaceRowsOf(ctx.orgId, arriving.id)).toHaveLength(1);
-  });
-
-  it("GET /api/spaces repairs a missing one, and two concurrent reads make ONE row", async () => {
-    const ctx = await createTestContext({ orgSlug: "lazy-personal" });
-    // The fixture seeds membership straight into the table, so this org starts
-    // in exactly the state `scripts/migration/0015` exists for: no personal
-    // space anywhere.
-    await db.delete(spaces).where(isNotNull(spaces.ownerUserId));
-    expect(await personalSpaceRowsOf(ctx.orgId, ctx.user.id)).toHaveLength(0);
-
-    const [a, b] = await Promise.all([listSpaces(ctx), listSpaces(ctx)]);
-    expect(a.filter((s) => s.personal)).toHaveLength(1);
-    expect(b.filter((s) => s.personal)).toHaveLength(1);
-    expect(await personalSpaceRowsOf(ctx.orgId, ctx.user.id)).toHaveLength(1);
-  });
-
-  it("never provisions one for an API key or its creator behind their back", async () => {
-    const ctx = await createTestContext({ orgSlug: "key-personal" });
-    await db.delete(spaces).where(isNotNull(spaces.ownerUserId));
-    const key = await seedApiKey({
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      createdBy: ctx.user.id,
-      scopes: ["spaces:read"],
-    });
-    const res = await app.request("/api/spaces", {
-      headers: { Authorization: `Bearer ${key.rawKey}` },
-    });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { data: ListedSpace[] };
-    expect(body.data.map((s) => s.id)).toEqual([ctx.defaultSpaceId]);
-    expect(await personalSpaceRowsOf(ctx.orgId, ctx.user.id)).toHaveLength(0);
   });
 });
 
@@ -1171,11 +1141,11 @@ describe("personal spaces — offboarding", () => {
     expect(row.ownerUserId).toBe(member.user.id);
   });
 
-  it("does not revive a departed member when an authenticated request reaches lazy repair late", async () => {
+  it("does not revive a departed member when a provision reaches them late", async () => {
     await removeMember(owner.orgId, member.user.id, ownerActor(owner));
-    await expect(ensurePersonalSpaceFor(owner.orgId, member.user.id)).rejects.toMatchObject({
-      status: 404,
-    });
+    expect(
+      await db.transaction((tx) => ensurePersonalSpace(tx, owner.orgId, member.user.id)),
+    ).toBeNull();
     const row = await getDbRow(spaces, eq(spaces.id, personalId));
     expect(row.orphanedAt).not.toBeNull();
     expect((await listSpaces(owner)).map((space) => space.id)).toContain(personalId);
@@ -1225,7 +1195,7 @@ describe("personal spaces — offboarding", () => {
     ]);
   });
 
-  describeRequiresPostgres("a membership removal racing lazy repair", () => {
+  describeRequiresPostgres("a membership removal racing a provision", () => {
     it("waits for the removal to commit and leaves the space orphaned", async () => {
       const locked = Promise.withResolvers<void>();
       const commit = Promise.withResolvers<void>();
@@ -1243,9 +1213,11 @@ describe("personal spaces — offboarding", () => {
         await tx.update(spaces).set({ orphanedAt: new Date() }).where(eq(spaces.id, personalId));
       });
       await locked.promise;
-      const repairing = ensurePersonalSpaceFor(owner.orgId, member.user.id);
+      const provisioning = db.transaction((tx) =>
+        ensurePersonalSpace(tx, owner.orgId, member.user.id),
+      );
       let settled = false;
-      void repairing.then(
+      void provisioning.then(
         () => {
           settled = true;
         },
@@ -1260,7 +1232,7 @@ describe("personal spaces — offboarding", () => {
         commit.resolve();
         await removing;
       }
-      await expect(repairing).rejects.toMatchObject({ status: 404 });
+      expect(await provisioning).toBeNull();
       expect((await getDbRow(spaces, eq(spaces.id, personalId))).orphanedAt).not.toBeNull();
     });
   });

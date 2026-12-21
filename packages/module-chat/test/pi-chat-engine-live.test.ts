@@ -41,10 +41,11 @@ import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
 import { chatLargeResultStore, openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { logger } from "../src/logger.ts";
-import { loadPiCodingAgentSdk, type ExtensionAPI } from "@appstrate/runner-pi";
+import { loadPiCodingAgentSdk, tokenRequestAuth, type ExtensionAPI } from "@appstrate/runner-pi";
 import { getPiModel, piModelDialect } from "@appstrate/runner-pi/pi-model";
 import type { OrgModel } from "../src/llm.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
+import { subscriptionRequests } from "./subscription-requests.ts";
 import {
   parseMcpPost,
   serveDualEraPost,
@@ -53,6 +54,7 @@ import {
 } from "@appstrate/mcp-transport";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
+import { requestOf } from "./turn-fixture.ts";
 
 const ANSWER = "Bonjour le monde";
 
@@ -80,7 +82,7 @@ let mcpConnectGate: Promise<void> | null = null;
 /** What the stub's handshake advertises (reset in `afterEach`), and how often it ran. */
 interface StubSurface {
   instructions?: string;
-  tools: unknown[];
+  tools: AppstrateToolDefinition["descriptor"][];
   /** Drive one actual provider tool call on the Responses wire and answer it via MCP. */
   call?: { name: string; arguments: Record<string, unknown>; steps: number; result: unknown };
   /** Served by the platform's own endpoint (`serveDualEraPost`), which streams a call's progress. */
@@ -125,7 +127,7 @@ async function mcpResponse(req: Request): Promise<Response> {
   if (req.headers.get("mcp-method") === "tools/list") mcpToolLists++;
   const { instructions, tools, call, streams } = mcpSurface;
   const served: AppstrateToolDefinition[] = tools.map((descriptor) => ({
-    descriptor: descriptor as AppstrateToolDefinition["descriptor"],
+    descriptor,
     handler: async (args, extra) => {
       mcpToolCalls++;
       if (mcpAnswer) {
@@ -470,11 +472,23 @@ type UserPart = UserEntry["parts"][number];
 
 /** A stored user entry: its text, then the files it attaches. */
 function userEntry(id: string, text: string, files: UserPart[] = []): UserEntry {
-  return { id, kind: "message", role: "user", parts: [{ type: "text", content: text }, ...files] };
+  return {
+    id,
+    turn_id: "trn_1",
+    kind: "message",
+    role: "user",
+    parts: [{ type: "text", content: text }, ...files],
+  };
 }
 
 function assistantEntry(id: string, text: string): TranscriptEntry {
-  return { id, kind: "message", role: "assistant", parts: [{ type: "text", content: text }] };
+  return {
+    id,
+    turn_id: "trn_1",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "text", content: text }],
+  };
 }
 
 /** Stored history: user and assistant text entries, ids "1", "2", … in order. */
@@ -548,6 +562,7 @@ async function runTurn(
   const prompt: PiChatInput["prompt"] = turn.wokenBy
     ? {
         id: promptId,
+        turn_id: "trn_1",
         kind: "step",
         type: "reprompt",
         level: "info",
@@ -762,8 +777,8 @@ describe("runPiChat against a stub provider", () => {
   }
 
   describe("inline subscription usage", () => {
-    function binding(window = 200_000) {
-      return createPiOAuthModelBinding(
+    function binding(window = 200_000, requests = subscriptionRequests("test-inline")) {
+      const oauth = createPiOAuthModelBinding(
         {
           modelId: "claude-sonnet-4-5",
           apiShape: "anthropic-messages",
@@ -786,6 +801,7 @@ describe("runPiChat against a stub provider", () => {
         },
         { pi_provider: "anthropic", pi_dialect: null },
       );
+      return { ...oauth, requests };
     }
 
     it.each([{ truncated: false }, { truncated: true }])(
@@ -873,7 +889,7 @@ describe("runPiChat against a stub provider", () => {
       async (failedAt) => {
         capture.bodies.length = 0;
         mcpSurface = connectorSurface([]);
-        providerRefusal = (_body, n) => (n === failedAt ? AUTH_REFUSAL : undefined);
+        providerRefusal = (_body, n) => (n >= failedAt ? AUTH_REFUSAL : undefined);
         const { usage, entries } = await runTurn(() => "unused", undefined, undefined, {
           binding: binding(),
         });
@@ -883,6 +899,112 @@ describe("runPiChat against a stub provider", () => {
       },
       30_000,
     );
+
+    const minutes = (n: number) => Date.now() + n * 60_000;
+
+    it("renews a token the provider refuses mid-turn and goes on", async () => {
+      capture.authHeaders.length = 0;
+      capture.bodies.length = 0;
+      mcpSurface = connectorSurface([]);
+      // The shape pi-ai sends as a bearer.
+      const token = (name: string) => ({
+        accessToken: `sk-ant-oat-${name}`,
+        expiresAt: minutes(60),
+      });
+      const refresh = mock(async () => token("renewed"));
+      // The first request is served; the token expires before the second.
+      providerRefusal = (_body, n) => (n === 2 ? AUTH_REFUSAL : undefined);
+      const auth = tokenRequestAuth({
+        read: async () => token("first"),
+        refresh,
+        isDead: () => false,
+      });
+      const { outcome, entries } = await runTurn(() => "unused", undefined, undefined, {
+        binding: binding(undefined, subscriptionRequests("unused", { auth })),
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(capture.authHeaders).toEqual([
+        "Bearer sk-ant-oat-first",
+        "Bearer sk-ant-oat-first",
+        "Bearer sk-ant-oat-renewed",
+      ]);
+      expect(capture.bodies[2]).toBe(capture.bodies[1]!);
+      expect(outcome).toEqual({ finishReason: "stop", answerText: ANSWER });
+      expect(errored(entries)).toBe(false);
+    }, 30_000);
+
+    it("reports a revoked credential as unavailable, without replaying the request", async () => {
+      capture.bodies.length = 0;
+      providerRefusal = () => AUTH_REFUSAL;
+      const revoked = new Error("refresh token revoked: secret-refresh-token");
+      const auth = tokenRequestAuth({
+        read: async () => ({ accessToken: "first", expiresAt: minutes(60) }),
+        refresh: async () => {
+          throw revoked;
+        },
+        isDead: (error) => error === revoked,
+      });
+      const { result, warn, error } = await recordingWarnAndError(() =>
+        runTurn(() => "unused", undefined, undefined, {
+          binding: binding(undefined, subscriptionRequests("unused", { auth })),
+        }),
+      );
+      expect(capture.bodies).toHaveLength(1);
+      expect(turnEnd(result.entries)).toMatchObject({
+        finish_reason: "error",
+        error_category: "credential_unavailable",
+        error_retryable: false,
+      });
+      expect(JSON.stringify([result.entries, warn, error])).not.toContain("secret-refresh-token");
+    }, 30_000);
+
+    it("asks the provider nothing with a credential already dead when the turn reads it", async () => {
+      capture.bodies.length = 0;
+      const dead = new Error("needs reconnection");
+      const read = async () => {
+        throw dead;
+      };
+      const auth = tokenRequestAuth({ read, refresh: read, isDead: (error) => error === dead });
+      const { entries } = await runTurn(() => "unused", undefined, undefined, {
+        binding: binding(undefined, subscriptionRequests("unused", { auth })),
+      });
+      expect(capture.bodies).toHaveLength(0);
+      expect(turnEnd(entries)).toMatchObject({
+        finish_reason: "error",
+        error_category: "credential_unavailable",
+        error_retryable: false,
+      });
+    }, 30_000);
+
+    it("cuts a stream the provider leaves silent", async () => {
+      let requests = 0;
+      const silent = (async () => {
+        requests += 1;
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(": connected\n\n"));
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }) as unknown as typeof fetch;
+      const { entries } = await runTurn(() => "unused", undefined, undefined, {
+        binding: binding(
+          undefined,
+          subscriptionRequests("silent", {
+            fetch: silent,
+            bounds: { firstResponseMs: 5_000, idleMs: 50 },
+          }),
+        ),
+      });
+      // The cut is retried once, like any upstream failure of a turn.
+      expect(requests).toBe(2);
+      expect(turnEnd(entries)).toMatchObject({
+        finish_reason: "error",
+        error_category: "upstream_unavailable",
+      });
+    }, 30_000);
 
     it("closes on the model's error when the turn deadline falls as it fails", async () => {
       capture.bodies.length = 0;
@@ -1456,29 +1578,26 @@ describe("runPiChat against a stub provider", () => {
       expect(turnEnd(entries)).toMatchObject({ finish_reason: "error" });
     }, 30_000);
 
-    it("keeps the PDF when the Codex WebSocket reports a quota error", async () => {
+    it("keeps the PDF when the Codex stream reports a quota error", async () => {
       const requests: string[] = [];
       const codex = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
-        fetch(req, server) {
-          if (server.upgrade(req)) return;
-          return new Response(null, { status: 404 });
-        },
-        websocket: {
-          message(socket, body) {
-            requests.push(body.toString());
-            socket.send(
-              JSON.stringify({
-                type: "error",
-                status: 429,
-                error: {
-                  code: "usage_limit_reached",
-                  message: "You have hit your ChatGPT usage limit.",
-                },
-              }),
-            );
-          },
+        async fetch(req) {
+          expect(req.headers.get("content-encoding")).toBe("zstd");
+          const body = await Bun.zstdDecompress(await req.arrayBuffer());
+          requests.push(new TextDecoder().decode(body));
+          return new Response(
+            `data: ${JSON.stringify({
+              type: "error",
+              status: 429,
+              error: {
+                code: "usage_limit_reached",
+                message: "You have hit your ChatGPT usage limit.",
+              },
+            })}\n\n`,
+            { headers: { "content-type": "text/event-stream" } },
+          );
         },
       });
       try {
@@ -1501,7 +1620,7 @@ describe("runPiChat against a stub provider", () => {
           { pi_provider: "openai-codex", pi_dialect: null },
         );
         const { entries } = await runTurn(() => "unused", undefined, undefined, {
-          binding,
+          binding: { ...binding, requests: subscriptionRequests(binding.runtimeApiKey) },
           ...attaching("pdf"),
           readAttachment: readFiles,
         });
@@ -1752,6 +1871,7 @@ describe("runPiChat against a stub provider", () => {
         n: string,
       ): TranscriptEntry => ({
         id,
+        turn_id: "trn_1",
         kind: "message",
         role: "assistant",
         model: "live-model",
@@ -1764,6 +1884,7 @@ describe("runPiChat against a stub provider", () => {
       });
       const result = (id: string, n: string, isError: boolean): TranscriptEntry => ({
         id,
+        turn_id: "trn_1",
         kind: "message",
         role: "tool",
         parts: [
@@ -1784,6 +1905,7 @@ describe("runPiChat against a stub provider", () => {
         result("5", "cut", true),
         {
           id: "6",
+          turn_id: "trn_1",
           kind: "step",
           type: "turn_end",
           level: "info",
@@ -1838,6 +1960,7 @@ describe("runPiChat against a stub provider", () => {
         userEntry("1", "cherche"),
         {
           id: "2",
+          turn_id: "trn_1",
           kind: "message",
           role: "assistant",
           model: "preset_live",
@@ -1853,6 +1976,7 @@ describe("runPiChat against a stub provider", () => {
         },
         {
           id: "3",
+          turn_id: "trn_1",
           kind: "message",
           role: "tool",
           parts: [
@@ -1861,6 +1985,7 @@ describe("runPiChat against a stub provider", () => {
         },
         {
           id: "4",
+          turn_id: "trn_1",
           kind: "step",
           type: "turn_end",
           level: "info",
@@ -2220,10 +2345,11 @@ describe("runPiChat against a stub provider", () => {
     // `tools/call` after the handshake, since the override lives for the
     // client's whole lifetime.
     const seen: string[] = [];
-    const recording: typeof fetch = (input, init) => {
-      seen.push(new Request(input as RequestInfo, init).url);
-      return fetch(input as RequestInfo, init);
-    };
+    const recording = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const request = requestOf(input, init);
+      seen.push(request.url);
+      return fetch(request);
+    }) as typeof fetch;
 
     const { entries } = await runTurn(() => "bearer-mcp-fetch", undefined, recording);
 
@@ -2237,7 +2363,7 @@ describe("runPiChat against a stub provider", () => {
   }, 30_000);
 
   describe("how a call is shown", () => {
-    const INVOKE = {
+    const INVOKE: StubSurface["tools"][number] = {
       name: "invoke_operation",
       description: "Invoke one of the stub's operations.",
       inputSchema: { type: "object", properties: { operation_id: { type: "string" } } },
@@ -2328,7 +2454,7 @@ describe("runPiChat against a stub provider", () => {
       i === 2_000 ? NEEDLE : `row ${String(i).padStart(4, "0")} ${"x".repeat(40)}`,
     ).join("\n");
     const LINK = /appstrate:\/\/tool-output\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+/;
-    const SEARCH = {
+    const SEARCH: StubSurface["tools"][number] = {
       name: "search",
       description: "Search the stub's operations.",
       inputSchema: { type: "object", properties: { query: { type: "string" } } },

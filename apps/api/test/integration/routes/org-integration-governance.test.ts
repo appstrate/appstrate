@@ -47,10 +47,8 @@ import {
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
-import {
-  convertPersonalSpaceToTeam,
-  ensurePersonalSpaceFor,
-} from "../../../src/services/spaces.ts";
+import { convertPersonalSpaceToTeam } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import {
   getApiKeyAllowedScopes,
   orgPermissions,

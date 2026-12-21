@@ -24,7 +24,7 @@ import {
   seedPublishedVersion,
   seedSpacePackage,
 } from "../../../../../test/helpers/seed.ts";
-import { ensurePersonalSpaceFor } from "../../../../services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../../../../test/helpers/personal-space.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();

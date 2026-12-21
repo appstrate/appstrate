@@ -26,6 +26,7 @@ import type { AppEnv } from "../types/index.ts";
 import { parseStrictQuery } from "../lib/list-query.ts";
 import { forbidden, notFound } from "../lib/errors.ts";
 import { isPlatformAdmin } from "@appstrate/db/auth-policy";
+import { logger } from "../lib/logger.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { parseListLimit } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
@@ -94,6 +95,13 @@ export function createAdminStorageDeletionRouter(): Hono<AppEnv> {
     const id = c.req.param("id")!;
     const retried = await retryStorageDeletionJob(id);
     if (!retried) throw notFound("Storage deletion job not found or already completed");
+    // `audit_events` belongs to an organization and a job names none: the log is the record.
+    logger.info("storage_deletion_job.retried", {
+      audit: true,
+      jobId: id,
+      userId: c.get("user").id,
+      requestId: c.get("requestId"),
+    });
     return c.json({ id, retried: true });
   });
 

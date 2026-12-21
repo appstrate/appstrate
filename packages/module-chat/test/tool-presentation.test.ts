@@ -35,7 +35,7 @@ const GMAIL = {
   id: "@appstrate/gmail",
   display_name: "Gmail",
   icons: [{ src: "https://example.test/gmail.svg" }],
-} as const;
+} satisfies Extract<ToolPresentation, { call: "proxied_request" }>["subject"];
 
 /** A proxied request's presentation, as the platform stamps it (`integration-tools.ts`). */
 const apiCall = (method?: string, requests?: number): ToolPresentation => ({

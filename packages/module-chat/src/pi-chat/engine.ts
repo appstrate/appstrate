@@ -16,6 +16,7 @@ import {
   createTranscriptDriver,
   derivePiCompactionSettings,
   loadPiCodingAgentSdk,
+  PLATFORM_MODEL_TRANSPORT,
   prepareRequestedThinkingLevel,
   routeModelRequests,
   settledWithin,
@@ -55,7 +56,6 @@ import {
   ChatTurnDeadlineError,
   isChatTurnDeadline,
   resolveTurnClosure,
-  turnDeadlineNoticeText,
   type ChatTurnFinishReason,
 } from "./pi-turn-closure.ts";
 import { loadAttachmentImages, readPromptPdfs, type ReadAttachment } from "./attachment-inputs.ts";
@@ -418,10 +418,13 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       compaction: sizing.compaction,
       // One retry: a person watches the wait; a failure that repeats should surface fast.
       retry: { enabled: true, maxRetries: 1 },
+      transport: PLATFORM_MODEL_TRANSPORT,
       autoResizeImages: false,
       builtinTools: false,
       onModelRuntime: (modelRuntime) => {
-        if (modelBinding.authMode === "proxy" && modelBinding.dispatch) {
+        if (modelBinding.authMode === "oauth2") {
+          routeModelRequests(modelRuntime, modelBinding.requests);
+        } else if (modelBinding.dispatch) {
           routeModelRequests(modelRuntime, { fetch: modelBinding.dispatch });
         }
       },
@@ -638,7 +641,6 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         deadlineMs: CHAT_TURN_DEADLINE_MS,
       });
       await recordStep("deadline", "warn", {
-        message: turnDeadlineNoticeText(CHAT_TURN_DEADLINE_MS),
         deadline_ms: CHAT_TURN_DEADLINE_MS,
       }).catch(() => {});
     }

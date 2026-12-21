@@ -28,7 +28,7 @@
  *   - `packages/runner-pi/src/pi-runner.ts` `derivePiCompactionSettings` —
  *     feeds Pi SDK's `shouldCompact(tokens, contextWindow, { reserveTokens })`,
  *     which summarizes once `tokens > contextWindow - reserveTokens`. The run
- *     container and the chat engine (`packages/module-chat/src/pi-chat/engine.ts`)
+ *     loop and the chat engine (`packages/module-chat/src/pi-chat/engine.ts`)
  *     both size their sessions through it.
  *   - `packages/module-chat/src/ui/model-fit.ts` — the chat's context gauge and
  *     its summary threshold for a catalog row.

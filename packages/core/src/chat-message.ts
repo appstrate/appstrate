@@ -32,10 +32,9 @@ const messageShape = z.looseObject({
 
 function validateMessage(
   message: z.infer<typeof messageShape>,
-  submitted: boolean,
   issue: (path: (string | number)[], reason: string) => void,
 ) {
-  if (submitted && message.id === undefined) issue(["id"], "The new message requires an id.");
+  if (message.id === undefined) issue(["id"], "The new message requires an id.");
   const metadata = (message as { metadata?: { appstrate?: unknown } | null }).metadata;
   if (
     message.role === "user" &&
@@ -48,11 +47,10 @@ function validateMessage(
     if (part.type === "text" && typeof part.text !== "string")
       issue(["parts", index, "text"], "A text part requires text.");
     if (part.type === AGENT_PROMPT_PART_TYPE) {
-      const data = submitted ? clientAgentPromptDataSchema : agentPromptDataSchema;
-      if (message.role !== "user" || ++launches > 1 || !data.safeParse(part.data).success)
+      if (++launches > 1 || !clientAgentPromptDataSchema.safeParse(part.data).success)
         issue(
           ["parts", index, "data"],
-          "A user message carries at most one agent launch: { name, title } on the new message (and the text a stored one holds).",
+          "A user message carries at most one agent launch: { name, title }.",
         );
     }
     if (part.type === "file") {
@@ -67,13 +65,6 @@ function validateMessage(
   }
 }
 
-/** A persisted message as the browser can replay it, including extension parts and optional old ids. */
-export const historicalChatMessageSchema = messageShape.superRefine((message, ctx) =>
-  validateMessage(message, false, (path, reason) =>
-    ctx.addIssue({ code: "custom", path, message: reason }),
-  ),
-);
-
 /**
  * The message a person sends to a conversation: one new user message, the turn's input. The
  * conversation before it is the server's transcript, never resent.
@@ -82,6 +73,6 @@ export const submittedChatMessageSchema = messageShape.superRefine((message, ctx
   const issue = (path: (string | number)[], reason: string) =>
     ctx.addIssue({ code: "custom", path, message: reason });
   if (message.role !== "user") issue(["role"], "The message sent is a user message.");
-  validateMessage(message, true, issue);
+  validateMessage(message, issue);
   withByteCap(CHAT_MESSAGE_MAX_BYTES)(message, ctx);
 });

@@ -54,7 +54,7 @@ A connection to a third-party service is an **integration**: an AFPS package tha
 | -------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `none`   | Nothing: only the credential-injecting `api_call` tool                                                  | The agent calls the vendor's REST API through the platform                   |
 | `local`  | An MCP server, started by the sidecar in its own runner container (node, python, bun, binary, uv or pi) | Needs a sandbox backend. Egress is limited to the integration's allowed URIs |
-| `remote` | A vendor-hosted MCP server over Streamable HTTP or SSE                                                  | No runner. The platform calls it                                             |
+| `remote` | A vendor-hosted MCP server over Streamable HTTP                                                         | No runner. The platform calls it                                             |
 
 For `api_call` and remote servers the platform injects the credential. For a local server the sidecar does, either into the tool's environment or into HTTP calls by a per-run credential-injecting proxy. An agent selects which tools it uses, and the OAuth scopes requested at consent are inferred from that selection. A run binds the connections of its actor, so an end-user's run uses the end-user's connections. Full detail: [INTEGRATIONS_RUNTIME.md](https://github.com/appstrate/appstrate/blob/main/docs/architecture/INTEGRATIONS_RUNTIME.md). The AFPS format itself is covered in [AFPS specification](/resources/afps-specification).
 

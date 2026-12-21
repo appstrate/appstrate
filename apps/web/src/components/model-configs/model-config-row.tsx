@@ -405,12 +405,7 @@ function ConnectionLine({
         </div>
         {result && (
           <div role="status" className="mt-1">
-            <TestResultSpan
-              result={result}
-              successKey="credentials.testSuccess"
-              failedKey="credentials.testFailed"
-              wrap
-            />
+            <TestResultSpan result={result} successKey="credentials.testSuccess" wrap />
           </div>
         )}
       </div>

@@ -313,13 +313,6 @@ describe("integration tools — declaration", () => {
     expect(names(CALL_OWN, false)).toContain("invoke_operation");
   });
 
-  it("declares neither retired name", () => {
-    const declared = names([...withImpliedPermissions([...CALL_OWN, "credential-proxy:call"])]);
-    expect(declared).not.toContain("search_integration_tools");
-    expect(declared).not.toContain("list_connections");
-    expect(declared).not.toContain("api_call");
-  });
-
   it("names start_run only to a caller who is offered it", () => {
     const description = (permissions: string[], name: string) =>
       makeTools(permissions).byName.get(name)!.descriptor.description!;
@@ -575,8 +568,8 @@ describe("call_integration_tool — tool", () => {
     });
   });
 
-  it("refuses a tool the caller cannot call, retired names included", async () => {
-    for (const tool of ["api_call", "list_connections", "acme_items__api_upload"]) {
+  it("refuses a tool the listing does not name", async () => {
+    for (const tool of ["api_call", "acme_items__nope"]) {
       const { result, payload, calls } = await callWith({
         tool,
         arguments: { requests: [get()] },

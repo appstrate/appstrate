@@ -6,8 +6,8 @@
  * The whole point of the refactor is that EVERY auth-entry route funnels
  * through one OIDC redirect mechanism — no page can render a native Better Auth
  * form when the instance runs the OIDC IdP. These tests assert that invariant
- * against whichever mode the server booted in (the suite is run twice — OIDC
- * and OSS — in CI):
+ * against whichever mode the server booted in. CI runs the suite once, with
+ * `oidc` in `MODULES`; the OSS half runs against an instance started without it:
  *
  *   - OIDC instance → the route leaves the SPA and lands on a server-rendered
  *     `/api/*` hosted page (login / register / authorize).

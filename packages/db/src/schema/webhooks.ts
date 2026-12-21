@@ -81,7 +81,7 @@ export const webhookDeliveries = pgTable(
       .references(() => webhooks.id, { onDelete: "cascade" }),
     eventId: text("event_id").notNull(), // evt_ prefix
     eventType: text("event_type").notNull(), // "run.success" etc.
-    status: text("status").notNull().default("pending"), // "pending" | "success" | "failed"
+    status: text("status").notNull(), // "success" | "failed"
     statusCode: integer("status_code"), // HTTP response code
     latency: integer("latency"), // ms
     attempt: integer("attempt").notNull().default(1),
@@ -91,8 +91,7 @@ export const webhookDeliveries = pgTable(
   (table) => [
     // Delivery-history keyset; the leading column also serves the FK cascade.
     index("idx_webhook_deliveries_webhook_created").on(table.webhookId, table.createdAt, table.id),
-    // Closed vocabulary (migration 0051). One worker writes all three values;
-    // the reader used to cast (`row.status as …`) rather than check.
-    check("webhook_deliveries_status_valid", sql`status IN ('pending', 'success', 'failed')`),
+    // Closed vocabulary: a delivery is recorded once its attempt has ended.
+    check("webhook_deliveries_status_valid", sql`status IN ('success', 'failed')`),
   ],
 );

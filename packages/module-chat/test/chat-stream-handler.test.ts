@@ -50,6 +50,7 @@ import {
   userEntriesOf,
   userText,
 } from "./chat-stream-harness.ts";
+import { subscriptionRequests } from "./subscription-requests.ts";
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
@@ -185,7 +186,9 @@ describe("handleChatStream", () => {
       expect(calls[0]!.history).toEqual(stored.slice(0, 2));
       expect(calls[0]!.prompt.id).toBe(accepted.user_entry_id);
       expect(Number(accepted.user_entry_id)).toBeGreaterThan(Number(stored[1]!.id));
-      expect(calls[0]!.prompt.parts).toEqual([{ type: "text", content: "et ensuite ?" }]);
+      expect(calls[0]!.prompt).toMatchObject({
+        parts: [{ type: "text", content: "et ensuite ?" }],
+      });
     });
   });
 
@@ -951,6 +954,7 @@ describe("handleChatStream", () => {
             accessToken: "at-test",
             credentialId: "cred_subscription_turn",
           },
+          requests: subscriptionRequests("at-test"),
         }),
       });
 

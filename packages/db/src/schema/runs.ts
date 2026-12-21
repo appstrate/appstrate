@@ -32,6 +32,7 @@ import {
   scheduleDisabledReasonEnum,
   RUN_SIZES,
 } from "./enums.ts";
+import { activeRunStatusValues } from "@appstrate/core/run-status";
 import { SANDBOX_EGRESS_MODES } from "@appstrate/core/sandbox-egress";
 import { user } from "./auth.ts";
 import { spaces, endUsers } from "./spaces.ts";
@@ -55,14 +56,12 @@ export type RunResultPayload = {
 
 /**
  * Terminal summary of the run's end-of-run `outputs/` sweep, persisted on
- * `runs.artifacts` (nullable jsonb). Reported by the container in its finalize
- * payload and validated at the write boundary (`RunResultSchema` in
- * `apps/api/src/routes/runs-events.ts`). `status` is `"partial"` exactly when
+ * `runs.artifacts` (nullable jsonb). Written by the finalize of a run the platform
+ * hosts; a remote runner reports none. `status` is `"partial"` exactly when
  * `failed` is non-empty; a `"partial"` artifacts summary is INDEPENDENT of the
  * run's terminal success/failure — a successful run can still have lost a
  * deliverable (upload abandoned after retries, or a file over the per-file cap).
- * NULL on older containers that predate the summary and on runs that never
- * swept (bootstrap failures). Snake_case on the wire, matching the DB column.
+ * NULL on a run that never swept (a remote run, a bootstrap failure). Snake_case on the wire, matching the DB column.
  */
 export type RunArtifactsSummary = {
   status: "complete" | "partial";
@@ -122,9 +121,8 @@ export const runs = pgTable(
     input: jsonb("input"),
     result: jsonb("result").$type<RunResultPayload>(),
     // Terminal summary of the end-of-run `outputs/` sweep (files-hardening):
-    // how many deliverables the container published and which were LOST. NULL
-    // until finalize writes it, and NULL forever for older containers that do
-    // not report the summary. A `status: "partial"` value coexists with a
+    // how many deliverables the run published and which were LOST. NULL
+    // until finalize writes it, and NULL for a run that reported none. A `status: "partial"` value coexists with a
     // successful run — it does NOT change `runs.status`. Written online-safe as
     // a plain nullable ADD COLUMN (no default backfill).
     artifacts: jsonb("artifacts").$type<RunArtifactsSummary>(),
@@ -177,12 +175,8 @@ export const runs = pgTable(
     // Raw invocation layer (manual run or schedule), before agent defaults.
     generationConfigOverride: jsonb("generation_config_override").$type<ModelGenerationSettings>(),
     // Snapshot of the per-1M-token rates the run was LAUNCHED with — the exact
-    // object the launcher serialises into the container's `MODEL_COST` env var.
-    // It exists so the runner's ledger row can be classified SERVER-SIDE: the
-    // container computes `cost` itself, so without this the platform has no way
-    // to tell a genuinely-free run from one whose model it could not price, and
-    // asking the container would mean trusting an untrusted party about its own
-    // bill. NULL = no pricing was available at kickoff (catalog miss with no
+    // rates the run's ledger row is priced from, never the cost the runner
+    // reports. NULL = no pricing was available at kickoff (catalog miss with no
     // `org_models.cost` override, or a remote-origin run that resolved no
     // platform model at all).
     modelCost: jsonb("model_cost").$type<RunModelCost>(),
@@ -260,20 +254,19 @@ export const runs = pgTable(
     // without relying on `packages.manifest.name`.
     agentScope: text("agent_scope"),
     agentName: text("agent_name"),
-    // Unified runner protocol (AFPS runtime event ingestion). Every run — platform
-    // container or remote CLI — posts events to POST /api/runs/:id/events over
-    // HMAC-signed HTTP. The runs row is the per-run credential store and the
-    // sink lifecycle tracker.
+    // Event ingestion. The runs row is the sink lifecycle tracker of every run.
     //
-    // `run_origin` distinguishes WHO controls the process (we do vs customer
-    // does), not which protocol is used — the protocol is the same.
+    // `run_origin` says where the run's loop executes: `platform`, in the platform
+    // process, which hands its events to the ingestion directly; `remote`, on the
+    // caller's host, which posts them to POST /api/runs/:id/events over HMAC-signed
+    // HTTP. Only the second needs a credential and its expiry.
     runOrigin: runOriginEnum("run_origin").notNull().default("platform"),
-    // AES-256-GCM ciphertext of the 32-byte run secret (via @appstrate/connect
-    // encryption). Returned once in the run-creation response, then lives
+    // Remote runs: AES-256-GCM ciphertext of the 32-byte run secret (via
+    // @appstrate/connect encryption). Returned once in the run-creation response, then lives
     // encrypted at rest for the event-ingestion middleware to decrypt and
     // verify HMAC signatures against.
     sinkSecretEncrypted: text("sink_secret_encrypted"),
-    // Hard cap after which /events rejects. Also the "sink is active" signal.
+    // Remote runs: hard cap after which /events rejects.
     sinkExpiresAt: timestamp("sink_expires_at", { withTimezone: true }),
     // Set on finalize (terminal event, /finalize POST, explicit revocation).
     // Presence means the sink is closed; subsequent events reject with 410.
@@ -281,15 +274,15 @@ export const runs = pgTable(
     // Highest successfully persisted sequence number; drives the ordering
     // buffer fast-path (CAS update on sequence = last_event_sequence + 1).
     lastEventSequence: integer("last_event_sequence").notNull().default(0),
-    // Liveness marker — bumped on every event POST and every /sink/extend.
-    // The stall watchdog sweeps open-sink rows whose `last_heartbeat_at`
+    // Liveness marker — bumped on every event, every heartbeat and every
+    // /sink/extend. The stall watchdog sweeps active runs whose `last_heartbeat_at`
     // slipped past the threshold and routes them through `finalizeRun` as
     // `failed` (same convergence point as natural termination and
-    // container-exit synthesis — identical for platform + remote runners).
+    // the platform's own finalize — identical for platform + remote runners).
     lastHeartbeatAt: timestamp("last_heartbeat_at", { withTimezone: true }).defaultNow().notNull(),
     // Startup-phase ceiling — the wall-clock instant past which a run that
     // has STILL not posted its first event is declared failed to provision.
-    // Set at creation alongside the sink (`RUN_BOOT_DEADLINE_SECONDS`).
+    // Set at creation (`RUN_BOOT_DEADLINE_SECONDS`).
     //
     // Split rationale (mirrors Kubernetes `startupProbe` vs `livenessProbe`):
     // a loop the platform hosts beats for itself from the moment it waits for
@@ -414,15 +407,18 @@ export const runs = pgTable(
     // covering exactly these columns for the FK to attach. Trivially valid —
     // `id` alone is the PK, so `(id, org_id)` can never collide.
     uniqueIndex("uq_runs_id_org_id").on(table.id, table.orgId),
-    // Reaper scans only active sinks — cheap partial index.
+    // The open sinks with a live secret (`encrypted-columns.ts`) — cheap partial index.
     index("idx_runs_sink_expires_at")
       .on(table.sinkExpiresAt)
       .where(sql`${table.sinkExpiresAt} IS NOT NULL AND ${table.sinkClosedAt} IS NULL`),
-    // Stall-watchdog sweep: scans only open-sink rows ordered by
-    // liveness, so the range scan is bounded by the stall threshold.
+    // Stall-watchdog sweep: scans only active runs with an open sink, ordered by
+    // liveness, so the range scan is bounded by the stall threshold. The status is
+    // in the predicate because a run born terminal never closes its sink.
     index("idx_runs_stall_sweep")
       .on(table.lastHeartbeatAt)
-      .where(sql`${table.sinkClosedAt} IS NULL AND ${table.sinkExpiresAt} IS NOT NULL`),
+      .where(
+        sql`${table.sinkClosedAt} IS NULL AND ${table.status} IN (${sql.raw(activeRunStatusValues.map((status) => `'${status}'`).join(", "))})`,
+      ),
     // Startup-deadline sweep — the second watchdog predicate. Narrower than
     // the stall index: only rows still in the pre-first-event boot window
     // can ever match, and that set is bounded by concurrent run starts.
@@ -452,9 +448,8 @@ export const runs = pgTable(
     }).onDelete("set null"),
     check("runs_at_most_one_actor", sql`NOT (user_id IS NOT NULL AND end_user_id IS NOT NULL)`),
     check("runs_at_most_one_origin", sql`origin_run_id IS NULL OR origin_chat_session_id IS NULL`),
-    // Invariant: an open sink row (has an expires_at) must have a secret to
-    // verify against. Enforced for every origin so platform and remote share
-    // the same ingestion code path without any conditional branches.
+    // Invariant: a sink that expires is one written over HTTP, so it has a secret to
+    // verify signatures against. A platform run carries neither.
     check(
       "runs_open_sink_has_secret",
       sql`sink_expires_at IS NULL OR sink_secret_encrypted IS NOT NULL`,
@@ -637,8 +632,8 @@ export const packagePersistence = pgTable(
  *   - `proxy`  : `/api/llm-proxy/*` routes (remote/CLI runners). The
  *                route mints a `request_id` per upstream call — replays
  *                dedup on `request_id`.
- *   - `runner` : `appstrate.metric` events POSTed by an in-run sink (Pi
- *                platform container, in-process PiRunner, …). These
+ *   - `runner` : `appstrate.metric` events of the run loop, in process or
+ *                posted by a remote runner. These
  *                events carry the run's monotonic `sequence`; dedup on
  *                `(run_id, source, sequence)`.
  *

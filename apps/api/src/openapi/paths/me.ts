@@ -1242,7 +1242,7 @@ export const mePaths = {
                               type: "integer",
                               description:
                                 "Tools its server lists that are not offered until someone who " +
-                                "configures the space's integrations approves them.",
+                                "manages the organization's integrations approves them.",
                             },
                             listed_at: {
                               type: ["string", "null"],
@@ -1365,7 +1365,7 @@ export const mePaths = {
                         version: {
                           type: "string",
                           description:
-                            "The integration package's own manifest version, when known. Use it to pin a satisfiable dependencies.integrations range.",
+                            "The version of the manifest that governs it (the published one, the draft's while none is published), when the integration is active. Use it to pin a satisfiable dependencies.integrations range.",
                         },
                         needs_reconnection: {
                           type: "boolean",

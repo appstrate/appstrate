@@ -18,8 +18,6 @@ import type { RuntimeEventEmitter } from "./runtime-event.ts";
 import { piToolResultOrThrow } from "./pi-tool-result.ts";
 import { registerIntegrationTool } from "./tool-integration.ts";
 import {
-  apiCallRequestJsonSchema,
-  apiCallTargetJsonSchema,
   readIntegrationRefs,
   readApiCallIntegrationMetas,
   readApiCallSurfaces,
@@ -37,13 +35,6 @@ import {
   type IntegrationManifest,
 } from "@appstrate/core/integration";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
-
-// Pull body + responseMode JSON schemas from the canonical AFPS source so
-// the LLM-facing schema documents the discriminated body union.
-const SCHEMA_PROPERTIES =
-  (apiCallRequestJsonSchema as { properties?: Record<string, unknown> }).properties ?? {};
-const BODY_SCHEMA = SCHEMA_PROPERTIES.body ?? {};
-const RESPONSE_MODE_SCHEMA = SCHEMA_PROPERTIES.responseMode ?? {};
 
 export interface BuildApiCallExtensionFactoryOptions {
   bundle: Bundle;
@@ -163,22 +154,7 @@ function makeApiCallExtension(
         name: tool.name,
         label: tool.name,
         description: tool.description,
-        parameters: unsafeSchema<Record<string, unknown>>({
-          type: "object",
-          additionalProperties: false,
-          required: ["target"],
-          properties: {
-            target: apiCallTargetJsonSchema,
-            method: {
-              type: "string",
-              enum: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"],
-            },
-            headers: { type: "object", additionalProperties: { type: "string" } },
-            body: BODY_SCHEMA,
-            responseMode: RESPONSE_MODE_SCHEMA,
-            substituteBody: { type: "boolean" },
-          },
-        }),
+        parameters: unsafeSchema<Record<string, unknown>>(tool.parameters),
         async execute(toolCallId, params, signal) {
           const args = (params ?? {}) as Record<string, unknown>;
           const startedAt = Date.now();

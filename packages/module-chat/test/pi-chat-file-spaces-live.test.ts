@@ -20,7 +20,7 @@ import { registerTestPlatformApp } from "../../../apps/api/test/helpers/platform
 import { seedPackage, seedRun } from "../../../apps/api/test/helpers/seed.ts";
 import { orgPermissions, presetPermissions } from "../../../apps/api/src/lib/permissions.ts";
 import { createFileFromStream } from "../../../apps/api/src/services/files.ts";
-import { ensurePersonalSpaceFor } from "../../../apps/api/src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../../apps/api/test/helpers/personal-space.ts";
 import { parseFileUri } from "@appstrate/core/file-uri";
 import { db } from "@appstrate/db/client";
 import { chatSessions, files } from "@appstrate/db/schema";
@@ -29,12 +29,13 @@ import { fileSpaceId, touchedSpaceIds, touchSessionSpaces } from "../src/persist
 import { platformMcpUrl } from "../src/platform-mcp.ts";
 import { buildPlatformMcpTools, type TurnSpaces } from "../src/pi-chat/mcp-tools.ts";
 import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
+import { TURN } from "./turn-fixture.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
 
 const ORIGIN = "http://localhost";
-const platformFetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+const platformFetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
   app.request(input instanceof URL ? input.toString() : input, init)) as typeof fetch;
 
 interface FileTool {
@@ -91,7 +92,7 @@ async function fileTools() {
     fileSpace: async (uri) => {
       const fileId = parseFileUri(uri);
       return fileId
-        ? fileSpaceId(colleague.orgId, fileId, { chatSessionId: null, personalSpaceId: null })
+        ? fileSpaceId(colleague.orgId, fileId, { chatSessionId: sessionId, personalSpaceId: null })
         : undefined;
     },
   };
@@ -112,7 +113,7 @@ async function fileTools() {
     organization,
     fileDelivery: { image: false, pdf: false },
     signal: new AbortController().signal,
-    turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0 },
+    turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0, turn: TURN },
     fetch: platformFetch,
   });
   const registered = new Map<string, FileTool>();

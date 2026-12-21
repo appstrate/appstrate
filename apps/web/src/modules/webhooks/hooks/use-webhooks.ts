@@ -86,9 +86,7 @@ export function useCreateWebhook() {
       level: WebhookInfo["level"];
       url: string;
       events: string[];
-      packageId?: string | null;
-      payloadMode?: "full" | "summary";
-      enabled?: boolean;
+      payloadMode: "full" | "summary";
     }) => {
       // A space-level webhook is pinned to the CURRENT space. Form state holds
       // plain strings, cast to the wire enum here.

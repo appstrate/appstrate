@@ -29,7 +29,7 @@ import {
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
 
 const app = getTestApp();

@@ -72,10 +72,9 @@ export interface WorkspacePort {
    * The entry at `path` alone: `null` when the path names nothing, or lies
    * below a file. It rejects as {@link list} does: an error naming the path
    * for one that exists but is neither a regular file nor a directory, is
-   * refused, or cannot be reached. A port without it is asked through the
-   * listing of the parent directory.
+   * refused, or cannot be reached.
    */
-  stat?(path: string, o?: { signal?: AbortSignal }): Promise<WorkspaceEntry | null>;
+  stat(path: string, o?: { signal?: AbortSignal }): Promise<WorkspaceEntry | null>;
 }
 
 /** `path` as a port lists it: `/`-separated, without `./` or a trailing `/`. */
@@ -143,11 +142,9 @@ export function admitListing(
 }
 
 /**
- * The regular file at `path`, or `null` when there is none. Asked of the
- * port's `stat` when it has one; otherwise found in the listing of the parent
- * directory, and a listing that stopped before naming it is an error, not an
- * absence. A failed listing of the parent is reported under `path`, the one
- * the caller asked about; an abort propagates as it is.
+ * The regular file at `path`, or `null` when there is none. An entry the port
+ * may not be trusted on ({@link admitListing}), or one naming another path, is
+ * none; the port's error and an abort propagate as they are.
  */
 export async function statWorkspaceFile(
   port: WorkspacePort,
@@ -155,25 +152,10 @@ export async function statWorkspaceFile(
   signal?: AbortSignal,
 ): Promise<WorkspaceEntry | null> {
   const target = workspaceRelativePath(path);
-  const o = signal ? { signal } : {};
-  if (port.stat) {
-    const entry = await port.stat(target, o);
-    if (!entry) return null;
-    const [admitted] = admitListing({ entries: [entry], truncated: false }, ".").entries;
-    return admitted?.type === "file" && admitted.path === target ? admitted : null;
-  }
-  const dir = posix.dirname(target);
-  const listing = await port.list(dir, o).catch((err: unknown) => {
-    if (signal?.aborted) throw err;
-    throw new Error(`could not look up ${JSON.stringify(path)}: ${getErrorMessage(err)}`);
-  });
-  const { entries } = admitListing(listing, dir);
-  const found = entries.find((e) => e.type === "file" && e.path === target);
-  if (found || !listing.truncated) return found ?? null;
-  throw new Error(
-    `could not tell whether ${JSON.stringify(path)} is a file: the listing of ` +
-      `${JSON.stringify(dir)} was cut after ${listing.entries.length} entries`,
-  );
+  const entry = await port.stat(target, signal ? { signal } : {});
+  if (!entry) return null;
+  const [admitted] = admitListing({ entries: [entry], truncated: false }, ".").entries;
+  return admitted?.type === "file" && admitted.path === target ? admitted : null;
 }
 
 /** The file arguments of `api_call` and `api_upload`, read through a port. */

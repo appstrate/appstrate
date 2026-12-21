@@ -6,11 +6,11 @@
  *
  * Also extracts and validates the inbound W3C `traceparent` header (RFC editor
  * draft / W3C Trace Context Recommendation). When present and well-formed,
- * the header is forwarded back to the response and surfaced on the Hono
- * context as `traceparent` + `traceId` so downstream handlers can include
- * the trace-id in their structured-log bindings. Malformed headers are
- * silently dropped — never echoed back, never logged — so a broken upstream
- * cannot pollute the trace correlation surface.
+ * the header is echoed on the response, set on the Hono context as
+ * `traceparent`, and bound to the request's async chain so its log lines carry
+ * the trace ids. Malformed headers are silently dropped — never echoed back,
+ * never logged — so a broken upstream cannot pollute the trace correlation
+ * surface.
  */
 
 import type { Context, Next } from "hono";
@@ -33,7 +33,6 @@ export function requestId() {
     const trace = parseTraceparent(inbound);
     if (trace) {
       c.set("traceparent", inbound);
-      c.set("traceId", trace.traceId);
     }
 
     // Bind the trace context on the async chain so every pino log line

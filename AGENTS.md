@@ -61,7 +61,7 @@ Every service in `docker-compose.dev.yml` sits behind a `profiles:` gate, so `do
   - `bun run docker:dev` — Tier 3: PostgreSQL + Redis + MinIO
 - **`docker-compose.yml`** — Self-hosting / production (images from GHCR)
 - **`docker:prod`** script — `docker compose --profile prod up -d` (full stack)
-- **`deploy/docker-compose.yml`** — the deployment that runs `app.appstrate.com`, driven by Coolify. NOT a template and not merged with `examples/self-hosting/`: its service names are wired to live domains, so renaming one deletes the routing. It requires `MODULES` (`${MODULES:?}`), which must name `@appstrate/module-billing`. Moved here from the retired `appstrate/cloud` repository; see `deploy/README.md`.
+- **`deploy/docker-compose.yml`** — the deployment that runs `app.appstrate.com`, driven by Coolify. NOT a template and not merged with `examples/self-hosting/`: its service names are wired to live domains, so renaming one deletes the routing. It requires `MODULES` (`${MODULES:?}`), which must name `@appstrate/module-billing`. See `deploy/README.md`.
 
 ## Stack — Critical Constraints
 
@@ -78,7 +78,7 @@ Every service in `docker-compose.dev.yml` sits behind a `profiles:` gate, so `do
 | Env validation | **`@appstrate/env`** (Zod schema) is the single source of truth — not `.env.example`. Full table: `docs/ENV.md`                                                                                                                                                                                                         |
 | Redis          | **Redis 7+** — BullMQ scheduler, distributed rate limiting (`rate-limiter-flexible`), cancel Pub/Sub, OAuth PKCE state                                                                                                                                                                                                  |
 | Storage        | **S3** (`@aws-sdk/client-s3`) via `@appstrate/core/storage-s3` — configurable endpoint for MinIO/R2                                                                                                                                                                                                                     |
-| Frontend       | **React 19** + Vite + React Router v7 + React Query v5 + Zustand                                                                                                                                                                                                                                                        |
+| Frontend       | **React 19** + Vite + React Router v8 + React Query v5 + Zustand                                                                                                                                                                                                                                                        |
 | Styling        | **Tailwind CSS 4** (`@tailwindcss/vite`, dark theme)                                                                                                                                                                                                                                                                    |
 | Build          | **Turborepo** + Bun workspaces. Backend has no build step — Bun resolves `.ts` directly                                                                                                                                                                                                                                 |
 
@@ -109,7 +109,7 @@ appstrate/
 │   │   └── middleware/       # Auth, rate-limit, guards
 │   ├── cli/                  # `appstrate` on npm (unscoped) -- channel-aware install + self-update + doctor
 │   └── web/src/              # React 19 SPA (Vite + React Query v5 + Zustand)
-│       ├── pages/            # Route pages (React Router v7)
+│       ├── pages/            # Route pages (React Router v8)
 │       ├── hooks/            # React Query + SSE realtime hooks
 │       ├── components/       # UI components
 │       └── stores/           # Zustand stores (auth, org, profile)
@@ -140,7 +140,7 @@ Import from workspace packages using their published subpaths. **Core has no bar
 - `@appstrate/env` -- `getEnv()` (Zod-validated, cached, fail-fast)
 - `@appstrate/connect` -- OAuth2/PKCE, credential encryption (v1 envelope + multi-key keyring)
 - `@appstrate/afps-runtime` -- portable bundle loader + signing + sinks + Pi runner
-- `@appstrate/mcp-transport` -- MCP SDK adapter (serveDualEraPost, serveModernPost, createInProcessPair, createMcpHttpClient)
+- `@appstrate/mcp-transport` -- MCP SDK adapter (serveDualEraPost, serveModernPost, createMcpHttpClient; `/testing` holds its fake servers)
 - `@appstrate/shared-types` -- Drizzle InferSelectModel re-exports
 - `@appstrate/emails` -- Email template rendering
 
@@ -192,11 +192,11 @@ The platform, `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` are a **version contract**, 
 
 ### AFPS Integrations (summary)
 
-Outbound third-party API access flows through **integrations** (agent-driven connection model). An integration declares `source.kind: "local"` (one runner per integration in the run's sandbox, `node|bun|python|uv|binary|pi`) or `"remote"` (Streamable HTTP / SSE MCP). Credentials are injected by the platform's credential proxy core for `{ns}__api_call` and remote MCP servers, and by the sandbox's sidecar for a local runner (env-delivery or per-run MITM proxy), never read by the integration's MCP server. A run that carries a local integration (`@appstrate/sandbox`, the terminal and files, among them) on an instance with no sandbox backend is refused at launch with `409 sandbox_backend_missing`. OAuth scopes inferred per-agent from `tools[]` selection.
+Outbound third-party API access flows through **integrations** (agent-driven connection model). An integration declares `source.kind: "local"` (one runner per integration in the run's sandbox, `node|bun|python|uv|binary|pi`) or `"remote"` (MCP over Streamable HTTP). Credentials are injected by the platform's credential proxy core for `{ns}__api_call` and remote MCP servers, and by the sandbox's sidecar for a local runner (env-delivery or per-run MITM proxy), never read by the integration's MCP server. A run that carries a local integration (`@appstrate/sandbox`, the terminal and files, among them) on an instance with no sandbox backend is refused at launch with `409 sandbox_backend_missing`. OAuth scopes inferred per-agent from `tools[]` selection.
 
 Agent manifest splits dependency from config: version on `dependencies.integrations.<id>` (flat semver), tool/scope/auth selection and `required` in top-level `integrations_configuration.<id>`. A declared integration binds 0..N connections — a run with nothing to bind, a layer set to `[]` or an integration switched off in the space starts without it, and its launch answers an `integration_unbound` / `integration_not_active` warning — and 1..N only when `required: true`, which turns that absence into a 409 and makes the integration count even when it selects no tool or scope. Single read/write path: `parseManifestIntegrations` / `writeManifestIntegrations` (`@appstrate/core/dependencies`).
 
-**Full detail** (runtime spawn, MITM, niveau-2 scope phases, remote HTTP): `docs/architecture/INTEGRATIONS_RUNTIME.md`. AFPS wire spec (canonical): <https://github.com/appstrate/afps-spec/blob/main/spec.md>.
+**Full detail** (runtime spawn, MITM, niveau-2 scope phases, remote HTTP): `docs/architecture/INTEGRATIONS_RUNTIME.md`. AFPS wire spec (canonical): <https://github.com/afps-spec/afps-spec/blob/main/spec.md>.
 
 ### Agent runtime — tool sources and the sandbox
 
@@ -222,7 +222,7 @@ Agent manifest splits dependency from config: version on `dependencies.integrati
 
 - Portable bundle runner (`packages/afps-runtime/`) drives the platform's run pipeline and ships a standalone `afps` CLI, which is **bundle tooling only**: `keygen` / `sign` / `verify` / `inspect` / `render` / `conformance` (`packages/afps-runtime/src/cli/index.ts`). It has no `run` and no `test` — live LLM execution is `appstrate run`, which bundles this runtime
 - Multi-package `.afps-bundle` format with Merkle-root integrity (per-file RECORD SRI → per-package SRI → bundle-level SRI on canonical map)
-- Endpoints: `GET /api/agents/:scope/:name/bundle` (export) + `POST /api/packages/import-bundle` (accepts `.afps-bundle` and legacy `.afps`)
+- Endpoints: `GET /api/agents/:scope/:name/bundle` (export) + `POST /api/packages/import-bundle` (accepts `.afps-bundle`, `.afps` and `.zip`)
 - Signature policy via `AFPS_SIGNATURE_POLICY` env (`off` | `warn` | `required`) and `AFPS_TRUST_ROOT` allowlist
 
 ## Key Conventions & Gotchas
@@ -288,8 +288,8 @@ Tier 0 (zero-install) requires only Bun.
 ### Frontend Patterns
 
 - i18next: `fr` (default) + `en`. The namespace list lives in `apps/web/AGENTS.md` (first bullet) — it sits next to the `apps/web/src/locales/{lang}/` files it names, so it is the copy that gets updated when a namespace is added
-- **Typed API client only** — `apps/web/src/api/client.ts`: `$api.useQuery("get", "/api/end-users", { params })` / `$api.useMutation(...)` (openapi-react-query) and raw `client.GET(...)` (openapi-fetch), typed against `api/schema.d.ts` (regenerate with `bun run generate:api`). The legacy fetch barrel `api.ts` is **deleted** and its import specifiers are **banned by ESLint** (`eslint.config.mjs`) — code written against it will not lint
-- React Query keys: typed-client hooks use `[method, path, init]` (org/space scope rides in `init`). Run/schedule/package caches keep pinned legacy keys because the SSE patcher invalidates by those names
+- **Typed API client only** — `apps/web/src/api/client.ts`: `$api.useQuery("get", "/api/end-users", { params })` / `$api.useMutation(...)` (openapi-react-query) and raw `client.GET(...)` (openapi-fetch), typed against `api/schema.d.ts` (regenerate with `bun run generate:api`)
+- React Query keys: typed-client hooks use `[method, path, init]` (org/space scope rides in `init`). The families of `apps/web/src/lib/query-keys.ts` (runs, schedules, packages, agents, persistence) have positional keys, so a run event can invalidate one organization's and one space's lists by prefix; the SSE sync writes into `["run", …]` alone.
 - Feature gating: `useAppConfig()` reads `window.__APP_CONFIG__` (injected at serve time)
 - Always use `<Modal>` from `components/modal.tsx` for dialogs
 
@@ -362,13 +362,12 @@ with `bunx turbo run <the 22 names> --dry=json`, never by reading this line.
 There is no `turbo check` task — the root script drives turbo directly.
 
 Two steps surprise people. `verify:release-version` fails when the `${APPSTRATE_VERSION:-…}`
-fallback baked into the shipped compose files falls behind the newest `v*` tag (it went twelve
-releases stale before the gate existed), and `verify:env-docs` fails when `docs/ENV.md` drifts from
+fallback baked into the shipped compose files falls behind the newest `v*` tag, and `verify:env-docs` fails when `docs/ENV.md` drifts from
 the `@appstrate/env` schema or `.env.example`. Both are release/ops correctness, not code style —
 do not "fix" either by editing the gate.
 
 `verify:workflows` is the narrowest: `actionlint` over `.github/workflows`, the
-one language in this repo the gate used to skip entirely. It downloads a version-pinned,
+one language in this repo no other task reads. It downloads a version-pinned,
 SHA-256-verified binary on first run and caches it under `node_modules/.cache` — the npm package
 named `actionlint` is an unrelated abandoned wasm build, not the linter. Its `shellcheck` and
 `pyflakes` integrations are switched OFF on purpose so the verdict cannot depend on what happens
@@ -379,8 +378,7 @@ database, so a `SELECT … FROM organizations` written there compiles and runs. 
 import of the platform's drizzle schema from a module that owns a migration journal, and any table
 named in that module's raw SQL that its own drizzle snapshot does not declare.
 
-**`verify:dead-code` (knip)** produced a ~161-finding false red on an untouched `main` until
-2026-08-23, and the failure mode is easy to re-introduce with one careless edit to `knip.config.ts`:
+**`verify:dead-code` (knip)** gives a large false red after one careless edit to `knip.config.ts`:
 declaring `entry` for a workspace **replaces** knip's filename defaults, so a workspace that declares
 one must carry every `exports` target, every `bin` target, and `main`/`module` if present —
 `manifestEntries(workspace)` derives that half; call it, never transcribe its output. The full
@@ -512,7 +510,7 @@ Everything else has a schema default. To list the current key set:
 grep -oE '^    [A-Z][A-Z0-9_]*:' packages/env/src/index.ts | tr -d ' :' | sort
 ```
 
-Most-touched optional vars: `MODULES` (a fixed default set — neither all the OSS modules nor none of them, so read its `.default(...)`; `firecracker`, `@appstrate/module-observability`, `@appstrate/module-billing` and the two subscription modules sit outside it), `DATABASE_URL`, `REDIS_URL`, `S3_BUCKET`, `SANDBOX_ADAPTER` (no default: unset, the instance has no sandbox and runs only agents with no local source; `docker`, or `firecracker` with its module), `APP_URL`, `TRUSTED_ORIGINS`, `TRUST_PROXY`. See `docs/ENV.md` for every documented var with defaults and full notes — most of them the `@appstrate/env` Zod schema's key set, the rest read straight from `process.env` by modules or the sidecar. **Nothing recognises a renamed env var — not the platform, not the CLI.** `RETIRED_ENV_RENAMES`, its boot guard and the two RETIRED-name doc tables were all deleted under `docs/NO_TRANSITIONAL_CODE.md` §4. An `.env` carrying a pre-rename spelling has that key stripped as unknown and the setting falls back to its default, silently; correcting it is an operator task announced in the release notes. Do not re-add a rename table anywhere, the installer included — §4 records why the installer is not a loophole. `bun run verify:env-docs` (in `bun run check`) holds the documented table complete against both the schema and `.env.example` and prints the counts — read its success line, not this sentence.
+Most-touched optional vars: `MODULES` (a fixed default set — neither all the OSS modules nor none of them, so read its `.default(...)`; `firecracker`, `@appstrate/module-observability`, `@appstrate/module-billing` and the two subscription modules sit outside it), `DATABASE_URL`, `REDIS_URL`, `S3_BUCKET`, `SANDBOX_ADAPTER` (no default: unset, the instance has no sandbox and runs only agents with no local source; `docker`, or `firecracker` with its module), `APP_URL`, `TRUSTED_ORIGINS`, `TRUST_PROXY`. See `docs/ENV.md` for every documented var with defaults and full notes — most of them the `@appstrate/env` Zod schema's key set, the rest read straight from `process.env` by modules or the sidecar. **Nothing recognises a renamed env var — not the platform, not the CLI.** An `.env` carrying a former spelling has that key stripped as unknown and the setting falls back to its default, silently; correcting it is an operator task announced in the release notes. Do not add a rename table anywhere, the installer included (`docs/NO_TRANSITIONAL_CODE.md` §4). `bun run verify:env-docs` (in `bun run check`) holds the documented table complete against both the schema and `.env.example` and prints the counts — read its success line, not this sentence.
 
 `MODULES` is the var most often mis-quoted from memory — read its `.default(...)` in the schema
 rather than any doc, this one included.
@@ -541,7 +539,7 @@ rather than any doc, this one included.
 ## Operational Notes & Known Limitations
 
 - **Run launch is not a streaming call** (limitation): `POST /api/agents/{scope}/{name}/run` (singular — `/runs` is the GET list) returns `201` with the **full run resource** (same shape as `GET /api/runs/{id}`) — not `202`, and there is no `runId` alias. Progress streams separately via the realtime SSE endpoint; no `stream` field exists in the launch body. Waiting for a terminal status is a separate, supported step, in two forms: `GET /api/runs/{id}?wait=<seconds|true>` long-polls server-side (`services/run-wait.ts`, capped at `MAX_WAIT_SECONDS` = 55 s, below the usual 60 s proxy idle timeout, and degrading to no-wait past the per-identity waiter cap), and the MCP module's `start_run` tool launches a run and waits for it in one call, within its `wait` argument (50 s when omitted, `0` to return right after the launch, clamped to 30 min, chaining reads of at most 55 s; `done:false` + run `id` when the wait ends first, resumed with `getRun`).
-- **Scheduler** (operational): Redis/BullMQ, distributed exactly-once, worker `{ concurrency: 10, limiter: { max: 30, duration: 60_000 } }` — a global abuse backstop, not a serialization mechanism (`services/scheduler.ts`; the old `concurrency: 1, max: 5/min` made every schedule on the instance share one serial ceiling). Synced from `package_schedules` table at boot.
+- **Scheduler** (operational): Redis/BullMQ, distributed exactly-once, worker `{ concurrency: 10, limiter: { max: 30, duration: 60_000 } }` — a global abuse backstop, not a serialization mechanism (`services/scheduler.ts`). Synced from `package_schedules` table at boot.
 - **Orphan cleanup** (operational): on startup, orphaned runs (`running`/`pending`) that no live instance heartbeats have their sandbox stopped and are finalised `failed` with `PLATFORM_STOPPED_RUN_ERROR` (`services/run-loop/platform-stop.ts`) — the error a stopping process also sets, after its 30 s wait, on the runs it still hosts or queues, before it stops the sandbox backend; then the backend's `cleanupOrphans()` reclaims what is provably finished (on Docker, `cleanupOrphanedContainers()` in `docker.ts`, over the `appstrate.managed=true` label), and the sandbox reconciler (`services/orchestrator/sandbox-reconciler.ts`) keeps stopping the sandbox of a run recorded as finished. Boot is split by capacity (`bootServing` / `bootRunCapacity` / `bootHousekeeping`, `lib/boot.ts`): runs are refused with `503 run_capacity_starting` (`assertRunCapacityReady`, in `prepareAndExecuteRun`, `triggerInlineRun` and the connect-run executor) until the orphan pass and the first runtime initialisation finish; the rest of the API serves meanwhile.
 
 ## Agent skills

@@ -18,6 +18,7 @@ const launchEntry = (
   title = "Weekly report",
 ): TranscriptEntry => ({
   id,
+  turn_id: "trn_1",
   kind: "message",
   role: "user",
   parts: [

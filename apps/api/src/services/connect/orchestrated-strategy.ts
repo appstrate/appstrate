@@ -24,13 +24,10 @@
  *     never reachable by the injection path.
  */
 
-import { getAppstrateConnectMeta } from "@appstrate/core/integration";
+import { connectToolName, getAppstrateConnectMeta } from "@appstrate/core/integration";
 import { invalidRequest } from "../../lib/errors.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
-import {
-  type AfpsManifestAuth,
-  type AfpsManifestConnect,
-} from "../integration-manifest-helpers.ts";
+import type { AfpsManifestAuth } from "../integration-manifest-helpers.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import type { Actor } from "@appstrate/connect";
 import {
@@ -61,7 +58,7 @@ export interface ConnectToolExecution {
    * version's), `null` for a system integration or a draft.
    */
   bundleVersion: string | null;
-  /** MCP tool name from `connect.tool`. */
+  /** The auth's login tool (`connectToolName`). */
   toolName: string;
   /** Declared injectable outputs (`connect.produces`) — the runner validates against this. */
   produces?: readonly string[];
@@ -98,15 +95,11 @@ export class OrchestratedStrategy implements IntegrationConnectStrategy {
       ctx.integrationId,
       ctx.authKey,
     );
-    // AFPS: `connect.tool` is the marker object `{}`; the orchestrated-tool
-    // name + run policy (`tool`, `run_at`, `produces`, `persist_login_secret`)
-    // live under `connect._meta["dev.appstrate/connect"]`.
-    const connect = auth.connect as AfpsManifestConnect | undefined;
-    const connectMeta = getAppstrateConnectMeta(connect);
-    const tool = connectMeta?.tool;
-    if (connect?.tool === undefined || !tool) {
-      throw invalidRequest(`Auth '${ctx.authKey}' has no connect.tool declaration`);
+    const toolName = connectToolName(auth);
+    if (toolName === undefined) {
+      throw invalidRequest(`Auth '${ctx.authKey}' names no connect.tool login tool`);
     }
+    const connectMeta = getAppstrateConnectMeta(auth.connect);
     requireNonEmptyCredentials(credentials);
     const variables = await resolveConnectionVariables(
       manifest,
@@ -121,7 +114,7 @@ export class OrchestratedStrategy implements IntegrationConnectStrategy {
       authKey: ctx.authKey,
       manifest,
       bundleVersion,
-      toolName: tool,
+      toolName,
       produces: connectMeta?.produces,
       inputs: credentials,
       inputFields: Object.keys(credentials),

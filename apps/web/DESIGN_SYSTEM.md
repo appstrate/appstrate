@@ -175,7 +175,7 @@ they start with `packages/` or `e2e/`.
   each model that has settings picks it and opens them, with a back arrow; the panel itself has a back
   arrow to the "+" panel it was opened from, and picking a model closes it.
 - **Four levels, chosen by the address; one shell each** (spec
-  `docs/plans/frames-package-vs-activation.md` §3). The address names the level (`readAddress`,
+  `docs/architecture/SPACES.md`, « Dashboard addresses »). The address names the level (`readAddress`,
   `lib/addresses.ts`, its `level`); each level has one route table
   (`routes/{instance,account,organization,work}.tsx`), which mounts its shell once, as the layout
   of every route it declares, the not-found of its addresses included. One data router, created
@@ -303,9 +303,8 @@ only the open tab's panel.
 
 0. **A detail page has no `PageHeader`**: its title, pills, actions and tabs are
    in the shell header (section 2). What would sit under the title
-   opens the overview tab: an agent's description, home space and origin
-   (`AgentIdentity`), a package's description, a run's trigger, start, cost and
-   duration (`RunHeaderSummary`). A settings page's sub-page (a webhook) keeps the section heading and draws its tabs in the page with `ContentTabBar`.
+   opens the overview tab: a package's description (`DefinitionCard`), a run's
+   trigger, start, cost and duration (`RunSnapshotInspector`). A settings page's sub-page (a webhook) keeps the section heading and draws its tabs in the page with `ContentTabBar`.
 1. **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon`
    (`PackageIcon`), the `title`, its pills in `badge` (only what the reader would
    not assume: a draft or « Modifié », an older version read-only, an availability
@@ -349,7 +348,7 @@ only the open tab's panel.
    hand-built trigger. A page with no deed has no trigger.
    **The page's primary deed** sits beside it as a button, at most one per page: the
    `primary` `MenuAction` of `PageActionsMenu` / `SettingsPageActions`, drawn by
-   `PageActionButton` (outline `HeaderActionButton`; `filled` only for « Activer »)
+   `PageActionButton` (an outline `HeaderActionButton`)
    and marked `data-page-action` like the entry it replaces. It is the deed the page
    exists for: the create of a settings page (Inviter un membre, Nouvel espace,
    Nouveau webhook…), « Nouvelle planification », « Parcourir le catalogue » on an
@@ -376,7 +375,7 @@ only the open tab's panel.
    with the working space ticked (`?activate=<spaceId>`, read once); switching an agent on there
    asks about the integrations the space does not run (`useActivationClosure`), as the catalogue's
    bulk activation does. It decides the three questions in one save: its owner (a select
-   of the spaces the reader may move it to, with « Laisser en place » and what the move does),
+   of its current space and those the reader may move it to, with what the move does),
    who has access (« Propriétaire uniquement », « Toute l'organisation », « Espaces choisis ») and,
    on each space's row, the « Activé » switch.
    The catalogue (`components/org-catalogue.tsx`) is an organization page: it reads no remembered
@@ -484,11 +483,12 @@ only the open tab's panel.
 - Clean forms follow refreshed data. Dirty forms preserve their edits on refetch
   and failure; a refusal is the mutation's toast. Save accepts the sent values only
   after success; Cancel restores the latest stored values. Disable editing during a
-  write. A change of organization or space drops a draft once the guard has asked:
-  the switch drops the scope's caches, and a form renders only from its loaded
-  data, so it unmounts. Keep it that way (no placeholder data across scopes).
-- `useUnsavedChanges` guards navigation, reload and scope changes
-  (`requestScopeChange`). Leaving asks once for every dirty form; "save and leave"
+  write. Leaving without saving discards every draft the guard asked about, even
+  where the form stays mounted; a form that edits one space's data is keyed by the
+  space (`key={spaceId}`), so a draft never shows under another one.
+- `useUnsavedChanges` guards navigation (a space switch is one), reload, and the
+  changes that write a store with no navigation to stop: the role preview, another
+  organization (`requestPersonaChange`). Leaving asks once for every dirty form; "save and leave"
   is offered only when a single form is dirty, and waits for its success.
 - A rename (a row's name, a chat title) is a named action opened from a menu entry
   into a modal (`RenameModal`, `components/rename-modal.tsx`): the field opens on
@@ -989,7 +989,7 @@ surface that picks a model uses this component.
   button is the verb, never « Continuer ». Spaces are ordered personal first, then alphabetical,
   each with its `SpaceTile`. Preselection: the personal space for create, run from a list, import,
   duplicate, install and use-in-agent; the owner on the object's own page (personal when the owner
-  does not fit); none for a destructive act, whose button stays disabled until a space is picked.
+  does not fit).
   Nothing is remembered between openings. Spaces that do not fit are not listed, one line sums
   them up (« 2 autres espaces : l'agent n'y est pas actif »). The step is a state modal of the
   component that offers it (`useSpaceStep`: render its node beside the trigger), never a global
@@ -1012,12 +1012,12 @@ surface that picks a model uses this component.
     hand-off). Such a modal can be
     linked, reloads onto the same modal and Back closes it: opening pushes an entry,
     closing goes back over it (or replaces it when the address opened it). An edition
-    reached from another modal's button (`editModel`, `editEndUser`) is a state of
+    reached from another modal's button (an end user's, from its detail) is a state of
     the page instead.
   - **Naming** of a URL param: the act and the object, camelCase (`?editOauthClient=<id>`,
     `?endUser=<id>`); `1` when there is no object, the
     object's id otherwise. Export the name when several entry points open the same
-    modal (`SHARE_PARAM`).
+    modal (`NEW_SPACE_PARAM`).
     A param that qualifies the modal's object rides with it as a **companion**: `?connectionRequest=<id>`
     beside `?connectScopes=<auth>` names the request the connect dialog opens on and leaves the
     address with the dialog (`CONNECT_SCOPES_COMPANIONS`, `lib/connect-request-params.ts`).
@@ -1028,12 +1028,12 @@ surface that picks a model uses this component.
     left the list (deleted from its modal, renamed). Pass `undefined` while the list
     loads, never `[]`. Never `find` by `param.value` by hand.
   - **Handing over** from a URL modal to another modal: close the first, open the
-    second (`share.close(); setMovingHome(true)`). Closing a URL modal goes back one
+    second (`detailParam.close(); setEditUserId(id)`). Closing a URL modal goes back one
     entry, which lands a frame later: the two overlap for that frame.
   - **Leaving** for another page: `navigate(to)` from a state modal, `navigate(to,
 { replace: true })` from a URL modal. A state modal belongs to its component: when
     the destination keeps that component mounted (a detail page reused for another id),
-    key the page on the id (`PackageDetailBody`, `RunDetailBody`) or close the modal first.
+    key the page on the id (`AgentDetailBody`, `SkillDetailBody`, `RunDetailBody`) or close the modal first.
 - **Choosing the OAuth client at connect** is an administrator's: for whoever may configure the
   target, with at least two usable clients, the field (`OAuthClientChoiceField`) stands above the
   scopes in the connect-scopes dialog, else in a `FormModal` of its own (`OAuthClientChoiceModal`)
@@ -1188,7 +1188,7 @@ shared shell (its list: `modules/chat/chat-sidebar.tsx`). Its sidebar's width an
 the shell bars' rule (§2, « Shell bars: one width, resizable »). The list's date groups fold from their heading, a button with
 `aria-expanded` whose chevron turns when folded and which fills on hover under a fine pointer; its
 text is 14 px on touch and 11 px under a fine pointer. A folded group holding the open
-conversation still shows that one row under its heading, the others hidden (as Slack does); folded groups are remembered per browser (`appstrate-chat-collapsed-groups`). Search results are
+conversation still shows that one row under its heading, the others hidden (as Slack does); folded groups are remembered per browser (`appstrate:chat:collapsedGroups`). Search results are
 never grouped, so never folded. The chat
 uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot
 import from `apps/web`. A reply is drawn by the run Journal's own renderer (`ChatReply`, `chat-reply.tsx`, over
@@ -1278,7 +1278,7 @@ capped, following its tail), then its
 model and cost. A file opened from the Summary leads
 back to it. Its height follows its content (the conversation's whole height for a previewed file); its
 width is one for every tab (400 px by default, from 300 px to 60% of the chat area), remembered
-per browser (`appstrate-chat-context-width`), so switching tabs never changes it. Both widths, the sidebar's
+per browser (`appstrate:chat:contextWidth`), so switching tabs never changes it. Both widths, the sidebar's
 and this one, are a `createPanelWidthStore` (`stores/panel-width-store.ts`). `PanelResizeHandle` (`components/panel-resize.tsx`) is the one resize
 handle for a panel's edge: `edge="left"` for a panel that grows leftward (this context panel),
 `edge="right"` for one that grows rightward (the shell's sidebar). The arrow pointing past the edge

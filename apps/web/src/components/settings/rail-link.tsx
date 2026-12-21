@@ -73,13 +73,11 @@ export function RailLink({
 export function RailButton({
   icon: Icon,
   label,
-  count,
   active,
   onClick,
 }: {
   icon: LucideIcon;
   label: string;
-  count?: number;
   active: boolean;
   onClick: () => void;
 }) {
@@ -92,7 +90,6 @@ export function RailButton({
     >
       <Icon className="size-4 shrink-0" />
       <span className="leading-snug break-words">{label}</span>
-      {count !== undefined && <RailCount count={count} />}
     </button>
   );
 }

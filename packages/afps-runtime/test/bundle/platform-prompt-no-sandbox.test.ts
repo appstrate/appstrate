@@ -2,9 +2,9 @@
 // Copyright 2026 Appstrate
 
 /**
- * The prompt of a run without a sandbox, and the bundle documents it points at. The sandbox
- * prompt is pinned byte for byte by `platform-prompt.test.ts` and the parity test; this file
- * proves the other mode and that the two differ only where they must.
+ * The prompt of a run without a sandbox, and the bundle documents it points at. Every
+ * form is pinned whole by `platform-prompt-forms.test.ts`; this file proves what this one leaves
+ * out and what the form of a local run keeps.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -138,11 +138,11 @@ describe("platform prompt without a sandbox", () => {
   });
 });
 
-describe("platform prompt of a loop in its own workspace", () => {
+describe("platform prompt on the user's machine", () => {
   const prompt = render();
 
-  it("keeps the container wording, lists no skills and reads integration docs by URI", () => {
-    expect(prompt).toContain("inside an isolated, ephemeral container");
+  it("lists no skills and reads integration docs by URI", () => {
+    expect(prompt).toContain("directly on the user's machine, with the user's rights");
     expect(prompt).toContain("## Deliverables");
     expect(prompt).not.toContain("<available_skills>");
     expect(prompt).toContain("<location>integration://@acme/docs/INTEGRATION.md</location>");

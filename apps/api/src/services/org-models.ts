@@ -580,7 +580,7 @@ export async function listOrgModels(
         // DB custom models declare no icon — the client resolves it from the
         // (visible) apiShape/baseUrl. Aliases live in env, never this table.
         iconUrl: null,
-        source: row.source as "custom" | "built-in",
+        source: "custom",
         config_id: row.configId,
         billed_to: billedTo(row.id),
         created_by: row.createdBy,
@@ -789,7 +789,6 @@ export async function createOrgModelInConfig(
           reasoning: capabilities?.reasoning ?? null,
           cost: capabilities?.cost ?? null,
           aliased: capabilities?.aliased ?? false,
-          source: "custom",
           createdBy: userId,
         })
         .returning({ id: orgModels.id });
@@ -802,20 +801,6 @@ export async function createOrgModelInConfig(
   } catch (err) {
     return await asDuplicateModel(err, orgId, config.id, modelId, executor);
   }
-}
-
-/** {@link createOrgModelInConfig} for a configuration named by id, on the default connection. */
-export async function createOrgModel(
-  orgId: string,
-  label: string,
-  modelId: string,
-  userId: string,
-  configId: string,
-  capabilities?: OrgModelCapabilities,
-): Promise<string> {
-  const config = await requireModelConfig(orgId, configId);
-  const promote = await orgServesModel(orgId, config, modelId, capabilities?.aliased === true);
-  return createOrgModelInConfig(orgId, { config, label, modelId, userId, capabilities, promote });
 }
 
 export async function updateOrgModel(
@@ -957,7 +942,6 @@ export async function seedOrgModelsForConfig(
           maxTokens: null,
           reasoning: null,
           cost: null,
-          source: "custom",
           createdBy: userId,
         })),
       )
@@ -1816,8 +1800,8 @@ export async function spaceGenerationForModelPatch(
 /**
  * The settings a run sends upstream: its reasoning level mapped to what the
  * model really takes (Pi's clamp). A no-op on a strictly validated model; an
- * alias's public level lands on its backing's nearest, since the container of
- * an aliased run never learns the backing.
+ * alias's public level lands on its backing's nearest, since the loop of an
+ * aliased run is never told the backing.
  */
 export function clampToBackingLevel(
   model: ResolvedModel,

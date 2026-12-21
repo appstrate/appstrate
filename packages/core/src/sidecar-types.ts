@@ -368,50 +368,6 @@ export const sidecarConnectResultSchema = z.union([
 ]) satisfies z.ZodType<SidecarConnectResult>;
 
 /**
- * Per-connection spec consumed by the sidecar. The platform launcher
- * resolves the chain `agent.dependencies.integrations[id] →
- * spacePackages → integration_connections` and emits one entry per
- * connection bound to each installed integration.
- *
- * Bundle bytes are NOT inlined — they would blow past the Linux env
- * size limit (~1 MB) on real-world servers (the Gmail MCP server
- * + its npm deps is ~5 MB). For local-source integrations the sidecar
- * fetches the integration's own archive (it carries the server payload) at boot from
- * `GET /internal/integration-bundle/:scope/:name` using the same
- * Bearer run-token as the credentials surface.
- */
-/**
- * Per-auth HTTP injection plan embedded in {@link IntegrationSpawnSpec}.
- * Extends the connect-side `HttpDeliveryPlan` shape with the two fields
- * the sidecar needs but the proxy planner doesn't: which manifest URIs
- * the auth is authorised for, and when the credential expires (for
- * proactive refresh scheduling).
- */
-export interface HttpDeliveryAuthSpec {
-  /** Auth type from the manifest (`oauth2` | `api_key` | `basic` | `custom`). */
-  authType: string;
-  /** Header name to inject (e.g. `Authorization`). */
-  headerName: string;
-  /** Prefix prepended to the value (e.g. `"Bearer "`). May be empty. */
-  headerPrefix: string;
-  /** Rendered header value (already base64-encoded if the manifest declared it). */
-  value: string;
-  /** When `false` (default), the MITM proxy strips any caller-supplied header of the same name. */
-  allowServerOverride: boolean;
-  /**
-   * URI patterns this auth is authorised for — glob-style strings rendered per
-   * connection from `manifest.auths.{key}.authorized_uris`. The sidecar's planner uses these
-   * to decide which auth (if any) applies to each upstream request.
-   */
-  authorizedUris: readonly string[];
-  /**
-   * Epoch milliseconds the credential expires at. `null` when expiry is unknown
-   * (api_key, basic, custom) — sidecar refresh logic is skipped in that case.
-   */
-  expiresAtEpochMs: number | null;
-}
-
-/**
  * One credential-injecting `api_call` tool — a single auth opted into the
  * `_meta["dev.appstrate/api"]` vendor extension. See
  * {@link IntegrationSpawnSpec.apiCalls}.
@@ -441,8 +397,17 @@ export interface ApiCallSpec {
   uploadProtocols?: readonly string[];
 }
 
-/** The published interface accepts readonly lists and supports downstream declaration merging.
- * The sidecar contract test checks its complete wire shape against the decoder below. */
+/**
+ * Launch spec of one connection bound to an installed integration, resolved by the platform from
+ * `agent.dependencies.integrations[id] → spacePackages → integration_connections`.
+ *
+ * Bundle bytes are NOT inlined — they would blow past the Linux env size limit (~1 MB) on
+ * real-world servers. The sidecar fetches the integration's own archive (it carries the server
+ * payload) at boot from `GET /internal/integration-bundle/:scope/:name` with the run token.
+ *
+ * The published interface accepts readonly lists and supports downstream declaration merging.
+ * The sidecar contract test checks its complete wire shape against the decoder below.
+ */
 export interface IntegrationSpawnSpec {
   /** Integration package id (e.g. `@appstrate/gmail-mcp`). */
   integrationId: string;
@@ -455,28 +420,18 @@ export interface IntegrationSpawnSpec {
    */
   connection?: { id: string; label: string; accountId: string | null };
   /**
-   * AFPS source kind — peer discriminant for the sidecar's spawn-mode
-   * dispatch. Mirrors `manifest.source.kind` from the integration manifest
-   * and is the authoritative selector for the local/remote/api branches in
-   * `integrations-boot.ts`.
+   * AFPS source kind, from `manifest.source.kind`: who serves the integration.
    *
-   * Lives at the spawn-spec top level (not on `manifest.server.type`) to
-   * keep `manifest.server.type` aligned with the AFPS `source.server.type`
-   * enum (`node|python|binary|uv`) — an `"http"` sentinel there would collide
-   * with that enum and be an Appstrate-internal protocol field that never
-   * appears in a real manifest.
-   *
-   *   - `"local"`  → spawn a runner container/subprocess from the
+   *   - `"local"`  → the sidecar spawns a runner container/subprocess from the
    *                  integration's own archive (server payload).
-   *   - `"remote"` → open a Streamable HTTP MCP client against
-   *                  `manifest.server.url`; no bundle, no MITM.
-   *   - `"none"`   → no MCP backing; the sidecar skips spawn. The only tools
-   *                  it can expose are the `api_call` tool(s) declared via the
-   *                  `_meta["dev.appstrate/api"]` vendor extension ({@link apiCalls}).
-   *                  `manifest.server` is undefined in this case.
+   *   - `"remote"` → the platform opens a Streamable HTTP MCP client against
+   *                  `manifest.server.url`; the sidecar refuses such a spec.
+   *   - `"none"`   → no MCP server; the only tools are the `api_call` tool(s) of
+   *                  {@link apiCalls}. `manifest.server` is undefined in this case.
    *
-   * Note: api_call is ORTHOGONAL to `sourceKind` — a `"local"`/`"remote"`
-   * integration can also carry {@link apiCalls} entries.
+   * It is separate from `manifest.server.type`, which carries the AFPS
+   * `source.server.type` runtime of a local source only. {@link apiCalls} is
+   * ORTHOGONAL to it: any source kind can carry entries.
    */
   sourceKind: "local" | "remote" | "none";
   /** Validated `type: integration` manifest (server, auths). */
@@ -486,8 +441,7 @@ export interface IntegrationSpawnSpec {
     /**
      * MCP server to spawn/connect. Optional on the spawn spec: the
      * resolver omits it for serverless integrations (`source.kind: "none"`,
-     * no `server`), which expose only their `api_call` tool(s) (if any). The
-     * sidecar skips spawn entirely for such specs.
+     * no `server`), which expose only their `api_call` tool(s) (if any).
      *
      * NOTE: `server.type` here carries the AFPS `source.server.type` value
      * (`node|python|binary|uv`) for local sources only. For remote sources
@@ -533,35 +487,23 @@ export interface IntegrationSpawnSpec {
        * of {@link url}: the platform serves its tools to the run in-process.
        */
       platformEndpoint?: true;
-      /**
-       * AFPS §7.1 — remote MCP transport selector, mirroring the manifest's
-       * `source.remote.transport` enum. REQUIRED for remote sources: the
-       * sidecar dispatches on it and hard-fails on anything that is not one
-       * of the two values, an absent one included. Optional in TypeScript
-       * only because this `server` bag is the collapsed union of the local /
-       * remote / serverless shapes (same reason as `url` above) — it is
-       * omitted for local and serverless sources, where it means nothing.
-       */
-      transport?: "streamable-http" | "sse";
     };
   };
   /**
    * Generic credential-injecting HTTP tool(s), one per auth opted into the
    * `_meta["dev.appstrate/api"]` vendor extension AND selected by the agent.
    * Orthogonal to {@link sourceKind} — populated for `local`/`remote`/`none`
-   * alike. For each entry the sidecar registers a `{namespace}__{toolName}`
+   * alike. For each entry the platform serves a `{namespace}__{toolName}`
    * tool that proxies an arbitrary upstream request bounded by the auth's
    * `authorized_uris` (see {@link ApiCallSpec.authorizedUris}), injecting the resolved auth's
-   * credential header via the same machinery as `delivery.http`.
+   * credential header. The sidecar never sees these entries.
    *
    * A single opted-in auth → `toolName: "api_call"`; multiple →
    * `toolName: "api_call__{authToken}"` per entry (bounded independently of
    * the full {@link ApiCallSpec.authKey}).
    *
-   * Credentials are NOT inlined here — the sidecar reads them from the
-   * `/internal/integration-credentials` surface (same as MITM / remote
-   * HTTP) so a leaked env var can't surface a live token. Omitted when the
-   * integration exposes no api_call tool (or the agent selected none).
+   * Omitted when the integration exposes no api_call tool (or the agent
+   * selected none).
    */
   apiCalls?: readonly ApiCallSpec[];
   /**
@@ -589,16 +531,11 @@ export interface IntegrationSpawnSpec {
    */
   fileMounts?: Record<string, { content_b64: string; mode: string }>;
   /**
-   * Per-auth `delivery.http` metadata. The sidecar starts a
-   * per-connection MITM HTTPS proxy and uses these plans to apply the shared
-   * header-prefix and caller-override policy on every upstream request whose
-   * URL matches an `authorizedUris` pattern of the matching auth.
-   *
-   * Sensitive (`value` carries the live OAuth access_token / API key);
-   * never logged. Omitted when the integration has no `delivery.http`
-   * auths — those integrations stay on the env-delivery-only path.
+   * The connection's credential is delivered over http (`delivery.http`): the sidecar starts the
+   * runner behind a MITM HTTPS proxy of its own, which injects the credential it reads from the
+   * platform's live credentials endpoint. Such a runner is never started without that proxy.
    */
-  httpDeliveryAuths?: Record<string, HttpDeliveryAuthSpec>;
+  httpDelivery?: true;
   /**
    * Local runner egress policy, enforced by the one listener (MITM or
    * CONNECT) the sidecar hands the runner as `HTTPS_PROXY`, its only way out.
@@ -617,9 +554,10 @@ export interface IntegrationSpawnSpec {
    */
   hiddenTools?: readonly string[];
   /**
-   * Names the space or the organization blocks. Excluded like {@link hiddenTools}, but reported as `blocked_in_space`
-   * so the run says who withheld them. api_call / api_upload blocks never travel here: the
-   * platform removes those capabilities from the spec.
+   * Names the space or the organization blocks. Excluded like
+   * {@link hiddenTools}, but reported as `blocked_in_space` so the run says who
+   * withheld them. api_call / api_upload blocks never travel here: the platform
+   * removes those capabilities from the spec.
    */
   blockedTools?: readonly string[];
   /**
@@ -652,7 +590,7 @@ export interface IntegrationSpawnSpec {
     inputSchema: Record<string, unknown>;
   }>;
   /**
-   * Fingerprints the space or the organization approved, per gated tool: every selected tool holding an approval
+   * Fingerprints the organization approved, per gated tool: every selected tool holding an approval
    * (declared or not, closed or open catalog), and every selected tool the manifest does not
    * declare on a closed catalog (`allow_undeclared_tools` absent). The run is given such a tool
    * only when its listed definition hashes to one of them; an empty array means none is approved.
@@ -674,7 +612,7 @@ export interface IntegrationSpawnSpec {
    * the agent is never given it.
    */
   connectLogin?: {
-    /** MCP tool name from `auths.{key}.connect.tool`. */
+    /** The auth's login tool (`connectToolName`, `@appstrate/core/integration`). */
     toolName: string;
     /** Declared injectable outputs (`connect.produces`) — runner validates against this. */
     produces?: readonly string[];
@@ -704,16 +642,15 @@ export interface IntegrationSpawnSpec {
    * Per-run shared workspace mount declared on the local integration's
    * `_meta["dev.appstrate/workspace"]`. Opt-in: omitted
    * when the integration didn't declare it (the runner has no access
-   * to the agent's filesystem — the historical default and current
-   * behaviour for every system integration).
+   * to the run's workspace).
    *
    * When present, the sidecar's integration runtime adapter mounts the
-   * per-run shared workspace (Docker volume in tier 3, host directory
-   * in tier 0-2) at `mount` inside the runner with the requested
+   * per-run shared workspace (a Docker volume, or a directory of the
+   * Firecracker guest) at `mount` inside the runner with the requested
    * `access` mode. The actual workspace handle (volume name / host
    * path) travels separately via `WORKSPACE_HANDLE_JSON` on the
-   * sidecar's env so a single workspace can back N opt-in runners +
-   * the agent without each spec carrying a redundant copy.
+   * sidecar's env so a single workspace can back N opt-in runners
+   * without each spec carrying a redundant copy.
    *
    * Only meaningful for `sourceKind: "local"` — remote MCP servers
    * have no runner to mount into; serverless (`source.kind: "none"`)
@@ -731,7 +668,7 @@ export interface IntegrationSpawnSpec {
    * sidecar (private ranges, link-local and metadata addresses refused, the platform API not
    * exempt), chained to `SidecarLaunchSpec.proxyUrl` when set. From the manifest's
    * `_meta["dev.appstrate/runner"].network` (`requestsProxyNetwork`), which only a system package
-   * may carry. Absent: the runner's egress is whatever `egress` / `httpDeliveryAuths` give it.
+   * may carry. Absent: the runner's egress is whatever `egress` / `httpDelivery` give it.
    */
   network?: "proxy";
   /**
@@ -787,7 +724,6 @@ export const integrationSpawnSpecSchema = z.object({
         version: z.string().optional(),
         url: z.string().optional(),
         platformEndpoint: z.literal(true).optional(),
-        transport: z.enum(["streamable-http", "sse"]).optional(),
       })
       .optional(),
   }),
@@ -806,20 +742,7 @@ export const integrationSpawnSpecSchema = z.object({
   fileMounts: z
     .record(z.string(), z.object({ content_b64: z.string(), mode: z.string() }))
     .optional(),
-  httpDeliveryAuths: z
-    .record(
-      z.string(),
-      z.object({
-        authType: z.string(),
-        headerName: z.string(),
-        headerPrefix: z.string(),
-        value: z.string(),
-        allowServerOverride: z.boolean(),
-        authorizedUris: uris,
-        expiresAtEpochMs: z.number().nullable(),
-      }),
-    )
-    .optional(),
+  httpDelivery: z.literal(true).optional(),
   egress: z
     .object({ authorizedUris: uris, declaredUris: uris, allowAllUris: z.boolean() })
     .optional(),
@@ -870,13 +793,8 @@ export const integrationSpawnSpecsSchema = z.array(integrationSpawnSpecSchema);
  * model-provider registry, and the run loop all reference a single source of
  * truth — drift between them makes 401s surface as "unknown apiShape" rather
  * than a real auth failure.
- *
- * `pi-messages` is pi-ai's own vendor-neutral protocol rather than a vendor's:
- * an aliased run's loop speaks it, so no vendor-shaped request or response
- * reaches it. See `docs/architecture/MODEL_ALIASES.md`.
  */
 export const MODEL_API_SHAPES = [
-  "pi-messages",
   "anthropic-messages",
   "openai-completions",
   "openai-responses",
@@ -935,40 +853,6 @@ export interface ModelSwap {
   alias: string;
   /** Real upstream model id forwarded to the provider. */
   real: string;
-  /**
-   * Protocol the CLIENT of this boundary speaks (`pi-messages` for an aliased
-   * run's loop). Never inferred from {@link backingApiShape}.
-   */
-  clientApiShape: ModelApiShape;
-  /**
-   * Protocol this boundary speaks UPSTREAM; differs from {@link clientApiShape}
-   * when it terminates and re-originates. Never reaches the run's loop.
-   */
-  backingApiShape: ModelApiShape;
-  /**
-   * Catalog the real pi-ai `Model` record is rebuilt from. Required exactly
-   * when `clientApiShape !== backingApiShape`.
-   */
-  backing?: ModelSwapBacking;
-}
-
-/**
- * Backing model catalog, private to the platform and never handed to the
- * run's loop — only what a pi-ai `Model` record needs.
- */
-export interface ModelSwapBacking {
-  /**
-   * Pi provider key of the real vendor, or `null` for a gateway Pi keeps no
-   * record of. Names the provider the request is re-originated through; the
-   * run's loop never sees it.
-   */
-  providerId: string | null;
-  /** The backing's Pi dialect; `null` when Pi keeps no record of it. */
-  dialect: PiModelDialect | null;
-  /** Whether the backing supports extended thinking; absent = it does not. */
-  reasoning?: boolean;
-  /** Input modalities the backing accepts — pi-ai gates image content on them. */
-  input: ReadonlyArray<string>;
 }
 
 /**
@@ -1039,21 +923,6 @@ export type CredentialDeathCause = (typeof CREDENTIAL_DEATH_CAUSES)[number];
 export const CONNECT_LOGIN_TOOL_ERROR_PREFIX = "connect-login: login tool reported an error";
 
 /**
- * One ordered, human-readable line in the integration boot trail. Whoever boots
- * the integrations (and so owns the per-phase timings) formats the message,
- * meant for the run's transcript as a step, for dashboard observability. `data` carries the same
- * facts in structured form for machine consumers.
- */
-export interface IntegrationBootBreadcrumb {
-  /** e.g. `"@appstrate/bun-toolkit: spawn 120ms · connect 70ms · ready"`. */
-  message: string;
-  /** The level of the line. */
-  level: "info" | "warn" | "error";
-  /** Structured fields (integrationId, durationMs, …) — persisted on the log row. */
-  data?: Record<string, unknown>;
-}
-
-/**
  * Why a tool the agent selected is not callable in this run. `listing_too_large`: its server
  * listed more tools, or larger descriptors, than one integration's readiness report carries
  * ({@link OBSERVED_TOOLS_MAX_COUNT}, {@link OBSERVED_TOOLS_MAX_BYTES}). `invalid_definition`: its
@@ -1099,40 +968,6 @@ export const sidecarIntegrationsReportSchema = z.object({
     }),
   ),
 }) satisfies z.ZodType<SidecarIntegrationsReport>;
-
-/**
- * Result of an integration boot pass: what spawned, what failed, and the
- * {@link IntegrationBootBreadcrumb}s of its phases.
- */
-export interface IntegrationBootReport {
-  /** False when any declared integration failed to boot. */
-  ok: boolean;
-  /** Count of spawn specs in `INTEGRATIONS_TO_SPAWN_JSON` — one per bound connection. */
-  declaredConnections: number;
-  /** Runtime adapter that ran the integrations (`"process"` | `"docker"` | `"none"`). */
-  adapter: string;
-  /** Per-connection success — one entry per spawn spec. */
-  spawned: Array<{
-    integrationId: string;
-    namespace: string;
-    /** Tells apart N entries sharing `integrationId` + `namespace`. */
-    connectionLabel?: string;
-    toolCount: number;
-    /** Listed tools this connection does not serve, with the reason. */
-    unavailableTools?: UnavailableTool[];
-  }>;
-  /**
-   * Per-connection failure — the error that prevented spawn/connect/register.
-   */
-  failed: Array<{
-    integrationId: string;
-    /** Absent on the whole-boot `integrationId: "*"` entry and on a spec binding no connection. */
-    connectionLabel?: string;
-    error: string;
-  }>;
-  /** Ordered per-phase breadcrumbs for the run-log boot trail. */
-  breadcrumbs: IntegrationBootBreadcrumb[];
-}
 
 /** A credential's revision as a credentials payload carries it (`credential_revision`). */
 export const credentialRevisionSchema = z.string().regex(/^[0-9a-f]{16}$/);

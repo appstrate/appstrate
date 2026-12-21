@@ -21,7 +21,6 @@ import {
   runs,
   type RunArtifactsSummary,
 } from "@appstrate/db/schema";
-import { encrypt } from "@appstrate/connect";
 import { OAUTH_REFRESH_LEAD_MS, type IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import { PLATFORM_MODEL_TRANSPORT, PiRunner, type PiRunnerOptions } from "@appstrate/runner-pi";
@@ -53,7 +52,7 @@ import {
 import type { LoadedPackage } from "../../../src/types/index.ts";
 import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
 import type { WorkspacePort } from "@appstrate/runner-pi";
-import { abortRun, isHostedRun } from "../../../src/services/run-tracker.ts";
+import { abortRun, listHostedRuns } from "../../../src/services/run-tracker.ts";
 import { acquireRunSeat, runGateStats } from "../../../src/services/run-loop/run-gate.ts";
 import {
   createRunResourceResolver,
@@ -335,8 +334,6 @@ async function seedPendingRun(extra: Partial<Parameters<typeof seedRun>[0]> = {}
     runOrigin: "platform",
     inferenceRoute: "proxy",
     modelId: "gpt-test",
-    sinkSecretEncrypted: encrypt("sink-secret"),
-    sinkExpiresAt: new Date(Date.now() + 3_600_000),
     ...extra,
   });
   return run.id;
@@ -383,7 +380,7 @@ async function waitForStatus(runId: string, status: string): Promise<void> {
 
 /** Everything the executor holds for a run is given back. */
 function expectReleased(runId: string): void {
-  expect(isHostedRun(runId)).toBe(false);
+  expect(listHostedRuns()).not.toContain(runId);
   expect(runGateStats().active).toBe(0);
 }
 
@@ -862,7 +859,7 @@ describe("a user's cancel of a hosted run", () => {
         }),
       ).then((res) => {
         answered = true;
-        return { status: res.status, hosted: isHostedRun(runId) };
+        return { status: res.status, hosted: listHostedRuns().includes(runId) };
       });
       await seen(() => aborted, "the loop stopped");
       // The window the cancel would answer in if it did not wait for the loop.
@@ -2808,6 +2805,9 @@ describe("the outputs sweep's time bound", () => {
       async write() {
         throw new Error("not written by a sweep");
       },
+      async stat() {
+        throw new Error("not looked up by a sweep");
+      },
     };
   };
 
@@ -2867,8 +2867,9 @@ describe("the publish_file uploader's signals", () => {
     const reading = Promise.withResolvers<void>();
     const port: WorkspacePort = {
       async list() {
-        return { entries: [{ path: "report.md", type: "file", size: 1 }], truncated: false };
+        throw new Error("not listed by an upload");
       },
+      stat: async () => ({ path: "report.md", type: "file", size: 1 }),
       read: (_path, o) =>
         new Promise<never>((_, reject) => {
           reading.resolve();

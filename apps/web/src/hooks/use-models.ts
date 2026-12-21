@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  keepPreviousData,
-  useMutation,
-  useQueryClient,
-  type MutationMeta,
-} from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
 import { $api, client, type components } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
 import { useOrgOnlyScope, useOrgScope } from "./use-org-scope";
@@ -50,9 +45,9 @@ export function useDeleteModel() {
   return $api.useMutation("delete", "/api/models/{id}", { onSuccess: invalidate });
 }
 
-export function useSetDefaultModel(meta?: MutationMeta) {
+export function useSetDefaultModel() {
   const invalidate = useInvalidatePaths("/api/models");
-  return $api.useMutation("put", "/api/models/default", { meta, onSuccess: invalidate });
+  return $api.useMutation("put", "/api/models/default", { onSuccess: invalidate });
 }
 
 /** The test answers inline; it runs through the model's key, which it may rotate or flag dead. */

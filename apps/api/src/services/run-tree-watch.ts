@@ -20,7 +20,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import type { ChildRunEnd, ChildRunPort, OpenRun } from "@appstrate/runner-pi";
 import { logger } from "../lib/logger.ts";
 import type { SpaceScope } from "../lib/scope.ts";
-import { untilAborted } from "./credential-proxy/mcp-over-proxy.ts";
+import { untilAborted } from "@appstrate/runner-pi";
 import { waitForRunTerminal } from "./run-wait.ts";
 import { readChildRun } from "./run-tree-tools.ts";
 import type { RunSeat } from "./run-loop/run-gate.ts";

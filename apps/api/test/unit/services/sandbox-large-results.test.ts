@@ -123,7 +123,7 @@ function run(id: string) {
   const port = memoryWorkspace();
   const finish = largeResultFinisher(
     store.open({ kind: "run", orgId: "org", spaceId: "spc", id }),
-    { workspace: { port, runId: id, emit: () => {} } },
+    { workspace: { port, runId: id } },
   );
   let calls = 0;
   const call = async (tool: string, args: Record<string, unknown>) => {

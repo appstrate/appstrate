@@ -4,8 +4,8 @@
 /**
  * 0074 — one transcript (#2715): every conversation stored as `chat_messages` is converted to the
  * transcript entries the chat writes now (each entry keeps its message's `created_at`) and its
- * read watermarks are rewritten to entry ids. `run_logs` is left alone: nothing reads it, and the
- * release after this one drops it. Run after drizzle `0136`, before the release first serves
+ * read watermarks are rewritten to entry ids. `run_logs` is left alone: nothing reads it, and it
+ * is dropped with this script. Run after drizzle `0136`, before the release first serves
  * (`pg_dump` first): the `0074` entry of `PENDING_DATA_SCRIPTS` refuses the boot until then. The
  * mapping, what is lost, and rollback: scripts/migration/README.md, "Detail — one transcript".
  *

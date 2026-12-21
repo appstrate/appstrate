@@ -19,7 +19,7 @@ export type { ToolMeta, TokenUsage };
  *
  * `name` is the file's human display name (may collide across files);
  * `workspaceName` is the unique single-segment filename actually written into
- * the run container at `workspace/files/<workspaceName>` — the prompt path
+ * the run's workspace at `workspace/files/<workspaceName>` — the prompt path
  * and the files manifest are both keyed on it (see run-file-naming.ts).
  */
 export interface FileReference {
@@ -33,8 +33,7 @@ export interface FileReference {
 /**
  * Platform-specific run configuration — everything that does NOT fit in the
  * AFPS {@link ExecutionContext} (auth material, infrastructure wiring,
- * container inputs). Passed alongside the AFPS context to the Pi container
- * executor so the canonical {@link ExecutionContext} stays platform-agnostic.
+ * run inputs). Passed alongside the AFPS context to the run loop so the canonical {@link ExecutionContext} stays platform-agnostic.
  */
 export interface AppstrateRunPlan {
   // --- Bundle-derived (needed for prompt building + validation) ---
@@ -51,9 +50,8 @@ export interface AppstrateRunPlan {
   // --- LLM ---
   /**
    * Resolved model + credential. `label`/`credentialSource` are consumed by
-   * the caller for the run record; the sidecar re-pulls fresh OAuth tokens
-   * from the credential row (`credentialId`) at request time. Passed
-   * through here verbatim — the executor only reads the inference fields.
+   * the caller for the run record; the run loop reads a subscription's token
+   * from the credential row (`credentialId`) at request time.
    */
   llmConfig: ResolvedModel;
   /** Effective agent/run generation controls, already capability-validated. */
@@ -62,18 +60,10 @@ export interface AppstrateRunPlan {
   // --- Platform wiring ---
   /**
    * Signed run token authorising the sidecar's `/internal/*` calls back into
-   * the platform. The platform URL is resolved by the container orchestrator
-   * at spawn time, not surfaced on this plan.
-   *
-   * REQUIRED. It was optional for "runners that don't expose a callback API",
-   * a distinction from the multi-runner era — there is one runner now and
-   * `run-context-builder` always signs a token for it. The optionality only
-   * survived as a `?? ""` at the spawn site, which would have booted a sidecar
-   * with an EMPTY `RUN_TOKEN` instead of failing. Requiring the field turns
-   * that silent-empty-credential path into a compile error.
+   * the platform. Required: a sidecar must never boot with an empty `RUN_TOKEN`.
    */
   runToken: string;
-  /** Seconds cap on the container lifetime. */
+  /** Wall-clock budget of the run loop, in seconds. */
   timeout: number;
   /** Canonical requested/effective allocation resolved before launch. */
   resources: ResolvedAgentResources;

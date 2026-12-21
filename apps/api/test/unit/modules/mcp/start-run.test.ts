@@ -5,9 +5,12 @@ import {
   Client as ModernClient,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
-import { handlerFetch, modernMcpHandler } from "@appstrate/mcp-transport/testing";
 import {
   createInProcessPair,
+  handlerFetch,
+  modernMcpHandler,
+} from "@appstrate/mcp-transport/testing";
+import {
   DEFAULT_REQUEST_TIMEOUT_MSEC,
   type AppstrateRequestExtra,
   type CallToolResult,
@@ -278,22 +281,12 @@ describe("start_run", () => {
       code: "unknown_argument",
       arguments: expect.arrayContaining(["contextFiles"]),
       accepted: expect.arrayContaining(["context_files"]),
+      error: expect.stringMatching(
+        /Unknown argument\(s\): contextFiles\. Accepted: .*context_files/,
+      ),
     });
     // The whole point: no launch happened. A silent drop would have 201'd.
     expect(calls.find((c) => c.method === "POST")).toBeUndefined();
-  });
-
-  it("names the replacement for a retired argument", async () => {
-    const { tool } = makeStartRun({});
-
-    const res = await tool.handler(
-      { kind: "inline", manifest: { display_name: "x" }, prompt: "p", context_documents: [] },
-      noExtra,
-    );
-    expect(res.isError).toBe(true);
-    expect(parseResult(res).error).toMatch(
-      /Unknown argument\(s\): context_documents\. Accepted: .*context_files/,
-    );
   });
 
   it("refuses an inline-only argument the caller's descriptor does not declare", async () => {

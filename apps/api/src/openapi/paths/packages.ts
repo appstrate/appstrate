@@ -796,16 +796,12 @@ export const packagesPaths = {
             },
             "Cache-Control": {
               description:
-                "Always `private, no-cache`, for every selector — draft, exact version pin, dist-tag, semver range, yanked. Always `private`: the response is tenant-scoped. Never a fresh window and never `immutable`: this index is RBAC-gated, and a copy the browser may serve without contacting the server would outlive a revoked `<type>:read`, an org removal, or a placement withdrawn. `no-cache` still permits the `304` round-trip, which a version pin answers from a single database read.",
+                "Always `private, no-cache`, for every selector — draft, exact version pin, dist-tag, semver range. Always `private`: the response is tenant-scoped. Never a fresh window and never `immutable`: this index is RBAC-gated, and a copy the browser may serve without contacting the server would outlive a revoked `<type>:read`, an org removal, or a placement withdrawn. `no-cache` still permits the `304` round-trip, which a version pin answers from a single database read.",
               schema: { type: "string" },
             },
             Vary: {
               description:
                 "Always `X-Org-Id`: the organization decides which package the id names, so a cache must not reuse this body across organizations. The request's space decides neither access nor the body; every reuse revalidates (`no-cache`), which re-runs the read.",
-              schema: { type: "string" },
-            },
-            "X-Yanked": {
-              description: "Present and set to `true` when the resolved version is yanked.",
               schema: { type: "string" },
             },
           },
@@ -828,10 +824,6 @@ export const packagesPaths = {
             },
             Vary: {
               description: "Always `X-Org-Id`, as on the `200`.",
-              schema: { type: "string" },
-            },
-            "X-Yanked": {
-              description: "Present and set to `true` when the resolved version is yanked.",
               schema: { type: "string" },
             },
           },
@@ -910,16 +902,12 @@ export const packagesPaths = {
             },
             "Cache-Control": {
               description:
-                "Always `private, no-cache`, for every selector — draft, exact version pin, dist-tag, semver range, yanked. Never a fresh window and never `immutable`: these bytes are RBAC-gated, and a copy the browser may serve without contacting the server would outlive a revoked `<type>:read`, an org removal, or a placement withdrawn.",
+                "Always `private, no-cache`, for every selector — draft, exact version pin, dist-tag, semver range. Never a fresh window and never `immutable`: these bytes are RBAC-gated, and a copy the browser may serve without contacting the server would outlive a revoked `<type>:read`, an org removal, or a placement withdrawn.",
               schema: { type: "string" },
             },
             Vary: {
               description:
                 "Always `X-Org-Id`: the organization decides which package the id names, so a cache must not reuse these bytes across organizations. The request's space decides neither access nor the bytes; every reuse revalidates (`no-cache`), which re-runs the read.",
-              schema: { type: "string" },
-            },
-            "X-Yanked": {
-              description: "Present and set to `true` when the resolved version is yanked.",
               schema: { type: "string" },
             },
             "Content-Disposition": {
@@ -959,10 +947,6 @@ export const packagesPaths = {
             },
             Vary: {
               description: "Always `X-Org-Id`, as on the `200`.",
-              schema: { type: "string" },
-            },
-            "X-Yanked": {
-              description: "Present and set to `true` when the resolved version is yanked.",
               schema: { type: "string" },
             },
           },
@@ -1026,10 +1010,6 @@ export const packagesPaths = {
           headers: {
             "X-Integrity": {
               description: "SHA256 SRI hash of the artifact. Published versions only.",
-              schema: { type: "string" },
-            },
-            "X-Yanked": {
-              description: "Present and set to 'true' if the version is yanked",
               schema: { type: "string" },
             },
             "Content-Disposition": {

@@ -9,9 +9,8 @@
  * (`docs/NO_TRANSITIONAL_CODE.md`).
  *
  * Mounted on `POST /api/runs/remote`, ahead of anything that writes, and asked
- * by the run-sink guard for a run whose `run_origin` is `remote`. A run the
- * platform executes is bound by the image version contract instead, so a deploy
- * never cuts off a run started on the previous image.
+ * by the run-sink guard, which serves remote runs only: a run the platform
+ * hosts hands its events to the ingestion in process.
  */
 
 import type { Context } from "hono";

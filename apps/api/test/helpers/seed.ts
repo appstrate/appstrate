@@ -395,7 +395,7 @@ export async function seedPackageVersion(
 // ─── Runs ─────────────────────────────────────────────────
 
 type RunInsert = Partial<InferInsertModel<typeof runs>> & {
-  packageId: string;
+  packageId: string | null;
   orgId: string;
   spaceId: string;
 };

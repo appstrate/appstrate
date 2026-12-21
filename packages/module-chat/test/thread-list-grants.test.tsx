@@ -34,6 +34,8 @@ function render(granted: string[], hasMore = false): string {
             unread: false,
             generating: false,
             updatedAt: "",
+            spaceId: "spc_a",
+            restricted: false,
             space_ids: ["spc_a"],
           },
           {
@@ -42,6 +44,8 @@ function render(granted: string[], hasMore = false): string {
             unread: false,
             generating: false,
             updatedAt: "",
+            spaceId: "spc_a",
+            restricted: false,
             space_ids: ["spc_a"],
           },
         ],

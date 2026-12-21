@@ -2,110 +2,49 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Per-run CA + tmpfs planner for the HTTPS credential
- * proxy (proposal §5.4.1).
+ * Per-run certificate authority of the sidecar's HTTPS MITM listeners.
  *
- * Pure planner: given the orchestrator-supplied `runId` + an injectable
- * cert generator, returns the {@link CaBundle} (PEMs + tmpfs paths) the
- * sidecar mounts into the integration's filesystem. Actual X.509
- * encoding is delegated to the injected {@link CertGenerator} so this
- * module stays runtime-agnostic — the sidecar ships the real one
- * (`createOpensslCertGenerator`, `sandbox/sidecar/ca-cert-openssl.ts`).
- *
- * Why this lives in connect: the CA bundle is the same object the
- * credential-proxy + integration-runtime + dashboard preview ("what
- * env will my subprocess get?") all consume. Centralising the path +
- * permission policy (POSIX `0444` per spec) here keeps the three
- * consumers from drifting.
- *
- * Critical crypto invariant (validated POC #3a):
- *   the leaf server cert MUST carry the Authority Key Identifier (AKI)
- *   extension. Python 3.14+ with OpenSSL 3.6+ rejects leaf certs
- *   without AKI even when the chain is otherwise valid. The injected
- *   generator implementation is required to set AKI; this planner
- *   exposes a `requiresAki: true` flag the generator can assert on.
+ * Validates the request and the PEMs around an injected {@link CertGenerator}:
+ * the X.509 encoding is the sidecar's (`createOpensslCertGenerator`,
+ * `sandbox/sidecar/ca-cert-openssl.ts`). The CA signs one leaf per upstream
+ * host (`sandbox/sidecar/integration-cert-minter.ts`).
  */
 
-// ─────────────────────────────────────────────
-// Public types
-// ─────────────────────────────────────────────
-
-/**
- * Generated CA root + leaf cert pair. Keys stay in memory; the runtime
- * never persists them.
- */
+/** The CA's certificate, trusted by the run's runners, and its private key. */
 export interface CaGenerationOutput {
   caCertPem: string;
   caKeyPem: string;
-  serverCertPem: string;
-  serverKeyPem: string;
 }
 
-/** Spec hint passed to the injected generator — drives AKI emission. */
 export interface CaGenerationRequest {
-  /** Stable run id — used as CN to ease debugging across logs. */
+  /** Run id, named in the certificate's subject. */
   runId: string;
-  /** CommonName for the server cert (typically `"localhost"`). */
-  serverCommonName: string;
-  /** Optional SANs (DNS) the server cert should bind beyond the CN. */
-  serverSans?: readonly string[];
-  /** True (always) — generator must include AKI on the leaf. */
-  requiresAki: true;
-  /** Validity window in seconds. Defaults to 1h — matches max run duration. */
+  /** Validity window in seconds. */
   notAfterSeconds: number;
 }
 
 /** Pluggable encoder. Tests inject a stub; the sidecar wires openssl. */
 export type CertGenerator = (req: CaGenerationRequest) => Promise<CaGenerationOutput>;
 
-/** Final bundle handed to the sidecar mount layer. */
 export interface CaBundle {
-  runId: string;
-  /** Where the runtime writes the CA root cert (mode `0444`). */
-  caCertPath: string;
-  /** Where the runtime writes the leaf server cert/key (mode `0400`). */
-  serverCertPath: string;
-  serverKeyPath: string;
-  /** Memory-only PEMs — never persisted. The orchestrator passes them around. */
   pems: CaGenerationOutput;
-  /** UNIX permissions to apply on each file (4-digit octal). */
-  modes: {
-    caCert: "0444";
-    serverCert: "0400";
-    serverKey: "0400";
-  };
-  /** Absolute tmpfs root the bundle was planned against. */
-  tmpfsRoot: string;
-  /** ISO-8601 timestamp the bundle expires (informational). */
+  /** ISO-8601 timestamp the CA expires (informational). */
   notAfter: string;
-  /** When the bundle was planned (informational). */
-  generatedAt: string;
 }
 
 export interface PlanCaBundleOptions {
   runId: string;
-  /** Absolute tmpfs path the proxy mount uses (default `/run/afps`). */
-  tmpfsRoot?: string;
-  /** CommonName for the leaf cert. Defaults to `"localhost"`. */
-  serverCommonName?: string;
-  /** Additional SANs to bind on the leaf cert. */
-  serverSans?: readonly string[];
-  /** Cert validity in seconds (default 3600 = 1h max run). */
+  /** Validity in seconds (default 3600). */
   notAfterSeconds?: number;
-  /** Injectable generator. Production caller wires the real openssl impl. */
   generator: CertGenerator;
-  /** Injectable clock for `generatedAt`/`notAfter`. */
+  /** Injectable clock for `notAfter`. */
   now?: () => Date;
 }
 
 /**
- * Plan a per-run CA bundle. Calls the injected generator, then composes
- * the tmpfs paths + permission modes spec §5.4.1 requires.
- *
- * Throws when:
- *   - `runId` is empty (defensive — CA paths embed it).
- *   - The generator returns malformed PEMs (`-----BEGIN` markers
- *     missing).
+ * Mint a run's CA. Throws when `runId` is empty or holds a character that would
+ * break the certificate's subject (whitespace, `/`), and when the generator
+ * returns a malformed PEM.
  */
 export async function planCaBundle(options: PlanCaBundleOptions): Promise<CaBundle> {
   if (!options.runId || /[\s/]/.test(options.runId)) {
@@ -113,42 +52,14 @@ export async function planCaBundle(options: PlanCaBundleOptions): Promise<CaBund
       `planCaBundle: runId must be a non-empty path-safe string (got '${options.runId}')`,
     );
   }
-  // Strip trailing slashes without a polynomial regex (CodeQL js/redos):
-  // walk back manually so a pathological `////…` input is linear in length.
-  const rawTmpfs = options.tmpfsRoot ?? "/run/afps";
-  let trimEnd = rawTmpfs.length;
-  while (trimEnd > 0 && rawTmpfs.charCodeAt(trimEnd - 1) === 47 /* '/' */) trimEnd -= 1;
-  const tmpfsRoot = rawTmpfs.slice(0, trimEnd);
-  const serverCommonName = options.serverCommonName ?? "localhost";
   const notAfterSeconds = options.notAfterSeconds ?? 3600;
   const now = (options.now ?? (() => new Date()))();
-  const notAfter = new Date(now.getTime() + notAfterSeconds * 1000);
 
-  const req: CaGenerationRequest = {
-    runId: options.runId,
-    serverCommonName,
-    ...(options.serverSans ? { serverSans: options.serverSans } : {}),
-    requiresAki: true,
-    notAfterSeconds,
-  };
-
-  const pems = await options.generator(req);
+  const pems = await options.generator({ runId: options.runId, notAfterSeconds });
   assertPem(pems.caCertPem, "caCertPem", "CERTIFICATE");
   assertPem(pems.caKeyPem, "caKeyPem", "PRIVATE KEY");
-  assertPem(pems.serverCertPem, "serverCertPem", "CERTIFICATE");
-  assertPem(pems.serverKeyPem, "serverKeyPem", "PRIVATE KEY");
 
-  return {
-    runId: options.runId,
-    caCertPath: `${tmpfsRoot}/ca.pem`,
-    serverCertPath: `${tmpfsRoot}/server.crt`,
-    serverKeyPath: `${tmpfsRoot}/server.key`,
-    pems,
-    modes: { caCert: "0444", serverCert: "0400", serverKey: "0400" },
-    tmpfsRoot,
-    notAfter: notAfter.toISOString(),
-    generatedAt: now.toISOString(),
-  };
+  return { pems, notAfter: new Date(now.getTime() + notAfterSeconds * 1000).toISOString() };
 }
 
 // ─────────────────────────────────────────────

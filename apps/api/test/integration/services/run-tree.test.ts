@@ -23,7 +23,6 @@ import {
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { TerminalRunStatus } from "@appstrate/core/run-status";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
-import { encrypt } from "@appstrate/connect";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { RUN_RESULT_INLINE_MAX_BYTES } from "@appstrate/core/start-run-client";
 import { fileUri } from "@appstrate/core/file-uri";
@@ -122,9 +121,6 @@ describe("run trees", () => {
       spaceId: ctx.defaultSpaceId,
       userId: ctx.user.id,
       status: "running",
-      // An open sink, as every platform run has: what its finalize closes.
-      sinkSecretEncrypted: encrypt("sink-secret"),
-      sinkExpiresAt: new Date(Date.now() + 3_600_000),
       ...overrides,
     });
   }

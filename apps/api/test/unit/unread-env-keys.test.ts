@@ -26,14 +26,12 @@ describe("warnOnUnreadEnvKeys", () => {
         APPSTRATE_VERSION: "1",
         EMPTY_RUN_X: "",
         RUN_ADAPTR: "docker",
-        RUN_ADAPTER: "docker",
         SANDBOX_ADAPTR: "docker",
       },
       warn,
     );
 
-    // RUN_ADAPTER is retired: SANDBOX_ADAPTER selects the sandbox backend.
-    const unread = ["RUN_ADAPTER", "RUN_ADAPTR", "RUN_TOKEN_SECRETS", "SANDBOX_ADAPTR"];
+    const unread = ["RUN_ADAPTR", "RUN_TOKEN_SECRETS", "SANDBOX_ADAPTR"];
     expect(keys).toEqual(unread);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.fields.keys).toEqual(unread);

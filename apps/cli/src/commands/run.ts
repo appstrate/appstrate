@@ -8,11 +8,11 @@
  * are resolved via the Appstrate instance (default), a local JSON file,
  * or disabled entirely.
  *
- * Isolation caveat: the bundle's tools execute in the caller's shell
- * process with the caller's filesystem access. This is the right
- * trade-off for a dev-loop CLI: the user is running their own code. For
- * untrusted-agent scenarios, Appstrate's container isolation is still
- * the correct path.
+ * Isolation caveat: the bundle's tools execute on the caller's machine
+ * with the caller's rights, and the prompt tells the agent so. This is the
+ * right trade-off for a dev-loop CLI: the user is running their own code.
+ * An untrusted agent runs on the instance (`--remote`), whose sandbox
+ * isolates it.
  */
 
 import * as fs from "node:fs/promises";
@@ -22,7 +22,6 @@ import {
   PiRunner,
   prepareBundleForPi,
   buildApiCallExtensionFactory,
-  emitRuntimeReady,
   startSinkHeartbeat,
   type RuntimeEventEmitter,
   type SinkHeartbeatHandle,
@@ -48,6 +47,7 @@ import type { ExecutionContext, RunEvent } from "@appstrate/afps-runtime/types";
 import { resolveActiveProfileOrNull } from "../lib/config.ts";
 import { resolveAuthContext, explicitApiKey, resolveApiKeyTarget, AuthError } from "../lib/api.ts";
 import { exitWithError } from "../lib/ui.ts";
+import { CLI_VERSION } from "../lib/version.ts";
 import {
   resolveModel,
   resolvePresetModel,
@@ -375,7 +375,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   // CLI's safety-net finalize in the cleanup doesn't double-post.
   // PiRunner finalises itself on success and on non-abort errors, but
   // explicitly does NOT on cancellation — and any throw during setup
-  // (integration extension build, runtime-ready emit, …) bypasses
+  // (integration extension build, sink heartbeat, …) bypasses
   // PiRunner entirely. Without this safety net the run sits open
   // until the watchdog times out.
   const runnerFinalize = reportSession ? attachFinalizeTracker(reportSession.httpSink) : null;
@@ -511,34 +511,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       new Set([...apiCall.integrationIds, ...remoteMcp.integrationIds, ...servedLocally]),
     );
 
-    // Emit the "runtime ready" heartbeat through the same sink that
-    // receives every downstream event — the console sink renders it for the
-    // user, and when a reporting session is active HttpSink forwards
-    // it to the platform, flipping the remote run from pending to
-    // running on the first ingested sequence.
-    //
-    // `performance.now()` is measured from `performance.timeOrigin` (the
-    // wall-clock instant the CLI process started), so the reported
-    // duration covers Bun startup + ESM import evaluation + the warm-up
-    // work below (profile resolution, model download, bundle prep, sink
-    // setup) — i.e. the full user-perceived gap. A top-level
-    // `Date.now()` captured at function entry would miss the import
-    // phase entirely because ES module imports are evaluated before any
-    // top-level statement runs.
-    await emitRuntimeReady(sink, emittedRunId, {
-      extensions: extensionFactories.length,
-      bootDurationMs: performance.now(),
-    }).catch((err) => {
-      // Do not fail the run because the heartbeat failed — the sink's
-      // own retry loop has already done what it could. A warning to
-      // stderr keeps the failure visible without masking it.
-      if (!opts.json) {
-        process.stderr.write(`warn: runtime ready event failed: ${getErrorMessage(err)}\n`);
-      }
-    });
-
     // Start the sink liveness heartbeat when reporting to a platform.
-    // The `@appstrate/runner-pi` helper: POSTs to `{url}/heartbeat` over
+    // The `@appstrate/runner-pi` helper: POSTs to the run's heartbeat link over
     // the same HMAC channel, bumps `runs.last_heartbeat_at`, the server
     // watchdog sweeps rows whose heartbeat slipped past the threshold
     // and finalises them as `failed`. A local-only CLI run (no
@@ -569,6 +543,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       cwd: workspaceDir,
       agentDir: path.join(workspaceDir, ".pi-agent"),
       extensionFactories: [...extensionFactories, ...integrationDocReader(bundle)],
+      // The process start: the boot time shown covers imports and the warm-up above.
+      launch: { startedAt: Math.round(performance.timeOrigin), phases: {} },
       authStoragePath: path.join(workspaceDir, ".pi-auth.json"),
       // Its presence gives the run the `output` tool, registered by the PiRunner.
       ...(promptInputs.outputSchema ? { outputSchema: promptInputs.outputSchema } : {}),
@@ -615,9 +591,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
 
 /**
  * Trigger a run on the pinned Appstrate instance and tail it to terminal
- * status. This is the dashboard-parity path: the platform spawns the Pi
- * container, isolates the agent's tools, and reports the run record
- * natively. The CLI's role is reduced to (a) translating flags into a
+ * status. This is the dashboard-parity path: the platform runs the agent,
+ * isolates its tools, and keeps the run record natively. The CLI's role is reduced to (a) translating flags into a
  * trigger payload, (b) printing logs as they arrive via the local
  * console sink, and (c) reporting the final status with the right exit
  * code.
@@ -1205,7 +1180,7 @@ async function registerReportSession(
     },
     {
       os: `${process.platform} ${process.arch}`,
-      cliVersion: process.env.APPSTRATE_CLI_VERSION ?? "dev",
+      cliVersion: CLI_VERSION,
       bundle: bundleIdentity(bundle),
     },
   );
@@ -1387,7 +1362,7 @@ export function _finalizeWithinForTesting(
   return finalizeWithin(sink, pending, timeoutMs);
 }
 
-/** Pi loop knobs from the user's shell, strictly parsed like the container's. */
+/** Pi loop knobs from the user's shell, strictly parsed: an invalid value throws. */
 export function piLoopOptionsFromShell(env: Record<string, string | undefined>): PiLoopOptions {
   const { options, issues } = parsePiLoopEnv(env);
   if (issues.length > 0) throw new Error(`Invalid environment: ${issues.join("; ")}`);

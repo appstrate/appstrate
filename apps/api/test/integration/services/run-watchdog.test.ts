@@ -30,7 +30,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, transcriptEntries, llmUsage } from "@appstrate/db/schema";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
@@ -40,6 +40,7 @@ import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage } from "../../helpers/seed.ts";
 import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
+import { createRun } from "../../../src/services/state/runs.ts";
 import { trackRun, untrackRun } from "../../../src/services/run-tracker.ts";
 import type { SandboxBackend } from "@appstrate/core/platform-types";
 import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
@@ -58,6 +59,7 @@ async function seedRun(
     lastHeartbeatAt?: Date;
     sinkClosedAt?: Date | null;
     sinkExpiresAt?: Date | null;
+    sinkSecretEncrypted?: null;
     bootDeadlineAt?: Date | null;
     originRunId?: string;
     lastEventSequence?: number;
@@ -78,7 +80,7 @@ async function seedRun(
     spaceId: ctx.defaultSpaceId,
     status: overrides.status ?? "running",
     runOrigin: overrides.runOrigin ?? "remote",
-    sinkSecretEncrypted: encrypt(RUN_SECRET),
+    sinkSecretEncrypted: overrides.sinkSecretEncrypted === null ? null : encrypt(RUN_SECRET),
     sinkExpiresAt,
     sinkClosedAt: overrides.sinkClosedAt ?? null,
     originRunId: overrides.originRunId ?? null,
@@ -196,25 +198,87 @@ describe("run watchdog — unified stall detection", () => {
     expect(row?.status).toBe("success");
   });
 
-  it("ignores runs with no sinkExpiresAt — only open sinks are eligible", async () => {
-    // This is the partial-index filter; a row without sinkExpiresAt
-    // represents a run the protocol never activated, which must not
-    // be touched by the liveness sweep.
-    const runId = await seedRun(ctx, "@test/watchdog-agent", {
-      status: "running",
-      lastHeartbeatAt: new Date(Date.now() - 3600_000),
-      sinkExpiresAt: null,
-    });
+  it("catches a platform run that never starts, created with no sink secret nor expiry", async () => {
+    const runId = `run_${crypto.randomUUID()}`;
+    await createRun(
+      { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+      {
+        id: runId,
+        packageId: "@test/watchdog-agent",
+        actor: { type: "user", id: ctx.user.id },
+        input: null,
+        modelId: null,
+        inferenceRoute: null,
+        runOrigin: "platform",
+      },
+    );
+    const tick = () =>
+      runWatchdogTick({ intervalSeconds: 30, stallThresholdSeconds: 60, maxFinalizesPerTick: 100 });
+    expect(await tick()).toBe(0);
 
-    const finalizedCount = await runWatchdogTick({
-      intervalSeconds: 30,
-      stallThresholdSeconds: 60,
-      maxFinalizesPerTick: 100,
-    });
+    // An hour goes by: its host kept the heartbeat fresh, no event ever came.
+    await db
+      .update(runs)
+      .set({
+        startedAt: sql`${runs.startedAt} - interval '1 hour'`,
+        bootDeadlineAt: sql`${runs.bootDeadlineAt} - interval '1 hour'`,
+      })
+      .where(eq(runs.id, runId));
+    expect(await tick()).toBe(1);
 
-    expect(finalizedCount).toBe(0);
     const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
-    expect(row?.status).toBe("running");
+    expect(row?.status).toBe("failed");
+    expect(row?.error).toContain("Run never started executing");
+    expect(row?.sinkSecretEncrypted).toBeNull();
+    expect(row?.sinkExpiresAt).toBeNull();
+  });
+
+  it("finalizes a platform run whose process died, with or without a stored expiry", async () => {
+    const stale = new Date(Date.now() - 300_000);
+    const seeds = [null, new Date(Date.now() + 3600_000), new Date(Date.now() - 1000)];
+    const ids = await Promise.all(
+      seeds.map((sinkExpiresAt) =>
+        seedRun(ctx, "@test/watchdog-agent", {
+          runOrigin: "platform",
+          lastHeartbeatAt: stale,
+          sinkExpiresAt,
+          ...(sinkExpiresAt === null ? { sinkSecretEncrypted: null } : {}),
+        }),
+      ),
+    );
+
+    expect(
+      await runWatchdogTick({
+        intervalSeconds: 30,
+        stallThresholdSeconds: 60,
+        maxFinalizesPerTick: 100,
+      }),
+    ).toBe(3);
+    const rows = await db.select().from(runs).where(inArray(runs.id, ids));
+    for (const row of rows) {
+      expect(row.status).toBe("failed");
+      expect(row.error).toContain("The run's loop stopped reporting");
+    }
+  });
+
+  it("ignores a run born terminal, whose sink never opened", async () => {
+    const runId = await seedRun(ctx, "@test/watchdog-agent", {
+      status: "failed",
+      lastHeartbeatAt: new Date(Date.now() - 3600_000),
+      sinkSecretEncrypted: null,
+      sinkExpiresAt: null,
+      bootDeadlineAt: null,
+    });
+
+    expect(
+      await runWatchdogTick({
+        intervalSeconds: 30,
+        stallThresholdSeconds: 60,
+        maxFinalizesPerTick: 100,
+      }),
+    ).toBe(0);
+    const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+    expect(row?.sinkClosedAt).toBeNull();
   });
 
   it("caps the number of finalizes per tick", async () => {
@@ -669,7 +733,6 @@ function recordingSandboxBackend(stoppedRunIds: string[]): SandboxBackend {
     async cleanupOrphans() {
       return { sandboxes: 0, workspaces: 0 };
     },
-    async ensureImages() {},
     async startSandbox(spec) {
       return { id: spec.id, controlUrl: "http://127.0.0.1:1" };
     },

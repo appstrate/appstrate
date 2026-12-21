@@ -55,6 +55,7 @@ import {
   mcpContentToPi,
   toolSourceFactories,
   unsafeSchema,
+  untilAborted,
   type ExtensionAPI,
   type ExtensionFactory,
   type ToolSource,
@@ -107,9 +108,8 @@ interface PiToolResult {
    * CONTRACT: pi-agent-core preserves unknown result fields across the
    * `afterToolCall` hook — `finalizeExecutedToolCall` SPREADS the original
    * result (`{...result, content, details, usage, terminate}`, `agent-loop.js`),
-   * so a configured hook cannot strip this field. Verified against the
-   * pinned `@earendil-works/pi-agent-core@1.0.4`; re-check on an SDK bump,
-   * because `details` is redacted and nothing would fall back.
+   * so a configured hook cannot strip this field. Re-check on an SDK bump:
+   * `details` is redacted and nothing would fall back.
    */
   connectOffers?: ConnectOffer[];
   /** Platform-owned metadata for the UI. Remote result text never supplies destinations. */
@@ -320,7 +320,7 @@ export interface PiTurnBudget {
    * Trace attribution, and the origin of every run this turn launches, so an orphaned run can
    * still report back (C3) and the turn's transcript learns each run its calls launch.
    */
-  turn?: ChatTurnRef;
+  turn: ChatTurnRef;
   /** Clock seam (tests inject a fixed now). */
   now?: () => number;
 }
@@ -545,16 +545,6 @@ export async function buildPlatformMcpTools(
   };
 }
 
-/** `work`, or `signal`'s abort reason; `work` goes on, as the turn's tool calls share it. */
-function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    if (signal.aborted) onAbort();
-    else signal.addEventListener("abort", onAbort, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
-  });
-}
-
 /**
  * Refuse a space a call names outside the turn's, or record it before the call is dispatched
  * there: the space is never defaulted.
@@ -655,7 +645,7 @@ function platformToolSource(
   tools: readonly Tool[],
   getClient: () => Promise<AppstrateMcpClient>,
   turnSignal: AbortSignal,
-  turn: ChatTurnRef | undefined,
+  turn: ChatTurnRef,
   callPresentations: CallPresentations,
 ): { source: ToolSource; received: (args: object) => CallToolResult | undefined } {
   const upstream = new Map(tools.map((tool) => [stripMcpToolPrefix(tool.name), tool]));
@@ -1117,7 +1107,7 @@ function makeStartRunExtension(
           origin: ctx.origin,
           headers: { ...ctx.headers, "x-space-id": target.id },
           // The launch records this call as the run's origin.
-          fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
+          fetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
             withChatToolCall(ctx.turnBudget.turn, toolCallId, () =>
               ctx.fetch(input, init),
             )) as typeof fetch,

@@ -6,12 +6,8 @@
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
-import {
-  createInProcessPair,
-  createMcpHttpClient,
-  wrapClient,
-  type AppstrateMcpClient,
-} from "@appstrate/mcp-transport";
+import { createMcpHttpClient, wrapClient, type AppstrateMcpClient } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import { SIDECAR_AUTH_HEADER, SIDECAR_CALLING_RUN_HEADER } from "@appstrate/core/sidecar-types";
 import { createApp } from "../app.ts";
 import { callingRunEnded, forCallingRun, runnerTurns } from "../calling-run.ts";

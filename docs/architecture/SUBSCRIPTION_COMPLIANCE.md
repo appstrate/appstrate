@@ -17,8 +17,8 @@ credentials (Claude Pro/Max via `claude-code`, ChatGPT Plus/Pro/Business via
 > **Single execution engine.** There is **one** agent-run engine: Pi
 > (`@earendil-works/pi-coding-agent`). API-key providers **and** OAuth
 > subscription providers (Claude Pro/Max, ChatGPT Codex) all execute on it —
-> there is no "official binary" run path, no Claude Agent SDK engine, no
-> `RunEngine` / `subscriptionEngine` provider→engine binding. Both subscription providers (`claude-code`, `codex`) are
+> there is no "official binary" run path, no Claude Agent SDK engine and no
+> per-provider engine binding. Both subscription providers (`claude-code`, `codex`) are
 > **executable** for agent runs and share the **identical** delivery mechanism
 > (below). They remain **opt-in** modules — not in the `MODULES` default.
 
@@ -56,10 +56,8 @@ anywhere.
 
 ### 1.2 No fingerprint forging
 
-- The OAuth-subscription **fingerprint-forging** primitives (identity headers,
-  system-prepend, `wireFormat` body transforms, originator spoofing) were
-  removed. A repo-wide grep for forging primitives in product code returns
-  nothing.
+- The product code holds no **fingerprint-forging** primitive: no identity
+  header, no system prepend, no body transform, no originator spoofing.
 - Pi emits the subscription fingerprint itself; the platform neither forges one
   nor patches Pi's request. What the platform supplies on the OAuth path is the
   credential of the moment (§1.3) — provider-neutral, touching no
@@ -144,11 +142,7 @@ API-key providers omit the hook and keep the empirical `/models` probe, except a
 with one minimal chat completion instead.
 
 This keeps §1.1's "zero platform-side subscription API calls" claim literally
-true for the test/discovery paths, not just the run path. The earlier hand-built
-`${baseUrl}/codex/responses` / `/v1/messages` probe requests (which forged an
-`originator: "pi"` client id and sent the subscription bearer directly from the
-platform process) have been **deleted**, along with the now-unused
-`buildInferenceProbe` / `InferenceProbeRequest` / `runInferenceProbe` machinery.
+true for the test/discovery paths, not just the run path.
 
 ### 1.5 A subscription follows the ownership rule of every model credential
 

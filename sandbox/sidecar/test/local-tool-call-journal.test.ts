@@ -8,12 +8,12 @@
 
 import { describe, expect, it } from "bun:test";
 import {
-  createInProcessPair,
   isMcpProtocolError,
   wrapClient,
   type AppstrateMcpClient,
   type CallToolResult,
 } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import { journalToolCalls } from "../integrations-boot.ts";
 import { recordingJournal } from "./helpers/call-journal.ts";
 

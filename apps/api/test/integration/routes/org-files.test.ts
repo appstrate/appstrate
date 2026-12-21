@@ -62,7 +62,6 @@ interface FilePage {
   object: string;
   data: ListedFile[];
   hasMore: boolean;
-  limit: number;
 }
 
 describe("GET /api/orgs/{orgId}/files", () => {
@@ -264,6 +263,28 @@ describe("GET /api/orgs/{orgId}/files", () => {
     // Newest first, whatever the space.
     const order = Object.values(f);
     expect(seen).toEqual([...seen].sort((a, b) => order.indexOf(b) - order.indexOf(a)));
+  });
+
+  it("links the next page of both galleries until the last one", async () => {
+    const walk = async (start: string, headers: Record<string, string>) => {
+      const seen: string[] = [];
+      for (let next: string | null = start; next;) {
+        const res = await app.request(next, { headers });
+        expect(res.status).toBe(200);
+        const page = (await res.json()) as FilePage;
+        seen.push(...page.data.map((file) => file.id));
+        const link = res.headers.get("Link");
+        expect(link !== null).toBe(page.hasMore);
+        const target = link ? new URL(/^<([^>]+)>; rel="next"$/.exec(link)![1]!) : null;
+        next = target && target.pathname + target.search;
+      }
+      return seen;
+    };
+    expect((await walk(path("?limit=3"), session(member))).sort()).toEqual(pick(...memberRows));
+    const inSpace = session(member, { "X-Org-Id": owner.orgId, "X-Space-Id": s.un });
+    expect((await walk("/api/files?purpose=agent_output&limit=1", inSpace)).sort()).toEqual(
+      pick("unOwnerOutput", "unMemberOutput", "unDetached"),
+    );
   });
 
   it("takes no cursor from a file the caller cannot read: the page starts at the head", async () => {

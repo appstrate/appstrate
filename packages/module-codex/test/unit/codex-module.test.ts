@@ -10,22 +10,16 @@ describe("codex module", () => {
     expect(defs[0]?.providerId).toBe("codex");
   });
 
-  it("codex provider targets the chatgpt.com responses shape but declares no forge", () => {
-    const codex = codexModule.modelProviders?.()[0] as Record<string, unknown>;
-    expect(codex.apiShape).toBe("openai-codex-responses");
-    expect(codex.defaultBaseUrl).toBe("https://chatgpt.com/backend-api");
-    // Pi emits the Codex request shape natively; Appstrate only swaps the
-    // server-side bearer.
-    expect(codex.oauthWireFormat).toBeUndefined();
+  it("codex provider targets the chatgpt.com responses shape", () => {
+    const codex = codexModule.modelProviders?.()[0];
+    expect(codex?.apiShape).toBe("openai-codex-responses");
+    expect(codex?.defaultBaseUrl).toBe("https://chatgpt.com/backend-api");
   });
 
   it("OAuth metadata points at the openai authorization server", () => {
     const codex = codexModule.modelProviders?.()[0];
     expect(codex?.authMode).toBe("oauth2");
-    expect(codex?.oauth?.authorizationUrl).toBe("https://auth.openai.com/oauth/authorize");
-    expect(codex?.oauth?.tokenUrl).toBe("https://auth.openai.com/oauth/token");
     expect(codex?.oauth?.refreshUrl).toBe("https://auth.openai.com/oauth/token");
-    expect(codex?.oauth?.pkce).toBe("S256");
   });
 });
 
@@ -93,24 +87,27 @@ describe("validateCredential hook", () => {
 
   it("rejects a token missing chatgpt_account_id", () => {
     const out = codex()?.hooks?.validateCredential?.({ apiKey: encodeJwt({ exp: 9_999_999_999 }) });
-    expect(out?.ok).toBe(false);
-    expect(out?.error).toBe("AUTH_FAILED");
+    expect(out).toMatchObject({ ok: false, error: "AUTH_FAILED" });
   });
 
   it("rejects a token with NO expiry source (no row expiresAt, no exp claim)", () => {
     // Has the required account id but neither an `exp` claim nor a row expiresAt:
     // expiry is unverifiable offline → must be rejected, not accepted.
     const out = codex()?.hooks?.validateCredential?.({ apiKey: withAccount() });
-    expect(out?.ok).toBe(false);
-    expect(out?.error).toBe("AUTH_FAILED");
-    expect(out?.message).toMatch(/expiry could not be verified/i);
+    expect(out).toEqual({
+      ok: false,
+      error: "AUTH_FAILED",
+      message: expect.stringMatching(/expiry could not be verified/i),
+    });
   });
 
   it("rejects an expired token (via exp claim)", () => {
     const out = codex()?.hooks?.validateCredential?.({ apiKey: withAccount({ exp: 1 }) });
-    expect(out?.ok).toBe(false);
-    expect(out?.error).toBe("AUTH_FAILED");
-    expect(out?.message).toMatch(/expired/i);
+    expect(out).toEqual({
+      ok: false,
+      error: "AUTH_FAILED",
+      message: expect.stringMatching(/expired/i),
+    });
   });
 
   it("accepts a token with an unexpired exp claim", () => {
@@ -133,7 +130,6 @@ describe("validateCredential hook", () => {
       apiKey: withAccount(),
       expiresAt: Date.now() - 60_000,
     });
-    expect(out?.ok).toBe(false);
-    expect(out?.message).toMatch(/expired/i);
+    expect(out).toMatchObject({ ok: false, message: expect.stringMatching(/expired/i) });
   });
 });

@@ -57,7 +57,7 @@ export const openApiInfo = {
     { name: "Invitations", description: "Organization invitation acceptance" },
     { name: "Welcome", description: "Post-invite profile setup" },
     { name: "Health", description: "Health check" },
-    { name: "Internal", description: "Container-to-host internal routes" },
+    { name: "Internal", description: "Sidecar-to-platform internal routes" },
     { name: "Models", description: "LLM model configuration" },
     {
       name: "Model Provider Credentials",

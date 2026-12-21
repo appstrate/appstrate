@@ -75,7 +75,7 @@ export function createCallReporter(opts: {
   let posting: { batch: QueuedCall[]; settled: Promise<void> } | undefined;
   // The running drain's deadline: it also bounds every POST attempt made while it runs.
   let drainDeadline: AbortSignal | undefined;
-  // Overlapping drains (the agent's flush, then SIGTERM) share one run, hence one deadline.
+  // Overlapping drains (the platform's flush, then SIGTERM) share one run, hence one deadline.
   let draining: Promise<void> | undefined;
   const held = () => queue.length + batches.reduce((sum, batch) => sum + batch.length, 0);
 

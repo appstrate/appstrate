@@ -32,7 +32,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { onDispatchSpaces } from "../../../src/lib/internal-dispatch.ts";
 import { assertDbMissing } from "../../helpers/assertions.ts";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { downloadPackageFiles } from "../../../src/services/package-items/storage.ts";
 import { postInstallPackage } from "../../../src/services/post-install-package.ts";
@@ -838,9 +838,7 @@ describe("POST /api/packages/import-bundle — import", () => {
     expect(res.status).toBe(400);
   });
 
-  it("rejects a `bundle` form field with 400", async () => {
-    // The retired `bundle` alias must fail loudly, not silently work:
-    // `file` is the only accepted part name.
+  it("rejects a package sent under any part name but `file` with 400", async () => {
     const form = new FormData();
     form.append(
       "bundle",
@@ -1454,9 +1452,7 @@ describe("import-bundle — references the bundle names but does not carry", () 
     await truncateAll();
     owner = await createTestContext({ orgSlug: "outward-ref" });
     member = await memberContext(owner, "member");
-    const listed = await app.request("/api/spaces", { headers: authHeaders(member) });
-    const spacesBody = (await listed.json()) as { data: { id: string; personal: boolean }[] };
-    personalId = spacesBody.data.find((s) => s.personal)!.id;
+    personalId = (await ensurePersonalSpaceFor(owner.orgId, member.user.id)).id;
   });
 
   async function agentBundleDeclaring(

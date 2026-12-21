@@ -7,7 +7,6 @@ import {
   ChatTurnDeadlineError,
   isChatTurnDeadline,
   resolveTurnClosure,
-  turnDeadlineNoticeText,
 } from "../src/pi-chat/pi-turn-closure.ts";
 
 const TEN_MINUTES = 10 * 60_000;
@@ -60,14 +59,5 @@ describe("resolveTurnClosure", () => {
       finishReason: "error",
     });
     expect(closure).toEqual({ finishReason: "error", deadlineReached: false });
-  });
-});
-
-describe("deadline notice", () => {
-  it("states the time limit, the surviving runs, and how to resume", () => {
-    const text = turnDeadlineNoticeText(TEN_MINUTES);
-    expect(text).toContain("10 minutes");
-    expect(text).toContain("arrière-plan");
-    expect(text).toContain("message");
   });
 });

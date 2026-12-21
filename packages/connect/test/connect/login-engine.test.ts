@@ -5,7 +5,6 @@ import {
   runLogin,
   renderTokenGrant,
   LoginError,
-  evaluateSuccessCriteriaForTest,
   type LoginConfig,
 } from "../../src/connect/login-engine.ts";
 
@@ -743,140 +742,168 @@ describe("runLogin — Arazzo Selector Object outputs (AFPS §7.7)", () => {
   });
 });
 
+/** Whether `runLogin` accepts a response under `criteria` (none declared when empty). */
+async function criteriaPass(
+  status: number,
+  headers: Headers,
+  body: string,
+  criteria: NonNullable<LoginConfig["login"]["success_criteria"]>,
+): Promise<boolean> {
+  const { impl } = fakeFetch([{ status, headers: Object.fromEntries(headers), body }]);
+  const config: LoginConfig = {
+    login: {
+      request: { method: "POST", url: "https://idp.example.com/token" },
+      ...(criteria.length > 0 ? { success_criteria: criteria } : {}),
+    },
+  };
+  try {
+    await runLogin(config, {
+      inputs: {},
+      authorizedUris: ALLOW,
+      allowAllUris: false,
+      fetchImpl: impl,
+      resolveHost: TEST_RESOLVE,
+    });
+    return true;
+  } catch (err) {
+    if (err instanceof LoginError && err.upstreamStatus === status) return false;
+    throw err;
+  }
+}
+
 describe("success_criteria engine — Arazzo Criterion types (AFPS §7.7)", () => {
-  it("defaults to 2xx range when no criteria are declared", () => {
-    expect(evaluateSuccessCriteriaForTest(200, new Headers(), "", [])).toBe(true);
-    expect(evaluateSuccessCriteriaForTest(299, new Headers(), "", [])).toBe(true);
-    expect(evaluateSuccessCriteriaForTest(300, new Headers(), "", [])).toBe(false);
-    expect(evaluateSuccessCriteriaForTest(404, new Headers(), "", [])).toBe(false);
+  it("defaults to 2xx range when no criteria are declared", async () => {
+    expect(await criteriaPass(200, new Headers(), "", [])).toBe(true);
+    expect(await criteriaPass(299, new Headers(), "", [])).toBe(true);
+    expect(await criteriaPass(300, new Headers(), "", [])).toBe(false);
+    expect(await criteriaPass(404, new Headers(), "", [])).toBe(false);
   });
 
-  it("simple (type omitted): $statusCode == N equality", () => {
-    expect(
-      evaluateSuccessCriteriaForTest(201, new Headers(), "", [{ condition: "$statusCode == 201" }]),
-    ).toBe(true);
-    expect(
-      evaluateSuccessCriteriaForTest(500, new Headers(), "", [{ condition: "$statusCode == 200" }]),
-    ).toBe(false);
+  it("simple (type omitted): $statusCode == N equality", async () => {
+    expect(await criteriaPass(201, new Headers(), "", [{ condition: "$statusCode == 201" }])).toBe(
+      true,
+    );
+    expect(await criteriaPass(500, new Headers(), "", [{ condition: "$statusCode == 200" }])).toBe(
+      false,
+    );
   });
 
-  it("simple: $response.body#/<pointer> == <literal>", () => {
+  it("simple: $response.body#/<pointer> == <literal>", async () => {
     const body = JSON.stringify({ status: "ok", count: 3 });
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), body, [
+      await criteriaPass(200, new Headers(), body, [
         { condition: '$response.body#/status == "ok"', type: "simple" },
       ]),
     ).toBe(true);
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), body, [
+      await criteriaPass(200, new Headers(), body, [
         { condition: "$response.body#/count == 3", type: "simple" },
       ]),
     ).toBe(true);
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), body, [
+      await criteriaPass(200, new Headers(), body, [
         { condition: '$response.body#/status == "fail"', type: "simple" },
       ]),
     ).toBe(false);
   });
 
-  it("simple: a single-quoted literal reads '' as one quote", () => {
+  it("simple: a single-quoted literal reads '' as one quote", async () => {
     const body = JSON.stringify({ name: "O'Brien" });
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), body, [
+      await criteriaPass(200, new Headers(), body, [
         { condition: "$response.body#/name == 'O''Brien'" },
       ]),
     ).toBe(true);
   });
 
-  it("simple: strings compare case-insensitively (Arazzo)", () => {
+  it("simple: strings compare case-insensitively (Arazzo)", async () => {
     const body = JSON.stringify({ status: "OK" });
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), body, [
+      await criteriaPass(200, new Headers(), body, [
         { condition: "$response.body#/status == 'ok'" },
       ]),
     ).toBe(true);
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), body, [
+      await criteriaPass(200, new Headers(), body, [
         { condition: "$response.body#/status == 'ko'" },
       ]),
     ).toBe(false);
   });
 
-  it("simple: a number equals only a string holding the same JSON number", () => {
+  it("simple: a number equals only a string holding the same JSON number", async () => {
     const headers = new Headers({ "X-N": "200", "X-Blank": " ", "X-Hex": "0x10" });
-    const passes = (condition: string) =>
-      evaluateSuccessCriteriaForTest(200, headers, "", [{ condition }]);
-    expect(passes("$response.header.X-N == 200")).toBe(true);
-    expect(passes("$response.header.X-Blank == 0")).toBe(false);
-    expect(passes("$response.header.X-Hex == 16")).toBe(false);
+    const passes = (condition: string) => criteriaPass(200, headers, "", [{ condition }]);
+    expect(await passes("$response.header.X-N == 200")).toBe(true);
+    expect(await passes("$response.header.X-Blank == 0")).toBe(false);
+    expect(await passes("$response.header.X-Hex == 16")).toBe(false);
   });
 
-  it("simple: an absent value equals nothing, not even another absent value", () => {
+  it("simple: an absent value equals nothing, not even another absent value", async () => {
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), "{}", [
+      await criteriaPass(200, new Headers(), "{}", [
         { condition: "$response.body#/a == $response.body#/b" },
       ]),
     ).toBe(false);
   });
 
-  it("simple: a body pointer reads only canonical array indices and own members", () => {
+  it("simple: a body pointer reads only canonical array indices and own members", async () => {
     const passes = (body: unknown, condition: string) =>
-      evaluateSuccessCriteriaForTest(200, new Headers(), JSON.stringify(body), [{ condition }]);
-    expect(passes({ "1": "a", "01": "b" }, "$response.body#/01 == 'b'")).toBe(true);
-    expect(passes({ a: ["x", "y"] }, "$response.body#/a/01 == 'y'")).toBe(false);
-    expect(passes({ a: [1, 2, 3] }, "$response.body#/a/length == 3")).toBe(false);
-    expect(passes({ a: [1, 2, 3] }, "$response.body#/a/2 == 3")).toBe(true);
+      criteriaPass(200, new Headers(), JSON.stringify(body), [{ condition }]);
+    expect(await passes({ "1": "a", "01": "b" }, "$response.body#/01 == 'b'")).toBe(true);
+    expect(await passes({ a: ["x", "y"] }, "$response.body#/a/01 == 'y'")).toBe(false);
+    expect(await passes({ a: [1, 2, 3] }, "$response.body#/a/length == 3")).toBe(false);
+    expect(await passes({ a: [1, 2, 3] }, "$response.body#/a/2 == 3")).toBe(true);
   });
 
-  it("simple: $response.header.<name> == <literal>", () => {
+  it("simple: $response.header.<name> == <literal>", async () => {
     const headers = new Headers({ "X-Status": "ok" });
     expect(
-      evaluateSuccessCriteriaForTest(200, headers, "", [
+      await criteriaPass(200, headers, "", [
         { condition: '$response.header.X-Status == "ok"', type: "simple" },
       ]),
     ).toBe(true);
   });
 
-  it("jsonpath: passes when query yields a non-empty value", () => {
+  it("jsonpath: passes when query yields a non-empty value", async () => {
     const body = JSON.stringify({ session: { id: "abc" } });
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), body, [
+      await criteriaPass(200, new Headers(), body, [
         { condition: "$.session.id", type: "jsonpath" },
       ]),
     ).toBe(true);
     // Missing path → fail.
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), body, [
+      await criteriaPass(200, new Headers(), body, [
         { condition: "$.session.missing", type: "jsonpath" },
       ]),
     ).toBe(false);
     // Empty string → fail closed.
     const bodyEmpty = JSON.stringify({ session: { id: "" } });
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), bodyEmpty, [
+      await criteriaPass(200, new Headers(), bodyEmpty, [
         { condition: "$.session.id", type: "jsonpath" },
       ]),
     ).toBe(false);
   });
 
-  it("regex: passes when condition matches $response.body", () => {
+  it("regex: passes when condition matches $response.body", async () => {
     const body = '{"status":"ok"}';
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), body, [
+      await criteriaPass(200, new Headers(), body, [
         { condition: '"status"\\s*:\\s*"ok"', type: "regex" },
       ]),
     ).toBe(true);
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), body, [
+      await criteriaPass(200, new Headers(), body, [
         { condition: '"status"\\s*:\\s*"fail"', type: "regex" },
       ]),
     ).toBe(false);
   });
 
-  it("regex against $response.header.<name>", () => {
+  it("regex against $response.header.<name>", async () => {
     const headers = new Headers({ "Content-Type": "application/json; charset=utf-8" });
     expect(
-      evaluateSuccessCriteriaForTest(200, headers, "", [
+      await criteriaPass(200, headers, "", [
         {
           condition: "^application/json",
           type: "regex",
@@ -886,16 +913,16 @@ describe("success_criteria engine — Arazzo Criterion types (AFPS §7.7)", () =
     ).toBe(true);
   });
 
-  it("all criteria must pass (AND semantics)", () => {
+  it("all criteria must pass (AND semantics)", async () => {
     const body = JSON.stringify({ status: "ok" });
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), body, [
+      await criteriaPass(200, new Headers(), body, [
         { condition: "$statusCode == 200" },
         { condition: '$response.body#/status == "ok"' },
       ]),
     ).toBe(true);
     expect(
-      evaluateSuccessCriteriaForTest(200, new Headers(), body, [
+      await criteriaPass(200, new Headers(), body, [
         { condition: "$statusCode == 200" },
         { condition: '$response.body#/status == "fail"' },
       ]),

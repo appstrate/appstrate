@@ -6,8 +6,8 @@
  *
  * `@appstrate/module-chat` owns ONE chat engine that serves every
  * oauth-subscription provider (claude-code, codex) by driving the Pi SDK inline.
- * The module has no DB access, so the two pieces that need it cross through
- * `ctx.services` (wired in `lib/modules/registry.ts`):
+ * The module holds no credential and writes no usage ledger row, so the two
+ * pieces that do cross through `ctx.services` (wired in `lib/modules/registry.ts`):
  *
  *   - {@link resolveChatModel} — resolve the chosen model row to its
  *     real upstream binding + a FRESH access token (server-side credential
@@ -36,7 +36,11 @@ import {
 } from "./org-models.ts";
 import { loadCredentialBinding } from "./model-providers/credentials.ts";
 import { getModelProvider } from "./model-providers/registry.ts";
-import { resolveOAuthModelProviderToken } from "./model-providers/token-resolver.ts";
+import { subscriptionModelRequests } from "./model-providers/subscription-requests.ts";
+import {
+  forceRefreshOAuthModelProviderToken,
+  resolveOAuthModelProviderToken,
+} from "./model-providers/token-resolver.ts";
 import { isOrgDeletionReserved, orgDeletingError } from "./state/runs.ts";
 import { callHook, hasHook } from "../lib/modules/module-loader.ts";
 import { ApiError } from "../lib/errors.ts";
@@ -138,6 +142,10 @@ export async function resolveChatModel(
       credentialId,
       accessToken: token.accessToken,
     },
+    requests: subscriptionModelRequests({
+      read: () => resolveOAuthModelProviderToken(credentialId, orgId),
+      refresh: () => forceRefreshOAuthModelProviderToken(credentialId, orgId),
+    }),
     ...named,
   };
 }

@@ -17,7 +17,6 @@
  *   - The {@link McpHost} class — registry of upstream MCP clients plus
  *     a snapshot of their advertised tools; `buildTools()` produces the flat
  *     `AppstrateToolDefinition[]` the sidecar's `/mcp` serves.
- *   - The `notifications/message` → CloudEvents transducer hook.
  *
  * What it deliberately does NOT own:
  *   - Spawning subprocesses (the runtime adapter owns their lifecycle).
@@ -141,7 +140,7 @@ interface McpHostUpstream {
 }
 
 interface McpHostOptions {
-  /** Sink for `notifications/message` from third-party servers. */
+  /** Sink for the host's own events: tools excluded or rejected, upstream failures. */
   onLog?: (event: { source: string; level: "info" | "warn"; data: unknown }) => void;
   /**
    * The namespaces are the slots the platform allocated (`SIDECAR_NAMESPACES=given`): a namespace
@@ -151,16 +150,12 @@ interface McpHostOptions {
   givenNamespaces?: boolean;
 }
 
-/** A listed tool the host cannot serve; `detail` is for the run log only. */
-export interface HostRefusedTool extends UnavailableTool {
-  detail?: string;
-}
-
 /** What {@link McpHost.register} did with one upstream. */
 export interface McpHostRegistration {
   /** The ALLOCATED namespace — the `{namespace}__` prefix of every tool the upstream exposes. */
   namespace: string;
-  refused: HostRefusedTool[];
+  /** The listed tools the host cannot serve; what is wrong with each stays in the sidecar's log. */
+  refused: UnavailableTool[];
   /** The definitions the upstream listed that a client can read, hidden ones included. */
   listed: readonly AppstrateTool[];
 }
@@ -305,7 +300,7 @@ export class McpHost {
       ));
     }
     const hidden = new Set(upstream.hiddenTools ?? []);
-    const refused: HostRefusedTool[] = [];
+    const refused: UnavailableTool[] = [];
     const rejected = (
       name: string,
       reason: "invalid_definition" | "name_collision",
@@ -322,7 +317,7 @@ export class McpHost {
           ...(detail === undefined ? {} : { detail }),
         },
       });
-      refused.push({ name, reason, ...(detail === undefined ? {} : { detail }) });
+      refused.push({ name, reason });
     };
     for (const { name, reason } of excluded) {
       if (!hidden.has(name)) rejected(name, "invalid_definition", reason);

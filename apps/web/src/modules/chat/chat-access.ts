@@ -18,7 +18,7 @@ import {
   turnCapabilities,
   type TurnCapabilities,
 } from "@appstrate/module-chat/capabilities";
-import { maySetPackageActive, type SpaceGrant } from "../../lib/package-permissions";
+import { mayActivatePackage, type SpaceGrant } from "../../lib/package-permissions";
 import type { GateablePermission } from "../../hooks/use-permissions";
 
 /** A space the turn acts in, with the caller's own grants there. */
@@ -105,7 +105,7 @@ const CHAT_CAPABILITIES: readonly ChatCapability[] = [
     // Not the raw grant: a personal-space owner may activate without it.
     id: "activateIntegrations",
     labelKey: "access.capability.activateIntegrations",
-    held: (ctx, turn) => turn.invokes && maySetPackageActive(ctx.space, "integration", true),
+    held: (ctx, turn) => turn.invokes && mayActivatePackage(ctx.space, "integration"),
   },
   {
     id: "schedule",

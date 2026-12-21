@@ -202,19 +202,9 @@ export async function buildConnectLoginSpec(
     },
     // The server's literal `mcp_config.env`, as on the agent-run path.
     spawnEnv: getLocalServerEnv(execution.manifest),
-    // Placeholder MITM auth so the sidecar creates the per-integration source +
-    // listener. The real session is captured by runConnectLogin at boot.
-    httpDeliveryAuths: {
-      [execution.authKey]: {
-        authType: auth.type,
-        headerName: "",
-        headerPrefix: "",
-        value: "",
-        allowServerOverride: false,
-        authorizedUris: [...authorizedUris],
-        expiresAtEpochMs: null,
-      },
-    },
+    // The sidecar creates the credentials source + MITM listener the login goes through; the
+    // session itself is captured by runConnectLogin.
+    httpDelivery: true,
     connectLogin: {
       toolName: execution.toolName,
       ...(execution.produces ? { produces: execution.produces } : {}),

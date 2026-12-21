@@ -28,17 +28,7 @@ function spec(
       ? { connection: { id: connectionId, label: `Box ${connectionId}`, accountId: null } }
       : {}),
     spawnEnv: { TOKEN: "live-secret" },
-    httpDeliveryAuths: {
-      primary: {
-        authType: "oauth2",
-        headerName: "Authorization",
-        headerPrefix: "Bearer ",
-        value: "live-secret",
-        allowServerOverride: false,
-        authorizedUris: ["https://mail.test/**"],
-        expiresAtEpochMs: 1,
-      },
-    },
+    httpDelivery: true,
     egress: { authorizedUris: ["https://mail.test/**"], declaredUris: [], allowAllUris: false },
     toolAllowlist: ["search"],
     ...overrides,
@@ -121,13 +111,6 @@ describe("sharedSandboxRefusal", () => {
     const refreshed = spec("a", {
       namespace: "mail_2",
       spawnEnv: { TOKEN: "newer" },
-      httpDeliveryAuths: {
-        primary: {
-          ...spec("a").httpDeliveryAuths!.primary!,
-          value: "newer",
-          expiresAtEpochMs: 2,
-        },
-      },
       toolAllowlist: ["send"],
       hiddenTools: ["x"],
     });
@@ -208,7 +191,6 @@ describe("sharedSandboxRefusal", () => {
   });
 
   it("refuses a runner started otherwise, in every field that shapes it", () => {
-    const delivery = spec("a").httpDeliveryAuths!.primary!;
     const shapes: [Partial<IntegrationSpawnSpec>, string][] = [
       [
         { manifest: { name: MAIL, version: "1.0.0", server: { type: "python" } } },
@@ -226,10 +208,7 @@ describe("sharedSandboxRefusal", () => {
         { fileMounts: { "/run/key": { content_b64: "live-secret", mode: "0400" } } },
         "another credential delivery",
       ],
-      [
-        { httpDeliveryAuths: { primary: { ...delivery, headerName: "X-Key" } } },
-        "another credential delivery",
-      ],
+      [{ httpDelivery: undefined }, "another credential delivery"],
       [{ connectLogin: login({ password: "live-secret" }) }, "another login"],
     ];
     for (const [shape, difference] of shapes) {

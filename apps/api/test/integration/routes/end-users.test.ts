@@ -4,7 +4,9 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
-import { endUsers } from "@appstrate/db/schema";
+import { eq } from "drizzle-orm";
+import { auditEvents, endUsers } from "@appstrate/db/schema";
+import { prefixedId } from "@appstrate/db/ids";
 
 const app = getTestApp();
 
@@ -36,14 +38,11 @@ describe("End-Users API", () => {
     return { Authorization: `Bearer ${apiKeyRaw}`, ...extra };
   }
 
-  it.each(["search", "endingBefore", "offset"])(
-    "names the retired or unsupported parameter %s",
-    async (name) => {
-      const res = await app.request(`/api/end-users?${name}=1`, { headers: apiKeyHeaders() });
-      expect(res.status).toBe(400);
-      expect(await res.json()).toMatchObject({ param: name });
-    },
-  );
+  it("names an unsupported query parameter", async () => {
+    const res = await app.request("/api/end-users?nope=1", { headers: apiKeyHeaders() });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ param: "nope" });
+  });
 
   describe("POST /api/end-users", () => {
     it("creates an end-user with name and email", async () => {
@@ -261,6 +260,80 @@ describe("End-Users API", () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as any;
       expect(body.name).toBe("Updated");
+    });
+
+    it("clears a field sent as null, leaves an absent one, and audits what was applied", async () => {
+      const [seeded] = await db
+        .insert(endUsers)
+        .values(
+          ["one", "two"].map((n) => ({
+            id: prefixedId("eu"),
+            orgId: ctx.orgId,
+            spaceId: ctx.defaultSpaceId,
+            name: `Name ${n}`,
+            email: `${n}@example.com`,
+            externalId: `ext-${n}`,
+          })),
+        )
+        .returning();
+      const patch = (id: string, body: unknown) =>
+        app.request(`/api/end-users/${id}`, {
+          method: "PATCH",
+          headers: { ...apiKeyHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+
+      const res = await patch(seeded!.id, { email: null, externalId: null });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ name: "Name one", email: null, externalId: null });
+      const [row] = await db.select().from(endUsers).where(eq(endUsers.id, seeded!.id));
+      expect(row).toMatchObject({ name: "Name one", email: null, externalId: null });
+
+      const [audit] = await db
+        .select({ after: auditEvents.after })
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "end_user.updated"));
+      expect(audit!.after).toEqual({ email: null, externalId: null });
+
+      // No external id is not a value two end-users can collide on.
+      const [other] = await db.select().from(endUsers).where(eq(endUsers.externalId, "ext-two"));
+      const second = await patch(other!.id, { name: null, externalId: null });
+      expect(second.status).toBe(200);
+      expect(await second.json()).toMatchObject({ name: null, email: "two@example.com" });
+    });
+  });
+
+  describe("a value another end-user of the space holds", () => {
+    const held = { email: "held@example.com", externalId: "ext-held" };
+    const send = (method: "POST" | "PATCH", path: string, body: unknown) =>
+      app.request(`/api/end-users${path}`, {
+        method,
+        headers: { ...apiKeyHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    beforeEach(async () => {
+      expect((await send("POST", "", held)).status).toBe(201);
+    });
+
+    it.each([
+      { field: "email", code: "email_taken" },
+      { field: "externalId", code: "external_id_taken" },
+    ] as const)("refuses a duplicate $field with 409 $code", async ({ field, code }) => {
+      const body = { [field]: held[field] };
+      const created = await send("POST", "", body);
+      expect(created.status).toBe(409);
+      expect(await created.json()).toMatchObject({ code, param: field });
+
+      const other = (await (await send("POST", "", { name: "Other" })).json()) as { id: string };
+      const updated = await send("PATCH", `/${other.id}`, body);
+      expect(updated.status).toBe(409);
+      expect(await updated.json()).toMatchObject({ code, param: field });
+    });
+
+    it("accepts the holder's own values", async () => {
+      const [holder] = await db.select().from(endUsers).where(eq(endUsers.email, held.email));
+      expect((await send("PATCH", `/${holder!.id}`, held)).status).toBe(200);
     });
   });
 

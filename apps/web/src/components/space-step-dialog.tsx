@@ -123,14 +123,12 @@ export function SpaceStepBody({
 export function SpaceStepFooter({
   confirm,
   selected,
-  destructive,
   pending,
   onConfirm,
   onClose,
 }: {
   confirm: string;
   selected: boolean;
-  destructive?: boolean;
   pending?: boolean;
   onConfirm: () => void;
   onClose: () => void;
@@ -141,12 +139,7 @@ export function SpaceStepFooter({
       <Button variant="outline" onClick={onClose} disabled={pending}>
         {t("btn.cancel")}
       </Button>
-      <PendingButton
-        variant={destructive ? "destructive" : "default"}
-        onClick={onConfirm}
-        pending={pending}
-        disabled={!selected}
-      >
+      <PendingButton onClick={onConfirm} pending={pending} disabled={!selected}>
         {confirm}
       </PendingButton>
     </>
@@ -162,7 +155,6 @@ export function SpaceStepDialog({
   ownerSpaceId,
   excluded,
   hints,
-  destructive,
   pending,
   onConfirm,
   onClose,
@@ -174,7 +166,6 @@ export function SpaceStepDialog({
   ownerSpaceId?: string | null;
   excluded?: StepExcluded;
   hints?: Readonly<Record<string, string>>;
-  destructive?: boolean;
   pending?: boolean;
   onConfirm: (spaceId: string) => void;
   onClose: () => void;
@@ -189,7 +180,6 @@ export function SpaceStepDialog({
         <SpaceStepFooter
           confirm={confirm}
           selected={value !== null}
-          destructive={destructive}
           pending={pending}
           onConfirm={() => value !== null && onConfirm(value)}
           onClose={onClose}

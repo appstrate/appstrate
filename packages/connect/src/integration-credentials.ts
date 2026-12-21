@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * AFPS integration credential helpers — alias-aware field reader +
- * per-auth `delivery.http` plan. Consumed by the platform's
- * spawn/credentials resolvers and the sidecar's MITM listener.
+ * AFPS integration credential shapes, and the payload the platform's
+ * credential proxy injects from. The platform's credential resolvers build
+ * them; the sidecar's MITM listener reads the types only.
  */
 
 import { jsonTextMap } from "@appstrate/afps-shared/json-text";
@@ -29,17 +29,8 @@ export interface ResolvedAuthCredentials {
   fields: Readonly<Record<string, string>>;
   /** URL allowlist from the manifest (AFPS `authorized_uris` glob format). */
   authorizedUris: readonly string[];
-  /**
-   * RFC 8707 resource indicator declared by the manifest
-   * (`auths.{key}.resource`). AFPS §7.3 name — matches the RFC.
-   */
-  resource?: string;
-  /** Identity claims extracted by `extractTokenIdentity` — passthrough metadata. */
-  identityClaims?: Readonly<Record<string, string>>;
-  /** Token expiry as ISO-8601 when known. */
+  /** Expiry of a session a login tool just captured, as ISO-8601. Never on the wire. */
   expiresAt?: string;
-  /** Granted OAuth scopes (for `connection.scopesGranted` UI surfaces). */
-  scopesGranted?: readonly string[];
 }
 
 /** Multi-auth payload consumed by the sidecar MITM planner. */
@@ -91,10 +82,9 @@ export interface IntegrationCredentialsWire {
 const PROXY_INJECTED_FIELD = "__appstrate_credential_proxy_token__";
 
 /**
- * Synthesise the {@link ProxyCredentialsPayload} that `proxyCall` /
- * `executeApiCall` consume, from an auth's decrypted `fields` and its
- * resolved {@link HttpDeliveryPlan}: the payload the platform's credential
- * proxy resolves for an `api_call` (`apps/api` credential-proxy resolver).
+ * Synthesise the {@link ProxyCredentialsPayload} that `proxyCall` consumes
+ * (`apps/api` credential proxy), from an auth's decrypted `fields` and its
+ * resolved {@link HttpDeliveryPlan}.
  *
  * `plan === null` (e.g. `custom` auth with no `delivery.http`, or a plan
  * whose `headerName` is empty) means no server-side header injection — the

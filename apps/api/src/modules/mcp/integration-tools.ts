@@ -198,7 +198,7 @@ export const INTEGRATION_TOOLS_DESCRIPTION =
   "(`catalog_unreadable: true`); such an integration is named in `uncached` when it relates to the " +
   "query, otherwise counted in `note`. An integration that offers no tool says why when it " +
   "relates to the query: `unreachable` (its server did not answer the listing), " +
-  "`pending_approval` (its server lists tools the space has yet to approve) or `unpublished` " +
+  "`pending_approval` (its server lists tools the organization has yet to approve) or `unpublished` " +
   "(it has no published version).";
 
 /** A listed entry, and the spaces of an org-wide call it is listed in (none when pinned). */
@@ -382,8 +382,8 @@ export async function searchIntegrationTools(
   if (pendingShown.length > 0) {
     notes.push(
       "`pending_approval` lists the remote integrations whose server lists tools (`tools`: how " +
-        "many) the space has yet to approve: those tools are not offered until someone who " +
-        "configures the space's integrations reviews them in the integration's settings.",
+        "many) the organization has yet to approve: those tools are not offered until someone who " +
+        "manages the organization's integrations approves them in the integration's settings.",
     );
   }
   if (unpublishedShown.length > 0) {
@@ -662,7 +662,7 @@ export function buildCallIntegrationToolTool(ctx: IntegrationToolContext): Appst
     const found = resolveToolByName(read, call.data.tool, "tool");
     if ("unlisted" in found) {
       // A remote server's listing was refused (connection, permission), or the tool is one the
-      // space approved that the listing withholds: the refusal says why.
+      // organization approved that the listing withholds: the refusal says why.
       ctx.observe({
         tool: "call_integration_tool",
         durationMs: performance.now() - start,

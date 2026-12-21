@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Run event ingestion — the single writer behind `POST /api/runs/:id/events`
- * and `POST /api/runs/:id/events/finalize`.
+ * Run event ingestion — the single writer behind a run's events and its terminal result.
  *
- * Platform containers and remote CLIs both post events here over HMAC-signed
- * HTTP. The route handler authenticates via `verifyRunSignature` middleware
- * (which populates `c.get("run")`), then delegates to one of:
+ * Two sinks lead here. A loop this process hosts calls it directly
+ * (`run-loop/in-process-sink.ts`). A remote runner posts HMAC-signed HTTP to
+ * `POST /api/runs/:id/events` and `/events/finalize`, which the
+ * `verifyRunSignature` middleware authenticates (it populates `c.get("run")`).
+ * Both delegate to one of:
  *
- *   - {@link ingestRunEvent}      — single signed CloudEvent → replay check
- *                                   → ordering buffer → AppstrateEventSink.handle
+ *   - {@link ingestRunEvent}      — single CloudEvent → replay check
+ *                                   → ordering buffer → `persistRunEvent`
  *                                   → sequence counter advance
  *   - {@link finalizeRun}   — terminal RunResult → flush buffer → close
  *                                   sink → onRunStatusChange broadcast
  *
  * Invariant: a run's runner-sent transcript entries and its status-lifecycle updates have
- * **exactly one** caller chain, rooted here. `AppstrateEventSink.handle()` is instantiated
- * inside `ingestRunEvent`; it is never called from anywhere else.
+ * **exactly one** caller chain, rooted here: `persistRunEvent` is called by
+ * `persistEventAndAdvance` alone, in the transaction that claims the event's sequence.
  *
- * This file is the full design — there is no `docs/specs/` directory in this
- * repo. Its transport half lives in `routes/runs-events.ts`.
+ * The HTTP half lives in `routes/runs-events.ts`.
  */
 
 import { cancelLivingChildren } from "./run-tree.ts";
@@ -76,7 +76,6 @@ import { readDeclaredOutputSchema } from "@appstrate/afps-shared/output-schema";
 import { emitEvent } from "../lib/modules/module-loader.ts";
 import { isInlineShadowPackageId } from "./inline-run.ts";
 import type { RunStatusChangeParams } from "@appstrate/core/module";
-import { assertSinkOpen, verifyRunSignatureHeaders } from "../lib/run-signature.ts";
 import { gone } from "@appstrate/core/api-errors";
 import { clearRunMetricBroadcastState } from "./run-metric-broadcaster.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
@@ -84,15 +83,11 @@ import { enqueueStorageDeletion } from "./storage-deletion.ts";
 import { runResultSchema } from "../lib/jsonb-schemas.ts";
 import type { TokenUsage } from "@appstrate/shared-types";
 
-// Re-export the pure helpers so callers that already import from this
-// service don't have to change.
-export { assertSinkOpen, verifyRunSignatureHeaders };
-
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-// RunSinkContext moved to apps/api/src/types/run-sink.ts so `AppEnv` can
+// RunSinkContext lives in apps/api/src/types/run-sink.ts so `AppEnv` can
 // reference it without pulling the full event-ingestion module into every
 // consumer of `AppEnv` (which transitively includes the web-side code via
 // shared imports from `apps/api/src/modules/oidc/...`).
@@ -173,7 +168,6 @@ export async function getRunSinkContext(runId: string): Promise<RunSinkContext |
     .limit(1);
 
   if (!row) return null;
-  if (row.sinkSecretEncrypted === null) return null;
 
   // `RunSinkContext.packageId` is typed as a non-null string, so a raw
   // `row as RunSinkContext` cast would smuggle a runtime null past every
@@ -185,11 +179,6 @@ export async function getRunSinkContext(runId: string): Promise<RunSinkContext |
   const packageId = runAgentIdentity({ ...rest, agentScope, agentName });
   return { ...rest, packageId } as RunSinkContext;
 }
-
-// `assertSinkOpen` and `verifyRunSignatureHeaders` live in
-// `../lib/run-signature.ts` and are re-exported at the top of this file.
-// Pulling them out of this module keeps the signature-verification unit
-// tests from requiring the db client's env invariants.
 
 /**
  * Re-read `runs.last_event_sequence` from the DB and, if it advanced past
@@ -217,7 +206,7 @@ async function refreshSequence(run: RunSinkContext): Promise<boolean> {
 }
 
 // ---------------------------------------------------------------------------
-// Ingestion — single signed event
+// Ingestion — single event
 // ---------------------------------------------------------------------------
 
 /**
@@ -226,7 +215,7 @@ async function refreshSequence(run: RunSinkContext): Promise<boolean> {
  *   1. Reject if the `webhook-id` has already been processed for this run
  *      (Redis dedup; idempotent 200 to the caller).
  *   2. If `envelope.sequence === last_event_sequence + 1`, fast-path: CAS
- *      the counter, dispatch to {@link AppstrateEventSink}, and return.
+ *      the counter, dispatch to {@link persistRunEvent}, and return.
  *   3. Otherwise, append to a per-run Redis sorted set keyed by sequence.
  *      The next contiguous-prefix flush (triggered by the next arrival or a
  *      terminal event) drains the buffer in sequence order.
@@ -303,7 +292,7 @@ async function ingestInner(
 
 /**
  * Terminal closure — the single convergence point for every run, regardless of
- * origin (platform container, remote CLI, GitHub Action, ...). All post-run
+ * origin (hosted by this process, remote CLI, GitHub Action, ...). All post-run
  * logic lives here:
  *
  *   1. Drain buffered events (accepting gaps — last chance).
@@ -375,7 +364,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     effective.status === "ok" ? readDeclaredOutputSchema(effective.manifest) : undefined;
 
   // 3. Derive final status + error message. Pure computation — no DB writes
-  //    before the CAS so concurrent synthesis + container-posted finalize
+  //    before the CAS so concurrent synthesis + the runner's own finalize
   //    don't duplicate steps.
   let status = result.status;
   let errorMessage: string | null = result.error?.message ?? null;
@@ -444,9 +433,9 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   //
   //   - SUCCESS (only via `synthesiseFinalize` with no snapshot): explicit zero
   //     usage, so a late metric event cannot defeat the zero-token rule.
-  //   - NON-SUCCESS (watchdog kill, container crash, runner-declared
+  //   - NON-SUCCESS (watchdog kill, runner crash, runner-declared
   //     failure without a billing block): the run died before it could
-  //     post terminal usage. Coercing to zeros here would ERASE the
+  //     report terminal usage. Coercing to zeros here would ERASE the
   //     last-known cumulative snapshot the `appstrate.metric` side-channel
   //     wrote onto `runs.tokenUsage` during the run — the per-call spend
   //     is already in the `llm_usage` ledger (runner/proxy rows) and the
@@ -583,14 +572,14 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   const usageFromLedger = isServedByLlmProxy(run);
 
   // 5-6. CAS close — single gate for all subsequent side effects. Concurrent
-  //    finalize retries (platform synthesis vs container POST) hit the same
+  //    finalize retries (platform synthesis vs the runner's own) hit the same
   //    row; the CAS lets exactly one proceed.
   // The CAS and the run-workspace teardown enqueue are ONE transaction: the
   // moment a run is durably terminal, the record that purges its provisioning
   // objects is durable too. (The enqueue is a bounded INSERT of two rows and
   // does NO storage I/O — the outbox worker performs the physical deletes — so
   // it adds no latency to the terminal broadcast below.)
-  const { closed, spend } = await db.transaction(async (tx) => {
+  const closed = await db.transaction(async (tx) => {
     // Cost and its provenance are read together, AFTER the barriers above so
     // both see the run's terminal runner row and proxy rows, and under the run
     // row's lock: a proxy row landing meanwhile re-caches the spend under the
@@ -618,9 +607,9 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
         // run carries a status.
         ...(spend.pricingStatus !== null ? { costPricingStatus: spend.pricingStatus } : {}),
         sinkClosedAt: now,
-        // Terminal artifacts summary from the container's outputs sweep. Only
-        // written when the runner reported it (older containers omit it) — an
-        // absent value leaves the column null rather than clobbering it. Does NOT
+        // Terminal artifacts summary from the run's outputs sweep. Only
+        // written when the run had one (a run with no workspace sweeps nothing) — an
+        // absent value leaves the column null. Does NOT
         // affect `status` above: a `partial` summary coexists with a run success.
         ...(result.artifacts !== undefined ? { artifacts: result.artifacts } : {}),
         // The finalize body is the authoritative terminal usage. Metric events
@@ -657,15 +646,10 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
         );
       }
     }
-    return { closed, spend };
+    return closed;
   });
-  const cost = spend.costUsd;
 
-  // Terminal params of the `onRunStatusChange` broadcast in step 7. Forwarding
-  // `runs.model_source` lets a subscriber tell platform-paid runs (system
-  // models) from BYOK runs (org models) without a re-query — a metering
-  // subscriber keys its recording on it, and omitting the field made it treat
-  // every run as `"system"`.
+  // Terminal params of the `onRunStatusChange` broadcast in step 7.
   const terminalParams: RunStatusChangeParams = {
     orgId: run.orgId,
     runId: run.id,
@@ -674,8 +658,6 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     status,
     packageEphemeral,
     duration: resolvedDurationMs,
-    ...(cost > 0 ? { cost } : {}),
-    ...(run.modelSource !== null ? { modelSource: run.modelSource } : {}),
   };
 
   if (closed.length === 0) {
@@ -698,8 +680,8 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   // The run's workspace provisioning archive (the AFPS bundle + input docs the
   // agent fetched at startup) was enqueued for deletion INSIDE the CAS
   // transaction above. finalizeRun is the single CAS-guarded convergence for
-  // every termination path — natural finalize, watchdog stall sweep, container-
-  // exit synthesis — so the objects are dropped even when the launcher teardown
+  // every termination path — natural finalize, watchdog stall sweep, launcher
+  // synthesis — so the objects are dropped even when the launcher teardown
   // never runs (e.g. the API replica that launched the run crashed). Enqueuing
   // there rather than firing-and-forgetting here is what makes it crash-safe: a
   // SIGKILL (OOM, rolling deploy, eviction) between the commit and this line
@@ -754,14 +736,13 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
  *   - `listOrphanRunIds` + boot loop — runs that were `running` when the
  *     server crashed are finalised here so billing/observability hooks see
  *     the exact same lifecycle as a clean termination.
- *   - `executeAgentInBackground` synthesised termination — container exit
- *     code, timeout, or orchestrator failure when the runner did not post
- *     its own finalize.
+ *   - `executeAgentInBackground` synthesised termination — a loop that
+ *     threw or timed out before it finalized its run.
  *
  * Idempotent by design: the CAS on `sink_closed_at IS NULL` inside
- * `finalizeRun` makes this a no-op when the runner has already posted its
- * own terminal — so concurrent synthesis + container-posted finalize ends
- * up applying exactly once.
+ * `finalizeRun` makes this a no-op when the runner has already finalized —
+ * so concurrent synthesis + the runner's own finalize end up applying
+ * exactly once.
  *
  * Resolves `true` when this call closed the run, `false` when the run was
  * already closed (or its sink context is missing).
@@ -784,8 +765,8 @@ export async function synthesiseFinalize(
   if (terminal.error) result.error = terminal.error;
   if (terminal.durationMs !== undefined) result.durationMs = terminal.durationMs;
 
-  // The synthesis path carries no runner-posted `result.usage` (the container
-  // exited without POSTing its own finalize). Reconstruct the terminal usage
+  // The synthesis path carries no `result.usage` from the runner (it
+  // never finalized). Reconstruct the terminal usage
   // from the `runs.tokenUsage` column the `appstrate.metric` side-channel wrote
   // during the run so the zero-token liveness heuristic in `finalizeRun` sees
   // the tokens that were actually consumed — otherwise a synthesised `success`
@@ -1046,7 +1027,6 @@ async function persistEventAndAdvance(
       spaceId: run.spaceId,
       status: "started",
       packageEphemeral: isInlineShadowPackageId(run.packageId),
-      ...(run.modelSource !== null ? { modelSource: run.modelSource } : {}),
       ...(integrationsUnbound ? { integrationsUnbound } : {}),
     });
   }

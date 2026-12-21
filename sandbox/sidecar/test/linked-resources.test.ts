@@ -6,12 +6,8 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import {
-  createInProcessPair,
-  wrapClient,
-  type AppstrateMcpClient,
-  type CallToolResult,
-} from "@appstrate/mcp-transport";
+import { wrapClient, type AppstrateMcpClient, type CallToolResult } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import { SIDECAR_TOOL_RESULT_MAX_BYTES } from "@appstrate/core/sidecar-types";
 import { withLinkedResources } from "../linked-resources.ts";
 

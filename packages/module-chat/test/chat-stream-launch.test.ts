@@ -206,7 +206,7 @@ describe("an agent launch of the composer", () => {
     expect(gets).toEqual([]);
     const earlier = calls[0]!.history[0]!;
     expect(earlier).toMatchObject({ role: "user" });
-    const read = modelText(earlier as Parameters<typeof modelText>[0]);
+    const read = modelText(earlier);
     expect(read).toBe(LAUNCH("résume ma boîte"));
   });
 

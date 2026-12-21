@@ -17,6 +17,7 @@ import {
   type AppstrateMcpClient,
   type AppstrateTool,
 } from "@appstrate/mcp-transport";
+import { untilAborted } from "@appstrate/runner-pi";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { partitionScopesByAuthCatalog } from "@appstrate/core/integration";
 import { SsrfBlockedError } from "@appstrate/core/ssrf";
@@ -640,17 +641,6 @@ function directFailure(err: unknown, origin: string): ProxyCallError {
 /** A deadline reached, at any depth of the error's causes. */
 function isTimeout(err: unknown): boolean {
   return findCause(err, (e) => e.name === "TimeoutError") !== undefined;
-}
-
-/** `work`'s outcome, or `signal`'s reason once it aborts first; `work` then settles unobserved. */
-export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  work.catch(() => {});
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-  });
 }
 
 /** Characters kept of any text a server wrote, as a model reads it and as it is logged. */

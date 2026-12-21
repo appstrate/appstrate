@@ -309,7 +309,18 @@ describe("the footer of replies in a row", () => {
   });
 
   it("stays above a notice naming no model, and a failed turn keeps its alert without it", () => {
-    const notice = render([...reply("a", OPUS), assistantEntry("e_n", "Réponse n.")]);
+    const notice = render([
+      ...reply("a", OPUS),
+      turnEndEntry("e_n", {
+        run_notice: {
+          runId: "run_late",
+          spaceId: "spc_1",
+          packageId: null,
+          status: "success",
+          files: [],
+        },
+      }),
+    ]);
     expect(named(notice)).toBe(1);
     const failed = render([
       ...reply("a", { ...OPUS, finish_reason: "error", error_category: "rate_limited" }),
@@ -319,5 +330,34 @@ describe("the footer of replies in a row", () => {
     expect(failed).toContain("turn.error.rateLimited");
     expect(failed).not.toContain("model.failedWith");
     expect(named(failed)).toBe(1);
+  });
+});
+
+describe("a run's notice", () => {
+  const notice = {
+    runId: "run_late",
+    spaceId: "spc_1",
+    packageId: "@acme/writer",
+    status: "success",
+    files: [{ id: "file_report001", name: "report.html", size: 22_846 }],
+  };
+
+  it("words it in the reader's language, with its files and the run's page", () => {
+    const html = render([
+      assistantEntry("e_a", "Lancé."),
+      turnEndEntry("e_end"),
+      turnEndEntry("e_notice", { run_notice: notice }),
+    ]);
+    expect(html).toContain("turn.notice.run");
+    expect(html).toContain("report.html");
+    expect(html).toContain('href="/o/acme/s/all/agents/@acme/writer/runs/run_late"');
+    expect(html.indexOf("Lancé.")).toBeLessThan(html.indexOf("report.html"));
+  });
+
+  it("says nothing of files the run did not publish", () => {
+    const html = render([turnEndEntry("e_notice", { run_notice: { ...notice, files: [] } })]);
+    expect(html).toContain("turn.notice.run");
+    expect(html).not.toContain("turn.notice.run.resume");
+    expect(html).not.toContain("<ul");
   });
 });

@@ -69,7 +69,7 @@ export function nativeUpstreamSpec(spec: IntegrationSpawnSpec): IntegrationSpawn
 /**
  * Why `spec` does not expose the upstream tool `listed`: outside the agent's selection
  * (`allowlist`), hidden by the manifest, blocked in the space, or listed with a definition the
- * space has not approved. `null`: the tool is exposed.
+ * organization has not approved. `null`: the tool is exposed.
  */
 function specToolExclusion(
   spec: IntegrationSpawnSpec,

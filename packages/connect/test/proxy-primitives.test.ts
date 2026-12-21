@@ -3,14 +3,13 @@
 /**
  * Tests for the shared credential-proxy primitives.
  * These must match the behaviour both the credential-proxy route and
- * the in-container sidecar rely on — any change here affects both
+ * the sidecar rely on — any change here affects both
  * entrypoints simultaneously.
  */
 
 import { describe, it, expect } from "bun:test";
 import {
   buildInjectedCredentialHeader,
-  applyInjectedCredentialHeader,
   applyInjectedCredentialHeaderToHeaders,
   credentialCarryingHeader,
 } from "../src/proxy-primitives.ts";
@@ -66,55 +65,6 @@ describe("buildInjectedCredentialHeader", () => {
   });
 });
 
-describe("applyInjectedCredentialHeader (record)", () => {
-  it("adds the header when absent", () => {
-    const headers: Record<string, string> = {};
-    applyInjectedCredentialHeader(headers, {
-      credentials: { access_token: "abc" },
-      credentialHeaderName: "Authorization",
-      credentialHeaderPrefix: "Bearer ",
-      credentialFieldName: "access_token",
-    });
-    expect(headers).toEqual({ Authorization: "Bearer abc" });
-  });
-
-  it("replaces a case-insensitive caller header by default", () => {
-    const headers: Record<string, string> = { authorization: "Bearer caller" };
-    applyInjectedCredentialHeader(headers, {
-      credentials: { access_token: "server" },
-      credentialHeaderName: "Authorization",
-      credentialHeaderPrefix: "Bearer ",
-      credentialFieldName: "access_token",
-    });
-    expect(headers).toEqual({ Authorization: "Bearer server" });
-  });
-
-  it("respects a case-insensitive caller override when explicitly allowed", () => {
-    const headers: Record<string, string> = { authorization: "Bearer caller" };
-    const decision = applyInjectedCredentialHeader(headers, {
-      credentials: { access_token: "server" },
-      credentialHeaderName: "Authorization",
-      credentialHeaderPrefix: "Bearer ",
-      credentialAllowServerOverride: true,
-      credentialFieldName: "access_token",
-    });
-    expect(headers).toEqual({ authorization: "Bearer caller" });
-    expect(decision).toEqual({ kind: "caller_override", headerName: "Authorization" });
-  });
-
-  it("identifies an allowed caller override when the platform field is empty", () => {
-    const headers: Record<string, string> = { "x-api-key": "caller" };
-    const decision = applyInjectedCredentialHeader(headers, {
-      credentials: { api_key: "" },
-      credentialHeaderName: "X-Api-Key",
-      credentialAllowServerOverride: true,
-      credentialFieldName: "api_key",
-    });
-    expect(headers).toEqual({ "x-api-key": "caller" });
-    expect(decision).toEqual({ kind: "caller_override", headerName: "X-Api-Key" });
-  });
-});
-
 describe("credentialCarryingHeader", () => {
   const creds = {
     credentials: { access_token: "server" },
@@ -122,19 +72,24 @@ describe("credentialCarryingHeader", () => {
     credentialFieldName: "access_token",
   };
 
+  const inject = (
+    credentials: Parameters<typeof applyInjectedCredentialHeaderToHeaders>[1],
+    caller: Record<string, string> = {},
+  ) => applyInjectedCredentialHeaderToHeaders(new Headers(caller), credentials);
+
   it("names the injected header, or the caller's allowed override, never a no-op", () => {
-    expect(credentialCarryingHeader(applyInjectedCredentialHeader({}, creds))).toBe("X-Token");
-    const override = applyInjectedCredentialHeader(
-      { "x-token": "caller" },
+    expect(credentialCarryingHeader(inject(creds))).toBe("X-Token");
+    const override = inject(
       { ...creds, credentialAllowServerOverride: true },
+      { "x-token": "caller" },
     );
     expect(credentialCarryingHeader(override)).toBe("X-Token");
-    const none = applyInjectedCredentialHeader({}, { ...creds, credentialHeaderName: undefined });
+    const none = inject({ ...creds, credentialHeaderName: undefined });
     expect(credentialCarryingHeader(none)).toBeUndefined();
   });
 });
 
-describe("applyInjectedCredentialHeaderToHeaders (Headers instance)", () => {
+describe("applyInjectedCredentialHeaderToHeaders", () => {
   it("adds the header when absent", () => {
     const headers = new Headers();
     applyInjectedCredentialHeaderToHeaders(headers, {
@@ -169,6 +124,18 @@ describe("applyInjectedCredentialHeaderToHeaders (Headers instance)", () => {
     expect(headers.get("authorization")).toBe("Bearer caller");
     expect(decision).toEqual({ kind: "caller_override", headerName: "Authorization" });
   });
+
+  it("identifies an allowed caller override when the platform field is empty", () => {
+    const headers = new Headers({ "x-api-key": "caller" });
+    const decision = applyInjectedCredentialHeaderToHeaders(headers, {
+      credentials: { api_key: "" },
+      credentialHeaderName: "X-Api-Key",
+      credentialAllowServerOverride: true,
+      credentialFieldName: "api_key",
+    });
+    expect(headers.get("x-api-key")).toBe("caller");
+    expect(decision).toEqual({ kind: "caller_override", headerName: "X-Api-Key" });
+  });
 });
 
 describe("injecting a credential that is no HTTP field value", () => {
@@ -183,19 +150,14 @@ describe("injecting a credential that is no HTTP field value", () => {
   // Bun's `Headers` TypeError quotes the value: the injector refuses before it can be raised.
   it("throws an error naming the header, never the value", () => {
     for (const value of [`${secret}\r\nX-Evil: 1`, `${secret}\u20ac`, `${secret}\u0000`]) {
-      for (const inject of [
-        () => applyInjectedCredentialHeaderToHeaders(new Headers(), creds(value)),
-        () => applyInjectedCredentialHeader({}, creds(value)),
-      ]) {
-        let caught: unknown;
-        try {
-          inject();
-        } catch (err) {
-          caught = err;
-        }
-        expect(caught).toBeInstanceOf(InvalidHeaderValueError);
-        expect((caught as Error).message).not.toContain(secret);
+      let caught: unknown;
+      try {
+        applyInjectedCredentialHeaderToHeaders(new Headers(), creds(value));
+      } catch (err) {
+        caught = err;
       }
+      expect(caught).toBeInstanceOf(InvalidHeaderValueError);
+      expect((caught as Error).message).not.toContain(secret);
     }
   });
 });

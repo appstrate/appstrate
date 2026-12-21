@@ -10,7 +10,6 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
-import { encrypt } from "@appstrate/connect";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -33,8 +32,6 @@ async function seedRun(ctx: TestContext, closed: boolean): Promise<string> {
     spaceId: ctx.defaultSpaceId,
     status: closed ? "success" : "running",
     runOrigin: "platform",
-    sinkSecretEncrypted: encrypt("a".repeat(43)),
-    sinkExpiresAt: new Date(Date.now() + 3600_000),
     sinkClosedAt: closed ? new Date() : null,
     startedAt: new Date(),
     lastHeartbeatAt: OLD_HEARTBEAT,

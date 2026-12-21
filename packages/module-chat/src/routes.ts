@@ -58,7 +58,6 @@ import { readChatCommands } from "./chat-commands.ts";
 import { callerMcpOpener, dispatchFetch } from "./platform-mcp.ts";
 import { callerGrants, turnUsesDrafts } from "./turn-permissions.ts";
 import type { ChatEnv } from "./prompt.ts";
-import { stopTurn } from "./stop-registry.ts";
 import { liveTurn, markerAfterTouch, noLiveTurn } from "./turn-claim.ts";
 import { mintSessionId } from "./session-id.ts";
 import { notifySessionUpdate } from "./realtime.ts";
@@ -643,7 +642,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
     // client knows); the turn in flight is resolved server-side.
     stop: async (c: Context<ChatEnv>) => {
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
-      if (session.activeStreamId) stopTurn(session.activeStreamId);
+      if (session.activeStreamId) deps.turnStop.request(session.activeStreamId);
       return c.body(null, 204);
     },
   };

@@ -12,15 +12,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import {
-  newSessionId,
-  seedUser,
-  sendTurn,
-  userMessage,
-  type BenchUser,
-  type TurnTimings,
-  type UiMessage,
-} from "./client.ts";
+import { newSessionId, seedUser, sendTurn, type BenchUser, type TurnTimings } from "./client.ts";
 import { startLatencyProxy } from "./latency-proxy.ts";
 import { DEFAULT_MOCK_PROFILE, startMockLlm, type MockLlm, type MockProfile } from "./mock-llm.ts";
 import {
@@ -292,14 +284,13 @@ function upstreamSide(mock: MockLlm | null, t: TurnTimings): UpstreamSide | null
 
 const SERVER_LOG_FIELDS: Record<string, string[]> = {
   "chat preamble": ["preambleMs", "phaseAMs", "phaseBMs", "claimTurnMs"],
-  "chat turn response": ["toResponseMs"],
   "chat turn construction": [
     "mcpHandshakeMs",
     "sdkLoadMs",
     "loaderMs",
     "sessionMs",
     "constructionMs",
-    "firstModelEventMs",
+    "firstDeltaMs",
   ],
 };
 
@@ -363,21 +354,15 @@ async function turn(
   scenario: TurnRecord["scenario"],
   index: number,
   sessionId: string,
-  history: UiMessage[],
-): Promise<{ record: TurnRecord; assistant: UiMessage | null }> {
+  priorTurns: number,
+): Promise<TurnRecord> {
   await pace();
-  const { timings, assistant } = await sendTurn(
-    ctx.server.origin,
-    ctx.user,
-    sessionId,
-    history,
-    extraBody,
-  );
+  const timings = await sendTurn(ctx.server.origin, ctx.user, sessionId, prompt(index), extraBody);
   const record: TurnRecord = {
     ...timings,
     scenario,
     index,
-    historyLength: history.length,
+    priorTurns,
     server: await serverPhases(ctx.server, timings.sentAt, sessionId, !timings.error),
     upstream: upstreamSide(ctx.mock, timings),
   };
@@ -385,11 +370,11 @@ async function turn(
   console.log(
     `  ${scenario}#${index} status=${record.status} firstVisible=${fmt(record.firstVisibleMs)} firstText=${fmt(record.firstTextMs)} end=${fmt(record.endMs)} preamble=${fmt(s.preambleMs)} mcp=${fmt(s.mcpHandshakeMs)} toUpstream=${fmt(record.upstream?.toUpstreamMs)}${record.error ? ` ! ${record.error.slice(0, 200)}` : ""}`,
   );
-  return { record, assistant };
+  return record;
 }
 
 async function newConversationTurn(ctx: Context, scenario: TurnRecord["scenario"], i: number) {
-  return (await turn(ctx, scenario, i, newSessionId(), [userMessage(prompt(i))])).record;
+  return await turn(ctx, scenario, i, newSessionId(), 0);
 }
 
 // ─── scenarios ──────────────────────────────────────────────────────────────
@@ -427,13 +412,7 @@ async function warmScenario(ctx: Context, scenario: TurnRecord["scenario"]): Pro
   for (let i = 0; i < warmup; i++) await newConversationTurn(ctx, scenario, -1 - i);
   if (scenario === "follow-up") {
     const sessionId = newSessionId();
-    const history: UiMessage[] = [];
-    for (let i = 0; i < runs; i++) {
-      history.push(userMessage(prompt(i)));
-      const { record, assistant } = await turn(ctx, scenario, i, sessionId, history);
-      records.push(record);
-      if (assistant) history.push(assistant);
-    }
+    for (let i = 0; i < runs; i++) records.push(await turn(ctx, scenario, i, sessionId, i));
     return;
   }
   for (let i = 0; i < runs; i++) {

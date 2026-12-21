@@ -3,11 +3,8 @@
 /** What `McpHost.register` reports of a listing: the tools it cannot serve, and duplicates. */
 
 import { afterEach, describe, it, expect } from "bun:test";
-import {
-  createInProcessPair,
-  wrapClient,
-  type AppstrateToolDefinition,
-} from "@appstrate/mcp-transport";
+import { wrapClient, type AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import { fnv1a64Hex } from "@appstrate/afps-shared/mcp-naming";
 import { McpHost } from "../mcp-host.ts";
 

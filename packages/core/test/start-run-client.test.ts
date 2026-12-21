@@ -941,12 +941,10 @@ describe("launchStartRun launch body", () => {
     });
   });
 
-  // The pre-#1177 spelling is no longer canonicalized — but it must not become
-  // INVISIBLE either. The launch body is built from an allowlist, so an
-  // argument nobody names is dropped before the HTTP call, the route never
-  // sees it, and the run launches with nothing mounted while every layer
-  // reports success. These two assert the refusal, which is the only place
-  // that signal can exist.
+  // The launch body is built from an allowlist: an argument nobody names is
+  // dropped before the HTTP call, the route never sees it, and the run would
+  // launch with nothing mounted while every layer reports success. The refusal
+  // is the only place that signal can exist.
   it("kind:inline refuses an undeclared file-argument spelling", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
@@ -955,7 +953,7 @@ describe("launchStartRun launch body", () => {
         kind: "inline",
         manifest: { name: "tmp" },
         prompt: "compile",
-        contextDocuments: ["appfile://file_abc12345"],
+        attachments: ["appfile://file_abc12345"],
       },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl },
     );
@@ -963,7 +961,7 @@ describe("launchStartRun launch body", () => {
     expect(result.ok).toBe(false);
     expect(
       String((result as { step: { payload: { error?: string } } }).step.payload.error),
-    ).toMatch(/Unknown argument `contextDocuments`/);
+    ).toMatch(/Unknown argument `attachments`/);
     // Nothing launched — the model is told to resend, not handed a fileless run.
     expect(captured()).toBeUndefined();
   });
@@ -980,7 +978,7 @@ describe("launchStartRun launch body", () => {
         manifest: { name: "tmp" },
         prompt: "compile",
         context_files: ["appfile://file_abc12345"],
-        contextDocuments: ["appfile://file_def67890"],
+        attachments: ["appfile://file_def67890"],
       },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl },
     );
@@ -1007,44 +1005,6 @@ describe("launchStartRun launch body", () => {
       // Nothing was launched — the model gets the signal, not a fileless run.
       expect(captured()).toBeUndefined();
     }
-  });
-
-  it("refuses the retired spelling whatever its type", async () => {
-    // A wrong-typed retired argument is refused for BEING retired, before any
-    // shape check — the caller's first problem is the name, not the value.
-    const { fetchImpl } = captureLaunch();
-
-    const result = await launchStartRun(
-      {
-        kind: "inline",
-        manifest: { name: "tmp" },
-        prompt: "compile",
-        contextDocuments: "appfile://file_abc12345",
-      },
-      { origin: "https://test.local", headers: {}, fetch: fetchImpl },
-    );
-
-    expect(result.ok).toBe(false);
-    expect(
-      String((result as { step: { payload: { error?: string } } }).step.payload.error),
-    ).toMatch(/Unknown argument `contextDocuments`/);
-  });
-
-  it("kind:agent rejects the retired spelling too (never silently drops it)", async () => {
-    const { fetchImpl, captured } = captureLaunch();
-
-    const result = await launchStartRun(
-      {
-        kind: "agent",
-        scope: "@acme",
-        name: "writer",
-        contextDocuments: ["appfile://file_abc12345"],
-      },
-      { origin: "https://test.local", headers: {}, fetch: fetchImpl },
-    );
-
-    expect(result.ok).toBe(false);
-    expect(captured()).toBeUndefined();
   });
 
   it("kind:agent rejects context_files before dispatch (never silently drops it)", async () => {

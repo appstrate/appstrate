@@ -9,11 +9,7 @@
 import { describe, expect, it } from "bun:test";
 import { createTranscriptDriver, type ExtensionAPI } from "@appstrate/runner-pi";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
-import {
-  TRANSCRIPT_PART_BYTE_LIMIT,
-  type TranscriptEntry,
-  type TranscriptEntryBody,
-} from "@appstrate/core/transcript";
+import { TRANSCRIPT_PART_BYTE_LIMIT, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { buildConversationHistory } from "../src/pi-chat/transcript-session.ts";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
@@ -21,6 +17,7 @@ import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { chatToolResponse } from "../src/pi-chat/tool-response.ts";
 import { stubPlatformMcp } from "./pi-turn.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
+import { TURN } from "./turn-fixture.ts";
 
 const GMAIL = { kind: "integration", id: "@appstrate/gmail", display_name: "Gmail" } as const;
 const GITHUB = { kind: "integration", id: "@acme/github", display_name: "GitHub" } as const;
@@ -89,7 +86,10 @@ function recordTurn(calls: PlannedCall[]): {
       isError: c.isError ?? false,
     });
   }
-  const parts = entries.flatMap((entry) => (entry.kind === "message" ? entry.parts : []));
+  const parts = entries.flatMap(
+    (entry): Array<ToolCallPart | ToolResponsePart | { type: string }> =>
+      entry.kind === "message" ? entry.parts : [],
+  );
   return {
     calls: parts.filter((part): part is ToolCallPart => part.type === "tool_call"),
     responses: parts.filter((part): part is ToolResponsePart => part.type === "tool_call_response"),
@@ -319,7 +319,7 @@ describe("a call_integration_tool call's outcome", () => {
       organization: inertTurnSpaces(),
       fileDelivery: { image: false, pdf: false },
       signal: new AbortController().signal,
-      turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0 },
+      turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0, turn: TURN },
     });
     type Executed = { name: string; execute: (id: string, params: unknown) => Promise<unknown> };
     const registered: Executed[] = [];
@@ -356,9 +356,9 @@ describe("a call_integration_tool call's outcome", () => {
       const response = responses.find((r) => r.id === name)!;
       const executed = planned.find((call) => call.id === name)!.result;
       expect(response.is_error).toBe(outcome.shown.isError);
-      expect(response.presentation).toEqual(executed.presentation);
+      expect<unknown>(response.presentation).toEqual(executed.presentation);
       if (outcome.shown.presentation)
-        expect(response.presentation).toEqual(outcome.shown.presentation);
+        expect<unknown>(response.presentation).toEqual(outcome.shown.presentation);
       if (outcome.shown.error)
         expect(JSON.stringify(response.response)).toContain(outcome.shown.error);
     }
@@ -412,12 +412,16 @@ describe("a tool result over the transcript's part limit", () => {
     );
     expect(response.content[1]).toEqual(note);
 
-    const stored = entries.map(
-      (entry, at) => ({ ...entry, id: String(at + 2) }) as TranscriptEntry,
-    );
+    const stored = entries.map((entry, at) => ({ ...entry, id: String(at + 2), turn_id: "trn_1" }));
     const { history } = buildConversationHistory(
       [
-        { id: "1", kind: "message", role: "user", parts: [{ type: "text", content: "lis" }] },
+        {
+          id: "1",
+          turn_id: "trn_1",
+          kind: "message",
+          role: "user",
+          parts: [{ type: "text", content: "lis" }],
+        },
         ...stored,
       ],
       { api: "anthropic-messages", provider: "anthropic", model: "claude-test" },

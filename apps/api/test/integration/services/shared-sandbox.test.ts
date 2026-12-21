@@ -5,7 +5,6 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
-import { encrypt } from "@appstrate/connect";
 import { sharedSandbox } from "../../../src/services/run-loop/shared-sandbox.ts";
 import type { SandboxSession } from "../../../src/services/run-loop/sandbox-session.ts";
 import { registerHostedRun, trackRun, untrackRun } from "../../../src/services/run-tracker.ts";
@@ -49,8 +48,6 @@ describe("the end of a shared sandbox", () => {
       spaceId: ctx.defaultSpaceId,
       userId: ctx.user.id,
       status: "running",
-      sinkSecretEncrypted: encrypt("sink-secret"),
-      sinkExpiresAt: new Date(Date.now() + 3_600_000),
     });
     const controller = trackRun(run.id);
     const release = registerHostedRun(run.id);

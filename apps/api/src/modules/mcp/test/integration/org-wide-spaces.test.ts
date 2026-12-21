@@ -2,7 +2,7 @@
 
 /**
  * An unpinned connection reaches every space where the caller holds a role
- * (`docs/plans/mcp-org-wide-spaces.md`). The caller here is `operator` in the
+ * (`docs/architecture/SPACES.md`). The caller here is `operator` in the
  * default space, `admin` in "Gestion" and `viewer` in "Lecture": three roles,
  * so an operation allowed in one space is refused in another.
  */

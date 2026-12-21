@@ -5,13 +5,13 @@ import { ctaButton, formatDate, interpolate, wrapBillingLayout } from "../layout
 
 const strings = {
   fr: {
-    subject: "Votre plan a ete modifie",
+    subject: "Votre plan a été modifié",
     heading: "Changement de plan",
-    body: 'Votre abonnement est passe de <strong style="color:#1a1a1a;">{oldPlanName}</strong> a <strong style="color:#1a1a1a;">{newPlanName}</strong> (<strong style="color:#1a1a1a;">{newPrice}\u00a0$/mois</strong>).',
+    body: 'Votre abonnement est passé de <strong style="color:#1a1a1a;">{oldPlanName}</strong> à <strong style="color:#1a1a1a;">{newPlanName}</strong> (<strong style="color:#1a1a1a;">{newPrice}\u00a0$/mois</strong>).',
     details:
-      'Ce changement prend effet le <strong style="color:#1a1a1a;">{effectiveDate}</strong>. Vos nouveaux credits seront disponibles a la prochaine facturation.',
+      'Ce changement prend effet le <strong style="color:#1a1a1a;">{effectiveDate}</strong>. Vos nouveaux crédits seront disponibles à la prochaine facturation.',
     button: "Voir mon abonnement",
-    footer: "Vous pouvez gerer votre plan a tout moment depuis les parametres de facturation.",
+    footer: "Vous pouvez gérer votre plan à tout moment depuis les paramètres de facturation.",
   },
   en: {
     subject: "Your plan has been changed",
@@ -28,7 +28,7 @@ export function renderPlanChangedEmail(
   props: PlanChangedProps,
   context?: BillingEmailContext,
 ): RenderedEmail {
-  const { oldPlanName, newPlanName, newPrice, effectiveDate, locale } = props;
+  const { oldPlanName, newPlanName, newPrice, effectiveDate, billingUrl, locale } = props;
   const s = strings[locale] ?? strings.fr;
 
   const vars = {
@@ -42,7 +42,7 @@ export function renderPlanChangedEmail(
 <h1 style="margin:0 0 16px;font-size:22px;font-weight:600;color:#1a1a1a;">${s.heading}</h1>
 <p style="margin:0 0 8px;font-size:15px;line-height:1.6;color:#525252;">${interpolate(s.body, vars)}</p>
 <p style="margin:0 0 8px;font-size:15px;line-height:1.6;color:#525252;">${interpolate(s.details, vars)}</p>
-${ctaButton(s.button, "/")}`;
+${ctaButton(s.button, billingUrl)}`;
 
   return {
     subject: s.subject,

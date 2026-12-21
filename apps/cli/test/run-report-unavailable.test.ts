@@ -164,7 +164,7 @@ describe("--report local run — integrations bound to none", () => {
     ]);
   });
 
-  it("words every warning code: a switched-off integration, else nothing bound", () => {
+  it("words every warning code: switched off, unusable server, else nothing bound", () => {
     const reasons = CONNECTION_RESOLUTION_WARNING_CODES.map(
       (code) =>
         unavailableIntegrations([{ field: `integrations.${GMAIL}`, code, message: code }])[0]
@@ -174,7 +174,9 @@ describe("--report local run — integrations bound to none", () => {
       CONNECTION_RESOLUTION_WARNING_CODES.map((code) =>
         code === "integration_not_active"
           ? UNAVAILABLE_INTEGRATION_REASONS.not_active
-          : UNAVAILABLE_INTEGRATION_REASONS.unbound,
+          : code === "integration_transport_unsupported"
+            ? UNAVAILABLE_INTEGRATION_REASONS.remote_source_invalid
+            : UNAVAILABLE_INTEGRATION_REASONS.unbound,
       ),
     );
   });

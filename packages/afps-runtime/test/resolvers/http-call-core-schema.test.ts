@@ -21,7 +21,7 @@ import {
   ABSOLUTE_MAX_RESPONSE_SIZE,
 } from "../../src/resolvers/http-call-core.ts";
 import { ResolverError } from "../../src/errors.ts";
-import type { ApiCallMeta, ApiCallResponse } from "../../src/resolvers/http-call-core.ts";
+import type { ApiCallResponse } from "../../src/resolvers/http-call-core.ts";
 import type { RunEvent, ToolContext } from "../../src/resolvers/index.ts";
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -36,8 +36,6 @@ function makeCtx(workspace = "/tmp/ws"): ToolContext {
   };
 }
 
-const meta: ApiCallMeta = { name: "@acme/p" };
-
 /** A no-op call fn that returns 200 JSON. */
 function noopCall(): Promise<ApiCallResponse> {
   return Promise.resolve({
@@ -48,7 +46,7 @@ function noopCall(): Promise<ApiCallResponse> {
 }
 
 function makeTool() {
-  return makeApiCallTool(meta, noopCall, { emitApiCallEvent: false });
+  return makeApiCallTool(noopCall, { name: "acme_p__api_call", description: "Call it." });
 }
 
 // ─── Schema parse tests ───────────────────────────────────────────────────────

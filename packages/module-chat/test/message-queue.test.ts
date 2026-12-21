@@ -93,7 +93,13 @@ describe("createMessageQueue", () => {
 
   it("takes the texts up to the next message that leaves alone, put back first", () => {
     const q = createMessageQueue();
-    const withFile = { ...queuedAgain({ content: [text("lis")], attachments: [FILE] }) };
+    const withFile = {
+      ...queuedAgain({
+        content: [text("lis")],
+        attachments: [FILE],
+        metadata: { custom: {} },
+      }),
+    };
     for (const item of ["b", "c"]) q.add(item);
     q.putBack({ text: AGENT });
     q.putBack({ text: "a" });
@@ -113,7 +119,7 @@ describe("queuedAgain", () => {
   });
 
   it("keeps the whole of a send with files", () => {
-    const send = { content: [text("lis")], attachments: [FILE] };
+    const send = { content: [text("lis")], attachments: [FILE], metadata: { custom: {} } };
     expect(queuedAgain(send)).toMatchObject({ text: "lis", append: send });
   });
 });

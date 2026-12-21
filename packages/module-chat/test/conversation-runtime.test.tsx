@@ -116,7 +116,7 @@ async function open(...refusals: string[]) {
         transcript: {
           ...EMPTY_TRANSCRIPT,
           entries,
-          status: "live",
+          status: "ready",
           error: null,
           retrying: false,
           retry: () => {},

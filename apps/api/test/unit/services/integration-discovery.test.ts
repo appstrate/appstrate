@@ -2,7 +2,7 @@
 
 /**
  * `discoverRemoteIntegration` against scripted servers shaped like the live
- * ones (Notion, Linear, Sentry, Atlassian, an SSE server, an open server). The
+ * ones (Notion, Linear, Sentry, Atlassian, an open server). The
  * fetch is injected; the hosts are on the operator allowlist so the egress
  * pre-check needs no DNS.
  */
@@ -653,21 +653,6 @@ describe("discoverRemoteIntegration", () => {
     expect(bareErr.code).toBe("not_an_mcp_server");
   });
 
-  it("guesses the SSE transport from an /sse path", async () => {
-    const { fetchImpl } = fakeFetch(protectedServer("mcp.asana.test", { path: "/sse" }));
-    const { manifest } = await discoverRemoteIntegration(
-      { url: "https://mcp.asana.test/sse", orgSlug: "acme" },
-      { fetchImpl },
-    );
-    expect(manifest.source).toEqual({
-      kind: "remote",
-      remote: { url: "https://mcp.asana.test/sse", transport: "sse" },
-    });
-    // The SSE server names the endpoint its messages go to: the credential keeps the origin.
-    const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
-    expect(auth.authorized_uris).toEqual(["https://mcp.asana.test/**"]);
-  });
-
   describe("a Streamable HTTP server's credential, bounded to its endpoint", () => {
     const echo: AppstrateToolDefinition = {
       descriptor: { name: "echo", inputSchema: { type: "object" } },
@@ -825,44 +810,6 @@ describe("discoverRemoteIntegration", () => {
       const given = await discover("https://mcp.redirect.test/old");
       expect(given.provenance["/auths/oauth"]).toBe("guessed");
     });
-  });
-
-  it("falls back to the SSE GET on a 405, and reads its challenge", async () => {
-    const { fetchImpl, seen } = fakeFetch({
-      "POST https://mcp.legacyauth.test/events": () => new Response(null, { status: 405 }),
-      "GET https://mcp.legacyauth.test/events": () => unauthorized("Bearer"),
-    });
-    const { manifest } = await discoverRemoteIntegration(
-      { url: "https://mcp.legacyauth.test/events", orgSlug: "acme" },
-      { fetchImpl },
-    );
-    expect((manifest.source as { remote: { transport: string } }).remote.transport).toBe("sse");
-    // The era probe, the legacy `initialize`, then the SSE transport's GET.
-    expect(seen.slice(0, 3)).toEqual([
-      "POST https://mcp.legacyauth.test/events",
-      "POST https://mcp.legacyauth.test/events",
-      "GET https://mcp.legacyauth.test/events",
-    ]);
-  });
-
-  it("proposes an open SSE server without auths (endpoint event, no challenge)", async () => {
-    const { fetchImpl } = fakeFetch({
-      "POST https://mcp.legacy.test/sse": () => new Response(null, { status: 405 }),
-      "GET https://mcp.legacy.test/sse": () =>
-        new Response("event: endpoint\ndata: /messages?session=1\n\n", {
-          headers: { "Content-Type": "text/event-stream" },
-        }),
-    });
-    const proposal = await discoverRemoteIntegration(
-      { url: "https://mcp.legacy.test/sse", orgSlug: "acme" },
-      { fetchImpl },
-    );
-    expect(proposal.manifest.auths).toBeUndefined();
-    expect(proposal.manifest.source).toEqual({
-      kind: "remote",
-      remote: { url: "https://mcp.legacy.test/sse", transport: "sse" },
-    });
-    expect(Object.keys(proposal.provenance).some((key) => key.startsWith("/auths"))).toBe(false);
   });
 
   /** Serves `handler` at `url`, every JSON-RPC method outside `open` behind a Bearer challenge. */
@@ -1409,35 +1356,26 @@ describe("discoverRemoteIntegration", () => {
     },
   );
 
-  it.each([429, 503])("answers 502 when the SSE probe returns %i", async (status) => {
-    const url = "https://mcp.legacyauth.test/events";
-    const { fetchImpl } = fakeFetch({
-      [`POST ${url}`]: () => new Response(null, { status: 405 }),
-      [`GET ${url}`]: () => new Response(null, { status }),
-    });
-    const err = await refusal(discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl }));
-    expect({ status: err.status, code: err.code }).toEqual({ status: 502, code: "bad_gateway" });
-  });
-
-  it("falls back to the SSE GET past a generic JSON-RPC error on a 405", async () => {
-    const { fetchImpl, seen } = fakeFetch({
-      "POST https://mcp.legacyauth.test/events": () =>
+  it("refuses a server speaking only the SSE transport, naming it", async () => {
+    const url = "https://mcp.legacy.test/sse";
+    for (const post of [
+      () => new Response(null, { status: 405 }),
+      () =>
         json(
           { jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null },
           405,
         ),
-      "GET https://mcp.legacyauth.test/events": () => unauthorized("Bearer"),
-    });
-    const { manifest } = await discoverRemoteIntegration(
-      { url: "https://mcp.legacyauth.test/events", orgSlug: "acme" },
-      { fetchImpl },
-    );
-    expect((manifest.source as { remote: { transport: string } }).remote.transport).toBe("sse");
-    expect(seen.slice(0, 3)).toEqual([
-      "POST https://mcp.legacyauth.test/events",
-      "POST https://mcp.legacyauth.test/events",
-      "GET https://mcp.legacyauth.test/events",
-    ]);
+    ]) {
+      const { fetchImpl, seen } = fakeFetch({ [`POST ${url}`]: post });
+      const err = await refusal(discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl }));
+      expect({ status: err.status, code: err.code }).toEqual({
+        status: 422,
+        code: "not_an_mcp_server",
+      });
+      expect(err.message).toContain("The SSE transport is not supported.");
+      // The era probe, then the legacy `initialize`: no SSE stream is opened.
+      expect(seen).toEqual([`POST ${url}`, `POST ${url}`]);
+    }
   });
 
   it("refuses a 400 that carries no JSON-RPC error", async () => {

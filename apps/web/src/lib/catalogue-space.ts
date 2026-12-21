@@ -3,7 +3,7 @@
 /** The catalogue names no space: the bulk install asks its space at the click. */
 
 import type { PackageType } from "@appstrate/core/validation";
-import { maySetPackageActive, type SpaceGrant } from "./package-permissions";
+import { mayActivatePackage, type SpaceGrant } from "./package-permissions";
 import { spacesWhere } from "./space-lists";
 
 interface ListedSpace extends SpaceGrant {
@@ -15,7 +15,7 @@ export function catalogueSpaces<S extends ListedSpace>(
   spaces: readonly S[] | undefined,
   type: PackageType,
 ): S[] {
-  return spacesWhere(spaces, (_can, space) => maySetPackageActive(space, type, true));
+  return spacesWhere(spaces, (_can, space) => mayActivatePackage(space, type));
 }
 
 /**

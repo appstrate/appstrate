@@ -43,7 +43,7 @@ describe("upstream headers — shared forwarding policy", () => {
     "x-api-key": "ask_caller",
     cookie: "session=abc",
     "x-forwarded-for": "10.0.0.1",
-    "x-appstrate-pi-sdk": "1.0.4",
+    "x-appstrate-sidecar-auth": "run-secret",
     "x-org-id": "org_1",
     "x-run-id": "run_1",
   });
@@ -65,7 +65,7 @@ describe("upstream headers — shared forwarding policy", () => {
       for (const name of [
         "cookie",
         "x-forwarded-for",
-        "x-appstrate-pi-sdk",
+        "x-appstrate-sidecar-auth",
         "x-org-id",
         "x-run-id",
       ]) {

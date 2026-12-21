@@ -48,7 +48,6 @@ import {
   portFileReader,
   shapeApiCallResponse,
   type ApiCallSurface,
-  type RuntimeEventEmitter,
   type ToolSource,
   type WorkspacePort,
 } from "@appstrate/runner-pi";
@@ -192,8 +191,6 @@ export function apiToolSource(input: {
    * `responseMode.toFile` writes to it. `null`: the inline arguments only.
    */
   workspace: WorkspacePort | null;
-  /** Receives what the run's workspace writes emit. */
-  emit: RuntimeEventEmitter;
 }): ToolSource {
   const { spec, run, workspace } = input;
   const surface = apiCallSurface(workspace);
@@ -244,7 +241,6 @@ export function apiToolSource(input: {
       // Read only to spill a result kept aside, which a written response never is.
       toolCallId: "",
       runId: run.id,
-      emit: input.emit,
       readResource: (uri) => Promise.reject(new Error(`${uri} is not kept by this call`)),
     });
   };

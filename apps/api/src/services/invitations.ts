@@ -367,11 +367,18 @@ export async function declineInvitation(invitationId: string, userId: string): P
   throw new Error("Invitation still pending after its decline matched no row");
 }
 
+/** Cancels a pending invitation. `null` when none matched: unknown, or already settled. */
 export async function cancelInvitation(invitationId: string, orgId: string) {
+  if (!isUuid(invitationId)) return null;
   const [cancelled] = await db
     .update(orgInvitations)
     .set({ status: "cancelled" })
-    .where(scopedWhere(orgInvitations, { orgId, extra: [eq(orgInvitations.id, invitationId)] }))
+    .where(
+      scopedWhere(orgInvitations, {
+        orgId,
+        extra: [eq(orgInvitations.id, invitationId), eq(orgInvitations.status, "pending")],
+      }),
+    )
     .returning({ id: orgInvitations.id });
   return cancelled ?? null;
 }

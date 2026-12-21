@@ -8,7 +8,7 @@
  * (`run-wake.ts`) closed, or, told with no turn, its notice was posted. Nothing else is stored: an
  * end no process handled, or whose turn died with its process, is still owed.
  *
- * A notice is a MESSAGE, not a change of ownership: `files.run_id` and `files.chat_session_id` are
+ * A notice names the run's files and changes no ownership: `files.run_id` and `files.chat_session_id` are
  * an exclusive container pair (`chk_files_single_container`).
  */
 
@@ -29,17 +29,12 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { chatSessions, files, runs, transcriptEntries } from "@appstrate/db/schema";
-import {
-  activeRunStatusValues,
-  terminalRunStatusValues,
-  type TerminalRunStatus,
-} from "@appstrate/core/run-status";
-import { AGENT_OUTPUT_FILE_PURPOSE, fileUri } from "@appstrate/core/file-uri";
-import { runPath } from "@appstrate/core/dashboard-addresses";
-import { persistNotices, runNoticeTurnId, type RunNotice } from "./persistence.ts";
+import { activeRunStatusValues, terminalRunStatusValues } from "@appstrate/core/run-status";
+import { AGENT_OUTPUT_FILE_PURPOSE } from "@appstrate/core/file-uri";
+import { persistNotices } from "./persistence.ts";
 import type { ChatPlatformDeps } from "./platform-services.ts";
+import type { RunNotice } from "./run-notice.ts";
 import { noLiveTurn, STALE_MARKER_MIN_AGE_MS } from "./turn-claim.ts";
-import { UNNAMED_FILE } from "./ui/run-events.ts";
 
 export interface ConversationRef {
   orgId: string;
@@ -183,80 +178,6 @@ export function livingRuns({ orgId, sessionId }: ConversationRef): Promise<{ id:
     .orderBy(asc(runs.startedAt));
 }
 
-/** One file named in the notice. */
-interface NoticedFile {
-  id: string;
-  name: string;
-  size: number;
-}
-
-/** Display ceiling for a file name inside the notice. */
-const NOTICE_NAME_MAX_CHARS = 80;
-
-/**
- * Render an agent-chosen file name safely inside the notice.
- *
- * The name is UNTRUSTED: a sub-agent processing injected third-party content
- * picks it, and `sanitizeFilename` only strips path separators and control
- * characters (truncating at 255), so arbitrary prose survives. This notice is
- * stored as an assistant message and replayed to the model on the next
- * turn, so an unquoted name would let a file name become text the orchestrator
- * reads back as its OWN prior statement — prompt injection with the assistant's
- * authority. File names already reach the model through `start_run`'s
- * `files` list, but that is a tool result, not the assistant channel.
- *
- * Two defences: a hard length cap well under `sanitizeFilename`'s 255, and a
- * code span. Backticks in the name are stripped rather than escaped — a name is
- * a label here, not markup, and stripping cannot be undone by nesting.
- */
-function renderNoticeName(name: string): string {
-  const flattened = name.replace(/[`\r\n]+/g, " ").trim();
-  const clipped =
-    flattened.length > NOTICE_NAME_MAX_CHARS
-      ? `${flattened.slice(0, NOTICE_NAME_MAX_CHARS - 1)}…`
-      : flattened;
-  return `\`${clipped || UNNAMED_FILE}\``;
-}
-
-/** How the run ended, in the words of its line (`run.status.*` of the chat's locale). */
-const STATUS_TEXT: Record<string, string> = {
-  success: "Complété",
-  failed: "Échec",
-  timeout: "Expiré",
-  cancelled: "Annulé",
-} satisfies Record<TerminalRunStatus, string>;
-
-/**
- * The user-facing notice (French — this product's UI language, matching
- * `turnDeadlineNoticeText`): that the run ended, by its agent, linked to its page, and the files it
- * published. The agent's name is a plain token: a package id is two slugs, which hold no prose, and
- * a code span would show its backticks in the link.
- */
-export function runNoticeText(input: {
-  runId: string;
-  packageId: string | null;
-  status: string;
-  files: readonly NoticedFile[];
-  /** The run's space and its organization's id (stored text: a slug rename keeps it working). */
-  runPage: { orgId: string; spaceId: string };
-}): string {
-  // The notice is persisted text in the transcript: no host is at hand to build the link.
-  const href = input.packageId
-    ? runPath(
-        { org: input.runPage.orgId, space: input.runPage.spaceId },
-        input.packageId,
-        input.runId,
-      )
-    : undefined;
-  const label = href ? `[${input.packageId}](${href})` : `\`${input.runId}\``;
-  const ended = `📦 Le run ${label} est terminé : ${STATUS_TEXT[input.status] ?? input.status}.`;
-  if (input.files.length === 0) return ended;
-  const lines = input.files.map(
-    (file) => `- ${renderNoticeName(file.name)} (${file.size} o) — \`${fileUri(file.id)}\``,
-  );
-  return `${ended} Fichiers produits, conservés :\n\n${lines.join("\n")}`;
-}
-
 async function runNotices(
   orgId: string,
   ended: readonly OwedRun[],
@@ -278,14 +199,13 @@ async function runNotices(
     )
     .orderBy(asc(files.createdAt));
   return ended.map((run) => ({
-    turnId: runNoticeTurnId(run.id),
-    text: runNoticeText({
-      runId: run.id,
-      packageId: run.packageId,
-      status: run.status,
-      files: published.filter((file) => file.runId === run.id),
-      runPage: { orgId, spaceId: run.spaceId },
-    }),
+    runId: run.id,
+    spaceId: run.spaceId,
+    packageId: run.packageId,
+    status: run.status,
+    files: published
+      .filter((file) => file.runId === run.id)
+      .map(({ id, name, size }) => ({ id, name, size })),
   }));
 }
 

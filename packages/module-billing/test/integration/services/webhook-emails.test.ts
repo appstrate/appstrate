@@ -38,6 +38,7 @@ describe("webhook billing emails", () => {
       },
       getRecipients: async () => ["billing@test.com"],
       getOrgName: async () => null,
+      getLocale: async () => "fr",
     });
   });
 
@@ -238,7 +239,7 @@ describe("webhook billing emails", () => {
       await new Promise((r) => setTimeout(r, 100));
 
       expect(sentEmails).toHaveLength(1);
-      expect(sentEmails[0]!.subject).toContain("expire");
+      expect(sentEmails[0]!.subject).toContain("expiré");
       expect(sentEmails[0]!.html).toContain(
         `href="http://localhost:3000/o/${orgId}/settings/billing"`,
       );
@@ -274,7 +275,7 @@ describe("webhook billing emails", () => {
       await new Promise((r) => setTimeout(r, 100));
 
       expect(sentEmails).toHaveLength(1);
-      expect(sentEmails[0]!.subject).toContain("Echec de paiement");
+      expect(sentEmails[0]!.subject).toContain("Échec de paiement");
       // The call to action opens the organization's billing page, named by its id.
       expect(sentEmails[0]!.html).toContain(
         `href="http://localhost:3000/o/${orgId}/settings/billing"`,
@@ -399,6 +400,7 @@ describe("webhook billing emails", () => {
         },
         getRecipients: async () => ["billing@test.com", "cfo@test.com"],
         getOrgName: async () => null,
+        getLocale: async () => "fr",
       });
 
       await seedBillingAccount({ orgId });
