@@ -237,7 +237,10 @@ async function descendsFrom(orgId: string, runId: string, ancestorId: string): P
   return false;
 }
 
-/** Cancel a living descendant of the calling run, in its actor's name; any other run is refused. */
+/**
+ * Cancel a living descendant of the calling run, in its actor's name; any other run is refused.
+ * The return tells the caller of the end: a child it launched is not told again.
+ */
 export async function cancelDescendantRun(
   caller: { runId: string; orgId: string; spaceId: string; actor: Actor | null },
   runId: string,
@@ -255,7 +258,9 @@ export async function cancelDescendantRun(
   if (
     !run ||
     !ACTIVE_RUN_STATUSES.has(run.status) ||
-    !(await cancelRun(runId, `Cancelled by its ancestor run ${caller.runId}`))
+    !(await hostedRunTreeScope(caller.runId).children.cancel(runId, () =>
+      cancelRun(runId, `Cancelled by its ancestor run ${caller.runId}`),
+    ))
   ) {
     throw conflict("not_cancellable", "This run cannot be cancelled: it has already ended.");
   }

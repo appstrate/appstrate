@@ -42,7 +42,7 @@ export interface HostedRunTreeScope {
   tools: ToolHoldings;
   /** Its seat at the run gate, given back while a `start_run` call waits. */
   seat: Pick<RunSeat, "whileWaiting">;
-  children: Pick<RunTreeWatch, "launch">;
+  children: Pick<RunTreeWatch, "launch" | "cancel">;
   /** The sandbox its children share: its own, or the one it was itself launched to share. */
   sandbox?: SharedSandbox;
 }

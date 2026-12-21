@@ -14,20 +14,26 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
 - Admission happens in `createRun` (`services/state/runs.ts`, `admitRunTreeChild`), in the creating
   transaction, after the organization, package and file locks: the parent row `FOR SHARE` (its
   terminal update waits; a parent no longer `pending`/`running` is `409 run_tree_parent_ended`),
-  then `pg_advisory_xact_lock('run_tree:<root>')`, then a count of the root's living members
-  against `RUN_TREE_MAX_LIVING_DESCENDANTS` (`409 run_tree_cap_reached`). The advisory lock makes
-  the count and the insert one step across instances; the partial index
-  `idx_runs_root_run_status` serves the count.
+  then a count of the root's living members against `RUN_TREE_MAX_LIVING_DESCENDANTS`
+  (`409 run_tree_cap_reached`). The organization's admission key (`orgRunConcurrencyLockKey`),
+  which every `createRun` takes first and holds to commit, makes the count and the insert one step
+  across instances; the partial index `idx_runs_root_run_status` serves the count.
 
 ## Launch
 
 `services/run-tree-launch.ts` launches through the services the REST doors call, never through
 HTTP: the named child through `resolveRunPreflight` + `prepareAndExecuteRun`, the inline child
 through `runInlinePreflight` + `triggerInlineRun`. The actor, space, payer and API key are the
-parent's; the actor's role in the space is re-read: it must hold `agents:run`, for an inline child
-too, since a child holding only what its parent holds grants its author nothing. An inline child
-also runs on the parent's model, generation settings and run size, which `start_run` has no argument
-for.
+parent's; the actor's permissions in the space are re-read (`actorPermissions`): they must hold
+`agents:run`, for an inline child too, since a child holding only what its parent holds grants its
+author nothing. An inline child also runs on the parent's model, generation settings and run size,
+which `start_run` has no argument for.
+
+A parent launched with an API key (`runs.api_key_id`) holds what a request with that key would hold
+now (`findLiveApiKey`, `effectivePermissions`): its creator's role in the space under the key's
+scopes, for an end-user the key names (`Appstrate-User`) too, who must still belong to the space. A
+key revoked or expired since holds nothing. The scopes of an OAuth or MCP token are not stored on a
+run, so a child of a run launched with one is judged on its actor's role alone.
 
 `startChildRun` (`services/run-tree-tools.ts`) shapes the call with `shapeStartRun`
 (`@appstrate/core/start-run-client`), the half of `launchStartRun` that sends nothing: argument
@@ -42,10 +48,10 @@ doors' schema; then the services' own checks. It takes the tool call's signal an
 before the run is created: a parent stopped mid-launch creates no child.
 
 The files an `input` names, and the `context_files` of an inline child, are resolved for the
-parent's actor by the run endpoints' own code (`resolveRunInput`, `input-parser.ts`), under the
-actor's permissions in the space; a file of another space is accepted only when the parent run
-itself was given it. `materializeInlineManifest` selects `log` by default in a child only when the
-parent holds it.
+parent's actor by the run endpoints' own code (`resolveRunInput`, `input-parser.ts`), under
+those permissions; a file the parent run itself received or published needs no `files:read`, and a
+file of another space is accepted only when the parent received it. `materializeInlineManifest`
+selects `log` by default in a child only when the parent holds it.
 
 The parent's hosted scope (deadline, skills, tools per integration, its seat at the run gate, the
 watch of its children and the sandbox it offers them) is held in memory by the process hosting its
@@ -152,9 +158,15 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
 - **One entry per child.** `startChildRun` opens it before the launch (`RunTreeWatch.launch`):
   launching, then followed (launched with `wait: false`, or its waiting call ended without its end),
   then ended (its payload read with `readChildRun`, the call's own shape), and gone once the model
-  received the end, its call returned it, or the launch failed. A child is open for as long as its
-  entry exists, so neither a launch in flight nor an end not delivered yet lets the run end. A
-  living direct child no entry names (its launch failed after creating the run) is adopted.
+  received the end, its call returned it, the run's own `cancel_run` caused it, or the launch
+  failed. A child is open for as long as its entry exists, so neither a launch in flight nor an end
+  not delivered yet lets the run end. A living direct child no entry names (its launch failed after
+  creating the run) is adopted.
+- **`cancel_run`.** Its return tells the end it caused (`RunTreeWatch.cancel`): a direct child it
+  closed leaves the watch, with no notice, no step, and nothing holding the run open but the
+  child's own descendants still being cancelled. The end is held back while the cancel runs, so it
+  is never steered in first; a cancel refused with `not_cancellable` releases it, and it is told. A
+  child anyone else cancels is told, and so is a deeper descendant's end to its own parent.
 - **Failed reads.** A read of the tree or of an end is tried 6 times, over about 15 s. An end that
   still cannot be read is told as such (`status: null`, an `error` saying so); a tree that cannot be
   read fails the run.

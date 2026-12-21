@@ -5,9 +5,10 @@
  * {@link ChildRunPort}, held for the loop's lifetime (`run-launcher/in-process.ts`).
  *
  * A child is one entry, from before its launch: launching (no run id), followed (its end is
- * awaited, then read), ended (the end is ready), and gone once told, returned by its `start_run`
- * call, or never launched. An end is observed as a waiting `start_run` call observes one, with
- * `waitForRunTerminal`. Deeper descendants are read from the tree's rows, wherever they run.
+ * awaited, then read), ended (the end is ready), and gone once told, returned by its `start_run` or
+ * `cancel_run` call, or never launched. An end is observed as a waiting `start_run` call observes
+ * one, with `waitForRunTerminal`. Deeper descendants are read from the tree's rows, wherever they
+ * run.
  */
 
 import { and, eq } from "drizzle-orm";
@@ -40,6 +41,11 @@ export interface ChildLaunch {
 export interface RunTreeWatch extends ChildRunPort {
   /** A child is about to be launched: open from now until its launch fails or its end is told. */
   launch(): ChildLaunch;
+  /**
+   * Runs `close`, the cancel of a run, whose return tells the loop of the end it caused: a child
+   * it closed is open no more, and its end is no notice. Resolves what `close` does.
+   */
+  cancel(runId: string, close: () => Promise<boolean>): Promise<boolean>;
   /** Stops every wait. The loop has ended: nothing is told any more. */
   close(): void;
 }
@@ -72,6 +78,8 @@ export function watchRunTree(
   const children = new Set<Child>();
   // Every child run ever seen: one told or returned is not followed again.
   const known = new Set<string>();
+  // The cancels under way: whether they caused the end of their run is not known yet.
+  const cancels = new Set<{ runId: string }>();
   const listeners = new Set<() => void>();
   // A waiter takes it before its read: a change during the read is one it already waits for.
   let nextChange = Promise.withResolvers<void>();
@@ -82,6 +90,11 @@ export function watchRunTree(
   const changed = (): void => {
     nextChange.resolve();
     nextChange = Promise.withResolvers<void>();
+  };
+
+  const endReady = (): void => {
+    for (const listener of [...listeners]) listener();
+    changed();
   };
 
   const retried = async <T>(query: () => Promise<T>): Promise<T> => {
@@ -121,8 +134,7 @@ export function watchRunTree(
     });
     if (!end || closing.signal.aborted) return;
     child.end = end;
-    for (const listener of [...listeners]) listener();
-    changed();
+    endReady();
   };
 
   /** The run's descendants. Every one shares the tree's root: one indexed read, walked from it. */
@@ -185,7 +197,10 @@ export function watchRunTree(
     };
   };
 
-  const ends = (): ChildRunEnd[] => [...children].flatMap(({ end }) => (end ? [end] : []));
+  const ends = (): ChildRunEnd[] => {
+    const cancelling = new Set([...cancels].map(({ runId }) => runId));
+    return [...children].flatMap(({ end }) => (end && !cancelling.has(end.runId) ? [end] : []));
+  };
 
   /** Resolves on `change`, when `signal` aborts, or when one of `others` ends. */
   const untilChange = async (
@@ -248,6 +263,23 @@ export function watchRunTree(
           changed();
         },
       };
+    },
+    async cancel(runId, close) {
+      const cancelling = { runId };
+      cancels.add(cancelling);
+      let closed = false;
+      try {
+        closed = await close();
+      } finally {
+        cancels.delete(cancelling);
+        if (closed) {
+          known.add(runId);
+          for (const child of children) if (child.runId === runId) children.delete(child);
+        }
+        // An end held back meanwhile is told, unless this cancel caused it.
+        endReady();
+      }
+      return closed;
     },
     close() {
       closing.abort();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { eq, and, isNull, lt } from "drizzle-orm";
+import { eq, and, isNull, lt, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   apiKeys,
@@ -94,15 +94,8 @@ interface ValidatedApiKey {
   expiresAt: Date | null;
 }
 
-/**
- * Validate a raw API key. Returns key info if valid, null otherwise.
- * Updates lastUsedAt fire-and-forget.
- */
-export async function validateApiKey(rawKey: string): Promise<ValidatedApiKey | null> {
-  if (!isWellFormedApiKey(rawKey)) return null;
-
-  const hash = await hashApiKey(rawKey);
-
+/** The key `match` names, while in force: neither revoked nor expired, its creator a member. */
+async function loadLiveApiKey(match: SQL | undefined): Promise<ValidatedApiKey | null> {
   const rows = await db
     .select({
       id: apiKeys.id,
@@ -128,7 +121,7 @@ export async function validateApiKey(rawKey: string): Promise<ValidatedApiKey | 
         eq(organizationMembers.userId, apiKeys.createdBy),
       ),
     )
-    .where(eq(apiKeys.keyHash, hash))
+    .where(match)
     .limit(1);
 
   const row = rows[0];
@@ -139,17 +132,6 @@ export async function validateApiKey(rawKey: string): Promise<ValidatedApiKey | 
 
   // Check expired (null = never expires)
   if (row.expiresAt && row.expiresAt < new Date()) return null;
-
-  // Update lastUsedAt (fire-and-forget, no await)
-  db.update(apiKeys)
-    .set({ lastUsedAt: new Date() })
-    .where(eq(apiKeys.id, row.id))
-    .catch((err) => {
-      logger.warn("Failed to update lastUsedAt for API key", {
-        keyId: row.id,
-        error: getErrorMessage(err),
-      });
-    });
 
   return {
     keyId: row.id,
@@ -164,6 +146,37 @@ export async function validateApiKey(rawKey: string): Promise<ValidatedApiKey | 
     creatorRole: row.creatorRole,
     expiresAt: row.expiresAt,
   };
+}
+
+/**
+ * Validate a raw API key. Returns key info if valid, null otherwise.
+ * Updates lastUsedAt fire-and-forget.
+ */
+export async function validateApiKey(rawKey: string): Promise<ValidatedApiKey | null> {
+  if (!isWellFormedApiKey(rawKey)) return null;
+
+  const key = await loadLiveApiKey(eq(apiKeys.keyHash, await hashApiKey(rawKey)));
+  if (!key) return null;
+
+  // Update lastUsedAt (fire-and-forget, no await)
+  db.update(apiKeys)
+    .set({ lastUsedAt: new Date() })
+    .where(eq(apiKeys.id, key.keyId))
+    .catch((err) => {
+      logger.warn("Failed to update lastUsedAt for API key", {
+        keyId: key.keyId,
+        error: getErrorMessage(err),
+      });
+    });
+
+  return key;
+}
+
+/** The key a run was launched with, as {@link validateApiKey} would answer it now. */
+export function findLiveApiKey(scope: SpaceScope, keyId: string): Promise<ValidatedApiKey | null> {
+  return loadLiveApiKey(
+    and(eq(apiKeys.id, keyId), eq(apiKeys.orgId, scope.orgId), eq(apiKeys.spaceId, scope.spaceId)),
+  );
 }
 
 /**

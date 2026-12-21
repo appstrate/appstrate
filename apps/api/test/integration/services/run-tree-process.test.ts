@@ -35,11 +35,16 @@ const CHILD_ANSWER = "There are 42 invoices.";
 // A parent's budget no test lives through: its child's, a little less, is ended by hand.
 const LONG_SECONDS = 800;
 
-type Reply = { text: string } | { startRun: Record<string, unknown> };
+type Reply =
+  { text: string } | { startRun: Record<string, unknown> } | { cancelRun: Record<string, unknown> };
 type Model = (request: { body: string; signal: AbortSignal; turn: number }) => Promise<Reply>;
 
 /** One streamed chat completion. */
 function completion(reply: Reply, declared: string[]): Response {
+  const [tool, args] =
+    "startRun" in reply
+      ? ["start_run", reply.startRun]
+      : ["cancel_run", "cancelRun" in reply ? reply.cancelRun : {}];
   const chunk = (delta: unknown, finish: string | null) =>
     `data: ${JSON.stringify({
       id: "chatcmpl-1",
@@ -58,11 +63,11 @@ function completion(reply: Reply, declared: string[]): Response {
             tool_calls: [
               {
                 index: 0,
-                id: "call_start",
+                id: `call_${tool}`,
                 type: "function",
                 function: {
-                  name: declared.find((name) => name.endsWith("start_run")),
-                  arguments: JSON.stringify(reply.startRun),
+                  name: declared.find((name) => name.endsWith(tool)),
+                  arguments: JSON.stringify(args),
                 },
               },
             ],
@@ -149,7 +154,7 @@ describe("a run tree, both loops in this process", () => {
           schema_version: "0.2",
           timeout,
           dependencies: { integrations: { [PLATFORM]: "^1.0.0" } },
-          integrations_configuration: { [PLATFORM]: { tools: ["start_run", "log"] } },
+          integrations_configuration: { [PLATFORM]: { tools: ["start_run", "cancel_run", "log"] } },
         },
         prompt: PARENT_PROMPT,
       }),
@@ -229,6 +234,44 @@ describe("a run tree, both loops in this process", () => {
     expect(steps[0]).toMatchObject({
       data: { living: 0, runs: [{ id: child.id, status: "success" }] },
     });
+  });
+
+  it("a parent that cancels its child ends with the answer it gives next, woken by nothing", async () => {
+    let parentTurns = 0;
+    const calling = Promise.withResolvers<void>();
+    serve({
+      parent: async ({ turn }) => {
+        parentTurns = turn;
+        if (turn === 1) return START_CHILD;
+        if (turn === 2) {
+          await calling.promise;
+          const [child] = await db
+            .select({ id: runs.id })
+            .from(runs)
+            .where(isNotNull(runs.rootRunId));
+          return { cancelRun: { run_id: child!.id } };
+        }
+        return { text: turn === 3 ? "I did without the count." : "Nothing to add." };
+      },
+      child: ({ signal }) =>
+        new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          calling.resolve();
+        }),
+    });
+
+    const parentId = await launchParent(30);
+    const parent = await ended(parentId);
+    expect(await childOf(parentId)).toMatchObject({ status: "cancelled" });
+    expect(parent).toMatchObject({ status: "success", error: null });
+    expect(parentTurns).toBe(3);
+    expect(await childRunResult(ctx.orgId, parent)).toEqual({
+      message: "I did without the count.",
+    });
+    const types = (await runTranscript(parentId)).map(
+      (entry) => entry.kind === "step" && entry.type,
+    );
+    expect(types).not.toContain("child_run_ended");
   });
 
   it("a child out of time ends `timeout` before its parent, which is told and concludes", async () => {

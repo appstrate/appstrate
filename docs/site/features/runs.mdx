@@ -18,7 +18,7 @@ pending → running → success | failed | timeout | cancelled
 | `success`   | The run finished and its output (if a schema is declared) is valid.                                          |
 | `failed`    | An error, an invalid output, a model failure, or a stall detected by the [watchdog](/features/run-liveness). |
 | `timeout`   | The run exceeded its timeout.                                                                                |
-| `cancelled` | Someone cancelled it.                                                                                        |
+| `cancelled` | Someone cancelled it, or its parent run did.                                                                 |
 
 Terminal runs carry `completed_at`, `duration` (milliseconds), `cost` (US dollars) and `token_usage` (see [Run cost](/features/run-cost)).
 

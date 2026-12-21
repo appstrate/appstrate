@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The tools of the integration bound to the runtime (`@appstrate/platform`: `log`, `note`, `pin`,
- * `recall_memory`, `run_history`, `notify`), called in-process on the run MCP server's handlers.
+ * The tools of the integration bound to the runtime (`@appstrate/platform`), called in-process on
+ * the run MCP server's handlers.
  * Their definitions are the platform's own, so the announced ones are the real ones.
  */
 

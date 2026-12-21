@@ -75,6 +75,7 @@ import {
 import { parseWaitQuery, waitForRunTerminal } from "../services/run-wait.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
+import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
 import { respondTranscriptPage } from "@appstrate/core/transcript-page";
 import { listTranscriptEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
@@ -612,7 +613,7 @@ export function createRunsRouter() {
       throw conflict("not_cancellable", "This run cannot be cancelled");
     }
 
-    const closed = await cancelRun(runId, "Cancelled by user");
+    const closed = await cancelRun(runId, CANCELLED_BY_USER);
     // The run's own terminal won the close before the cancellation took
     // effect: it ended as it finished, and the stop is refused like any stop
     // of a run that is no longer cancellable.

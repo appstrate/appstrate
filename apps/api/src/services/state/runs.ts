@@ -514,8 +514,7 @@ async function acquireRunNumberLock(tx: DbTx, scope: SpaceScope, packageId: stri
  * run-teardown family, and every transaction that takes it takes it FIRST:
  *
  *   run_concurrency:<org>  →  organizations row  →  packages row  →  files rows
- *                          →  parent run row  →  run_tree:<root>
- *                          →  run_number:<org>:<space>:<package>
+ *                          →  parent run row  →  run_number:<org>:<space>:<package>
  *
  * (Each participant takes the subset it needs, never a different order.)
  *
@@ -735,8 +734,8 @@ export const RUN_TREE_MAX_LIVING_DESCENDANTS = 10;
  * Admit a run into the tree of `parentRunId`, in the transaction creating it; resolves the root it
  * joins. The parent row is locked `FOR SHARE`: its terminal write (an UPDATE) waits for this
  * transaction, so a parent that ends meanwhile either refuses the child here or finds it when it
- * cancels its children. The count runs under the root's advisory key, held to commit, so two
- * launches into one tree, on any instance, never both take its last place.
+ * cancels its children. The organization's admission key, which `createRun` holds to commit, keeps
+ * two launches into one tree, on any instance, from both taking its last place.
  */
 async function admitRunTreeChild(tx: DbTx, scope: OrgScope, parentRunId: string): Promise<string> {
   const [parent] = await tx
@@ -748,7 +747,6 @@ async function admitRunTreeChild(tx: DbTx, scope: OrgScope, parentRunId: string)
     throw conflict("run_tree_parent_ended", `Run '${parentRunId}' has ended: it launches no run`);
   }
   const rootRunId = parent.rootRunId ?? parentRunId;
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`run_tree:${rootRunId}`})::bigint)`);
   const [living] = await tx
     .select({ n: count() })
     .from(runs)

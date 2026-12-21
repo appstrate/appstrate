@@ -7,7 +7,7 @@
  * participant must follow:
  *
  *   run_concurrency:<org> → organizations row → packages row → files rows
- *                         → run_number:<org>:<space>:<package>
+ *                         → parent run row → run_number:<org>:<space>:<package>
  *
  * The cycle this pins closed: `createRun` used to `SELECT … FROM files … FOR
  * UPDATE` and only THEN take the per-org advisory key, while
@@ -89,6 +89,15 @@ describe("run-admission lock order", () => {
       "enforceOrgConcurrencyCap(tx, scope)",
       "acquireRunNumberLock(tx, scope, packageId)",
     );
+  });
+
+  it("createRun takes the per-org admission key before it counts a tree's living runs", () => {
+    const body = functionBody(
+      "services/state/runs.ts",
+      "export async function createRun(scope: SpaceScope, params: CreateRunParams)",
+    );
+    // The key is what makes the count and the insert one step: the tree takes none of its own.
+    assertOrder(body, "createRun", "enforceOrgConcurrencyCap(tx, scope)", "admitRunTreeChild(tx,");
   });
 
   it("deletePackageRuns takes the per-org admission key before reaching files", () => {

@@ -9,6 +9,7 @@
 import { describe, it, expect } from "bun:test";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { ModelErrorReason } from "@appstrate/core/model-error";
+import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
 import agentsFr from "../../../locales/fr/agents.json";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import type { RunTurnRow } from "../../../lib/run-transcript-facts.ts";
@@ -142,6 +143,15 @@ describe("RunSnapshotInspector — the run's facts", () => {
     expect(html).toContain('role="progressbar"');
     // French compact notation puts a no-break space before the unit.
     expect(html).toContain("187\u00a0k / 200\u00a0k");
+  });
+
+  it("says a child run was cancelled by its parent run, unless a member cancelled it", () => {
+    const child = { status: "cancelled", root_run_id: "run_root" } as const;
+    const byParent = overview(makeRun({ ...child, error: "Cancelled by its ancestor run run_x" }));
+    expect(byParent).toContain(agentsFr["run.cancelledByParentRun"]);
+    const byMember = render(<>{agentsFr["run.cancelledByUser"]}</>);
+    expect(byParent).not.toContain(byMember);
+    expect(overview(makeRun({ ...child, error: CANCELLED_BY_USER }))).toContain(byMember);
   });
 
   it("tells a runtime-version refusal from the journal instead of the provider's advice", () => {

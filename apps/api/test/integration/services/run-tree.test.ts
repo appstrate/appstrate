@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, inArray } from "drizzle-orm";
 import {
+  apiKeys,
   auditEvents,
   fileLinks,
   files,
@@ -346,13 +347,43 @@ describe("run trees", () => {
       expect(await db.$count(packages)).toBe(packagesBefore);
     });
 
-    /** A file the context's user published from a run of `spaceId`. */
-    async function publishedIn(spaceId: string): Promise<string> {
-      const producer = await seedLivingRun({ spaceId, status: "success" });
+    it("refuses a child once its parent's API key would no longer run agents", async () => {
+      const seedKey = (scopes: string[], createdBy = ctx.user.id) =>
+        seedApiKey({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, createdBy, scopes });
+      const reader = await memberHolding(ctx, ["agents:read"]);
+      const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+      const [unscoped, narrowed, revoked, expired] = [
+        await seedKey(["agents:read"]),
+        await seedKey(["agents:run"], reader.user.id),
+        await seedKey(["agents:run"]),
+        await seedKey(["agents:run"]),
+      ];
+      const past = new Date(Date.now() - 1_000);
+      await db.update(apiKeys).set({ revokedAt: past }).where(eq(apiKeys.id, revoked.id));
+      await db.update(apiKeys).set({ expiresAt: past }).where(eq(apiKeys.id, expired.id));
+      for (const key of [unscoped, narrowed, revoked, expired]) {
+        for (const actor of [{}, { userId: null, endUserId: endUser.id }]) {
+          const parent = await hostedParent({ apiKeyId: key.id, ...actor });
+          for (const request of [inline(), { kind: "agent" as const, packageId: agentId }]) {
+            expect(await refusalCode(launch(parent.id, request))).toBe("forbidden");
+          }
+        }
+      }
+    });
+
+    /** A file `by` (the context's user by default) published from a run of `spaceId`. */
+    async function publishedIn(
+      spaceId: string,
+      by: { userId: string | null; endUserId: string | null } = {
+        userId: ctx.user.id,
+        endUserId: null,
+      },
+    ): Promise<string> {
+      const producer = await seedLivingRun({ spaceId, status: "success", ...by });
       const { row } = await createFileFromStream(
         { orgId: ctx.orgId, spaceId },
         producer.id,
-        { userId: ctx.user.id, endUserId: null },
+        by,
         null,
         { name: "report.txt", mime: "text/plain", body: new Blob(["report"]).stream() },
       );
@@ -379,6 +410,42 @@ describe("run trees", () => {
       const missing = await refusal("file_00000000000000000000");
       expect(missing).toMatchObject({ status: 404 });
       expect(await refusal(fileId)).toEqual(missing);
+    });
+
+    it("reads the files of a launch under the scopes of its parent's API key", async () => {
+      const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+      const withFile = (id: string) => ({ ...inline(), contextFiles: [fileUri(id)] });
+      for (const by of [
+        { userId: ctx.user.id, endUserId: null },
+        { userId: null, endUserId: endUser.id },
+      ]) {
+        const fileId = await publishedIn(ctx.defaultSpaceId, by);
+        const parentWith = async (scopes: string[]) => {
+          const key = await seedApiKey({
+            orgId: ctx.orgId,
+            spaceId: ctx.defaultSpaceId,
+            createdBy: ctx.user.id,
+            scopes,
+          });
+          return hostedParent({ apiKeyId: key.id, ...by });
+        };
+        const blind = await parentWith(["agents:run"]);
+        expect(await refusalCode(launch(blind.id, withFile(fileId)))).toBe("not_found");
+        const reader = await parentWith(["agents:run", "files:read"]);
+        await launch(reader.id, withFile(fileId));
+
+        // What the parent run itself received or holds asks nothing of the key.
+        await db.insert(fileLinks).values({ fileId, consumerRunId: blind.id, orgId: ctx.orgId });
+        await launch(blind.id, withFile(fileId));
+        const { row: held } = await createFileFromStream(
+          { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+          blind.id,
+          by,
+          null,
+          { name: "own.txt", mime: "text/plain", body: new Blob(["own"]).stream() },
+        );
+        await launch(blind.id, withFile(held.id));
+      }
     });
 
     it("deletes the input files it stored for a child whose launch fails", async () => {
@@ -876,7 +943,7 @@ describe("run trees", () => {
     }
 
     it("cancels a living descendant, its own children with it", async () => {
-      const root = await seedLivingRun();
+      const root = await hostedParent();
       const child = await seedLivingRun({ originRunId: root.id, rootRunId: root.id });
       const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: root.id });
       const leaf = await seedLivingRun({ originRunId: grandchild.id, rootRunId: root.id });
@@ -897,6 +964,63 @@ describe("run trees", () => {
         async () => (await rowOf(leaf.id)).status === "cancelled",
       );
       expect((await rowOf(child.id)).status).toBe("running");
+    });
+
+    /** A hosted parent following one child, and what its loop heard ready at each end. */
+    async function followedChild() {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      const heard: string[] = [];
+      watch.onEnd(() => heard.push(...watch.ends().map((end) => end.runId)));
+      follow(watch, child.id);
+      return { parent, watch, child, heard };
+    }
+
+    it("tells by its return the end it caused: no notice, and nothing left to wait for", async () => {
+      const { parent, watch, child, heard } = await followedChild();
+      await cancel(parent.id, child.id);
+      expect(await watch.open()).toEqual([]);
+      expect(await watch.next(new AbortController().signal)).toBeNull();
+      await Bun.sleep(150);
+      expect(heard).toEqual([]);
+      expect(watch.ends()).toEqual([]);
+    });
+
+    it("holds the end back until it is known whether the cancel caused it", async () => {
+      for (const closed of [true, false]) {
+        const { watch, child, heard } = await followedChild();
+        const outcome = await watch.cancel(child.id, async () => {
+          await endRun(child.id, { status: closed ? "cancelled" : "success" });
+          await Bun.sleep(150);
+          expect(watch.ends()).toEqual([]);
+          return closed;
+        });
+        expect(outcome).toBe(closed);
+        expect(heard).toEqual(closed ? [] : [child.id]);
+        expect(watch.ends().map((end) => end.runId)).toEqual(closed ? [] : [child.id]);
+      }
+    });
+
+    it("leaves to be told the end of a child it did not close", async () => {
+      const { parent, watch, child } = await followedChild();
+      await endRun(child.id);
+      expect(await refusalCode(cancel(parent.id, child.id))).toBe("not_cancellable");
+      const ends = await watch.next(new AbortController().signal);
+      expect(ends).toMatchObject([{ runId: child.id, status: "success" }]);
+    });
+
+    it("keeps the run open for the descendants of the child it closed", async () => {
+      const { parent, watch, child } = await followedChild();
+      const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: parent.id });
+      await watch.cancel(child.id, async () => {
+        await endRun(child.id, { status: "cancelled" });
+        return true;
+      });
+      expect((await watch.open()).map((run) => run.runId)).toEqual([grandchild.id]);
+      const next = watch.next(new AbortController().signal);
+      await synthesiseFinalize(grandchild.id, { status: "cancelled" });
+      expect(await next).toBeNull();
     });
 
     it("refuses any run that does not descend from the caller", async () => {
@@ -1052,6 +1176,25 @@ describe("run trees", () => {
       const watch = watches.get(parent.id)!;
       await Bun.sleep(150);
       expect(watch.ends()).toEqual([]);
+      expect(await watch.next(new AbortController().signal)).toBeNull();
+    });
+
+    it("returns the cancelled child to the call waiting for it when another call cancels it", async () => {
+      const parent = await platformParent();
+      const pending = callStartRun(parent.id, {
+        kind: "inline",
+        manifest: { display_name: "Child" },
+        prompt: "Résume.",
+      });
+      await waitUntil("the call to wait", async () => seatWaits.get(parent.id) === 1);
+      const [child] = await childrenOf(parent.id);
+      const caller = { runId: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      await cancelDescendantRun({ ...caller, actor: null }, child!.id);
+      expect(await pending).toMatchObject({
+        isError: true,
+        structuredContent: { id: child!.id, status: "cancelled", done: true },
+      });
+      const watch = watches.get(parent.id)!;
       expect(await watch.next(new AbortController().signal)).toBeNull();
     });
 

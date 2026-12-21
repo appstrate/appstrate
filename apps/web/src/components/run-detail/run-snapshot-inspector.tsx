@@ -136,7 +136,7 @@ export function RunSnapshotInspector({
           title: t("run.overview.cancelled"),
           tone: "neutral",
           // The run keeps no name for who stopped it: the platform's reason and the time do.
-          itemTitle: run.error ? runErrorText(run, t) : t("run.cancelledByUser"),
+          itemTitle: runErrorText(run, t),
           description: run.completed_at ? formatDateField(run.completed_at, "datetime") : undefined,
           actions: null,
         }

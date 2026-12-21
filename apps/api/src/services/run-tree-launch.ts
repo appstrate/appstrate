@@ -7,8 +7,9 @@
  * quotas and the run's audit are theirs. What is the tree's own:
  *
  *   - the child acts for the parent's actor, in the parent's space, on the parent's payer;
- *   - the actor must hold `agents:run` there, for an inline child too: composing it grants nothing
- *     its parent's own loop could not do;
+ *   - the actor, under the scopes of the API key the parent was launched with, must hold
+ *     `agents:run` there, for an inline child too: composing it grants nothing its parent's own
+ *     loop could not do;
  *   - an inline child holds only what its parent holds (`childScopeRefusal`), is bound to its
  *     parent's connections, and runs on its parent's model, generation settings and size;
  *   - its input files are read as the parent's actor reads them, or as the parent run received them;
@@ -18,7 +19,7 @@
  * Only a run whose loop this process hosts launches a child: it is the tool call's own process.
  */
 
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@appstrate/db/client";
 import { fileLinks, files, runs } from "@appstrate/db/schema";
@@ -32,11 +33,13 @@ import { ApiError, conflict, forbidden, invalidRequest, parseBody } from "../lib
 import { actorFromIds, type Actor } from "../lib/actor.ts";
 import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
 import { loadSpaceAccessForIds } from "../lib/space-lookup.ts";
+import { effectivePermissions, orgPermissions, toScopeCeiling } from "../lib/permissions.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
 import {
   assertConnectionOverridesAllowed,
   connectionOverridesSchema,
 } from "../lib/launch-schemas.ts";
+import { findLiveApiKey } from "./api-keys.ts";
 import { getPlacedPackage } from "./package-catalog.ts";
 import {
   resolveAgentRunVersion,
@@ -128,47 +131,62 @@ async function loadParent(caller: RunTreeCaller) {
   return { ...row, actor, hosted };
 }
 
-/** What the actor holds in the space: nothing once it lost it. */
+type ParentActor = Pick<Awaited<ReturnType<typeof loadParent>>, "spaceId" | "actor" | "apiKeyId">;
+
+/**
+ * What a request of the actor would hold in the space now, made with the API key the parent was
+ * launched with, if any: nothing once the actor lost the space, or the key is no longer in force.
+ */
 async function actorPermissions(
-  actor: Actor,
+  { actor, spaceId, apiKeyId }: ParentActor,
   orgId: string,
-  spaceId: string,
 ): Promise<ReadonlySet<string>> {
+  const none: ReadonlySet<string> = new Set();
+  const key = apiKeyId === null ? null : await findLiveApiKey({ orgId, spaceId }, apiKeyId);
+  if (apiKeyId !== null && !key) return none;
   if (actor.type === "end_user") {
-    // An end-user runs agents of a space it belongs to (as a schedule it created does) and reads
-    // its own files there.
     const member = await scheduleActorRunSpaces(actor, orgId, [spaceId]);
-    return new Set(member.has(spaceId) ? ["agents:run", FILE_CONTENT_GRANT] : []);
+    if (!member.has(spaceId)) return none;
+    // An end-user runs agents of a space it belongs to (as a schedule it created does) and reads
+    // its own files there. One a key names holds what the key holds.
+    if (!key) return new Set(["agents:run", FILE_CONTENT_GRANT]);
   }
-  const [snapshot] = await loadSpaceAccessForIds([spaceId], orgId, actor.id);
-  if (snapshot?.orgRole == null) return new Set();
-  return spacePermissions(
-    resolveSpaceRole(
-      snapshot.orgRole,
-      snapshot.space,
-      snapshot.member,
-      actor.id,
-      snapshot.personalDefault,
-    ),
+  const userId = key?.userId ?? actor.id;
+  const [snapshot] = await loadSpaceAccessForIds([spaceId], orgId, userId);
+  if (snapshot?.orgRole == null) return none;
+  const role = resolveSpaceRole(
+    snapshot.orgRole,
+    snapshot.space,
+    snapshot.member,
+    // A key carries its creator's authority, never their personal space.
+    key ? null : userId,
+    snapshot.personalDefault,
   );
+  return effectivePermissions({
+    orgPermissions: orgPermissions(snapshot.orgRole),
+    spacePermissions: spacePermissions(role),
+    ...(key ? { scopeCeiling: toScopeCeiling(key.scopes) } : {}),
+  });
 }
 
 /** What the parent's actor holds in its space, `agents:run` included. */
 async function runnerPermissions(
   caller: RunTreeCaller,
-  parent: { spaceId: string; actor: Actor },
+  parent: ParentActor,
 ): Promise<ReadonlySet<string>> {
-  const held = await actorPermissions(parent.actor, caller.orgId, parent.spaceId);
+  const held = await actorPermissions(parent, caller.orgId);
   if (held.has("agents:run")) return held;
   throw forbidden(
-    "The actor of this run does not hold 'agents:run' in its space: it cannot launch a child run.",
+    "The actor of this run, or the API key it was launched with, does not hold 'agents:run' in " +
+      "its space: it cannot launch a child run.",
   );
 }
 
 /**
  * The files the parent's actor may give the child: those it reads in the run's space, and those the
- * parent run itself received, which may live in another space (a chat upload lives in its author's
- * personal one). The container ACL applies to both.
+ * parent run itself holds, received or published, whatever `held` says of files. One it received
+ * may live in another space (a chat upload lives in its author's personal one). The container ACL
+ * applies to both.
  */
 function childInputCaller(
   caller: RunTreeCaller,
@@ -182,32 +200,37 @@ function childInputCaller(
     spaceId,
     actor,
     resolveFiles: async (ids) => {
-      const received = await db
+      const own = await db
         .select({ id: files.id, spaceId: files.spaceId })
-        .from(fileLinks)
-        .innerJoin(files, eq(files.id, fileLinks.fileId))
+        .from(files)
+        .leftJoin(
+          fileLinks,
+          and(eq(fileLinks.fileId, files.id), eq(fileLinks.consumerRunId, caller.runId)),
+        )
         .where(
           and(
-            eq(fileLinks.orgId, orgId),
-            eq(fileLinks.consumerRunId, caller.runId),
+            eq(files.orgId, orgId),
             inArray(files.id, [...ids]),
-            ne(files.spaceId, spaceId),
+            // An upload is contained in the run that received it; any other file is linked to it.
+            or(eq(files.runId, caller.runId), isNotNull(fileLinks.fileId)),
           ),
         );
-      const receivedIds = new Set(received.map((file) => file.id));
-      const read = new Set([FILE_CONTENT_GRANT]);
-      const [inSpace, elsewhere] = await Promise.all([
+      const ownIds = new Set(own.map((file) => file.id));
+      const [inSpace, ofParent] = await Promise.all([
         resolveFilesAcrossSpaces(
           orgId,
           actor,
-          ids.filter((id) => !receivedIds.has(id)),
+          ids.filter((id) => !ownIds.has(id)),
           { grants: [{ spaceId, permissions: held }] },
         ),
-        resolveFilesAcrossSpaces(orgId, actor, [...receivedIds], {
-          grants: received.map((file) => ({ spaceId: file.spaceId, permissions: read })),
+        resolveFilesAcrossSpaces(orgId, actor, [...ownIds], {
+          grants: own.map((file) => ({
+            spaceId: file.spaceId,
+            permissions: new Set([FILE_CONTENT_GRANT, ...(file.spaceId === spaceId ? held : [])]),
+          })),
         }),
       ]);
-      return [...inSpace, ...elsewhere];
+      return [...inSpace, ...ofParent];
     },
   };
 }
