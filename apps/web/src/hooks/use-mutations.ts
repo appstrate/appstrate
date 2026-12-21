@@ -9,7 +9,7 @@ import {
 } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
-import { client, type components } from "../api/client";
+import { client, type components, type paths } from "../api/client";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -349,7 +349,8 @@ export function useCreatePackage<T extends PackageType>(type: T, spaceId: string
           const agentBody = body as CreatePackageBody<"agent">;
           const { data } = await client.POST("/api/packages/agents", {
             params: { header: scopeHeader({ spaceId }) },
-            // Assert only the manifest across the dynamic-object → strict `AgentManifest` boundary; the server validates it.
+            // Assert only the manifest across the dynamic-object → strict manifest boundary, here
+            // and in the two cases below; the server validates it.
             body: {
               ...agentBody,
               manifest: agentBody.manifest as components["schemas"]["AgentManifest"],
@@ -358,16 +359,23 @@ export function useCreatePackage<T extends PackageType>(type: T, spaceId: string
           return data!;
         }
         case "skill": {
+          const skillBody = body as CreatePackageBody<"skill">;
           const { data } = await client.POST("/api/packages/skills", {
             params: { header: scopeHeader({ spaceId }) },
-            body: body as CreatePackageBody<"skill">,
+            body: {
+              ...skillBody,
+              manifest: skillBody.manifest as components["schemas"]["SkillManifest"],
+            },
           });
           return data!;
         }
         case "integration": {
           const { data } = await client.POST("/api/packages/integrations", {
             params: { header: scopeHeader({ spaceId }) },
-            body,
+            body: {
+              ...body,
+              manifest: body.manifest as components["schemas"]["IntegrationManifest"],
+            },
           });
           return data!;
         }
@@ -390,6 +398,10 @@ export function invalidateCreatedPackage(qc: QueryClient, type: PackageType): vo
   if (type === "agent") qc.invalidateQueries({ queryKey: agentsKeys.all });
   if (type === "integration") void invalidateIntegrationQueries(qc);
 }
+
+type UpdatePackageBody = NonNullable<
+  paths[`/api/packages/${(typeof PACKAGE_TYPE_ROUTE_SEGMENT)[PackageType]}/{scope}/{name}`]["patch"]["requestBody"]
+>["content"]["application/json"];
 
 export function useUpdatePackage(type: PackageType, packageId: string) {
   const qc = useQueryClient();
@@ -414,7 +426,8 @@ export function useUpdatePackage(type: PackageType, packageId: string) {
           path: splitPackageRef(packageId),
           header: { "If-Match": etag, ...scopeHeader({ spaceId }) },
         },
-        body,
+        // The same boundary as a creation: the editor holds a dynamic object, the server validates it.
+        body: body as UpdatePackageBody,
       });
       return { id: data!.id, etag: response.headers.get("ETag") };
     },

@@ -19,7 +19,6 @@
  *   bun scripts/generate-api-types.ts --check  # CI gate: fail if file is stale
  */
 import { resolve } from "node:path";
-import afpsAgentManifestSchema from "@afps-spec/schema/v0/agent.schema.json" with { type: "json" };
 import openapiTS, { astToString } from "openapi-typescript";
 import type { OpenAPI3 } from "openapi-typescript";
 import ts from "typescript";
@@ -28,8 +27,6 @@ import { collectModuleOpenApi } from "./lib/module-openapi.ts";
 
 const OUTPUT_PATH = resolve(import.meta.dir, "../apps/web/src/api/schema.d.ts");
 const RELATIVE_OUTPUT = "apps/web/src/api/schema.d.ts";
-const AFPS_AGENT_SCHEMA_REF = "https://schemas.afps.dev/v0/agent.schema.json";
-const JSON_SCHEMA_META_REF = "https://json-schema.org/draft/2020-12/schema";
 
 // The AUTO-GENERATED marker is required by verify-license-headers.ts;
 // preserve it alongside the emitted regeneration and license provenance.
@@ -49,39 +46,19 @@ function sortKeys<T>(obj: Record<string, T>): Record<string, T> {
 }
 
 /**
- * Per-node type overrides applied during emit. Three nodes that openapi-typescript
+ * Per-node type overrides applied during emit. Two nodes that openapi-typescript
  * cannot type usefully are rewritten here so the SPA's typed client needs no
  * `as never` escape hatch at the call sites:
  *
  *  1. `format: binary` (multipart upload fields) defaults to `string`, but the
  *     SPA sends a `File`/`Blob`. Emitting `Blob` (which `File` extends) lets
  *     multipart bodies typecheck directly.
- *  2. The JSON-Schema 2020-12 meta-schema — pulled in transitively by the AFPS
- *     agent manifest's `input`/`output`/`config` `.schema` fields ($ref to
- *     https://json-schema.org/draft/2020-12/schema) — expands to a deeply
- *     recursive type that trips TS2590 ("type instantiation is excessively
- *     deep") wherever the manifest appears in a request body. Typing it
- *     verbatim carries no real safety: the content is dynamic AFPS JSON Schema,
- *     authored at runtime and validated by AJV, never written against this TS
- *     type. Collapse it to an opaque `Record<string, unknown>`.
- *  3. An `x-extensible-enum` code list is a plain `string` to openapi-typescript.
+ *  2. An `x-extensible-enum` code list is a plain `string` to openapi-typescript.
  *     The SPA and the workspace modules ship with the server of the same commit:
  *     emit the closed union of the listed values, a misspelled code a type error.
  */
-/** True when `id` is a URL whose host is exactly the JSON-Schema meta domain. */
-function isJsonSchemaMetaId(id: unknown): boolean {
-  if (typeof id !== "string") return false;
-  try {
-    return new URL(id).host === "json-schema.org";
-  } catch {
-    return false;
-  }
-}
-
 function transformNode(schemaObject: {
   format?: string;
-  $id?: unknown;
-  $vocabulary?: unknown;
   type?: unknown;
   "x-extensible-enum"?: unknown;
 }): ts.TypeNode | undefined {
@@ -98,46 +75,7 @@ function transformNode(schemaObject: {
     }
     return ts.factory.createUnionTypeNode(members);
   }
-  // Detect the meta-schema by its own `$id` host (exactly json-schema.org) or
-  // the `$vocabulary` keyword — both unique to the JSON-Schema meta-schema and
-  // its vocabulary parts. NOT `$schema`, which every JSON Schema document
-  // carries (including the AFPS agent manifest itself, whose `$id` host is
-  // schemas.afps.dev). Parse the host instead of a substring check so an
-  // unrelated `$id` that merely contains the string can't match.
-  const isJsonSchemaMeta =
-    isJsonSchemaMetaId(schemaObject.$id) || schemaObject.$vocabulary !== undefined;
-  if (isJsonSchemaMeta) {
-    return ts.factory.createTypeReferenceNode("Record", [
-      ts.factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
-      ts.factory.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword),
-    ]);
-  }
   return undefined;
-}
-
-function inlineOfflineSchemaRefs(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(inlineOfflineSchemaRefs);
-  }
-  if (!value || typeof value !== "object") {
-    return value;
-  }
-
-  const obj = value as Record<string, unknown>;
-  if (obj.$ref === AFPS_AGENT_SCHEMA_REF) {
-    return inlineOfflineSchemaRefs(afpsAgentManifestSchema);
-  }
-  if (obj.$ref === JSON_SCHEMA_META_REF) {
-    return {
-      type: "object",
-      additionalProperties: true,
-      description: "JSON Schema document",
-    };
-  }
-
-  return Object.fromEntries(
-    Object.entries(obj).map(([key, v]) => [key, inlineOfflineSchemaRefs(v)]),
-  );
 }
 
 async function generate(): Promise<string> {
@@ -156,8 +94,7 @@ async function generate(): Promise<string> {
   if (spec.paths) spec.paths = sortKeys(spec.paths);
   if (spec.components?.schemas) spec.components.schemas = sortKeys(spec.components.schemas);
 
-  const inlined = inlineOfflineSchemaRefs(JSON.parse(JSON.stringify(spec))) as OpenAPI3;
-  const ast = await openapiTS(inlined, {
+  const ast = await openapiTS(spec as OpenAPI3, {
     // Wire enums stay string literal unions (default) — keep options explicit
     // and minimal so output stays stable across openapi-typescript upgrades.
     defaultNonNullable: true,

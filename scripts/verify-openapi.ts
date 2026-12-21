@@ -182,23 +182,7 @@ try {
     },
   });
 
-  // Strip remote $refs (AFPS schema URLs) before linting — Redocly's lintFromString
-  // has no option equivalent to the parser's `resolve: { external: false }`, and
-  // fetching the 4 AFPS schemas over HTTPS adds ~20s with no disk cache. The AFPS
-  // schemas are validated separately by the afps-spec repo, so replacing them with a
-  // stub object is safe and drops this step from ~20s to ~150ms.
-  const strippedSpec = JSON.parse(JSON.stringify(openApiSpec), (_key, value) => {
-    if (
-      value &&
-      typeof value === "object" &&
-      typeof (value as { $ref?: unknown }).$ref === "string" &&
-      /^https?:\/\//.test((value as { $ref: string }).$ref)
-    ) {
-      return { type: "object", description: `external: ${(value as { $ref: string }).$ref}` };
-    }
-    return value;
-  });
-  const source = JSON.stringify(strippedSpec, null, 2);
+  const source = JSON.stringify(openApiSpec, null, 2);
   const rawProblems = await lintFromString({ source, config });
 
   // Allow-list: individual (ruleId, pointer) pairs that are intentional
@@ -240,10 +224,30 @@ try {
       (name) => `no-unused-components@#/components/schemas/${name}`,
     ),
   ]);
+  // The manifest components are JSON Schemas generated from the validators the server applies
+  // (`openapi/manifest-schemas.ts`), where a branch (`if` / `then` / `anyOf` / `allOf`) lists as
+  // `required` a property that the schema around it declares, and one `allOf` holds a single
+  // branch. One entry per rule and component that reports it: `${ruleId}@${pointer prefix}`.
+  const GENERATED_SCHEMA_EXEMPTIONS = [
+    "no-required-schema-properties-undefined@#/components/schemas/AgentManifest/",
+    "no-required-schema-properties-undefined@#/components/schemas/IntegrationManifest/",
+    "no-illogical-composition-keywords@#/components/schemas/IntegrationManifest/",
+  ];
+  const usedExemptions = new Set<string>();
   const problems = rawProblems.filter((p) => {
-    const pointer = p.location?.[0]?.pointer ?? "";
-    return !LINT_ALLOWLIST.has(`${p.ruleId}@${pointer}`);
+    const key = `${p.ruleId}@${p.location?.[0]?.pointer ?? ""}`;
+    const exemption = GENERATED_SCHEMA_EXEMPTIONS.find((prefix) => key.startsWith(prefix));
+    if (exemption) usedExemptions.add(exemption);
+    return !exemption && !LINT_ALLOWLIST.has(key);
   });
+  // An exemption that suppresses nothing would pre-approve the next finding under its prefix.
+  const staleExemptions = GENERATED_SCHEMA_EXEMPTIONS.filter((e) => !usedExemptions.has(e));
+  if (staleExemptions.length > 0) {
+    exitCode = 1;
+    console.log(
+      `  Lint exemption(s) that suppress nothing, to delete:\n    ${staleExemptions.join("\n    ")}\n`,
+    );
+  }
 
   const errors = problems.filter((p) => p.severity === "error");
   const warnings = problems.filter((p) => p.severity === "warn");

@@ -498,6 +498,117 @@ describe("describe", () => {
     },
   );
 
+  /** The part of an operation's describe payload these tests read. */
+  interface DescribedOperation {
+    id: string;
+    responses: Record<string, unknown>;
+    referenced_schemas: Record<string, { required: string[]; properties: Record<string, unknown> }>;
+  }
+  const describeOperation = async (args: Record<string, unknown>) => {
+    const { byName } = makeTools(["mcp:read"]);
+    return byName.get("describe")!.handler({ kind: "operation", ...args }, noExtra);
+  };
+  const described = async (args: Record<string, unknown>) =>
+    parseResult(await describeOperation(args)) as unknown as DescribedOperation;
+  const specResponses = (operationId: string) =>
+    getCatalog().operations.get(operationId)!.operation.responses as Record<
+      string,
+      { description: string }
+    >;
+
+  // A call is built from the request alone, and response bodies are most of a definition.
+  describe("request by default, responses on demand", () => {
+    it("returns each response's status and description, without bodies or their schemas", async () => {
+      const body = await described({ id: "createAgent" });
+      expect(body.responses).toEqual(
+        Object.fromEntries(
+          Object.entries(specResponses("createAgent")).map(([status, { description }]) => [
+            status,
+            { description },
+          ]),
+        ),
+      );
+      // The request body's manifest is listed; the response-only detail is not.
+      expect(Object.keys(body.referenced_schemas)).toContain("AgentManifest");
+      expect(Object.keys(body.referenced_schemas)).not.toContain("AgentDetail");
+    });
+
+    it("returns the response bodies and their schemas with include_responses", async () => {
+      const body = await described({ id: "createAgent", include_responses: true });
+      expect(body.responses).toEqual(specResponses("createAgent"));
+      expect(Object.keys(body.referenced_schemas)).toEqual(
+        expect.arrayContaining(["AgentManifest", "AgentDetail"]),
+      );
+    });
+
+    it("applies include_responses to each item of `ids`", async () => {
+      const { items } = (await described({
+        ids: ["createAgent", "listRuns"],
+        include_responses: true,
+      })) as unknown as { items: DescribedOperation[] };
+      expect(items.map((item) => item.id)).toEqual(["createAgent", "listRuns"]);
+      for (const item of items) expect(item.responses).toEqual(specResponses(item.id));
+    });
+
+    it("refuses an include_responses that is not a boolean", async () => {
+      const res = await describeOperation({ id: "createAgent", include_responses: "true" });
+      expect(res.isError).toBe(true);
+      expect(parseResult(res)).toMatchObject({
+        code: "invalid_argument",
+        arguments: ["include_responses"],
+      });
+    });
+
+    it.each([true, false])(
+      "refuses include_responses: %p on a kind that has no responses",
+      async (includeResponses) => {
+        const { byName } = makeTools(["mcp:read", "agents:read"]);
+        const res = await byName
+          .get("describe")!
+          .handler({ kind: "agent", id: "@acme/a", include_responses: includeResponses }, noExtra);
+        expect(res.isError).toBe(true);
+        expect(parseResult(res)).toMatchObject({
+          code: "invalid_argument",
+          arguments: ["include_responses"],
+        });
+      },
+    );
+  });
+
+  // The routes read `manifest` as an open object and validate it afterwards: describe is where a
+  // caller learns its fields.
+  describe("manifest of a request body", () => {
+    it.each([
+      ["createAgent", "AgentManifest"],
+      ["updateAgent", "AgentManifest"],
+      ["runInline", "AgentManifest"],
+      ["validateInlineRun", "AgentManifest"],
+      ["createRemoteRun", "AgentManifest"],
+      ["createSkill", "SkillManifest"],
+      ["updateSkill", "SkillManifest"],
+      ["createIntegrationPackage", "IntegrationManifest"],
+      ["updateIntegrationPackage", "IntegrationManifest"],
+    ])("%s names the fields of its %s", async (operationId, component) => {
+      // Listed without the responses, so referenced from the request.
+      const manifest = (await described({ id: operationId })).referenced_schemas[component]!;
+      expect(manifest.required).toEqual(expect.arrayContaining(["name", "version", "type"]));
+      expect(Object.keys(manifest.properties)).toEqual(
+        expect.arrayContaining(["name", "version", "type", "dependencies"]),
+      );
+    });
+
+    it("leaves no reference describe cannot follow", () => {
+      const { operations, componentSchemas } = getCatalog();
+      const external = new Set<string>();
+      JSON.stringify({ operations: [...operations.values()], componentSchemas }, (_key, value) => {
+        const ref = (value as { $ref?: unknown } | null)?.$ref;
+        if (typeof ref === "string" && !ref.startsWith("#/components/schemas/")) external.add(ref);
+        return value;
+      });
+      expect([...external]).toEqual([]);
+    });
+  });
+
   // What the route's own guards ask for, and whether this caller holds it —
   // both read off the mounted guards, never a hand-kept list beside them.
   describe("permission fields", () => {
@@ -854,11 +965,14 @@ describe("invoke_operation", () => {
   it("resolves component parameters for describe and uses their declared CSV wire format", async () => {
     const { byName, calls } = makeTools(FULL_SURFACE);
     const body = parseResult(
-      await byName.get("describe")!.handler({ kind: "operation", id: "listRuns" }, noExtra),
+      await byName
+        .get("describe")!
+        .handler({ kind: "operation", id: "listRuns", include_responses: true }, noExtra),
     );
     expect(body.parameters).toContainEqual(
       expect.objectContaining({ in: "query", name: "status", explode: false }),
     );
+    expect(JSON.stringify(body.responses)).toContain('"content"');
     expect(JSON.stringify(body.responses)).not.toContain("#/components/responses/");
     expect(JSON.stringify(body.responses)).not.toContain("#/components/headers/");
     await byName

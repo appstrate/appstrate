@@ -5,7 +5,6 @@
     "": {
       "name": "appstrate",
       "dependencies": {
-        "@afps-spec/schema": "^0.14.0",
         "@appstrate/afps-runtime": "workspace:*",
         "@appstrate/afps-shared": "workspace:*",
         "@appstrate/connect": "workspace:*",

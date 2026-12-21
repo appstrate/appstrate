@@ -15,6 +15,7 @@ import { SANDBOX_EGRESS_MODES } from "@appstrate/core/sandbox-egress";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
 import { extensibleEnum } from "./extensible-enum.ts";
+import { manifestSchemas } from "./manifest-schemas.ts";
 import {
   RUN_AND_WAIT_RESUME_INSTRUCTION,
   RUN_RESULT_INLINE_MAX_BYTES,
@@ -1451,7 +1452,8 @@ export const schemas = {
           'WHICH definition every manifest-derived field here was projected from: `draft` is the author\'s working copy, `published` a `package_versions` snapshot (the `latest` one, or the version `?version=` named). With no selector: the draft for a caller who may WRITE the agent, otherwise the latest published version, and — when nothing is published — the draft in read-only, because a package the listing shows must have a page. `definition: "draft"` together with `home_writable: false` is therefore the pair that means "never published, you are seeing the author\'s work in progress": a launch with no selector will answer `404 no_published_version`, so a client disables it and says why rather than offering a button that cannot work.',
       },
       manifest: {
-        allOf: [{ $ref: "#/components/schemas/AgentManifest" }],
+        type: "object",
+        additionalProperties: true,
         description: "Full manifest object (user agents only)",
       },
       prompt: { type: "string", description: "Agent prompt markdown (user agents only)" },
@@ -3561,13 +3563,7 @@ export const schemas = {
       updatedAt: { type: "string", format: "date-time" },
     },
   },
-  AgentManifest: {
-    type: "object",
-    description:
-      "AFPS Agent manifest. Standard fields are defined by the AFPS Agent schema; Appstrate's " +
-      'extensions live under `_meta` keys of the `dev.appstrate/` namespace (`_meta["dev.appstrate/*"]`, AFPS §10).',
-    allOf: [{ $ref: "https://schemas.afps.dev/v0/agent.schema.json" }],
-  },
+  ...manifestSchemas,
   FileConstraintsMap: {
     type: "object",
     description:
