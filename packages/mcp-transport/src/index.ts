@@ -114,6 +114,7 @@ export {
   wrapClient,
   type AppstrateMcpClient,
   type ListedSkillEntry,
+  type ReceivedProgress,
 } from "./client.ts";
 export type { ExcludedTool } from "./tool-list.ts";
 

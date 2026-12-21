@@ -490,7 +490,7 @@ describe("the skills of a turn", () => {
               type: "tool_call_response",
               id: "call_skill",
               is_error: false,
-              response: chatToolResponse("read_resource", result, false).response,
+              response: chatToolResponse(result, false, false).response,
             },
           ],
         });

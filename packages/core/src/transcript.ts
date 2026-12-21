@@ -69,6 +69,7 @@ const toolCallPartSchema = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),
   arguments: z.unknown(),
+  /** How a reader draws the call, when it is known as the call is made. */
   presentation: toolPresentationSchema.optional(),
   /**
    * The tool only looks things up (a read, a search): known when the call is made, so a reader
@@ -85,7 +86,10 @@ const toolCallResponsePartSchema = z.strictObject({
   is_error: z.boolean(),
   duration_ms: z.number().int().nonnegative().optional(),
   acted_space_ids: z.array(z.string().min(1)).optional(),
-  /** How a reader draws the response, when only the response says it (the chat's MCP `_meta`). */
+  /**
+   * How a reader draws the call, when only its response says it (a search's count, the caller a
+   * `get_me` answered for): absent when the `tool_call` part carries one.
+   */
   presentation: toolPresentationSchema.optional(),
 });
 

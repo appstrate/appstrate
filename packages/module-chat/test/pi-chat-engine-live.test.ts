@@ -45,7 +45,13 @@ import { loadPiCodingAgentSdk, type ExtensionAPI } from "@appstrate/runner-pi";
 import { getPiModel, piModelDialect } from "@appstrate/runner-pi/pi-model";
 import type { OrgModel } from "../src/llm.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
-import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import {
+  parseMcpPost,
+  serveDualEraPost,
+  type AppstrateRequestExtra,
+  type AppstrateToolDefinition,
+} from "@appstrate/mcp-transport";
+import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 
 const ANSWER = "Bonjour le monde";
@@ -89,7 +95,15 @@ let mcpToolLists = 0;
  * When set, answers every `tools/call` of the stub by tool name and arguments, in place of
  * `mcpSurface.call`. Reset in `afterEach`.
  */
-let mcpAnswer: ((name: string, args: Record<string, unknown>) => unknown) | null = null;
+let mcpAnswer:
+  ((name: string, args: Record<string, unknown>, extra: AppstrateRequestExtra) => unknown) | null =
+  null;
+
+/**
+ * Serve the surface through the platform's own endpoint (`serveDualEraPost`), which streams a
+ * call's progress, in place of the JSON-only stub. Reset in `afterEach`.
+ */
+let mcpStreams = false;
 
 /** A tool call the provider stub sends the model's way. */
 interface ConnectorCall {
@@ -114,25 +128,37 @@ async function mcpResponse(req: Request): Promise<Response> {
   }
   if (req.headers.get("mcp-method") === "tools/list") mcpToolLists++;
   const { instructions, tools, call } = mcpSurface;
-  return modernMcpHandler({
-    ...(instructions ? { instructions } : {}),
-    tools: tools.map((descriptor) => ({
-      descriptor: descriptor as AppstrateToolDefinition["descriptor"],
-      handler: async (args) => {
-        mcpToolCalls++;
-        if (mcpAnswer) {
-          return mcpAnswer(descriptor.name, args) as Awaited<
-            ReturnType<AppstrateToolDefinition["handler"]>
-          >;
-        }
-        return (
-          capture.bodies.length === call?.steps
-            ? call.result
-            : { content: [{ type: "text", text: "Document not ready yet." }] }
-        ) as Awaited<ReturnType<AppstrateToolDefinition["handler"]>>;
-      },
-    })),
-  })(req);
+  const served: AppstrateToolDefinition[] = tools.map((descriptor) => ({
+    descriptor: descriptor as AppstrateToolDefinition["descriptor"],
+    handler: async (args, extra) => {
+      mcpToolCalls++;
+      if (mcpAnswer) {
+        return mcpAnswer(descriptor.name, args, extra) as Awaited<
+          ReturnType<AppstrateToolDefinition["handler"]>
+        >;
+      }
+      return (
+        capture.bodies.length === call?.steps
+          ? call.result
+          : { content: [{ type: "text", text: "Document not ready yet." }] }
+      ) as Awaited<ReturnType<AppstrateToolDefinition["handler"]>>;
+    },
+  }));
+  if (!mcpStreams) {
+    return modernMcpHandler({ ...(instructions ? { instructions } : {}), tools: served })(req);
+  }
+  const body = await req.arrayBuffer();
+  return serveDualEraPost(
+    {
+      tools: served,
+      serverInfo: { name: "stub", version: "1.0.0" },
+      options: {},
+      request: req,
+      body,
+      post: parseMcpPost(body),
+    },
+    { debug: () => {}, warn: () => {} },
+  );
 }
 
 /** The connector call the stub drives on provider request `step`, if it drives one. */
@@ -408,6 +434,7 @@ afterEach(() => {
   anthropicCompletion = undefined;
   mcpToolCalls = 0;
   mcpAnswer = null;
+  mcpStreams = false;
   providerScript = null;
   mcpSurface = EMPTY_SURFACE;
 });
@@ -2185,6 +2212,96 @@ describe("runPiChat against a stub provider", () => {
     // it is what actually served the handshake.
     expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
   }, 30_000);
+
+  describe("how a call is shown", () => {
+    const INVOKE = {
+      name: "invoke_operation",
+      description: "Invoke one of the stub's operations.",
+      inputSchema: { type: "object", properties: { operation_id: { type: "string" } } },
+    };
+    const OPERATION = { call: "operation", method: "GET", tag: "Agents" };
+    const answered = (presentation: unknown) => ({
+      content: [{ type: "text", text: "{}" }],
+      _meta: { [TOOL_PRESENTATION_META_KEY]: presentation },
+    });
+    /** One call of `invoke_operation`, the platform answering through `answer`. */
+    async function turnCalling(
+      answer: (extra: AppstrateRequestExtra, stored: TranscriptEntryBody[]) => Promise<unknown>,
+    ) {
+      capture.bodies.length = 0;
+      mcpStreams = true;
+      mcpSurface = { tools: [INVOKE] };
+      providerScript = (step) =>
+        step === 1
+          ? {
+              id: "call_shown",
+              name: "invoke_operation",
+              arguments: `{"operation_id":"listAgents"}`,
+            }
+          : undefined;
+      const stored: TranscriptEntryBody[] = [];
+      mcpAnswer = (_name, _args, extra) => answer(extra, stored);
+      const { entries } = await runTurn(() => "bearer-shown", undefined, undefined, {
+        sink: (base) => ({
+          ...base,
+          append: (entry) => {
+            stored.push(entry);
+            return base.append(entry);
+          },
+        }),
+      });
+      expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
+      return { call: toolCalls(entries)[0], response: toolResponses(entries)[0] };
+    }
+    const announce = (extra: AppstrateRequestExtra, presentation: unknown) =>
+      extra.sendNotification({
+        method: "notifications/progress",
+        params: {
+          progressToken: extra._meta!.progressToken!,
+          progress: 0,
+          _meta: { [TOOL_PRESENTATION_META_KEY]: presentation },
+        },
+      });
+    /** Resolves once the turn stored the message that makes the call; `false` past a second. */
+    async function callStored(stored: TranscriptEntryBody[]): Promise<boolean> {
+      for (let waited = 0; waited < 1_000; waited += 5) {
+        if (toolCalls(stored).length > 0) return true;
+        await Bun.sleep(5);
+      }
+      return false;
+    }
+
+    it("stamps the call as the platform announces it, while the call still runs", async () => {
+      let storedWhileRunning: boolean | undefined;
+      const { call, response } = await turnCalling(async (extra, stored) => {
+        await announce(extra, OPERATION);
+        storedWhileRunning = await callStored(stored);
+        return answered(OPERATION);
+      });
+      expect(storedWhileRunning).toBe(true);
+      expect(call).toMatchObject({ id: "call_shown", presentation: OPERATION });
+      // Said once: the response repeats nothing the call already carries.
+      expect(response).not.toHaveProperty("presentation");
+    }, 30_000);
+
+    it("stores the call unstamped when only its result will say, which then carries it", async () => {
+      let storedWhileRunning: boolean | undefined;
+      const { call, response } = await turnCalling(async (extra, stored) => {
+        await announce(extra, null);
+        storedWhileRunning = await callStored(stored);
+        return answered(OPERATION);
+      });
+      expect(storedWhileRunning).toBe(true);
+      expect(call).not.toHaveProperty("presentation");
+      expect(response).toMatchObject({ presentation: OPERATION });
+    }, 30_000);
+
+    it("falls back to the result's presentation of a call nothing announced", async () => {
+      const { call, response } = await turnCalling(async () => answered(OPERATION));
+      expect(call).not.toHaveProperty("presentation");
+      expect(response).toMatchObject({ id: "call_shown", presentation: OPERATION });
+    }, 30_000);
+  });
 
   describe("a tool result too large for the model's context", () => {
     const NEEDLE = "NEEDLE-42 sits on this line";

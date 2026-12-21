@@ -108,6 +108,6 @@ A `{ns}__api_call` result entry with a `401` status is the third-party API's own
 
 Results are bounded for an MCP client. An `{ns}__api_call` body is cut at `max_response_bytes` (32 KiB by default, at most 256 KiB), and the bodies of one result share 256 KiB. A remote server's tool result past 256 KiB is cut, the tool having run. A result the platform cut says what was left out, and `_meta["dev.appstrate/result-note"]` carries the same sentence. The dashboard's own chat receives larger results under bounds of its own: see [Large tool results](/using-appstrate/chat#large-tool-results).
 
-A client that draws tool calls reads what to show from the server (tool `icons`, a result's `_meta["dev.appstrate/presentation"]`): see [Showing a call](https://github.com/appstrate/appstrate/blob/main/docs/guides/connecting-mcp-clients.md#showing-a-call).
+A client that draws tool calls reads what to show from the server (tool `icons`, `_meta["dev.appstrate/presentation"]` on a result and, for a call that asked for progress, on a notification sent before the call runs): see [Showing a call](https://github.com/appstrate/appstrate/blob/main/docs/guides/connecting-mcp-clients.md#showing-a-call).
 
 The full permission matrix, the security model (audience binding, SSRF protection of client registration) and the inline-run options are in the [connecting MCP clients guide](https://github.com/appstrate/appstrate/blob/main/docs/guides/connecting-mcp-clients.md).

@@ -2,8 +2,9 @@
 
 /**
  * How a client shows one MCP tool call, from what only the server knows: stamped on a platform
- * tool's result under `_meta["dev.appstrate/presentation"]`. Display data only: `content` is
- * unchanged.
+ * tool's result under `_meta["dev.appstrate/presentation"]`, and sent under the same key in a
+ * progress notification before the call runs, to a caller that asked for progress. Display data
+ * only: `content` is unchanged.
  */
 
 import { z } from "zod";

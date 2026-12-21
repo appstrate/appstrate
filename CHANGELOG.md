@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **BREAKING**: `describe` of an `operation` returns what a call is built from: its parameters and request body, with the component schemas they reference. Each response is now its status and description only; the response bodies, their headers and the schemas they reference, most of a definition, come back with the new `include_responses: true` argument. An `include_responses` that is not a boolean, or sent with another `kind`, is refused (`invalid_argument`).
 - `describe` of an operation that takes a manifest (the nine above) names the manifest's fields.
+- A tool call that carries a `progressToken` is told how it is shown before it runs: one `notifications/progress` (`progress: 0`) carrying `_meta["dev.appstrate/presentation"]`, the presentation its result will carry, or `null` when only the result will say. The dashboard chat reads it: a call is named and drawn (« Sandbox · bash », an operation's tag and method) as soon as it is made, where it showed the tool's raw name until the call had finished. See [Showing a call](docs/guides/connecting-mcp-clients.md#showing-a-call).
 
 ### Operators
 

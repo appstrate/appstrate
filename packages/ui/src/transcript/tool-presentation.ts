@@ -2,8 +2,8 @@
 
 /**
  * How a tool call is shown, in the chat, its context panel and the run Journal ({@link showCall}): from
- * the presentation the platform stamps on its result (`@appstrate/core/mcp-presentation`), else
- * its own name and what its arguments name.
+ * the presentation the platform gives the call (`@appstrate/core/mcp-presentation`), else its own
+ * name and what its arguments name.
  */
 
 import {

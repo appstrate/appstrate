@@ -58,7 +58,10 @@ function recordedResponse(
   const entries: TranscriptEntryBody[] = [];
   createTranscriptDriver(
     { subscribe: (fn) => (listener = fn) },
-    { onEntry: (entry) => void entries.push(entry), toolResponse: chatToolResponse },
+    {
+      onEntry: (entry) => void entries.push(entry),
+      toolResponse: (_name, result, isError) => chatToolResponse(result, isError, false),
+    },
   );
   listener({ type: "tool_execution_end", toolName, toolCallId, result, isError });
   const entry = entries[0];

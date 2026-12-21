@@ -813,3 +813,12 @@ result's `content`; the schema is `toolPresentationSchema` in
   per theme), another Iconify id as its SVG on `api.iconify.design`, an emoji as
   an inline SVG. `icon` is the manifest token itself (`lucide:`, an Iconify id or
   `emoji:`, never a URL), for a client that draws tokens.
+
+- **Before the result.** A call that carries a `progressToken` is told how it
+  is shown before it runs: one `notifications/progress` (`progress: 0`) whose
+  `_meta["dev.appstrate/presentation"]` holds the presentation the result will
+  carry, or `null` when only the result will say (`search`, `get_me`, a call
+  that names an unknown operation). `call_integration_tool` sends it once it
+  has resolved its tool, before the request leaves; a call it refuses first is
+  not announced, its result follows at once. A client that draws a call while
+  it runs reads this notification and, without one, the result's `_meta`.

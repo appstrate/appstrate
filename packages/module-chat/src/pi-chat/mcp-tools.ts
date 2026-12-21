@@ -19,6 +19,7 @@
  */
 
 import { withChatToolCall, type ChatTurnRef } from "../launch-origin.ts";
+import { createCallPresentations, type CallPresentations } from "./call-presentation.ts";
 import type { InlineRunModel } from "@appstrate/core/run-and-wait-client";
 import {
   ACTIVE_SPACES_META_KEY,
@@ -120,7 +121,10 @@ interface PiToolResult {
    * contract), so a replay walks the stored text under the scope the live call had.
    */
   relayed?: true;
-  /** The platform's `readToolPresentation`: the UI stream's metadata, never the model's. */
+  /**
+   * The presentation the platform stamped on the result (`readToolPresentation`), recorded when
+   * no announcement gave the call's: the UI stream's metadata, never the model's.
+   */
   presentation?: ToolPresentation;
   /**
    * What the UI reads of the outcome of a result whose text the turn kept behind a link, read
@@ -298,6 +302,8 @@ interface PlatformMcpTools {
   instructions?: string;
   /** The tools whose calls only look things up (`isLookupTool`), by the name the model calls. */
   lookupTools: ReadonlySet<string>;
+  /** How the platform announces each forwarded call is shown. */
+  callPresentations: CallPresentations;
   surfaceCached: boolean;
   /** Idempotent teardown of the MCP client. */
   close(): Promise<void>;
@@ -492,7 +498,10 @@ export async function buildPlatformMcpTools(
   const { organization } = opts;
   const forwarded = surface.tools.filter((tool) => tool.name !== RUN_AND_WAIT_TOOL);
   // One Pi tool per forwarded tool, in the order the source announces them.
-  const forwarders = platformToolFactories(forwarded, getClient, opts);
+  const callPresentations = createCallPresentations(
+    new Set(forwarded.map((tool) => stripMcpToolPrefix(tool.name))),
+  );
+  const forwarders = platformToolFactories(forwarded, getClient, opts, callPresentations);
   // The server's order, `run_and_wait` in its place: the model reads the same tool list.
   const extensionFactories = [
     ...surface.tools.map((tool) =>
@@ -533,6 +542,7 @@ export async function buildPlatformMcpTools(
         .map((tool) => stripMcpToolPrefix(tool.name)),
       READ_RESOURCE_TOOL,
     ]),
+    callPresentations,
     surfaceCached: cached !== undefined,
     close,
   };
@@ -649,6 +659,7 @@ function platformToolSource(
   getClient: () => Promise<AppstrateMcpClient>,
   turnSignal: AbortSignal,
   turn: ChatTurnRef | undefined,
+  callPresentations: CallPresentations,
 ): { source: ToolSource; received: (args: object) => CallToolResult | undefined } {
   const upstream = new Map(tools.map((tool) => [stripMcpToolPrefix(tool.name), tool]));
   const announced = [...upstream].map(([name, tool]) => ({
@@ -669,7 +680,13 @@ function platformToolSource(
         const result = await withChatToolCall(turn, toolCallId, () =>
           client.callTool(
             { name: upstream.get(name)!.name, arguments: args },
-            { signal: callSignal },
+            {
+              signal: callSignal,
+              // Asking for progress is what has the platform announce the call's presentation.
+              ...(toolCallId !== undefined
+                ? { onProgress: (progress) => callPresentations.heard(toolCallId, progress) }
+                : {}),
+            },
           ),
         );
         receivedByCall.set(args, result);
@@ -692,12 +709,14 @@ function platformToolFactories(
   tools: readonly Tool[],
   getClient: () => Promise<AppstrateMcpClient>,
   opts: BuildPlatformMcpToolsOptions,
+  callPresentations: CallPresentations,
 ): ExtensionFactory[] {
   const { source, received } = platformToolSource(
     tools,
     getClient,
     opts.signal,
     opts.turnBudget.turn,
+    callPresentations,
   );
   const schemas = new Map(source.announced.map((d) => [d.descriptor.name, d.descriptor]));
   const { factories } = toolSourceFactories<PiToolResult>([source], {

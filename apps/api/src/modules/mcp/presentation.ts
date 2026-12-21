@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The presentation stamped on the platform's MCP tool results (`@appstrate/core/mcp-presentation`). */
+/**
+ * The presentation of the platform's MCP tool calls (`@appstrate/core/mcp-presentation`): announced
+ * to a caller that asked for progress before its call runs, and stamped on every result.
+ */
 
 import type {
+  AppstrateRequestExtra,
   AppstrateTool,
   AppstrateToolDefinition,
   CallToolResult,
@@ -102,23 +106,59 @@ function thrownResult(requestId: string): CallToolResult {
   });
 }
 
-type Presenter = (
-  args: Record<string, unknown>,
-  result: CallToolResult,
-) => ToolPresentation | undefined;
-
-const PRESENTERS = {
-  invoke_operation: (args) => presentOperation(args),
-  get_me: (_args, result) => presentCaller(result),
-} satisfies Partial<Record<McpToolName, Presenter>>;
-
-const presenterOf = (name: string): Presenter | undefined =>
-  Object.hasOwn(PRESENTERS, name) ? PRESENTERS[name as keyof typeof PRESENTERS] : undefined;
+/**
+ * Tells a caller that asked for progress how its call is shown, before the call runs: one progress
+ * notification carrying the presentation under the key a result carries it, `null` when only the
+ * result will say. Awaited, so it leaves before the result does; a caller gone is no failure.
+ */
+export async function announcePresentation(
+  extra: AppstrateRequestExtra,
+  presentation: ToolPresentation | undefined,
+): Promise<void> {
+  const progressToken = extra._meta?.progressToken;
+  if (progressToken === undefined) return;
+  try {
+    await extra.sendNotification({
+      method: "notifications/progress",
+      params: {
+        progressToken,
+        progress: 0,
+        _meta: { [TOOL_PRESENTATION_META_KEY]: presentation ?? null },
+      },
+    });
+  } catch (err) {
+    logger.debug("mcp: presentation announcement failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
 
 /**
- * Every tool given its icons, and its results their presentation unless the handler stamped one
- * (`search`, `call_integration_tool`). A handler's throw, its call not cancelled, answers a failed
- * result (`internal_error`, the request id; the detail goes to the log) presented the same way rather than a JSON-RPC error.
+ * What a tool's call is known to be before it runs: read from its arguments, or `"handler"` for a
+ * tool whose handler announces it once it has resolved what the call names.
+ */
+const AT_CALL: Partial<
+  Record<McpToolName, ((args: Record<string, unknown>) => ToolPresentation | undefined) | "handler">
+> = {
+  invoke_operation: presentOperation,
+  call_integration_tool: "handler",
+};
+
+/** What only a tool's result says of its call. */
+const FROM_RESULT: Partial<
+  Record<McpToolName, (result: CallToolResult) => ToolPresentation | undefined>
+> = {
+  get_me: presentCaller,
+};
+
+const own = <T>(table: Partial<Record<McpToolName, T>>, name: string): T | undefined =>
+  Object.hasOwn(table, name) ? table[name as McpToolName] : undefined;
+
+/**
+ * Every tool given its icons, and its calls their presentation: announced before the handler runs,
+ * then stamped on the result unless the handler stamped one (`search`, `call_integration_tool`).
+ * A handler's throw, its call not cancelled, answers a failed result (`internal_error`, the
+ * request id; the detail goes to the log) presented the same way rather than a JSON-RPC error.
  */
 export function presentTools(
   tools: AppstrateToolDefinition[],
@@ -128,6 +168,9 @@ export function presentTools(
     ...tool,
     descriptor: withIcons(tool.descriptor),
     handler: async (args, extra) => {
+      const atCall = own(AT_CALL, tool.descriptor.name);
+      const known = typeof atCall === "function" ? atCall(args) : undefined;
+      if (atCall !== "handler") await announcePresentation(extra, known);
       let result: CallToolResult;
       try {
         result = await tool.handler(args, extra);
@@ -141,7 +184,7 @@ export function presentTools(
         result = thrownResult(requestId);
       }
       if (result._meta?.[TOOL_PRESENTATION_META_KEY] !== undefined) return result;
-      const presentation = presenterOf(tool.descriptor.name)?.(args, result);
+      const presentation = known ?? own(FROM_RESULT, tool.descriptor.name)?.(result);
       return presentation ? withPresentation(result, presentation) : result;
     },
   }));

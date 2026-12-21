@@ -28,7 +28,7 @@ export interface ConversationToolCall {
   input: unknown;
   /** The unwrapped result, absent when the call failed without one. */
   output: unknown;
-  /** How the platform presented the call (its response's `presentation`), for `showCall`. */
+  /** How the platform presented the call (on the call, else on its response), for `showCall`. */
   presentation?: ToolPresentation;
   status: ConversationToolStatus;
   /** What a failed call says, from its error text or its failure payload. */
