@@ -206,6 +206,7 @@ import {
   defaultConnectionScopes,
   displayAccountId,
   scopesNotCovered,
+  scopesUnrequested,
   scopeTokenSchema,
 } from "@appstrate/core/integration";
 import { connectionIdSetSchema, nonEmptyConnectionIdSetSchema } from "../lib/connection-set.ts";
@@ -858,8 +859,9 @@ type ConnectAudit = Parameters<typeof recordAuditAs>[2];
 
 /**
  * Complete a connect door's write and build its audit events. Both record the OAuth client the
- * credential was minted through, when there is one. A creation records the granted scopes. A reconnect renews the credential in place and records them when it changed them, since
- * they reach every agent the connection serves.
+ * credential was minted through, when there is one, and the scopes an OAuth consent was asked for.
+ * A creation records the granted scopes. A reconnect renews the credential in place and records them
+ * when it changed them, since they reach every agent the connection serves.
  */
 async function completeConnect(
   strategy: IntegrationConnectStrategy,
@@ -874,6 +876,9 @@ async function completeConnect(
     accountId: conn.account_id,
     // The OAuth client that minted the credential: the default, or an administrator's choice.
     ...(conn.client_ref ? { clientRef: conn.client_ref } : {}),
+    ...(input.kind === "oauth2-result"
+      ? { scopesRequested: [...input.result.scopesRequested].sort() }
+      : {}),
   };
   const scopes =
     target &&
@@ -1307,6 +1312,7 @@ export function createIntegrationsRouter() {
     // extraction (token response + id_token + userinfo) + persist through the
     // single credential writer.
     let scopesDenied: string[];
+    let unrequested: string[];
     try {
       const scope = { orgId: result.orgId, spaceId: result.spaceId };
       const { manifest, auth } = await readIntegrationAuth(scope, result.packageId, result.authKey);
@@ -1343,6 +1349,12 @@ export function createIntegrationsRouter() {
           after: { scopesRequested: [...result.scopesRequested].sort(), scopesDenied },
         });
       }
+      unrequested = scopesUnrequested(
+        result.scopesRequested,
+        result.scopesGranted,
+        manifest,
+        result.authKey,
+      );
       for (const audit of audits) {
         await recordAuditAs(
           c,
@@ -1354,6 +1366,7 @@ export function createIntegrationsRouter() {
         packageId: result.packageId,
         authKey: result.authKey,
         scopesDenied,
+        scopesUnrequested: unrequested,
       });
     } catch (err) {
       logger.error("Integration OAuth callback persistence failed", {
@@ -1376,7 +1389,9 @@ export function createIntegrationsRouter() {
         }),
       );
     }
-    return c.html(popupHtmlClose(language, { state, packageId: result.packageId }, scopesDenied));
+    return c.html(
+      popupHtmlClose(language, { state, packageId: result.packageId }, scopesDenied, unrequested),
+    );
   };
   router.get("/callback", (c) => oauthCallback(c, null));
   router.get("/callback/:tag", (c) => oauthCallback(c, c.req.param("tag")));

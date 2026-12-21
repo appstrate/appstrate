@@ -1056,6 +1056,7 @@
   "integration.clientChoice.hint": "Shown because you can manage OAuth clients. Members always use the default client.",
   "integration.clientChoice.continue": "Continue",
   "integration.popup.scopesDenied": "These permissions were not granted to the connection: {{scopes}}.",
+  "integration.popup.scopesUnrequested": "The provider also granted permissions that were not requested: {{scopes}}.",
   "agentEditor.integrations.authKey.label": "Auth method",
   "agentEditor.integrations.authKey.default": "Default (per integration)",
   "agentEditor.integrations.required.label": "Required to run the agent",

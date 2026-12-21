@@ -631,6 +631,7 @@
   "apiError.model_config_holds_aliases": "Aliases point at this configuration's models: remove them before letting its members provide it.",
   "connectPopup.connected": "Integration connected.",
   "connectPopup.scopesDenied": "Permissions requested but not granted: {{scopes}}.",
+  "connectPopup.scopesUnrequested": "Permissions granted by the provider without being requested: {{scopes}}.",
   "connectPopup.closeBack": "You can close this tab and go back to the conversation.",
   "connectPopup.closeRetry": "You can close this tab and start over from the conversation.",
   "connectPopup.missingToken": "Missing connect token.",

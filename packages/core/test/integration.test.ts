@@ -26,6 +26,8 @@ import {
   scopesContributedByTools,
   expandScopesGranted,
   scopesNotCovered,
+  scopesUnrequested,
+  isIdentityScope,
   missingScopesForConnection,
   validateAgentIntegrationScopes,
   RESERVED_INTEGRATION_UPLOAD_PROTOCOLS,
@@ -2089,6 +2091,48 @@ describe("scopesNotCovered", () => {
     // The alias is per auth: `plain` lists the same scopes without `implies`.
     expect(scopesNotCovered(["email"], [USERINFO_EMAIL], google, "oauth")).toEqual([]);
     expect(scopesNotCovered(["email"], [USERINFO_EMAIL], google, "plain")).toEqual(["email"]);
+  });
+});
+
+describe("scopesUnrequested", () => {
+  const manifest = {
+    auths: {
+      oauth: {
+        type: "oauth2",
+        scope_catalog: [
+          { value: "repo", label: "Repositories", implies: ["public_repo"] },
+          { value: "Files.Read", label: "Read files" },
+        ],
+      },
+    },
+  } as unknown as IntegrationManifest;
+
+  it("names what was granted beyond the request, in the catalog or not", () => {
+    // Microsoft returns what was consented for another integration of the same app.
+    expect(
+      scopesUnrequested(["Files.Read"], ["Files.Read", "Mail.ReadWrite"], manifest, "oauth"),
+    ).toEqual(["Mail.ReadWrite"]);
+  });
+
+  it("counts a scope the requested one implies as requested, not its parent", () => {
+    expect(scopesUnrequested(["repo"], ["repo", "public_repo"], manifest, "oauth")).toEqual([]);
+    expect(scopesUnrequested(["public_repo"], ["repo"], manifest, "oauth")).toEqual(["repo"]);
+  });
+
+  it("never names an identity scope", () => {
+    const identity = [
+      "openid",
+      "profile",
+      "email",
+      "address",
+      "phone",
+      "offline_access",
+      "https://www.googleapis.com/auth/userinfo.email",
+      "https://www.googleapis.com/auth/userinfo.profile",
+    ];
+    expect(identity.every(isIdentityScope)).toBe(true);
+    expect(isIdentityScope("User.Read")).toBe(false);
+    expect(scopesUnrequested([], identity, manifest, "oauth")).toEqual([]);
   });
 });
 

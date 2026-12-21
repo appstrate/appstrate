@@ -1057,6 +1057,7 @@
   "integration.clientChoice.hint": "Visible parce que vous pouvez gérer les clients OAuth. Les membres utilisent toujours le client par défaut.",
   "integration.clientChoice.continue": "Continuer",
   "integration.popup.scopesDenied": "Ces autorisations n'ont pas été accordées à la connexion : {{scopes}}.",
+  "integration.popup.scopesUnrequested": "Le fournisseur a aussi accordé des autorisations non demandées : {{scopes}}.",
   "agentEditor.integrations.authKey.label": "Méthode d'authentification",
   "agentEditor.integrations.authKey.default": "Par défaut (selon l'intégration)",
   "agentEditor.integrations.required.label": "Requise pour lancer l'agent",

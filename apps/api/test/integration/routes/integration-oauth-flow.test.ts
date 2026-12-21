@@ -480,6 +480,7 @@ describe("integration OAuth2 flow (conformant provider)", () => {
     // The trail names the OAuth client the credential was minted through.
     expect(connection!.clientRef).toBeString();
     expect(trail[0]!.after).toMatchObject({
+      scopesRequested: SCOPES,
       scopesGranted: SCOPES,
       clientRef: connection!.clientRef,
     });
@@ -538,6 +539,69 @@ describe("integration OAuth2 flow (conformant provider)", () => {
 
     expect(completionOf(html)).toEqual(expect.objectContaining({ ok: true }));
     expect(completionOf(html)).not.toHaveProperty("scopesDenied");
+  });
+
+  it("reports the scopes the provider added, beside those it left out", async () => {
+    startProvider({
+      clientId: "cid",
+      clientSecret: "shh",
+      acceptedAuthMethods: ["client_secret_post"],
+      declinedScopes: ["files.write"],
+      addedScopes: ["mail.readwrite"],
+    });
+    await setup(
+      ctx,
+      provider,
+      { tokenEndpointAuthMethod: "client_secret_post" },
+      { clientId: "cid", clientSecret: "shh" },
+    );
+
+    const html = await consentAndCallback(await beginConnect(ctx, { scopes: ["files.write"] }));
+
+    expect(completionOf(html)).toMatchObject({
+      ok: true,
+      scopesDenied: ["files.write"],
+      scopesUnrequested: ["mail.readwrite"],
+    });
+    expect(html).toContain("not granted: files.write.");
+    expect(html).toContain("without being requested: mail.readwrite.");
+    expect(html).toContain("}, 5000);");
+
+    // A reconnect asks for what the connection holds, so it is no longer news.
+    const connection = await storedConnection();
+    const again = await consentAndCallback(
+      await beginConnect(ctx, { connection_id: connection!.id }),
+    );
+    expect(completionOf(again)).toMatchObject({ ok: true });
+    expect(completionOf(again)).not.toHaveProperty("scopesUnrequested");
+    const trail = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "integration.connection.reconnected"));
+    expect(trail[0]!.after).toMatchObject({
+      scopesRequested: ["files.read", "mail.readwrite"],
+    });
+  });
+
+  it("reports no identity scope the provider echoes unasked", async () => {
+    startProvider({
+      clientId: "cid",
+      clientSecret: "shh",
+      acceptedAuthMethods: ["client_secret_post"],
+      addedScopes: ["openid", "profile", "email"],
+    });
+    await setup(
+      ctx,
+      provider,
+      { tokenEndpointAuthMethod: "client_secret_post" },
+      { clientId: "cid", clientSecret: "shh" },
+    );
+
+    const html = await consentAndCallback(await beginConnect(ctx));
+
+    expect((await storedConnection())!.scopesGranted).toContain("profile");
+    expect(completionOf(html)).not.toHaveProperty("scopesUnrequested");
+    expect(html).toContain("}, 300);");
   });
 
   it("a classic integration with static endpoints and no metadata still connects with S256", async () => {
@@ -629,11 +693,15 @@ describe("integration OAuth2 flow (conformant provider)", () => {
     // The control carries no scopes; the widening carries them before and after.
     expect(unchanged!.before).toBeNull();
     expect(unchanged!.after).not.toHaveProperty("scopesGranted");
-    expect(unchanged!.after).toMatchObject({ clientRef: connection!.clientRef });
+    expect(unchanged!.after).toMatchObject({
+      clientRef: connection!.clientRef,
+      scopesRequested: ["files.read"],
+    });
     expect(widened!.before).toEqual({ scopesGranted: ["files.read"] });
     expect(widened!.after).toMatchObject({
       packageId: INTEGRATION,
       authKey: AUTH_KEY,
+      scopesRequested: ["files.read", "files.write"],
       scopesGranted: ["files.read", "files.write"],
     });
   });

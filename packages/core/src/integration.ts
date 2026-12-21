@@ -2038,6 +2038,36 @@ export function scopesNotCovered(
   return required.filter((s) => s !== "offline_access" && !expanded.has(s));
 }
 
+/** OIDC sign-in scopes and Google's aliases of two of them: they open the person's identity, no data. */
+const IDENTITY_SCOPES: ReadonlySet<string> = new Set([
+  "openid",
+  "profile",
+  "email",
+  "address",
+  "phone",
+  "offline_access",
+  "https://www.googleapis.com/auth/userinfo.email",
+  "https://www.googleapis.com/auth/userinfo.profile",
+]);
+
+export function isIdentityScope(scope: string): boolean {
+  return IDENTITY_SCOPES.has(scope);
+}
+
+/**
+ * The `granted` scopes a consent carried beyond `requested` (expanded as in
+ * {@link scopesNotCovered}), identity scopes aside. Never filtered by the catalog: a provider can
+ * grant what was consented for another integration of the same OAuth app (Microsoft Entra).
+ */
+export function scopesUnrequested(
+  requested: readonly string[],
+  granted: readonly string[],
+  manifest: IntegrationManifest,
+  authKey: string,
+): string[] {
+  return scopesNotCovered(granted, requested, manifest, authKey).filter((s) => !isIdentityScope(s));
+}
+
 /**
  * Scopes the agent's selected tools/scopes require on `authKey` that the
  * connection's `granted` set lacks. Non-oauth2 auths short-circuit to no gap

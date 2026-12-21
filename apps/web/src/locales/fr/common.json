@@ -631,6 +631,7 @@
   "apiError.model_config_holds_aliases": "Des alias pointent vers les modèles de cette configuration : supprimez-les avant de la confier à ses membres.",
   "connectPopup.connected": "Intégration connectée.",
   "connectPopup.scopesDenied": "Autorisations demandées mais non accordées : {{scopes}}.",
+  "connectPopup.scopesUnrequested": "Autorisations accordées par le fournisseur sans avoir été demandées : {{scopes}}.",
   "connectPopup.closeBack": "Vous pouvez fermer cet onglet et revenir à la conversation.",
   "connectPopup.closeRetry": "Vous pouvez fermer cet onglet et recommencer depuis la conversation.",
   "connectPopup.missingToken": "Jeton de connexion manquant.",
