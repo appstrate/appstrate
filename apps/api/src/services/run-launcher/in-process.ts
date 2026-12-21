@@ -15,6 +15,7 @@
  * through the sandbox's gateway.
  */
 
+import { bundleSkills, holdRunTreeScope, specTools } from "../run-tree.ts";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
@@ -427,6 +428,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   // The run's published files.
   let publisher: RunFilePublisher | undefined;
   let safetyNet: ReturnType<typeof setTimeout> | undefined;
+  // What the run gives a child it launches with `start_run`, held while its loop runs.
+  let releaseTreeScope: (() => void) | undefined;
   let live: TranscriptLiveHost | undefined;
   let ordered: OrderedRunSink | undefined;
   let timedOut = false;
@@ -469,6 +472,11 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     }
     // The run's start, which its `runtime_ready` step counts from.
     const launchedAt = Date.now();
+    releaseTreeScope = holdRunTreeScope(runId, {
+      deadlineAt: launchedAt + plan.timeout * 1000,
+      skills: bundleSkills(plan.bundle),
+      tools: specTools(plan.integrations ?? []),
+    });
     live = await openTranscriptLive({ runId }, runId);
     const opened = orderedRunSink(await openInProcessEventSink(runId), runId, {
       ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
@@ -715,6 +723,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     if (sandbox) await releaseSandbox(sandbox.opening, sandbox.backend, runId);
     slot?.release();
     largeResults.dispose(owner);
+    releaseTreeScope?.();
     unregister();
   }
 }

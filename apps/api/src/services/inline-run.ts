@@ -14,6 +14,7 @@
  * catalog queries. Collisions are prevented by the 128-bit UUID payload.
  */
 
+import type { RunTreeLaunch } from "./run-tree.ts";
 import type { LaunchOrigin } from "@appstrate/core/module";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -380,6 +381,8 @@ export async function triggerInlineRun(params: {
   apiKeyId?: string;
   /** What launched the run in-process (`dispatchOrigin`). */
   launchOrigin?: LaunchOrigin;
+  /** Set when the run's parent launched it with `start_run` (`run-tree-launch.ts`). */
+  runTree?: RunTreeLaunch;
   /** W3C `traceparent` of the spawning request — the parent of the run's execution span. */
   traceparent?: string;
 }): Promise<{ runId: string; packageId: string }> {
@@ -395,6 +398,7 @@ export async function triggerInlineRun(params: {
     parsed,
     apiKeyId,
     launchOrigin,
+    runTree,
     traceparent,
   } = params;
   const { manifest, prompt, modelIdOverride, launchOverrides } = preflight;
@@ -445,6 +449,7 @@ export async function triggerInlineRun(params: {
       spaceId,
       apiKeyId,
       launchOrigin,
+      ...(runTree ? { runTree } : {}),
       launchOverrides,
       traceparent,
       // The preflight's own memo, already seeded with the PINNED integration

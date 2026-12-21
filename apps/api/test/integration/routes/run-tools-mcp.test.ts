@@ -147,7 +147,7 @@ describe("run MCP server", () => {
     it("lists exactly the tools the shipped `@appstrate/platform` manifest declares", async () => {
       const manifest = (await Bun.file(
         new URL(
-          "../../../../../scripts/system-packages/integration-platform-1.0.0/manifest.json",
+          "../../../../../scripts/system-packages/integration-platform-1.1.0/manifest.json",
           import.meta.url,
         ).pathname,
       ).json()) as { tools_policy: Record<string, unknown>; default_tools: string[] };
@@ -159,7 +159,10 @@ describe("run MCP server", () => {
         .map((tool) => tool.name);
       expect(outputs).toEqual(["recall_memory", "run_history"]);
       expect(names).toEqual(["log", "note", "pin", "recall_memory", "run_history", "notify"]);
-      expect(Object.keys(manifest.tools_policy).sort()).toEqual([...names].sort());
+      // `start_run` and `cancel_run` drive child runs, which only a loop the platform hosts has.
+      expect(Object.keys(manifest.tools_policy).sort()).toEqual(
+        [...names, "start_run", "cancel_run"].sort(),
+      );
       // `notify` reaches people: an agent receives it by selecting it, never by default.
       expect([...manifest.default_tools].sort()).toEqual(
         names.filter((n) => n !== "notify").sort(),

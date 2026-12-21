@@ -241,6 +241,10 @@ export const runs = pgTable(
     originChatSessionId: text("origin_chat_session_id"),
     originRunId: text("origin_run_id"),
     originToolCallId: text("origin_tool_call_id"),
+    // The root of the run tree this run belongs to: set only on a run launched by the platform's
+    // native `start_run` tool (its parent is `origin_run_id`), NULL on every other run, a tree's
+    // root included. Counts a root's living descendants for the tree's cap.
+    rootRunId: text("root_run_id"),
     metadata: jsonb("metadata").$type<Record<string, unknown>>(),
     // Per-run dependency version overrides. Shape:
     // { "@scope/skill": "draft" | "<semver|dist-tag>" }. Run-scoped escape
@@ -396,6 +400,10 @@ export const runs = pgTable(
     index("idx_runs_origin_run_started")
       .on(table.originRunId, table.startedAt)
       .where(sql`${table.originRunId} IS NOT NULL`),
+    // A tree's living descendants (the cap), and the FK SET NULL scans.
+    index("idx_runs_root_run_status")
+      .on(table.rootRunId, table.status)
+      .where(sql`${table.rootRunId} IS NOT NULL`),
     index("idx_runs_org_id").on(table.orgId),
     // Referenced target of the composite tenant-integrity FK on
     // `llm_usage(run_id, org_id)` (CRIT-07): Postgres needs a unique index
@@ -431,6 +439,11 @@ export const runs = pgTable(
     foreignKey({
       name: "runs_origin_run_id_org_id_fk",
       columns: [table.originRunId, table.orgId],
+      foreignColumns: [table.id, table.orgId],
+    }).onDelete("set null"),
+    foreignKey({
+      name: "runs_root_run_id_org_id_fk",
+      columns: [table.rootRunId, table.orgId],
       foreignColumns: [table.id, table.orgId],
     }).onDelete("set null"),
     check("runs_at_most_one_actor", sql`NOT (user_id IS NOT NULL AND end_user_id IS NOT NULL)`),

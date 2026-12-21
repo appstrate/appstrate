@@ -217,6 +217,11 @@ export interface RunWireDto {
   origin_chat_session_id: string | null;
   /** The tool call of that origin that launched the run. */
   origin_tool_call_id: string | null;
+  /**
+   * The root of the run tree this run belongs to: set on a run its parent (`origin_run_id`)
+   * launched with the platform's native `start_run` tool, null on every other run.
+   */
+  root_run_id: string | null;
 }
 
 /**

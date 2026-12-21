@@ -208,6 +208,7 @@ const enrichedRunColumns = {
   originRunId: runs.originRunId,
   originChatSessionId: runs.originChatSessionId,
   originToolCallId: runs.originToolCallId,
+  rootRunId: runs.rootRunId,
 } as const;
 
 /** Row shape produced by `enrichedRunColumns` — a strict subset of a `runs` row. */
@@ -347,6 +348,7 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
     origin_run_id: row.originRunId,
     origin_chat_session_id: row.originChatSessionId,
     origin_tool_call_id: row.originToolCallId,
+    root_run_id: row.rootRunId,
   };
 }
 
@@ -512,6 +514,7 @@ async function acquireRunNumberLock(tx: DbTx, scope: SpaceScope, packageId: stri
  * run-teardown family, and every transaction that takes it takes it FIRST:
  *
  *   run_concurrency:<org>  →  organizations row  →  packages row  →  files rows
+ *                          →  parent run row  →  run_tree:<root>
  *                          →  run_number:<org>:<space>:<package>
  *
  * (Each participant takes the subset it needs, never a different order.)
@@ -718,6 +721,52 @@ interface CreateRunParams {
   payerUserId?: string | null;
   /** What launched the run in-process: `runs.origin_*`. */
   launchOrigin?: LaunchOrigin | undefined;
+  /**
+   * The run joins its launching run's tree (`launchOrigin` names that run): the native
+   * `start_run` tool. Admitted under the tree's cap, with `runs.root_run_id` set.
+   */
+  joinsRunTree?: boolean;
+}
+
+/** A tree root's living (`pending`/`running`) descendants, at most; its depth is unbounded. */
+export const RUN_TREE_MAX_LIVING_DESCENDANTS = 10;
+
+/**
+ * Admit a run into the tree of `parentRunId`, in the transaction creating it; resolves the root it
+ * joins. The parent row is locked `FOR SHARE`: its terminal write (an UPDATE) waits for this
+ * transaction, so a parent that ends meanwhile either refuses the child here or finds it when it
+ * cancels its children. The count runs under the root's advisory key, held to commit, so two
+ * launches into one tree, on any instance, never both take its last place.
+ */
+async function admitRunTreeChild(tx: DbTx, scope: OrgScope, parentRunId: string): Promise<string> {
+  const [parent] = await tx
+    .select({ status: runs.status, rootRunId: runs.rootRunId })
+    .from(runs)
+    .where(and(eq(runs.id, parentRunId), eq(runs.orgId, scope.orgId)))
+    .for("share");
+  if (!parent || !ACTIVE_RUN_STATUSES.has(parent.status)) {
+    throw conflict("run_tree_parent_ended", `Run '${parentRunId}' has ended: it launches no run`);
+  }
+  const rootRunId = parent.rootRunId ?? parentRunId;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`run_tree:${rootRunId}`})::bigint)`);
+  const [living] = await tx
+    .select({ n: count() })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.orgId, scope.orgId),
+        eq(runs.rootRunId, rootRunId),
+        inArray(runs.status, [...activeRunStatusValues]),
+      ),
+    );
+  if ((living?.n ?? 0) >= RUN_TREE_MAX_LIVING_DESCENDANTS) {
+    throw conflict(
+      "run_tree_cap_reached",
+      `This run tree already has ${RUN_TREE_MAX_LIVING_DESCENDANTS} runs in progress below its root, ` +
+        `the most it may have: wait for one of them to end, or cancel one with \`cancel_run\`.`,
+    );
+  }
+  return rootRunId;
 }
 
 /** The `runs.origin_*` values of a launch; all NULL when nothing in-process launched it. */
@@ -866,6 +915,11 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
     }
 
     const origin = await resolveLaunchOrigin(tx, scope, params.launchOrigin);
+    const treeParentRunId =
+      params.joinsRunTree && params.launchOrigin && "runId" in params.launchOrigin
+        ? params.launchOrigin.runId
+        : null;
+    const rootRunId = treeParentRunId ? await admitRunTreeChild(tx, scope, treeParentRunId) : null;
 
     // Last of the admission locks: `run_number` is per (org, space, package) and
     // nothing outside this file takes it, but it is still acquired after the
@@ -930,6 +984,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       sandboxEgress: params.sandboxEgress ?? null,
       payerUserId: params.payerUserId ?? null,
       ...launchOriginColumns(origin.stored),
+      rootRunId,
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }
         : {}),

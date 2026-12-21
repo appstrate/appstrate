@@ -39,6 +39,7 @@ import { ArrowRight, LayoutGrid, FileText, ScrollText } from "lucide-react";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
 import { RunStatusBadge } from "../components/status-badge";
 import { RunProvenanceBadges } from "../components/run-provenance-badges";
+import { RunParentLink } from "../components/run-detail/run-parent-link";
 import {
   transcriptCounts,
   transcriptItems,
@@ -271,6 +272,7 @@ function RunDetailBody() {
             {/* No unread dot here: this page is the reading. */}
             <RunStatusBadge status={enrichedRun.status} />
             <RunProvenanceBadges run={enrichedRun} />
+            <RunParentLink run={enrichedRun} />
           </>
         }
         actions={

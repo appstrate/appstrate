@@ -22,6 +22,7 @@
  * repo. Its transport half lives in `routes/runs-events.ts`.
  */
 
+import { cancelLivingChildren } from "./run-tree.ts";
 import { describeModelFailure } from "@appstrate/core/model-error";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -721,6 +722,8 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     ...(Object.keys(broadcastExtra).length > 0 ? { extra: broadcastExtra } : {}),
   };
   void emitEvent("onRunStatusChange", broadcastParams);
+  // 7b. The run's end cancels the children it launched with `start_run` (`run-tree.ts`).
+  void cancelLivingChildren(run, status);
 
   // 8. Drop whatever the gap drain in step 1 could not commit. The sink is
   //    closed, so no drain will ever look at this buffer again and its entries

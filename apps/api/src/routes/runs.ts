@@ -17,7 +17,7 @@ import { parseRequestInput, type ParsedInput } from "../services/input-parser.ts
 import { getPackageSettingsInForce } from "../services/package-settings.ts";
 import { deleteRunWorkspace } from "../services/run-workspace-storage.ts";
 import { asJSONSchemaObject } from "@appstrate/core/form";
-import { abortRun } from "../services/run-tracker.ts";
+import { cancelRun } from "../services/run-cancel.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { idempotency } from "../middleware/idempotency.ts";
 import { notFound, conflict, internalError, type ResolutionFieldError } from "../lib/errors.ts";
@@ -38,8 +38,6 @@ import {
 } from "../lib/launch-schemas.ts";
 import { requireActiveAgent, requireAgent, requireInlineCompose } from "../middleware/guards.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
-import { stopWorkloadAndWait } from "../services/stop-workload.ts";
-import { logger } from "../lib/logger.ts";
 import { prepareAndExecuteRun, resolveRunPreflight } from "../services/run-pipeline.ts";
 import type { IntegrationManifestCache } from "../services/integration-service.ts";
 import { toLaunchOverrides } from "../services/integration-connection-resolver.ts";
@@ -66,7 +64,6 @@ import { runInlinePreflight } from "../services/inline-run-preflight.ts";
 import { connectOfferPolicyFromRequest } from "../lib/connect-offer-policy.ts";
 import { activeSpacesForAgentVersion, launchSpacesLookup } from "../lib/launch-spaces.ts";
 import { withoutConnectOffers } from "../services/connect/preflight-connect-offer.ts";
-import { synthesiseFinalize } from "../services/run-event-ingestion.ts";
 import { recordAuditFromContext, recordAuditsFromContext } from "../services/audit.ts";
 import { currentTraceparent, telemetryTrustsIncomingTrace } from "@appstrate/core/telemetry";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
@@ -588,7 +585,7 @@ export function createRunsRouter() {
 
   // POST /api/runs/:id/cancel — cancel a running/pending run
   //
-  // Funnels through `synthesiseFinalize` so the cancellation traverses the
+  // Funnels through `cancelRun` → `synthesiseFinalize` so the cancellation traverses the
   // exact same terminal-state pipeline as success/timeout/fail: cost is
   // aggregated from `llm_usage`, the runner ledger row settles, and the
   // `onRunStatusChange` broadcast happens exactly
@@ -615,22 +612,7 @@ export function createRunsRouter() {
       throw conflict("not_cancellable", "This run cannot be cancelled");
     }
 
-    // Abort in-flight fetch calls + stop the workload and WAIT (bounded) for
-    // the stop to ack BEFORE synthesising the terminal. Closing the sink /
-    // writing the terminal while the workload still runs with live credentials
-    // is a credential-exposure window; awaiting the stop closes it in the
-    // common case. On a wedged runtime the helper times out and returns false,
-    // and we still force-finalize (liveness) rather than leave the run stuck.
-    abortRun(runId);
-    const stopped = await stopWorkloadAndWait(runId);
-    if (!stopped) {
-      logger.warn("run cancel: workload stop unacknowledged, force-finalizing", { runId });
-    }
-
-    const closed = await synthesiseFinalize(runId, {
-      status: "cancelled",
-      error: { message: "Cancelled by user" },
-    });
+    const closed = await cancelRun(runId, "Cancelled by user");
     // The run's own terminal won the close before the cancellation took
     // effect: it ended as it finished, and the stop is refused like any stop
     // of a run that is no longer cancellable.

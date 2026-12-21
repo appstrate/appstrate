@@ -63,6 +63,7 @@ const RUN_LIST_FIELD_FLAGS = {
   origin_run_id: true,
   origin_chat_session_id: true,
   origin_tool_call_id: true,
+  root_run_id: true,
   user_name: true,
   end_user_name: true,
   api_key_name: true,

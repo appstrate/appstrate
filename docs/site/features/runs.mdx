@@ -160,7 +160,7 @@ curl -X POST https://your-instance/api/runs/run_0194.../cancel \
   -H "Authorization: Bearer apst_your_key"
 ```
 
-The call returns the updated run, already `cancelled`, once its loop has stopped and its sandbox, if it had one, has been stopped. It requires `runs:cancel` and applies only to runs you may read. A run that is already terminal answers `409 not_cancellable`.
+The call returns the updated run, already `cancelled`, once its loop has stopped and its sandbox, if it had one, has been stopped. It requires `runs:cancel` and applies only to runs you may read. A run that is already terminal answers `409 not_cancellable`. Cancelling a run also cancels the [child runs](/features/tools#child-runs) it launched that are still in progress.
 
 ## Listing and deleting
 
@@ -180,6 +180,8 @@ Every run records the identity it ran as, and how it was triggered. A run has an
 | `endUserId`  | The [end-user](/features/end-users) the run executed as, instead of a member.                                                  |
 | `apiKeyId`   | Set in addition to the actor when a server-side [API key](/features/api-keys) launched it.                                     |
 | `scheduleId` | Set in addition to the actor (the schedule's actor) when a [schedule](/features/scheduling) fired.                             |
+
+A run launched by a tool call records where it came from: `origin_run_id` (the run whose call to the [MCP server](/using-appstrate/mcp-clients) or to the native `start_run` tool launched it) or `origin_chat_session_id` (a chat conversation), with `origin_tool_call_id`. A run launched by `start_run` also carries `root_run_id`, the root of its [run tree](/features/tools#child-runs); it is null on every other run, a tree's root included.
 
 The response adds readable names (`user_name`, `end_user_name`, `api_key_name`, `schedule_name`), plus `runner_name` and `runner_kind` for remote runs. `model_label` and `model_source` freeze which model the run used.
 

@@ -5,6 +5,13 @@
  * Used by both the POST /run route and the scheduler's triggerScheduledRun.
  */
 
+import {
+  bundleSkills,
+  childScopeRefusal,
+  clampChildTimeout,
+  specTools,
+  type RunTreeLaunch,
+} from "./run-tree.ts";
 import type { LaunchOrigin } from "@appstrate/core/module";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { logger } from "../lib/logger.ts";
@@ -145,6 +152,12 @@ interface RunPipelineParams {
   apiKeyId?: string;
   /** What launched the run in-process (`dispatchOrigin`); absent for every HTTP caller. */
   launchOrigin?: LaunchOrigin;
+  /**
+   * The run is a child its parent launched with `start_run` (`launchOrigin` names the parent,
+   * `run-tree-launch.ts`): it joins the parent's tree, its timeout is clamped to the parent's
+   * deadline and, for an inline child (`parentScope`), its scope is judged against the parent's.
+   */
+  runTree?: RunTreeLaunch;
   /**
    * The resolver's launch-override layer: the caller's per-integration
    * connection sets for THIS run (`run_override`, persisted on
@@ -639,6 +652,21 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     throw err;
   }
 
+  // --- Step 3b: A child run's scope and deadline, against its parent's ---
+  if (params.runTree) {
+    const { parentScope, parentDeadlineAt } = params.runTree;
+    const refusal =
+      parentScope &&
+      childScopeRefusal(parentScope, {
+        integrationVersions: resolvedIntegrationVersions,
+        tools: specTools(plan.integrations ?? []),
+        skills: bundleSkills(plan.bundle),
+        connections: resolvedConnections,
+      });
+    if (refusal) throw refusal;
+    plan = { ...plan, timeout: clampChildTimeout(plan.timeout, parentDeadlineAt) };
+  }
+
   // --- Step 4: Mint the run's sink secret ---
   // Every run — platform and remote — goes through the same event ingestion, which opens a
   // run's sink from its row: the loop this process hosts reaches it in-process
@@ -681,6 +709,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         generationConfigOverride: params.generationConfigOverride ?? null,
         apiKeyId,
         launchOrigin: params.launchOrigin,
+        joinsRunTree: params.runTree !== undefined,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
         dependencyOverrides: params.dependencyOverrides ?? null,

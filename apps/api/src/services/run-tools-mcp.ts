@@ -37,6 +37,7 @@ import {
   RUN_HISTORY_FIELDS,
   RUN_HISTORY_LIMIT_DEFAULT,
   RUN_HISTORY_LIMIT_MAX,
+  RUN_TREE_MAX_LIVING_DESCENDANTS,
   setRunCheckpoint,
 } from "./state/runs.ts";
 import { appendTranscriptEntry } from "./state/transcript.ts";
@@ -60,6 +61,8 @@ import { resolveRunRecipients } from "./state/run-reads.ts";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { RunSinkContext } from "../types/run-sink.ts";
+import { INLINE_MANIFEST_RULE } from "@appstrate/core/start-run-client";
+import { cancelDescendantRun, startChildRun } from "./run-tree-tools.ts";
 
 /** Server identity returned by `initialize`. */
 const RUN_TOOLS_SERVER_INFO = { name: "appstrate-platform", version: "1.0.0" } as const;
@@ -77,8 +80,22 @@ interface ToolContext {
   scopeFor: (scope: "actor" | "shared" | undefined) => PersistenceScope;
 }
 
+/** One call of a tool: its cancellation, and its id in the calling loop's transcript. */
+interface ToolCall {
+  signal: AbortSignal;
+  toolCallId: string | undefined;
+}
+
+/**
+ * The `_meta` key a loop the platform hosts carries a call's tool-call id under
+ * (`run-loop/tool-sources/platform-source.ts`).
+ */
+export const TOOL_CALL_ID_META = "dev.appstrate/tool_call_id";
+
 interface RunTool {
   descriptor: AppstrateToolDefinition["descriptor"];
+  /** Served only to a run the platform hosts, never over the run's MCP endpoint. */
+  hostedOnly: boolean;
   bind: (ctx: ToolContext) => AppstrateToolDefinition;
 }
 
@@ -109,7 +126,8 @@ function defineTool<S extends z.ZodObject>(spec: {
   description: string;
   args: S;
   output?: z.ZodObject;
-  run: (args: z.output<S>, ctx: ToolContext) => Promise<CallToolResult>;
+  hostedOnly?: true;
+  run: (args: z.output<S>, ctx: ToolContext, call: ToolCall) => Promise<CallToolResult>;
 }): RunTool {
   const { $schema: _dialect, ...inputSchema } = z.toJSONSchema(spec.args);
   const descriptor = {
@@ -127,7 +145,7 @@ function defineTool<S extends z.ZodObject>(spec: {
   };
   const bind: RunTool["bind"] = (ctx) => ({
     descriptor,
-    handler: async (raw) => {
+    handler: async (raw, extra) => {
       const parsed = spec.args.safeParse(raw ?? {});
       if (!parsed.success) {
         const detail = parsed.error.issues
@@ -136,7 +154,11 @@ function defineTool<S extends z.ZodObject>(spec: {
         return errorResult(`${spec.name}: invalid arguments — ${detail}`);
       }
       try {
-        return await spec.run(parsed.data, ctx);
+        const toolCallId = extra._meta?.[TOOL_CALL_ID_META];
+        return await spec.run(parsed.data, ctx, {
+          signal: extra.signal,
+          toolCallId: typeof toolCallId === "string" ? toolCallId : undefined,
+        });
       } catch (err) {
         if (err instanceof ApiError && err.status === 400) {
           return errorResult(`${spec.name}: ${err.message}`);
@@ -150,7 +172,7 @@ function defineTool<S extends z.ZodObject>(spec: {
       }
     },
   });
-  return { descriptor, bind };
+  return { descriptor, hostedOnly: spec.hostedOnly === true, bind };
 }
 
 const scopeArg = (description: string) =>
@@ -401,7 +423,94 @@ const defineRunTools = (): RunTool[] => [
       return textResult(`Notification sent to ${inserted} recipient(s)`);
     },
   }),
+  defineTool({
+    name: "start_run",
+    title: "Start a child run",
+    hostedOnly: true,
+    description:
+      'Launch a child run of this run: an agent of this space (`kind: "agent"`, `scope` + `name`, ' +
+      'optional `version` and `input`) or an inline agent (`kind: "inline"`, `manifest` + top-level ' +
+      "`prompt`, optional `input`). The child acts for this run's actor in this run's space, and ends " +
+      "no later than this run. An inline child holds only what this run holds: the integrations it " +
+      "declares, their tools and skills must be among this run's, at the same versions, and it uses " +
+      "this run's connections. By default the call waits for the child to end and returns its result " +
+      "(its `output`, or else its last message); `wait: false` returns as soon as it is launched, with " +
+      `its id. At most ${RUN_TREE_MAX_LIVING_DESCENDANTS} runs of this run's tree run at once. ` +
+      INLINE_MANIFEST_RULE,
+    args: z.looseObject({
+      kind: z.enum(["agent", "inline"]).describe("What to launch"),
+      scope: z.string().optional().describe('kind "agent": the agent\'s scope, e.g. "@acme"'),
+      name: z.string().optional().describe('kind "agent": the agent\'s name'),
+      version: z
+        .string()
+        .optional()
+        .describe('kind "agent": a published version; omitted, the latest'),
+      input: z.record(z.string(), z.unknown()).optional().describe("The child run's input"),
+      manifest: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe('kind "inline": the partial AFPS manifest'),
+      prompt: z.string().optional().describe('kind "inline": the task, as a top-level argument'),
+      connection_overrides: z
+        .record(z.string(), z.array(z.string()))
+        .optional()
+        .describe("Connection ids per integration; an inline child takes only this run's"),
+      wait: z
+        .boolean()
+        .optional()
+        .describe("Wait for the child to end (default true); false returns once it is launched"),
+    }),
+    run: async (args, { run }, call) => {
+      if (!call.toolCallId) return errorResult("start_run: this call has no tool call id");
+      try {
+        const outcome = await startChildRun(
+          { runId: run.id, orgId: run.orgId, spaceId: run.spaceId, toolCallId: call.toolCallId },
+          args,
+          call.signal,
+        );
+        return outcome.isError
+          ? { ...structuredResult(outcome.payload), isError: true }
+          : structuredResult(outcome.payload);
+      } catch (err) {
+        if (err instanceof ApiError && err.status < 500) return apiErrorResult(err);
+        throw err;
+      }
+    },
+  }),
+  defineTool({
+    name: "cancel_run",
+    title: "Cancel a child run",
+    hostedOnly: true,
+    description:
+      "Cancel a run this run launched with `start_run`, or one its child runs launched in turn, " +
+      "while it is still running. Its own children are cancelled with it. Any other run is refused.",
+    args: z.object({
+      run_id: z.string().min(1).describe("The id of the run to cancel"),
+    }),
+    run: async ({ run_id }, { run }, call) => {
+      try {
+        const outcome = await cancelDescendantRun(
+          {
+            runId: run.id,
+            orgId: run.orgId,
+            spaceId: run.spaceId,
+            toolCallId: call.toolCallId ?? "",
+          },
+          run_id,
+        );
+        return structuredResult(outcome.payload);
+      } catch (err) {
+        if (err instanceof ApiError && err.status < 500) return apiErrorResult(err);
+        throw err;
+      }
+    },
+  }),
 ];
+
+/** A refusal the model can act on, by its code and its prose. */
+function apiErrorResult(err: ApiError): CallToolResult {
+  return { ...structuredResult({ code: err.code, error: err.message }), isError: true };
+}
 
 let runToolDescriptions: Map<string, string | undefined> | undefined;
 const runToolDescription = (name: string): string | undefined =>
@@ -426,15 +535,23 @@ export function withRunToolDescriptions<
   };
 }
 
-/** The tools bound to `run`. The run's actor decides the default persistence scope. */
-export function buildRunTools(run: RunToolsRun): AppstrateToolDefinition[] {
+/**
+ * The tools bound to `run`. The run's actor decides the default persistence scope. A run executed
+ * elsewhere (`hosted: false`) is not served the tools only a hosted run has.
+ */
+export function buildRunTools(
+  run: RunToolsRun,
+  opts: { hosted: boolean },
+): AppstrateToolDefinition[] {
   const actorScope = scopeFromActor(actorFromIds(run.userId, run.endUserId));
   const ctx: ToolContext = {
     run,
     actorScope,
     scopeFor: (scope) => (scope === "shared" ? { type: "shared" } : actorScope),
   };
-  return runTools().map((tool) => tool.bind(ctx));
+  return runTools()
+    .filter((tool) => opts.hosted || !tool.hostedOnly)
+    .map((tool) => tool.bind(ctx));
 }
 
 /**
@@ -460,7 +577,7 @@ export async function serveRunMcp(c: Context, run: RunToolsRun): Promise<Respons
   }
   return serveDualEraPost(
     {
-      tools: buildRunTools(run),
+      tools: buildRunTools(run, { hosted: false }),
       serverInfo: RUN_TOOLS_SERVER_INFO,
       options: {},
       request: c.req.raw,

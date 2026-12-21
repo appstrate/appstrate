@@ -15,14 +15,17 @@ describe("run-loop tool sources, loaded after state/runs.ts", () => {
   it("load, and build the platform's run tools", () => {
     expect(typeof runsState.getRecentRuns).toBe("function");
     expect(typeof openRunToolSources).toBe("function");
-    const tools = buildRunTools({
-      id: "run_1",
-      orgId: "org_1",
-      spaceId: "spc_1",
-      packageId: "@acme/agent",
-      userId: null,
-      endUserId: null,
-    } as never);
+    const tools = buildRunTools(
+      {
+        id: "run_1",
+        orgId: "org_1",
+        spaceId: "spc_1",
+        packageId: "@acme/agent",
+        userId: null,
+        endUserId: null,
+      } as never,
+      { hosted: true },
+    );
     expect(tools.map((t) => t.descriptor.name)).toContain("run_history");
   });
 });

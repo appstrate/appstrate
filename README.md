@@ -253,7 +253,7 @@ The API is organized into 30+ route domains. The live endpoint count is whatever
 
 Every run's agent loop (the Pi SDK) runs in the platform process. Its tools come from the integrations bound to the run, each exposed as `{ns}__{tool}`; the model never sees a raw credential:
 
-- The `@appstrate/platform` system integration serves the platform's own tools from the platform's run MCP server, exposed as `appstrate_platform__<tool>` to an agent that declares it; its tools and `default_tools` are in its manifest (`scripts/system-packages/integration-platform-1.0.0/manifest.json`).
+- The `@appstrate/platform` system integration serves the platform's own tools from the platform's run MCP server, exposed as `appstrate_platform__<tool>` to an agent that declares it; its tools and `default_tools` are in its manifest (`scripts/system-packages/integration-platform-1.1.0/manifest.json`).
 - Per bound integration auth, `{ns}__api_call({ method, target, headers?, body?, responseMode? })` — served by the platform, credentials injected server-side; URLs validated against the integration's `auths.{key}.authorized_uris`. Optional `{ns}__api_upload` when an auth declares `_meta["dev.appstrate/api"].auths.{key}.upload_protocols` and the run has a workspace.
 - A remote MCP server (`source.kind = remote`) is called by the platform, through the same credential injection.
 - A local MCP server (`source.kind = local`) runs in the run's sandbox, one runner per integration, reached through the sandbox's sidecar (`/mcp`). `@appstrate/sandbox` is one: it gives the agent a terminal and files on a workspace. A run that carries none starts no container.

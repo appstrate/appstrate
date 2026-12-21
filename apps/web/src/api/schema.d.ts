@@ -8896,12 +8896,14 @@ export interface components {
             dependency_overrides: {
                 [key: string]: string;
             } | null;
-            /** @description The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller. */
+            /** @description The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller. */
             origin_run_id: string | null;
             /** @description The chat conversation whose tool call launched this run. Null when the conversation is deleted, and see `origin_run_id`. */
             origin_chat_session_id: string | null;
             /** @description The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin. */
             origin_tool_call_id: string | null;
+            /** @description The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller. */
+            root_run_id: string | null;
             /** @description Connections resolved for this run, projected from the internal snapshot for display — one entry per BOUND connection, so an integration bound to several contributes several entries sharing an `integration_package_id`. Null when the agent declares no integrations. */
             connections_used: {
                 integration_package_id: string;
@@ -9090,12 +9092,14 @@ export interface components {
             dependency_overrides?: {
                 [key: string]: string;
             } | null;
-            /** @description The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller. */
+            /** @description The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller. */
             origin_run_id?: string | null;
             /** @description The chat conversation whose tool call launched this run. Null when the conversation is deleted, and see `origin_run_id`. */
             origin_chat_session_id?: string | null;
             /** @description The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin. */
             origin_tool_call_id?: string | null;
+            /** @description The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller. */
+            root_run_id?: string | null;
             /** @description Connections resolved for this run, projected from the internal snapshot for display — one entry per BOUND connection, so an integration bound to several contributes several entries sharing an `integration_package_id`. Null when the agent declares no integrations. */
             connections_used?: {
                 integration_package_id: string;
@@ -11379,6 +11383,7 @@ export interface operations {
                      *       "origin_run_id": null,
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
+                     *       "root_run_id": null,
                      *       "user_name": null,
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -29072,6 +29077,7 @@ export interface operations {
                      *       "origin_run_id": null,
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
+                     *       "root_run_id": null,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -32602,6 +32608,7 @@ export interface operations {
                      *       "origin_run_id": null,
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
+                     *       "root_run_id": null,
                      *       "user_name": null,
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -33078,6 +33085,7 @@ export interface operations {
                      *       "origin_run_id": null,
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
+                     *       "root_run_id": null,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -33192,6 +33200,7 @@ export interface operations {
                      *       "origin_run_id": null,
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
+                     *       "root_run_id": null,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
                      *       "api_key_name": null,

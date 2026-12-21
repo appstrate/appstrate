@@ -1853,6 +1853,7 @@ export const schemas = {
       "origin_run_id",
       "origin_chat_session_id",
       "origin_tool_call_id",
+      "root_run_id",
       "user_name",
       "end_user_name",
       "api_key_name",
@@ -2153,7 +2154,7 @@ export const schemas = {
       origin_run_id: {
         type: ["string", "null"],
         description:
-          "The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller.",
+          "The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller.",
       },
       origin_chat_session_id: {
         type: ["string", "null"],
@@ -2164,6 +2165,11 @@ export const schemas = {
         type: ["string", "null"],
         description:
           "The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin.",
+      },
+      root_run_id: {
+        type: ["string", "null"],
+        description:
+          "The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller.",
       },
       connections_used: {
         type: ["array", "null"],

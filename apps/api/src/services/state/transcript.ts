@@ -277,3 +277,38 @@ export async function readLastOutputStep(scope: OrgScope, runId: string): Promis
   const output = row.entry.data.output;
   return output === undefined || isTruncationMarker(output) ? null : output;
 }
+
+/** Assistant messages read back, newest first, looking for one with text (tool calls carry none). */
+const LAST_ASSISTANT_TEXT_SCAN = 20;
+
+/**
+ * The text of the run's last assistant message that says something: what a run that never called
+ * `output` last told its reader. `null` when no assistant message of the run carries text.
+ */
+export async function readLastAssistantText(
+  scope: OrgScope,
+  runId: string,
+): Promise<string | null> {
+  const rows = await db
+    .select({ entry: transcriptEntries.entry })
+    .from(transcriptEntries)
+    .where(
+      and(
+        eq(transcriptEntries.runId, runId),
+        eq(transcriptEntries.orgId, scope.orgId),
+        eq(transcriptEntries.kind, "message"),
+        sql`(${transcriptEntries.entry} ->> 'role') = 'assistant'`,
+      ),
+    )
+    .orderBy(desc(transcriptEntries.id))
+    .limit(LAST_ASSISTANT_TEXT_SCAN);
+  for (const { entry } of rows) {
+    if (entry.kind !== "message" || entry.role !== "assistant") continue;
+    const text = entry.parts
+      .flatMap((part) => (part.type === "text" ? [part.content] : []))
+      .join("")
+      .trim();
+    if (text) return text;
+  }
+  return null;
+}
