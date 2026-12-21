@@ -62,7 +62,7 @@ import {
 } from "../lib/credential-status-header.ts";
 
 // Streaming cap — single-sourced from the shared outbound-HTTP engine, the
-// same module the in-container resolvers enforce it from, so this route and
+// same module a run's `api_call` enforces it from, so this route and
 // every runner apply one value. The streaming/buffered decision is
 // header-driven (X-Stream-Request), not threshold-driven, so only the hard cap
 // is needed here.
@@ -447,9 +447,8 @@ export function createCredentialProxyRouter() {
             },
             pipeSignal,
           );
-          // X-Truncated headers are not applicable to streaming responses.
+          // An upstream's own X-Truncated would read as the platform's.
           responseHeaders.delete("X-Truncated");
-          responseHeaders.delete("X-Truncated-Size");
           return new Response(cappedStream, {
             status: result.status,
             headers: responseHeaders,

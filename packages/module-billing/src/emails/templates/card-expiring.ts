@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { escapeHtml } from "@appstrate/core/html";
 import type { CardExpiringProps, RenderedEmail, BillingEmailContext } from "../types.ts";
-import { ctaButton, escapeHtml, interpolate, wrapBillingLayout } from "../layout.ts";
+import { ctaButton, interpolate, wrapBillingLayout } from "../layout.ts";
 
 const strings = {
   fr: {
-    subject: "Votre carte bancaire expire bientot",
-    heading: "Carte bancaire bientot expiree",
-    body: 'La carte se terminant par <strong style="color:#1a1a1a;">**** {cardLast4}</strong> (exp. <strong style="color:#1a1a1a;">{expiryMonth}</strong>) va bientot expirer.',
+    subject: "Votre carte bancaire expire bientôt",
+    heading: "Carte bancaire bientôt expirée",
+    body: 'La carte se terminant par <strong style="color:#1a1a1a;">**** {cardLast4}</strong> (exp. <strong style="color:#1a1a1a;">{expiryMonth}</strong>) va bientôt expirer.',
     details:
-      "Pour eviter une interruption de votre abonnement, mettez a jour votre moyen de paiement.",
-    button: "Mettre a jour la carte",
-    footer: "Cet email est envoye 30 jours avant l'expiration de votre carte.",
+      "Pour éviter une interruption de votre abonnement, mettez à jour votre moyen de paiement.",
+    button: "Mettre à jour la carte",
+    footer: "Cet email est envoyé 30 jours avant l'expiration de votre carte.",
   },
   en: {
     subject: "Your payment card is expiring soon",

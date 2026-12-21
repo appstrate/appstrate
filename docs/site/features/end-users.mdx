@@ -27,7 +27,7 @@ All fields are optional, but give at least one so you can find the user again. T
 | Field        | Constraint                                                                                                     |
 | ------------ | -------------------------------------------------------------------------------------------------------------- |
 | `externalId` | Your own id for the user. Unique in the space (`409 external_id_taken`). Up to 255 characters.                 |
-| `email`      | Unique in the space.                                                                                           |
+| `email`      | Unique in the space: `409 email_taken` (Preview).                                                              |
 | `name`       | Up to 200 characters.                                                                                          |
 | `metadata`   | Up to 50 keys. Keys up to 40 characters. Values are strings (up to 500 characters), numbers, booleans or null. |
 
@@ -49,11 +49,17 @@ curl -X PATCH https://your-instance/api/end-users/eu_xxx \
   -H "Content-Type: application/json" \
   -d '{ "metadata": { "plan": "enterprise" } }'
 
+# Clear a field (Preview): null clears name, email or externalId, an absent field is unchanged
+curl -X PATCH https://your-instance/api/end-users/eu_xxx \
+  -H "Authorization: Bearer apst_your_key" \
+  -H "Content-Type: application/json" \
+  -d '{ "email": null }'
+
 # Delete
 curl -X DELETE https://your-instance/api/end-users/eu_xxx -H "Authorization: Bearer apst_your_key"
 ```
 
-List filters: `externalId` and `email` (exact match), `search` (name, email or external id). Paginate with `startingAfter` or `endingBefore` (an `eu_` id, one at a time) and follow the `Link` header.
+List filters: `externalId` and `email` (exact match), `q` (part of the name, email or external id). Paginate with `startingAfter` (the last `eu_` id of the page) or follow the `Link` header. Any other query parameter is a `400`.
 
 Deleting an end-user removes its connections, its stored uploads and its notifications. Files it produced that another run still depends on are kept and detached. **Runs are kept**, with `endUserId` set to `null`, so history survives.
 

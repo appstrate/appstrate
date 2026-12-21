@@ -3,7 +3,7 @@
 /**
  * Better Auth plugin — `/api/auth/cli/*` endpoints.
  *
- * Exposes the rotating-refresh-token surface used by the 2.x CLI.
+ * Exposes the rotating-refresh-token surface used by the CLI.
  * Mounted alongside the existing `deviceAuthorization()` plugin — the
  * CLI polls `/cli/token` which returns a JWT + rotating refresh-token
  * pair.

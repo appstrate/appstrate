@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ModelPayer } from "@appstrate/core/model-payer";
 import type { RunIntegrationUnbound } from "@appstrate/core/integration";
 import { logger } from "../../lib/logger.ts";
 import type { LoadedPackage } from "../../types/index.ts";
@@ -25,7 +24,6 @@ export interface ExecuteAgentInBackgroundInput {
   agent: LoadedPackage;
   context: ExecutionContext;
   plan: AppstrateRunPlan;
-  modelSource?: ModelPayer;
   /** `runs.integrations_unbound`, forwarded on the `started` event; omitted when not recorded. */
   integrationsUnbound?: RunIntegrationUnbound[];
   /** The launch's `warning` steps, stored right after the message that launches the run. */
@@ -72,7 +70,7 @@ export async function executeAgentInBackground(
 }
 
 async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput): Promise<void> {
-  const { runId, orgId, spaceId, agent, context, plan, modelSource } = input;
+  const { runId, orgId, spaceId, agent, context, plan } = input;
 
   const scope = { orgId, spaceId };
   const startTime = Date.now();
@@ -99,7 +97,6 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
       spaceId,
       status: "started",
       packageEphemeral,
-      ...(modelSource ? { modelSource } : {}),
       ...(input.integrationsUnbound ? { integrationsUnbound: input.integrationsUnbound } : {}),
     });
     return true;

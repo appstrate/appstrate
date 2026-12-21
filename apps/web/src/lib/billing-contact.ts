@@ -67,17 +67,13 @@ export function hasBillingContactChanges(patch: BillingContactPatch): boolean {
 export type CcCommit =
   { ok: true; billing_cc: string[] } | { ok: false; reason: "invalid" | "limit" };
 
-export function commitCcInput(
-  raw: string,
-  current: readonly string[],
-  max: number = MAX_BILLING_CC,
-): CcCommit {
+export function commitCcInput(raw: string, current: readonly string[]): CcCommit {
   const entries = parseCcEntries(raw);
   if (entries.length === 0) return { ok: true, billing_cc: [...current] };
   if (entries.some((entry) => !isBillingEmail(entry))) return { ok: false, reason: "invalid" };
 
   const merged = [...current];
   for (const entry of entries) if (!merged.includes(entry)) merged.push(entry);
-  if (merged.length > max) return { ok: false, reason: "limit" };
+  if (merged.length > MAX_BILLING_CC) return { ok: false, reason: "limit" };
   return { ok: true, billing_cc: merged };
 }

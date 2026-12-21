@@ -4,9 +4,9 @@
  * A run can bind several connections of ONE integration, and each gets its own
  * spawn spec. Two consequences are pinned here:
  *
- *   - the boot report is per-CONNECTION — `spawned[]` / `failed[]` carry
- *     `connectionLabel`, and the breadcrumbs name it, because two entries
- *     otherwise share an `integrationId` and are indistinguishable;
+ *   - the boot result is per-CONNECTION — `spawned[]` / `failed[]` carry
+ *     `connectionLabel`, because two entries otherwise share an `integrationId`
+ *     and are indistinguishable;
  *   - one connection failing does not take its sibling down (it only fails the
  *     run, as any `failed[]` entry does).
  *
@@ -63,15 +63,9 @@ function spec(connection: IntegrationSpawnSpec["connection"]): IntegrationSpawnS
     },
     // The runner's credential travels through the MITM, so each connection
     // fetches its own.
-    httpDeliveryAuths: {
-      primary: {
-        authKey: "primary",
-        authType: "api_key",
-        authorizedUris: ["https://www.googleapis.com/**"],
-      },
-    },
+    httpDelivery: true,
     spawnEnv: {},
-  } as unknown as IntegrationSpawnSpec;
+  } as IntegrationSpawnSpec;
 }
 
 /**
@@ -113,12 +107,10 @@ async function boot(specs: IntegrationSpawnSpec[], resolvable: readonly string[]
   return { result, seen };
 }
 
-describe("boot report — one entry per connection", () => {
+describe("boot result — one entry per connection", () => {
   it("CONTROL — both connections resolvable: two spawned entries, distinct labels", async () => {
     const { result, seen } = await boot([spec(CONN_A), spec(CONN_B)], ["conn-a", "conn-b"]);
     try {
-      expect(result.report.ok).toBe(true);
-      expect(result.report.declaredConnections).toBe(2);
       expect(result.failed).toEqual([]);
       expect(result.spawned.map((entry) => entry.connectionLabel)).toEqual(["work", "perso"]);
       // Same integration, same namespace — the label is the only thing that
@@ -139,18 +131,11 @@ describe("boot report — one entry per connection", () => {
   it("one connection failing leaves its sibling spawned and names the failed label", async () => {
     const { result } = await boot([spec(CONN_A), spec(CONN_B)], ["conn-a"]);
     try {
-      expect(result.report.ok).toBe(false);
       expect(result.spawned.map((entry) => entry.connectionLabel)).toEqual(["work"]);
       expect(result.failed).toHaveLength(1);
       expect(result.failed[0]!.connectionLabel).toBe("perso");
       expect(result.failed[0]!.integrationId).toBe(INTEGRATION_ID);
       expect(result.failed[0]!.error).toContain("conn-b is not bound");
-
-      const crumb = result.report.breadcrumbs.find((b) => b.level === "error")!;
-      expect(crumb.message).toContain(`${INTEGRATION_ID} [perso]`);
-      expect((crumb.data as { connectionLabel?: string }).connectionLabel).toBe("perso");
-      const ready = result.report.breadcrumbs.find((b) => b.message.includes("ready"))!;
-      expect(ready.message).toContain(`${INTEGRATION_ID} [work]`);
     } finally {
       await result.shutdown();
     }

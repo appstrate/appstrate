@@ -41,7 +41,7 @@ import {
   remoteIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
 import { isPackageActiveHere } from "../../../src/services/space-packages.ts";
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 
 const app = getTestApp();
 

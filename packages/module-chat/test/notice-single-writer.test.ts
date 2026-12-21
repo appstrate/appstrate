@@ -36,8 +36,16 @@ import { NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
 
 let ctx: TestContext;
 
+const NOTICE = {
+  runId: "run_1",
+  spaceId: "spc_1",
+  packageId: "@acme/writer",
+  status: "success",
+  files: [{ id: "file_report001", name: "report.html", size: 1 }],
+};
+
 const noticeOf = (sessionId: string, turnId: string, orgId = ctx.orgId) =>
-  persistNotice({ transcript: transcriptService, sessionId, orgId, turnId, text: "notice" });
+  persistNotice({ transcript: transcriptService, sessionId, orgId, turnId, notice: NOTICE });
 
 const userEntry = (text: string): UserEntryBody => ({
   kind: "message",
@@ -159,7 +167,7 @@ describe("persistNotice single-writer guard", () => {
     const sessionId = await createSession();
     const posted = await noticeOf(sessionId, "run_notice_idle");
     expect(posted).toBe(true);
-    expect(await turnIds(sessionId)).toEqual(["run_notice_idle", "run_notice_idle"]);
+    expect(await turnIds(sessionId)).toEqual(["run_notice_idle"]);
   });
 
   it("closes the notice's turn, so no reader takes the conversation for open", async () => {
@@ -168,18 +176,11 @@ describe("persistNotice single-writer guard", () => {
     expect(await noticeOf(sessionId, "run_notice_closed_next")).toBe(true);
     const entries = await transcriptService.list(ctx.orgId, sessionId, { limit: 100 });
     expect(entries.map((e) => (e.kind === "step" ? e.type : e.role))).toEqual([
-      "assistant",
       "turn_end",
-      "assistant",
       "turn_end",
     ]);
-    expect(entries[1]).toMatchObject({ data: { finish_reason: "stop" } });
-    expect(await turnIds(sessionId)).toEqual([
-      "run_notice_closed",
-      "run_notice_closed",
-      "run_notice_closed_next",
-      "run_notice_closed_next",
-    ]);
+    expect(entries[0]).toMatchObject({ data: { finish_reason: "stop", run_notice: NOTICE } });
+    expect(await turnIds(sessionId)).toEqual(["run_notice_closed", "run_notice_closed_next"]);
   });
 
   describe("a marker whose process is gone", () => {

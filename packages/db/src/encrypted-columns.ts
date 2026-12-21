@@ -24,8 +24,8 @@ export const ENCRYPTED_COLUMNS: readonly EncryptedColumn[] = [
     table: "runs",
     column: "sink_secret_encrypted",
     key: ["id"],
-    // `assertSinkOpen` refuses a closed or expired sink before its secret is decrypted. Both
-    // writers set the expiry with the secret, so this predicate rides `idx_runs_sink_expires_at`.
+    // `assertSinkOpen` refuses a closed or expired sink before its secret is decrypted. Only a
+    // remote run has a secret, set with its expiry: this predicate rides `idx_runs_sink_expires_at`.
     live: "sink_closed_at IS NULL AND sink_expires_at >= now()",
   },
   { table: "space_smtp_configs", column: "pass_encrypted", key: ["space_id"] },

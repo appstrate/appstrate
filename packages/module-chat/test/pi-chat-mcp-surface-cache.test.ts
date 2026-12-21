@@ -32,6 +32,7 @@ import {
 import { reachableSpace } from "./reachable-space.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
+import { TURN, requestOf } from "./turn-fixture.ts";
 
 const ORIGIN = "http://127.0.0.1:1";
 const MCP_URL = `${ORIGIN}/api/mcp/o/org_1?renders_cards=true`;
@@ -201,8 +202,8 @@ function mcpStub(
     }
     return undefined;
   });
-  const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init);
+  const impl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const req = requestOf(input, init);
     if (req.method !== "POST") methods.push(req.method);
     return mcp(req);
   }) as typeof fetch;
@@ -243,7 +244,7 @@ function buildTurn(
     // Every file named here is the conversation's own: it names no space.
     organization: inertTurnSpaces([{ id: "spc_1", name: "One", role: "owner", permissions: [] }]),
     signal,
-    turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0 },
+    turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0, turn: TURN },
     fetch: stub.fetch,
     ...(surfaceKey !== undefined ? { surfaceKey } : {}),
     fileDelivery,
@@ -563,7 +564,7 @@ describe("inline images from remote integration tools", () => {
         (t) => t.name === "call_integration_tool",
       )!;
       const result = await call.execute("photo", { tool: "typed" });
-      expect(result.content.slice(0, 2)).toEqual([caption, image]);
+      expect<unknown[]>(result.content.slice(0, 2)).toEqual([caption, image]);
       const recorded = JSON.stringify(recordedResponse(call.name, "photo", result, false).response);
       expect(recorded).toContain("sample caption");
       expect(recorded).toContain("image/png");
@@ -597,7 +598,7 @@ describe("inline images from remote integration tools", () => {
       const result = await call.execute("diagnostic", { tool: "typed" });
       expect(result).toMatchObject({ isError: true });
       expect(JSON.stringify(result)).not.toContain("private mirror");
-      expect(result.content.slice(0, 2)).toEqual([diagnostic, image]);
+      expect<unknown[]>(result.content.slice(0, 2)).toEqual([diagnostic, image]);
       expect(result.content.slice(2, 4)).toEqual(
         Array(2).fill({
           type: "text",
@@ -743,7 +744,7 @@ describe("read_resource", () => {
         ],
       ] as const) {
         const result = await read.execute("file-id", { uri });
-        expect(result.content).toContainEqual(block);
+        expect<unknown[]>(result.content).toContainEqual(block);
         const recorded = JSON.stringify(
           recordedResponse(read.name, "file-id", result, false).response,
         );

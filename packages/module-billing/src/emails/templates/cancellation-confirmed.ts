@@ -6,11 +6,11 @@ import { formatDate, interpolate, wrapBillingLayout } from "../layout.ts";
 const strings = {
   fr: {
     subject: "Confirmation d'annulation de votre abonnement",
-    heading: "Abonnement annule",
-    body: 'Votre abonnement <strong style="color:#1a1a1a;">{planName}</strong> a ete annule. Vous conservez l\'acces a toutes les fonctionnalites jusqu\'au <strong style="color:#1a1a1a;">{accessUntil}</strong>.',
+    heading: "Abonnement annulé",
+    body: 'Votre abonnement <strong style="color:#1a1a1a;">{planName}</strong> a été annulé. Vous conservez l\'accès à toutes les fonctionnalités jusqu\'au <strong style="color:#1a1a1a;">{accessUntil}</strong>.',
     details:
-      "Apres cette date, votre compte basculera sur le plan Free. Vous pourrez vous reabonner a tout moment.",
-    footer: "Merci d'avoir utilise Appstrate.",
+      "Après cette date, votre compte basculera sur le plan Free. Vous pourrez vous réabonner à tout moment.",
+    footer: "Merci d'avoir utilisé Appstrate.",
   },
   en: {
     subject: "Subscription cancellation confirmed",

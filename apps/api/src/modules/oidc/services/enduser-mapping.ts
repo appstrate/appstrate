@@ -29,6 +29,7 @@
 import { eq, and, isNull, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { endUsers, spaces } from "@appstrate/db/schema";
+import { isUniqueViolation } from "../../../lib/db-helpers.ts";
 import { logger } from "../../../lib/logger.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import { SPACE_CONTEXT_COLUMNS, type SpaceContextRow } from "../../../lib/space-lookup.ts";
@@ -342,7 +343,7 @@ async function createEndUser(
     });
     return row;
   } catch (err) {
-    // Unique-constraint race on the email index → re-run step 1, then step 2.
+    // Unique-constraint race on the email or external-id index → re-run step 1, then step 2.
     // The losing transaction was rolled back wholesale (end_users + profile
     // row both absent), so we retry against the committed state of the
     // winning transaction.
@@ -356,10 +357,6 @@ async function createEndUser(
     }
     throw err;
   }
-}
-
-function isUniqueViolation(err: unknown): boolean {
-  return err instanceof Error && "code" in err && (err as { code?: string }).code === "23505";
 }
 
 /**

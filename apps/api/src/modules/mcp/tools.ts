@@ -2811,7 +2811,7 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "`published` false: it has no published version, so only a run of a draft reaches it). " +
       "A remote one carries `tools`, read from its server's last stored listing without " +
       "contacting it: `available` tools offered here, `pending_approval` tools waiting for " +
-      "someone who configures the space's integrations, `listed_at` null when its server was " +
+      "the approval of someone who manages the organization's integrations, `listed_at` null when its server was " +
       "never listed; with no tool available, say which of the two it is rather than offering it, " +
       "and `search` with `integration` reads its server now. " +
       "Whole or withheld the same way. " +

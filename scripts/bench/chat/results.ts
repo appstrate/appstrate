@@ -31,7 +31,8 @@ export interface UpstreamSide {
 export interface TurnRecord extends TurnTimings {
   scenario: Exclude<Scenario, "ui">;
   index: number;
-  historyLength: number;
+  /** Turns the conversation held before this one. */
+  priorTurns: number;
   /** Fields of the platform's own phase log lines, joined to the turn. */
   server: Record<string, number | null>;
   upstream: UpstreamSide | null;
@@ -77,7 +78,7 @@ export const TURN_METRICS: Record<string, readonly string[]> = {
   claimTurn: ["server", "claimTurnMs"],
   mcpHandshake: ["server", "mcpHandshakeMs"],
   construction: ["server", "constructionMs"],
-  firstModelEvent: ["server", "firstModelEventMs"],
+  firstDelta: ["server", "firstDeltaMs"],
   llmProxyTtfb: ["server", "llmProxyFirstMs"],
 };
 

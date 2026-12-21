@@ -12,10 +12,10 @@ import { useTranslation } from "react-i18next";
  * api-key credential whose stored secret no longer decrypts, where
  * "reconnect the OAuth account" would be wrong advice.
  */
-export function ModelUnavailableBadge({ className }: { className?: string }) {
+export function ModelUnavailableBadge() {
   const { t } = useTranslation("settings");
   return (
-    <Badge variant="failed" className={className} title={t("models.credentialUnavailableHint")}>
+    <Badge variant="failed" className="shrink-0" title={t("models.credentialUnavailableHint")}>
       {t("models.credentialUnavailable")}
     </Badge>
   );

@@ -266,3 +266,25 @@ describe("a run the reply launched", () => {
     expect(html).not.toContain("data-run-id=");
   });
 });
+
+describe("a run's notice", () => {
+  const notice = {
+    runId: "run_late",
+    spaceId: "spc_1",
+    packageId: "@acme/writer",
+    status: "success",
+    files: [{ id: "file_report001", name: "report.html", size: 22_846 }],
+  };
+
+  it("words it in the reader's language, with its files and the run's page", () => {
+    const html = render([
+      assistantEntry("e_a", "Lancé."),
+      turnEndEntry("e_end"),
+      turnEndEntry("e_notice", { run_notice: notice }),
+    ]);
+    expect(html).toContain("turn.notice.run");
+    expect(html).toContain("report.html");
+    expect(html).toContain('href="/o/acme/s/all/agents/@acme/writer/runs/run_late"');
+    expect(html.indexOf("Lancé.")).toBeLessThan(html.indexOf("report.html"));
+  });
+});

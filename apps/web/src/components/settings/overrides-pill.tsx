@@ -99,7 +99,7 @@ export function OverridesPill<T>({
             />
           }
         >
-          <SpaceTileStack spaces={spaces} max={3} />
+          <SpaceTileStack spaces={spaces} />
           {t(summaryKey, { count: overrides.length })}
         </PopoverTrigger>
         <PopoverContent className="w-80 p-0" align="start">

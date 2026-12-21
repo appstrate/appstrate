@@ -63,8 +63,8 @@ export interface ResourceSpillOptions {
   workspace: string | WorkspacePort;
   /** Tool call id — namespaces the spilled filename to avoid cross-call collisions. */
   toolCallId: string;
-  /** Telemetry sink — emits `resource.spilled` per materialised file. */
-  emit: RuntimeEventEmitter;
+  /** Telemetry sink — emits `resource.spilled` per materialised file. Omitted: no event. */
+  emit?: RuntimeEventEmitter;
   /** Run id stamped on the emitted event. */
   runId: string;
   /**
@@ -277,7 +277,7 @@ function emitSpilled(
   bytes: Uint8Array,
   opts: ResourceSpillOptions,
 ): void {
-  opts.emit({
+  opts.emit?.({
     type: "resource.spilled",
     runId: opts.runId,
     toolCallId: opts.toolCallId,

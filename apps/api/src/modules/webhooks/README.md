@@ -4,7 +4,7 @@ Standard Webhooks delivery for run lifecycle events.
 
 ## Purpose
 
-Lets spaces subscribe to run status changes (`run.started`, `run.success`, `run.failed`, `run.timeout`, `run.cancelled`) and receive signed HTTP callbacks. Implements the Standard Webhooks specification (HMAC-SHA256 signing, secret rotation, 8-attempt exponential backoff, delivery history).
+Lets spaces subscribe to run status changes (`run.started`, `run.success`, `run.failed`, `run.timeout`, `run.cancelled`), refused kickoffs (`run.connection_missing`) and dead credentials (`credential.needs_reconnection`), and receive signed HTTP callbacks. Implements the Standard Webhooks specification (HMAC-SHA256 signing, secret rotation, 8-attempt exponential backoff, delivery history).
 
 ## Tables it reads and writes
 
@@ -41,7 +41,8 @@ subscriptions.
 | `webhooks`     | space | presets `admin`, `builder` |
 | `org-webhooks` | org   | org roles `owner`, `admin` |
 
-Both carry `read`, `write`, `delete`, and both are API-key-grantable.
+Both carry `read`, `write`, `delete`. Only `webhooks` can be put on an API key:
+a key always resolves to one space, so it never reaches an org-level webhook.
 
 Every route picks its resource from the webhook's own level: the `level` field
 of the create body, the stored row's `level` everywhere else. `GET
@@ -54,6 +55,7 @@ live under the governance surface.
 ## Events listened to
 
 - `onCredentialNeedsReconnection` — a stored credential died. Dispatches `credential.needs_reconnection`; payload and reach: `docs/site/features/webhooks.mdx`.
+- `onRunConnectionMissing` — a kickoff was refused because the actor lacks a required connection. Dispatches `run.connection_missing`; no run row exists.
 - `onRunStatusChange` — broadcast from core on every run lifecycle transition. The handler dispatches delivery jobs to the BullMQ webhook queue for every subscription whose event list includes the new status and whose optional package filter matches. Delivery is asynchronous and isolated per subscription.
 
 ## Workers & background activity

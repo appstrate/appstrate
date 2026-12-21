@@ -21,7 +21,7 @@ export interface PendingDataScript {
   pending(database: PendingDatabase): Promise<number>;
   /** What is broken until the script runs. Shown to the operator verbatim. */
   consequence: string;
-  /** The written condition under which this entry is deleted (§4). */
+  /** The condition under which this entry is deleted (§4), and everything that goes with it. */
   removeWhen: string;
 }
 
@@ -134,45 +134,24 @@ export const UNIFIED_TRANSCRIPT = {
 };
 
 /**
+ * Over `org_members m`: a member with no live personal space, what
+ * `scripts/migration/0076-provision-personal-spaces.ts` provisions, which imports it: the `0076`
+ * entry counts exactly that. Every membership write provisions one in its own transaction, so none
+ * appears afterwards. Deleted with that entry.
+ */
+export const MISSING_PERSONAL_SPACE: SQL = sql`(NOT EXISTS (SELECT 1 FROM spaces s
+  WHERE s.org_id = m.org_id AND s.owner_user_id = m.user_id AND s.orphaned_at IS NULL))`;
+
+/**
  * Transitional boot refusals: one entry per one-off data script that must run before the
- * platform serves. Deleting an entry and its test case is the whole removal
- * (`docs/NO_TRANSITIONAL_CODE.md` §4).
+ * platform serves. An entry goes with everything its `removeWhen` names, once the upgrade floor
+ * reaches the release that shipped it (`docs/NO_TRANSITIONAL_CODE.md`, "How to retire").
  *
  * No ledger table: each `pending` predicate reads the data the script fixes, with EXACTLY the
  * script's own `WHERE`, so a half-applied script is caught and the script always clears the
  * refusal it causes.
  */
 export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
-  {
-    script: "scripts/migration/0048-fold-package-shares.ts",
-    opens: { migration: "0100" },
-    pending: (database) =>
-      count(database, sql`SELECT count(*)::int AS pending FROM package_shares`),
-    consequence:
-      "Package shares not folded: package_shares still holds rows (migration 0100 applied, `0048` " +
-      "not). Until it runs, every package shared but never activated is gone from the space it was " +
-      "shared with.",
-    removeWhen: "the release that drops `package_shares`: delete this entry and its test case.",
-  },
-  {
-    script: "scripts/migration/0062-model-configs.ts",
-    opens: { migration: "0119" },
-    // EXACTLY what `0062` fills: a connection or an organization model with no configuration.
-    pending: (database) =>
-      count(
-        database,
-        sql`SELECT ((SELECT count(*) FROM model_provider_credentials WHERE config_id IS NULL)
-          + (SELECT count(*) FROM org_models WHERE config_id IS NULL))::int AS pending`,
-      ),
-    consequence:
-      "Model configurations not filled: connections or organization models have no `config_id` " +
-      "(migration 0119 applied, `0062` not). Every model is served through its configuration's " +
-      "connections, so such a model resolves to no connection and such a connection serves nothing.",
-    removeWhen:
-      "the release after the one that ships `0062`: delete this entry, its test case and the README note, " +
-      "and add the drizzle migration that makes both `config_id` columns NOT NULL and drops " +
-      "`model_provider_credentials.base_url_override`, `org_models.provider_id` and `org_models.credential_id`.",
-  },
   {
     script: "scripts/migration/0071-declare-sandbox.ts",
     opens: "upgrade",
@@ -191,8 +170,10 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "`ls`) and its workspace, which a run now has only when its agent declares that " +
       "integration. Until the script runs, such an agent runs without them.",
     removeWhen:
-      "the release after the one that ships `0071`: delete this entry, `SANDBOX_DECLARATION`, " +
-      "their test case and the script.",
+      "the upgrade floor reaches `v1.0.0-beta.77`: delete this entry, `SANDBOX_DECLARATION`, " +
+      "the script, `scripts/test/0071-declare-sandbox.test.ts` and the `0071` section of " +
+      "`scripts/migration/README.md`. Not before: no migration reads these manifests, so nothing " +
+      "else refuses a database `0071` has not run on.",
   },
   {
     script: "scripts/migration/0074-unified-transcript.ts",
@@ -209,12 +190,19 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "applied, `0074` not). Until it runs, a conversation stored before this release " +
       "opens empty, its next turn starts with no memory of it, and its read state points nowhere.",
     removeWhen:
-      "the release after the one that ships `0074`: delete this entry, `UNIFIED_TRANSCRIPT`, " +
-      "their test case, the script and the scripts it imports and folds (`0055`, `0061`, `0067`, " +
-      "`0072` and their tests), `readAppstrateToolPartMetadata` (`@appstrate/core/chat-turn-metadata`) " +
-      "and `seedRunLog` (`apps/api/test/helpers/seed.ts`), the `chatMessages`, `runLogs` and " +
-      "`ChatMessageContent` declarations (`packages/db/src/schema`), then drop `chat_messages` and " +
-      "`run_logs` by a drizzle migration.",
+      "the upgrade floor reaches `v1.0.0-beta.77`: delete this entry, `UNIFIED_TRANSCRIPT`, " +
+      "scripts `0055`, `0061`, `0067`, `0072` and `0074` with their tests in `scripts/test` and " +
+      "their sections of `scripts/migration/README.md`. In `packages/core` (a major version): " +
+      "`readAppstrateToolPartMetadata`, `appstrateToolPartMetadataSchema`, " +
+      "`AppstrateToolPartMetadata`, and the `isRecord` and `toolPresentationSchema` import only " +
+      "they use (`src/chat-turn-metadata.ts`), with their cases in " +
+      "`test/chat-turn-metadata.test.ts`. In `apps/api/test/helpers`: `seedRunLog`, " +
+      "`RunLogInsert` and the `runLogs` import (`seed.ts`), `run_logs` and `chat_messages` " +
+      "(`db.ts`). `run_logs` in `scripts/perf-evidence.sql`, and the retired columns in " +
+      "`docs/CASING_CONVENTIONS.md`. In `packages/db/src/schema`: `chatMessages`, " +
+      "`ChatMessageContent` (`chat.ts`) and `runLogs` (`runs.ts`). Add the drizzle migration that " +
+      "refuses while `UNIFIED_TRANSCRIPT.unconverted` matches a conversation, naming `0074` from " +
+      "the release tag `v1.0.0-beta.77`, then drops `chat_messages` and `run_logs`.",
   },
   {
     script: "scripts/migration/0075-retire-run-proxy-selection.ts",
@@ -235,11 +223,37 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "release reads none of it: every run leaves through `PROXY_URL` (or none), the choices " +
       "silently ignored, and a stored audit url may carry a proxy's credentials in clear.",
     removeWhen:
-      "the release after the one that ships `0075`: delete this entry, " +
-      "`RETIRED_RUN_PROXY_SELECTION`, `retiredProxyWhere`, `RETIRED_PROXY_PERMISSIONS` and their " +
-      "test, and script `0075` with them (it imports them), and add the drizzle migration " +
-      'scripts/migration/README.md gives in "0075", with the RETIRED declarations of the TS ' +
-      "schema, the `org_proxies` entry of `ENCRYPTED_COLUMNS` and `proxyId` in `StoredOrgField`.",
+      "the upgrade floor reaches `v1.0.0-beta.77`: delete this entry, `RetiredProxyItem`, " +
+      "`RETIRED_RUN_PROXY_SELECTION`, `retiredProxyWhere`, `RETIRED_PROXY_PERMISSIONS`, the script " +
+      "and `scripts/test/0075-retire-run-proxy-selection.test.ts`. In `packages/db/src`: the " +
+      "`org_proxies` entry of `ENCRYPTED_COLUMNS` (`encrypted-columns.ts`) and the RETIRED " +
+      "declarations `orgProxies`, `organizations.defaultProxyId`, `packageSettingsColumns.proxyId`, " +
+      "`runs.proxyLabel` and `schedules.proxyIdOverride`. `proxyId` and its comment in " +
+      "`StoredOrgField` (`apps/api/src/services/package-settings.ts`). In " +
+      "`apps/api/test/unit/scripts-rekey-encrypted-columns.test.ts`, the `org_proxies` row and its " +
+      "`OLD.proxy` value; the cases that update it move to another `ENCRYPTED_COLUMNS` column. Add " +
+      "the drizzle migration the `0075` section of `scripts/migration/README.md` gives, then delete " +
+      "that section.",
+  },
+  {
+    script: "scripts/migration/0076-provision-personal-spaces.ts",
+    opens: "upgrade",
+    // The members `0076` provisions (`MISSING_PERSONAL_SPACE`).
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT count(*)::int AS pending FROM org_members m
+          WHERE ${MISSING_PERSONAL_SPACE}`,
+      ),
+    consequence:
+      "Members have no personal space: they joined before a membership came with one and never " +
+      "listed their spaces since. This release creates it with the membership only, so such a " +
+      "member would keep none: no private place to work, and no destination for what is theirs.",
+    removeWhen:
+      "the upgrade floor reaches `v1.0.0-beta.78`: delete this entry, `MISSING_PERSONAL_SPACE`, " +
+      "the script, `scripts/test/0076-provision-personal-spaces.test.ts` and the `0076` section of " +
+      "`scripts/migration/README.md`. Not before: no migration reads these rows, so nothing else " +
+      "refuses a database `0076` has not run on.",
   },
 ];
 

@@ -45,6 +45,32 @@ const oauthError = {
 /** The device-activation pages answer every refusal with a rendered HTML page. */
 const htmlPage = { "text/html": { schema: { type: "string" } } } as const;
 
+/** The mount converts a form body to JSON, so these CLI endpoints read either encoding. */
+const formOrJson = (schema: Record<string, unknown>) => ({
+  "application/x-www-form-urlencoded": { schema },
+  "application/json": { schema },
+});
+
+const cliTokenBody = {
+  type: "object",
+  required: ["grant_type", "client_id"],
+  properties: {
+    grant_type: { type: "string", minLength: 1 },
+    device_code: { type: "string" },
+    refresh_token: { type: "string" },
+    client_id: { type: "string", minLength: 1 },
+  },
+};
+
+const cliRevokeBody = {
+  type: "object",
+  required: ["token", "client_id"],
+  properties: {
+    token: { type: "string", minLength: 1 },
+    client_id: { type: "string", minLength: 1 },
+  },
+};
+
 const clientListResponse = {
   type: "object",
   required: ["object", "data", "hasMore"],
@@ -518,7 +544,7 @@ export const oidcPaths = {
                   access_token: {
                     type: "string",
                     description:
-                      "ES256-signed JWT carrying `sub`, `endUserId`, `spaceId`, `orgId`.",
+                      "ES256-signed JWT carrying `sub` and `actor_type`. An end-user token (space-level client) adds `end_user_id`, `space_id` and `org_id`; an organization-level client's token adds `org_id` and `org_role`.",
                   },
                   token_type: { type: "string", enum: ["Bearer"] },
                   expires_in: { type: "integer" },
@@ -763,6 +789,7 @@ export const oidcPaths = {
         },
       ],
       responses: {
+        // The spec linter wants a 2XX on every operation.
         "200": { description: "Not typically returned — logout always redirects." },
         "302": { description: "Redirect to validated URI or `/`." },
         "429": { $ref: "#/components/responses/RateLimited" },
@@ -1002,6 +1029,8 @@ export const oidcPaths = {
                 },
                 scopes: {
                   type: "array",
+                  description:
+                    "Scopes a sign-in requests in addition to the provider's defaults (Google: `openid`, `email`, `profile`; GitHub: `read:user`, `user:email`).",
                   items: { type: "string", minLength: 1, maxLength: 128 },
                   maxItems: 32,
                 },
@@ -1163,20 +1192,7 @@ export const oidcPaths = {
         "Exchange a device_code (RFC 8628) OR a refresh token for a fresh JWT access token + rotating refresh token pair. Used by the `appstrate` CLI.",
       requestBody: {
         required: true,
-        content: {
-          "application/json": {
-            schema: {
-              type: "object",
-              required: ["grant_type", "client_id"],
-              properties: {
-                grant_type: { type: "string", minLength: 1 },
-                device_code: { type: "string" },
-                refresh_token: { type: "string" },
-                client_id: { type: "string", minLength: 1 },
-              },
-            },
-          },
-        },
+        content: formOrJson(cliTokenBody),
       },
       responses: {
         "200": {
@@ -1230,18 +1246,7 @@ export const oidcPaths = {
         "Revoke a CLI refresh token's family. Idempotent. Per RFC 7009 §2.2 the response is uniform (`{ revoked: true }`) even when the token is unknown or client-mismatched — the underlying hit/miss discriminator is kept in the audit log only, so a caller cannot probe token validity through the response shape.",
       requestBody: {
         required: true,
-        content: {
-          "application/json": {
-            schema: {
-              type: "object",
-              required: ["token", "client_id"],
-              properties: {
-                token: { type: "string", minLength: 1 },
-                client_id: { type: "string", minLength: 1 },
-              },
-            },
-          },
-        },
+        content: formOrJson(cliRevokeBody),
       },
       responses: {
         "200": {
@@ -1440,6 +1445,7 @@ export const oidcPaths = {
         "Delegates to Better Auth's `/api/auth/device/approve`. The realm/level guard registered by `oidcGuardsPlugin` enforces that the approving user's realm matches the target client's level — a cross-audience approval is rejected with 403.",
       responses: {
         "200": { description: "Approved — renders the success page." },
+        "303": { description: "Redirect to `/activate` when no `user_code` was sent." },
         "400": {
           description:
             "Approval failed — expired, already processed, realm mismatch (HTML error page).",
@@ -1449,6 +1455,7 @@ export const oidcPaths = {
           description: "CSRF check failed (HTML error page).",
           content: htmlPage,
         },
+        "429": { $ref: "#/components/responses/RateLimited" },
       },
     },
   },
@@ -1461,11 +1468,13 @@ export const oidcPaths = {
       summary: "Deny a pending device authorization",
       responses: {
         "200": { description: "Denied — renders the refusal page." },
+        "303": { description: "Redirect to `/activate` when no `user_code` was sent." },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": {
           description: "CSRF check failed (HTML error page).",
           content: htmlPage,
         },
+        "429": { $ref: "#/components/responses/RateLimited" },
       },
     },
   },

@@ -44,8 +44,7 @@ export function anthropicReasoningBudgetTokens(level: Exclude<ModelReasoningLeve
  * Request-scoped thinking budget for a classic (non-adaptive) Anthropic call,
  * shaped for pi-ai's `SimpleStreamOptions.thinkingBudgets`. The returned key is
  * pi's clamped slot — it collapses `xhigh` and `max` onto `high` — not the
- * requested level. Applied both by the runner and by the sidecar re-originating
- * an aliased run.
+ * requested level.
  */
 export function anthropicThinkingBudgets(
   level: ModelReasoningLevel,

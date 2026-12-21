@@ -24,6 +24,7 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import {
   seedApiKey,
   seedPackage,
@@ -256,12 +257,7 @@ describe("package indexes across the organization's spaces", () => {
       s4: await inListingOrder(member, [s.un, s.trois]),
     });
     // `i1` is active in Un, where the member runs agents and reads it: their personal space reaches it too.
-    const listing = await app.request("/api/spaces", {
-      headers: { Cookie: member.cookie, "X-Org-Id": owner.orgId },
-    });
-    const personal = (
-      (await listing.json()) as { data: { id: string; personal: boolean }[] }
-    ).data.find((sp) => sp.personal)!.id;
+    const { id: personal } = await ensurePersonalSpaceFor(owner.orgId, member.user.id);
     expect(await spacesOf("packages/integrations", session(member))).toEqual({
       i1: [s.un, personal],
       i2: [s.trois],

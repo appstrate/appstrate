@@ -175,8 +175,7 @@ describe("model-provider-credentials service — api_key path", () => {
   });
 
   it("serves a gateway connection at its configuration's endpoint, a fixed one at the provider's", async () => {
-    // The endpoint is the configuration's (`model_configs.base_url`), never the
-    // connection's: the retired `base_url_override` column is left unwritten.
+    // The endpoint is the configuration's (`model_configs.base_url`), never the connection's.
     resetModelProviders();
     registerModelProvider({
       providerId: "openai",
@@ -233,11 +232,6 @@ describe("model-provider-credentials service — api_key path", () => {
       });
       const openaiLoad = await loadInferenceCredentials(ctx.orgId, openaiId);
       expect(openaiLoad!.baseUrl).toBe("https://api.openai.com/v1");
-      const [row] = await db
-        .select({ baseUrlOverride: modelProviderCredentials.baseUrlOverride })
-        .from(modelProviderCredentials)
-        .where(eq(modelProviderCredentials.id, openaiId));
-      expect(row!.baseUrlOverride).toBeNull();
     } finally {
       seedTestModelProviders();
     }

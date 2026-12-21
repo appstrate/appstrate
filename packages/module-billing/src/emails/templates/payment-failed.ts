@@ -5,18 +5,18 @@ import { ctaButton, interpolate, wrapBillingLayout } from "../layout.ts";
 
 const strings = {
   fr: {
-    subject: "Echec de paiement pour votre abonnement Appstrate",
+    subject: "Échec de paiement pour votre abonnement Appstrate",
     heading: {
       1: "Votre paiement n'a pas abouti",
-      2: "Deuxieme tentative de paiement echouee",
-      3: "Derniere tentative de paiement",
+      2: "Deuxième tentative de paiement échouée",
+      3: "Dernière tentative de paiement",
     } as Record<number, string>,
     body: {
-      1: 'Nous n\'avons pas pu traiter le paiement de <strong style="color:#1a1a1a;">{amount}\u00a0$</strong> pour votre plan <strong style="color:#1a1a1a;">{planName}</strong>. Cela arrive souvent avec une carte expiree ou un plafond atteint.',
-      2: 'Nous avons tente une deuxieme fois de prelever <strong style="color:#1a1a1a;">{amount}\u00a0$</strong> pour votre plan <strong style="color:#1a1a1a;">{planName}</strong>, sans succes. Votre service reste actif pour le moment.',
-      3: 'C\'est notre derniere tentative pour prelever <strong style="color:#1a1a1a;">{amount}\u00a0$</strong>. Sans mise a jour de votre moyen de paiement, votre abonnement <strong style="color:#1a1a1a;">{planName}</strong> sera suspendu.',
+      1: 'Nous n\'avons pas pu traiter le paiement de <strong style="color:#1a1a1a;">{amount}\u00a0$</strong> pour votre plan <strong style="color:#1a1a1a;">{planName}</strong>. Cela arrive souvent avec une carte expirée ou un plafond atteint.',
+      2: 'Nous avons tenté une deuxième fois de prélever <strong style="color:#1a1a1a;">{amount}\u00a0$</strong> pour votre plan <strong style="color:#1a1a1a;">{planName}</strong>, sans succès. Votre service reste actif pour le moment.',
+      3: 'C\'est notre dernière tentative pour prélever <strong style="color:#1a1a1a;">{amount}\u00a0$</strong>. Sans mise à jour de votre moyen de paiement, votre abonnement <strong style="color:#1a1a1a;">{planName}</strong> sera suspendu.',
     } as Record<number, string>,
-    button: "Mettre a jour le paiement",
+    button: "Mettre à jour le paiement",
     footer: "Si vous avez des questions, contactez notre support.",
   },
   en: {

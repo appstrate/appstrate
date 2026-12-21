@@ -40,6 +40,7 @@ import { requireActiveAgent, requireAgent, requireInlineCompose } from "../middl
 import { requirePermission } from "../middleware/require-permission.ts";
 import { stopWorkloadAndWait } from "../services/stop-workload.ts";
 import { logger } from "../lib/logger.ts";
+import { prefixedId } from "@appstrate/db/ids";
 import { prepareAndExecuteRun, resolveRunPreflight } from "../services/run-pipeline.ts";
 import type { IntegrationManifestCache } from "../services/integration-service.ts";
 import { toLaunchOverrides } from "../services/integration-connection-resolver.ts";
@@ -364,7 +365,7 @@ export function createRunsRouter() {
       // into this run's workspace namespace during consume (no buffering them in
       // API memory until the run row exists). The run row is still created later
       // with this same id.
-      const runId = `run_${crypto.randomUUID()}`;
+      const runId = prefixedId("run");
 
       // Flips true the instant the pipeline launches (run row inserted, workload
       // dispatched). Past that point the run OWNS its workspace — a later failure
@@ -728,7 +729,7 @@ export function createRunsRouter() {
       // and stream the bytes into this run's workspace. Minted before parsing
       // for the same reason as the agent route (files stream straight
       // into the run's workspace namespace).
-      const runId = `run_${crypto.randomUUID()}`;
+      const runId = prefixedId("run");
       // Flips true the instant `triggerInlineRun` launches the pipeline. Past
       // that point the run OWNS its workspace — a later failure (e.g. the
       // read-back below) must NOT delete a live run's input files.

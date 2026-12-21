@@ -159,10 +159,9 @@ export interface CreateItemInput {
    * (`packages.home_space_id`). REQUIRED: every organization package has a
    * home (`packages_org_package_has_home`), and every door that creates one
    * runs inside a space context — the authoring routes, the ZIP and bundle
-   * imports, the fork, the new organization's demo agent. A per-org MCP bearer
-   * token reaches those routes through the in-process re-entry, which resolves
-   * the organization's DEFAULT space (`requireSpaceContext`), so even the
-   * space-less-looking caller arrives with one.
+   * imports, the fork, the new organization's demo agent. An MCP tool
+   * call reaches those routes through the in-process re-entry, which forwards the
+   * space it entered.
    */
   homeSpaceId: string;
 }

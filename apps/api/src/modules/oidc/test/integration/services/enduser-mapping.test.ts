@@ -198,6 +198,22 @@ describe("resolveOrCreateEndUser", () => {
     expect(resolved.endUserId).toStartWith("eu_");
   });
 
+  it.each([true, false])(
+    "answers concurrent first sign-ins of one identity with one end-user (emailVerified = %p)",
+    async (emailVerified) => {
+      const identity = { id: authUserId, email: "enduser1@example.com", emailVerified };
+      const signIn = () => resolveOrCreateEndUser(identity, spaceId, { allowSignup: true });
+      const [first, ...others] = await Promise.all([signIn(), signIn(), signIn()]);
+
+      expect(others.map((o) => o.endUserId)).toEqual([first!.endUserId, first!.endUserId]);
+      const rows = await db
+        .select({ id: endUsers.id })
+        .from(endUsers)
+        .where(eq(endUsers.spaceId, spaceId));
+      expect(rows).toEqual([{ id: first!.endUserId }]);
+    },
+  );
+
   it("isolates profiles per space", async () => {
     // Two spaces in the same org: authUserId gets a different end_users row in each.
     const { org, defaultSpaceId: spaceA } = await createTestOrg((await createTestUser()).id, {

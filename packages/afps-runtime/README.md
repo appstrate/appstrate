@@ -3,7 +3,7 @@
 > **Status:** pre-1.0, not published — a private workspace package (`"private": true`) consumed inside the Appstrate monorepo.
 
 Portable, open-source runtime for loading, validating, signing, and executing
-[AFPS](https://github.com/appstrate/afps-spec) (Agent Format Packaging
+[AFPS](https://github.com/afps-spec/afps-spec) (Agent Format Packaging
 Standard) bundles. The same runtime powers Appstrate's hosted execution and
 any machine — CI, edge, enterprise VM — that wants to run an AFPS agent
 locally.
@@ -11,8 +11,8 @@ locally.
 - **Execution-contract parity.** Appstrate and external runners load the
   exact same bundle through the exact same interfaces.
 - **Zero coupling.** The runtime has no knowledge of Appstrate. Appstrate
-  ships its own sink (`AppstrateEventSink`) and resolvers against the
-  runtime's open surface.
+  ships its own event sinks and resolvers against the runtime's open
+  surface.
 - **Reproducible.** A run's event stream can be captured to `.jsonl` by any
   `EventSink` you supply, then replayed via the library API
   (`reduceEvents` + `EventSink.handle`) for deterministic regression
@@ -76,9 +76,8 @@ bun packages/afps-runtime/bin/afps.ts conformance --json | jq '.summary'
 
 ### Replay a recorded run (library API)
 
-The scripted replay that used to live behind `afps test` is a thin
-wrapper around two library calls — use them directly from a `.ts`
-file when you need fixture-based regression:
+For fixture-based regression, fold recorded events with `reduceEvents`
+from a `.ts` file:
 
 ```ts
 import { reduceEvents, type RunEvent } from "@appstrate/afps-runtime";

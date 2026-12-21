@@ -129,10 +129,14 @@ export async function titleFirstTurn(
       model: binding.model,
       systemPrompt: TITLE_SYSTEM_PROMPT,
       prompt: titlePrompt(input.userText, assistantText),
-      apiKey: binding.runtimeApiKey,
+      // Sent as the turn's requests are.
       ...(binding.authMode === "proxy"
-        ? { headers: { authorization: `Bearer ${input.mintBearer()}` } }
-        : {}),
+        ? {
+            apiKey: binding.runtimeApiKey,
+            headers: { authorization: `Bearer ${input.mintBearer()}` },
+            ...(binding.dispatch ? { fetch: binding.dispatch } : {}),
+          }
+        : { apiKey: await binding.requests.auth.current(), fetch: binding.requests.fetch }),
       maxTokens: TITLE_MAX_TOKENS,
       signal: AbortSignal.timeout(timeoutMs),
     });

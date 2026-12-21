@@ -19,7 +19,7 @@ const strings = {
 } satisfies Record<SupportedLocale, Record<string, string>>;
 
 // Same wording and casing as the role names the dashboard shows.
-const roleLabels = {
+export const orgRoleLabels = {
   fr: {
     owner: "Propriétaire",
     admin: "Administrateur",
@@ -45,7 +45,7 @@ export function renderInvitationEmail(props: EmailPropsMap["invitation"]): Rende
   const vars = {
     orgName: escapeHtml(orgName),
     inviterName: escapeHtml(inviterName),
-    role: escapeHtml((roleLabels[locale] ?? roleLabels.fr)[role]),
+    role: escapeHtml((orgRoleLabels[locale] ?? orgRoleLabels.fr)[role]),
   };
 
   const subject = interpolate(s.subject, { orgName }).replace(/[\r\n]/g, "");

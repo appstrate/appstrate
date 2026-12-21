@@ -38,9 +38,11 @@ export function platformMcpUrl(origin: string, orgId: string): string {
  * RBAC running on each.
  */
 export function dispatchFetch(deps: Pick<ChatPlatformDeps, "dispatch">): typeof fetch {
-  return ((input: RequestInfo | URL, init?: RequestInit) => {
+  return ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const origin = currentLaunchOrigin();
-    return deps.dispatch(new Request(input, init), origin ? { origin } : undefined);
+    const request =
+      input instanceof Request ? new Request(input, init) : new Request(String(input), init);
+    return deps.dispatch(request, origin ? { origin } : undefined);
   }) as typeof fetch;
 }
 

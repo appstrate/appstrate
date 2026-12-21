@@ -23,6 +23,7 @@ import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
 import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
+import { TURN, requestOf } from "./turn-fixture.ts";
 
 /** Nothing listens here — see the file header. */
 const ORIGIN = "http://127.0.0.1:1";
@@ -94,8 +95,8 @@ function seamFetch(forwarded: string[] = []) {
     ],
   });
 
-  const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init);
+  const impl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const req = requestOf(input, init);
     const url = new URL(req.url);
     seen.push({ method: req.method, url: url.pathname + url.search });
 
@@ -148,7 +149,7 @@ function buildTurn(
     ]),
     fileDelivery: { image: false, pdf: false },
     signal: new AbortController().signal,
-    turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0 },
+    turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0, turn: TURN },
     fetch: transport.fetch,
   });
 }

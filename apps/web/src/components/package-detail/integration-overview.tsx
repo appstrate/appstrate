@@ -54,7 +54,7 @@ export function IntegrationOverview({
   // integration's spaces, as its index card counts them; otherwise the working space's.
   const { data: myConnections } = useMyConnections(spanning);
   const orgId = useCurrentOrgId();
-  const spaceWording = useWorkingSpaceWording("settings");
+  const spaceWording = useWorkingSpaceWording();
   const across =
     spanning && myConnections && spaceIds
       ? connectionsInSpaces(

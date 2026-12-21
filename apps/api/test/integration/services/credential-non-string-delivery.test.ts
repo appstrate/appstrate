@@ -98,6 +98,7 @@ describe("non-string credentials reach the delivery plan (#1897)", () => {
     });
 
     const wire = await resolveLiveIntegrationCredentials(INTEGRATION_ID, {
+      resolvedIntegrationVersions: { [INTEGRATION_ID]: { source: "draft", version: null } },
       runId: "run_test",
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
@@ -153,6 +154,7 @@ describe("non-string credentials reach the delivery plan (#1897)", () => {
     const { id } = (await post.json()) as { id: string };
 
     const wire = await resolveLiveIntegrationCredentials("@myorg/pg-ports", {
+      resolvedIntegrationVersions: { "@myorg/pg-ports": { source: "draft", version: null } },
       runId: "run_test",
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,

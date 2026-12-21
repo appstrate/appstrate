@@ -28,7 +28,6 @@ import {
   convertPersonalSpaceToTeam,
   createSpace,
   emptyAndDeletePersonalSpace,
-  ensurePersonalSpaceFor,
   getSpace,
   updateSpace,
   deleteSpace,
@@ -89,7 +88,7 @@ import {
   toAssignment,
 } from "../lib/space-role-assignment.ts";
 import { spaceRoleReferenceSchema } from "@appstrate/core/permissions";
-import type { PackageType } from "@appstrate/core/validation";
+import { packageTypeEnum } from "@appstrate/core/validation";
 import type { SpaceSweepResult } from "@appstrate/shared-types";
 import { recordAuditFromContext, recordReachChange } from "../services/audit.ts";
 import { recordSettingsChanges } from "../services/package-settings-audit.ts";
@@ -321,7 +320,7 @@ async function coarseSpacePackageGate(
  * keeps 403 and 404 independent of each other.
  *
  *   1. **Coarse gate, before any catalog read**
- *      ({@link coarseSpacePackageGate}). A caller holding none of the four
+ *      ({@link coarseSpacePackageGate}). A caller holding none of the three
  *      strings this op can require is refused without the row being looked up,
  *      so the route is not an enumeration oracle.
  *   2. **Catalog lookup** — the reachability rule the READ routes obey
@@ -401,22 +400,11 @@ export function createSpacesRouter() {
   // GET /api/spaces — list spaces the caller reaches (RBAC spec §6.3)
   router.get("/", requirePermission("spaces", "read"), async (c) => {
     const orgId = c.get("orgId");
-    // Lazy repair (plan decision 4). Every membership door provisions the
-    // personal space in its own transaction; this is the net for a member
-    // provisioned before the feature existed — `scripts/migration/0015` does
-    // them in bulk, and this makes the script optional for anyone who logs in.
-    // Only for a principal that HAS one — any `user` principal, whatever the
-    // transport (`callerPersonalOwnerId`). A delegate or an end-user must not
-    // create one for the credential's creator behind their back.
-    // `ensurePersonalSpace` reads before it writes, so the common case costs
-    // one indexed lookup and no row lock.
-    const personalOwnerId = callerPersonalOwnerId(c);
-    if (personalOwnerId) await ensurePersonalSpaceFor(orgId, personalOwnerId);
     const entries = await listSpacesForPrincipal(
       orgId,
       callerOrgRole(c),
       c.get("user").id,
-      personalOwnerId,
+      callerPersonalOwnerId(c),
       personaMemberships(personaFor(c, orgId)),
     );
     // A confined credential never enumerates the spaces it may not name, whatever
@@ -796,13 +784,15 @@ export function createSpacesRouter() {
 
   // GET /api/spaces/:id/packages — list this space's placements.
   // The `router.use` guard above only proves the space belongs to the org;
-  // `spaces:read` is the read twin of the `spaces:write` the mutating routes
-  // carry, and matches this route being package-type agnostic.
+  // `spaces:read` matches this route being package-type agnostic; each row is
+  // then filtered by the caller's `<type>:read`.
   router.get("/:id/packages", requirePermission("spaces", "read"), async (c) => {
     const spaceId = c.req.param("id")!;
     const orgId = c.get("orgId");
-    const type = c.req.query("type") as PackageType | undefined;
-    const rows = await listSpacePackages({ orgId, spaceId: spaceId }, type);
+    const rawType = c.req.query("type");
+    const type = packageTypeEnum.optional().safeParse(rawType);
+    if (!type.success) throw invalidRequest(`Unknown package type '${rawType}'`, "type");
+    const rows = await listSpacePackages({ orgId, spaceId }, type.data);
     const readable = rows.filter((row) =>
       c.get("permissions")?.has(packagePermission(row.package_type, "read")),
     );

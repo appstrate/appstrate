@@ -88,6 +88,7 @@ export const UNBOUND_LABEL_KEYS = {
   must_choose_connection: "detail.integrationUnboundSharedOnly",
   auth_key_mismatch: "detail.integrationUnboundOtherAuth",
   integration_not_active: "detail.integrationUnboundInactive",
+  integration_transport_unsupported: "detail.integrationUnboundTransport",
   integration_unbound: "detail.integrationUnboundNone",
   integration_served_without_connection: "detail.integrationServedWithoutConnection",
 } as const satisfies Record<ConnectionResolutionWarningCode, string>;

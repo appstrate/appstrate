@@ -21,6 +21,7 @@ import {
   createTestUser,
   type TestContext,
 } from "../../helpers/auth.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { ROUTE_ACCESS } from "../../../../web/src/lib/route-access.ts";
 
 const app = getTestApp();
@@ -83,10 +84,7 @@ describe("SPA teamSpaceOnly routes ↔ personal-space refusals", () => {
   beforeEach(async () => {
     await truncateAll();
     ctx = await createTestContext({ orgSlug: "teamonly" });
-    // The listing provisions the caller's personal space.
-    const res = await app.request("/api/spaces", { headers: authHeaders(ctx) });
-    const { data } = (await res.json()) as { data: { id: string; personal: boolean }[] };
-    personalId = data.find((space) => space.personal)!.id;
+    personalId = (await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id)).id;
   });
 
   it("pins every flagged core route to a write, and no other", () => {

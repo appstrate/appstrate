@@ -109,8 +109,8 @@ security decision. Decision matrix:
   opt-in: it warns loudly and writes the escape hatch itself — otherwise
   it would generate a `.env` whose runtime stays degraded, every run
   failing.
-- **Loopback `http://`** (`127.0.0.1` / `localhost`) is allowed as
-  before — the wire never leaves the host.
+- **Loopback `http://`** (`127.0.0.1` / `localhost`) is allowed: the wire
+  never leaves the host.
 
 Auth is a single shared
 token compared in constant time; run **one platform per daemon** (the orphan
@@ -300,13 +300,13 @@ points at `appstrate runner doctor` (on the KVM host) for the deep diagnosis.
 
 ## Production status
 
-The backend runs under the jailer and keeps credentials out of the guest.
+The backend runs under the jailer and keeps credentials off the host's disk.
 It is suitable for production
 single-tenant and trusted-workload deployments; for hostile multi-tenant
 workloads, weigh the residual threat model below and run an independent
 security review first — the backend has not yet had one. Hardening status:
 
-1. **Jailer — DONE (default on).** Each VMM now runs under the upstream
+1. **Jailer (default on).** Each VMM runs under the upstream
    `jailer` (`FIRECRACKER_JAILER=on`, the default): chrooted at
    `<data-dir>/../jail/<vmm>/<jailId>/root`, dropped to a dedicated
    unprivileged per-VM uid (`FIRECRACKER_JAIL_UID_BASE` + subnet index)
@@ -339,8 +339,8 @@ security review first — the backend has not yet had one. Hardening status:
    `--mmds-size-limit`/`--http-api-max-payload-size` raised at spawn, and
    beyond `FIRECRACKER_MMDS_MAX_BYTES` (default 16 MiB) the start FAILS
    fail-closed instead of silently degrading the at-rest guarantee.
-   `FIRECRACKER_CREDENTIAL_BROKER=config-drive` restores the pre-MMDS
-   behavior (all secrets on the drive) for bisecting a boot regression.
+   `FIRECRACKER_CREDENTIAL_BROKER=config-drive` puts all secrets on the
+   drive, for bisecting a boot regression.
 
 To be explicit about what defends what: **the security boundary is the
 per-sandbox VM (KVM)**. The in-guest uid + nftables separation is
@@ -352,10 +352,10 @@ Residual hardening, deliberately not pursued:
 - **Per-VM network namespace** — deferred. The real risk of the shared host
   netns is a VMM **escape**: the escaped process lives on the host network
   stack, where the TAP-scoped nft rules never see its traffic, and
-  Firecracker's default seccomp filter still allows `socket`/`connect` — so
-  pre-fix it could reach 127.0.0.1 (Redis/Postgres/platform) and
-  169.254.169.254 (cloud IMDS → host credentials). Now mitigated by the
-  uid-scoped nft `output` guards, which drop every IPv4 and IPv6 packet a
+  Firecracker's default seccomp filter still allows `socket`/`connect`. The
+  uid-scoped nft `output` guards keep it from 127.0.0.1
+  (Redis/Postgres/platform) and 169.254.169.254 (cloud IMDS → host
+  credentials): they drop every IPv4 and IPv6 packet a
   jailed-VMM uid originates (see _Per-sandbox resources_). A full per-VM
   netns remains the stronger fix, deferred until the snapshot-clone work
   needs it anyway (identical guest IPs, see `jail.ts`).
@@ -372,7 +372,7 @@ Residual hardening, deliberately not pursued:
 host (Linux + /dev/kvm)                    guest (one Firecracker microVM per sandbox)
 ──────────────────────────                 ─────────────────────────────────────────
 platform API (:PORT)                       /sbin/appstrate-init  (PID 1, overlay + mounts,
-├─ platform endpoint          ◄── sink ──  │                      /proc hidepid=2)
+├─ platform endpoint          ◄── /internal │                      /proc hidepid=2)
 │  (remote ip:port, or the lo alias 10.231.255.1/32)
 ├─ TAP afc<n> 10.231.x.y/30   ◄── eth0 ──  └─ guest supervisor    (root, bun)
 │  (IPv6 off)
@@ -785,10 +785,11 @@ combined manifest + its Ed25519 signature to each `v*` GitHub Release.
   `/proc/swaps`) and emits one non-fatal structured warning per violation
   with the fix to apply; hosts without those sysfs knobs are skipped
   silently.
-- Secrets hygiene: the per-sandbox config drive holds the sandbox's credentials on
-  disk (0600, in-image ownership forced to root:root 0400 via `debugfs`,
-  deleted with the sandbox) — point `FIRECRACKER_DATA_DIR` at a tmpfs to keep
-  them out of persistent storage. In-guest, the drive is unmounted before
+- Secrets hygiene: with the default MMDS broker the per-sandbox config drive
+  holds no secret. With `FIRECRACKER_CREDENTIAL_BROKER=config-drive` it holds
+  the sandbox's credentials on disk (0600, in-image ownership forced to
+  root:root 0400 via `debugfs`, deleted with the sandbox): point
+  `FIRECRACKER_DATA_DIR` at a tmpfs to keep them out of persistent storage. In-guest, the drive is unmounted before
   any workload starts.
 
 ## Operational constraints
@@ -844,7 +845,8 @@ uptimeMs }` (`runId` is the sandbox id). `reason` is derived from the call
   sandboxes are archived too.
 - **Boot-phase liveness.** Run liveness belongs to the platform (two-phase:
   `boot_deadline_at`, `RUN_BOOT_DEADLINE_SECONDS` default 300 s, then the
-  runner's own heartbeat against `RUN_STALL_THRESHOLD_SECONDS`, default 60 s);
+  heartbeat the platform pumps for the loop it hosts against
+  `RUN_STALL_THRESHOLD_SECONDS`, default 60 s);
   the daemon exposes no per-sandbox liveness probe. A start is bounded by the
   backend's 120 s start timeout, and a sandbox that never ends by itself by the
   `maxLifetimeSeconds` ceiling.
@@ -852,8 +854,8 @@ uptimeMs }` (`runId` is the sandbox id). `reason` is derived from the call
   sweep and _before_ the port opens, the daemon probes whether a guest could
   actually reach `FIRECRACKER_RUNNER_PLATFORM_URL` through the freshly-applied
   nft policy (`runner/net-probe.ts`) — a namespaced guest-path probe plus a
-  forward-path reachability check. The silent DNAT drop that once cost hours
-  of `tcpdump` becomes a one-line boot diagnostic. The verdict is reported
+  forward-path reachability check. A silent DNAT drop becomes a one-line boot
+  diagnostic. The verdict is reported
   verbatim on `GET /v1/health` as `platformReachable` / `guestPathVerified`
   (the platform surfaces it in the module health check). `FIRECRACKER_NET_VERIFY`
   decides severity: `warn` (default) logs a proven drop and boots anyway;
@@ -927,7 +929,7 @@ there.
 | `FIRECRACKER_JAILER_BIN`         | `jailer`                         | jailer binary — must come from the SAME release as `FIRECRACKER_BIN`                                                                                |
 | `FIRECRACKER_JAIL_UID_BASE`      | `200000`                         | per-VM uid/gid = base + subnet index; range must be unallocated and must not intersect 61184–65535 (min 1000)                                       |
 | `FIRECRACKER_JAIL_CGROUPS`       | `on`                             | cgroup-v2 `memory.max`/`pids.max`/`cpu.max` per VM (cpu quota ∝ vCPUs); `off` keeps the jail, drops the bounds (hosts without cgroup-v2 delegation) |
-| `FIRECRACKER_CREDENTIAL_BROKER`  | `mmds`                           | how the sandbox's secrets reach the guest: `mmds` (in-memory MMDS store, off the config drive) or `config-drive` (pre-MMDS behavior, escape hatch)  |
+| `FIRECRACKER_CREDENTIAL_BROKER`  | `mmds`                           | how the sandbox's secrets reach the guest: `mmds` (in-memory MMDS store, off the config drive) or `config-drive` (on the drive, escape hatch)       |
 | `FIRECRACKER_MMDS_MAX_BYTES`     | `16777216`                       | ceiling on the brokered credential payload; above the 50 KiB Firecracker default the VMM store limit is raised, above THIS the start fails          |
 | `FIRECRACKER_KERNEL_PATH`        | `./data/firecracker/vmlinux`     | guest kernel                                                                                                                                        |
 | `FIRECRACKER_ROOTFS_PATH`        | `./data/firecracker/rootfs.ext4` | shared read-only rootfs                                                                                                                             |
@@ -972,6 +974,8 @@ Files under `apps/api/src/modules/firecracker/`:
 | `remote-sandbox-backend.ts`                  | `RemoteFirecrackerSandboxBackend` — the `SandboxBackend` client   |
 | `control-forwarder.ts`                       | Platform loopback forwarder: control URL → daemon relay           |
 | `orchestrator.ts`                            | `FirecrackerOrchestrator` — the daemon's in-process engine        |
+| `jail.ts`                                    | Jailer launch: chroot, per-VM uid, cgroup bounds                  |
+| `credential-split.ts`                        | Splits the sidecar env between the config drive and MMDS          |
 | `host-net.ts` / `subnet.ts` / `vm-config.ts` | Host TAP/nftables, /30 allocator, VM + guest config               |
 | `guest/`                                     | In-guest supervisor, init, runner-exec wrapper, wire types        |
 | `runner/protocol.ts`                         | Frozen wire schemas + route map (shared both sides)               |
@@ -986,7 +990,7 @@ Files under `apps/api/src/modules/firecracker/`:
 | `scripts/`                                   | Kernel/rootfs build (`Dockerfile.rootfs`, `build-*.sh`)           |
 | `scripts/dev/`                               | Lima dev VM + smoke suite                                         |
 
-## Known limitations (V1)
+## Known limitations
 
 - **Boot latency**: VM boot + sidecar cold start on every sandbox; no
   snapshot support yet (Firecracker snapshots are the planned optimization).

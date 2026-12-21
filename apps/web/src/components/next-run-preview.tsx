@@ -14,7 +14,6 @@ interface NextRunPreviewProps {
   next_run_at: string;
   /** The schedule's zone, named next to the time. */
   timezone: string;
-  className?: string;
 }
 
 export function NextRunPreview({
@@ -23,12 +22,11 @@ export function NextRunPreview({
   schedule_name,
   next_run_at,
   timezone,
-  className,
 }: NextRunPreviewProps) {
   const { t } = useTranslation(["agents"]);
 
   return (
-    <div className={`flex items-center gap-2 px-3 py-2 text-sm opacity-50 ${className ?? ""}`}>
+    <div className="flex items-center gap-2 px-3 py-2 text-sm opacity-50">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {runNumber === null ? (
           <Skeleton className="h-4 w-10 shrink-0" />

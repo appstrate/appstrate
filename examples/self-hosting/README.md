@@ -313,8 +313,8 @@ between the migrations and the start; their release notes say so.
 
 ### Upgrading across a release with data scripts
 
-The upgrade floor is `v1.0.0-beta.75` with its data scripts run: older databases
-go through that release first. Read the `Operators` section of the release in
+The upgrade floor is `v1.0.0-beta.75` with its data scripts run: an older
+database goes through `v1.0.0-beta.74`, then `v1.0.0-beta.75`, first. Read the `Operators` section of the release in
 `CHANGELOG.md` (for the release in progress, `[Unreleased]`) and
 `scripts/migration/README.md` before pulling the image: they give each script's
 order (before the migrations with the new image, or after them and before the
@@ -431,7 +431,7 @@ Full guide, recipes, and pitfalls: [`AUTH_MODES.md`](./AUTH_MODES.md).
 Appstrate needs at least one LLM provider to run agents. Configure it via the `SYSTEM_PROVIDER_KEYS` environment variable:
 
 ```bash
-SYSTEM_PROVIDER_KEYS='[{"id":"anthropic","label":"Anthropic","api":"anthropic-messages","baseUrl":"https://api.anthropic.com","apiKey":"sk-ant-...","models":[{"modelId":"claude-sonnet-4-6","label":"Claude Sonnet 4.6","isDefault":true}]}]'
+SYSTEM_PROVIDER_KEYS='[{"id":"anthropic","label":"Anthropic","providerId":"anthropic","apiKey":"sk-ant-...","models":[{"modelId":"claude-sonnet-4-6","label":"Claude Sonnet 4.6","isDefault":true}]}]'
 ```
 
 ## Data Persistence

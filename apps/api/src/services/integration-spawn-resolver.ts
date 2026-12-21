@@ -34,7 +34,9 @@ import {
 import type { AfpsHttpDelivery as ConnectAfpsHttpDelivery } from "@appstrate/connect";
 import {
   displayAccountId,
+  connectToolName,
   getAppstrateConnectMeta,
+  getConnectToolNames,
   getIntegrationSourceKind,
   getLocalServer,
   getRemoteSource,
@@ -360,10 +362,8 @@ async function resolveOne(
   // per-run `manifestCache`, which `resolveRunIntegrationVersions` seeds at
   // kickoff with the manifest AT the version the
   // `dependencies.integrations.<id>` pin resolved to (published / system /
-  // draft-override). So this read honors the pin transparently; only when no
-  // entry was seeded (soft-resolved or non-run callers) does it fall back to
-  // `packages.draft_manifest`. An unsatisfiable integration pin already failed
-  // the run loud upstream, before we get here.
+  // draft-override). So this read honors the pin transparently. An unsatisfiable
+  // integration pin already failed the run loud upstream, before we get here.
   const res = await fetchIntegrationManifest(integrationId, manifestCache);
   if (!res.ok) {
     switch (res.failure.kind) {
@@ -389,6 +389,11 @@ async function resolveOne(
     }
   }
   const manifest = res.manifest;
+  // The kickoff resolved no version of it: a package the organization cannot use.
+  if (!frozenVersion) {
+    logger.warn("integration has no frozen version; skipping", { integrationId });
+    return drop("not_found", "the run resolved no version of it");
+  }
 
   // Resolve the EFFECTIVE tool selection: the agent's explicit selection wins
   // (including `[]` "zero tools" and `"*"` wildcard); only an unspecified
@@ -413,11 +418,18 @@ async function resolveOne(
     });
     return drop("not_active");
   }
+  const remote = getRemoteSource(manifest);
+  if (remote?.transport === "sse") {
+    return drop(
+      "remote_source_invalid",
+      "its server uses the SSE transport; only Streamable HTTP is supported",
+    );
+  }
   // `[]`: the cascade bound none on purpose — the run starts without it, tools or none.
   if (verdict === "unbound") return drop("unbound");
 
   // (c) Resolve connections + build spawnEnv from delivery.env mappings
-  // AND httpDeliveryAuths from delivery.http.
+  // AND httpDelivery from delivery.http.
   //
   // Note: bundle bytes are NOT inlined into the spec — the sidecar fetches
   // them via `GET /internal/integration-bundle/...` at boot because base64
@@ -474,8 +486,8 @@ async function resolveOne(
 
   // ── Resolve the sidecar server spec from the AFPS `source`
   // discriminant. ──
-  //   - remote → Streamable HTTP MCP (`{ url, transport }`; spawn-mode is
-  //              selected by `spec.sourceKind`, not `server.type`).
+  //   - remote → Streamable HTTP MCP (`{ url }`; spawn-mode is selected by
+  //              `spec.sourceKind`, not `server.type`).
   //   - local  → the server is declared inline on the integration itself
   //              (`source.server`) and its payload ships in the integration's own
   //              archive: `{ type, entry_point }` plus the integration id (and the
@@ -490,24 +502,17 @@ async function resolveOne(
         entry_point?: string;
         url?: string;
         platformEndpoint?: true;
-        transport?: "streamable-http" | "sse";
         version?: string;
       }
     | undefined;
   let perConnectionRemoteUrl = false;
   if (isRemoteHttp && isRuntimeBoundIntegration(manifest)) {
-    // Served by the platform's run MCP server (Streamable HTTP): the spec
-    // carries the marker in place of the declared URL, and the sidecar resolves
-    // the endpoint against the platform API it already trusts.
-    serverSpec = { platformEndpoint: true, transport: "streamable-http" };
+    // Its tools are the run's own, served in-process: the spec carries the
+    // marker in place of the declared URL.
+    serverSpec = { platformEndpoint: true };
   } else if (isRemoteHttp) {
-    const remote = getRemoteSource(manifest);
     if (!remote) {
-      // One reason covers both halves because `getRemoteSource` validates both
-      // and reports neither: `source.remote` is unusable when `url` is not a
-      // string OR `transport` is outside AFPS §7.1's enum. Naming only the url
-      // — as this did while the helper accepted any string transport — sends an
-      // author to inspect a url that is fine.
+      // `getRemoteSource` validates both fields and reports neither.
       logger.warn("remote-source integration has an unusable source.remote; skipping", {
         integrationId,
         detail: 'requires a string `url` and `transport` of "streamable-http" | "sse"',
@@ -524,18 +529,10 @@ async function resolveOne(
       const refusal = await remoteUrlRefusal(integrationId, remote.url, "declared");
       if (refusal !== null) throw new Error(refusal);
     }
-    // AFPS §7.1 — `transport` is `"streamable-http" | "sse"`, forwarded
-    // verbatim. There is nothing to narrow and nothing to default:
-    // `getRemoteSource` returns the union or null, and null already skipped
-    // this integration above.
-    //
     // `server.type` is intentionally omitted — a remote spec is recognised by
     // `spec.sourceKind === "remote"`. Carrying `"http"` here would collide
     // with the AFPS `mcpServerTypeEnum` (`node|python|binary|uv`).
-    serverSpec = {
-      ...(perConnectionRemoteUrl ? {} : { url: remote.url }),
-      transport: remote.transport,
-    };
+    serverSpec = perConnectionRemoteUrl ? {} : { url: remote.url };
   } else if (sourceKind === "local") {
     const localServer = getLocalServer(manifest);
     // The runtime this server actually spawns under: the Appstrate `_meta`
@@ -548,10 +545,6 @@ async function resolveOne(
         integrationId,
       });
       return drop("local_server_not_runnable");
-    }
-    if (!frozenVersion) {
-      logger.warn("local-source integration has no frozen version; skipping", { integrationId });
-      return drop("local_server_not_runnable", "no frozen version for the local integration");
     }
     serverSpec = {
       type: effectiveType,
@@ -632,30 +625,24 @@ async function resolveOne(
   );
   // Past the bound a spec carries, a gated tool cannot be checked: it is withheld instead.
   const uncheckable = gatedNames.slice(OBSERVED_TOOLS_MAX_COUNT);
-  // The tools a spec exposes. A connection's login primitive is its auth's, never the agent's.
+  // The tools a spec exposes. A login tool is its auth's, never the agent's.
   // Blocked by the space, not hidden by the manifest: the sidecar reports them as such.
   // The `api_call` tools are removed above, never sent.
   const blockedTools = policy.blocks.filter((name) => !platformTools.has(name));
   const blockedSurface = blockedTools.length > 0 ? { blockedTools } : {};
   const fingerprintSurface =
     Object.keys(approvedToolFingerprints).length > 0 ? { approvedToolFingerprints } : {};
-  const toolSurface = (loginToolName: string | undefined) => {
-    const hiddenTools = [...new Set([...(manifest.hidden_tools ?? []), ...uncheckable])];
-    if (wildcardSelection && !closedWildcard) {
-      if (loginToolName && !hiddenTools.includes(loginToolName)) hiddenTools.push(loginToolName);
-      return {
-        ...(hiddenTools.length > 0 ? { hiddenTools } : {}),
-        ...blockedSurface,
-        ...fingerprintSurface,
-      };
-    }
-    const toolAllowlist = namedSelection.filter((t) => t !== loginToolName);
-    return {
-      toolAllowlist,
-      ...(hiddenTools.length > 0 ? { hiddenTools } : {}),
-      ...blockedSurface,
-      ...fingerprintSurface,
-    };
+  const loginTools = getConnectToolNames(manifest);
+  const hiddenTools = [
+    ...new Set([...(manifest.hidden_tools ?? []), ...uncheckable, ...loginTools]),
+  ];
+  const toolSurface = {
+    ...(wildcardSelection && !closedWildcard
+      ? {}
+      : { toolAllowlist: namedSelection.filter((name) => !loginTools.includes(name)) }),
+    ...(hiddenTools.length > 0 ? { hiddenTools } : {}),
+    ...blockedSurface,
+    ...fingerprintSurface,
   };
 
   // AFPS §7.2 — an unauthenticated integration binds no connection: one spec, nothing injected.
@@ -665,7 +652,7 @@ async function resolveOne(
       specs: [
         {
           ...specBase(serverSpec),
-          ...toolSurface(undefined),
+          ...toolSurface,
           spawnEnv: serverEnv,
         } satisfies IntegrationSpawnSpec,
       ],
@@ -712,13 +699,11 @@ async function resolveOne(
           accountId: displayAccountId(pick.accountId),
         },
         ...(apiCalls.length > 0 ? { apiCalls } : {}),
-        ...toolSurface(deliveries.connectLogin?.toolName),
+        ...toolSurface,
         // `delivery.env` wins over the server's literal `mcp_config.env`.
         spawnEnv: { ...serverEnv, ...deliveries.spawnEnv },
         // Remote HTTP injects its own token.
-        ...(deliveries.httpDeliveryAuths && !isRemoteHttp
-          ? { httpDeliveryAuths: deliveries.httpDeliveryAuths }
-          : {}),
+        ...(deliveries.httpDelivery && !isRemoteHttp ? { httpDelivery: true as const } : {}),
         ...(deliveries.connectLogin ? { connectLogin: deliveries.connectLogin } : {}),
         ...(deliveries.fileMounts && Object.keys(deliveries.fileMounts).length > 0
           ? { fileMounts: deliveries.fileMounts }
@@ -761,7 +746,6 @@ function serverWire(
     ...(server.version ? { version: server.version } : {}),
     ...(server.url ? { url: server.url } : {}),
     ...(server.platformEndpoint ? { platformEndpoint: true } : {}),
-    ...(server.transport ? { transport: server.transport } : {}),
   };
 }
 
@@ -799,7 +783,8 @@ interface ResolvedDeliveries {
   /** The connection's variables (AFPS §7.12): `resolveOne` renders its remote URL from them. */
   variables: ConnectionVariables;
   spawnEnv: Record<string, string>;
-  httpDeliveryAuths?: NonNullable<IntegrationSpawnSpec["httpDeliveryAuths"]>;
+  /** The credential is injected over http; `resolveOne` copies it onto the spawn spec. */
+  httpDelivery?: true;
   /**
    * AFPS §7.6 — materialised `delivery.files.<path>` entries. Each
    * value's `{$credential.<field>}` template is rendered against the
@@ -870,17 +855,12 @@ async function resolveDeliveries(
   // persisted (NON-injectable `inputs`). The sidecar mints the session at
   // boot by running the integration's login tool with the decrypted secret.
   //
-  // AFPS: the orchestrated-tool name + run policy live under
-  // `connect._meta["dev.appstrate/connect"]` (`tool`, `run_at`, `reauth_on`,
-  // `produces`); `connect.tool` itself is just the spec marker object.
+  // The run policy (`run_at`, `reauth_on`, `produces`) lives under
+  // `connect._meta["dev.appstrate/connect"]`.
   const httpDecl0 = auth.delivery?.http;
   const connectMeta = getAppstrateConnectMeta(auth.connect);
-  if (
-    auth.type === "custom" &&
-    auth.connect?.tool !== undefined &&
-    connectMeta?.tool &&
-    connectMeta.run_at === "run-start"
-  ) {
+  const loginToolName = connectToolName(auth);
+  if (auth.type === "custom" && loginToolName && connectMeta?.run_at === "run-start") {
     if (!httpDecl0) {
       // A run-start connect.tool auth without delivery.http has nothing to
       // inject the captured session into — the manifest is mis-declared.
@@ -904,42 +884,21 @@ async function resolveDeliveries(
       });
       return null;
     }
-    // Placeholder MITM entry so the sidecar creates the per-integration
-    // credentials source + listener. The real session header is installed at
-    // boot by `runConnectLogin` (`source.setSessionOutputs`). The value is
-    // intentionally empty at rest — no live session exists yet.
-    const placeholderPlan = resolveAfpsHttpDelivery(
-      auth.type,
-      {},
-      httpDecl0 as ConnectAfpsHttpDelivery,
-      variables,
-    ) ?? {
-      headerName: "",
-      headerPrefix: "",
-      value: "",
-      allowServerOverride: false,
-    };
     // A connect auth's entries carry no credential field, only variables (AFPS §7.9).
     const authorizedUris = renderAuthAuthorizedUris(auth, {}, variables);
     const loginEgress =
       getIntegrationSourceKind(manifest) === "local"
         ? runnerEgressFor(auth, authorizedUris)
         : undefined;
-    const httpDeliveryAuths: NonNullable<IntegrationSpawnSpec["httpDeliveryAuths"]> = {
-      [row.authKey]: {
-        ...placeholderPlan,
-        authType: auth.type,
-        authorizedUris: [...authorizedUris],
-        expiresAtEpochMs: null,
-      },
-    };
     return {
       authKey: row.authKey,
       variables,
       spawnEnv: {},
-      httpDeliveryAuths,
+      // No live session exists yet: `runConnectLogin` installs it at boot
+      // (`source.setSessionOutputs`) on the source this flag has the sidecar create.
+      httpDelivery: true,
       connectLogin: {
-        toolName: connectMeta.tool,
+        toolName: loginToolName,
         ...(connectMeta.produces ? { produces: connectMeta.produces } : {}),
         authKey: row.authKey,
         authType: auth.type,
@@ -961,7 +920,7 @@ async function resolveDeliveries(
 
   const renderedUris = renderAuthAuthorizedUris(auth, fields, variables);
   const spawnEnv: Record<string, string> = {};
-  const httpDeliveryAuths: NonNullable<IntegrationSpawnSpec["httpDeliveryAuths"]> = {};
+  let httpDelivery = false;
   const fileMounts: NonNullable<IntegrationSpawnSpec["fileMounts"]> = {};
   let resolvedAtLeastOne = false;
 
@@ -1084,12 +1043,7 @@ async function resolveDeliveries(
           },
         );
       }
-      httpDeliveryAuths[row.authKey] = {
-        ...plan,
-        authType: auth.type,
-        authorizedUris: [...renderedUris],
-        expiresAtEpochMs: row.expiresAt ? row.expiresAt.getTime() : null,
-      };
+      httpDelivery = true;
       resolvedAtLeastOne = true;
     }
   }
@@ -1107,7 +1061,7 @@ async function resolveDeliveries(
     authKey: row.authKey,
     variables,
     spawnEnv,
-    ...(Object.keys(httpDeliveryAuths).length > 0 ? { httpDeliveryAuths } : {}),
+    ...(httpDelivery ? { httpDelivery: true as const } : {}),
     ...(Object.keys(fileMounts).length > 0 ? { fileMounts } : {}),
     ...(egress ? { egress } : {}),
   };

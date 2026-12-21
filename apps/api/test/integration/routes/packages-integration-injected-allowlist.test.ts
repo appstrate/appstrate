@@ -5,8 +5,10 @@
  * writes an integration manifest refuses `allow_all_uris` or a host-unbounded `authorized_uris`
  * entry on it (`CONFIG_BY_TYPE.checkManifest`), and accepts an auth the proxy injects nothing for.
  * The same gate refuses an expression the platform does not evaluate, a `default_tools` entry the
- * platform can prove the integration does not expose (`findUnexposedDefaultTools`), and an
- * optional connection the manifest cannot honour (`findInvalidConnectionRequirement`).
+ * platform can prove the integration does not expose (`findUnexposedDefaultTools`), an
+ * optional connection the manifest cannot honour (`findInvalidConnectionRequirement`), an unknown
+ * `_meta["dev.appstrate/connect"]` key (`findInvalidConnectMeta`) and the SSE transport
+ * (`findUnsupportedRemoteTransport`).
  */
 
 import { etagVersion, ifMatch } from "../../helpers/etag.ts";
@@ -18,9 +20,11 @@ import { truncateAll, db } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { packages, packageVersions } from "@appstrate/db/schema";
 import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
+import type { IntegrationManifest } from "@appstrate/core/integration";
 import { asRecord } from "@appstrate/core/safe-json";
 import {
   apiIntegrationManifest,
+  connectToolBlock,
   envDelivery,
   localIntegrationManifest,
   remoteIntegrationManifest,
@@ -276,4 +280,72 @@ describe("an optional connection the manifest cannot honour", () => {
     );
     expect((await create(remote)).status).toBe(201);
   });
+});
+
+describe("a manifest the platform reads but no longer lets be written", () => {
+  const auths = { api: { type: "api_key" as const } };
+  const sse = remoteIntegrationManifest({ name: ID, auths, transport: "sse" });
+  const login = (connect: Record<string, unknown>) =>
+    localIntegrationManifest({
+      name: ID,
+      auths: { session: { type: "custom", delivery: envDelivery({ TOKEN: "token" }), connect } },
+    });
+  const known = connectToolBlock({ tool: "login", produces: ["token"] });
+  const misspelt = { tool: {}, _meta: { "dev.appstrate/connect": { outputs: ["token"] } } };
+  const cases: [string, IntegrationManifest, string, IntegrationManifest][] = [
+    [
+      "the SSE transport",
+      sse,
+      "manifest.source.remote.transport",
+      remoteIntegrationManifest({ name: ID, auths }),
+    ],
+    [
+      "an unknown connect _meta key",
+      login(misspelt),
+      "manifest.auths.session.connect._meta.dev.appstrate/connect",
+      login(known),
+    ],
+  ];
+
+  for (const [what, refused, field, accepted] of cases) {
+    const wire = (m: IntegrationManifest) => m as unknown as Record<string, unknown>;
+
+    it(`refuses ${what} at create, draft save and publish, and still reads a published one`, async () => {
+      await expectRefused(await create(wire(refused)), field);
+      expect(await db.select({ id: packages.id }).from(packages)).toEqual([]);
+
+      const created = await create(wire(accepted));
+      expect(created.status).toBe(201);
+      const patched = await app.request(`/api/packages/integrations/${ID}`, {
+        method: "PATCH",
+        headers: authHeaders(ctx, {
+          "Content-Type": "application/json",
+          ...ifMatch(etagVersion(created)),
+        }),
+        body: JSON.stringify({ manifest: refused }),
+      });
+      await expectRefused(patched, field);
+
+      await db
+        .update(packages)
+        .set({ draftManifest: { ...wire(refused), version: "1.1.0" } })
+        .where(eq(packages.id, ID));
+      const published = await app.request(`/api/packages/integrations/${ID}/versions`, {
+        method: "POST",
+        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+        body: "{}",
+      });
+      await expectRefused(published, field);
+
+      await db
+        .update(packageVersions)
+        .set({ manifest: wire(refused) })
+        .where(eq(packageVersions.packageId, ID));
+      const read = await app.request(`/api/integrations/${ID}`, { headers: authHeaders(ctx) });
+      expect(read.status).toBe(200);
+      const { manifest: stored } = (await read.json()) as { manifest: IntegrationManifest };
+      expect(stored.source).toEqual(refused.source);
+      expect(stored.auths).toEqual(refused.auths);
+    });
+  }
 });

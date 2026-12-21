@@ -17,12 +17,12 @@ import { ApiError } from "@appstrate/core/api-errors";
  */
 export function problemJson(c: Context, err: ApiError): Response {
   const requestId = (c.get("requestId") as string | undefined) ?? "unknown";
-  const headers: Record<string, string> = {
+  const headers = new Headers({
     "content-type": "application/problem+json",
     "request-id": requestId,
-  };
-  if (err.retryAfter !== undefined) headers["retry-after"] = String(err.retryAfter);
-  if (err.headers) Object.assign(headers, err.headers);
+  });
+  if (err.retryAfter !== undefined) headers.set("retry-after", String(err.retryAfter));
+  for (const [name, value] of Object.entries(err.headers ?? {})) headers.set(name, value);
   return new Response(JSON.stringify(err.toProblemDetail(requestId)), {
     status: err.status,
     headers,

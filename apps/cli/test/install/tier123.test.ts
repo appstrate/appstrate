@@ -413,7 +413,7 @@ describe("parseMigrationRefusalDataScripts", () => {
       for (const message of raisedMessages(sql)) {
         if (!/scripts\/migration\/[\w.-]+\.ts/.test(message)) continue;
         const scripts = parseMigrationRefusalDataScripts(`PostgresError: ${message}\n`);
-        // Either this release's image runs the script, or the refusal names the tag that does.
+        // Either the refusal names the applying release's script, or the tag that holds it.
         if (scripts === null) expect(message).toMatch(/from the release tag v\d/);
         else recognised.push(`${file}: ${scripts.join(", ")}`);
       }
@@ -431,7 +431,7 @@ describe("parseMigrationRefusalDataScripts", () => {
  */
 async function mkDockerShim(
   dir: string,
-  opts: { container?: string; logsStderr?: string; stopExit?: number },
+  opts: { container?: string; logsStderr?: string; stopExit?: number; scriptMissing?: boolean },
 ): Promise<void> {
   await mkShim(
     dir,
@@ -447,6 +447,7 @@ case "$*" in
 ${opts.logsStderr ?? ""}
 EOF
     ;;
+  "compose --project-name appstrate-x run --rm --no-deps -T appstrate test -f "*) exit ${opts.scriptMissing ? 1 : 0} ;;
   "compose --project-name appstrate-x stop appstrate") exit ${opts.stopExit ?? 0} ;;
   *) echo "unexpected docker call: $*" >&2; exit 64 ;;
 esac
@@ -470,7 +471,15 @@ describe("migrationRefusalDataScripts", () => {
       "compose --project-name appstrate-x ps --all --quiet migrate",
       "inspect --format {{.State.StartedAt}} c0ffee",
       "logs --since 2026-12-19T23:03:36.602854073Z c0ffee",
+      "compose --project-name appstrate-x run --rm --no-deps -T appstrate test -f scripts/migration/0073-org-tool-approvals.ts",
     ]);
+  });
+
+  it("answers null when the new image does not carry the script the refusal names", async () => {
+    if (platform() === "win32") return;
+    const shimDir = join(workDir, "shim-script-missing");
+    await mkDockerShim(shimDir, { container: "c0ffee", logsStderr: refusal, scriptMissing: true });
+    expect(await migrationRefusalDataScripts(workDir, "appstrate-x")).toBeNull();
   });
 
   it("answers null when the last run failed on something else", async () => {

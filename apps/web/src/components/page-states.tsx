@@ -132,17 +132,15 @@ export function NoMatchState({
   message,
   onReset,
   resetLabel,
-  compact = true,
 }: {
   message: string;
   onReset?: () => void;
   /** The button's words; « Tout effacer » unless the way out is not a filter reset. */
   resetLabel?: string;
-  compact?: boolean;
 }) {
   const { t } = useTranslation("common");
   return (
-    <EmptyState message={message} icon={SearchX} compact={compact}>
+    <EmptyState message={message} icon={SearchX} compact>
       {onReset && (
         <Button variant="outline" size="sm" onClick={onReset}>
           {resetLabel ?? t("toolbar.clearAll")}

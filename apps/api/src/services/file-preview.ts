@@ -28,7 +28,6 @@
  */
 
 import { signKeyringToken, verifyKeyringToken } from "@appstrate/afps-shared/signed-token";
-import { normalizeMime } from "@appstrate/core/mime";
 
 /** Preview capability lifetime — deliberately short (a render link, not a session). */
 export const PREVIEW_TOKEN_TTL_SECONDS = 300;
@@ -95,16 +94,6 @@ export function verifyPreviewToken(
   if (typeof payload.d !== "string" || !payload.d) return null;
   if (typeof payload.o !== "string" || !payload.o) return null;
   return payload;
-}
-
-/**
- * Is `mime` an HTML document? Tolerates a parameterized value
- * (`text/html; charset=utf-8`) — only the type/subtype matters for the preview
- * gate. Retained as a focused, tested utility; the DTO and route classify via
- * `previewKind` (`@appstrate/core/mime`), of which HTML is one kind.
- */
-export function isHtmlMime(mime: string): boolean {
-  return normalizeMime(mime) === "text/html";
 }
 
 /**

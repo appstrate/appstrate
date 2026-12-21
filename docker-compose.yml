@@ -241,18 +241,14 @@ services:
   # To enable:
   #   1. Uncomment this service.
   #   2. On the `appstrate` service: remove the `/var/run/docker.sock` volume
-  #      mount and the `DOCKER_SOCKET=/var/run/docker.sock` env line, then add
-  #      `- DOCKER_HOST=tcp://appstrate-docker-proxy:2375` and a
-  #      `appstrate-docker-proxy: { condition: service_started }` entry under
-  #      `depends_on`.
+  #      mount, set the env line to
+  #      `- DOCKER_SOCKET=http://appstrate-docker-proxy:2375` (`DOCKER_SOCKET`
+  #      takes a socket path or an `http(s)://` URL; `DOCKER_HOST` is not read),
+  #      and add an `appstrate-docker-proxy: { condition: service_started }`
+  #      entry under `depends_on`.
   #
-  # RESIDUAL: the proxy speaks the Docker API over TCP (:2375, on the internal
-  # `appstrate-data` network — never publish it). The platform's Docker client
-  # in this image talks to a UNIX socket path (`DOCKER_SOCKET`); a `tcp://`
-  # `DOCKER_HOST` is only honoured by a platform build whose client supports it.
-  # Verify your image supports TCP `DOCKER_HOST` before switching, otherwise
-  # runs will fail to reach the daemon. Until then the direct mount is the
-  # working default.
+  # The proxy speaks the Docker API over TCP (:2375, on the internal
+  # `appstrate-data` network — never publish it).
   #
   # appstrate-docker-proxy:
   #   image: tecnativa/docker-socket-proxy:0.3.0@sha256:9e4b9e7517a6b660f2cc903a19b257b1852d5b3344794e3ea334ff00ae677ac2
@@ -320,11 +316,8 @@ services:
       # Sandbox network ceiling (`open` | `closed`); the schema owns the default.
       - SANDBOX_EGRESS
       - DOCKER_SOCKET=/var/run/docker.sock
-      # PLATFORM_API_URL intentionally omitted: left unset, the platform
-      # auto-detects its Docker network and builds the sidecar-facing URL
-      # from the effective container hostname. Forwarding `${PLATFORM_API_URL:-}`
-      # injects an empty string, which bypasses the auto-detection path.
-      # Set it only if you need to point sidecars at a different host.
+      # How sidecars reach the platform. Unset: the platform detects its Docker network.
+      - PLATFORM_API_URL
       - SIDECAR_IMAGE=ghcr.io/appstrate/appstrate-sidecar:${APPSTRATE_VERSION:-1.0.0-beta.77}
       # Runner images forwarded to the sidecar (SIDECAR_OPERATOR_ENV_KEYS) so
       # it spawns integration runners from GHCR instead of bare `:latest` tags
@@ -349,6 +342,8 @@ services:
       - EGRESS_ALLOW_INTERNAL_HOSTS
       # Integration OAuth clients: `off` = always DCR, never a client metadata document.
       - INTEGRATION_OAUTH_CIMD
+      - INTEGRATION_REFRESH_MAX_FAILURES
+      - INTEGRATION_REFRESH_GRACE_SECONDS
       - OIDC_INSTANCE_CLIENTS
       # ── Social login (optional) ──
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
@@ -401,6 +396,7 @@ services:
       - REMOTE_RUN_REPLAY_WINDOW_SECONDS
       - REMOTE_RUN_BUFFER_FLUSH_MS
       - REMOTE_RUN_EVENT_LIMITS=${REMOTE_RUN_EVENT_LIMITS:-{}}
+      - WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS
       # ── Run liveness watchdog (optional, ratio: stall ≥ 3 × heartbeat) ──
       # Defaults live in `packages/env` — passthrough means an unset host
       # env falls back to the Zod schema's single source of truth.
@@ -419,6 +415,8 @@ services:
       # ── Run limits (optional; validated by apps/api/src/services/run-limits.ts) ──
       - PLATFORM_RUN_LIMITS=${PLATFORM_RUN_LIMITS:-{}}
       - INLINE_RUN_LIMITS=${INLINE_RUN_LIMITS:-{}}
+      - LLM_PROXY_LIMITS=${LLM_PROXY_LIMITS:-{}}
+      - CREDENTIAL_PROXY_LIMITS=${CREDENTIAL_PROXY_LIMITS:-{}}
       # ── Misc ──
       - API_BODY_LIMIT_BYTES
       - S3_PUBLIC_ENDPOINT=${S3_PUBLIC_ENDPOINT:-}
@@ -465,9 +463,7 @@ services:
       # restrict the API surface — the only real mitigation is to front the
       # socket with a filtering proxy that whitelists the verbs the platform
       # needs. See the commented `appstrate-docker-proxy` service below and the
-      # switch instructions there. This direct mount remains the default only
-      # because the switch requires a platform build whose Docker client can
-      # target a TCP `DOCKER_HOST` (see residual note on the proxy service).
+      # switch instructions there.
       - /var/run/docker.sock:/var/run/docker.sock:ro
     # Intentionally inherit the image's /health readiness probe. A Compose-level
     # probe on `/` would mask a degraded agent runtime as container-healthy.

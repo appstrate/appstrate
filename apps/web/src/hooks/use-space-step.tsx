@@ -17,7 +17,6 @@ export interface SpaceStepRequest {
   ownerSpaceId?: string | null;
   excluded?: StepExcluded;
   hints?: Readonly<Record<string, string>>;
-  destructive?: boolean;
   /** A Promise keeps the step open and pending until it settles; a rejection leaves it open. */
   onPick: (spaceId: string) => void | Promise<void>;
 }
@@ -43,7 +42,6 @@ export function useSpaceStep(): {
       ownerSpaceId={request.ownerSpaceId}
       excluded={request.excluded}
       hints={request.hints}
-      destructive={request.destructive}
       pending={pending}
       onClose={() => setRequest(null)}
       onConfirm={(spaceId) =>

@@ -134,7 +134,7 @@ describe("resolveSmtpForClient", () => {
       .update(spaceSmtpConfigs)
       .set({ passEncrypted: `v1:retired-unknown-kid:${Buffer.alloc(64).toString("base64")}` })
       .where(eq(spaceSmtpConfigs.spaceId, spaceId));
-    await invalidateSmtpCache(spaceId);
+    invalidateSmtpCache(spaceId);
     await expect(resolveSmtpForClient(client)).rejects.toMatchObject({
       status: 503,
       code: "encryption_key_unavailable",

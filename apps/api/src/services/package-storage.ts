@@ -185,7 +185,7 @@ interface AgentPackageResult {
   /**
    * Parsed in-memory bundle — shared with `prompt-builder.ts` so the
    * platform system prompt derives skills, integrations, and schemas
-   * from the SAME source the runner-pi container will load.
+   * from the SAME source the run loop will load.
    */
   bundle: Bundle;
 }

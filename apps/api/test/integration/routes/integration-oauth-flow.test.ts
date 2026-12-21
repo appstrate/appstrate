@@ -41,7 +41,7 @@ import {
 import {
   auditEvents,
   packages,
-  packageVersions,
+  packageDistTags,
   spacePackages,
   integrationConnections,
   integrationOauthClients,
@@ -383,11 +383,8 @@ describe("integration OAuth2 flow (conformant provider)", () => {
       { tokenEndpointAuthMethod: "client_secret_post" },
       { clientId: "cid", clientSecret: "shh" },
     );
-    const version = await seedPublishedVersion(INTEGRATION, "1.0.0");
-    await db
-      .update(packageVersions)
-      .set({ yanked: true })
-      .where(eq(packageVersions.id, version.id));
+    await seedPublishedVersion(INTEGRATION, "1.0.0");
+    await db.delete(packageDistTags).where(eq(packageDistTags.packageId, INTEGRATION));
 
     const res = await app.request(
       `/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/connect/oauth2`,

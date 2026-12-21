@@ -15,12 +15,12 @@ import { listPiModels } from "@appstrate/runner-pi/pi-model";
 import { modelProviderCredentials, type ModelConfigProvidedBy } from "@appstrate/db/schema";
 import type { OrgModelInfo } from "@appstrate/shared-types";
 import {
-  createOrgModel,
   listOrgModels,
   loadModel,
   loadRunModel,
   requireBoundModel,
 } from "../../../src/services/org-models.ts";
+import { createOrgModel } from "../../helpers/run-connection-fixtures.ts";
 import {
   connectionFitsConfig,
   rankCandidates,

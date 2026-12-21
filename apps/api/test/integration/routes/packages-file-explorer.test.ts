@@ -309,7 +309,7 @@ describe("package file explorer", () => {
       );
     });
 
-    it("gives an EXACT, non-yanked version pin no fresh window — it would outlive a permission revocation", async () => {
+    it("gives an EXACT version pin no fresh window — it would outlive a permission revocation", async () => {
       // Any `max-age` lets the browser serve these RBAC-gated, tenant-scoped
       // bytes with zero server contact, so a revoked `<type>:read`, a removed
       // member or an uninstalled package would keep being answered from cache.
@@ -341,30 +341,6 @@ describe("package file explorer", () => {
       const { res } = await listFiles(ctx, id, "?version=%5E1.0.0");
       expect(res.status).toBe(200);
       expect(res.headers.get("Cache-Control")).toBe("private, no-cache");
-    });
-
-    it("never caches a yanked version at all, and flags it with X-Yanked", async () => {
-      await db
-        .update(packageVersions)
-        .set({ yanked: true, yankedReason: "bad release" })
-        .where(eq(packageVersions.packageId, id));
-
-      const { res } = await listFiles(ctx, id, "?version=1.0.0");
-      expect(res.status).toBe(200);
-      // A cached copy could never learn it had been withdrawn.
-      expect(res.headers.get("Cache-Control")).toBe("private, no-cache");
-      expect(res.headers.get("X-Yanked")).toBe("true");
-
-      const content = await fetchContent(ctx, id, "prompt.md", "&version=1.0.0");
-      expect(content.status).toBe(200);
-      expect(content.headers.get("X-Yanked")).toBe("true");
-    });
-
-    it("omits X-Yanked on a healthy version and on the draft", async () => {
-      const { res } = await listFiles(ctx, id, "?version=1.0.0");
-      expect(res.headers.get("X-Yanked")).toBeNull();
-      const draft = await listFiles(ctx, id);
-      expect(draft.res.headers.get("X-Yanked")).toBeNull();
     });
 
     it("404s an unknown version", async () => {

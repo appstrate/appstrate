@@ -6,8 +6,7 @@ import claudeCodeModule from "../../src/index.ts";
 
 describe("claude-code OAuth config", () => {
   it("matches the config pi-ai logs in with", async () => {
-    expect(claudeCodeModule.modelProviders?.()[0]?.oauth).toEqual(
-      await piAiOAuthConfig("anthropic.js", "SCOPES"),
-    );
+    const oauth: unknown = claudeCodeModule.modelProviders?.()[0]?.oauth;
+    expect(oauth).toEqual(await piAiOAuthConfig("anthropic.js"));
   });
 });

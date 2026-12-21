@@ -38,11 +38,9 @@ function validate(args: {
 }
 
 describe("codex offline credential validation", () => {
-  it("validates offline via validateCredential and declares NO buildInferenceProbe", () => {
+  it("validates offline via validateCredential", () => {
     expect(codex?.modelDiscovery?.mode).toBe("static");
     expect(codex?.hooks?.validateCredential).toBeFunction();
-    // The forging probe machinery is deleted.
-    expect((codex?.hooks as Record<string, unknown>).buildInferenceProbe).toBeUndefined();
   });
 
   it("accepts a structurally valid, unexpired Codex JWT", () => {

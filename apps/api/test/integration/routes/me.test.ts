@@ -59,7 +59,7 @@ import {
 import { eq } from "drizzle-orm";
 import { encryptCredentials } from "@appstrate/connect";
 
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { recordToolSnapshot } from "../../../src/services/integration-tool-snapshots.ts";
 import { readToolSnapshots } from "../../../src/services/integration-tool-snapshot-reads.ts";
 import { integrationToolApprovals, integrationToolBlocks } from "@appstrate/db/schema";
@@ -477,6 +477,42 @@ describe("Me API (/api/me)", () => {
         ["@ctx/local-mcp", "local", true],
         ["@ctx/remote-mcp", "remote", true],
       ]);
+    });
+
+    it("reads an integration's version and default tools off its published manifest, not its draft", async () => {
+      const manifest = (version: string, defaultTools: string[]) => ({
+        ...localIntegrationManifest({
+          name: "@ctx/ahead",
+          version,
+          auths: { google: { type: "api_key" } },
+        }),
+        default_tools: defaultTools,
+      });
+      await seedPackage({
+        id: "@ctx/ahead",
+        orgId: ctx.orgId,
+        type: "integration",
+        source: "local",
+        draftManifest: manifest("2.0.0", ["search", "draft_only"]),
+      });
+      await seedPublishedVersion("@ctx/ahead", "1.0.0", {
+        manifest: manifest("1.0.0", ["search"]),
+      });
+      await seedConnectionFor({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        integrationId: "@ctx/ahead",
+        userId: ctx.user.id,
+      });
+      await seedSpacePackage(ctx.defaultSpaceId, "@ctx/ahead");
+
+      const res = await app.request("/api/me/context", { headers: authHeaders(ctx) });
+      expect(res.status).toBe(200);
+      const { connections } = (await res.json()) as {
+        connections: { version?: string; default_tools?: unknown }[];
+      };
+      expect(connections).toHaveLength(1);
+      expect(connections[0]).toMatchObject({ version: "1.0.0", default_tools: ["search"] });
     });
 
     it("keeps a team-shared organization connection in its owner's personal context alone", async () => {
@@ -1874,7 +1910,7 @@ describe("Me API (/api/me)", () => {
       );
     });
 
-    it("PUT …/access: the body is the whole access; the axis stands alone and clears the shares; the old axis door is gone", async () => {
+    it("PUT …/access: the body is the whole access; the axis stands alone and clears the shares", async () => {
       const ctx = await createTestContext({ orgSlug: "meaccess-org" });
       const spaceB = await seedSpace({ orgId: ctx.orgId, name: "Bravo" });
       const id = await seedConnectionFor({
@@ -1884,8 +1920,8 @@ describe("Me API (/api/me)", () => {
         integrationId: "@meaccess/gmail",
         userId: ctx.user.id,
       });
-      const put = (body: unknown, path = "access") =>
-        app.request(`/api/me/connections/${id}/${path}`, {
+      const put = (body: unknown) =>
+        app.request(`/api/me/connections/${id}/access`, {
           method: "PUT",
           headers: { Cookie: ctx.cookie, "Content-Type": "application/json" },
           body: JSON.stringify(body),
@@ -1960,10 +1996,6 @@ describe("Me API (/api/me)", () => {
       expect(where("integration.connection.access_changed")).toEqual([null, null, null]);
       expect(where("integration.connection.space_left")).toEqual([spaceB.id]);
       expect(where("integration.connection.share_added")).toEqual([]);
-
-      const retired = await put({ all_team_spaces: true }, "shares");
-      expect(retired.status).toBeGreaterThanOrEqual(400);
-      expect(await sharesOf(id)).toEqual([ctx.defaultSpaceId]);
     });
 
     it("lets the owner rename an org-scoped connection and share it, without a space header", async () => {

@@ -201,7 +201,7 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
   // org must resolve to the row of the space named in the path, never
   // the other one. Discriminated on `modelId` (a scalar) and `generation` (a
   // JSONB object) so a leak is caught on both kinds of column the resolver
-  // projects — the same coverage the retired per-space `config` object gave.
+  // projects.
   it("scopes to the requested space — no cross-space leakage", async () => {
     await seedPackage({
       orgId: ctx.orgId,

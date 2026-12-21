@@ -100,7 +100,7 @@ describe("integration boot — concurrent preparation, ordered registration", ()
       platform.fetchFn,
     );
     try {
-      expect(result.report.ok).toBe(true);
+      expect(result.failed).toEqual([]);
       expect(result.spawned.map((entry) => entry.integrationId)).toEqual(ids);
     } finally {
       await result.shutdown();
@@ -122,7 +122,7 @@ describe("integration boot — concurrent preparation, ordered registration", ()
       platform.fetchFn,
     );
     try {
-      expect(result.report.ok).toBe(true);
+      expect(result.failed).toEqual([]);
       expect(result.spawned).toHaveLength(ids.length);
       expect(platform.maxInFlight()).toBe(BOOT_CONCURRENCY);
     } finally {
@@ -151,19 +151,12 @@ describe("integration boot — concurrent preparation, ordered registration", ()
     const result = await boot([first, second], platform.fetchFn);
     try {
       expect(order).toEqual(["@other/drive", "@scope/drive"]);
-      expect(result.report.ok).toBe(true);
+      expect(result.failed).toEqual([]);
       expect(result.tools.map((tool) => tool.descriptor.name)).toEqual([
         "scope_drive__echo",
         "scope_drive_2__echo",
       ]);
       expect(result.spawned.map((entry) => entry.integrationId)).toEqual([
-        "@scope/drive",
-        "@other/drive",
-      ]);
-      const ready = result.report.breadcrumbs
-        .map((crumb) => crumb.message)
-        .filter((message) => message.endsWith(" · ready"));
-      expect(ready.map((message) => message.split(" ")[0])).toEqual([
         "@scope/drive",
         "@other/drive",
       ]);

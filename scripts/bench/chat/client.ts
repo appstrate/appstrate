@@ -2,12 +2,18 @@
 
 /**
  * The bench's user: signs up, creates an organization, and sends chat turns
- * exactly as the SPA does — `POST /api/orgs/:orgId/chat` with the conversation's UIMessage
- * history, the session cookie and the org/space headers — then reads the AI SDK
- * UI message stream and timestamps what a user would see.
+ * exactly as the SPA does — `POST /api/orgs/:orgId/chat` with the new message and
+ * the session cookie, answered `202` — then follows the conversation's live
+ * transcript (`GET /api/realtime/transcript`) and timestamps what a user would see.
  */
 
-import { lines } from "./lines.ts";
+import { realtimeTranscriptUrl } from "@appstrate/core/realtime-url";
+import { parseSseFrames, parseSseJsonData } from "@appstrate/core/sse";
+import {
+  publicTranscriptEntrySchema,
+  transcriptDeltaSchema,
+  transcriptPartialSchema,
+} from "@appstrate/core/transcript";
 
 const now = () => performance.timeOrigin + performance.now();
 
@@ -69,25 +75,19 @@ export async function seedUser(origin: string): Promise<BenchUser> {
   return { cookie, orgId, orgSlug, spaceId: space.id };
 }
 
-export interface UiMessage {
-  id: string;
-  role: "user" | "assistant";
-  parts: Record<string, unknown>[];
-}
-
 export interface TurnTimings {
   /** Absolute send time, bench clock. */
   sentAt: number;
   /** 0 when no response came back at all. */
   status: number;
   /** All `*Ms` below: ms after `sentAt`, or null when the event never came. */
+  /** The `202`: the message is stored and the turn runs. */
   headersMs: number | null;
-  startMs: number | null;
   firstReasoningMs: number | null;
   firstTextMs: number | null;
   /** First thing a user can see move: reasoning or text. */
   firstVisibleMs: number | null;
-  finishMs: number | null;
+  /** The turn's last entry (`turn_end`) arrived. */
   endMs: number | null;
   reasoningChars: number;
   textChars: number;
@@ -99,104 +99,114 @@ export function newSessionId(): string {
   return `chs_${crypto.randomUUID().replace(/-/g, "")}`;
 }
 
-export function userMessage(text: string): UiMessage {
-  return { id: crypto.randomUUID().slice(0, 16), role: "user", parts: [{ type: "text", text }] };
-}
-
-/** Sends one turn and reads its stream to the end; every failure is recorded in `error`, never thrown. */
+/**
+ * Sends one turn and follows the transcript to its `turn_end`; every failure is recorded in
+ * `error`, never thrown.
+ */
 export async function sendTurn(
   origin: string,
   user: BenchUser,
   sessionId: string,
-  history: UiMessage[],
+  text: string,
   extraBody: Record<string, unknown>,
-): Promise<{ timings: TurnTimings; assistant: UiMessage | null }> {
+): Promise<TurnTimings> {
   const sentAt = now();
   const since = () => now() - sentAt;
   const t: TurnTimings = {
     sentAt,
     status: 0,
     headersMs: null,
-    startMs: null,
     firstReasoningMs: null,
     firstTextMs: null,
     firstVisibleMs: null,
-    finishMs: null,
     endMs: null,
     reasoningChars: 0,
     textChars: 0,
     toolCalls: 0,
     error: null,
   };
-  let messageId: string | null = null;
-  let text = "";
+  const seen = (type: string) => {
+    if (type !== "reasoning" && type !== "text") return;
+    const at = since();
+    if (type === "reasoning") t.firstReasoningMs ??= at;
+    else t.firstTextMs ??= at;
+    t.firstVisibleMs ??= at;
+  };
+  const abort = new AbortController();
+  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(TURN_TIMEOUT_MS)]);
   try {
-    const res = await fetch(`${origin}/api/orgs/${user.orgId}/chat`, {
+    const sent = await fetch(`${origin}/api/orgs/${user.orgId}/chat`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         cookie: user.cookie,
         origin,
-        "x-org-id": user.orgId,
         "x-chat-locale": "fr",
       },
       body: JSON.stringify({
         id: sessionId,
-        messages: history,
+        message: { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] },
         spaceId: user.spaceId,
         ...extraBody,
       }),
-      signal: AbortSignal.timeout(TURN_TIMEOUT_MS),
+      signal,
     });
-    t.status = res.status;
+    t.status = sent.status;
     t.headersMs = since();
-    if (!res.ok || !res.body) throw new Error(`${res.status} ${(await res.text()).slice(0, 300)}`);
+    if (!sent.ok) throw new Error(`${sent.status} ${(await sent.text()).slice(0, 300)}`);
+    const accepted = (await sent.json()) as { turn_id: string; user_entry_id: string };
 
-    for await (const line of lines(res.body)) {
-      if (!line.startsWith("data:")) continue;
-      const data = line.slice(5).trim();
-      if (data === "[DONE]") continue;
-      let event: { type?: string; delta?: string; messageId?: string; errorText?: string };
-      try {
-        event = JSON.parse(data);
-      } catch {
-        continue;
+    const stream = await expectOk(
+      await fetch(
+        origin +
+          realtimeTranscriptUrl({
+            chatSessionId: sessionId,
+            orgId: user.orgId,
+            after: accepted.user_entry_id,
+          }),
+        { headers: { cookie: user.cookie }, signal },
+      ),
+      "transcript stream",
+    );
+    if (!stream.body) throw new Error("the transcript stream has no body");
+
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let ended = false;
+    for await (const chunk of stream.body) {
+      const parsed = parseSseFrames(decoder.decode(chunk, { stream: true }), buffer);
+      buffer = parsed.buffer;
+      for (const { event, data } of parsed.frames) {
+        if (event === "partial") {
+          const { parts } = transcriptPartialSchema.parse(parseSseJsonData(data));
+          for (const part of parts) if (part.content) seen(part.type);
+        } else if (event === "delta") {
+          seen(transcriptDeltaSchema.parse(parseSseJsonData(data)).type);
+        } else if (event === "entry") {
+          const entry = publicTranscriptEntrySchema.parse(parseSseJsonData(data));
+          if (entry.turn_id !== accepted.turn_id) continue;
+          if (entry.kind === "message" && entry.role === "assistant") {
+            for (const part of entry.parts) {
+              seen(part.type);
+              if (part.type === "tool_call") t.toolCalls++;
+              else if (part.type === "text") t.textChars += part.content.length;
+              else t.reasoningChars += part.content.length;
+            }
+          } else if (entry.kind === "step" && entry.type === "turn_end") {
+            ended = true;
+            if (entry.data?.finish_reason === "error") t.error = "the turn ended in error";
+          }
+        }
       }
-      const at = since();
-      switch (event.type) {
-        case "start":
-          t.startMs ??= at;
-          messageId = event.messageId ?? messageId;
-          break;
-        case "reasoning-delta":
-          t.firstReasoningMs ??= at;
-          t.firstVisibleMs ??= at;
-          t.reasoningChars += event.delta?.length ?? 0;
-          break;
-        case "text-delta":
-          t.firstTextMs ??= at;
-          t.firstVisibleMs ??= at;
-          t.textChars += event.delta?.length ?? 0;
-          text += event.delta ?? "";
-          break;
-        case "tool-input-start":
-          t.toolCalls++;
-          break;
-        case "finish":
-          t.finishMs ??= at;
-          break;
-        case "error":
-          t.error = event.errorText ?? "stream error";
-          break;
-      }
+      if (ended) break;
     }
+    if (!ended) throw new Error("the transcript stream closed before the turn ended");
   } catch (err) {
     t.error = err instanceof Error ? err.message : String(err);
+  } finally {
+    // The conversation's stream never ends by itself.
+    abort.abort();
   }
   t.endMs = since();
-  const assistant: UiMessage | null =
-    !t.error && messageId && text
-      ? { id: messageId, role: "assistant", parts: [{ type: "text", text }] }
-      : null;
-  return { timings: t, assistant };
+  return t;
 }

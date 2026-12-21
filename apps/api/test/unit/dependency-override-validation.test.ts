@@ -60,7 +60,7 @@ describe("isValidDependencyOverride", () => {
     //   2. `pickVersion` → `resolveVersionString("")` reaches its step-3
     //      range branch, since `semver.validRange("")` is the truthy `"*"`.
     //   3. `semver.maxSatisfying(versions, "")` returns the highest
-    //      non-yanked published version — byte-identical to passing `"*"`,
+    //      published version — byte-identical to passing `"*"`,
     //      which this file already accepts as valid above.
     //
     // So `""` is MEANINGFUL ("any published version"), never a silent skip,

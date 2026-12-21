@@ -3,16 +3,10 @@
 /**
  * The stop button, end to end on the server side.
  *
- * `stop-registry.test.ts` proves the registry aborts the controller it was
- * handed. Nothing proved the JOIN: that `POST /api/orgs/:orgId/chat/sessions/:id/stop`
- * resolves the session's `active_stream_id` and hands THAT id to the registry.
- * The two halves can each be perfect while the route stops nothing — the
- * client gets its 204, the spinner clears, and generation runs on, billing
- * tokens (the #1170 regression). No test posted this route.
- *
- * The registry is used for real here rather than injected: it is process-local
- * module state, and the whole point is that the route reaches the same
- * instance the streaming producer registered into.
+ * `POST /api/orgs/:orgId/chat/sessions/:id/stop` resolves the session's `active_stream_id` and
+ * requests the stop of THAT turn, on the replica generating it: here when this process does,
+ * over the platform's cancel channel otherwise. A route that stops nothing still answers 204, and
+ * generation runs on, billing tokens.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
@@ -24,7 +18,8 @@ import {
   type TestContext,
 } from "../../../apps/api/test/helpers/auth.ts";
 import { setActiveStream } from "../src/turn-claim.ts";
-import { registerStopController, unregisterStopController } from "../src/stop-registry.ts";
+import { trackTurn } from "../../../apps/api/src/services/run-tracker.ts";
+import { getPubSub } from "../../../apps/api/src/infra/index.ts";
 
 import { NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
 
@@ -32,7 +27,7 @@ const app = getTestApp();
 
 describe("POST /api/orgs/:orgId/chat/sessions/:id/stop", () => {
   let ctx: TestContext;
-  const registered: string[] = [];
+  const registered: (() => void)[] = [];
 
   beforeEach(async () => {
     await truncateAll();
@@ -40,8 +35,8 @@ describe("POST /api/orgs/:orgId/chat/sessions/:id/stop", () => {
   });
 
   afterEach(() => {
-    // The registry is module state, not DB state — `truncateAll` cannot reach it.
-    for (const id of registered.splice(0)) unregisterStopController(id);
+    // The registry is process state, not DB state — `truncateAll` cannot reach it.
+    for (const unregister of registered.splice(0)) unregister();
   });
 
   async function createSession(): Promise<string> {
@@ -62,8 +57,7 @@ describe("POST /api/orgs/:orgId/chat/sessions/:id/stop", () => {
     const sessionId = await createSession();
     const streamId = `stream_${sessionId}`;
     const controller = new AbortController();
-    registerStopController(streamId, controller);
-    registered.push(streamId);
+    registered.push(trackTurn(streamId, controller));
     await setActiveStream(sessionId, streamId, UNLIMITED_SCOPE, NO_SKILL_STATUS);
     return { sessionId, controller };
   }
@@ -94,6 +88,20 @@ describe("POST /api/orgs/:orgId/chat/sessions/:id/stop", () => {
     // that reached the registry by any other route (e.g. the session id, or
     // "whatever is live") would take this one down too.
     expect(b.controller.signal.aborted).toBe(false);
+  });
+
+  it("publishes the stop of a turn another replica generates", async () => {
+    const sessionId = await createSession();
+    await setActiveStream(sessionId, "stream_elsewhere", UNLIMITED_SCOPE, NO_SKILL_STATUS);
+    const { promise: published, resolve } = Promise.withResolvers<string>();
+    const pubsub = await getPubSub();
+    await pubsub.subscribe("runs:cancel", resolve);
+    try {
+      expect((await stop(sessionId)).status).toBe(204);
+      expect(await published).toBe("stream_elsewhere");
+    } finally {
+      await pubsub.unsubscribe("runs:cancel");
+    }
   });
 
   it("is a quiet no-op on a session with no turn in flight", async () => {

@@ -27,8 +27,11 @@ import {
 } from "../../helpers/seed.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
-import { createOrgModel, setDefaultModel } from "../../../src/services/org-models.ts";
-import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
+import { setDefaultModel } from "../../../src/services/org-models.ts";
+import {
+  createOrgModel,
+  waitForRunPipelineSettled,
+} from "../../helpers/run-connection-fixtures.ts";
 import { TEST_OAUTH_MODEL_ID, TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
 
 const app = getTestApp();
@@ -340,7 +343,6 @@ describe("Runs API", () => {
       expect(res.status).toBe(201);
       const body = (await res.json()) as {
         id?: string;
-        runId?: string;
         status?: string;
         agent_scope?: string | null;
         model_label?: string | null;
@@ -350,9 +352,7 @@ describe("Runs API", () => {
         sandbox_egress?: string | null;
       };
       // The trigger response is the bare Run DTO (same shape as GET /runs/:id).
-      // The legacy `runId` alias was removed with the strict rule (#657).
       expect(body.id).toStartWith("run_");
-      expect(body.runId).toBeUndefined();
       expect(body.status).toBeString();
       expect(body.agent_scope).toContain("runorg");
       expect(body.model_label).toBe("Echo Default GPT");
@@ -434,6 +434,29 @@ describe("Runs API", () => {
       };
       expect(body.model_label).toBe("Echo Pinned GPT");
       expect(body.model_source).toBe("org");
+
+      await waitForRunPipelineSettled();
+    });
+
+    it("stores no sink secret nor expiry, and a boot deadline for the watchdog", async () => {
+      await seedRunnableAgent();
+      await setDefaultModel(ctx.orgId, await seedOrgModel("Echo Default GPT"));
+
+      const res = await app.request("/api/agents/@runorg/echo-agent/run?version=draft", {
+        method: "POST",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ input: {} }),
+      });
+
+      expect(res.status).toBe(201);
+      const { id } = (await res.json()) as { id: string };
+      const [row] = await db.select().from(runs).where(eq(runs.id, id));
+      expect(row).toMatchObject({
+        runOrigin: "platform",
+        sinkSecretEncrypted: null,
+        sinkExpiresAt: null,
+        bootDeadlineAt: expect.any(Date),
+      });
 
       await waitForRunPipelineSettled();
     });
@@ -1235,10 +1258,6 @@ describe("Runs API", () => {
         spaceId: ctx.defaultSpaceId,
         userId: ctx.user.id,
         status: "running",
-        // synthesiseFinalize requires sink_secret_encrypted to be present —
-        // every real run created via run-pipeline gets one at INSERT time.
-        sinkSecretEncrypted: "test-secret",
-        sinkExpiresAt: new Date(Date.now() + 3600_000),
       });
 
       const res = await app.request(`/api/runs/${run.id}/cancel`, {
@@ -1285,8 +1304,6 @@ describe("Runs API", () => {
         spaceId: ctx.defaultSpaceId,
         userId: ctx.user.id,
         status: "pending",
-        sinkSecretEncrypted: "test-secret",
-        sinkExpiresAt: new Date(Date.now() + 3600_000),
       });
 
       const res = await app.request(`/api/runs/${run.id}/cancel`, {
@@ -1339,8 +1356,6 @@ describe("Runs API", () => {
         spaceId: otherCtx.defaultSpaceId,
         userId: otherCtx.user.id,
         status: "running",
-        sinkSecretEncrypted: "test-secret",
-        sinkExpiresAt: new Date(Date.now() + 3600_000),
       });
 
       const res = await app.request(`/api/runs/${run.id}/cancel`, {

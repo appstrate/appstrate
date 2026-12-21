@@ -8,31 +8,7 @@
  * value at known JSON locations, never a blind replace.
  */
 
-import { MODEL_API_SHAPES, type ModelApiShape, type ModelSwap } from "./sidecar-types.ts";
-
-/**
- * pi-ai's vendor-neutral `pi-messages`: the alias client dialect, never a
- * vendor protocol a provider can declare.
- */
-export const ALIAS_CLIENT_API_SHAPE = "pi-messages" as const satisfies ModelApiShape;
-
-export function isAliasClientShape(shape: ModelApiShape): boolean {
-  return shape === ALIAS_CLIENT_API_SHAPE;
-}
-
-/**
- * A protocol an alias can be BACKED by: every vendor protocol (each carries the
- * model id in the request BODY) — i.e. every shape but the client dialect.
- */
-export type AliasBackingApiShape = Exclude<ModelApiShape, typeof ALIAS_CLIENT_API_SHAPE>;
-
-export function isAliasBackingShape(shape: ModelApiShape): shape is AliasBackingApiShape {
-  return !isAliasClientShape(shape);
-}
-
-/** Every {@link AliasBackingApiShape}: the vendor protocols a provider can declare. */
-export const ALIAS_BACKING_API_SHAPES: readonly AliasBackingApiShape[] =
-  MODEL_API_SHAPES.filter(isAliasBackingShape);
+import type { ModelSwap } from "./sidecar-types.ts";
 
 /**
  * Reason an aliased model fails its configuration invariants, or `null`:
@@ -41,8 +17,8 @@ export const ALIAS_BACKING_API_SHAPES: readonly AliasBackingApiShape[] =
  *   - `oauth_provider` — an oauth subscription run calls its upstream with the token
  *     alone, carrying no `modelSwap`, so an alias there could never be swapped.
  *
- * No shape rule: a backing's shape is its provider's, and provider registration
- * refuses the client dialect.
+ * No shape rule: a backing's shape is its provider's, and every `ModelApiShape`
+ * carries the model id in the request body.
  */
 export type AliasInvariantViolation = "missing_label" | "oauth_provider";
 
@@ -121,7 +97,7 @@ const ALIAS_UPSTREAM_ERROR_MESSAGE = "Upstream model error";
  *
  * 1. VENDOR IDENTITY — may the number be disclosed at all? A status normally
  *    describes the TRANSACTION, not the backing: every candidate backing
- *    ({@link AliasBackingApiShape} — `anthropic-messages`,
+ *    (`ModelApiShape` — `anthropic-messages`,
  *    `openai-completions`, `openai-responses`, `openai-codex-responses`,
  *    `mistral-conversations`) answers 429 when throttled and 400 on a bad
  *    request, so forwarding one costs no opacity. A status only SOME of them

@@ -39,12 +39,13 @@ import { spaces } from "@appstrate/db/schema";
 import { seedSpace } from "../../../apps/api/test/helpers/seed.ts";
 import { reachableSpace } from "./reachable-space.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
+import { TURN } from "./turn-fixture.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
 
 const ORIGIN = "http://localhost";
-const platformFetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+const platformFetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
   app.request(input instanceof URL ? input.toString() : input, init)) as typeof fetch;
 
 interface Caller {
@@ -108,7 +109,7 @@ async function handshake(caller: Caller, permissions: readonly string[]) {
     organization: inertTurnSpaces(caller.spaces),
     fileDelivery: { image: false, pdf: false },
     signal: new AbortController().signal,
-    turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0 },
+    turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0, turn: TURN },
     fetch: platformFetch,
   });
   try {

@@ -56,7 +56,7 @@ const app = getTestApp();
 
 async function stageUpload(
   scope: Scope,
-  createdBy: string | null,
+  createdBy: string,
   name: string,
   bytes: Uint8Array,
   mime = "text/plain",
@@ -93,8 +93,6 @@ async function seedRunRow(scope: Scope, userId: string): Promise<string> {
     userId,
     status: "running",
     runOrigin: "platform",
-    sinkSecretEncrypted: "test-sink-secret",
-    sinkExpiresAt: new Date(Date.now() + 3_600_000),
     startedAt: new Date(),
   });
   return id;

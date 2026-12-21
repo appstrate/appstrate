@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { requestScopeChange } from "../hooks/use-unsaved-changes";
-
+import { requestPersonaChange } from "../hooks/use-unsaved-changes";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -121,7 +120,7 @@ export function ViewAsDialog({ onClose, spaceId, preset }: ViewAsDialogProps) {
       // Committing a preview the user already left would persist it, with nothing to undo it.
       if (abandoned.current) return;
       setEntering(false);
-      requestScopeChange(() => {
+      requestPersonaChange(() => {
         enterViewAs(persona, orgs);
         close();
         // A persona is previewed in one space: open it.

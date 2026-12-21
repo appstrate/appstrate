@@ -9,7 +9,7 @@
  *
  * Locked here:
  *   - a gate rejection short-circuits to 402 with NO user message and NO usage
- *     row written (an ephemeral turn writes nothing at all);
+ *     row written;
  *   - the SUBSCRIPTION branch is gated too, reporting `subscription: true`. It
  *     used to skip admission entirely on the reasoning that it spends the
  *     user's own credential — but the turn is driven by the in-process Pi
@@ -41,6 +41,7 @@ import type { UsageRejection } from "@appstrate/core/module";
 import type { SubmittedMessage } from "../src/user-entry.ts";
 import { reachableSpace } from "./reachable-space.ts";
 import { transcriptService } from "./transcript-service.ts";
+import { subscriptionRequests } from "./subscription-requests.ts";
 
 // Boot the shared harness (DB migrations, auth, singletons). The handler is
 // invoked directly, but createTestContext needs the initialized platform.
@@ -115,6 +116,7 @@ function fakeDeps(o: DepsOverrides): ChatPlatformDeps {
       if (path === "/api/models") return Response.json(MODELS_PAYLOAD);
       return new Response("unexpected dispatch: " + path, { status: 500 });
     },
+    turnStop: { register: () => () => {}, request: () => {} },
     rateLimit: () => async (_c, next) => next(),
     publicOrigin: "http://localhost:3000",
     resolveChatModel:
@@ -156,8 +158,6 @@ describe("chat admission gate (handleChatStream)", () => {
       orgId: ctx.orgId,
       user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name ?? "U" },
       spaceId: ctx.defaultSpaceId,
-      // No `id` → ephemeral turn: `ensureSession` never runs, so a rejected turn
-      // is guaranteed to write ZERO rows (session AND message).
       body: { id: GATE_SESSION, message: userTurn("u1", "hello") },
     });
     const res = await handleChatStream(
@@ -270,7 +270,6 @@ describe("chat admission gate (handleChatStream)", () => {
       {
         orgId: ctx.orgId,
         presetId: "sysmodel",
-        // Ephemeral turn (no session id in the body) → nothing to attribute.
         sessionId: GATE_SESSION,
         userId: ctx.user.id,
       },
@@ -306,6 +305,7 @@ describe("chat admission gate (handleChatStream)", () => {
             accessToken: "at-test",
             credentialId: "cred-test",
           },
+          requests: subscriptionRequests("at-test"),
         }),
         dispatchPaths,
       }),

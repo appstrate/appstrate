@@ -17,22 +17,10 @@ describe("claude-code module", () => {
     expect(cc?.baseUrlOverridable).toBe(false);
   });
 
-  it("declares NO oauthWireFormat — forging is removed platform-wide", () => {
-    // Real inference runs on the Pi engine (pi-ai emits the provider's
-    // subscription request shape, oauth beta header included); the sidecar /
-    // chat token resolution only swap the bearer — no anthropic-beta header
-    // is added or modified. There is no wire-format forge to declare.
-    const cc = claudeCodeModule.modelProviders?.()[0] as Record<string, unknown>;
-    expect(cc.oauthWireFormat).toBeUndefined();
-  });
-
   it("OAuth metadata points at platform.claude.com (canonical token host)", () => {
     const cc = claudeCodeModule.modelProviders?.()[0];
     expect(cc?.authMode).toBe("oauth2");
-    expect(cc?.oauth?.authorizationUrl).toBe("https://claude.ai/oauth/authorize");
-    expect(cc?.oauth?.tokenUrl).toBe("https://platform.claude.com/v1/oauth/token");
     expect(cc?.oauth?.refreshUrl).toBe("https://platform.claude.com/v1/oauth/token");
-    expect(cc?.oauth?.pkce).toBe("S256");
   });
 
   it("features one current model per family as a pinned array", () => {
@@ -57,10 +45,9 @@ describe("claude-code module", () => {
     // surfaces `email` / `subscriptionType`), not from a self-describing
     // access token. The only hook is `validateCredential` (OFFLINE
     // credential validation — no network) — covered by
-    // `inference-probe.test.ts`.
+    // `validate-credential.test.ts`.
     const cc = claudeCodeModule.modelProviders?.()[0];
     expect(cc?.hooks?.extractTokenIdentity).toBeUndefined();
     expect(cc?.hooks?.validateCredential).toBeFunction();
-    expect((cc?.hooks as Record<string, unknown>).buildInferenceProbe).toBeUndefined();
   });
 });

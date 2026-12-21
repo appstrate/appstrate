@@ -249,11 +249,11 @@ Two behaviors worth knowing:
 
 For each provider, register an OAuth app with Google or GitHub, then enter its credentials in the matching section.
 
-| Form field        | API field       | Notes                                                                                                                                             |
-| ----------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Client ID**     | `client_id`     | Required.                                                                                                                                         |
-| **Client Secret** | `client_secret` | Required on every save, because a save replaces the stored secret. It is never returned or displayed, so enter it again each time you save.       |
-| **Scopes**        | `scopes`        | Optional, space-separated in the form, up to 32 entries. Stored with the configuration; sign-ins currently request the provider's default scopes. |
+| Form field        | API field       | Notes                                                                                                                                       |
+| ----------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Client ID**     | `client_id`     | Required.                                                                                                                                   |
+| **Client Secret** | `client_secret` | Required on every save, because a save replaces the stored secret. It is never returned or displayed, so enter it again each time you save. |
+| **Scopes**        | `scopes`        | Optional, space-separated in the form, up to 32 entries. Requested in addition to the provider's default scopes (Preview).                  |
 
 Register this redirect URI at the provider, with your own `APP_URL`: `https://your-instance/api/auth/callback/google` or `https://your-instance/api/auth/callback/github`. It is the same URI for every space of the instance, so each tenant's app registers it.
 

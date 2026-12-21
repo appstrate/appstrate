@@ -25,15 +25,11 @@ function piConst(src: string, name: string): string {
   throw new Error(`unrecognised pi-ai expression for ${name}: ${expr}`);
 }
 
-/** pi-ai's OAuth config from `auth/oauth/<providerFile>`, shaped as `modelProviders()[].oauth`. */
-export async function piAiOAuthConfig(providerFile: string, scopeConst: string) {
+/** pi-ai's OAuth client and token endpoint from `auth/oauth/<providerFile>`, shaped as `modelProviders()[].oauth`. */
+export async function piAiOAuthConfig(providerFile: string) {
   const src = await Bun.file(join(PI_AI_DIR, "auth/oauth", providerFile)).text();
   return {
     clientId: piConst(src, "CLIENT_ID"),
-    authorizationUrl: piConst(src, "AUTHORIZE_URL"),
-    tokenUrl: piConst(src, "TOKEN_URL"),
     refreshUrl: piConst(src, "TOKEN_URL"),
-    scopes: piConst(src, scopeConst).split(" "),
-    pkce: "S256",
   };
 }

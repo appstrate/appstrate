@@ -2,12 +2,11 @@
 #
 # Appstrate MCP Runner — Bun
 #
-# The docker-mode runner for `server.type: "bun"` integrations (tier 3). The
-# integration runtime matches the run runtime: in process mode (tier 0-2) a
-# bun integration runs as a host `bun` subprocess via the process adapter; in
-# docker mode the docker adapter spawns one of these containers per bun
-# integration, exactly like the node/python/binary runners — keeping the
-# tier-3 isolation boundary (cap-drop, no socket, dedicated network).
+# The runner for `server.type: "bun"` integrations under the docker sandbox
+# backend: the docker adapter spawns one of these containers per bun
+# integration, exactly like the node/python/binary runners, with the same
+# isolation boundary (cap-drop, no socket, dedicated network). Inside a
+# Firecracker guest the process adapter runs the guest's own `bun` instead.
 #
 # Spawned by the sidecar (`sandbox/sidecar/integrations-boot.ts` →
 # `integration-runtime-adapter-docker.ts`): the sidecar `docker create`s

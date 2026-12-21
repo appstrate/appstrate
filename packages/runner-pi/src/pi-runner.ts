@@ -138,8 +138,6 @@ function prepareAnthropicThinkingBudgets(
   level: ModelReasoningLevel,
 ): PiThinkingBudgets | undefined {
   if (model.api !== "anthropic-messages") return undefined;
-  // The rule lives in core: the sidecar applies the identical one when it
-  // re-originates an aliased run, whose container never reaches this branch.
   return anthropicThinkingBudgets(level);
 }
 
@@ -962,7 +960,7 @@ export interface PromptableSession {
  *
  * Why here and not at finalize: the platform only discovers the missing
  * `output` when it validates the terminal `RunResult`
- * (`services/run-event-ingestion.ts`) — container gone, context destroyed, run
+ * (`services/run-event-ingestion.ts`) — session closed, context gone, run
  * fully paid for. The runner is the only place where the session is still
  * alive; the platform-side validation is unchanged and becomes the safety net.
  *

@@ -21,7 +21,6 @@ import {
   transcriptEntryEvent,
   transcriptStep,
 } from "@appstrate/afps-runtime/events";
-import { emitRuntimeReady } from "@appstrate/runner-pi";
 import {
   emptyRunResult,
   type RunResult,
@@ -183,7 +182,9 @@ describe("attachFinalizeTracker", () => {
 
   it("reports the CLI's own events as transcript entries under runner protocol 2", async () => {
     const sink = newSink();
-    await emitRuntimeReady(sink, "run_wire", { extensions: 1, bootDurationMs: 42.4 });
+    await sink.handle(
+      transcriptEntryEvent("run_wire", transcriptStep("log", "info", { message: "launched" })),
+    );
     await emitToolReports(sink, "run_wire", {
       reducedTools: [
         {
@@ -216,9 +217,9 @@ describe("attachFinalizeTracker", () => {
     // The entry rides under `data.entry`, its own `type` apart from the event's.
     expect(envelopes[0]!.data.entry).toEqual({
       kind: "step",
-      type: "runtime_ready",
+      type: "log",
       level: "info",
-      data: { extensions: 1, total_to_ready_ms: 42 },
+      data: { message: "launched" },
     });
     expect(envelopes[1]!.data.entry).toMatchObject({
       kind: "step",

@@ -19,6 +19,10 @@
  * `runWithSocialOverrideScope` (`lib/auth-pipeline.ts`): this hook sets it
  * after `await`s, where an `AsyncLocalStorage.enterWith` would be lost.
  *
+ * Scopes: the space's stored `scopes` replace `body.scopes` on the outbound
+ * leg, the only one that requests any. BA adds `body.scopes` to the provider's
+ * defaults, so a space extends what the sign-in needs and never narrows it.
+ *
  * Authority: the transaction's destination, the same one the realm resolver
  * and the sign-in audience check read (`analyzeOAuthCallbackURL`, see
  * `oauth-transaction-binding.ts`) — never a cookie the browser holds. A
@@ -60,7 +64,11 @@ import { logger } from "../../../lib/logger.ts";
 import { EncryptionKeyUnavailableError } from "../../../lib/stored-credential.ts";
 import { getClientCached, type OAuthClientRecord } from "./oauth-admin.ts";
 import { analyzeOAuthCallbackURL } from "./oauth-transaction-binding.ts";
-import { resolveSocialProviderForClient, socialProviderIdSchema } from "./social.ts";
+import {
+  resolveSocialProviderForClient,
+  socialProviderIdSchema,
+  type ResolvedSocialProvider,
+} from "./social.ts";
 
 const OUTBOUND_PATHS = new Set(["/sign-in/social", "/link-social"]);
 const CALLBACK_PATH = "/callback/:id";
@@ -82,7 +90,7 @@ async function spaceClientOf(callbackURL: string): Promise<OAuthClientRecord | n
 
 /**
  * Set the override for a transaction headed for `callbackURL` that names `provider`:
- * `"applied"` when it serves a space with creds for it, `"not_configured"` when that space has
+ * the space's config when it serves a space with creds for it, `"not_configured"` when that space has
  * none it can use for a provider BA registers, `"not_space"` when the transaction serves no space
  * or BA does not register the provider (the instance's creds, or BA's own refusal).
  */
@@ -90,7 +98,7 @@ async function applySpaceCreds(
   ctx: HookContext,
   callbackURL: string,
   provider: unknown,
-): Promise<"applied" | "not_configured" | "not_space"> {
+): Promise<ResolvedSocialProvider | "not_configured" | "not_space"> {
   const client = await spaceClientOf(callbackURL);
   if (!client || !ctx.context.socialProviders.some((p) => p.id === provider)) return "not_space";
   const parsed = socialProviderIdSchema.safeParse(provider);
@@ -119,17 +127,22 @@ async function applySpaceCreds(
   enterSocialOverride({
     [parsed.data]: { clientId: resolved.clientId, clientSecret: resolved.clientSecret },
   });
-  return "applied";
+  return resolved;
 }
 
-async function onOutbound(ctx: HookContext): Promise<void> {
+async function onOutbound(
+  ctx: HookContext,
+): Promise<{ context: { body: { scopes: string[] } } } | undefined> {
   const body = (ctx.body ?? {}) as { provider?: unknown; callbackURL?: unknown; idToken?: unknown };
   // Without a `callbackURL` BA heads the transaction for its base URL: a platform flow.
   if (body.idToken !== undefined || typeof body.callbackURL !== "string") return;
-  if ((await applySpaceCreds(ctx, body.callbackURL, body.provider)) === "not_configured") {
+  const applied = await applySpaceCreds(ctx, body.callbackURL, body.provider);
+  if (applied === "not_configured") {
     // `message` carries the code too: BA reads `.message` when it reports the error.
     throw new APIError("FORBIDDEN", { ...NOT_CONFIGURED, message: NOT_CONFIGURED.code });
   }
+  if (applied === "not_space" || !applied.scopes?.length) return;
+  return { context: { body: { scopes: applied.scopes } } };
 }
 
 /**
@@ -193,8 +206,8 @@ export function socialOverridePlugin() {
           matcher: (ctx: { path?: string }) =>
             !!ctx.path && (OUTBOUND_PATHS.has(ctx.path) || ctx.path === CALLBACK_PATH),
           handler: createAuthMiddleware(async (ctx) => {
-            if (ctx.path === CALLBACK_PATH) await onCallback(ctx);
-            else await onOutbound(ctx);
+            if (ctx.path !== CALLBACK_PATH) return onOutbound(ctx);
+            await onCallback(ctx);
           }),
         },
       ],

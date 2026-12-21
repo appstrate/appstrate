@@ -22,7 +22,6 @@
     "@appstrate/emails": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
-    "ioredis": "^6.1.1",
     "postgres": "^4.3.0",
     "stripe": "^23.2.0",
     "zod": "^4.6.7"

@@ -43,12 +43,9 @@ export const DEFAULT_SPACE_NAME = "Default";
 /**
  * `userId`'s personal space in `orgId`, created if it does not exist yet.
  *
- * READ BEFORE WRITE, deliberately — the `createDefaultSpace` shape. This runs
- * on every `GET /api/spaces` (the lazy repair of plan decision 4), where the
- * overwhelmingly common case is a space that already exists; an unconditional
- * upsert made a listing a WRITE, taking a row lock and burning an xid on every
- * dashboard poll. The fast path is one indexed lookup on `uq_spaces_org_owner`
- * and no write at all.
+ * READ BEFORE WRITE: a caller that may find the space already there (a repeated
+ * provision, a role set on it) costs one indexed lookup on `uq_spaces_org_owner`
+ * and no write.
  *
  * The upsert stays as the path that actually provisions, and it is what makes
  * the operation race-safe: the partial unique index is its conflict target, so

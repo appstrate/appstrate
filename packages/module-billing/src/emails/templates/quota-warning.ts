@@ -5,13 +5,13 @@ import { ctaButton, interpolate, wrapBillingLayout } from "../layout.ts";
 
 const strings = {
   fr: {
-    subject: "Vous avez utilise {usagePercent}\u00a0% de vos credits",
-    heading: "Quota de credits bientot atteint",
-    body: 'Vous avez utilise <strong style="color:#1a1a1a;">{creditsUsed}</strong> credits sur <strong style="color:#1a1a1a;">{creditQuota}</strong> disponibles pour votre plan <strong style="color:#1a1a1a;">{planName}</strong> (<strong style="color:#1a1a1a;">{usagePercent}\u00a0%</strong>).',
+    subject: "Vous avez utilisé {usagePercent}\u00a0% de vos crédits",
+    heading: "Quota de crédits bientôt atteint",
+    body: 'Vous avez utilisé <strong style="color:#1a1a1a;">{creditsUsed}</strong> crédits sur <strong style="color:#1a1a1a;">{creditQuota}</strong> disponibles pour votre plan <strong style="color:#1a1a1a;">{planName}</strong> (<strong style="color:#1a1a1a;">{usagePercent}\u00a0%</strong>).',
     details:
-      "Une fois votre quota atteint, vous ne pourrez plus executer d'agents jusqu'au prochain renouvellement.",
+      "Une fois votre quota atteint, vous ne pourrez plus exécuter d'agents jusqu'au prochain renouvellement.",
     button: "Upgrader mon plan",
-    footer: "Cet email est envoye automatiquement lorsque votre consommation depasse 80\u00a0%.",
+    footer: "Cet email est envoyé automatiquement lorsque votre consommation dépasse 80\u00a0%.",
   },
   en: {
     subject: "You've used {usagePercent}% of your credits",

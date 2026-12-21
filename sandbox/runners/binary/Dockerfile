@@ -28,7 +28,7 @@ LABEL org.opencontainers.image.title="Appstrate MCP Runner (Binary)" \
 #
 # Runner user pinned at UID 1001 (see bun runner Dockerfile for the
 # rationale) so the per-run shared workspace volume stays writable
-# across the agent + every runner sharing it.
+# across every runner sharing it.
 RUN apk add --no-cache ca-certificates libstdc++ libgcc && \
     addgroup -g 1001 runner && \
     adduser -D -u 1001 -G runner -s /bin/sh runner && \

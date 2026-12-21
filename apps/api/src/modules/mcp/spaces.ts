@@ -2,7 +2,7 @@
 
 /**
  * The spaces an MCP connection acts in: pinned (credential or URL) or org-wide,
- * one space entered per HTTP request. Design: `docs/plans/mcp-org-wide-spaces.md`.
+ * one space entered per HTTP request. Design: `docs/architecture/SPACES.md`.
  */
 
 import type { Context } from "hono";

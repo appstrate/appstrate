@@ -25,6 +25,7 @@ import {
   type BudgetLogger,
 } from "../src/run-budget.ts";
 import { withTurnBudgetNote } from "../src/pi-chat/mcp-tools.ts";
+import { TURN, blockText } from "./turn-fixture.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -69,7 +70,11 @@ describe("decideRunAndWaitBudget", () => {
   it("grants the derived budget on an ample turn, silently", () => {
     const { log, warnings } = captureLogger();
     const decision = decideRunAndWaitBudget(
-      { turnDeadlineAt: NOW + CHAT_TURN_DEADLINE_MS, now: () => NOW },
+      {
+        turnDeadlineAt: NOW + CHAT_TURN_DEADLINE_MS,
+        chatSessionId: TURN.chatSessionId,
+        now: () => NOW,
+      },
       log,
     );
     expect(decision).toEqual({
@@ -86,7 +91,7 @@ describe("decideRunAndWaitBudget", () => {
     const decision = decideRunAndWaitBudget(
       {
         turnDeadlineAt: NOW + 2 * 60_000 + CHAT_TURN_SAFETY_MARGIN_MS,
-        chatSessionId: "chs_1",
+        chatSessionId: TURN.chatSessionId,
         now: () => NOW,
       },
       log,
@@ -98,7 +103,10 @@ describe("decideRunAndWaitBudget", () => {
   it("refuses below the floor with an actionable, non-error payload", () => {
     const { log, warnings } = captureLogger();
     // The audited incident: 22 s left on the turn.
-    const decision = decideRunAndWaitBudget({ turnDeadlineAt: NOW + 22_000, now: () => NOW }, log);
+    const decision = decideRunAndWaitBudget(
+      { turnDeadlineAt: NOW + 22_000, chatSessionId: TURN.chatSessionId, now: () => NOW },
+      log,
+    );
     expect(decision.launch).toBe(false);
     if (decision.launch) throw new Error("unreachable");
     expect(decision.payload).toMatchObject({
@@ -148,7 +156,11 @@ describe("runAndWaitStepsWithinTurnBudget", () => {
       { kind: "agent", scope: "@acme", name: "writer" },
       {
         ...clientOpts,
-        budget: { turnDeadlineAt: NOW + CHAT_TURN_DEADLINE_MS, now: () => NOW },
+        budget: {
+          turnDeadlineAt: NOW + CHAT_TURN_DEADLINE_MS,
+          chatSessionId: TURN.chatSessionId,
+          now: () => NOW,
+        },
       },
       fakeSteps as never,
     )) {
@@ -171,7 +183,7 @@ describe("runAndWaitStepsWithinTurnBudget", () => {
       { kind: "agent", scope: "@acme", name: "writer" },
       {
         ...clientOpts,
-        budget: { turnDeadlineAt: NOW + 22_000, now: () => NOW },
+        budget: { turnDeadlineAt: NOW + 22_000, chatSessionId: TURN.chatSessionId, now: () => NOW },
       },
       fakeSteps as never,
     )) {
@@ -190,10 +202,10 @@ describe("runAndWaitStepsWithinTurnBudget", () => {
 
   it("refuses through the REAL run client too (fetch is never invoked)", async () => {
     const calls: string[] = [];
-    const fetchImpl: typeof fetch = async (input) => {
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0]): Promise<Response> => {
       calls.push(String(input));
       throw new Error("must not reach the platform");
-    };
+    }) as typeof fetch;
 
     const steps: RunAndWaitStep[] = [];
     for await (const step of runAndWaitStepsWithinTurnBudget(
@@ -202,7 +214,7 @@ describe("runAndWaitStepsWithinTurnBudget", () => {
         origin: "https://test.local",
         headers: {},
         fetch: fetchImpl,
-        budget: { turnDeadlineAt: NOW + 1_000, now: () => NOW },
+        budget: { turnDeadlineAt: NOW + 1_000, chatSessionId: TURN.chatSessionId, now: () => NOW },
       },
     )) {
       steps.push(step);
@@ -234,14 +246,14 @@ describe("turn budget shown to the model (A5)", () => {
   it("appends to the model channel of a Pi tool result, leaving `details` as-is", () => {
     const result = withTurnBudgetNote(
       { content: [{ type: "text", text: '{"id":"run_1"}' }], details: { id: "run_1" } },
-      { deadlineAt: NOW + 90_000, stepCount: () => 5, now: () => NOW },
+      { deadlineAt: NOW + 90_000, stepCount: () => 5, turn: TURN, now: () => NOW },
     );
 
     // The original model-visible payload is preserved; the note is appended.
     expect(result.content).toHaveLength(2);
     expect(result.content[0]).toEqual({ type: "text", text: '{"id":"run_1"}' });
-    expect(result.content[1]?.text).toContain("1m30s left");
-    expect(result.content[1]?.text).toContain(`step 5/${CHAT_MAX_STEPS}`);
+    expect(blockText(result.content[1])).toContain("1m30s left");
+    expect(blockText(result.content[1])).toContain(`step 5/${CHAT_MAX_STEPS}`);
     // `details` keeps the pre-note payload. That protects no UI: the UI parses
     // `content` — the very channel the note is appended to — and nothing
     // currently reads `details`.

@@ -8,7 +8,7 @@
  * `space_packages.proxy_id`, `package_schedules.proxy_id_override`, the `proxies:read|write|delete`
  * grants and the `url` of the proxy audit events. It refuses to boot while one is left (the `0075`
  * entry of `PENDING_DATA_SCRIPTS`, whose `RETIRED_RUN_PROXY_SELECTION` this script imports); the
- * follow-up release drops the table and the columns. Run with the release's image (or checkout):
+ * table and the columns are dropped with this script. Run with the release's image (or checkout):
  * the dry run first, also on the live previous release to choose the route; `--apply` after the
  * release's migrations, before it serves, with a `pg_dump` taken. Upgrade order and rollback:
  * scripts/migration/README.md, "0075".
@@ -30,7 +30,7 @@
  * and the `url` key from those audit events' `after`, each `WHERE` exactly the condition it
  * removes; then verifies nothing is left, or rolls back. It takes no input, so the unattended
  * `appstrate-data-scripts` service may run it. It touches no run (`runs.proxy_label` is history,
- * the follow-up release drops it), no `device_codes.scope` (an anonymous `/device/code` request
+ * dropped with this script), no `device_codes.scope` (an anonymous `/device/code` request
  * writes one at will, and the token exchange narrows it) and writes no `PROXY_URL`. Removing the
  * `url` key is the one rewrite of an audit event's `after` (drizzle `0046` rules it out otherwise):
  * the key held the proxy's URL as typed, credentials included, in clear.

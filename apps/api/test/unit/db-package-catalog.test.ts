@@ -16,15 +16,11 @@ import {
 } from "../../src/services/run-launcher/db-package-catalog.ts";
 import type { PackageCatalog } from "@appstrate/afps-runtime/bundle";
 
-const row = (version: string, integrity: string, yanked = false) => ({
-  version,
-  integrity,
-  yanked,
-});
+const row = (version: string, integrity: string) => ({ version, integrity });
 
 describe("pickVersion — 3-step resolution", () => {
-  it("resolves an exact version (yanked allowed on exact pin)", () => {
-    const r = pickVersion("1.0.0", [row("1.0.0", "sha256-a", true), row("1.1.0", "sha256-b")], []);
+  it("resolves an exact version", () => {
+    const r = pickVersion("1.0.0", [row("1.0.0", "sha256-a"), row("1.1.0", "sha256-b")], []);
     expect(r).toEqual({ version: "1.0.0", integrity: "sha256-a" });
   });
 
@@ -32,7 +28,7 @@ describe("pickVersion — 3-step resolution", () => {
     expect(pickVersion("9.9.9", [row("1.0.0", "sha256-a")], [])).toBeNull();
   });
 
-  it("resolves a dist-tag (excludes yanked)", () => {
+  it("resolves a dist-tag", () => {
     const r = pickVersion(
       "latest",
       [row("1.0.0", "sha256-a"), row("2.0.0", "sha256-b")],
@@ -41,28 +37,10 @@ describe("pickVersion — 3-step resolution", () => {
     expect(r).toEqual({ version: "2.0.0", integrity: "sha256-b" });
   });
 
-  it("ignores a dist-tag that points at a yanked version", () => {
-    const r = pickVersion(
-      "latest",
-      [
-        row("1.0.0", "sha256-a"),
-        row("2.0.0", "sha256-b", true), // yanked
-      ],
-      [{ tag: "latest", version: "2.0.0" }],
-    );
-    // Does NOT fall through to semver range — `latest` is not a range.
-    expect(r).toBeNull();
-  });
-
-  it("resolves a semver range (picks max satisfying, excludes yanked)", () => {
+  it("resolves a semver range (picks max satisfying)", () => {
     const r = pickVersion(
       "^1.0.0",
-      [
-        row("1.0.0", "sha256-a"),
-        row("1.5.0", "sha256-b"),
-        row("1.7.0", "sha256-c", true), // yanked — skipped
-        row("2.0.0", "sha256-d"),
-      ],
+      [row("1.0.0", "sha256-a"), row("1.5.0", "sha256-b"), row("2.0.0", "sha256-d")],
       [],
     );
     expect(r).toEqual({ version: "1.5.0", integrity: "sha256-b" });

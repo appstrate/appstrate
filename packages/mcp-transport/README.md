@@ -27,7 +27,7 @@ this package:
 ### Register tool definitions
 
 ```ts
-import { createInProcessPair } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 
 const pair = await createInProcessPair([
   {
@@ -117,8 +117,7 @@ debug, any other as a fault.
 
 The same server, in-process, with a v2 SDK `Client` connected to it on the
 `initialize` handshake over `InMemoryTransport.createLinkedPair()`: returns
-`{ client, close }`. Used for first-party tools where subprocess overhead is
-unjustifiable.
+`{ client, close }`. For tests, from `@appstrate/mcp-transport/testing`.
 
 ### `createMcpHttpClient(url, options?)`
 

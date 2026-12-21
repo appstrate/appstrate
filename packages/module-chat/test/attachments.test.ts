@@ -28,7 +28,7 @@ import { createUpload } from "../../../apps/api/src/services/uploads.ts";
 import { readChatAttachment, resolveChatAttachment } from "../../../apps/api/src/services/files.ts";
 import { userEntryOf, type SubmittedMessage } from "../src/user-entry.ts";
 import { userModelText } from "../src/pi-chat/transcript-session.ts";
-import { ensurePersonalSpaceFor } from "../../../apps/api/src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../../apps/api/test/helpers/personal-space.ts";
 
 // Boot the platform app once (registers routes, storage, DB) — this test drives
 // the services directly, so the handle itself is not referenced.

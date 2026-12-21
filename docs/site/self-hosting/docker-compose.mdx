@@ -101,15 +101,14 @@ The first start pulls the platform, the sidecar and the six MCP runner images. C
 
 The `appstrate` service gets its configuration from the `environment:` list of the Compose file, not from the whole `.env`. A variable that is not named there never reaches the container, whatever `.env` says.
 
-The root file and the three tier templates forward the variables most installs set: the `AUTH_*` closed-mode settings including `AUTH_BOOTSTRAP_TOKEN`, `EGRESS_ALLOW_INTERNAL_HOSTS`, SMTP, Google and GitHub sign-in, `PLATFORM_RUN_LIMITS` and `INLINE_RUN_LIMITS`, `PROXY_URL` and `MODEL_CATALOG_URL`. The two sets differ a little: only the root file forwards the `STRIPE_*` and `EE_*` variables of the commercial module, and only the tier templates forward `FIRECRACKER_RUNNER_URL`, `FIRECRACKER_RUNNER_TOKEN` and `FIRECRACKER_RUNNER_TLS_REQUIRED`. The current files also forward `INTEGRATION_OAUTH_CIMD` and the `MICROSOFT_*` sign-in variables.
+The root file and the three tier templates forward the variables most installs set: the `AUTH_*` closed-mode settings including `AUTH_BOOTSTRAP_TOKEN`, `EGRESS_ALLOW_INTERNAL_HOSTS`, SMTP, Google and GitHub sign-in, `PLATFORM_RUN_LIMITS` and `INLINE_RUN_LIMITS`, `PROXY_URL`, `MODEL_CATALOG_URL`, and the two proxy limits `LLM_PROXY_LIMITS` and `CREDENTIAL_PROXY_LIMITS` (Preview). The two sets differ a little: only the root file forwards the `STRIPE_*` and `EE_*` variables of the commercial module, and only the tier templates forward `FIRECRACKER_RUNNER_URL`, `FIRECRACKER_RUNNER_TOKEN` and `FIRECRACKER_RUNNER_TLS_REQUIRED`. The current files also forward `INTEGRATION_OAUTH_CIMD` and the `MICROSOFT_*` sign-in variables.
 
-Some variables are still not forwarded by the root file or by any file in `examples/self-hosting/`, for example `LLM_PROXY_LIMITS`, `CREDENTIAL_PROXY_LIMITS`, `FILE_MAX_BYTES` and `STORAGE_DELETION_WORKER_INTERVAL_MS`. Before relying on a variable, check that it appears under `appstrate.environment`. If it does not, add a bare `- NAME` line to pass it through from `.env`:
+Some variables are still not forwarded by the root file or by any file in `examples/self-hosting/`, for example `FILE_MAX_BYTES` and `STORAGE_DELETION_WORKER_INTERVAL_MS`. Before relying on a variable, check that it appears under `appstrate.environment`. If it does not, add a bare `- NAME` line to pass it through from `.env`:
 
 ```yaml
 services:
   appstrate:
     environment:
-      - LLM_PROXY_LIMITS
       - FILE_MAX_BYTES
 ```
 
@@ -117,10 +116,10 @@ A Compose file that predates 1.0.0-beta.65 forwards less. It does not pass `AUTH
 
 ## Pin a version
 
-Image tags are the release version without a leading `v`, for example `1.0.0-beta.68`. The Compose files default to the release they shipped with, and one variable moves every image together:
+Image tags are the release version without a leading `v`, for example `1.0.0-beta.77`. The Compose files default to the release they shipped with, and one variable moves every image together:
 
 ```bash
-echo "APPSTRATE_VERSION=1.0.0-beta.68" >> .env
+echo "APPSTRATE_VERSION=1.0.0-beta.77" >> .env
 ```
 
 `APPSTRATE_VERSION` is read by Compose, not by the application. It applies to `appstrate`, `appstrate-sidecar` and the six `appstrate-mcp-runner-*` images. Do not rely on `latest`: GHCR only publishes it for non-prerelease versions, and every release so far is a prerelease.

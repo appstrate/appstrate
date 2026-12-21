@@ -132,7 +132,7 @@ export function runWithSpan<T>(name: string, opts: TelemetrySpanOptions, fn: () 
 /**
  * The active span's context serialized as a W3C `traceparent`, or `undefined`
  * when no provider / no active span. Used to forward the in-process span as
- * the parent of a cross-process child (e.g. the agent container's events).
+ * the parent of a span opened outside it (e.g. a run launched by this request).
  */
 export function currentTraceparent(): string | undefined {
   return provider?.currentTraceparent();

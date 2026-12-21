@@ -552,9 +552,7 @@ export async function reconnectOAuthCredential(
     if (!row) return false;
     // Held FOR SHARE until commit, as a new connection's admission holds it: a side change
     // waits for this reconnect, or this reconnect reads the side it committed.
-    const config = row.configId
-      ? await loadModelConfig(input.orgId, row.configId, tx, "share")
-      : null;
+    const config = await loadModelConfig(input.orgId, row.configId, tx, "share");
     if (!config) return false;
     if (
       !reconnectVerdict(

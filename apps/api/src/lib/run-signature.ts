@@ -7,11 +7,6 @@
  * signature-verification + sink-state assertions without spinning up a
  * database or setting every env var that `@appstrate/db` needs at module
  * load time.
- *
- * Consumers:
- *   - `middleware/verify-run-signature.ts`      — per-request check
- *   - `services/run-event-ingestion.ts`         — re-exported for callers
- *     that also want the ingest pipeline
  */
 
 import { decrypt } from "@appstrate/connect";
@@ -41,6 +36,15 @@ export function assertSinkOpen(run: RunSinkContext): void {
   }
 }
 
+function invalidSignature(): ApiError {
+  return new ApiError({
+    status: 401,
+    code: "invalid_signature",
+    title: "Unauthorized",
+    detail: "webhook-signature did not match the expected value",
+  });
+}
+
 /**
  * Verify a signed request's headers against the run's stored secret. Throws
  * {@link ApiError} on failure with one of the documented wire-contract codes:
@@ -51,7 +55,7 @@ export function assertSinkOpen(run: RunSinkContext): void {
  *
  * `body` MUST be the raw HTTP body bytes (stringified). JSON-re-serialising
  * the parsed envelope would produce a different byte sequence and fail the
- * HMAC check.
+ * HMAC check. A run with no secret has nothing a signature could match: `invalid_signature`.
  */
 export function verifyRunSignatureHeaders(input: {
   run: RunSinkContext;
@@ -79,9 +83,9 @@ export function verifyRunSignatureHeaders(input: {
     });
   }
 
-  const secret = decryptStoredCredential(() => decrypt(input.run.sinkSecretEncrypted), {
-    runId: input.run.id,
-  });
+  if (input.run.sinkSecretEncrypted === null) throw invalidSignature();
+  const encrypted = input.run.sinkSecretEncrypted;
+  const secret = decryptStoredCredential(() => decrypt(encrypted), { runId: input.run.id });
   if (secret === null) throw new Error(`run ${input.run.id}: sink secret is unreadable`);
 
   const result = verify({
@@ -102,11 +106,6 @@ export function verifyRunSignatureHeaders(input: {
         detail: "webhook-timestamp is outside the accepted tolerance window",
       });
     }
-    throw new ApiError({
-      status: 401,
-      code: "invalid_signature",
-      title: "Unauthorized",
-      detail: "webhook-signature did not match the expected value",
-    });
+    throw invalidSignature();
   }
 }

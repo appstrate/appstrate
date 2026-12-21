@@ -101,16 +101,10 @@ interface DeliveryJobData {
 function generateSecret(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
-  const base64 = Buffer.from(bytes).toString("base64url");
-  return `whsec_${base64}`;
+  // Standard Webhooks libraries decode what follows the prefix as standard base64.
+  return `whsec_${Buffer.from(bytes).toString("base64")}`;
 }
 
-/**
- * Convert a webhooks row to the public API DTO. Strips sensitive fields
- * (`orgId`, `secret`), narrows `payloadMode`, and serializes dates. The
- * input type is anchored to the Drizzle schema — drop or rename a column
- * and this function fails to typecheck.
- */
 /**
  * Convert a webhook_deliveries row to the public API DTO. Narrows `status`
  * (`text` in the schema, restricted set at runtime) and serializes
@@ -121,7 +115,7 @@ function toWebhookDeliveryResponse(row: WebhookDeliveryRow): WebhookDeliveryInfo
     id: row.id,
     eventId: row.eventId,
     eventType: row.eventType,
-    status: row.status as "pending" | "success" | "failed",
+    status: row.status as "success" | "failed",
     statusCode: row.statusCode,
     latency: row.latency,
     attempt: row.attempt,
@@ -130,6 +124,12 @@ function toWebhookDeliveryResponse(row: WebhookDeliveryRow): WebhookDeliveryInfo
   };
 }
 
+/**
+ * Convert a webhooks row to the public API DTO. Strips sensitive fields
+ * (`orgId`, `secret`), narrows `payloadMode`, and serializes dates. The
+ * input type is anchored to the Drizzle schema — drop or rename a column
+ * and this function fails to typecheck.
+ */
 function toWebhookResponse(row: WebhookRow): WebhookInfo {
   return {
     id: row.id,
@@ -183,7 +183,8 @@ function validateWebhookUrl(url: string): void {
 // ---------------------------------------------------------------------------
 
 async function sign(secret: string, content: string): Promise<string> {
-  const key = Buffer.from(secret.replace("whsec_", ""), "base64url");
+  // `Buffer` reads the standard and the URL-safe alphabet alike: a stored secret may use either.
+  const key = Buffer.from(secret.replace("whsec_", ""), "base64");
   const hasher = new Bun.CryptoHasher("sha256", key);
   hasher.update(content);
   return `v1,${Buffer.from(hasher.digest()).toString("base64")}`;
@@ -556,22 +557,12 @@ export function buildEventEnvelope(params: {
   // `dispatchRunConnectionMissingWebhook`) set their own on `params.subject`.
   const execObj: Record<string, unknown> = { object: "run", ...params.subject };
 
-  // Summary mode: strip result and input
-  if (params.payloadMode === "summary") {
-    delete execObj.result;
-    delete execObj.input;
-  }
+  if (params.payloadMode === "summary") delete execObj.result;
 
-  // Truncate: if the envelope exceeds MAX_PAYLOAD_SIZE, strip the largest
-  // optional fields — `result` first, then `input` (a large run input can
-  // blow the payload just as easily). Both remain recoverable via the API.
+  // `result` is the one unbounded field; it remains recoverable via the API.
   if (JSON.stringify(execObj).length > MAX_PAYLOAD_SIZE && execObj.result) {
     delete execObj.result;
     execObj.resultTruncated = true;
-  }
-  if (JSON.stringify(execObj).length > MAX_PAYLOAD_SIZE && execObj.input) {
-    delete execObj.input;
-    execObj.inputTruncated = true;
   }
 
   return {

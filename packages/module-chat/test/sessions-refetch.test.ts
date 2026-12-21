@@ -10,6 +10,9 @@ const row = (id: string, generating: boolean): SessionSummary => ({
   generating,
   unread: false,
   updatedAt: "2026-09-02T10:00:00.000Z",
+  spaceId: null,
+  restricted: false,
+  space_ids: [],
 });
 
 /** Rows split over two loaded pages, so a generating row on page 2 counts too. */
@@ -20,7 +23,7 @@ const query = (rows: SessionSummary[] | undefined) => ({
         { data: rows.slice(0, 1), hasMore: true },
         { data: rows.slice(1), hasMore: false },
       ],
-      pageParams: [null, rows[0]?.id ?? null],
+      pageParams: [undefined, rows[0]?.id],
     },
   },
 });

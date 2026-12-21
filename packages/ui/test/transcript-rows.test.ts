@@ -17,6 +17,7 @@ import {
   transcriptItems,
   type ActivityBlock,
   type StepItem,
+  type StepsBlock,
   type ToolCallItem,
 } from "../src/transcript/transcript-rows.ts";
 
@@ -158,7 +159,7 @@ describe("transcriptItems", () => {
       "message:live:m:3",
     ]);
     expect((items[2] as ToolCallItem).arguments).toBe('{"a":1');
-    expect(items.every((item, index) => index === 0 || item.live)).toBe(true);
+    expect(items.every((item, index) => index === 0 || ("live" in item && item.live))).toBe(true);
   });
 });
 
@@ -226,7 +227,7 @@ describe("transcriptBlocks", () => {
       "step",
       "message",
     ]);
-    const steps = blocks[4] as { items: StepItem[] };
+    const steps = blocks[4] as StepsBlock;
     expect(steps.items.map((item) => item.step.type)).toEqual(["runtime_ready", "retry"]);
   });
 
@@ -429,9 +430,14 @@ describe("filters, search, counts, text", () => {
     expect(stepText(step("deadline", { message: "m", fraction: 0.5 }), t).label).toBe(
       "transcript.step.deadline",
     );
-    expect(stepText(step("deadline", { message: "m", deadline_ms: 600000 }), t).label).toBe(
-      "transcript.step.deadline_cut",
-    );
+    expect(stepText(step("deadline", { message: "m", fraction: 0.5 }), t).detail).toBe("m");
+    // The cut is worded by the reader, whatever sentence its record holds.
+    for (const data of [{ deadline_ms: 600_000 }, { message: "m", deadline_ms: 600_000 }]) {
+      expect(stepText(step("deadline", data), t)).toEqual({
+        label: "transcript.step.deadline_cut",
+        detail: "transcript.step.deadline_cut.detail",
+      });
+    }
   });
 
   it("copies the transcript as text, one paragraph per item", () => {

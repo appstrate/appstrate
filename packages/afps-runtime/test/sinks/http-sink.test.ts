@@ -2,7 +2,7 @@
 // Copyright 2026 Appstrate
 
 import { describe, it, expect, beforeEach, afterEach, afterAll } from "bun:test";
-import { HttpSink, runServiceUrl, sinkSiblingUrl } from "../../src/sinks/http-sink.ts";
+import { HttpSink, sameOriginRunUrl } from "../../src/sinks/http-sink.ts";
 import { verify } from "../../src/events/signing.ts";
 import {
   RUNNER_PROTOCOL_HEADER,
@@ -91,6 +91,7 @@ describe("HttpSink", () => {
   it("posts a signed CloudEvent for each event", async () => {
     const sink = new HttpSink({
       url: server.url,
+      finalizeUrl: server.finalizeUrl,
       runSecret: RUN_SECRET,
       generateId: () => "id_0001",
       now: () => 1714000000000,
@@ -131,6 +132,7 @@ describe("HttpSink", () => {
   it("increments the sequence extension monotonically across events starting at 1", async () => {
     const sink = new HttpSink({
       url: server.url,
+      finalizeUrl: server.finalizeUrl,
       runSecret: RUN_SECRET,
       generateId: () => "id",
       now: () => 1714000000000,
@@ -149,6 +151,7 @@ describe("HttpSink", () => {
   it("forwards third-party event types verbatim as the CloudEvent type", async () => {
     const sink = new HttpSink({
       url: server.url,
+      finalizeUrl: server.finalizeUrl,
       runSecret: RUN_SECRET,
       generateId: () => "id",
       now: () => 1714000000000,
@@ -169,6 +172,7 @@ describe("HttpSink", () => {
   it("posts the aggregated result to the finalize URL", async () => {
     const sink = new HttpSink({
       url: server.url,
+      finalizeUrl: server.finalizeUrl,
       runSecret: RUN_SECRET,
       generateId: () => "id_final",
       now: () => 1714000000000,
@@ -188,6 +192,7 @@ describe("HttpSink", () => {
 
     const sink = new HttpSink({
       url: server.url,
+      finalizeUrl: server.finalizeUrl,
       runSecret: RUN_SECRET,
       initialBackoffMs: 5,
       maxBackoffMs: 20,
@@ -204,6 +209,7 @@ describe("HttpSink", () => {
 
     const sink = new HttpSink({
       url: server.url,
+      finalizeUrl: server.finalizeUrl,
       runSecret: RUN_SECRET,
       initialBackoffMs: 5,
       maxAttempts: 3,
@@ -219,6 +225,7 @@ describe("HttpSink", () => {
 
     const sink = new HttpSink({
       url: server.url,
+      finalizeUrl: server.finalizeUrl,
       runSecret: RUN_SECRET,
       initialBackoffMs: 5,
       maxAttempts: 4,
@@ -251,6 +258,7 @@ describe("HttpSink", () => {
     try {
       const sink = new HttpSink({
         url: `http://localhost:${probeServer.port}/events`,
+        finalizeUrl: `http://localhost:${probeServer.port}/events/finalize`,
         runSecret: RUN_SECRET,
         initialBackoffMs: 5,
         maxAttempts: 2,
@@ -271,6 +279,7 @@ describe("HttpSink", () => {
     try {
       const sink = new HttpSink({
         url: `http://localhost:${probeServer.port}/events`,
+        finalizeUrl: `http://localhost:${probeServer.port}/events/finalize`,
         runSecret: RUN_SECRET,
         initialBackoffMs: 5,
         maxAttempts: 2,
@@ -292,6 +301,7 @@ describe("HttpSink", () => {
     try {
       const sink = new HttpSink({
         url: `http://localhost:${probeServer.port}/events`,
+        finalizeUrl: `http://localhost:${probeServer.port}/events/finalize`,
         runSecret: RUN_SECRET,
         initialBackoffMs: 5,
         maxAttempts: 2,
@@ -315,6 +325,7 @@ describe("HttpSink", () => {
 
     const sink = new HttpSink({
       url: server.url,
+      finalizeUrl: server.finalizeUrl,
       runSecret: RUN_SECRET,
       initialBackoffMs: 5,
       maxAttempts: 2,
@@ -324,33 +335,26 @@ describe("HttpSink", () => {
     expect(server.received).toHaveLength(2);
   });
 
-  it("derives the finalize URL from the main URL by default", async () => {
-    const sink = new HttpSink({
-      url: server.url,
-      runSecret: RUN_SECRET,
-    });
-
-    await sink.handle(SAMPLE_EVENT);
-    await sink.finalize(SAMPLE_RESULT);
-
-    expect(server.received[0]!.url).toBe("/events");
-    expect(server.received[1]!.url).toBe("/events/finalize");
-  });
-
-  it("honors an explicit finalizeUrl override", async () => {
+  it("posts the result, as plain JSON, to the finalize URL", async () => {
     const sink = new HttpSink({
       url: server.url,
       finalizeUrl: `${new URL(server.url).origin}/custom-done`,
       runSecret: RUN_SECRET,
     });
 
+    await sink.handle(SAMPLE_EVENT);
     await sink.finalize(SAMPLE_RESULT);
-    expect(server.received[0]!.url).toBe("/custom-done");
+
+    expect(server.received.map((r) => [r.url, r.headers["content-type"]])).toEqual([
+      ["/events", "application/cloudevents+json"],
+      ["/custom-done", "application/json"],
+    ]);
   });
 
   it("emits a W3C traceparent header on every request", async () => {
     const sink = new HttpSink({
       url: server.url,
+      finalizeUrl: server.finalizeUrl,
       runSecret: RUN_SECRET,
     });
 
@@ -367,6 +371,7 @@ describe("HttpSink", () => {
   it("keeps the trace-id constant across event/finalize, refreshes span-id per request", async () => {
     const sink = new HttpSink({
       url: server.url,
+      finalizeUrl: server.finalizeUrl,
       runSecret: RUN_SECRET,
     });
 
@@ -391,6 +396,7 @@ describe("HttpSink", () => {
     const parent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
     const sink = new HttpSink({
       url: server.url,
+      finalizeUrl: server.finalizeUrl,
       runSecret: RUN_SECRET,
       traceparent: parent,
     });
@@ -409,6 +415,7 @@ describe("HttpSink", () => {
   it("falls back to a fresh trace when the parent traceparent is malformed", async () => {
     const sink = new HttpSink({
       url: server.url,
+      finalizeUrl: server.finalizeUrl,
       runSecret: RUN_SECRET,
       traceparent: "garbage",
     });
@@ -428,7 +435,7 @@ describe("HttpSink.abort", () => {
   afterAll(() => silent.stop(true));
 
   it("rejects a request the platform never answers with the abort reason", async () => {
-    const sink = new HttpSink({ url: silentUrl, runSecret: RUN_SECRET });
+    const sink = new HttpSink({ url: silentUrl, finalizeUrl: silentUrl, runSecret: RUN_SECRET });
     const pending = sink.finalize(SAMPLE_RESULT);
     setTimeout(() => sink.abort(new Error("gave up")), 20);
     await expect(pending).rejects.toThrow("gave up");
@@ -440,6 +447,7 @@ describe("HttpSink.abort", () => {
       server.setTransientFailures(10, 503);
       const sink = new HttpSink({
         url: server.url,
+        finalizeUrl: server.finalizeUrl,
         runSecret: RUN_SECRET,
         initialBackoffMs: 60_000,
       });
@@ -462,7 +470,7 @@ describe("HttpSink.abort", () => {
         process.execPath,
         "-e",
         `const { HttpSink } = await import(${module});
-         const sink = new HttpSink({ url: ${JSON.stringify(silentUrl)}, runSecret: "s" });
+         const sink = new HttpSink({ url: ${JSON.stringify(silentUrl)}, finalizeUrl: ${JSON.stringify(silentUrl)}, runSecret: "s" });
          const pending = sink.finalize({ status: "failed" }).catch((err) => console.log(err.message));
          setTimeout(() => sink.abort(new Error("gave up")), 50);
          await pending;`,
@@ -476,30 +484,17 @@ describe("HttpSink.abort", () => {
   }, 15_000);
 });
 
-describe("sinkSiblingUrl", () => {
-  it("swaps the /events suffix for the endpoint", () => {
-    expect(sinkSiblingUrl("https://x.test/api/runs/run_1/events", "mcp")).toBe(
-      "https://x.test/api/runs/run_1/mcp",
-    );
+describe("sameOriginRunUrl", () => {
+  const origin = "https://gateway.test/rewrite/events-stream";
+
+  it("accepts any path of the run's origin", () => {
+    const link = "https://gateway.test/other/mcp?run=123";
+    expect(sameOriginRunUrl(origin, link, "mcp")).toBe(link);
   });
 
-  it("throws on a URL that is not the events endpoint", () => {
-    expect(() => sinkSiblingUrl("https://x.test/api/runs/run_1/events/", "mcp")).toThrow("/events");
+  it("refuses another origin and a URL carrying user info", () => {
+    for (const link of ["https://another.test/secret", "https://actor@gateway.test/secret"]) {
+      expect(() => sameOriginRunUrl(origin, link, "mcp")).toThrow("Invalid mcp service URL");
+    }
   });
-});
-
-it("uses explicit links on a rewritten gateway and derives links for earlier platforms", () => {
-  const endpoint = "https://gateway.test/rewrite/events-stream";
-  for (const name of ["mcp", "heartbeat"] as const) {
-    const link = `https://gateway.test/other/${name}?run=123`;
-    expect(runServiceUrl(endpoint, name, link)).toBe(link);
-    expect(() => runServiceUrl(endpoint, name, "https://another.test/secret")).toThrow();
-    expect(() => runServiceUrl(endpoint, name, "https://actor@gateway.test/secret")).toThrow();
-  }
-  expect(runServiceUrl("https://gateway.test/run/events", "mcp")).toBe(
-    "https://gateway.test/run/mcp",
-  );
-  expect(runServiceUrl("https://gateway.test/run/events", "heartbeat")).toBe(
-    "https://gateway.test/run/events/heartbeat",
-  );
 });

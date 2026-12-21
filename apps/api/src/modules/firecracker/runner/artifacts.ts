@@ -66,26 +66,13 @@ import { logger as defaultLogger } from "./logger.ts";
  * A bump is a lockstep release: publish artifacts at protocol N together
  * with the daemon that speaks N.
  *
- * History:
- *   5 — the guest runs no agent: the config drive carries the sidecar env
- *       and the sandbox id only (no agent env, no exit-marker nonce), the
- *       supervisor waits on the sidecar or a stop, the guest admits the
- *       daemon's relay on the control port from the host end of its /30
- *       (`network.host_ip`), and the rootfs is built on the `pi` runner
- *       image instead of the agent image.
- *   4 — integration runners run on their own uids (pool 1100-1163) with no
- *       direct egress: the guest firewall confines them to loopback and
- *       redirects their DNS to the sidecar, which needs nftables NAT +
- *       redirect in the guest kernel (NF_CONNTRACK, NF_NAT, NFT_NAT,
- *       NFT_REDIR). A protocol-3 kernel rejects the ruleset.
- *   3 — `agent.unrestricted_egress` and `sidecar.enabled` removed: every VM
- *       boots its sidecar, and the supervisor confines the agent to loopback
- *       + the platform sink.
- *   2 — MMDS credential broker (config-drive `credentials.source: "mmds"`
- *       strips RUN_TOKEN/APPSTRATE_SINK_SECRET off the drive; a protocol-1
- *       supervisor ignores the field, never fetches MMDS, and boots the
- *       run without credentials).
- *   1 — initial config-drive contract.
+ * Protocol 5: the config drive carries the sidecar env and the sandbox id, the
+ * supervisor waits on the sidecar or a stop, the guest admits the daemon's
+ * relay on the control port from the host end of its /30 (`network.host_ip`),
+ * integration runners run on their own uids (pool 1100-1163) with loopback
+ * egress only and their DNS redirected to the sidecar (NF_CONNTRACK, NF_NAT,
+ * NFT_NAT, NFT_REDIR in the guest kernel), and secrets come from MMDS
+ * (`credentials.source: "mmds"`).
  */
 export const GUEST_PROTOCOL_VERSION = 5;
 
@@ -116,10 +103,9 @@ const MANIFEST_SIGNATURE_ASSET_NAME = "firecracker-artifacts-manifest.json.sig";
  * Overridable ONLY via `FIRECRACKER_ARTIFACTS_PUBKEY` for testing / bring-your-
  * own-release signing — never fetched from the network.
  *
- * TODO: bake real key — replace this placeholder with the base64 raw Ed25519
- * public key of the release signing keypair once it is generated and stored in
- * the release workflow secrets. Until then the resolver fails closed (a
- * placeholder cannot verify anything): set FIRECRACKER_ARTIFACTS_PUBKEY, or use
+ * The release workflow writes the real key over this placeholder before it
+ * compiles the daemon. A source build keeps the placeholder and fails closed (it
+ * cannot verify anything): set FIRECRACKER_ARTIFACTS_PUBKEY, or use
  * FIRECRACKER_ARTIFACTS_LOCAL=1 to build guest artifacts locally.
  */
 const ARTIFACTS_SIGNING_PUBKEY = "__FIRECRACKER_ARTIFACTS_ED25519_PUBKEY__";

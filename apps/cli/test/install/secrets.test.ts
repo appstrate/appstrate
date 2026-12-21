@@ -322,12 +322,6 @@ describe("generateEnvForTier — sandbox backend", () => {
       generateEnvForTier(0, "http://localhost:3000", {}, {}, { adapter: "docker" }).SANDBOX_ADAPTER,
     ).toBe("docker");
   });
-
-  it("never writes the retired RUN_ADAPTER", () => {
-    for (const tier of [0, 1, 2, 3] as const) {
-      expect(generateEnvForTier(tier, "http://localhost:3000").RUN_ADAPTER).toBeUndefined();
-    }
-  });
 });
 
 describe("generateEnvForTier — Firecracker backend (#819)", () => {

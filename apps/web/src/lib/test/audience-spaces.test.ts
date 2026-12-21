@@ -81,7 +81,7 @@ describe("the team spaces' rows", () => {
       [NEW, false],
       [ON, false],
     ]);
-    expect(rows[0]).toMatchObject({ removable: false, verb: null, checked: true });
+    expect(rows[0]).toMatchObject({ verb: null, checked: true });
   });
   it("ticks every space the offer places, switched on or off", () => {
     const plan = planOf(offeredToTeams(), { choice: TEAMS, workingSpaceId: ON });
@@ -139,10 +139,10 @@ describe("unticking a space", () => {
     expect(rowOf(row, id, more)).toMatchObject(want);
 
   it("removes a shared placement, never only switching it off", () => {
-    check(SHARED_ON, ON, {}, { verb: "remove", removable: true, checked: true });
+    check(SHARED_ON, ON, {}, { verb: "remove", checked: true });
     check(SHARED_ON, ON, untick, { write: "remove", after: "absent", checked: false });
     expect(planOf(SHARED_ON, untick).steps).toEqual([access(NONE)]);
-    check(SHARED_ON, ON, { choice: TEAMS }, { removable: false, verb: null });
+    check(SHARED_ON, ON, { choice: TEAMS }, { verb: null });
   });
 
   it("withdraws the placement of a reader without the home's share alone, outside the access", () => {
@@ -153,7 +153,7 @@ describe("unticking a space", () => {
       activation: [may(ON, "allowed", "allowed")],
     });
     const plan = planOf(recipient, { choice: null, ...untick });
-    expect(plan.rows[0]).toMatchObject({ removable: true, write: "remove" });
+    expect(plan.rows[0]).toMatchObject({ verb: "remove", write: "remove" });
     expect(plan.steps).toEqual([{ kind: "space", spaceId: ON, verb: "remove" }]);
     // The confirmation still names the space it leaves.
     expect(reachNarrowing(plan.stored, plan.reachAfter, [ON]).teamSpaceIds).toEqual([ON]);
@@ -197,7 +197,7 @@ describe("unticking « Tous les espaces d'équipe »", () => {
   it("keeps every space the offer held as it stands, naming it in the access it writes", () => {
     const plan = planOf(offeredToTeams());
     expect(plan.rows.map((entry) => entry.after)).toEqual(["active", "off", "absent"]);
-    expect(plan.rows[1]?.removable).toBe(true);
+    expect(plan.rows[1]?.verb).toBe("remove");
     expect(plan.steps).toEqual([access(NONE, [ON, OFF])]);
     // NEW held nothing but was reached by the axis: it stops being.
     expect(narrowingOf(plan)).toEqual({ teamSpaceIds: [NEW] });
@@ -328,11 +328,7 @@ describe("under « Tous les espaces d'équipe »", () => {
       activation: [],
     });
     const plan = planOf(covered, { choice: null, ticks });
-    expect(plan.rows.map((entry) => [entry.verb, entry.removable])).toEqual([
-      [null, false],
-      [null, false],
-      [null, false],
-    ]);
+    expect(plan.rows.map((entry) => entry.verb)).toEqual([null, null, null]);
     expect(plan.steps).toEqual([]);
   });
 });
@@ -397,7 +393,7 @@ describe("a system package leaving « Tous les espaces d'équipe »", () => {
 
   it("chooses no space and removes none", () => {
     expect(plan.access).toEqual(stands(NONE));
-    expect(plan.rows.map((entry) => entry.removable)).toEqual([false, false, false]);
+    expect(plan.rows.some((entry) => entry.verb === "remove")).toBe(false);
   });
 
   it("keeps every space, switched off where only the offer ran it", () => {

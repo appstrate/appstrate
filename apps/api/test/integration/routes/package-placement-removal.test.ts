@@ -24,6 +24,7 @@ import {
   createTestUser,
   type TestContext,
 } from "../../helpers/auth.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import {
   seedPackage,
   seedPublishedVersion,
@@ -77,13 +78,7 @@ async function principal(space?: {
   if (space) {
     await seedSpaceMember({ spaceId: space.id, userId: user.id, presetRole: space.preset });
   }
-  const listed = await app.request("/api/spaces", {
-    headers: { Cookie: user.cookie, "X-Org-Id": ctx.orgId },
-  });
-  expect(listed.status).toBe(200);
-  const own = ((await listed.json()) as { data: { id: string; personal: boolean }[] }).data.find(
-    (row) => row.personal,
-  )!;
+  const own = await ensurePersonalSpaceFor(ctx.orgId, user.id);
   return {
     userId: user.id,
     personalSpaceId: own.id,

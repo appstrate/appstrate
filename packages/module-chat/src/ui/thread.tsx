@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Styled chat thread built on assistant-ui primitives — ported from the
- * appstrate-chat satellite. Assistant text renders as markdown; each MCP tool
+ * Styled chat thread built on assistant-ui primitives. Assistant text renders as markdown; each MCP tool
  * call renders as its own card. Single-path: no edit/regenerate/branch — the
  * server is the sole writer and chains turns linearly. Only copy (assistant)
  * is offered.

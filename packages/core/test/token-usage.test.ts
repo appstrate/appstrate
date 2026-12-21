@@ -2,7 +2,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { parseTokenUsage } from "@appstrate/afps-shared/token-usage";
-import { totalTokens, accumulateTokenUsage, tokenUsageSchema } from "../src/token-usage.ts";
+import { totalTokens, tokenUsageSchema } from "../src/token-usage.ts";
 
 describe("totalTokens", () => {
   it("sums all four buckets", () => {
@@ -46,13 +46,6 @@ describe("totalTokens", () => {
     expect(totalTokens(usage)).toBeGreaterThan(
       (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0),
     );
-  });
-
-  it("reads back what accumulateTokenUsage wrote", () => {
-    const total = {};
-    accumulateTokenUsage(total, { input_tokens: 1, cache_read_input_tokens: 2 });
-    accumulateTokenUsage(total, { output_tokens: 4, cache_creation_input_tokens: 8 });
-    expect(totalTokens(total)).toBe(15);
   });
 });
 

@@ -107,11 +107,6 @@ function registerCoreSandboxBackends(): void {
 
 registerCoreSandboxBackends();
 
-/** The backend registered under `id`, freshly built, or `null` when `id` names none. */
-export function selectSandboxBackend(id: string): SandboxBackend | null {
-  return SANDBOX_BACKENDS.get(id)?.create() ?? null;
-}
-
 function unknownAdapter(id: string): Error {
   const known = [...SANDBOX_BACKENDS.keys()].sort().join(", ");
   return new Error(

@@ -188,7 +188,7 @@ type PublishedManifestResolution =
  * skew.
  *
  * Resolution order mirrors every other platform catalog: exact → dist-tag →
- * semver range (yanked versions visible only to an exact pin). A missing /
+ * semver range. A missing /
  * empty pin resolves to the `"latest"` dist-tag. System packages short-circuit
  * to the in-memory boot registry (single version, served by id alone).
  *
@@ -321,7 +321,6 @@ async function integrationVersionCatalog(ids: string[], orgId: string, executor:
         packageId: packages.id,
         id: packageVersions.id,
         version: packageVersions.version,
-        yanked: packageVersions.yanked,
       })
       .from(packageVersions)
       .innerJoin(packages, eq(packages.id, packageVersions.packageId))
@@ -497,27 +496,19 @@ export async function readIntegrationManifestAt(
 }
 
 /**
- * Read an integration manifest for a RUN, honoring the version frozen on
- * `runs.resolved_integration_versions`. The single decision point for
- * "frozen version vs draft" — used by every run-scoped reader (credentials
- * resolver, byte-route authz) so the "no frozen entry → draft" fallback lives
- * in ONE place instead of a ternary duplicated per call site.
- *
- *   - `frozen` present → read AT that descriptor (the spawn used the same).
- *   - `frozen` absent (legacy run / soft-resolved integration) → draft, via the
- *     shared per-call-graph `cache` when provided.
+ * The manifest of an integration AT the version its run froze on
+ * `runs.resolved_integration_versions`, the one the spawn used; `not_found` for an
+ * integration the run froze no version of, which it never serves.
  */
-export function readIntegrationManifestForRun(
+export async function readIntegrationManifestForRun(
   packageId: string,
   frozen: ResolvedIntegrationVersion | null | undefined,
-  cache?: IntegrationManifestCache,
 ): Promise<IntegrationManifestLoadResult> {
-  return frozen
-    ? readIntegrationManifestAt(
-        packageId,
-        resolvedIntegrationVersionToDescriptor(packageId, frozen),
-      )
-    : fetchIntegrationManifest(packageId, cache);
+  if (!frozen) return { ok: false, failure: { kind: "not_found" } };
+  return readIntegrationManifestAt(
+    packageId,
+    resolvedIntegrationVersionToDescriptor(packageId, frozen),
+  );
 }
 
 /**
@@ -560,10 +551,8 @@ type RunIntegrationVersionsResult =
  *
  * An unsatisfiable pin (incl. a never-published dependency) is reported as
  * `unresolved` so the caller fails loud with a structured `dependency_unresolved`
- * (422) rather than silently spawning the draft. Soft failures (package
- * missing / wrong type / invalid manifest) are left unseeded — the spawn
- * resolver already drops such integrations with a warning, and the runtime
- * reader falls back to the draft.
+ * (422) rather than silently spawning the draft. A package that is missing or of
+ * another type is left out of the map: the spawn resolver drops it.
  */
 export async function resolveRunIntegrationVersions(params: {
   agentManifest: Record<string, unknown>;
@@ -600,10 +589,8 @@ export async function resolveRunIntegrationVersions(params: {
         unresolved.push({ name: entry.id, versionSpec: spec || "*" });
         continue;
       } else {
-        // not_found / wrong_type / invalid — soft. Leave the cache unseeded so
-        // the spawn resolver's own miss-handling skips the integration and the
-        // runtime reader falls back to draft.
-        logger.info("integration version left unresolved; falling back to draft", {
+        // not_found / wrong_type: the spawn resolver drops an integration with no frozen version.
+        logger.info("integration version left unresolved", {
           integrationId: entry.id,
           reason: res.reason,
         });

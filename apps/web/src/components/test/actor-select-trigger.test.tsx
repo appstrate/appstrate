@@ -38,10 +38,11 @@ function trigger(members: unknown[] | null): string {
         .queryKey,
       { id: ORG_ID, members, invitations: [] },
     );
-  return renderAtAddress(
-    <ActorSelect value={{ userId: USER_ID }} onChange={() => {}} includeEndUsers={false} />,
-    { queryClient: qc, orgId: ORG_ID, path: "/o/acme/settings/members" },
-  );
+  return renderAtAddress(<ActorSelect value={{ userId: USER_ID }} onChange={() => {}} />, {
+    queryClient: qc,
+    orgId: ORG_ID,
+    path: "/o/acme/settings/members",
+  });
 }
 
 describe("ActorSelect trigger", () => {

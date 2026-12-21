@@ -137,6 +137,45 @@ export function getAppstrateConnectMeta(connect: unknown) {
   return connectMetaSchema.safeParse(metaValue(connect, CONNECT_META_KEY)).data;
 }
 
+/**
+ * The MCP tool an auth's `connect.tool` login runs, named by
+ * `connect._meta["dev.appstrate/connect"].tool` or else by `connect.tool.name`; `undefined` when
+ * the auth declares no `connect.tool` or names no tool.
+ */
+export function connectToolName(auth: { connect?: unknown }): string | undefined {
+  const connect = auth.connect;
+  if (!isPlainObject(connect) || connect.tool === undefined) return undefined;
+  const name =
+    getAppstrateConnectMeta(connect)?.tool ||
+    (isPlainObject(connect.tool) ? connect.tool.name : undefined);
+  return typeof name === "string" && name !== "" ? name : undefined;
+}
+
+/**
+ * WRITE-path rule of {@link CONNECT_META_KEY}: the keys of its schema, with their types, and
+ * nothing else. A reader drops what it does not know, so a misspelt `produces` would leave the
+ * login tool's outputs unchecked.
+ */
+export function findInvalidConnectMeta(manifest: unknown): AuthManifestIssue[] {
+  const auths = isPlainObject(manifest) ? manifest.auths : undefined;
+  const found: AuthManifestIssue[] = [];
+  for (const [authKey, auth] of Object.entries(isPlainObject(auths) ? auths : {})) {
+    const value = metaValue(isPlainObject(auth) ? auth.connect : undefined, CONNECT_META_KEY);
+    if (value === undefined) continue;
+    for (const issue of connectMetaSchema.strict().safeParse(value).error?.issues ?? []) {
+      found.push({
+        authKey,
+        path: ["auths", authKey, "connect", "_meta", CONNECT_META_KEY, ...issue.path.map(String)],
+        message:
+          issue.code === "unrecognized_keys"
+            ? `${issue.message}; the keys are ${Object.keys(connectMetaSchema.shape).join(", ")}`
+            : issue.message,
+      });
+    }
+  }
+  return found;
+}
+
 const APPSTRATE_META_NAMESPACE = API_META_KEY.slice(0, API_META_KEY.indexOf("/") + 1);
 
 // ─────────────────────────────────────────────
@@ -1214,6 +1253,24 @@ export function getRemoteSource(
 }
 
 /**
+ * WRITE-path refusal of the `sse` transport: AFPS allows it, the platform opens remote MCP servers
+ * over Streamable HTTP only. A stored manifest declaring it stays readable; a run refuses it.
+ */
+export function findUnsupportedRemoteTransport(
+  manifest: unknown,
+): { path: IssuePath; message: string }[] {
+  if (!isPlainObject(manifest)) return [];
+  if (getRemoteSource(manifest as unknown as IntegrationManifest)?.transport !== "sse") return [];
+  return [
+    {
+      path: ["source", "remote", "transport"],
+      message:
+        'the "sse" transport is not supported: set "streamable-http" and the server\'s Streamable HTTP URL',
+    },
+  ];
+}
+
+/**
  * Narrowed view of a single auth method's `delivery` (AFPS §7.6). The
  * canonical schema is `looseObject` so the fields are optional/unknown at the
  * type level; this is the subset the gating + ref-collection helpers read.
@@ -1501,30 +1558,11 @@ export function manifestHasRequiredAuth(manifest: IntegrationManifest | null | u
 }
 
 /**
- * Tool names referenced as a run-start `connect.tool` across all auths.
- * Auto-hidden from the agent surface — these are credential-acquisition
- * primitives the platform invokes at boot, not agent capabilities.
- *
- * Reads `connect.tool.name` (string) — AFPS §7.7 spec-natural location.
- * `connect.tool` is the canonical block for the orchestrated-acquisition
- * mode; `name` is the tool reference.
+ * The login tools ({@link connectToolName}) of all auths. Auto-hidden from the agent surface:
+ * the platform runs them to acquire a credential, they are not agent capabilities.
  */
 export function getConnectToolNames(manifest: IntegrationManifest): string[] {
-  const names: string[] = [];
-  for (const auth of Object.values(manifest.auths ?? {})) {
-    const connect = (
-      auth as {
-        connect?: {
-          tool?: { name?: unknown };
-        };
-      }
-    ).connect;
-    const specNatural = connect?.tool?.name;
-    if (typeof specNatural === "string" && specNatural.length > 0) {
-      names.push(specNatural);
-    }
-  }
-  return names;
+  return Object.values(manifest.auths ?? {}).flatMap((auth) => connectToolName(auth) ?? []);
 }
 
 /**
@@ -1578,7 +1616,7 @@ export function allowsUndeclaredTools(manifest: object): boolean {
  *   2. Subtract `integration.hidden_tools` (explicit opt-out). Hiding an
  *      `api_call` also hides its dependent `api_upload` companion; hiding the
  *      companion alone leaves `api_call` available.
- *   3. Subtract `getConnectToolNames` (auto-hide run-start primitives)
+ *   3. Subtract `getConnectToolNames` (auto-hide the login tools)
  *   4. Attach policy from `integration.tools_policy[name]` when present
  */
 export function resolveIntegrationToolCatalog(
@@ -1852,14 +1890,6 @@ export function selectedApiCallConfigs(
 }
 
 /**
- * True when `name` is an api_call tool name — the bare `api_call` or a
- * per-auth `api_call__{authToken}` variant.
- */
-export function isApiCallToolName(name: string): boolean {
-  return name === API_CALL_TOOL_NAME || name.startsWith(`${API_CALL_TOOL_NAME}__`);
-}
-
-/**
  * Which auth keys a connection COULD satisfy for the agent's tool selection —
  * the candidate set for a connection *picker* (run/schedule override UI). It
  * returns the auths a connection MAY satisfy, as opposed to the auths that
@@ -2101,7 +2131,7 @@ export interface AgentIntegrationScopeError {
  *     tool-name validation: the server's own listing is the authority. A
  *     closed catalog refuses any name it neither declares nor has approved,
  *     including every name when it declares nothing.
- *   - `options.approvedTools`: names the space or the organization approved; they count as known, except a hidden
+ *   - `options.approvedTools`: names the organization approved; they count as known, except a hidden
  *     name ({@link hiddenToolNames}). `options.withheldTools`: names approved only at a definition
  *     the server moved past; refused as `tool_definition_changed` on an open or a closed catalog,
  *     declared or not.
@@ -2303,6 +2333,7 @@ export const CONNECTION_RESOLUTION_ERROR_CODES = [
   "auth_key_on_unauthenticated_integration",
   "required_integration_unbound",
   "integration_not_active",
+  "integration_transport_unsupported",
 ] as const;
 
 /** Error codes the resolver emits per integration. */
@@ -2453,6 +2484,7 @@ export const CONNECTION_RESOLUTION_WARNING_CODES = [
   "must_choose_connection",
   "auth_key_mismatch",
   "integration_not_active",
+  "integration_transport_unsupported",
   "integration_unbound",
   "integration_served_without_connection",
 ] as const satisfies readonly (

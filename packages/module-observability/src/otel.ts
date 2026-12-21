@@ -333,7 +333,7 @@ function flagsHex(traceFlags: number): string {
 /**
  * Build the parent {@link Context} for a new span. When a W3C `traceparent`
  * string is supplied (e.g. the inbound request header, or the run's captured
- * trace), the span is parented under it so the whole API→run→container path
+ * trace), the span is parented under it so the whole request→run→sandbox path
  * shares one `trace_id`. Otherwise the current active context is used.
  */
 function parentContext(traceparent?: string | null): Context {
@@ -433,7 +433,7 @@ export function currentSpan(): Span | undefined {
 /**
  * The active span's context serialized as a W3C `traceparent`, or `undefined`
  * when disabled / no active span. Used to forward the in-process span as the
- * parent of a cross-process child (e.g. the agent container's outbound calls).
+ * parent of a span opened outside it (e.g. a run launched by this request).
  */
 export function currentTraceparent(): string | undefined {
   const span = currentSpan();

@@ -89,6 +89,6 @@ Import from the dashboard (Agents > Import Package) or via the API.
 ## Further Reading
 
 - Real skill and integration manifests: `scripts/system-packages/*/manifest.json`
-- AFPS specification: <https://github.com/appstrate/afps-spec/blob/main/spec.md>
+- AFPS specification: <https://github.com/afps-spec/afps-spec/blob/main/spec.md>
 - Manifest validation source of truth: `packages/core/src/validation.ts`
 - Pi Coding Agent SDK: `@earendil-works/pi-coding-agent`

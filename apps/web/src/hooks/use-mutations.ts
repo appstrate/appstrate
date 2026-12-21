@@ -40,8 +40,8 @@ import {
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
 import { useAllSpaces, useCurrentSpaceId, useStudioPath } from "./use-scope";
 
-// Run-cache keys (["paginated-runs"], ["run"]) are PINNED legacy keys: use-global-run-sync.ts
-// patches them from SSE. Package/agent keys stay legacy too (see use-packages.ts).
+// The positional families of `lib/query-keys.ts`: use-global-run-sync.ts writes run events into
+// ["run"] alone, and invalidates the others by prefix, as these mutations do.
 
 /** Both members are FULL replacements (an omitted key is cleared): always send the pair. */
 export function useSaveInputSettings(packageId: string) {

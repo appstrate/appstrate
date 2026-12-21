@@ -39,11 +39,10 @@ async function sent(init?: RequestInit, reply: () => Response = () => Response.j
 
 describe("chatTransport", () => {
   it("sends the built headers, a call's own headers overriding them", async () => {
-    const { headers } = await sent({ headers: { "X-Chat-Locale": "en", "X-Model-Id": "m_1" } });
+    const { headers } = await sent({ headers: { "X-Chat-Locale": "en" } });
     expect(headers.get("X-Org-Id")).toBe("org_1");
     expect(headers.get("X-Space-Id")).toBe("spc_a");
     expect(headers.get("X-Chat-Locale")).toBe("en");
-    expect(headers.get("X-Model-Id")).toBe("m_1");
   });
 
   it("throws a refusal as an ApiError carrying the server's problem code", async () => {

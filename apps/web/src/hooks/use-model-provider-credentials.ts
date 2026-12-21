@@ -43,13 +43,13 @@ function useCredentialsScope() {
   };
 }
 
-export function useModelProviderCredentials(refetchOnWindowFocus: false | "always" = false) {
+export function useModelProviderCredentials() {
   const scope = useCredentialsScope();
   return $api.useQuery(
     "get",
     "/api/model-provider-credentials",
     { params: { header: scope.header } },
-    { enabled: scope.enabled, select: (e) => e.data, refetchOnWindowFocus },
+    { enabled: scope.enabled, select: (e) => e.data, refetchOnWindowFocus: false },
   );
 }
 

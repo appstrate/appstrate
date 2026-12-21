@@ -98,8 +98,7 @@ describe("generateState / decodeStateRedirect", () => {
     expect(decodeStateRedirect(generateState())).toBeUndefined();
   });
 
-  it("returns undefined for legacy opaque random states", () => {
-    // Pre-change format: 16 random bytes, base64url — not JSON.
+  it("returns undefined for a state that is not base64url JSON", () => {
     expect(decodeStateRedirect("qfz0eKZcRAxZ2-tk0dpwEw")).toBeUndefined();
   });
 

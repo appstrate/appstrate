@@ -11,6 +11,7 @@ import {
   authHeaders,
   type TestContext,
 } from "../../helpers/auth.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import {
   seedApiKey,
   seedSpace,
@@ -23,7 +24,6 @@ import {
 } from "../../helpers/seed.ts";
 import { TEST_OAUTH_MODEL_ID, TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
 import { assertDbHas, assertDbMissing, expectProblem, getDbRow } from "../../helpers/assertions.ts";
-import { expectRejectedField } from "../../helpers/body-validation.ts";
 import {
   spaces,
   spacePackages,
@@ -81,10 +81,10 @@ describe("Spaces API", () => {
         const res = await app.request("/api/spaces", { headers: authHeaders(ctx) });
         return ((await res.json()) as { data: { id: string; personal: boolean }[] }).data;
       };
-      // The listing provisions the personal space; date it AFTER every team
-      // space, where an order by creation alone would leave it last — a
-      // different rank for each member, by the day they joined.
-      const personal = (await list()).find((space) => space.personal)!;
+      // Date the personal space AFTER every team space, where an order by
+      // creation alone would leave it last — a different rank for each member,
+      // by the day they joined.
+      const personal = await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
       await db
         .update(spaces)
         .set({ createdAt: new Date("2099-01-01T00:00:00Z") })
@@ -361,14 +361,10 @@ describe("Spaces API", () => {
     });
 
     it("refuses an icon or colour on a personal space (409 personal_space_immutable)", async () => {
-      const listed = (await (
-        await app.request("/api/spaces", { headers: authHeaders(ctx) })
-      ).json()) as { data: Array<{ id: string; personal: boolean }> };
-      const personal = listed.data.find((s) => s.personal);
-      expect(personal).toBeDefined();
+      const personal = await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
 
       for (const body of [{ icon: "emoji:🧠" }, { color: "rose" }, { icon: null }]) {
-        await expectProblem(await patchSpace(authHeaders(ctx), personal!.id, body), 409, {
+        await expectProblem(await patchSpace(authHeaders(ctx), personal.id, body), 409, {
           code: "personal_space_immutable",
         });
       }
@@ -892,19 +888,6 @@ describe("Spaces API", () => {
       expect(row?.inputSettings).toEqual({ values: {}, locked: [] });
     });
 
-    it("refuses `proxyId`, `none` included: a placement does not choose an egress route", async () => {
-      await seedPackage({
-        id: "@testorg/no-proxy-choice",
-        orgId: ctx.orgId,
-        homeSpaceId: ctx.defaultSpaceId,
-      });
-      await seedSpacePackage(ctx.defaultSpaceId, "@testorg/no-proxy-choice");
-
-      const res = await putPackage("@testorg/no-proxy-choice", { proxyId: "none" });
-
-      await expectRejectedField(res, "proxyId");
-    });
-
     it("rejects unsupported generation settings instead of persisting them", async () => {
       const packageId = "@testorg/generation-agent";
       await seedPackage({ id: packageId, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
@@ -1086,5 +1069,26 @@ describe("Spaces API", () => {
       expect(ids).toContain("@testorg/mine");
       expect(ids).not.toContain("@foreignorg/leaky");
     });
+  });
+
+  it("GET /api/spaces/:id/packages filters on a known ?type= and refuses any other", async () => {
+    for (const type of ["agent", "skill"] as const) {
+      const id = `@testorg/typed-${type}`;
+      await seedPackage({ id, orgId: ctx.orgId, type, homeSpaceId: ctx.defaultSpaceId });
+      await seedSpacePackage(ctx.defaultSpaceId, id);
+    }
+    const list = (type: string) =>
+      app.request(`/api/spaces/${ctx.defaultSpaceId}/packages?type=${type}`, {
+        headers: authHeaders(ctx),
+      });
+
+    const skills = (await (await list("skill")).json()) as { data: Array<{ packageId: string }> };
+    expect(skills.data.map((row) => row.packageId)).toEqual(["@testorg/typed-skill"]);
+
+    for (const type of ["tool", ""]) {
+      const res = await list(type);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ param: "type" });
+    }
   });
 });

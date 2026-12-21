@@ -10,7 +10,7 @@ import { paginatedRunsKeys } from "../lib/query-keys";
 import type { RunSpaceScope } from "../lib/space-filter";
 import { keysetPaging } from "@appstrate/ui/keyset-paging";
 import type { EnrichedRun, ListEnvelope } from "@appstrate/shared-types";
-import type { RunStatus } from "@appstrate/core/run-status";
+import { activeRunStatusValues, type RunStatus } from "@appstrate/core/run-status";
 import { periodStartDate, type RunPeriod } from "../lib/run-period";
 
 export type RunKindFilter = "all" | "package" | "inline";
@@ -142,7 +142,7 @@ export function useAgentLatestRunAcross(packageId: string, { enabled }: { enable
 }
 
 const IN_FLIGHT_PAGE = 25;
-const IN_FLIGHT: RunStatus[] = ["pending", "running"];
+const IN_FLIGHT: RunStatus[] = [...activeRunStatusValues];
 
 /**
  * An agent's runs in flight (`pending`, `running`) in every space the reader reaches, and their

@@ -38,7 +38,6 @@ interface RunAgentButtonProps {
   ownerSpaceId?: string | null;
   /** When provided, skips the lazy fetch (detail page case). */
   detail?: AgentDetail;
-  version?: string;
   disabled?: boolean;
   disabledTitle?: string;
   variant?: "default" | "ghost" | "outline";
@@ -60,7 +59,6 @@ export function RunAgentButton({
   displayName,
   ownerSpaceId,
   detail: providedDetail,
-  version,
   disabled,
   disabledTitle,
   variant = "default",
@@ -106,7 +104,7 @@ export function RunAgentButton({
   const detail: AgentDetail | undefined = providedDetail ?? fetchedDetail;
   // Draft for whoever authors the package, no selector at all for everyone
   // else — see `defaultRunVersion`.
-  const runVersion = version ?? defaultRunVersion(detail?.home_writable);
+  const runVersion = defaultRunVersion(detail?.home_writable);
 
   /** Start the run in `spaceId`: the input modal when the agent declares input, else fire directly. */
   const startRun = (
@@ -122,7 +120,7 @@ export function RunAgentButton({
       return;
     }
     const plain = !agentHasInput(agentDetail);
-    const launch = { version: version ?? defaultRunVersion(agentDetail.home_writable) };
+    const launch = { version: defaultRunVersion(agentDetail.home_writable) };
     // The held verdict is raised only where the dialog can act on it. Otherwise the launch goes
     // out, so the server answers with a fresh verdict and its 409 opens the same dialog.
     if (refused && recoverableInDialog(refused.errors)) {

@@ -7,7 +7,7 @@
  * pick (localStorage) when they made one, else the organization's default
  * model; `activeModelId` is the OPEN conversation's model, seeded from its
  * newest turn that carries a model and overridden by a pick. The seed is a
- * pre-selection, not a lock — the server honours each turn's `X-Model-Id`.
+ * pre-selection, not a lock — the server honours each turn's `modelId`.
  * Only a pick is stored: the organization's default is read off the catalog.
  * INVARIANT: once the catalog is known, the selection is always a live model,
  * whichever of catalog and seed lands first.

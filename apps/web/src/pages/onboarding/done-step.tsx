@@ -79,7 +79,7 @@ export function OnboardingDoneStep() {
                 : t("onboarding.summaryModelNone")
           }
           done={modelReady}
-          aside={defaultModel?.needs_reconnection && <ModelUnavailableBadge className="shrink-0" />}
+          aside={defaultModel?.needs_reconnection && <ModelUnavailableBadge />}
         />
 
         <SummaryCard

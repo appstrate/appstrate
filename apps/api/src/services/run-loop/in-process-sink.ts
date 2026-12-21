@@ -25,12 +25,8 @@ import { ApiError, gone, notFound } from "@appstrate/core/api-errors";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { logger } from "../../lib/logger.ts";
 import type { RunSinkContext } from "../../types/run-sink.ts";
-import {
-  assertSinkOpen,
-  finalizeRun,
-  getRunSinkContext,
-  ingestRunEvent,
-} from "../run-event-ingestion.ts";
+import { assertSinkOpen } from "../../lib/run-signature.ts";
+import { finalizeRun, getRunSinkContext, ingestRunEvent } from "../run-event-ingestion.ts";
 
 export interface InProcessEventSink extends EventSink {
   /** Fire-and-forget form for the runner's tools; a failed event is logged, never thrown. */
@@ -51,10 +47,7 @@ function isRetryable(err: unknown): boolean {
   return !(err instanceof ApiError) || isRetryableHttpStatus(err.status);
 }
 
-/**
- * Opens the sink of `runId` from its run row. Throws when the run has no sink (no row, or no
- * sink secret): the secret is still minted for an in-process run, and its absence is a fault.
- */
+/** Opens the sink of `runId` from its run row, and throws when there is none. */
 export async function openInProcessEventSink(
   runId: string,
   options: InProcessEventSinkOptions = {},

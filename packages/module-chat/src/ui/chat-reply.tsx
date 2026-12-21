@@ -45,6 +45,7 @@ import { CallBreakout } from "./call-breakouts.tsx";
 import { callSpaceOf } from "./chat-call.ts";
 import { CallSpace } from "./call-space.tsx";
 import { ChatRunBlock } from "./chat-run.tsx";
+import { RunNoticeBlock } from "./run-notice.tsx";
 import { knownAgentGlyph } from "./known-agent-glyph.ts";
 import { LoadingLine, ThinkingStatus, TurnClock } from "./thinking-status.tsx";
 
@@ -188,6 +189,8 @@ export function ChatReply() {
   const cancelled = useAuiState((s) => turnEndOf(s.message)?.finishReason === "cancelled");
   const stepLimit = useAuiState((s) => turnEndOf(s.message)?.toolStepBudgetReached === true);
 
+  const runNotice = reply?.end?.runNotice;
+
   if (!reply) return null;
   return (
     <TranscriptTextContext value={text}>
@@ -201,6 +204,7 @@ export function ChatReply() {
           slots={slots}
         />
         {running && !holdsTurnStatus(tail) && tail?.kind !== "message" ? <LoadingLine /> : null}
+        {runNotice ? <RunNoticeBlock notice={runNotice} /> : null}
         {cancelled ? (
           <div className="text-muted-foreground my-2 flex items-center gap-2 text-xs" role="status">
             <InfoIcon className="size-3.5 shrink-0" />

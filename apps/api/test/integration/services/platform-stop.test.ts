@@ -12,7 +12,6 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
-import { encrypt } from "@appstrate/connect";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -23,7 +22,6 @@ import {
   finalizeOrphanRun,
 } from "../../../src/services/run-loop/platform-stop.ts";
 import {
-  isHostedRun,
   listHostedRuns,
   registerHostedRun,
   trackRun,
@@ -50,8 +48,6 @@ async function seedRun(
     spaceId: ctx.defaultSpaceId,
     status: overrides.status ?? "running",
     runOrigin: "platform",
-    sinkSecretEncrypted: encrypt("a".repeat(43)),
-    sinkExpiresAt: new Date(Date.now() + 3600_000),
     sinkClosedAt: terminal ? new Date() : null,
     startedAt: new Date(),
     lastHeartbeatAt: overrides.lastHeartbeatAt ?? new Date(),
@@ -217,11 +213,10 @@ describe("platform stop — hosted and queued runs", () => {
 
   it("the registry's unregister is idempotent", () => {
     const done = registerHostedRun("run_reg");
-    expect(isHostedRun("run_reg")).toBe(true);
     expect(listHostedRuns()).toContain("run_reg");
     done();
     done();
-    expect(isHostedRun("run_reg")).toBe(false);
+    expect(listHostedRuns()).not.toContain("run_reg");
   });
 });
 

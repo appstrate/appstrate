@@ -15,6 +15,7 @@ import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/trans
 import { loadPiCodingAgentSdk } from "@appstrate/runner-pi";
 import type { ReadAttachment } from "../src/pi-chat/attachment-inputs.ts";
 import { createPiOAuthModelBinding } from "@appstrate/runner-pi/model-binding";
+import { subscriptionRequests } from "./subscription-requests.ts";
 import { runPiChat } from "../src/pi-chat/engine.ts";
 import type { PiChatSession } from "../src/pi-chat/turn-control.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
@@ -88,6 +89,7 @@ type StepBody = Extract<TranscriptEntryBody, { kind: "step" }>;
 
 const userEntry = (id: string, text: string, fileUri?: string): UserEntry => ({
   id,
+  turn_id: "trn_1",
   kind: "message",
   role: "user",
   parts: [
@@ -101,6 +103,7 @@ const HISTORY: TranscriptEntry[] = [
   userEntry("1", "première question"),
   {
     id: "2",
+    turn_id: "trn_1",
     kind: "message",
     role: "assistant",
     parts: [{ type: "text", content: "première réponse" }],
@@ -155,7 +158,7 @@ async function turn(
   const stored: TranscriptEntry[] = [...history, promptEntry];
   const outcome = await runPiChat({
     slot: { release() {} },
-    modelBinding: binding,
+    modelBinding: { ...binding, requests: subscriptionRequests(binding.runtimeApiKey) },
     presetId: "preset_context",
     modelLabel: "Context preset",
     orgId: "org_context",
