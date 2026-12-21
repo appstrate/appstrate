@@ -156,13 +156,14 @@ describe("TranscriptView", () => {
   });
 
   describe("a reasoning", () => {
-    const reasoning = (id: string, content: string): PublicTranscriptEntry => ({
-      id,
-      turn_id: "trn_1",
-      kind: "message",
-      role: "assistant",
-      parts: [{ type: "reasoning", content }],
-    });
+    const reasoning = (id: string, part: Record<string, unknown>): PublicTranscriptEntry =>
+      ({
+        id,
+        turn_id: "trn_1",
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "reasoning", ...part }],
+      }) as PublicTranscriptEntry;
     const call: PublicTranscriptEntry = {
       id: "8",
       turn_id: "trn_1",
@@ -170,44 +171,50 @@ describe("TranscriptView", () => {
       role: "assistant",
       parts: [{ type: "tool_call", id: "c2", name: "search", arguments: { q: "x" } }],
     };
+    /** Every block open, the texts through a host's markdown. */
     const opened = (list: PublicTranscriptEntry[]) => {
       const blocks = transcriptBlocks(transcriptItems(list, [], { running: false }), {
         fold: true,
       });
       return renderToStaticMarkup(
         <TranscriptTextContext value={{ t, locale: "en" }}>
-          <TranscriptView
-            blocks={blocks}
-            open={Object.fromEntries(blocks.map((block) => [block.id, true]))}
-            onOpenChange={() => {}}
-            running={false}
-            aria-label="Journal"
-          />
+          <TranscriptMarkdownContext value={(text) => <div data-markdown="">{text}</div>}>
+            <TranscriptView
+              blocks={blocks}
+              open={Object.fromEntries(blocks.map((block) => [block.id, true]))}
+              onOpenChange={() => {}}
+              running={false}
+              aria-label="Journal"
+            />
+          </TranscriptMarkdownContext>
         </TranscriptTextContext>,
       );
     };
-    const disclosures = (html: string) => html.split("aria-expanded=").length - 1;
+    const count = (html: string, piece: string) => html.split(piece).length - 1;
 
-    it("alone, opens on its text under the one line that reads its title", () => {
+    it("alone, opens on its text: one line, one disclosure", () => {
       const html = opened([
-        reasoning("1", "**Chercher.**\n\nPuis lire."),
-        reasoning("2", "Enfin répondre.\nEn deux lignes."),
+        reasoning("1", { content: "**Chercher.**\n\nPuis lire." }),
+        reasoning("2", { content: "", redacted: true }),
+        reasoning("3", { content: "Enfin répondre.\nEn deux lignes." }),
       ]);
-      expect(disclosures(html)).toBe(1);
-      expect(html).not.toContain("lucide-brain");
-      // The title once, as the line; then each text whole, the reader's link to it kept.
-      expect(html.split(">Chercher.<").length - 1).toBe(1);
-      expect(html).toContain("Puis lire.");
+      expect(count(html, "aria-expanded=")).toBe(1);
+      // One label reads the first title (the markdown stub leaves the text's own first line raw);
+      // under it each text whole, a withheld one named.
+      expect(count(html, ">Chercher.<")).toBe(1);
+      expect(html).toContain('<div data-markdown="">**Chercher.**');
       expect(html).toContain("En deux lignes.");
-      expect(html).toContain('data-entry-id="1"');
-      expect(html).toContain('data-entry-id="2"');
+      expect(html).toContain("transcript.reasoning.redacted");
+      // Each text stays the entry a link points at.
+      expect(count(html, "data-entry-id=")).toBe(3);
     });
 
-    it("beside a call, keeps a line of its own that opens its text", () => {
-      const html = opened([reasoning("1", "**Chercher.**\n\nPuis lire."), call]);
+    it("beside a call, is a line of its own that opens its text", () => {
+      const html = opened([reasoning("1", { content: "**Chercher.**\n\nPuis lire." }), call]);
       expect(html).toContain("tool.actions.done:1");
-      expect(html).toContain("lucide-brain");
-      expect(html).toContain(">Chercher.<");
+      // The activity, the reasoning, the call.
+      expect(count(html, "aria-expanded=")).toBe(3);
+      expect(count(html, ">Chercher.<")).toBe(1);
       // Its own line is folded: its text waits for the reader's click.
       expect(html).not.toContain("Puis lire.");
     });

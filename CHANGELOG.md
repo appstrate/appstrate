@@ -21,7 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Dashboard
 
-- In a transcript (the chat and a run's Journal), a reasoning that no tool call follows opens on its text in one click: the line under it that repeated its first line, with a second disclosure, is gone.
+- In a transcript (the chat and a run's Journal), an activity made of reasoning alone, with no tool call, opens on its text in one click: the line under it that repeated its label, with a second disclosure, is gone.
 
 ## [1.0.0-beta.77] - 2026-12-21
 

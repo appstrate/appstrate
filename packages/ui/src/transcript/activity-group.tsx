@@ -29,11 +29,8 @@ export interface ActivityGroupProps {
   block: ActivityBlock;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /**
-   * Draws one of its steps (a reasoning, a call) on the rail. `titled`: the activity's line
-   * already reads as the reasoning's label.
-   */
-  renderItem: (item: ReasoningItem | ToolCallItem, titled: boolean) => React.ReactNode;
+  /** Draws one of its steps (a reasoning, a call) on the rail. */
+  renderItem: (item: ReasoningItem | ToolCallItem) => React.ReactNode;
   /** The activity is what the transcript is on now: its line names the step in progress. */
   running: boolean;
   /** Replaces the line's lead (the chat's status region while it runs; nothing once settled). */
@@ -48,9 +45,8 @@ export interface ActivityGroupProps {
 /**
  * An activity: one line that names the step in progress while it runs, then counts its calls
  * (« 3 consultations · 1 action ») or names its reasoning, its failures, the subjects it acted on;
- * its steps on a rail under it once open. A reasoning alone opens on its text, with no line of its
- * own under the one that reads its first line; one that says nothing past that line has nothing
- * to open. What it keeps in view (`breakout`) follows the line in one
+ * its steps on a rail under it once open. A reasoning alone that says nothing past its first line
+ * is that line, with nothing to open. What it keeps in view (`breakout`) follows the line in one
  * place of the tree, whatever the line becomes, so it never remounts.
  */
 export function ActivityGroup({
@@ -106,7 +102,7 @@ export function ActivityGroup({
         <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
           <ActivityRail>
             {block.items.map((item) => (
-              <React.Fragment key={item.id}>{renderItem(item, facts.calls === 0)}</React.Fragment>
+              <React.Fragment key={item.id}>{renderItem(item)}</React.Fragment>
             ))}
           </ActivityRail>
         </CollapsibleContent>
