@@ -95,25 +95,28 @@ export function ApiAccessField({
               </label>
             ))}
           </fieldset>
-          <RowsEditor
-            label={t("agentEditor.integrations.apiAccess.uris")}
-            hint={t("agentEditor.integrations.apiAccess.urisHint")}
-            rows={form.uris}
-            onChange={(uris) => update({ ...form, uris })}
-            newRow=""
-            addLabel={t("agentEditor.integrations.apiAccess.addUri")}
-            renderRow={(uri, set, index) => (
-              <Input
-                className="h-8 font-mono text-xs"
-                value={uri}
-                onChange={(e) => set(e.target.value)}
-                placeholder="https://api.example.com/v1/**"
-                aria-label={t("agentEditor.integrations.apiAccess.uri", { number: index + 1 })}
-                aria-invalid={problem?.kind === "invalidUrl" && problem.url === uri.trim()}
-                aria-describedby={errorId}
-              />
-            )}
-          />
+          {/* Matches the legend above: a bare `label` is larger and muted (styles.css). */}
+          <div className="[&_label]:text-foreground [&_label]:text-xs">
+            <RowsEditor
+              label={t("agentEditor.integrations.apiAccess.uris")}
+              hint={t("agentEditor.integrations.apiAccess.urisHint")}
+              rows={form.uris}
+              onChange={(uris) => update({ ...form, uris })}
+              newRow=""
+              addLabel={t("agentEditor.integrations.apiAccess.addUri")}
+              renderRow={(uri, set, index) => (
+                <Input
+                  className="h-8 font-mono text-xs"
+                  value={uri}
+                  onChange={(e) => set(e.target.value)}
+                  placeholder="https://api.example.com/v1/**"
+                  aria-label={t("agentEditor.integrations.apiAccess.uri", { number: index + 1 })}
+                  aria-invalid={problem?.kind === "invalidUrl" && problem.url === uri.trim()}
+                  aria-describedby={errorId}
+                />
+              )}
+            />
+          </div>
         </div>
       )}
       {problem && (

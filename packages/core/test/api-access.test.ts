@@ -4,6 +4,9 @@ import { describe, expect, it } from "bun:test";
 import {
   apiAccessSchema,
   apiMethodAllowed,
+  apiOverrideHeader,
+  apiUrlNamesMethod,
+  narrowApiCallSchema,
   apiUploadProtocolsAllowed,
   apiUrlAllowed,
   describeApiAccess,
@@ -119,5 +122,40 @@ describe("the judges", () => {
       "ms-resumable",
     ]);
     expect(apiUploadProtocolsAllowed({ methods: ["PUT", "PATCH"] }, all)).toEqual([]);
+  });
+
+  it("reads a `_method` query key as PHP names it", () => {
+    for (const query of [
+      "_method=D",
+      ".method=D",
+      "%20_METHOD=D",
+      "_method[]=D",
+      "_method%00x=D",
+    ]) {
+      expect(apiUrlNamesMethod(`https://api.test/a?x=1&${query}`)).toBe(true);
+    }
+    for (const query of ["method=D", "+method=D", "q=_method", "a[_method]=D"]) {
+      expect(apiUrlNamesMethod(`https://api.test/a?${query}`)).toBe(false);
+    }
+    const url = "https://api.test/a?_method=DELETE";
+    expect(apiUrlAllowed({ methods: ["GET"] }, url)).toBe(false);
+    expect(apiUrlAllowed({ uris: ["https://api.test/a"] }, url)).toBe(true);
+    expect(apiUrlAllowed(undefined, url)).toBe(true);
+  });
+
+  it("names the header that would step past each axis of the limit", () => {
+    const names = ["Accept", "X-Original-URL", "X-HTTP-Method-Override"];
+    expect(apiOverrideHeader({ methods: ["GET"] }, names)).toBe("X-HTTP-Method-Override");
+    expect(apiOverrideHeader({ uris: ["https://api.test/a"] }, names)).toBe("X-Original-URL");
+    expect(apiOverrideHeader({ methods: ["GET"] }, ["X-Rewrite-URL"])).toBeUndefined();
+  });
+
+  it("narrows a tool schema's method enum, never to nothing", () => {
+    const schema = { properties: { method: { type: "string", enum: ["GET", "POST"] } } };
+    expect(narrowApiCallSchema(schema, { methods: ["GET"] }).properties.method.enum).toEqual([
+      "GET",
+    ]);
+    expect(narrowApiCallSchema(schema, { methods: [], uris: [] })).toBe(schema);
+    expect(narrowApiCallSchema(schema, undefined)).toBe(schema);
   });
 });

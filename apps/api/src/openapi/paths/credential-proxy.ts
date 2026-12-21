@@ -343,8 +343,8 @@ const proxyResponses = {
       "actor's run or a run the platform executes; `api_access_refused` — with `X-Run-Id`, the " +
       "run's agent limits this integration's `api_call` " +
       '(`integrations_configuration.<id>._meta["dev.appstrate/api"]`) and the method, a ' +
-      "method-override header, the target or a redirect hop inside `authorized_uris` is outside " +
-      "that limit; the message names what is allowed (`http_request_denied`).",
+      "method- or URL-override header, a `_method` query key, the target or a redirect hop inside " +
+      "`authorized_uris` is outside that limit; the message names what is allowed (`http_request_denied`).",
     headers: PROXY_STATUS_HEADER,
     content: problemContent,
   },

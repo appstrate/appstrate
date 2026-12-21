@@ -228,6 +228,11 @@ export interface FetchApiCallOptions {
    * judged: nothing is sent to it. `message` is the refusal's text.
    */
   refusedTarget?: { matches: (url: URL) => boolean; message: string };
+  /**
+   * A redirect that would be sent with a method this rejects is not followed: its 3xx goes back
+   * as is. Refused instead when the call substitutes a credential (see `returnRedirect` below).
+   */
+  allowsMethod?: (method: string) => boolean;
   /** The caller's cookie view; omitted = a jar living for this call's redirect chain only. */
   cookies?: CookieScope;
   integrationId: string;
@@ -305,6 +310,24 @@ export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFe
       { ...opts.init, headers, signal },
       {
         ...(refusedTarget && !gated ? { validateHop: refuseTarget } : {}),
+        returnRedirect: (url: URL, hop: number, method: string) => {
+          if (opts.allowsMethod?.(method) === false) {
+            // A `Location` may carry the substituted value back to the caller.
+            if (substitutesCredential) {
+              const host = redactCredentialHost(url.href, fields);
+              warn("Redirect refused (method)", hop, host);
+              throw redirectRefused("not_authorized", host);
+            }
+            return true;
+          }
+          // A redirect off the allowlist is not followed: its 3xx goes back to the caller
+          // as is (status, `Location`, body), nothing sent to that host, so the caller can
+          // fetch a signed URL itself (GitHub Actions logs → blob storage, #2154). Not when
+          // the call substitutes a credential into its URL, headers or body: an upstream
+          // routinely carries the query string into `Location`, which would hand the agent
+          // the substituted value; that hop stays refused, its message naming the host only.
+          return gated && !substitutesCredential && !inAllowlist(url);
+        },
         ...(gated
           ? {
               validateHop: (url: URL, hop: number) => {
@@ -322,13 +345,6 @@ export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFe
                 warn("Redirect refused (not in authorizedUris)", hop, host);
                 throw redirectRefused("not_authorized", host);
               },
-              // A redirect off the allowlist is not followed: its 3xx goes back to the caller
-              // as is (status, `Location`, body), nothing sent to that host, so the caller can
-              // fetch a signed URL itself (GitHub Actions logs → blob storage, #2154). Not when
-              // the call substitutes a credential into its URL, headers or body: an upstream
-              // routinely carries the query string into `Location`, which would hand the agent
-              // the substituted value; that hop stays refused, its message naming the host only.
-              returnRedirect: (url: URL) => !substitutesCredential && !inAllowlist(url),
               forwardCredentials,
             }
           : {}),

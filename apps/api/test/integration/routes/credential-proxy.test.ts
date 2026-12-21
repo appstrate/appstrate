@@ -56,9 +56,11 @@ import {
   seedSpace,
   seedSpacePackage,
   seedPublishedVersion,
+  seedPackageVersion,
 } from "../../helpers/seed.ts";
 import {
   packages,
+  packageVersions,
   connectionCalls,
   spacePackages,
   integrationConnections,
@@ -967,7 +969,11 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
 
   async function runBinding(
     connectionIds: string[],
-    overrides: { userId?: string; status?: "pending" | "running" | "success" } = {},
+    overrides: {
+      userId?: string;
+      status?: "pending" | "running" | "success";
+      versionRef?: string;
+    } = {},
   ): Promise<string> {
     const run = await seedRun({
       orgId: ctx.orgId,
@@ -976,6 +982,7 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
       userId: overrides.userId ?? ctx.user.id,
       status: overrides.status ?? "running",
       runOrigin: "remote",
+      versionRef: overrides.versionRef,
       resolvedConnections: {
         [INTEGRATION_ID]: connectionIds.map((connectionId) => ({
           connectionId,
@@ -988,9 +995,9 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
     return run.id;
   }
 
-  function call(extra: Record<string, string>) {
+  function call(extra: Record<string, string>, method = "GET") {
     return app.request("/api/credential-proxy/proxy", {
-      method: "GET",
+      method,
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "X-Org-Id": ctx.orgId,
@@ -1096,23 +1103,36 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
     expect(rows.map((row) => [row.runId, row.chatSessionId])).toEqual([[runId, null]]);
   });
 
+  const limitedManifest = (limit: Record<string, unknown>) => ({
+    name: AGENT_ID,
+    version: "1.0.0",
+    type: "agent",
+    dependencies: { integrations: { [INTEGRATION_ID]: "^1.0.0" } },
+    integrations_configuration: { [INTEGRATION_ID]: { _meta: { "dev.appstrate/api": limit } } },
+  });
+
+  const setDraftLimit = (limit: Record<string, unknown>) =>
+    db
+      .update(packages)
+      .set({ draftManifest: limitedManifest(limit) })
+      .where(eq(packages.id, AGENT_ID));
+
   /** The agent's draft limits the integration's `api_call`; a remote run of it reads that. */
   async function limitAgent(limit: Record<string, unknown>): Promise<string> {
-    await db
-      .update(packages)
-      .set({
-        draftManifest: {
-          name: AGENT_ID,
-          version: "1.0.0",
-          type: "agent",
-          dependencies: { integrations: { [INTEGRATION_ID]: "^1.0.0" } },
-          integrations_configuration: {
-            [INTEGRATION_ID]: { _meta: { "dev.appstrate/api": limit } },
-          },
-        },
-      })
-      .where(eq(packages.id, AGENT_ID));
+    await setDraftLimit(limit);
     return runBinding([own1]);
+  }
+
+  /** Every upstream hop answers `status` to `location`; `.length` counts the hops sent. */
+  function redirecting(status: number, location: string): string[] {
+    const hops: string[] = [];
+    mockUpstream(async (_input, init) => {
+      hops.push(init?.method ?? "GET");
+      return hops.length === 1
+        ? new Response(null, { status, headers: { Location: location } })
+        : new Response("{}", { status: 200 });
+    });
+    return hops;
   }
 
   const problem = async (res: Response) => (await res.json()) as { code: string; detail: string };
@@ -1154,6 +1174,86 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
     expect(body.detail).toContain("https://gmail.googleapis.com/gmail/v1/users/me/**");
     expect(body.detail).not.toContain("tok-own-1");
     expect(upstreamAuth).toHaveLength(1);
+  });
+
+  const TARGET = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
+  const ELSEWHERE = "https://gmail.googleapis.com/gmail/v1/users/me/other";
+
+  it("refuses a _method query key when methods are limited, on the target and on a redirect", async () => {
+    const runId = await limitAgent({ methods: ["GET"] });
+    for (const query of ["_method=DELETE", ".method=DELETE", "+_Method=DELETE", "_method[]=x"]) {
+      const res = await call({ "X-Run-Id": runId, "X-Target": `${TARGET}?${query}` });
+      expect((await problem(res)).detail).toContain("_method query parameter is refused");
+    }
+    expect(upstreamAuth).toEqual([]);
+
+    const hops = redirecting(302, `${ELSEWHERE}?_method=DELETE`);
+    const res = await call({ "X-Run-Id": runId });
+    expect((await problem(res)).code).toBe("api_access_refused");
+    expect(hops).toHaveLength(1);
+  });
+
+  it("refuses the URL-rewriting headers when uris are limited", async () => {
+    const runId = await limitAgent({ uris: [TARGET] });
+    for (const name of ["X-Original-URL", "X-Rewrite-URL"]) {
+      const res = await call({ "X-Run-Id": runId, [name]: "/admin" });
+      expect((await problem(res)).detail).toContain("header is refused");
+    }
+    expect(upstreamAuth).toEqual([]);
+  });
+
+  it("returns a redirect whose method the limit does not allow, and follows the others", async () => {
+    const runId = await limitAgent({ methods: ["POST"] });
+    for (const status of [301, 302, 303]) {
+      const hops = redirecting(status, ELSEWHERE);
+      const res = await call({ "X-Run-Id": runId }, "POST");
+      expect([res.status, res.headers.get("location")]).toEqual([status, ELSEWHERE]);
+      expect(hops).toEqual(["POST"]);
+    }
+
+    const hops = redirecting(307, ELSEWHERE);
+    expect((await call({ "X-Run-Id": runId }, "POST")).status).toBe(200);
+    expect(hops).toEqual(["POST", "POST"]);
+  });
+
+  it("reads the limit of the version a remote run is pinned to, not the draft's", async () => {
+    for (const [version, draft, pinned, status] of [
+      ["2.0.0", ["HEAD"], ["GET"], 200],
+      ["3.0.0", ["GET"], ["HEAD"], 403],
+    ] as const) {
+      await setDraftLimit({ methods: draft });
+      await seedPackageVersion({
+        packageId: AGENT_ID,
+        version,
+        manifest: limitedManifest({ methods: pinned }),
+      });
+      const runId = await runBinding([own1], { versionRef: version });
+      expect((await call({ "X-Run-Id": runId })).status).toBe(status);
+    }
+  });
+
+  it("refuses a run whose pinned version was deleted, never reading it as no limit", async () => {
+    await seedPackageVersion({
+      packageId: AGENT_ID,
+      version: "2.0.0",
+      manifest: limitedManifest({ methods: ["GET"] }),
+    });
+    const runId = await runBinding([own1], { versionRef: "2.0.0" });
+    expect((await call({ "X-Run-Id": runId })).status).toBe(200);
+
+    await db.delete(packageVersions).where(eq(packageVersions.packageId, AGENT_ID));
+    const res = await call({ "X-Run-Id": runId });
+    expect([res.status, (await problem(res)).code]).toEqual([409, "run_definition_gone"]);
+    expect(upstreamAuth).toHaveLength(1);
+  });
+
+  it("refuses every call of a run whose stored limit cannot be read", async () => {
+    const runId = await limitAgent({ methods: ["FETCH"] });
+    const res = await call({ "X-Run-Id": runId });
+    const body = await problem(res);
+    expect([res.status, body.code]).toEqual([403, "api_access_refused"]);
+    expect(body.detail).toContain("its limit cannot be read");
+    expect(upstreamAuth).toEqual([]);
   });
 
   it("follows no redirect inside authorized_uris but outside the agent's uris", async () => {

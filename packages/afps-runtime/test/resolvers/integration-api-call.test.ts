@@ -1754,6 +1754,43 @@ describe("RemoteAppstrateIntegrationResolver", () => {
     );
   });
 
+  it("announces the limit the bundle's agent sets, on the description and the method enum", async () => {
+    const integ = makePackage("@acme/api", "1.0.0", "integration", {
+      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
+    });
+    const announced = async (root: BundlePackage) => {
+      const resolver = new RemoteAppstrateIntegrationResolver({
+        instance: "https://app.appstrate.com",
+        apiKey: "ask_test",
+        spaceId: "spc_1",
+      });
+      const [tool] = await resolver.resolve(
+        [{ name: "@acme/api", version: "^1" }],
+        makeBundle(root, [integ]),
+      );
+      const { properties } = tool!.parameters as { properties: { method: { enum: string[] } } };
+      return { description: tool!.description, methods: properties.method.enum };
+    };
+
+    const agent = makePackage("@acme/agent", "1.0.0", "agent", {});
+    const limited = {
+      ...agent,
+      manifest: {
+        ...(agent.manifest as Record<string, unknown>),
+        integrations_configuration: {
+          "@acme/api": { _meta: { "dev.appstrate/api": { methods: ["GET"] } } },
+        },
+      },
+    };
+    const tool = await announced(limited);
+    expect(tool.description).toEndWith("This agent's api_call allows GET only.");
+    expect(tool.methods).toEqual(["GET"]);
+
+    const open = await announced(agent);
+    expect(open.description).not.toContain("This agent's api_call");
+    expect(open.methods.length).toBeGreaterThan(1);
+  });
+
   async function remoteTool(fetchImpl: typeof fetch): Promise<Tool> {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
     const integ = makePackage("@acme/api", "1.0.0", "integration", {

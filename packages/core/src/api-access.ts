@@ -18,6 +18,16 @@ import { asRecord } from "./safe-json.ts";
 /** The methods `api_call` takes (`apiCallRequestSchema`, which this package does not depend on). */
 export const API_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] as const;
 
+/** Request headers some servers read as the method to run instead of the request line's. */
+export const METHOD_OVERRIDE_HEADERS: readonly string[] = [
+  "x-http-method-override",
+  "x-http-method",
+  "x-method-override",
+];
+
+/** Request headers some servers read as the path to serve instead of the request line's. */
+export const URL_OVERRIDE_HEADERS: readonly string[] = ["x-original-url", "x-rewrite-url"];
+
 const unique = (values: readonly string[]) => new Set(values).size === values.length;
 
 const uriPatternSchema = z.string().superRefine((uri, ctx) => {
@@ -65,12 +75,35 @@ export function apiMethodAllowed(access: ApiAccess | undefined, method: string):
   return allowed === undefined || allowed.includes(method.toUpperCase());
 }
 
+/** The first of `names` that would take the request past the limit's methods or uris. */
+export function apiOverrideHeader(access: ApiAccess, names: readonly string[]): string | undefined {
+  const refused = [
+    ...(access.methods ? METHOD_OVERRIDE_HEADERS : []),
+    ...(access.uris ? URL_OVERRIDE_HEADERS : []),
+  ];
+  return names.find((name) => refused.includes(name.toLowerCase()));
+}
+
+/**
+ * Whether the query asks for another method (`_method`: WordPress, Rails…). The key is read as
+ * PHP names it: leading spaces dropped, cut at NUL or `[`, `.` and space turned into `_`.
+ */
+export function apiUrlNamesMethod(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  return [...new URL(url).searchParams.keys()].some(
+    (key) =>
+      key.replace(/^ +/, "").split(/[\0[]/)[0]!.replace(/[ .]/g, "_").toLowerCase() === "_method",
+  );
+}
+
 /**
  * Whether the limit's `uris` cover `url`, read without its query and fragment: a `**` is never
  * satisfied from the query. A path whose percent-decoding holds a `..` segment matches nothing,
- * since an upstream that decodes `%2F` would walk out of the matched prefix.
+ * since an upstream that decodes `%2F` would walk out of the matched prefix. Under a `methods`
+ * limit, a `_method` query key is never allowed.
  */
 export function apiUrlAllowed(access: ApiAccess | undefined, url: string): boolean {
+  if (access?.methods && apiUrlNamesMethod(url)) return false;
   if (access?.uris === undefined) return true;
   const canonical = canonicalUrl(url);
   if (canonical === undefined) return false;
@@ -107,4 +140,17 @@ export function apiUploadProtocolsAllowed(
       apiMethodAllowed(access, "POST") &&
       apiMethodAllowed(access, protocol === "tus" ? "PATCH" : "PUT"),
   );
+}
+
+/** A tool's input schema, its `method` enum narrowed to what the limit allows. */
+export function narrowApiCallSchema<T>(schema: T, access: ApiAccess | undefined): T {
+  if (!access?.methods) return schema;
+  const { properties } = schema as { properties: Record<string, { enum: string[] }> };
+  const allowed = properties.method!.enum.filter((method) => apiMethodAllowed(access, method));
+  // An empty enum is no valid schema: an unreadable limit is said in the description only.
+  if (allowed.length === 0) return schema;
+  return {
+    ...schema,
+    properties: { ...properties, method: { ...properties.method, enum: allowed } },
+  };
 }

@@ -21,10 +21,9 @@ import type { z } from "zod";
 import type { ApiCallSpec, IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { apiUploadToolNameFor, type ResolvedConnectionMap } from "@appstrate/core/integration";
 import {
-  apiMethodAllowed,
   apiUploadProtocolsAllowed,
   describeApiAccess,
-  type ApiAccess,
+  narrowApiCallSchema,
 } from "@appstrate/core/api-access";
 import { isRasterImageMime, isTextShapedContentType, normalizeMime } from "@appstrate/core/mime";
 import { isPlatformRequestHeader } from "@appstrate/connect/platform-request-headers";
@@ -112,25 +111,8 @@ const apiCallDescriptor = (
     "credential-injecting proxy. Supply method, target URL, optional headers and body. The " +
     "target must match the integration auth's authorized_uris." +
     (cfg.apiAccess ? ` This agent's api_call ${describeApiAccess(cfg.apiAccess)}.` : ""),
-  inputSchema: limitedInputSchema(surface.inputSchema, cfg.apiAccess),
+  inputSchema: narrowApiCallSchema(surface.inputSchema as Tool["inputSchema"], cfg.apiAccess),
 });
-
-/** The announced schema, its `method` enum narrowed to what the agent's limit allows. */
-function limitedInputSchema(
-  schema: ApiCallSurface["inputSchema"],
-  access: ApiAccess | undefined,
-): Tool["inputSchema"] {
-  const announced = schema as Tool["inputSchema"];
-  if (!access?.methods) return announced;
-  const properties = announced.properties as Record<string, { enum: string[] }>;
-  const allowed = properties.method!.enum.filter((method) => apiMethodAllowed(access, method));
-  // An empty enum is no valid schema: an unreadable limit is said in the description only.
-  if (allowed.length === 0) return announced;
-  return {
-    ...announced,
-    properties: { ...properties, method: { ...properties.method, enum: allowed } },
-  };
-}
 
 type ApiCallArgs = z.infer<typeof inlineApiCallRequestSchema>;
 

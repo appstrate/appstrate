@@ -33,6 +33,13 @@
  * `api_call` dispatcher keyed by a providerId enum.
  */
 
+import { asRecord } from "@appstrate/core/safe-json";
+import {
+  describeApiAccess,
+  narrowApiCallSchema,
+  readApiAccess,
+  type ApiAccess,
+} from "@appstrate/core/api-access";
 import type { Tool } from "@afps-spec/types";
 import type { Bundle } from "../bundle/types.ts";
 import {
@@ -264,14 +271,20 @@ export function apiCallToolName(meta: ApiCallIntegrationMeta): string {
 }
 
 /** The tool a resolver yields for one api_call surface. */
-function resolvedApiCallTool(meta: ApiCallIntegrationMeta, call: ApiCallFn): Tool {
-  return makeApiCallTool(meta, call, {
+function resolvedApiCallTool(
+  meta: ApiCallIntegrationMeta,
+  call: ApiCallFn,
+  access?: ApiAccess,
+): Tool {
+  const tool = makeApiCallTool(meta, call, {
     toolName: apiCallToolName(meta),
     description:
       `Make an authenticated request through the "${meta.name}" integration's ` +
       "credential-injecting proxy. Supply method, target URL, optional headers/body, " +
-      "and responseMode. The target must match the integration auth's authorized_uris.",
+      "and responseMode. The target must match the integration auth's authorized_uris." +
+      (access ? ` This agent's api_call ${describeApiAccess(access)}.` : ""),
   });
+  return { ...tool, parameters: narrowApiCallSchema(tool.parameters, access) };
 }
 
 /**
@@ -708,8 +721,11 @@ export class RemoteAppstrateIntegrationResolver implements IntegrationApiCallRes
   }
 
   async resolve(refs: IntegrationRef[], bundle: Bundle): Promise<Tool[]> {
+    // The platform enforces the agent's limit; announcing it spares the model the refusals.
+    const root = bundle.packages.get(bundle.root)?.manifest as Record<string, unknown> | undefined;
+    const limits = asRecord(root?.integrations_configuration);
     return readApiCallSurfaces(bundle, refs).map((meta) =>
-      resolvedApiCallTool(meta, this.buildCall(meta)),
+      resolvedApiCallTool(meta, this.buildCall(meta), readApiAccess(limits[meta.name])),
     );
   }
 

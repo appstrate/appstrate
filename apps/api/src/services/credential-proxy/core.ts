@@ -29,8 +29,13 @@ import {
   buildInjectedCredentialHeader,
   credentialCarryingHeader,
 } from "@appstrate/connect/proxy-primitives";
-import { METHOD_OVERRIDE_HEADERS } from "@appstrate/connect/llm-request-headers";
-import { apiMethodAllowed, apiUrlAllowed, describeApiAccess } from "@appstrate/core/api-access";
+import {
+  apiMethodAllowed,
+  apiOverrideHeader,
+  apiUrlAllowed,
+  apiUrlNamesMethod,
+  describeApiAccess,
+} from "@appstrate/core/api-access";
 import {
   classifyApiCallFailure,
   cookieScope,
@@ -261,11 +266,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     if (!apiMethodAllowed(access, input.method)) {
       throw limitRefusal(`${input.method.toUpperCase()} refused`);
     }
-    const override =
-      access.methods &&
-      Object.keys(input.headers ?? {}).find((name) =>
-        METHOD_OVERRIDE_HEADERS.includes(name.toLowerCase()),
-      );
+    const override = apiOverrideHeader(access, Object.keys(input.headers ?? {}));
     if (override) throw limitRefusal(`the ${override} header is refused`);
   }
 
@@ -412,17 +413,21 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
           }),
       // The MCP endpoint is refused on the target before the URL policy, and on every hop: a
       // redirect from an allowlisted URL onto it would otherwise reach the server without the
-      // tool policy. The agent's `uris` are judged the same way. A redirect needs no method
-      // check: fetch only ever rewrites to GET or HEAD, and 307/308 keep the judged method.
+      // tool policy. The agent's limit holds there too, and on the method a redirect would be
+      // sent with (a POST answered by 303 goes on as GET): that 3xx goes back unfollowed.
       checkTarget: (url: string) => {
         if (remoteMcp !== null && targetsMcpEndpoint(url, remoteMcp)) {
           throw remoteMcpEndpointNotProxied(input.integrationId);
+        }
+        if (access?.methods && apiUrlNamesMethod(url)) {
+          throw limitRefusal("the _method query parameter is refused");
         }
         if (!apiUrlAllowed(access, url)) {
           throw limitRefusal(`${templateTarget(input.target)} refused`);
         }
       },
-      ...(remoteMcp !== null || access?.uris
+      ...(access ? { allowsMethod: (method: string) => apiMethodAllowed(access, method) } : {}),
+      ...(remoteMcp !== null || access
         ? {
             refusedTarget: {
               matches: (url: URL) => {

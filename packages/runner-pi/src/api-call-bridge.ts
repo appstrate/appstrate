@@ -169,7 +169,9 @@ function makeApiCallExtension(
           required: ["target"],
           properties: {
             target: apiCallTargetJsonSchema,
-            method: {
+            // The resolver's own, which an agent's limit narrows.
+            method: (tool.parameters as { properties?: Record<string, unknown> }).properties
+              ?.method ?? {
               type: "string",
               enum: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"],
             },

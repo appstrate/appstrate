@@ -125,6 +125,30 @@ describe("buildApiCallExtensionFactory", () => {
     expect(integrationOf(definition)).toEqual({ id: INTEGRATION, tool: "api_call" });
   });
 
+  it("announces the method enum the resolver's tool carries", async () => {
+    const enumOf = (parameters: unknown) =>
+      (parameters as { properties: { method: { enum: string[] } } }).properties.method.enum;
+    const { factories } = await buildApiCallExtensionFactory({
+      bundle: bundleWith({ tools: ["api_call"] }),
+      integrationResolver: {
+        resolve: async () => [
+          {
+            name: "acme_api__api_call",
+            description: "acme api_call",
+            parameters: { properties: { method: { type: "string", enum: ["HEAD"] } } },
+            execute: async () => ({ content: [] }),
+          },
+        ],
+      },
+      runId: "run_test",
+      workspace: "/tmp",
+      emitEvent: () => {},
+    });
+    const definitions: Array<{ parameters: unknown }> = [];
+    factories[0]!({ registerTool: (t: never) => definitions.push(t) } as never);
+    expect(enumOf(definitions[0]!.parameters)).toEqual(["HEAD"]);
+  });
+
   it("presents each call as a proxied request of its integration, GET by default", async () => {
     const { definition } = await registerApiCall(async () => ({ content: [] }));
     const subject = { kind: "integration" as const, id: INTEGRATION };

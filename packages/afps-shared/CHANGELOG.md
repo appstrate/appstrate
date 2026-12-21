@@ -16,6 +16,8 @@ consumer's publish rather than the first user's `npm install`.
 
 ### Added
 
+- `guardedFetch`'s `returnRedirect` also receives the method the hop would be sent with (after
+  the 301/302/303 rewrite to `GET`), so a caller can leave such a redirect unfollowed (#2744).
 - **`mcpNamespaceSlot(requested, held)`** (`mcp-naming`): the namespace a run's host gives an
   upstream registered under `requested` (its integration id), given the namespaces earlier
   registrations hold: the one the id already holds, so its other connections and its `api_call`
