@@ -15,7 +15,8 @@
  *  - `ChatTransport` — `getHeaders` (the scoping headers: the card-local SSE stream
  *    to `/api/realtime` needs the caller's `X-Org-Id` / `X-Space-Id`, which only the
  *    host knows), `request`, the ONE function every REST call of the chat goes
- *    through, and the organization and space filter the chat's routes are read through.
+ *    through, `followRuns`, the run updates of the stream the host already holds, and the
+ *    organization and space filter the chat's routes are read through.
  *  - `selectConversation` — navigation, see below.
  *  - `ChatHost` — ONE bag of host services, memoized by `ChatPage` from its
  *    props. Deliberately not one context per service: every member is
@@ -33,6 +34,7 @@ import { createContext, useContext, type ComponentType, type ReactNode } from "r
 import type { PickerConfig, PickerCredential } from "@appstrate/ui/components/model-picker-groups";
 import type { PackageType } from "@appstrate/core/validation";
 import type { OrgSettingsSection } from "@appstrate/core/dashboard-addresses";
+import type { RunUpdate } from "./run-events.ts";
 import type { ModelSizing } from "./model-fit.ts";
 
 /**
@@ -53,6 +55,17 @@ export type GetHeaders = () => Record<string, string>;
  */
 export type ChatRequest = (path: string, init?: RequestInit) => Promise<Response>;
 
+/** See {@link FollowRuns}. */
+export interface RunFollower {
+  /** An update of any run the caller reads, whatever its space. */
+  onUpdate: (update: RunUpdate) => void;
+  /** The stream opened: what moved before is not replayed, so a followed run is read again. */
+  onOpen: () => void;
+}
+
+/** Hears the run updates of the host's one organization stream; returns what stops it. */
+export type FollowRuns = (follower: RunFollower) => () => void;
+
 /**
  * What the chat page reads. A conversation belongs to the organization and its author, so every
  * chat call goes to `/api/orgs/{orgId}/chat/*`; `spaceId` is the conversation list's filter
@@ -62,6 +75,7 @@ export type ChatRequest = (path: string, init?: RequestInit) => Promise<Response
 export interface ChatTransport {
   getHeaders: GetHeaders;
   request: ChatRequest;
+  followRuns: FollowRuns;
   orgId: string;
   spaceId: string | null;
   /** Every response a stream request got that was not a stream (the host's: a refused persona). */

@@ -37,7 +37,7 @@ import { claimTurn } from "../src/chat-stream.ts";
 import { setActiveStream, STALE_MARKER_MIN_AGE_MS, type TurnScope } from "../src/turn-claim.ts";
 import { transcriptService } from "./transcript-service.ts";
 
-import { NO_CHOICES, NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
+import { NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
 
 let ctx: TestContext;
 
@@ -58,6 +58,7 @@ const storeUser = (sessionId: string, turnId: string, text: string) =>
     sessionId,
     turnId,
     entry: userEntry(text),
+    choices: {},
   });
 
 async function createSession(): Promise<string> {
@@ -213,7 +214,7 @@ describe("persistNotices single-writer guard", () => {
       await recordAnswer(sessionId, 1);
       expect(await activeStreamId(sessionId)).toBeNull();
 
-      await claimTurn(sessionId, "strm_live", UNLIMITED_SCOPE, NO_SKILL_STATUS, NO_CHOICES);
+      await claimTurn(sessionId, "strm_live", UNLIMITED_SCOPE, NO_SKILL_STATUS);
       await recordAnswer(sessionId, 2);
       expect(await activeStreamId(sessionId)).toBe("strm_live");
     });
@@ -221,7 +222,7 @@ describe("persistNotices single-writer guard", () => {
 
   it("refuses while a turn owns the session", async () => {
     const sessionId = await createSession();
-    await setActiveStream(sessionId, "strm_live", UNLIMITED_SCOPE, NO_SKILL_STATUS, NO_CHOICES);
+    await setActiveStream(sessionId, "strm_live", UNLIMITED_SCOPE, NO_SKILL_STATUS);
 
     const posted = await noticeOf(sessionId, "run_notice_live");
 
@@ -240,11 +241,14 @@ describe("persistNotices single-writer guard", () => {
         prompt: { kind: "step", type: "reprompt", level: "info", data: { text: "ended" } },
       });
     expect(await store("strm_a")).toBeUndefined();
-    await claimTurn(sessionId, "strm_b", UNLIMITED_SCOPE, NO_SKILL_STATUS, NO_CHOICES);
+    await claimTurn(sessionId, "strm_b", UNLIMITED_SCOPE, NO_SKILL_STATUS);
     expect(await store("strm_a")).toBeUndefined();
     expect(await turnIds(sessionId)).toEqual([]);
+    const seen = await watchSessionSignals(sessionId);
     expect(await store("strm_b")).toBeNumber();
     expect(await turnIds(sessionId)).toEqual(["strm_b"]);
+    // The conversation reads as generating from here: its owner's pages are told.
+    await expectSignals(seen, 1);
   });
 
   it("a turn claims the session BEFORE its user entry exists", async () => {
@@ -255,7 +259,7 @@ describe("persistNotices single-writer guard", () => {
     const sessionId = await createSession();
     await installClaimProbe();
     try {
-      await claimTurn(sessionId, "strm_claim", UNLIMITED_SCOPE, NO_SKILL_STATUS, NO_CHOICES);
+      await claimTurn(sessionId, "strm_claim", UNLIMITED_SCOPE, NO_SKILL_STATUS);
       await storeUser(sessionId, "strm_claim", "bonjour");
       // Exactly one entry landed, and the session was already claimed when it
       // did. With the write ordered first this reads `[null]`: a notice
@@ -276,8 +280,7 @@ describe("persistNotices single-writer guard", () => {
       .update(chatSessions)
       .set({ spaceId: ctx.defaultSpaceId, restricted: true })
       .where(eq(chatSessions.id, sessionId));
-    const claim = (scope: TurnScope) =>
-      claimTurn(sessionId, "strm_scope", scope, NO_SKILL_STATUS, NO_CHOICES);
+    const claim = (scope: TurnScope) => claimTurn(sessionId, "strm_scope", scope, NO_SKILL_STATUS);
 
     for (const read of [{ ...UNLIMITED_SCOPE, spaceId: ctx.defaultSpaceId }, UNLIMITED_SCOPE]) {
       await expect(claim(read)).rejects.toMatchObject({
@@ -305,7 +308,7 @@ describe("persistNotices single-writer guard", () => {
       .set({ spaceId: ctx.defaultSpaceId, restricted: false })
       .where(eq(chatSessions.id, sessionId));
     await expect(
-      claimTurn(sessionId, "strm_origin", UNLIMITED_SCOPE, NO_SKILL_STATUS, NO_CHOICES),
+      claimTurn(sessionId, "strm_origin", UNLIMITED_SCOPE, NO_SKILL_STATUS),
     ).rejects.toMatchObject({
       status: 409,
       code: "chat_turn_scope_changed",
@@ -322,7 +325,7 @@ describe("persistNotices single-writer guard", () => {
       .set({ pinnedSkills: ["@acme/b"], skillDiscovery: false })
       .where(eq(chatSessions.id, sessionId));
     const verdicts = { "@acme/a": { status: "injected" as const, chars: 12 } };
-    await claimTurn(sessionId, "strm_moved", UNLIMITED_SCOPE, verdicts, NO_CHOICES);
+    await claimTurn(sessionId, "strm_moved", UNLIMITED_SCOPE, verdicts);
     expect(await activeStreamId(sessionId)).toBe("strm_moved");
     const [row] = await db
       .select({ pinnedSkills: chatSessions.pinnedSkills, skillStatus: chatSessions.skillStatus })
@@ -333,12 +336,12 @@ describe("persistNotices single-writer guard", () => {
 
   it("takes over a stale marker, whose producer is gone", async () => {
     const sessionId = await createSession();
-    await claimTurn(sessionId, "strm_dead", UNLIMITED_SCOPE, NO_SKILL_STATUS, NO_CHOICES);
+    await claimTurn(sessionId, "strm_dead", UNLIMITED_SCOPE, NO_SKILL_STATUS);
     await db
       .update(chatSessions)
       .set({ updatedAt: new Date(Date.now() - STALE_MARKER_MIN_AGE_MS - 1_000) })
       .where(eq(chatSessions.id, sessionId));
-    await claimTurn(sessionId, "strm_next", UNLIMITED_SCOPE, NO_SKILL_STATUS, NO_CHOICES);
+    await claimTurn(sessionId, "strm_next", UNLIMITED_SCOPE, NO_SKILL_STATUS);
     expect(await activeStreamId(sessionId)).toBe("strm_next");
   });
 

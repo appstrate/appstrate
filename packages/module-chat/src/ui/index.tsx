@@ -49,11 +49,13 @@ export type {
   ChatTransport,
   ConversationContextView,
   ConversationContextViews,
+  FollowRuns,
   GetHeaders,
   OpenFile,
   OpenFileTarget,
   OpenThreadItem,
   RenderSpaces,
+  RunFollower,
   SelectConversation,
   ThreadItem,
 } from "./runtime-context.ts";

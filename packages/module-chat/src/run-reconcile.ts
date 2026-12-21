@@ -4,9 +4,9 @@
  * The runs a conversation launched that ended without telling it, and how it is told.
  *
  * A run is OWED to the conversation that launched it (`runs.origin_chat_session_id`) from its
- * terminal status until its transcript tells it: a `start_run` call returned its result, a turn it
- * woke opened on it (`run-wake.ts`), or, told with no turn, its notice was posted. Nothing else is
- * stored: an end no process handled is still owed.
+ * terminal status until its transcript tells it: a call returned it ended, a turn it woke
+ * (`run-wake.ts`) closed, or, told with no turn, its notice was posted. Nothing else is stored: an
+ * end no process handled, or whose turn died with its process, is still owed.
  *
  * A notice is a MESSAGE, not a change of ownership: `files.run_id` and `files.chat_session_id` are
  * an exclusive container pair (`chk_files_single_container`).
@@ -16,6 +16,7 @@ import {
   and,
   asc,
   eq,
+  exists,
   gt,
   inArray,
   isNotNull,
@@ -25,6 +26,7 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { chatSessions, files, runs, transcriptEntries } from "@appstrate/db/schema";
 import {
@@ -61,6 +63,9 @@ const OWED_RUNS_PER_LOOK = 50;
 
 export const RUNS_ENDED_REASON = "runs_ended";
 
+/** What follows the id in the JSON of an ended run (a Postgres pattern). */
+const ENDED_STATUS = `",[^{}]*"status":"(${terminalRunStatusValues.join("|")})"`;
+
 type Reader = Pick<typeof db, "select">;
 
 export async function launchingSession(orgId: string, runId: string): Promise<string | null> {
@@ -70,6 +75,8 @@ export async function launchingSession(orgId: string, runId: string): Promise<st
     .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)));
   return run?.sessionId ?? null;
 }
+
+const closing = alias(transcriptEntries, "closing");
 
 function owed(endedBefore?: Date): SQL {
   const told = db
@@ -81,8 +88,24 @@ function owed(endedBefore?: Date): SQL {
         eq(transcriptEntries.chatSessionId, runs.originChatSessionId),
         or(
           eq(transcriptEntries.turnId, sql`'run_notice_' || ${runs.id}`),
-          // A woken turn opened on it, whatever became of that turn.
-          sql`${transcriptEntries.entry} @> jsonb_build_object('type', 'reprompt', 'data', jsonb_build_object('reason', ${RUNS_ENDED_REASON}::text, 'runs', jsonb_build_array(jsonb_build_object('id', ${runs.id}))))`,
+          // A woken turn opened on it and closed, on an error included. One still live is not asked
+          // about: every reader waits for it, by its claim or `noLiveTurn`.
+          and(
+            sql`${transcriptEntries.entry} @> jsonb_build_object('type', 'reprompt', 'data', jsonb_build_object('reason', ${RUNS_ENDED_REASON}::text, 'runs', jsonb_build_array(jsonb_build_object('id', ${runs.id}))))`,
+            exists(
+              db
+                .select({ id: closing.id })
+                .from(closing)
+                .where(
+                  and(
+                    eq(closing.orgId, transcriptEntries.orgId),
+                    eq(closing.chatSessionId, transcriptEntries.chatSessionId),
+                    eq(closing.turnId, transcriptEntries.turnId),
+                    sql`${closing.entry} @> '{"type":"turn_end"}'`,
+                  ),
+                ),
+            ),
+          ),
           // The call that launched it answered this run, `done: true` (some models reuse a call's
           // id). The payload is JSON text inside the stored response, so its own keys read
           // `\"done\":true` in the entry's text; a deeper one, in the result, is escaped once more.
@@ -91,11 +114,9 @@ function owed(endedBefore?: Date): SQL {
             sql`strpos(${transcriptEntries.entry}::text, ${'\\"id\\":\\"'} || ${runs.id} || ${'\\"'}) > 0`,
             sql`strpos(${transcriptEntries.entry}::text, ${'\\"done\\":true'}) > 0`,
           ),
-          // The conversation's own model cancelled it.
-          and(
-            eq(runs.status, "cancelled"),
-            sql`${transcriptEntries.entry} @> jsonb_build_object('role', 'assistant', 'parts', jsonb_build_array(jsonb_build_object('type', 'tool_call', 'arguments', jsonb_build_object('operation_id', 'cancelRun', 'path_params', jsonb_build_object('id', ${runs.id})))))`,
-          ),
+          // An operation answered the run itself, ended: `getRun` read it, or `cancelRun` did it.
+          // Matched as a prefix: a response the store cut is no JSON, its `status` still there.
+          sql`${transcriptEntries.entry} #>> '{parts,0,response,content,0,text}' ~ ('^\\{"status":200,"body":\\{"id":"' || ${runs.id} || ${ENDED_STATUS})`,
         ),
       ),
     );

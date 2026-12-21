@@ -26,7 +26,7 @@ import { claimTurn } from "../src/chat-stream.ts";
 import { storeUserEntry } from "../src/persistence.ts";
 import { transcriptService } from "./transcript-service.ts";
 
-import { NO_CHOICES, NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
+import { NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
 const app = getTestApp();
 
 /** Let the PG LISTEN dispatcher register/deliver. */
@@ -110,12 +110,13 @@ describe("chat_session_update SSE fan-out", () => {
     const res = await openStream(ctx);
     await wait();
 
-    await claimTurn(session.id, "strm_1", UNLIMITED_SCOPE, NO_SKILL_STATUS, NO_CHOICES);
+    await claimTurn(session.id, "strm_1", UNLIMITED_SCOPE, NO_SKILL_STATUS);
     await storeUserEntry(transcriptService, {
       orgId: ctx.orgId,
       sessionId: session.id,
       turnId: "strm_1",
       entry: { kind: "message", role: "user", parts: [{ type: "text", content: "hello" }] },
+      choices: {},
     });
 
     // The helper rejects when fewer frames than asked arrive: asking for two

@@ -40,7 +40,7 @@ const ACTIVE = ACTIVE_RUN_STATUSES as ReadonlySet<string>;
 
 /**
  * One run on its two lines (`RunLine`), the disclosure of its detail. Open, the run's status is
- * followed over its own stream, its transcript unfolds in the detail, and the list is read again
+ * followed live, its transcript unfolds in the detail, and the list is read again
  * once it ends so its result shows.
  */
 function RunDisclosure({

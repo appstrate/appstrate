@@ -403,6 +403,7 @@ describe("the chat's transport", () => {
       orgId: "org_1",
       spaceId,
       getHeaders: () => ({}),
+      followRuns: () => () => {},
       request: async (path: string) => {
         asked.push(path);
         return new Response(JSON.stringify({ data: [], hasMore: false }));

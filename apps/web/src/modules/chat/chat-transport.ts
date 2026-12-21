@@ -4,6 +4,7 @@
 
 import type { ChatTransport } from "@appstrate/module-chat/ui";
 import { fetchOrThrow } from "../../api/client";
+import { followRunUpdates } from "../../lib/run-updates";
 import { endPreviewIfRefused } from "../../lib/view-as-refusal";
 
 /**
@@ -21,6 +22,7 @@ export function chatTransport(
     getHeaders,
     orgId,
     spaceId,
+    followRuns: followRunUpdates,
     onStreamRejected: endPreviewIfRefused,
     request: (path: string, init?: RequestInit) => {
       const headers = new Headers(getHeaders());

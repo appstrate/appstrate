@@ -11,6 +11,7 @@ import { SESSIONS_QUERY_KEY as CHAT_SESSIONS_QUERY_KEY } from "@appstrate/module
 import { chatSessionUpdateEventSchema } from "@appstrate/shared-types";
 import { applyCacheEffects } from "../lib/cache-effects";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
+import { publishRunStreamOpen, publishRunUpdate } from "../lib/run-updates";
 import { followSseStream } from "@appstrate/ui/sse-reconnect";
 import { useViewAsHeader } from "../stores/view-as-store";
 import {
@@ -316,6 +317,7 @@ export function handleSSEMessage(
   if (!parsed.success) return;
   const evt = parsed.data;
   const { status, scheduleId, spaceId } = evt;
+  publishRunUpdate(evt);
   // Frame dropped as stale — nothing below may move on it either.
   if (!patchRunDetail(qc, orgId, spaceId, evt)) return;
 
@@ -380,7 +382,10 @@ function useOrgStream(channels: string | null) {
 
     const url = realtimeOrgUrl({ orgId, channels: channels.split(","), viewAs });
     void followSseStream(url, controller.signal, {
-      onOpen: () => reconciler.connected(Date.now()),
+      onOpen: () => {
+        reconciler.connected(Date.now());
+        publishRunStreamOpen();
+      },
       onFrame: ({ event, data }) => {
         if (event === "run_update" && data) {
           handleSSEMessage(qcRef.current, broad, orgId, data);

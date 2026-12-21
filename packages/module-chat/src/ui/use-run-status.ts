@@ -1,32 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Follow a launched run's status in the chat: the run resource once, then its status live over
- * the run's SSE stream until it ends, and the AUTHORITATIVE list of what it produced
+ * Follow a launched run's status in the chat: the run resource, read at mount and each time the
+ * host's organization stream opens, that stream's updates until it ends, and the AUTHORITATIVE list of what it produced
  * (`GET /api/files?runId=…&purpose=agent_output`): once it ended, and each time its transcript
  * announces a file while it runs (`refreshFiles`). The transcript itself is read by the shared
  * renderer (`NestedRunBlock`), which follows a running run.
- *
- * Auth mirrors `OAuthConnectCard`: relative URLs, `credentials: "include"` (cookie session), and
- * the host's forwarded `X-Org-Id` / `X-Space-Id` for the SSE query params.
+ * It opens no connection of its own: a browser holds few per origin, a thread any number of runs.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { runProducedFilesPath } from "@appstrate/core/start-run-client";
 import { canReadRuns } from "@appstrate/core/permissions";
-import { followSseStream } from "@appstrate/ui/sse-reconnect";
 import { useChatTransport } from "./runtime-context.ts";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
+import { readPageWithRetry } from "@appstrate/ui/transcript/use-transcript";
 import {
   requestInSpace,
-  buildRunSseUrl,
   mergeRunFiles,
-  orgSpaceFromHeaders,
   parseRunResource,
-  parseRunUpdateFrame,
   producedFilesFromFileList,
-  shouldOpenLiveTail,
   type ChatRunFile,
+  type RunUpdate,
 } from "./run-events.ts";
 import type { RunStatus } from "@appstrate/core/run-status";
 
@@ -66,15 +61,18 @@ export function runReadAccess(has: (permission: string) => boolean): RunReadAcce
   return { runs: canReadRuns(has), files: has("files:read") };
 }
 
+/** How far a run is: a read and a frame may land in either order, and a status only moves on. */
+const progress = (status: RunStatus | undefined): number =>
+  isTerminalRunStatus(status) ? 2 : status === "running" ? 1 : 0;
+
 /**
  * @param runId       the launched run id (`run_…`), or undefined to stay idle.
  * @param initialStatus status already known from the launch result (e.g.
  *                      `start_run` returns a terminal run) — seeds the line's status
- *                      and skips the SSE tail when already terminal
- *                      (`shouldOpenLiveTail`).
+ *                      and follows nothing when already terminal.
  * @param spaceId      the space the run ran in (the space of the conversation's call
- *                      that launched it): its reads and its stream name that
- *                      space, whether or not it is the working one.
+ *                      that launched it): its reads name that space, whether or
+ *                      not it is the working one.
  * @param access       what the reader may read there ({@link runReadAccess}).
  */
 export function useRunStatus(
@@ -119,24 +117,14 @@ export function useRunStatus(
 
   useEffect(() => {
     if (!runId || !readsRuns || !transport) return;
+    const reads = new AbortController();
     let cancelled = false;
+    let last: RunStatus | undefined = isTerminalRunStatus(initialStatus)
+      ? initialStatus
+      : undefined;
+    let filesRead = false;
+    let unfollow: (() => void) | undefined;
     const request = requestInSpace(transport.request, spaceId);
-    const { orgId, spaceId: workingSpaceId, viewAs } = orgSpaceFromHeaders(transport.getHeaders());
-
-    // Decided up front (not after the fetches) because the one-shot run read
-    // below needs to know whether anything else will ever report on this run.
-    // NOTE this says the tail is OPENABLE, not that it ever opened — see the
-    // `onRefused` fallback for the case where the connection never lands.
-    const sseUrl = buildRunSseUrl({
-      runId,
-      orgId,
-      spaceId: spaceId ?? workingSpaceId,
-      viewAs,
-    });
-    const willTail = shouldOpenLiveTail({
-      initialStatus,
-      hasSseContext: !!sseUrl,
-    });
 
     const readProducedFiles = async (): Promise<void> => {
       if (!readsFiles) return;
@@ -152,98 +140,49 @@ export function useRunStatus(
     };
     refreshRef.current = () => void readProducedFiles();
 
-    // 1. One-shot current-status fetch (best-effort). On a mid-run reload the
-    //     call holds no live status (a launch result's transient `pending`, or
-    //     none for a run named by its launch step), so the line would not say
-    //     where the run is until the SSE snapshot lands. Seed the
-    //     live lifecycle fields from the run resource so the line is correct
-    //     immediately. Every setter is a `prev ?? …` merge, so a live
-    //     `run_update` frame that arrives first always wins.
-    void (async () => {
+    const apply = (run: RunUpdate): void => {
+      if (cancelled || run.id !== runId || progress(run.status) < progress(last)) return;
+      last = run.status;
+      setStatus(run.status);
+      if (run.packageId) setPackageId(run.packageId);
+      if (run.startedAt) setStartedAt(run.startedAt);
+      if (typeof run.duration === "number") setDuration(run.duration);
+      if (run.error) setError(run.error);
+      if (!isTerminalRunStatus(run.status)) return;
+      unfollow?.();
+      if (filesRead) return;
+      filesRead = true;
+      void readProducedFiles();
+    };
+
+    const readRun = async (): Promise<void> => {
       try {
-        const res = await request(`/api/runs/${encodeURIComponent(runId)}`);
-        if (cancelled) return;
+        const res = await readPageWithRetry(
+          () => request(`/api/runs/${encodeURIComponent(runId)}`),
+          reads.signal,
+        );
         const run = parseRunResource(await res.json());
-        if (!run || cancelled) return;
-        setStatus((prev) => prev ?? (run.status as RunStatus));
-        if (run.packageId) setPackageId((prev) => prev ?? run.packageId ?? undefined);
-        if (run.startedAt) setStartedAt((prev) => prev ?? run.startedAt ?? undefined);
-        if (typeof run.duration === "number")
-          setDuration((prev) => prev ?? run.duration ?? undefined);
-        if (run.error) setError((prev) => prev ?? run.error ?? undefined);
-        // No live tail will ever open (missing org/space context, or the
-        // line mounted on an already-terminal status):
-        // this read is the last word on a terminal run.
-        if (!willTail && isTerminalRunStatus(run.status)) await readProducedFiles();
+        if (run) apply(run);
       } catch {
-        // ignore — SSE remains the source of truth
-      }
-    })();
-
-    // 2. Live tail. Skipped when org/space context is unavailable, and when
-    //    the line mounted on an already-terminal status (`shouldOpenLiveTail`):
-    //    the snapshot frame such a stream would answer with only re-runs the
-    //    final sweep the one-shot read already covers.
-    if (!sseUrl || !willTail) {
-      return () => {
-        cancelled = true;
-        refreshRef.current = null;
-      };
-    }
-
-    const tail = new AbortController();
-
-    // `sendInitialRunSnapshot` emits a `run_update` on EVERY connect, and the
-    // tail is aborted only after an await, so a reconnect (or a fan-out
-    // UPDATE on an already-terminal run) could otherwise read the files twice.
-    let swept = false;
-
-    const onRunUpdate = (data: string) => {
-      const update = parseRunUpdateFrame(data);
-      if (!update || cancelled) return;
-      setStatus(update.status as RunStatus);
-      if (update.packageId) setPackageId(update.packageId);
-      if (update.startedAt) setStartedAt(update.startedAt);
-      if (typeof update.duration === "number") setDuration(update.duration);
-      if (update.error) setError(update.error);
-      if (isTerminalRunStatus(update.status) && !swept) {
-        swept = true;
-        void (async () => {
-          try {
-            if (!cancelled) await readProducedFiles();
-          } finally {
-            tail.abort();
-          }
-        })();
+        // ignore: the stream's updates remain
       }
     };
 
-    void followSseStream(sseUrl, tail.signal, {
-      onFrame: ({ event, data }) => {
-        if (event === "run_update") onRunUpdate(data);
-      },
-      // The tail was OPENABLE, not necessarily OPEN. A refusal the server would
-      // repeat (a 401, a 403, a proxy answering something other than an event
-      // stream) ends it for good: no `run_update` will ever arrive, and the
-      // one-shot run read declined the produced-file read precisely
-      // because `willTail` was true — so without this the line keeps an empty
-      // `producedFiles` FOREVER.
-      onRefused: () => {
-        if (!cancelled) void readProducedFiles();
-      },
-    });
+    // Followed before it is read, so no update falls between the two.
+    if (!isTerminalRunStatus(last)) {
+      unfollow = transport.followRuns({ onUpdate: apply, onOpen: () => void readRun() });
+    }
+    void readRun();
 
     return () => {
       cancelled = true;
+      reads.abort();
       refreshRef.current = null;
-      tail.abort();
+      unfollow?.();
     };
     // initialStatus is read once at subscribe time; runId is the real identity.
-    // `transport` is a dependency, not a convenience: the host rebuilds it when
-    // its scoping context (organization, space, role preview) changes, and this
-    // stream reads its URL once at connect. Without it a preview entered while
-    // a run's line is mounted keeps tailing under the previous authority. The host
-    // also rebuilds it on a list-filter change, which reconnects the stream.
+    // `transport` moves with the host's scoping context (organization, role preview): the run is
+    // read again under the new authority.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, transport, readsRuns, readsFiles, spaceId]);
 

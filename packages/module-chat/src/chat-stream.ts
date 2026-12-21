@@ -80,12 +80,7 @@ import {
   type TurnConversation,
 } from "./persistence.ts";
 import { registerStopController, unregisterStopController } from "./stop-registry.ts";
-import {
-  setActiveStream,
-  clearActiveStream,
-  type ClaimedChoices,
-  type TurnScope,
-} from "./turn-claim.ts";
+import { setActiveStream, clearActiveStream, type TurnScope } from "./turn-claim.ts";
 import {
   actingSpaces,
   conversationOrigin,
@@ -202,9 +197,9 @@ export async function claimTurn(
   streamId: string,
   scope: TurnScope,
   skillStatus: Readonly<Record<string, ChatSkillStatusEntry>>,
-  choices: ClaimedChoices,
+  wokenChoices?: ChatTurnChoices | null,
 ): Promise<void> {
-  const claim = await setActiveStream(sessionId, streamId, scope, skillStatus, choices);
+  const claim = await setActiveStream(sessionId, streamId, scope, skillStatus, wokenChoices);
   if (claim === "scope_changed") {
     throw conflict(
       "chat_turn_scope_changed",
@@ -551,13 +546,7 @@ ${contextBlock}`;
   const turnId = mintTurnId();
   const claimStart = Date.now();
   try {
-    await claimTurn(
-      chatSessionId,
-      turnId,
-      scope,
-      skillStatus,
-      woken ? { read: woken.turnChoices } : { sent: choices },
-    );
+    await claimTurn(chatSessionId, turnId, scope, skillStatus, woken?.turnChoices);
   } catch (err) {
     slot.release();
     throw err;
@@ -624,6 +613,7 @@ ${contextBlock}`;
         sessionId: chatSessionId,
         turnId,
         entry,
+        choices,
       });
       prompt = { ...entry, id: String(position), turn_id: turnId };
       uploads = userEntry.uploads;
@@ -643,12 +633,6 @@ ${contextBlock}`;
           },
         },
       });
-      const told = history.at(-1);
-      history.push(
-        ...(
-          await conversationEntries(deps, orgId, chatSessionId, told ? Number(told.id) : undefined)
-        ).filter((entry) => Number(entry.id) < Number(prompt.id)),
-      );
     }
   } catch (err) {
     await abandonClaim();

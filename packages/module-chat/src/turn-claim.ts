@@ -71,9 +71,6 @@ export interface TurnScope {
   restricted: boolean;
 }
 
-/** The turn's choices: a person's send stores its own, a woken turn runs with those it read. */
-export type ClaimedChoices = { sent: ChatTurnChoices } | { read: ChatTurnChoices | null };
-
 /** What claiming a conversation for a turn answered: `claimed`, or why nothing was written. */
 type StreamClaim = "claimed" | "scope_changed" | "in_flight";
 
@@ -82,8 +79,8 @@ type StreamClaim = "claimed" | "scope_changed" | "in_flight";
  * {@link STALE_MARKER_MIN_AGE_MS}) and `updated_at`, compare-and-set on the `scope` the turn read
  * (its origin space and limit: the limit PATCH is refused only while a live turn holds it, so a change
  * landing between the read and this claim refuses the turn). Writes the turn's verdict on each pin
- * it read and the row still holds as `skill_status`, and the choices a person sent; a woken turn's
- * claim fails instead when a send replaced the ones it read. A refused claim writes nothing. Answers
+ * it read and the row still holds as `skill_status`. A woken turn gives the choices it read
+ * (`wokenChoices`): its claim fails when a send replaced them. A refused claim writes nothing. Answers
  * `claimed`, `scope_changed` (the scope moved, or the row is gone) or `in_flight` (another turn
  * holds the conversation, or held it since).
  * Emits no signal: the caller's next write does, or `clearActiveStream`.
@@ -93,7 +90,7 @@ export async function setActiveStream(
   streamId: string,
   scope: TurnScope,
   skillStatus: Readonly<Record<string, ChatSkillStatusEntry>>,
-  choices: ClaimedChoices,
+  wokenChoices?: ChatTurnChoices | null,
 ): Promise<StreamClaim> {
   const now = Date.now();
   const claimed = await db
@@ -103,7 +100,6 @@ export async function setActiveStream(
       updatedAt: new Date(),
       // Only the pins the row still holds: a skills PATCH landing since the turn read them wins.
       skillStatus: sql`(SELECT coalesce(jsonb_object_agg(key, value), '{}'::jsonb) FROM jsonb_each(${JSON.stringify(skillStatus)}::jsonb) WHERE key = ANY(${chatSessions.pinnedSkills}))`,
-      ...("sent" in choices ? { turnChoices: choices.sent } : {}),
     })
     .where(
       and(
@@ -111,9 +107,9 @@ export async function setActiveStream(
         eq(chatSessions.restricted, scope.restricted),
         sql`${chatSessions.spaceId} IS NOT DISTINCT FROM ${scope.spaceId}`,
         noLiveTurn(now),
-        "read" in choices
-          ? sql`${chatSessions.turnChoices} IS NOT DISTINCT FROM ${choices.read && JSON.stringify(choices.read)}::jsonb`
-          : undefined,
+        wokenChoices === undefined
+          ? undefined
+          : sql`${chatSessions.turnChoices} IS NOT DISTINCT FROM ${wokenChoices && JSON.stringify(wokenChoices)}::jsonb`,
       ),
     )
     .returning({ id: chatSessions.id });

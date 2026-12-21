@@ -11,12 +11,14 @@ import { afterEach, describe, it, expect } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, runs } from "@appstrate/db/schema";
+import { notFound } from "@appstrate/core/api-errors";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { launchStartRun } from "@appstrate/core/start-run-client";
 import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { seedRun } from "../../../apps/api/test/helpers/seed.ts";
 import {
   MAX_WOKEN_TURNS,
+  openWokenTurn,
   startWakes,
   stopWakes,
   sweepOwedConversations,
@@ -26,8 +28,9 @@ import type { ChatEngine } from "../src/chat-stream.ts";
 import { _resetChatEnvForTests } from "../src/env.ts";
 import { drainTurns } from "../src/inflight.ts";
 import { acquirePiChatSlot, type PiChatSlot } from "../src/pi-chat/concurrency.ts";
-import { TURN_WAIT_MS } from "../src/run-reconcile.ts";
+import { RUNS_ENDED_REASON, TURN_WAIT_MS } from "../src/run-reconcile.ts";
 import { stopTurn } from "../src/stop-registry.ts";
+import { STALE_MARKER_MIN_AGE_MS } from "../src/turn-claim.ts";
 import { withWakeBearer } from "../src/wake-auth.ts";
 import {
   MODEL_PRESET_ID,
@@ -37,6 +40,7 @@ import {
   userText,
   type PostChatOverrides,
 } from "./chat-stream-harness.ts";
+import { transcriptService } from "./transcript-service.ts";
 
 const SESSION = `chs_${"a".repeat(32)}`;
 const h = useChatHarness();
@@ -328,6 +332,14 @@ describe("a woken turn runs with the choices of the last send", () => {
       body: { modelId: "model_gone" },
     });
     expect(refused.status).toBeGreaterThanOrEqual(400);
+    // Refused once it holds the conversation, its file gone.
+    const late = await h.postChat(SESSION, undefined, engine, {
+      dispatch: twoModels,
+      ...chosen,
+      parts: [{ type: "file", url: "appfile://file_gone0001", mediaType: "text/plain" }],
+      resolveChatAttachment: () => Promise.reject(notFound("File not found")),
+    });
+    expect(late.status).toBe(404);
     await ended();
     await wake(engine, { dispatch: twoModels });
     expect(calls).toHaveLength(3);
@@ -482,38 +494,124 @@ describe("a woken turn is a turn like another", () => {
 });
 
 describe("a woken turn that fails", () => {
-  const failing: [string, ChatEngine][] = [
-    [
-      "with its error stored",
-      async ({ sink, slot }) => {
-        slot.release();
-        const data = { finish_reason: "error", error: { message: "model down" } };
-        await sink.append({ kind: "step", type: "turn_end", level: "error", data });
-        return { finishReason: "error", answerText: "" };
-      },
-    ],
-    [
-      "before it stores anything",
-      async () => {
-        throw new Error("no engine");
-      },
-    ],
-  ];
-  for (const [name, engine] of failing) {
-    it(`has told its runs all the same, and wakes no other: ${name}`, async () => {
-      await seed();
-      const runId = await ended();
-      let turns = 0;
-      const { deps } = h.platform((input) => (turns++, engine(input)), { dispatch: withRuns });
-      await wakeConversation(deps, { orgId: h.ctx.orgId, sessionId: SESSION });
-      await settle();
+  it("has told its runs all the same, and wakes no other, once its error is stored", async () => {
+    await seed();
+    const runId = await ended();
+    let turns = 0;
+    const engine: ChatEngine = async ({ sink, slot }) => {
+      turns += 1;
+      slot.release();
+      const data = { finish_reason: "error", error: { message: "model down" } };
+      await sink.append({ kind: "step", type: "turn_end", level: "error", data });
+      return { finishReason: "error", answerText: "" };
+    };
+    const { deps } = h.platform(engine, { dispatch: withRuns });
+    await wakeConversation(deps, { orgId: h.ctx.orgId, sessionId: SESSION });
+    await settle();
+    await sweepOwedConversations(deps, new Date(Date.now() + 1_000));
+    await settle();
+    expect(turns).toBe(1);
+    const entries = await h.entriesOf(SESSION);
+    expect(toldByTurns(entries)).toEqual([runId]);
+    expect(notices(entries)).toHaveLength(0);
+    expect((await h.sessionRow(SESSION))!.activeStreamId).toBeNull();
+  });
+
+  it(`is tried again when it never closed, then told by the notice past ${MAX_WOKEN_TURNS}`, async () => {
+    await seed();
+    await ended();
+    let turns = 0;
+    await wake(async () => {
+      turns += 1;
+      throw new Error("no engine");
+    });
+    expect(turns).toBe(MAX_WOKEN_TURNS);
+    expect(notices(await h.entriesOf(SESSION))).toHaveLength(1);
+  });
+
+  it("wakes the conversation again when its process died in the middle", async () => {
+    await seed();
+    const runId = await ended();
+    // What the dead process left: the prompt, and the marker of a turn nobody runs.
+    const turnId = "trn_00000000000000000000000000000002";
+    const data = { reason: RUNS_ENDED_REASON, text: "", runs: [{ id: runId }] };
+    await transcriptService.append(h.ctx.orgId, { chatSessionId: SESSION, turnId }, [
+      { kind: "step", type: "reprompt", level: "info", data },
+    ]);
+    const mark = (updatedAt: Date) =>
+      db
+        .update(chatSessions)
+        .set({ activeStreamId: turnId, updatedAt })
+        .where(eq(chatSessions.id, SESSION));
+    const { engine, calls } = scriptedEngine();
+    const { deps } = h.platform(engine, { dispatch: withRuns });
+    const sweep = async () => {
       await sweepOwedConversations(deps, new Date(Date.now() + 1_000));
       await settle();
-      expect(turns).toBe(1);
-      const entries = await h.entriesOf(SESSION);
-      expect(toldByTurns(entries)).toEqual([runId]);
-      expect(notices(entries)).toHaveLength(0);
-      expect((await h.sessionRow(SESSION))!.activeStreamId).toBeNull();
+    };
+    await mark(new Date());
+    await sweep();
+    expect(calls).toHaveLength(0);
+
+    await mark(new Date(Date.now() - STALE_MARKER_MIN_AGE_MS - 1_000));
+    await sweep();
+    await sweep();
+    expect(calls).toHaveLength(1);
+    expect(notices(await h.entriesOf(SESSION))).toHaveLength(0);
+  });
+});
+
+describe("what a woken turn reads once it claimed the conversation", () => {
+  it("is nothing past its own prompt, so no failed read loses the end", async () => {
+    await seed();
+    const runId = await ended();
+    let prompted = false;
+    const { engine, calls } = scriptedEngine();
+    await wake(engine, {
+      transcript: {
+        ...transcriptService,
+        append: async (orgId, owner, entries, tx) => {
+          prompted ||= entries.some((entry) => entry.kind === "step" && entry.type === "reprompt");
+          return transcriptService.append(orgId, owner, entries, tx);
+        },
+        list: (...args) =>
+          prompted ? Promise.reject(new Error("database gone")) : transcriptService.list(...args),
+      },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.history).toHaveLength(1);
+    expect(toldByTurns(await h.entriesOf(SESSION))).toEqual([runId]);
+  });
+
+  /** The prompt when the reads of a run settle as `read` does, at most `readsTimeoutMs`. */
+  async function promptWhen(read: () => Promise<Response>, readsTimeoutMs?: number) {
+    await seed();
+    const runId = await ended();
+    const turnId = "trn_00000000000000000000000000000002";
+    await db
+      .update(chatSessions)
+      .set({ activeStreamId: turnId, updatedAt: new Date() })
+      .where(eq(chatSessions.id, SESSION));
+    const prompt = await openWokenTurn({
+      transcript: transcriptService,
+      conversation: { orgId: h.ctx.orgId, sessionId: SESSION },
+      turnId,
+      history: [],
+      client: { origin: "http://localhost", headers: {}, fetch: read as unknown as typeof fetch },
+      ...(readsTimeoutMs !== undefined && { readsTimeoutMs }),
+    });
+    return { runId, text: String(prompt.data.text) };
+  }
+
+  for (const [name, read, timeoutMs] of [
+    ["hangs", () => new Promise<Response>(() => {}), 50],
+    ["throws", () => Promise.reject(new Error("no answer")), undefined],
+  ] as const) {
+    it(`tells the bare run when its read ${name}`, async () => {
+      const { runId, text } = await promptWhen(read, timeoutMs);
+      expect(text).toContain(
+        JSON.stringify({ id: runId, packageId: null, status: "success", done: true }),
+      );
     });
   }
 });

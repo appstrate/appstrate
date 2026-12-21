@@ -4,7 +4,12 @@ import { describe, expect, it } from "bun:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { runProducedFilesPath } from "@appstrate/core/start-run-client";
-import { ChatTransportProvider, type ChatTransport } from "../src/ui/runtime-context.ts";
+import type { RunUpdate } from "../src/ui/run-events.ts";
+import {
+  ChatTransportProvider,
+  type ChatTransport,
+  type RunFollower,
+} from "../src/ui/runtime-context.ts";
 import { useRunStatus, type RunReadAccess } from "../src/ui/use-run-status.ts";
 import { container, installDomShim } from "./dom-shim.ts";
 
@@ -22,25 +27,31 @@ const fileRow = (id: string, runId = RUN) => ({
   runId,
 });
 
-/**
- * A transport answering by path. Without `scoped`, its headers carry no org, so no SSE URL can be
- * built: the hook takes its no-tail path, where the one-shot run read is the last word on the run.
- * With it, the hook opens the run's live tail.
- */
-function fakeTransport(routes: Record<string, () => unknown>, scoped = false) {
+/** A transport answering by path; `stream` plays the host's organization stream. */
+function fakeTransport(routes: Record<string, () => unknown>) {
   const calls: string[] = [];
+  const followers = new Set<RunFollower>();
   const transport: ChatTransport = {
-    getHeaders: () => (scoped ? { "X-Org-Id": "org_1", "X-Space-Id": "spc_1" } : {}),
+    getHeaders: () => ({}),
     orgId: "org_1",
     spaceId: null,
+    followRuns: (follower) => {
+      followers.add(follower);
+      return () => void followers.delete(follower);
+    },
     request: async (path) => {
       calls.push(path);
       const answer = routes[path];
       if (!answer) throw Object.assign(new Error("not found"), { status: 404 });
-      return Response.json(answer());
+      return Response.json(await answer());
     },
   };
-  return { transport, calls };
+  const stream = {
+    followers,
+    update: (update: RunUpdate) => act(() => followers.forEach((f) => f.onUpdate(update))),
+    open: () => act(() => followers.forEach((f) => f.onOpen())),
+  };
+  return { transport, calls, stream };
 }
 
 /** Lets the hook's fetches and their state updates land. */
@@ -126,79 +137,72 @@ describe("useRunStatus", () => {
     probe.unmount();
   });
 
-  /**
-   * The live tail reads the stream through the global `fetch` (`followSseStream`'s default), so
-   * these cases swap it for the stream they need and put it back.
-   */
-  async function withStream(answer: () => Response, body: () => Promise<void>) {
-    const original = globalThis.fetch;
-    globalThis.fetch = (async () => answer()) as unknown as typeof fetch;
-    try {
-      await body();
-    } finally {
-      globalThis.fetch = original;
-    }
-  }
-
   it("says how a run stored as under way ended from its read alone, the stream silent", async () => {
-    const { transport } = fakeTransport(
-      { [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }) },
-      true,
-    );
-    const silent = () =>
-      new Response(new ReadableStream(), { headers: { "Content-Type": "text/event-stream" } });
-    await withStream(silent, async () => {
-      const probe = mount(transport, "pending");
-      await settle();
-      expect(probe.read().status).toBe("success");
-      probe.unmount();
+    const { transport, calls } = fakeTransport({
+      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }),
+      [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow("file_out")] }),
     });
+    const probe = mount(transport, "pending");
+    await settle();
+    expect(probe.read().status).toBe("success");
+    expect(probe.read().producedFiles.map((f) => f.id)).toEqual(["file_out"]);
+    expect(calls).toHaveLength(2);
+    probe.unmount();
   });
 
-  it("reads the files once the live tail reports the run over", async () => {
-    const { transport, calls } = fakeTransport(
-      {
-        [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "running" }),
-        [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow("file_out")] }),
-      },
-      true,
-    );
-    const frame = `event: run_update\ndata: ${JSON.stringify({ id: RUN, status: "success", duration: 42 })}\n\n`;
-    await withStream(
-      () => new Response(frame, { headers: { "Content-Type": "text/event-stream" } }),
-      async () => {
-        const probe = mount(transport, "running");
-        await settle();
-        await settle();
-        const state = probe.read();
-        expect(state.status).toBe("success");
-        expect(state.duration).toBe(42);
-        expect(calls).toContain(runProducedFilesPath(RUN));
-        expect(state.producedFiles.map((f) => f.id)).toEqual(["file_out"]);
-        probe.unmount();
-      },
-    );
+  it("follows its own run on the host's stream, then reads its files once and stops", async () => {
+    const { transport, calls, stream } = fakeTransport({
+      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "running" }),
+      [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow("file_out")] }),
+    });
+    const probe = mount(transport, "pending");
+    await settle();
+    stream.update({ id: "run_other", status: "failed" });
+    expect(probe.read().status).toBe("running");
+    stream.update({ id: RUN, status: "success", duration: 42 });
+    await settle();
+    expect(probe.read()).toMatchObject({ status: "success", duration: 42 });
+    expect(probe.read().producedFiles.map((f) => f.id)).toEqual(["file_out"]);
+    expect(calls.filter((path) => path === runProducedFilesPath(RUN))).toHaveLength(1);
+    expect(stream.followers.size).toBe(0);
+    probe.unmount();
   });
 
-  it("reads the files directly when the live tail is refused for good", async () => {
-    const { transport } = fakeTransport(
-      {
-        [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "running" }),
-        [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow("file_out")] }),
-      },
-      true,
-    );
-    await withStream(
-      () => new Response("forbidden", { status: 403 }),
-      async () => {
-        const probe = mount(transport, "running");
-        await settle();
-        await settle();
-        // No `run_update` will ever come: the files the run has published so far still show.
-        expect(probe.read().producedFiles.map((f) => f.id)).toEqual(["file_out"]);
-        probe.unmount();
-      },
-    );
+  it("reads the run again when the stream opens, for the end it missed", async () => {
+    let status = "running";
+    const { transport, stream } = fakeTransport({
+      [`/api/runs/${RUN}`]: () => ({ id: RUN, status }),
+    });
+    const probe = mount(transport, "pending");
+    await settle();
+    status = "failed";
+    stream.open();
+    await settle();
+    expect(probe.read().status).toBe("failed");
+    probe.unmount();
+  });
+
+  it("never goes back: a read that left before the end does not undo it", async () => {
+    const read = Promise.withResolvers<unknown>();
+    const { transport, stream } = fakeTransport({ [`/api/runs/${RUN}`]: () => read.promise });
+    const probe = mount(transport, "pending");
+    stream.update({ id: RUN, status: "success" });
+    read.resolve({ id: RUN, status: "running" });
+    await settle();
+    expect(probe.read().status).toBe("success");
+    probe.unmount();
+  });
+
+  it("follows nothing for a run already over, and lets go of the stream on unmount", async () => {
+    const { transport, stream } = fakeTransport({});
+    const over = mount(transport, "success");
+    expect(stream.followers.size).toBe(0);
+    over.unmount();
+    const going = mount(transport, "running");
+    expect(stream.followers.size).toBe(1);
+    going.unmount();
+    expect(stream.followers.size).toBe(0);
+    await settle();
   });
 
   it("fetches nothing for a reader who may not read runs", async () => {

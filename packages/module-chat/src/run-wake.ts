@@ -21,6 +21,7 @@ import { asRecordOrNull } from "@appstrate/core/safe-json";
 import {
   enrichTerminalStartRunStep,
   projectStartRunPayload,
+  truncateStartRunPayload,
   type StartRunClientOptions,
 } from "@appstrate/core/start-run-client";
 import {
@@ -28,6 +29,7 @@ import {
   TRANSCRIPT_PART_BYTE_LIMIT,
   type TranscriptEntry,
 } from "@appstrate/core/transcript";
+import { createAbortRace } from "@appstrate/runner-pi";
 import { trackTurn } from "./inflight.ts";
 import { logger } from "./logger.ts";
 import { storeWakePrompt } from "./persistence.ts";
@@ -51,6 +53,9 @@ export const MAX_WOKEN_TURNS = 10;
 
 /** Room the results take in the prompt, under the transcript's part limit with its own words. */
 const WAKE_RESULTS_MAX_BYTES = TRANSCRIPT_PART_BYTE_LIMIT - 8 * 1024;
+
+/** How long the reads of a prompt's results take at most: the turn holds its claim and a slot. */
+const RESULT_READS_TIMEOUT_MS = 10_000;
 
 /** How often the ends nobody told are looked for, and the age that leaves the event its chance. */
 const SWEEP_INTERVAL_MS = 60_000;
@@ -81,20 +86,28 @@ function wokenTurnsOf(history: readonly TranscriptEntry[]): number {
     ).length;
 }
 
+/** An ended run as `start_run` returns it: bare when its read fails, or outlasts `reads`. */
 async function runPayload(
   run: OwedRun,
   client: StartRunClientOptions,
+  reads: ReturnType<typeof createAbortRace>,
 ): Promise<Record<string, unknown>> {
   const opts = {
     ...client,
     headers: { ...(client.headers as Record<string, string>), "X-Space-Id": run.spaceId },
   };
-  const res = await opts.fetch(`${opts.origin}/api/runs/${encodeURIComponent(run.id)}`, {
-    headers: opts.headers,
-  });
-  const record = res.ok ? (asRecordOrNull(await res.json()) ?? run) : run;
-  const payload = projectStartRunPayload({ ...record }, true);
-  return (await enrichTerminalStartRunStep({ payload }, opts)).step.payload;
+  const read = async () => {
+    const res = await opts.fetch(`${opts.origin}/api/runs/${encodeURIComponent(run.id)}`, {
+      headers: opts.headers,
+    });
+    return res.ok ? asRecordOrNull(await res.json()) : null;
+  };
+  const record = await reads.race(read()).catch(() => null);
+  const step = { payload: projectStartRunPayload({ ...(record ?? run) }, true) };
+  return reads.race(enrichTerminalStartRunStep(step, opts)).then(
+    (enriched) => enriched.step.payload,
+    () => truncateStartRunPayload(step.payload),
+  );
 }
 
 function wakePromptText(
@@ -138,15 +151,19 @@ export async function openWokenTurn(input: {
   turnId: string;
   history: readonly TranscriptEntry[];
   client: StartRunClientOptions;
+  readsTimeoutMs?: number;
 }): Promise<WakePromptBody & { id: string; turn_id: string }> {
   const { transcript, conversation, turnId } = input;
   if (wokenTurnsOf(input.history) >= MAX_WOKEN_TURNS) {
     throw forbidden("This conversation answers no more ended runs until its user writes.");
   }
   const ended = await owedRuns(conversation);
+  // Raced, not only signalled: an in-process dispatch does not settle on its request's signal.
+  const signal = AbortSignal.timeout(input.readsTimeoutMs ?? RESULT_READS_TIMEOUT_MS);
+  const reads = createAbortRace(signal, () => new Error("Reading the ended runs took too long."));
   const [living, payloads] = await Promise.all([
     livingRuns(conversation),
-    Promise.all(ended.map((run) => runPayload(run, input.client))),
+    Promise.all(ended.map((run) => runPayload(run, input.client, reads))),
   ]);
   // As the store keeps it: what the model reads now is what the next turns replay.
   const prompt = boundTranscriptEntry(

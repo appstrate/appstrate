@@ -5,41 +5,16 @@ import { runProducedFilesPath } from "@appstrate/core/start-run-client";
 import { fileURLToPath } from "node:url";
 import {
   requestInSpace,
-  buildRunSseUrl,
   extractRunFiles,
   mergeRunFiles,
   orgSpaceFromHeaders,
   parseRunResource,
-  parseRunUpdateFrame,
   producedFilesFromFileList,
-  shouldOpenLiveTail,
   resolveAttachmentContent,
   runFailureMessage,
   runOutcomeText,
   runStatusLineKey,
 } from "../src/ui/run-events.ts";
-
-describe("shouldOpenLiveTail", () => {
-  it("opens the tail for a run that is in flight or of unknown status", () => {
-    expect(shouldOpenLiveTail({ initialStatus: "running", hasSseContext: true })).toBe(true);
-    expect(shouldOpenLiveTail({ initialStatus: "pending", hasSseContext: true })).toBe(true);
-    expect(shouldOpenLiveTail({ initialStatus: undefined, hasSseContext: true })).toBe(true);
-  });
-
-  it("does not open the tail for a line mounted on a terminal status (negative control)", () => {
-    // A `start_run` result / reopened conversation: nothing more will be
-    // emitted, the one-shot `/api/runs/:id` read fires the produced-file read.
-    expect(shouldOpenLiveTail({ initialStatus: "success", hasSseContext: true })).toBe(false);
-    expect(shouldOpenLiveTail({ initialStatus: "failed", hasSseContext: true })).toBe(false);
-    expect(shouldOpenLiveTail({ initialStatus: "timeout", hasSseContext: true })).toBe(false);
-    expect(shouldOpenLiveTail({ initialStatus: "cancelled", hasSseContext: true })).toBe(false);
-  });
-
-  it("never opens without org/space context", () => {
-    expect(shouldOpenLiveTail({ initialStatus: "running", hasSseContext: false })).toBe(false);
-    expect(shouldOpenLiveTail({ initialStatus: undefined, hasSseContext: false })).toBe(false);
-  });
-});
 
 describe("run-events helpers", () => {
   it("keys a run's status line", () => {
@@ -70,22 +45,6 @@ describe("run-events helpers", () => {
     expect(runOutcomeText("failed", undefined, t)).toBe("<run.status.failed>");
     expect(runOutcomeText("cancelled", "stopped", t)).toBe("<run.status.cancelled>");
     expect(runOutcomeText("success", undefined, t)).toBe("<run.status.success>");
-  });
-
-  it("parses run updates", () => {
-    expect(parseRunUpdateFrame("{bad")).toBeUndefined();
-
-    const update = parseRunUpdateFrame(
-      JSON.stringify({
-        id: "run_1",
-        status: "running",
-        packageId: "@inline/run",
-        startedAt: "2026-06-30T00:00:00Z",
-      }),
-    );
-    expect(update?.status).toBe("running");
-    expect(update?.packageId).toBe("@inline/run");
-    expect(parseRunUpdateFrame(JSON.stringify({ id: "run_1" }))).toBeUndefined();
   });
 
   it("parses a GET /runs/:id run resource down to the lifecycle subset", () => {
@@ -219,24 +178,7 @@ describe("run-events helpers", () => {
     expect(resolveAttachmentContent(undefined)).toEqual({ kind: "inert" });
   });
 
-  it("builds SSE URLs from org/app headers", () => {
-    expect(buildRunSseUrl({ runId: "run a/b", orgId: "o", spaceId: "a" })).toBe(
-      "/api/realtime/runs/run%20a%2Fb?orgId=o&spaceId=a&channels=run_update",
-    );
-    expect(buildRunSseUrl({ runId: "run_1", orgId: undefined, spaceId: "a" })).toBeUndefined();
-    // The realtime routes REFUSE the `X-View-As` header, so a host under a
-    // role preview can only carry the persona as a query parameter.
-    expect(
-      buildRunSseUrl({
-        runId: "run_1",
-        orgId: "o",
-        spaceId: "a",
-        viewAs: "org_role=member; space=spc_1; role=preset:viewer",
-      }),
-    ).toBe(
-      "/api/realtime/runs/run_1?orgId=o&spaceId=a&channels=run_update&view_as=org_role%3Dmember%3B+space%3Dspc_1%3B+role%3Dpreset%3Aviewer",
-    );
-
+  it("reads the scoping context out of the host's headers", () => {
     expect(orgSpaceFromHeaders({ "X-Org-Id": "o", "X-Space-Id": "a" })).toEqual({
       orgId: "o",
       spaceId: "a",

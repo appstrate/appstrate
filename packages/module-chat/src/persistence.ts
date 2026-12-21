@@ -374,7 +374,8 @@ interface SessionOwner {
 }
 
 /**
- * Bump `updatedAt`, title the session if still untitled, and advance the read-state watermark a
+ * Bump `updatedAt`, record what a message `sent` (its title, if the session is still untitled, and
+ * its choices, which the turns the conversation wakes run with), and advance the read-state watermark a
  * stored entry moves: an answer advances `lastAnswerEntryId` (the session becomes unread until its
  * owner looks at it), the person's own message advances `lastReadEntryId` (sending implies having
  * seen the thread). Watermarks are transcript positions, monotonic via GREATEST: a late write never
@@ -390,7 +391,7 @@ async function touchSession(
   sessionId: string,
   kind: "user" | "answer",
   position: number,
-  candidate: string | null = null,
+  sent?: { title: string | null; choices: ChatTurnChoices },
 ): Promise<SessionOwner | null> {
   const [session] = await client
     .update(chatSessions)
@@ -404,8 +405,11 @@ async function touchSession(
         : {
             lastReadEntryId: sql`GREATEST(coalesce(${chatSessions.lastReadEntryId}, 0), ${position})`,
           }),
-      // The cast pins the parameter's type when the candidate is null.
-      title: sql`COALESCE(${chatSessions.title}, ${candidate}::text)`,
+      ...(sent && {
+        // The cast pins the parameter's type when the candidate is null.
+        title: sql`COALESCE(${chatSessions.title}, ${sent.title}::text)`,
+        turnChoices: sent.choices,
+      }),
     })
     .where(eq(chatSessions.id, sessionId))
     .returning({ orgId: chatSessions.orgId, userId: chatSessions.userId });
@@ -414,24 +418,27 @@ async function touchSession(
 
 /**
  * Store the person's message of a claimed turn as its `user` entry, and record it on the session
- * (read watermark, title). Returns the entry's position.
+ * (read watermark, title, choices). Returns the entry's position.
  */
 export async function storeUserEntry(
   transcript: ChatPlatformDeps["transcript"],
-  input: { orgId: string; sessionId: string; turnId: string; entry: UserEntryBody },
+  input: {
+    orgId: string;
+    sessionId: string;
+    turnId: string;
+    entry: UserEntryBody;
+    choices: ChatTurnChoices;
+  },
 ): Promise<number> {
   const [position] = await transcript.append(
     input.orgId,
     { chatSessionId: input.sessionId, turnId: input.turnId },
     [input.entry],
   );
-  const owner = await touchSession(
-    db,
-    input.sessionId,
-    "user",
-    position!,
-    titleFromText(userEntryTitleText(input.entry.parts)),
-  );
+  const owner = await touchSession(db, input.sessionId, "user", position!, {
+    title: titleFromText(userEntryTitleText(input.entry.parts)),
+    choices: input.choices,
+  });
   if (owner) notifySessionUpdate(input.sessionId, owner.orgId, owner.userId);
   return position!;
 }
@@ -459,16 +466,16 @@ export interface RunNotice {
 async function behindSession<T>(
   { orgId, sessionId }: { orgId: string; sessionId: string },
   holds: SQL,
-  write: (tx: ChatTx) => Promise<T>,
+  write: (tx: ChatTx, userId: string) => Promise<T>,
 ): Promise<T | undefined> {
   return db.transaction(async (tx) => {
     const [held] = await tx
-      .select({ id: chatSessions.id })
+      .select({ userId: chatSessions.userId })
       .from(chatSessions)
       .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId), holds))
       .limit(1)
       .for("update");
-    return held && write(tx);
+    return held && write(tx, held.userId);
   });
 }
 
@@ -509,7 +516,7 @@ export async function persistNotices(input: {
 }
 
 /** Append the prompt of a turn ended runs start. No position once another turn took over. */
-export function storeWakePrompt(input: {
+export async function storeWakePrompt(input: {
   transcript: ChatPlatformDeps["transcript"];
   sessionId: string;
   orgId: string;
@@ -517,15 +524,18 @@ export function storeWakePrompt(input: {
   prompt: Extract<TranscriptEntryBody, { kind: "step" }>;
 }): Promise<number | undefined> {
   const { transcript, sessionId, orgId, turnId, prompt } = input;
-  return behindSession(input, eq(chatSessions.activeStreamId, turnId), async (tx) => {
+  const holds = eq(chatSessions.activeStreamId, turnId);
+  const stored = await behindSession(input, holds, async (tx, userId) => {
     const [position] = await transcript.append(
       orgId,
       { chatSessionId: sessionId, turnId },
       [prompt],
       tx,
     );
-    return position;
+    return { position, userId };
   });
+  if (stored) notifySessionUpdate(sessionId, orgId, stored.userId);
+  return stored?.position;
 }
 
 /** The session's current title; `undefined` when the row is gone. */
