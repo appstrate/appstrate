@@ -1921,7 +1921,7 @@ const INLINE_ONLY_START_RUN_PROPERTIES: Record<string, object> = {
   manifest: {
     type: "object",
     description:
-      `${INLINE_MANIFEST_RULE} Do NOT put the prompt inside the manifest — it goes in the ` +
+      `REQUIRED for kind:inline. ${INLINE_MANIFEST_RULE} Do NOT put the prompt inside the manifest — it goes in the ` +
       "separate top-level `prompt` argument.",
     properties: {
       display_name: {
@@ -2055,8 +2055,11 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
             ? "`agent` runs a published/draft agent by scope+name; `inline` runs a manifest."
             : "`agent` runs a published/draft agent by scope+name.",
         },
-        scope: { type: "string", description: "Agent scope, keep the leading `@` (kind:agent)." },
-        name: { type: "string", description: "Agent name (kind:agent)." },
+        scope: {
+          type: "string",
+          description: "REQUIRED for kind:agent. Agent scope, keep the leading `@`.",
+        },
+        name: { type: "string", description: "REQUIRED for kind:agent. Agent name." },
         version: {
           type: "string",
           description:

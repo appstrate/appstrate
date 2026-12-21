@@ -1123,7 +1123,11 @@ describe("run trees", () => {
         wait: false,
       });
       expect(result.isError).toBeUndefined();
-      expect(result.structuredContent).toMatchObject({ status: "pending", done: false });
+      expect(result.structuredContent).toMatchObject({
+        status: "pending",
+        done: false,
+        message: expect.stringContaining("end your turn with one short sentence and no tool call"),
+      });
       const child = await rowOf(result.structuredContent.id as string);
       expect(child).toMatchObject({ originRunId: parent.id, originToolCallId: "call_tool" });
     });
@@ -1163,6 +1167,7 @@ describe("run trees", () => {
       await synthesiseFinalize(childId!, { status: "cancelled" });
       const result = await pending;
       expect(result.structuredContent).toMatchObject({ id: childId, done: true });
+      expect(result.structuredContent).not.toHaveProperty("message");
       expect(seatWaits.get(parent.id)).toBe(1);
       const watch = watches.get(parent.id)!;
       await Bun.sleep(150);
@@ -1354,8 +1359,8 @@ describe("run trees", () => {
       );
     const living = await answer(child.id);
     expect(living).toContain("is still running");
-    expect(living).toContain("in a message that brings its result");
-    expect(living).toContain("end your turn");
+    expect(living).toContain("End your turn with one short sentence and no tool call");
+    expect(living).toContain("a message brings you its result");
     expect(await answer(grandchild.id)).toContain("launched by one of your child runs");
     expect(await answer(silent.id)).toContain("ended `failed` and delivered no result");
   });

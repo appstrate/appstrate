@@ -155,10 +155,13 @@ payload: status, the child's `output` when it called it, else its last assistant
 (`readLastAssistantText`), its error, and the files it published. A result past
 `RUN_RESULT_INLINE_MAX_BYTES` is cut, an error too; a cut result names the URI to read it whole with
 `read_resource`, `appstrate://run-result/<runId>` (`run-loop/bundle-resources.ts`): only the run
-that launched the child reads it. Read while the child runs, that URI answers that its end will be
-told, and to end the turn (`readChildResultText`). The prompt tells a child with no `output` tool
-that its last message is its result, and a run that launches runs that ending its turn is how it
-waits (`renderEnding`, `@appstrate/afps-runtime` `platform-prompt.ts`).
+that launched the child reads it. With `wait: false` the call returns the launch (`id`, `packageId`,
+`status`, `done: false`) and a `message` saying how to wait. Read while the child runs, that URI
+answers that its end will be told (`readChildResultText`). The prompt tells a child with no `output`
+tool that its last message is its result, and a run that launches runs how it waits (`renderEnding`,
+`@appstrate/afps-runtime` `platform-prompt.ts`). Every text that tells a run to wait names what to
+write, "end your turn with one short sentence and no tool call": told only to end its turn, a model
+with nothing to write calls a tool instead.
 
 ## Notices and the waiting parent
 

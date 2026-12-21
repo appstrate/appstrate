@@ -104,22 +104,33 @@ describe("platform prompt forms", () => {
   it("says how the run ends: its last message, `output` first, or its result to the run above", () => {
     const outputSchema = { type: "object", properties: { n: { type: "number" } } };
     const ends = "**A turn without a tool call ends the run.**";
-    const sentence = "one short sentence";
-    const output = "deliver the result with `output`";
+    const sentence = "everything the user needs went through a tool";
+    const output = "Before that, deliver the result with `output`";
+    const outputLast =
+      "Before that, once no run you launched is still running, deliver the result with `output`";
     const result = "your last message is the result that run receives";
-    const waiting = "it is how you wait";
+    const waiting =
+      "end your turn with one short sentence and no tool call: that does not end this run, it is how you wait";
     for (const [machine, said] of [
       [{}, [sentence]],
       [{ outputSchema }, [output]],
       [{ launchedByRun: true }, [result]],
       [{ launchedByRun: true, outputSchema }, [output]],
       [{ launchesRuns: true }, [sentence, waiting]],
+      [{ launchesRuns: true, outputSchema }, [outputLast, waiting]],
       [{ launchesRuns: true, launchedByRun: true }, [result, waiting]],
     ] as const) {
       const { systemPrompt } = render("none", machine);
       expect(systemPrompt).toContain(ends);
+      expect(systemPrompt.match(/Never call a tool to [^.]*\./g)).toEqual([
+        "launchesRuns" in machine
+          ? "Never call a tool to wait, or to say that you are waiting or finished."
+          : "Never call a tool to say that you are finished.",
+      ]);
       expect(
-        [sentence, output, result, waiting].filter((text) => systemPrompt.includes(text)),
+        [sentence, output, outputLast, result, waiting].filter((text) =>
+          systemPrompt.includes(text),
+        ),
       ).toEqual([...said]);
     }
   });

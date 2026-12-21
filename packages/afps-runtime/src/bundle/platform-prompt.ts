@@ -226,7 +226,8 @@ function renderEnding(
   opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedByRun" | "launchesRuns">,
 ): string {
   const last = opts.outputSchema
-    ? 'Before that, deliver the result with `output`, as "Output Format" below says.'
+    ? `Before that, ${opts.launchesRuns ? "once no run you launched is still running, " : ""}` +
+      'deliver the result with `output`, as "Output Format" below says.'
     : opts.launchedByRun
       ? "Once the work is done, end your turn with your result as text and no tool call: this run " +
         "was launched by another run, and your last message is the result that run receives. Put " +
@@ -234,14 +235,12 @@ function renderEnding(
       : "Once the work is done and everything the user needs went through a tool, end your turn " +
         "with one short sentence and no tool call.";
   const waiting = opts.launchesRuns
-    ? " While a run you launched is still running, ending your turn does not end this run: it is " +
-      "how you wait. A message then brings you that run's result, and this run ends with your " +
-      "turn once none is left."
-    : "";
-  return (
-    `**A turn without a tool call ends the run.** ${last} ` +
-    `Never call a tool to say that you are finished.${waiting}`
-  );
+    ? "With nothing else to do while a run you launched is still running, end your turn with one " +
+      "short sentence and no tool call: that does not end this run, it is how you wait. A message " +
+      "then brings you that run's result, and this run ends with your turn once none is left. " +
+      "Never call a tool to wait, or to say that you are waiting or finished."
+    : "Never call a tool to say that you are finished.";
+  return `**A turn without a tool call ends the run.** ${last} ${waiting}`;
 }
 
 export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPrompt {

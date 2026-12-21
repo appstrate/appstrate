@@ -83,8 +83,9 @@ export async function readChildResultText(
   }
   if (ACTIVE_RUN_STATUSES.has(run.status)) {
     throw new Error(
-      `Run '${runId}' is still running: it has no result yet. You are told when it ends, in a ` +
-        "message that brings its result: end your turn to wait for it, do not read this again.",
+      `Run '${runId}' is still running: it has no result yet. End your turn with one short ` +
+        "sentence and no tool call: a message brings you its result when it ends. Do not read " +
+        "this again.",
     );
   }
   const result = await childRunResult(orgId, run);
@@ -182,6 +183,11 @@ export async function readChildRun(
   };
 }
 
+const CHILD_LAUNCHED_MESSAGE =
+  "A message will bring you the child's result when it ends. With nothing else to do, end your " +
+  "turn with one short sentence and no tool call: that is how you wait. No tool call makes it " +
+  "come sooner.";
+
 /**
  * Launch a child of the calling run and, unless `wait` is false, hold until it ends: the call
  * returns its result, or returns early when the calling run is stopped (`signal`) or reaches its
@@ -218,7 +224,9 @@ export async function startChildRun(
     );
     watched.launched(runId);
     const launched = projectStartRunPayload({ id: runId, packageId, status: "pending" }, false);
-    if (wait === false) return { payload: launched, isError: false };
+    if (wait === false) {
+      return { payload: { ...launched, message: CHILD_LAUNCHED_MESSAGE }, isError: false };
+    }
 
     const scope = { orgId: caller.orgId, spaceId: caller.spaceId };
     const child = await hosted.seat.whileWaiting(async () => {

@@ -241,6 +241,7 @@ describe("start_run", () => {
     ).manifest!;
     expect(manifestSchema.additionalProperties).toBe(true);
     expect(manifestSchema.description).toContain(INLINE_MANIFEST_RULE);
+    expect(manifestSchema.description).toStartWith("REQUIRED for kind:inline.");
     // A run without the workspace integration has no shell: the rule says what gives it one.
     expect(INLINE_MANIFEST_RULE).toContain("`@appstrate/sandbox`");
     expect(manifestSchema.description).toMatch(/fields you omit/i);

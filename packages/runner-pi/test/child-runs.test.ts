@@ -407,6 +407,7 @@ describe("output while descendants live", () => {
     const port = fakePort();
     port.setLiving(["run_a", "run_b"]);
     const refusal = await outputRefusal(port);
+    expect(refusal).toStartWith("End your turn with one short sentence and no tool call");
     expect(refusal).toContain("run_a (@acme/child)");
     expect(refusal).toContain("run_b (@acme/child)");
     port.setLiving([]);
@@ -419,6 +420,7 @@ describe("childRunNoticeText", () => {
     const text = childRunNoticeText([end("run_a")], 2);
     expect(text).toContain("A child run you launched with `start_run` ended");
     expect(text).toContain("2 other runs launched from this run are still running");
+    expect(text).toContain("end your turn with one short sentence and no tool call");
     expect(text).toContain("cancel_run");
   });
 
@@ -531,7 +533,7 @@ describe("PiRunner — a loop with child runs", () => {
           case 1:
             return completion({ call: "output", args: { data: { early: true } } });
           case 2:
-            expect(request.body).toContain("cannot be called while runs launched from this run");
+            expect(request.body).toContain("Call `output` once none is left");
             port.whenWaiting(() => port.finish(end("run_a")));
             return completion({ text: "I will wait." });
           case 3:

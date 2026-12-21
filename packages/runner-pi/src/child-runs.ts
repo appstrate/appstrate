@@ -61,9 +61,9 @@ export function childRunNoticeText(
         "tools (call `output` if you have it). This run ends when you end your turn without " +
         "launching another run."
       : `${open} other run${open === 1 ? "" : "s"} launched from this run ${open === 1 ? "is" : "are"} ` +
-        "still running, or ended with a result you have not received yet. You are told when each " +
-        "of your child runs ends. End your turn to wait for them, and cancel with `cancel_run` " +
-        "any you no longer need.";
+        "still running, or ended with a result you have not received yet. With nothing else to do, " +
+        "end your turn with one short sentence and no tool call: you are told when each of your " +
+        "child runs ends. Cancel with `cancel_run` any you no longer need.";
   const results = ends
     .map(({ runId: id, name, payload }) =>
       JSON.stringify({ id, ...(name !== null ? { name } : {}), ...payload }),
@@ -84,10 +84,10 @@ export async function outputRefusal(port: ChildRunPort): Promise<string | undefi
     )
     .join(", ");
   return (
-    "`output` cannot be called while runs launched from this run are still running, or ended " +
-    `with a result you have not received yet: ${names}. End your turn to wait for them (you are ` +
-    "told when each of your child runs ends), or cancel with `cancel_run` the ones you no longer " +
-    "need, then call `output`."
+    "End your turn with one short sentence and no tool call: you are told when each of your " +
+    "child runs ends. Call `output` once none is left. Launched from this run and still running, " +
+    `or ended with a result you have not received yet: ${names}. Cancel with \`cancel_run\` any ` +
+    "you no longer need."
   );
 }
 

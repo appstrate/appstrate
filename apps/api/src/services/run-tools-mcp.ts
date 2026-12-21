@@ -434,10 +434,10 @@ const defineRunTools = (): RunTool[] => [
       'says. `kind: "agent"` launches an agent of this space (`scope` + `name`) with its own tools.\n\n' +
       "Several calls in one turn run side by side. A call waits for its child to end and returns its " +
       "result (its `output`, or else its last message) and the files it published. With " +
-      "`wait: false` it returns once the child is launched: end your turn, and a message brings you " +
-      "that result when the child ends. This run does not end while a child is running: cancel with " +
-      `\`cancel_run\` one you no longer need. At most ${RUN_TREE_MAX_LIVING_DESCENDANTS} runs of ` +
-      "this run's tree run at once.\n\n" +
+      "`wait: false` it returns once the child is launched: end your turn with one short sentence " +
+      "and no tool call, and a message brings you that result when the child ends. This run does " +
+      "not end while a child is running: cancel with `cancel_run` one you no longer need. At most " +
+      `${RUN_TREE_MAX_LIVING_DESCENDANTS} runs of this run's tree run at once.\n\n` +
       "In the shared workspace nothing is locked: give children running side by side paths of their " +
       'own, or `workspace: "separate"`, a workspace of its own. What they write under `./outputs/` ' +
       "is published when the run that owns the workspace ends.\n\n" +
@@ -448,8 +448,8 @@ const defineRunTools = (): RunTool[] => [
       "`start_run` is listed there. `manifest.output.schema` makes it return that shape.",
     args: z.looseObject({
       kind: z.enum(["agent", "inline"]).describe("What to launch"),
-      scope: z.string().optional().describe('kind "agent": the agent\'s scope, e.g. "@acme"'),
-      name: z.string().optional().describe('kind "agent": the agent\'s name'),
+      scope: z.string().optional().describe('Required for kind "agent": its scope, e.g. "@acme"'),
+      name: z.string().optional().describe('Required for kind "agent": its name'),
       version: z
         .string()
         .optional()
@@ -458,8 +458,11 @@ const defineRunTools = (): RunTool[] => [
       manifest: z
         .record(z.string(), z.unknown())
         .optional()
-        .describe('kind "inline": the partial AFPS manifest'),
-      prompt: z.string().optional().describe('kind "inline": the task, as a top-level argument'),
+        .describe('Required for kind "inline": the partial AFPS manifest'),
+      prompt: z
+        .string()
+        .optional()
+        .describe('Required for kind "inline": the task, as a top-level argument'),
       context_files: z
         .array(z.string())
         .optional()
