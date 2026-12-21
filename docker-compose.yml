@@ -389,12 +389,6 @@ services:
       # `api_call` request body, the sidecar's MCP envelope ──
       - SIDECAR_MAX_REQUEST_BODY_BYTES
       - SIDECAR_MAX_MCP_ENVELOPE_BYTES
-      # Sidecar token knobs. Bare passthrough, no default: the
-      # sidecar owns the compiled defaults and re-stating them here is the
-      # drift class `verify:compose-defaults` exists to catch. Forwarded only
-      # when the operator actually sets them.
-      - SIDECAR_INLINE_TOOL_OUTPUT_TOKENS
-      - SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS
       # ── Remote runner protocol (optional) ──
       - REMOTE_RUN_SINK_DEFAULT_TTL_SECONDS
       - REMOTE_RUN_SINK_MAX_TTL_SECONDS

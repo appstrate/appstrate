@@ -9,8 +9,6 @@ describe("applySpecToSidecarEnv", () => {
     const spec: SidecarLaunchSpec = {
       runToken: "rt_test",
       proxyUrl: "http://proxy.local:8080",
-      modelContextWindow: 200_000,
-      modelMaxTokens: 8_192,
       integrations: [{ id: "gmail" } as never],
     };
 
@@ -25,19 +23,12 @@ describe("applySpecToSidecarEnv", () => {
     applySpecToSidecarEnv(spec, guestEnv);
 
     // The spec-driven keys must be byte-identical across both targets.
-    const specKeys = [
-      "PROXY_URL",
-      "MODEL_CONTEXT_WINDOW",
-      "MODEL_MAX_TOKENS",
-      "INTEGRATIONS_TO_SPAWN_JSON",
-    ];
+    const specKeys = ["PROXY_URL", "INTEGRATIONS_TO_SPAWN_JSON"];
     for (const key of specKeys) {
       expect(dockerEnv[key]).toBe(guestEnv[key]);
     }
 
     expect(dockerEnv.PROXY_URL).toBe("http://proxy.local:8080");
-    expect(dockerEnv.MODEL_CONTEXT_WINDOW).toBe("200000");
-    expect(dockerEnv.MODEL_MAX_TOKENS).toBe("8192");
 
     // Base-env keys are left untouched (backend-local responsibility).
     expect(dockerEnv.RUN_ID).toBe("run_1");

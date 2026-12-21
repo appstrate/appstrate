@@ -2,7 +2,7 @@
 // Copyright 2026 Appstrate
 
 import { isMcpProtocolError, ProtocolError, scrubSecretMaterial } from "@appstrate/mcp-transport";
-import type { TokenBudget } from "./token-budget.ts";
+import { TokenBudget } from "./token-budget.ts";
 import { fitToInlineCap } from "./tool-output-spill.ts";
 
 /**
@@ -10,14 +10,12 @@ import { fitToInlineCap } from "./tool-output-spill.ts";
  * to the agent as a JSON-RPC error, whose message the runtime turns into
  * tool text. The message is cut like an `isError` result; `data` never
  * reaches the model (the agent runtime reads `message` only), so it is
- * kept only while it fits the inline cap. Cancellations pass untouched.
+ * kept only while it fits the inline cap. Cancellations pass untouched. A failure is never charged
+ * to the loop's budget.
  */
-export function boundUpstreamError(
-  err: unknown,
-  tokenBudget: TokenBudget,
-  signal: AbortSignal | undefined,
-): unknown {
+export function boundUpstreamError(err: unknown, signal?: AbortSignal): unknown {
   if (signal?.aborted || !(err instanceof Error) || err.name === "AbortError") return err;
+  const tokenBudget = new TokenBudget();
   const message = fitToInlineCap(
     scrubSecretMaterial(err.message),
     tokenBudget,

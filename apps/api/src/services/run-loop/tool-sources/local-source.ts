@@ -5,8 +5,8 @@
  * the run's sandbox, reached through the sandbox sidecar's MCP surface, under the namespace the
  * platform allocated. The tools announced come from the integration's stored listing when there is
  * one, else from the definitions its manifest declares; its real definitions are the sidecar's
- * report (`GET /integrations`), which names every tool of the runner: the run's selection is applied
- * here ({@link exposeReportedTools}), since several runs may share one sandbox.
+ * report (`GET /integrations`), which names every tool of the runner: the run's selection is
+ * applied here ({@link exposeReportedTools}), since several runs may share one sandbox.
  *
  * A call is sent once: a stream cut midway is the call's error, never a retry. Cancelling a call
  * closes its stream, and the sidecar cancels the runner's call.
@@ -18,6 +18,7 @@ import { SIDECAR_LONG_POLL_MAX_MS } from "@appstrate/core/sidecar-types";
 import { CONNECTION_PARAM, isMcpProtocolError } from "@appstrate/mcp-transport";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { ToolSource, ToolSourceDefinition } from "@appstrate/runner-pi";
+import { boundUpstreamError } from "@appstrate/runner-pi/large-result";
 import type { ToolSnapshot } from "../../integration-tool-snapshot-reads.ts";
 import { logger } from "../../../lib/logger.ts";
 import { recordRunObservedTools } from "../../run-observed-tools.ts";
@@ -218,9 +219,8 @@ export function localToolSource(input: {
         // A server-authored failure, an abort and an answer the platform refused are the call's
         // own outcome; anything else is the sandbox not answering, said as such (the call is
         // never sent again).
-        if (callSignal.aborted || isMcpProtocolError(err) || err instanceof SandboxAnswerError) {
-          throw err;
-        }
+        if (callSignal.aborted || err instanceof SandboxAnswerError) throw err;
+        if (isMcpProtocolError(err)) throw boundUpstreamError(err);
         throw (
           session.lostError() ??
           new Error(

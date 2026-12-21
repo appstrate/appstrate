@@ -57,7 +57,6 @@ function spec(): IntegrationSpawnSpec {
       server: { type: "bun", entry_point: "./server.ts" },
     },
     spawnEnv: {},
-    // Native-tool subset under test (fetch_echo needs creds + MITM).
   };
 }
 
@@ -120,11 +119,11 @@ describe("@appstrate/bun-toolkit — complex bun integration (e2e)", () => {
         true,
       );
 
-      // The allowlisted native tools are exposed (and only those).
+      // Every tool the server lists is served: the platform applies each run's selection.
       const names = boot.tools.map((t) => t.descriptor.name).filter((n) => n.startsWith(NAMESPACE));
       expect(names).toContain(`${NAMESPACE}__kv_set`);
       expect(names).toContain(`${NAMESPACE}__system_info`);
-      expect(names).not.toContain(`${NAMESPACE}__fetch_echo`); // not in allowlist
+      expect(names).toContain(`${NAMESPACE}__fetch_echo`);
 
       // It genuinely runs on Bun.
       const info = await call(boot, "system_info", {});

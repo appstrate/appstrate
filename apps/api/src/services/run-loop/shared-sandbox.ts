@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The sandbox of a run, as the runs of its tree share it (`start_run`'s `workspace: "shared"`).
- *
- * It belongs to the run that started it (`run-launcher/in-process.ts`), which hands this object to
- * the children it launches through its hosted scope (`run-tree.ts`): a child's loop runs in the
- * process hosting its parent's, so the session is shared in memory. A sharer never starts nor stops
- * the sandbox. The owner ends its sharers ({@link SharedSandbox.end}) before it stops the sandbox.
+ * The sandbox of a run, as the runs of its tree share it (`start_run`'s `workspace: "shared"`):
+ * held in memory, a child's loop running in the process that hosts its parent's. Only the run that
+ * started it, its owner, stops it. See `docs/architecture/RUN_TREES.md`, "Shared sandbox".
  */
 
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
@@ -22,17 +19,11 @@ import { cancelRun } from "../run-cancel.ts";
 import { untilAborted } from "../credential-proxy/mcp-over-proxy.ts";
 import type { SandboxAttachment, SandboxSession } from "./sandbox-session.ts";
 
-const END_TIMEOUTS = {
-  /** How long the owner's end waits for its sharers to end; the sandbox is then stopped anyway. */
-  endMs: 5_000,
-  /** How long, before that, an owner whose sandbox was lost lets its sharers fail by themselves. */
-  failMs: 2_000,
-};
+/** How long {@link SharedSandbox.end} waits: for its cancels, and for a lost sandbox's sharers. */
+const END_TIMEOUTS = { endMs: 5_000, failMs: 2_000 };
 
-/** What a sandbox is started with, which a run sharing it cannot change. */
 export interface SandboxOwner {
   runId: string;
-  /** The specs of the runners it starts. */
   specs: readonly IntegrationSpawnSpec[];
   integrationVersions: ResolvedIntegrationVersionMap;
   runSize: RunSize | null;
@@ -45,20 +36,19 @@ export interface SharedSandbox {
   readonly published: PublishedIdentities;
   /** False once it did not start, was lost, or its owner is ending. */
   available(): boolean;
-  /** The sandbox `opening` starts; `signal` is its owner's: a start it cut is no failure to share. */
+  /** The sandbox `opening` starts; a start its owner's `signal` cut is no failure to share. */
   open(opening: Promise<SandboxSession>, signal: AbortSignal): void;
-  /** The session of a sharer, once the sandbox has started; rejects with the start's failure. */
+  /** A sharer's session, once the sandbox started; rejects with the start's failure. */
   attach(run: SandboxAttachment): Promise<SandboxSession>;
   /**
-   * Counts `runId`, launched by `parentRunId`, among the sharers until the returned release, called
-   * once its terminal is written. Null when the owner is ending: the run is then cancelled.
+   * Counts `runId` among the sharers until the returned release, called once its terminal is
+   * written. Null when the owner is ending: the run is then cancelled.
    */
-  join(runId: string, parentRunId: string): Promise<(() => void) | null>;
+  join(runId: string): Promise<(() => void) | null>;
   /**
-   * Cancels the living sharers, whatever their depth, and waits for them within
-   * {@link END_TIMEOUTS}; no run joins any more. They are aborted before this returns its promise,
-   * so their end is this cancel even when the wait is cut; when the sandbox itself was lost, they
-   * are first left the time to fail with that loss, as the owner does. Idempotent; never rejects.
+   * The owner's end, before it sweeps `outputs/` and stops the sandbox: no run joins any more, and
+   * the living sharers are aborted at once, then waited for. Those of a lost sandbox are first left
+   * the time to fail with that loss. Idempotent; never rejects.
    */
   end(): Promise<void>;
 }
@@ -69,15 +59,11 @@ export function sharedSandbox(owner: SandboxOwner, timeouts = END_TIMEOUTS): Sha
   let session: SandboxSession | undefined;
   let startFailed = false;
   let ending: Promise<void> | undefined;
-  /** Sharer → its parent, and what settles once it left. */
-  const sharers = new Map<string, { parentRunId: string; left: Promise<void> }>();
+  const sharers = new Map<string, Promise<void>>();
 
-  const cancel = async (runId: string, parentRunId: string): Promise<void> => {
-    const ended =
-      parentRunId === owner.runId
-        ? `its parent run ${owner.runId} ended`
-        : `the run ${owner.runId}, whose workspace it shares, ended`;
-    await cancelRun(runId, `Cancelled: ${ended}`).catch((err) => {
+  const cancel = async (runId: string): Promise<void> => {
+    const reason = `Cancelled: the run ${owner.runId}, whose workspace it shares, ended`;
+    await cancelRun(runId, reason).catch((err) => {
       logger.warn("shared sandbox: a run sharing it could not be cancelled", {
         runId,
         ownerRunId: owner.runId,
@@ -88,10 +74,9 @@ export function sharedSandbox(owner: SandboxOwner, timeouts = END_TIMEOUTS): Sha
 
   const endSharers = async (): Promise<void> => {
     if (startFailed || session?.lostError()) {
-      const leaving = [...sharers.values()].map(({ left }) => left);
-      await bounded(Promise.all(leaving), timeouts.failMs);
+      await bounded(Promise.all(sharers.values()), timeouts.failMs);
     }
-    const living = [...sharers].map(([runId, { parentRunId }]) => cancel(runId, parentRunId));
+    const living = [...sharers.keys()].map(cancel);
     if ((await bounded(Promise.all(living), timeouts.endMs)) === "timeout") {
       logger.warn("shared sandbox: stopped before every run sharing it had ended", {
         ownerRunId: owner.runId,
@@ -119,13 +104,13 @@ export function sharedSandbox(owner: SandboxOwner, timeouts = END_TIMEOUTS): Sha
       );
     },
     attach: async (run) => (await untilAborted(started.promise, run.signal)).attach(run),
-    async join(runId, parentRunId) {
+    async join(runId) {
       if (ending) {
-        await cancel(runId, parentRunId);
+        await cancel(runId);
         return null;
       }
       const { promise: left, resolve } = Promise.withResolvers<void>();
-      sharers.set(runId, { parentRunId, left });
+      sharers.set(runId, left);
       return () => {
         sharers.delete(runId);
         resolve();
@@ -135,10 +120,9 @@ export function sharedSandbox(owner: SandboxOwner, timeouts = END_TIMEOUTS): Sha
   };
 }
 
-/** What of a runner's launch differs between two specs of one connection, or null. */
 function runnerDifference(a: IntegrationSpawnSpec, b: IntegrationSpawnSpec): string | null {
   const same = (read: (spec: IntegrationSpawnSpec) => unknown) => Bun.deepEquals(read(a), read(b));
-  // Values are live credentials, which a refresh changes: only what they are delivered as is read.
+  // A credential's value is not compared: a refresh changes it.
   if (!same((spec) => spec.manifest.server)) return "another server";
   if (!same((spec) => spec.workspaceMount)) return "another mount of the workspace";
   if (!same((spec) => [spec.network, spec.egress])) return "other network rules";
@@ -164,7 +148,10 @@ function runnerDifference(a: IntegrationSpawnSpec, b: IntegrationSpawnSpec): str
   return null;
 }
 
-/** What `child` holds of `id` that the runner of `owner` does not serve it with, or null. */
+/**
+ * Why the runners of `owner` cannot serve `id` to `child`, or null. Two drafts never meet here:
+ * only a launch's `dependency_overrides` selects one, and a child is launched with none.
+ */
 function integrationDifference(
   owner: Pick<SandboxOwner, "specs" | "integrationVersions">,
   child: Pick<SandboxOwner, "specs" | "integrationVersions">,
@@ -199,23 +186,7 @@ function integrationDifference(
   return null;
 }
 
-/**
- * The refusal of a child sharing `sandbox`, or null. `child` holds the local integrations it starts
- * with: a child with none needs no sandbox. Judged in this order, for each of them:
- *
- * | the sandbox                                                       | verdict  |
- * | ----------------------------------------------------------------- | -------- |
- * | none is offered, it did not start, was lost, its owner is ending  | none     |
- * | does not run the integration                                      | mismatch |
- * | runs it at another version or source                              | mismatch |
- * | runs it bound to another set of connections (a subset, a superset | mismatch |
- * | and none included)                                                |          |
- * | runs it with another server, mount, network, machine grant,       | mismatch |
- * | credential delivery or login                                      |          |
- *
- * Anything else passes: an integration only the sandbox runs is not given to the child, and the
- * tools each run selects are applied by the platform for that run (`exposeReportedTools`).
- */
+/** Why `child`, given the local integrations it starts with, cannot use `sandbox`, or null. */
 export function sharedSandboxRefusal(
   sandbox: SharedSandbox | null,
   child: Pick<SandboxOwner, "specs" | "integrationVersions">,

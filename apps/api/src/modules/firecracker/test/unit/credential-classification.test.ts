@@ -43,17 +43,13 @@ const CLASSIFIED_NON_SECRET: readonly string[] = [
   "PLATFORM_API_URL",
   // Workspace handle (volume name / host path) — resource locator, no credential.
   "WORKSPACE_HANDLE_JSON",
-  // Model context window — a number, plain configuration.
-  "MODEL_CONTEXT_WINDOW",
-  // Model max tokens — a number, plain configuration.
-  "MODEL_MAX_TOKENS",
   // Integration runtime adapter selector (docker/process) — layered by each
   // orchestrator after the base build; plain configuration.
   "INTEGRATION_RUNTIME_ADAPTER",
   // Operator knobs forwarded from the daemon's environment
-  // (SIDECAR_OPERATOR_ENV_KEYS): the envelope cap and token budgets are
-  // numbers; the runner image refs are public image names; the MCP tool
-  // timeout is a number; the log level is a word.
+  // (SIDECAR_OPERATOR_ENV_KEYS): the envelope cap and the MCP tool
+  // timeout are numbers; the runner image refs are public image names; the log
+  // level is a word.
   "SIDECAR_MAX_MCP_ENVELOPE_BYTES",
   "RUNNER_IMAGE_NODE",
   "RUNNER_IMAGE_BUN",
@@ -62,8 +58,6 @@ const CLASSIFIED_NON_SECRET: readonly string[] = [
   "RUNNER_IMAGE_BINARY",
   "APPSTRATE_MCP_TOOL_TIMEOUT_MS",
   "LOG_LEVEL",
-  "SIDECAR_INLINE_TOOL_OUTPUT_TOKENS",
-  "SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS",
   // Operator-trusted internal egress hostnames (comma list, forwarded from the
   // platform's EGRESS_ALLOW_INTERNAL_HOSTS) — network policy, no credential.
   "EGRESS_ALLOW_INTERNAL_HOSTS",
@@ -92,8 +86,6 @@ const fullSpec: Required<SidecarLaunchSpec> = {
   runToken: "run-token",
   sidecarAuthToken: "sidecar-auth-token",
   proxyUrl: "http://user:pass@proxy.example:8080",
-  modelContextWindow: 200_000,
-  modelMaxTokens: 8_192,
   integrations: [integrationSpec],
   connectLoginSpec: integrationSpec,
   connectResultKey: "connect-result-key",

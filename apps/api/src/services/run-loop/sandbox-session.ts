@@ -3,8 +3,7 @@
 /**
  * The sandbox of a run whose loop runs in this process: started through the instance's sandbox
  * backend, reached on its control URL with a sidecar token minted for this run, and stopped when
- * the run ends, whatever the ending. The runs it is shared with (`shared-sandbox.ts`) reach it
- * through the same session, attached.
+ * the run ends, whatever the ending.
  *
  * The control URL is the only host the token is sent to. The token is never logged, never put in
  * an error message, never persisted, and carries no platform authority: the sidecar authenticates
@@ -23,6 +22,7 @@ import {
   SIDECAR_CALLING_RUN_HEADER,
   OBSERVED_TOOLS_MAX_BYTES,
   SIDECAR_LONG_POLL_MAX_MS,
+  SIDECAR_TOOL_RESULT_MAX_BYTES,
   WORKSPACE_GATEWAY_LIMITS,
   sidecarIntegrationsReportSchema,
   type SidecarIntegrationsReport,
@@ -48,8 +48,11 @@ import type { Bundle } from "@appstrate/afps-runtime/bundle";
 import { readAllBounded } from "@appstrate/afps-runtime/resolvers/upload";
 import { logger } from "../../lib/logger.ts";
 import { bounded } from "../../lib/bounded.ts";
-import { exchangeBound, relayAnswer, untilAborted } from "../credential-proxy/mcp-over-proxy.ts";
+import { relayAnswer, untilAborted } from "../credential-proxy/mcp-over-proxy.ts";
 import type { AppstrateRunPlan } from "../run-launcher/types.ts";
+
+/** One MCP exchange: a result, and as much for its envelope and the progress relayed before it. */
+const MCP_ANSWER_MAX_BYTES = 2 * SIDECAR_TOOL_RESULT_MAX_BYTES;
 
 /** The sidecar refused the token this run minted for it: the sandbox is not this run's. */
 export class SidecarTokenRejectedError extends Error {
@@ -211,30 +214,28 @@ const integrationsFailureSchema = z.object({
   message: z.string().max(4096).optional(),
 });
 
-/** Where a sandbox serves a spec's tools: its runner's namespace, and its connection's label there. */
+/** Where a sandbox serves a spec's tools. */
 export interface SandboxRunner {
   namespace: string;
   connectionLabel: string | null;
 }
 
-/** A run of the tree reaching a sandbox another run started. */
 export interface SandboxAttachment {
   /** Its signed run token: the sidecar journals its tool calls with it. */
   runToken: string;
-  /** Bounds one of its tool calls, as the run's own limit does. */
   callTimeoutMs: number;
   signal: AbortSignal;
 }
 
-/** A sandbox, as a run's loop reaches it: the run that started it, or one it is shared with. */
+/** A sandbox, as the run that started it reaches it, or a run it is shared with (`attach`). */
 export interface SandboxSession {
   readonly controlUrl: string;
   /** The workspace over the gateway; `null` for a sandbox started without one. */
   readonly workspace: GatewayWorkspacePort | null;
   /**
-   * One tool call over the sidecar's MCP surface, opened once and kept for the run. An answer
-   * over the bound a remote server's is read under (`exchangeBound`) fails it at once, said as the sandbox's failure, and the next call opens a
-   * new MCP surface.
+   * One tool call over the sidecar's MCP surface, opened once and kept for the run. An answer over
+   * {@link MCP_ANSWER_MAX_BYTES}, which the sidecar never sends, fails it at once as the sandbox's
+   * failure, and the next call opens a new MCP surface.
    */
   callTool(
     params: { name: string; arguments: Record<string, unknown> },
@@ -253,18 +254,15 @@ export interface SandboxSession {
    * Asks the sidecar to send the calls it journaled to the platform, which takes them only while
    * the run is `running`. Bounded; never rejects; does nothing for a lost sandbox. It may be
    * called any number of times: a drain sends what is queued, so a second one sends nothing new.
+   * An attached session's sends its own run's calls, that run making no more.
    */
   flushCalls(): Promise<void>;
-  /** Where the runner of `spec` is served, found by integration and connection. */
   runnerOf(spec: IntegrationSpawnSpec): SandboxRunner;
-  /**
-   * The same sandbox as another run of the tree reaches it: its workspace and its loss are the
-   * same, its tool calls go over an MCP surface of their own that names their run.
-   */
+  /** The same workspace and loss, for another run: its tool calls name it to the sidecar. */
   attach(run: SandboxAttachment): SandboxSession;
   /**
-   * Ends the session after one last `flushCalls`: the sandbox is stopped, unless the session is an
-   * attached one, whose own calls only are ended. Idempotent and bounded; never rejects.
+   * Stops the sandbox after one last `flushCalls`; an attached session ends its own calls alone.
+   * Idempotent and bounded; never rejects.
    */
   stop(): Promise<void>;
 }
@@ -334,11 +332,7 @@ const HEALTH_PROBE_TIMEOUT_MS = 3_000;
 /** The largest delay a timer holds; past it a timer fires at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
-/**
- * The bound of a run's tool call in a sandbox: the run's own limit (its timeout and the platform's
- * grace) or a cancel ends it, never something sooner: a silent `bash` call may run for as long as
- * the run may.
- */
+/** A tool call is ended by its run's own limit, never sooner: a silent `bash` may last as long. */
 export function sandboxCallTimeoutMs(timeoutSeconds: number, bootGraceMs: number): number {
   return Math.min(timeoutSeconds * 1000 + bootGraceMs, MAX_TIMER_MS);
 }
@@ -390,13 +384,8 @@ function sidecarLaunchSpec(
     runToken: plan.runToken,
     sidecarAuthToken,
     ...(proxyUrl ? { proxyUrl } : {}),
-    ...(plan.llmConfig.contextWindow != null
-      ? { modelContextWindow: plan.llmConfig.contextWindow }
-      : {}),
-    ...(plan.llmConfig.maxTokens != null ? { modelMaxTokens: plan.llmConfig.maxTokens } : {}),
-    // What the platform applies itself stays with it: a spec's `api_call` (`api-source.ts`), the
-    // tools its manifest declares, and which of its server's tools the run exposes
-    // (`exposeReportedTools`), each run sharing the sandbox having its own selection.
+    // Kept from the sidecar: what the platform serves itself (`api-source.ts`) and the selection,
+    // each run's own (`exposeReportedTools`).
     integrations: input.specs.map(
       ({
         apiCalls: _served,
@@ -621,10 +610,7 @@ function sandboxSession(o: {
     return res;
   };
 
-  /**
-   * An MCP surface, opened by its first call: `headers` name who calls beside the sidecar token,
-   * `callTimeoutMs` bounds each call, `closing` ends every exchange.
-   */
+  /** An MCP surface, opened by its first call; `closing` ends every exchange. */
   const mcpSurface = (
     headers: Record<string, string>,
     callTimeoutMs: number,
@@ -635,7 +621,6 @@ function sandboxSession(o: {
     const open = async () => {
       if (lostError) throw lostError;
       const exceeded = new AbortController();
-      const bound = exchangeBound();
       const opened = await createMcpHttpClient(`${controlUrl}/mcp`, {
         clientInfo: { name: "appstrate-run-loop", version: "1.0" },
         extraHeaders: { ...auth, ...headers },
@@ -658,11 +643,11 @@ function sandboxSession(o: {
             throw new SidecarTokenRejectedError(runId);
           }
           if (res.ok) answeredAt = Date.now();
-          // Bounded as a remote server's answer is: past it, the exchange fails at once.
+          // Past its bound, the exchange fails at once.
           const relayed = relayAnswer(res.body, {
             request: init?.body,
             headers: res.headers,
-            bound,
+            bound: MCP_ANSWER_MAX_BYTES,
             readFailure: (err) => (err instanceof Error ? err : new Error(getErrorMessage(err))),
             fail: (err) => {
               if (exceeded.signal.aborted) return;
@@ -696,7 +681,6 @@ function sandboxSession(o: {
           throw exceeded.signal.aborted ? exceeded.signal.reason : err;
         }
       },
-      /** Closes the client, when one was opened. Bounded; never rejects. */
       async close(): Promise<void> {
         const opened = client;
         if (!opened) return;
@@ -714,11 +698,12 @@ function sandboxSession(o: {
   // A lost sandbox is not asked: the calls it journaled since its last flush are not recorded
   // in the run's connection-call journal; the run's log and its error say the sandbox stopped
   // answering ("The sandbox of run … stopped answering").
-  const flushCalls = async (): Promise<void> => {
+  const flushCalls = async (headers: Record<string, string> = {}): Promise<void> => {
     if (lostError) return;
     await bounded(
       request("/calls/flush", {
         method: "POST",
+        headers,
         signal: AbortSignal.timeout(CALL_JOURNAL_FLUSH_TIMEOUT_MS),
       }).then((res) => res.body?.cancel()),
       // Outlasts the sidecar's own drain deadline, so the caller never cuts a drain short.
@@ -763,7 +748,6 @@ function sandboxSession(o: {
     }
     return { namespace: runner.namespace, connectionLabel: runner.connection?.label ?? null };
   };
-  // One port, whichever run goes through it: its slots are the gateway's own.
   const workspace = o.workspace
     ? gatewayWorkspacePort(runId, request, o.workspaceBusyRetryMs)
     : null;
@@ -776,12 +760,13 @@ function sandboxSession(o: {
     integrations: (waitMs = 0, signal = o.signal) => integrations(waitMs, signal),
     lost,
     lostError: () => lostError,
-    flushCalls,
+    flushCalls: () => flushCalls(),
     runnerOf,
     attach(run) {
       const detached = new AbortController();
+      const caller = { [SIDECAR_CALLING_RUN_HEADER]: run.runToken };
       const surface = mcpSurface(
-        { [SIDECAR_CALLING_RUN_HEADER]: run.runToken },
+        caller,
         run.callTimeoutMs,
         AbortSignal.any([closed.signal, detached.signal]),
       );
@@ -790,9 +775,10 @@ function sandboxSession(o: {
         ...session,
         callTool: surface.callTool,
         integrations: (waitMs = 0, signal = run.signal) => integrations(waitMs, signal),
+        flushCalls: () => flushCalls(caller),
         stop: () =>
           (left ??= (async () => {
-            await flushCalls();
+            await flushCalls(caller);
             detached.abort();
             await surface.close();
           })()),

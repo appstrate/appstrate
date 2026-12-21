@@ -13,9 +13,8 @@
  *    (`serveModernPost`), serves it, and drops it. A 2025 request (the `initialize` handshake) is
  *    refused: the platform's client speaks 2026-07-28 to the sidecar.
  *
- * 2. A runner result over the run's budget spills to the run-scoped {@link BlobStore} and comes
- *    back as an MCP `resource_link` block (`McpHost`'s output budget). The caller reads the bytes
- *    through `resources/read` on this endpoint only when needed.
+ * 2. Tools only, no resource: what a runner's result links to is read into the result itself
+ *    (`linked-resources.ts`), and the platform budgets what of it each run's model reads.
  *
  * Only POST is served: a stateless 2026-07-28 server has no GET stream and no session to DELETE.
  */
@@ -23,21 +22,13 @@
 import type { Hono } from "hono";
 import {
   parseMcpPost,
-  ResourceNotFoundError,
   serveModernPost,
   type AppstrateToolDefinition,
-  type ReadResourceResult,
-  type Resource,
   scrubSecretMaterial,
 } from "@appstrate/mcp-transport";
 import { logger } from "./logger.ts";
 import { hostnameOf, isControlHostAllowed } from "./control-host.ts";
-import {
-  ABSOLUTE_MAX_RESPONSE_SIZE,
-  MAX_MCP_ENVELOPE_SIZE,
-  readRequestBodyBounded,
-} from "./helpers.ts";
-import type { BlobStore } from "@appstrate/runner-pi/large-result";
+import { MAX_MCP_ENVELOPE_SIZE, readRequestBodyBounded } from "./helpers.ts";
 import { SIDECAR_CALLING_RUN_HEADER } from "@appstrate/core/sidecar-types";
 import { forCallingRun } from "./calling-run.ts";
 
@@ -73,44 +64,7 @@ function validateMcpHostHeader(req: Request, runId: string | undefined): Respons
   return undefined;
 }
 
-/**
- * Build the resource provider for the supplied {@link BlobStore}.
- *
- * Two surfaces:
- * - `list()` — returns an empty array. Per spec, ephemeral
- *   `resource_link` blocks emitted from tools are NOT enumerated by
- *   `resources/list`. This matches the MCP guidance for run-scoped
- *   blob caches.
- * - `read(uri)` — validates the URI is in the active run's namespace and
- *   returns the spilled text, or reads the runner resource a link stands for.
- *   Cross-run reads are silently rejected (treated as not-found per
- *   defence-in-depth).
- */
-function buildBlobResourceProvider(blobStore: BlobStore) {
-  return {
-    list: (): Resource[] => [],
-    read: async (uri: string, extra: { signal?: AbortSignal }): Promise<ReadResourceResult> => {
-      const linked = await blobStore.readLink(uri, extra.signal, ABSOLUTE_MAX_RESPONSE_SIZE);
-      if (linked) return linked;
-      const record = blobStore.read(uri);
-      if (!record) throw new ResourceNotFoundError(uri);
-      // Every stored blob is a spilled text result (`spillTextIfOverBudget`): it reads back as text.
-      return {
-        contents: [
-          {
-            uri: record.uri,
-            mimeType: record.mimeType,
-            text: new TextDecoder("utf-8", { fatal: false }).decode(record.bytes),
-          },
-        ],
-      };
-    },
-  };
-}
-
 interface MountMcpOptions {
-  /** Run-scoped blob store backing the `resources/read` of spilled responses. */
-  blobStore?: BlobStore;
   /**
    * Lazy provider for the MCP tool definitions `/mcp` serves.
    * Called on EVERY `/mcp` request, and `/mcp` never waits for the
@@ -150,7 +104,6 @@ interface BunServerTimeout {
  * tools {@link MountMcpOptions.toolsProvider} lists then.
  */
 export function mountMcp(app: Hono, options: MountMcpOptions): void {
-  const resources = options.blobStore ? buildBlobResourceProvider(options.blobStore) : undefined;
   app.all("/mcp", async (c) => {
     const hostError = validateMcpHostHeader(c.req.raw, options.runId);
     if (hostError) return hostError;
@@ -209,7 +162,6 @@ export function mountMcp(app: Hono, options: MountMcpOptions): void {
     // (`toolsProvider` = `host.buildTools`).
     // A malformed descriptor throws here: the 500 fails the request.
     const tools = options.toolsProvider?.() ?? [];
-    const serverOptions = resources ? { resources } : {};
     // The handler aborts its signal when the caller closes the request (`c.req.raw.signal`), so
     // the abort reaches the runner's `callTool` and the runner is told to cancel.
     return forCallingRun(c.req.header(SIDECAR_CALLING_RUN_HEADER), () =>
@@ -217,7 +169,7 @@ export function mountMcp(app: Hono, options: MountMcpOptions): void {
         {
           tools,
           serverInfo: MCP_SERVER_INFO,
-          options: serverOptions,
+          options: {},
           request: c.req.raw,
           body: bodyBytes,
           post: parseMcpPost(bodyBytes),

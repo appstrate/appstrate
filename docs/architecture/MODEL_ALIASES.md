@@ -571,13 +571,12 @@ An aliased run's loop is the platform process itself (§ The run path). What it
 holds of the backing — the dialect its Pi model is built with, the real model id
 the LLM proxy swaps in — stays in that process. What leaves it toward the run:
 
-| what                             | where                                                                                                         | effect                                           |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| the alias id                     | `runs.model_id` (`run-pipeline.ts`), the model the loop names                                                 | the public alias the caller already chose        |
-| the response body the loop reads | the LLM proxy's answer, `model` rewritten to the alias                                                        | the same residuals as Threat A items (2) and (3) |
-| context window / output limit    | a sandbox's sidecar (`sidecarLaunchSpec`, `run-loop/sandbox-session.ts`), which sizes large results from them | the backing's exact numbers — narrows it         |
+| what                             | where                                                         | effect                                           |
+| -------------------------------- | ------------------------------------------------------------- | ------------------------------------------------ |
+| the alias id                     | `runs.model_id` (`run-pipeline.ts`), the model the loop names | the public alias the caller already chose        |
+| the response body the loop reads | the LLM proxy's answer, `model` rewritten to the alias        | the same residuals as Threat A items (2) and (3) |
 
-A sandbox's launch spec carries no model id, provider, dialect or credential.
+A sandbox's launch spec carries nothing of the model: no id, provider, dialect, limit or credential.
 Agent-written code runs in a runner the sidecar starts, and reaches the model
 only through what the model writes.
 

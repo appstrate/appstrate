@@ -14,7 +14,7 @@ import {
 } from "@appstrate/mcp-transport";
 import { SIDECAR_AUTH_HEADER, SIDECAR_CALLING_RUN_HEADER } from "@appstrate/core/sidecar-types";
 import { createApp } from "../app.ts";
-import { forCallingRun, runnerTurns } from "../calling-run.ts";
+import { callingRunEnded, forCallingRun, runnerTurns } from "../calling-run.ts";
 import { journalToolCalls } from "../integrations-boot.ts";
 import { McpHost } from "../mcp-host.ts";
 import { recordingJournal } from "./helpers/call-journal.ts";
@@ -111,6 +111,33 @@ describe("runnerTurns", () => {
     await Promise.all(calls);
     // A request the runner makes between calls belongs to the run it last served.
     expect(turns.current()).toBe("a");
+  });
+
+  it("a request made between calls is the sandbox's own run's once the last one served ended", async () => {
+    const { call, end, turns } = runner();
+    const running = call("ended", "e1");
+    await Bun.sleep(0);
+    callingRunEnded("ended");
+    // Its call still runs: what the runner sends meanwhile is for it.
+    expect(turns.current()).toBe("ended");
+    await end("e1");
+    await running;
+    expect(turns.current()).toBeUndefined();
+  });
+
+  it("reads a runner's resource in the reading run's turn", async () => {
+    const turns = runnerTurns();
+    const read: Array<string | undefined> = [];
+    const client = turns.through({
+      callTool: async () => ({ content: [] }),
+      readResource: async () => {
+        read.push(turns.current());
+        return { contents: [] };
+      },
+    } as unknown as AppstrateMcpClient);
+    await forCallingRun("a", () => client.callTool({ name: "x", arguments: {} }));
+    await forCallingRun("b", () => client.readResource({ uri: "r://1" }));
+    expect(read).toEqual(["b"]);
   });
 
   it("a wait ends with its call's signal, and lets the one behind it through", async () => {

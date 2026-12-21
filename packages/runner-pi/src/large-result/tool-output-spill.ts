@@ -3,12 +3,9 @@
 
 /**
  * The one inline-vs-spill decision for text tool output, shared by every
- * path that hands text to the agent: in the sidecar, the local runners' tool
- * results multiplexed by `McpHost` (`sandbox/sidecar/mcp-host.ts`); in a
- * loop running in the platform process, every tool result
- * (`largeResultFinisher`). All paths of one loop
- * draw on the same {@link TokenBudget} and {@link BlobStore}, so a call on one
- * path tightens the inline threshold of the others.
+ * tool result of a loop (`largeResultFinisher`), whichever source answered it.
+ * All of one loop's draw on the same {@link TokenBudget} and {@link BlobStore},
+ * so a call of one source tightens the inline threshold of the others.
  */
 
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -202,8 +199,7 @@ function replaceTextBlocks(result: CallToolResult, replacement: ContentBlock): C
 
 /**
  * Bracket shape only, never `JSON.parse` nor `trim()`: both would copy or
- * expand a multi-megabyte body inside the sidecar's 256 MiB cgroup just to
- * pick a file extension.
+ * expand a multi-megabyte body just to pick a file extension.
  */
 function textMimeType(text: string): string {
   let start = 0;

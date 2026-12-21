@@ -15,8 +15,6 @@ import type { EgressPolicy } from "@appstrate/afps-shared/authorized-uris";
 import { isLoopbackHost } from "@appstrate/afps-shared/ssrf";
 import { isIPv6, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
-// Maximum buffered transport payload. The smaller resolver limit applies only to model-inline responses.
-export { MCP_RESOURCE_MAX_BYTES as ABSOLUTE_MAX_RESPONSE_SIZE } from "@appstrate/core/mcp-result";
 /** Every sidecar outbound call (forward proxy, MITM, egress listeners) shares the platform's outbound deadline. */
 export { API_CALL_TIMEOUT_MS };
 

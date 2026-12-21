@@ -2,66 +2,20 @@
 // Copyright 2026 Appstrate
 
 /**
- * Token-aware context budgeting for text tool outputs: `api_call`, platform
- * tools and third-party MCP tools all draw on one budget per run.
+ * Token-aware budgeting of the text tool results of one loop (a run's or a chat turn's): every
+ * source of its tools draws on one budget, held by the process that hosts the loop.
  *
- * Background. The byte-based caps in `helpers.ts`
- * (`ABSOLUTE_MAX_RESPONSE_SIZE`) protect against
- * OOM and "agent downloads a 10 MB PDF" scenarios but do not reflect
- * the true cost of a tool output in the agent's context window:
+ * A byte cap does not say what a result costs in the model's context (256 KB of dense JSON is
+ * 65-90 K tokens), nor what the calls before it cost already. Two layers do:
  *
- *   - 256 KB of dense JSON ≈ 65-90 K tokens (ratio 3-4×).
- *   - 256 KB of natural-language prose ≈ 60-80 K tokens.
- *   - 256 KB of base64-encoded binary ≈ 80 K tokens.
+ *   1. **Per-call token estimate**: the estimator converts a result to an estimated token count,
+ *      and the choice between inline and spill is made on tokens, not bytes.
+ *   2. **Cumulative budget per loop**: `TokenBudget` tracks how many tool-output tokens the model
+ *      was given so far. Beyond the ceiling, every text result spills but the shortest.
  *
- * A 256 KB JSON response that fits under the byte cap can therefore
- * burn through a 200 K-token context window in a single call. Worse,
- * 50 successive `api_call`s each at ~30 KB JSON (well under the
- * 32 KB inline threshold) accumulate ~400 K tokens of context with no
- * guard-rail — every call is judged in isolation.
- *
- * This module adds two layers on top of the existing byte caps:
- *
- *   1. **Per-call token estimate** — the configured estimator converts
- *      a response body to an estimated token count. The default uses
- *      the Anthropic-recommended ~3.5 chars/token heuristic; operators
- *      can inject a real tokenizer via {@link TokenBudgetOptions.estimate}.
- *      The sidecar chooses inline vs. spill on tokens, not bytes.
- *
- *   2. **Cumulative budget per run** — `TokenBudget` tracks how many
- *      tool-output tokens the agent has consumed over the run's
- *      lifetime. As the budget approaches exhaustion, the inline
- *      threshold tightens (we spill more aggressively). Beyond the
- *      ceiling, every text response spills to the blob store with a
- *      structured truncation marker.
- *
- * Why a heuristic by default?
- *
- *   - The sidecar runs in-container, on the hot path of every
- *     `api_call`. A real tokenizer (`@anthropic-ai/tokenizer`
- *     for legacy Claude, `js-tiktoken` with `p50k_base` as a Claude
- *     proxy, or the Anthropic `count_tokens` API) costs anywhere from
- *     5-50 ms per call — adding 50-500 ms of overhead to typical
- *     LLM-driven tool sequences.
- *
- *   - The official `@anthropic-ai/tokenizer` package is itself
- *     deprecated for Claude 3+ models — Anthropic explicitly
- *     recommends the 3.5 chars/token heuristic for offline
- *     estimation in their token-counting docs.
- *
- *   - The decision we are making is "spill or inline?" — a rough
- *     order-of-magnitude estimate is sufficient. Exact counts are
- *     the LLM provider's responsibility (and modern Sonnet/Opus
- *     models surface remaining context themselves).
- *
- *   - Operators who *do* need exact counts can pass a custom
- *     `estimate` callback at construction time. The shape of the
- *     contract is the same; only the cost of the estimate changes.
- *
- * Out of scope:
- *   - Auto-compaction of conversational history (lives above the SDK).
- *   - Per-tool / per-provider caps (one knob is enough at this stage).
- *   - LLM-backed summarisation of spilled blobs (separate feature).
+ * The default estimator is the ~3.5 chars/token heuristic Anthropic recommends for offline
+ * estimates: the decision is "spill or inline?", for which an order of magnitude is enough, and a
+ * real tokenizer costs 5-50 ms per call. {@link TokenBudgetOptions.estimate} takes another one.
  */
 
 import { deriveResponseReserveTokens } from "@appstrate/core/token-budget";
@@ -78,7 +32,7 @@ const CHARS_PER_TOKEN = 3.5;
  * Default per-call inline budget. ~8000 tokens ≈ 28 KB of English text
  * — the existing 32 KB byte threshold expressed in tokens. Anything
  * above this spills to the blob store regardless of the cumulative
- * budget state. Override via `SIDECAR_INLINE_TOOL_OUTPUT_TOKENS`.
+ * budget state.
  */
 export const DEFAULT_INLINE_OUTPUT_TOKENS = 8_000;
 
@@ -96,11 +50,6 @@ export const DEFAULT_INLINE_OUTPUT_TOKENS = 8_000;
  * windows leaves headroom for system prompt + conversation history
  * while preserving the spill-to-blob escape hatch for anything
  * heavier.
- *
- * Operators on 1 M-token Sonnet 4.6 deployments (or anyone whose
- * upstream model TPM accommodates more) raise this via
- * `SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS`; OSS / dev defaults stay
- * conservative.
  */
 export const DEFAULT_RUN_OUTPUT_BUDGET_TOKENS = 100_000;
 
@@ -124,8 +73,7 @@ export type TokenEstimator = (text: string) => number;
  *
  * The implementation is intentionally O(1) — JavaScript's `.length` on
  * a string is the UTF-16 code-unit count, computed from the string
- * header, not by iterating. This keeps the sidecar's hot path
- * allocation-free.
+ * header, not by iterating.
  */
 export const estimateTokens: TokenEstimator = (text) => {
   if (text.length === 0) return 0;
@@ -217,23 +165,18 @@ interface TokenBudgetOptions {
 }
 
 /**
- * Run-scoped cumulative token budget tracker.
+ * Cumulative token budget tracker, one instance per loop. The tracker is
+ * consulted by `spillTextIfOverBudget` (`./tool-output-spill.ts`) for every
+ * text tool output, and only output paths that actually deliver content to
+ * the agent (`inline`) are recorded. Spilled content is not recorded — the
+ * agent reads bytes from the blob store on demand, and at read time the bytes
+ * are tokenised by the LLM's actual tokenizer, not by our heuristic.
+ * Double-counting would penalise the agent for content it never read.
  *
- * One instance per sidecar process (each sidecar serves exactly one
- * run). The tracker is consulted by `spillTextIfOverBudget`
- * (`./tool-output-spill.ts`) for every text tool output, and only output paths that actually deliver
- * content to the agent (`inline`) are recorded. Spilled content is
- * not recorded — the agent reads bytes from the blob store on demand,
- * and at read time the bytes are tokenised by the LLM's actual
- * tokenizer, not by our heuristic. Double-counting would penalise
- * the agent for content it never read.
- *
- * **Concurrency model.** The sidecar runs on Bun's single-threaded
- * event loop, so no two `decide()` calls execute simultaneously.
- * However, `responseToToolResult` is async: between `decide()` and
- * `record()`, the event loop may interleave another tool call. Two
- * parallel calls could therefore both observe the pre-record
- * `consumed` snapshot and both decide `inline`, then both record —
+ * **Concurrency model.** No two `decide()` calls execute simultaneously,
+ * but between `decide()` and `record()` the event loop may interleave
+ * another tool call. Two parallel calls could therefore both observe the
+ * pre-record `consumed` snapshot and both decide `inline`, then both record —
  * briefly over-spending the inline budget by one call's worth.
  *
  * Use {@link tryReserve} for the inline path: it folds decide + record
@@ -275,7 +218,7 @@ export class TokenBudget {
       // `ctx >= 2` (a 1-token window has no positive reserve below it): it treats
       // an impossible `maxTokens >= ctx` (corrupt catalog/override data) as
       // unusable and falls back to a derived default rather than throwing —
-      // a bad datum must degrade gracefully, never crash the sidecar at boot.
+      // a bad datum must degrade gracefully, never fail the loop's start.
       const reserve = deriveResponseReserveTokens(ctx, options.reserveTokens);
       this.contextWindowTokens = ctx;
       this.reserveTokens = reserve;

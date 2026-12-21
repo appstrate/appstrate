@@ -31,7 +31,6 @@ describe("bootIntegrations — the sized runner", () => {
     const boot = bootIntegrations(
       [sizedSpec("@a/one"), sizedSpec("@a/two")],
       { platformApiUrl: "http://platform.invalid", runToken: "rt", callReporter: noCallReporter },
-      undefined,
       () => {
         prepared = true;
       },

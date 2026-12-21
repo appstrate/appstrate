@@ -6,20 +6,14 @@ import { mountMcp } from "./mcp.ts";
 import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import {
   SIDECAR_AUTH_HEADER,
+  SIDECAR_CALLING_RUN_HEADER,
   SIDECAR_LONG_POLL_MAX_MS,
   type SidecarIntegrationsReport,
 } from "@appstrate/core/sidecar-types";
 import type { IntegrationReadiness } from "./integrations-readiness.ts";
 import { hostnameOf, isControlHostAllowed } from "./control-host.ts";
 import { mountWorkspaceGateway, type WorkspaceBackend } from "./workspace-gateway.ts";
-import { readPositiveIntEnv, type SidecarConfig } from "./helpers.ts";
-import {
-  BlobStore,
-  DEFAULT_INLINE_OUTPUT_TOKENS,
-  DEFAULT_RUN_OUTPUT_BUDGET_TOKENS,
-  TokenBudget,
-  setLargeResultLogger,
-} from "@appstrate/runner-pi/large-result";
+import type { SidecarConfig } from "./helpers.ts";
 import { logger } from "./logger.ts";
 
 export type { SidecarConfig } from "./helpers.ts";
@@ -130,8 +124,8 @@ export function parseWaitMs(raw: string | undefined): number | null {
 export interface AppDeps {
   config: SidecarConfig;
   /**
-   * Run identifier of the run this sidecar serves. Scopes the MCP blob cache (a sidecar serves a
-   * single run) and names the container `Host` the control port accepts. Absent in tests.
+   * Identifier of the run this sidecar was started for. Names the container `Host` the control
+   * port accepts. Absent in tests.
    */
   runId?: string;
   /**
@@ -142,12 +136,10 @@ export interface AppDeps {
    */
   mcpToolsProvider?: () => AppstrateToolDefinition[];
   /**
-   * The run's blob store (`SidecarRuntimeDeps.blobStore`): `/mcp` serves its `resources/read`, so
-   * a `resource_link` a runner's spilled result became resolves. Absent: no resources.
+   * Sends the queued call journal and resolves once it has landed; with the token of a run sharing
+   * the sandbox, which has made its last call, its records alone. Absent: no journal.
    */
-  blobStore?: BlobStore;
-  /** Sends the run's queued call journal and resolves once it has landed. Absent: no journal. */
-  flushCallJournal?: () => Promise<void>;
+  flushCallJournal?: (endedRunToken?: string) => Promise<void>;
   /**
    * The run's per-integration readiness (`GET /integrations`); `{ error }` when the specs could not
    * be read at all. Absent or returning `undefined`: no integration is declared.
@@ -155,67 +147,6 @@ export interface AppDeps {
   integrationsReadiness?: () => IntegrationReadiness | { error: string } | undefined;
   /** The workspace gateway's backend; absent or `null` = the run has no workspace. */
   workspaceBackend?: WorkspaceBackend | null;
-}
-
-/**
- * The run's tool-output budget, built once and handed to `bootIntegrations`, which bounds every
- * runner's results with it. Its blob store also goes to `createApp`, whose `/mcp` reads back
- * what a result spilled.
- */
-export interface SidecarRuntimeDeps {
-  blobStore: BlobStore;
-  tokenBudget: TokenBudget;
-}
-
-/**
- * Blob-store cap for production sidecars. MUST stay well below the
- * sidecar container's cgroup memory limit (SIDECAR_MEMORY_BYTES =
- * 256 MiB, `apps/api/src/services/orchestrator/constants.ts`): a cap at
- * or near the cgroup limit means the kernel OOM-killer fires before the
- * store's own guard, killing every integration mid-run. 128 MiB leaves
- * headroom for the Bun runtime, spawned-runner bookkeeping, and
- * in-flight request buffers. `BlobStore` takes no default for this
- * reason — the value is always a deliberate choice by the caller.
- */
-const RUN_BLOB_STORE_MAX_BYTES = 128 * 1024 * 1024;
-
-/**
- * Build the run-scoped runtime deps from {@link AppDeps}. Pure
- * construction (no I/O beyond reading env vars + one info log). Called
- * once in `server.ts`.
- */
-export function buildSidecarRuntimeDeps(deps: AppDeps): SidecarRuntimeDeps {
-  const blobStore = new BlobStore(deps.runId ?? "unknown", {
-    maxTotalBytes: RUN_BLOB_STORE_MAX_BYTES,
-  });
-  setLargeResultLogger(logger);
-  const inlineCapTokens = readPositiveIntEnv(
-    "SIDECAR_INLINE_TOOL_OUTPUT_TOKENS",
-    DEFAULT_INLINE_OUTPUT_TOKENS,
-    { unit: "tokens" },
-  );
-  const runBudgetTokens = readPositiveIntEnv(
-    "SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS",
-    DEFAULT_RUN_OUTPUT_BUDGET_TOKENS,
-    { unit: "tokens" },
-  );
-  const tokenBudget = new TokenBudget({
-    inlineCapTokens,
-    runBudgetTokens,
-    ...(deps.config.modelContextWindow !== undefined
-      ? { contextWindowTokens: deps.config.modelContextWindow }
-      : {}),
-    ...(deps.config.modelMaxTokens !== undefined && deps.config.modelContextWindow !== undefined
-      ? { reserveTokens: deps.config.modelMaxTokens }
-      : {}),
-  });
-  logger.info("token-budget configured", {
-    inlineCapTokens: tokenBudget.inlineCapTokens,
-    runBudgetTokens: tokenBudget.runBudgetTokens,
-    contextWindowTokens: tokenBudget.contextWindowTokens,
-    reserveTokens: tokenBudget.reserveTokens,
-  });
-  return { blobStore, tokenBudget };
 }
 
 /**
@@ -269,14 +200,14 @@ export function createApp(deps: AppDeps): Hono {
   mountWorkspaceGateway(app, deps.workspaceBackend ?? null);
 
   // The platform takes the journal only while the run is `running`: what is queued must land first.
+  // A run sharing the sandbox names itself: it ends alone, and only its own records are waited for.
   app.post("/calls/flush", async (c) => {
-    await deps.flushCallJournal?.();
+    await deps.flushCallJournal?.(c.req.header(SIDECAR_CALLING_RUN_HEADER));
     return c.body(null, 204);
   });
 
   // The integrations' tools: every tool the McpHost aggregates from the run's local runners.
   mountMcp(app, {
-    ...(deps.blobStore ? { blobStore: deps.blobStore } : {}),
     ...(deps.mcpToolsProvider ? { toolsProvider: deps.mcpToolsProvider } : {}),
     ...(deps.runId ? { runId: deps.runId } : {}),
   });

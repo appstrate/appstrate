@@ -70,11 +70,9 @@ export interface ResourceSpillOptions {
   /** Run id stamped on the emitted event. */
   runId: string;
   /**
-   * Fetcher for `resource_link` blocks (URI-only, bytes live in the sidecar
-   * blob store — e.g. `{ns}__api_call` spilling a response > 32 KB). When
-   * provided, each link is resolved via MCP `resources/read` and spilled to a
-   * file just like an embedded resource, so the agent can grep / head / tail /
-   * read-with-offset it instead of receiving an unreadable `appstrate://` URI.
+   * Reads the bytes behind a `resource_link` block (URI only): each link it
+   * resolves is spilled to a file just like an embedded resource, so the agent
+   * can grep / head / tail / read-with-offset it. A link it rejects stays a link.
    */
   readResource: (uri: string) => Promise<{
     contents: Array<{ uri: string; mimeType?: string; text?: string; blob?: string }>;

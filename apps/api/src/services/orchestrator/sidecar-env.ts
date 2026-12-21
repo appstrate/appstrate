@@ -97,12 +97,6 @@ export function applySpecToSidecarEnv(
   // request (`x-appstrate-sidecar-auth`); the sidecar compares the two.
   if (spec.sidecarAuthToken) target.SIDECAR_AUTH_TOKEN = spec.sidecarAuthToken;
   if (spec.proxyUrl) target.PROXY_URL = spec.proxyUrl;
-  if (spec.modelContextWindow != null) {
-    target.MODEL_CONTEXT_WINDOW = String(spec.modelContextWindow);
-  }
-  if (spec.modelMaxTokens != null) {
-    target.MODEL_MAX_TOKENS = String(spec.modelMaxTokens);
-  }
   // Integrations the sidecar spawns and serves on its `/mcp` surface. Each
   // entry carries the bundle bytes and the resolved spawn env (with live OAuth
   // tokens / API keys).

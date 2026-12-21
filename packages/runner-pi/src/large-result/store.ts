@@ -11,10 +11,10 @@
  * key refuses another kind, organization, space or user holding the same id. A
  * refused read and an unknown link are the same `null`.
  *
- * Memory: each scope is bounded and evicts its own least-recently-used blobs
- * (the sidecar's rule); all scopes together are bounded too, and a write that
- * could pass that bound is refused, which the spill turns into a cut text
- * (`spillTextIfOverBudget`), never an error. A scope lives until
+ * Memory: each scope is bounded and evicts its own least-recently-used blobs;
+ * all scopes together are bounded too, and a write that could pass that bound
+ * is refused, which the spill turns into a cut text (`spillTextIfOverBudget`),
+ * never an error. A scope lives until
  * {@link LargeResultStore.dispose}: its owner disposes it when the loop ends.
  * Each {@link createLargeResultStore} has its own bounds: a surface that must
  * not be crowded out by another gets an instance of its own.

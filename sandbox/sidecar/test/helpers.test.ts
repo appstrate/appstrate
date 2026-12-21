@@ -6,7 +6,6 @@ import {
   concatAndRelease,
   isBlockedHost,
   MAX_MCP_ENVELOPE_SIZE,
-  ABSOLUTE_MAX_RESPONSE_SIZE,
   API_CALL_TIMEOUT_MS,
   readPositiveByteEnv,
   readPositiveIntEnv,
@@ -16,10 +15,6 @@ import {
 // --- Constants ---
 
 describe("constants", () => {
-  it("ABSOLUTE_MAX_RESPONSE_SIZE is 32 MB", () => {
-    expect(ABSOLUTE_MAX_RESPONSE_SIZE).toBe(32 * 1024 * 1024);
-  });
-
   it("API_CALL_TIMEOUT_MS is 30_000", () => {
     expect(API_CALL_TIMEOUT_MS).toBe(30_000);
   });

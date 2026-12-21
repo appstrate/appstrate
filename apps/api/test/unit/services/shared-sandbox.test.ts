@@ -45,6 +45,19 @@ function spec(
   };
 }
 
+const login = (
+  inputs: Record<string, string>,
+  toolName = "login",
+): NonNullable<IntegrationSpawnSpec["connectLogin"]> => ({
+  toolName,
+  authKey: "primary",
+  authType: "custom",
+  authorizedUris: ["https://mail.test/**"],
+  deliveryHttp: {} as NonNullable<IntegrationSpawnSpec["connectLogin"]>["deliveryHttp"],
+  variables: {},
+  inputs,
+});
+
 const AT_1 = { [MAIL]: { version: "1.0.0", source: "version" as const } };
 
 const runs = (
@@ -52,12 +65,15 @@ const runs = (
   integrationVersions: SandboxOwner["integrationVersions"] = AT_1,
 ) => ({ specs, integrationVersions });
 
-const sandboxOf = (specs: IntegrationSpawnSpec[]): SharedSandbox =>
+const sandboxOf = (
+  specs: IntegrationSpawnSpec[],
+  integrationVersions?: SandboxOwner["integrationVersions"],
+): SharedSandbox =>
   sharedSandbox({
     runId: "run_owner",
     runSize: null,
     resources: defaultTestAgentResources(),
-    ...runs(specs),
+    ...runs(specs, integrationVersions),
   });
 
 const refusal = (owner: IntegrationSpawnSpec[], child: ReturnType<typeof runs>) => {
@@ -77,6 +93,28 @@ function expectMismatch(
   expect(refused?.detail).toContain('`workspace: "separate"`');
   expect(refused?.detail).not.toContain("live-secret");
 }
+
+describe("the start of a shared sandbox", () => {
+  it("cut by its owner's end is no failure to share, and any other failure is the sharer's", async () => {
+    const run = (signal: AbortSignal) => ({ runToken: "t", callTimeoutMs: 1_000, signal });
+    const owner = new AbortController();
+    const cut = sandboxOf([spec("a")]);
+    const opening = Promise.withResolvers<SandboxSession>();
+    cut.open(opening.promise, owner.signal);
+    const sharer = new AbortController();
+    const waiting = cut.attach(run(sharer.signal));
+    owner.abort(new Error("the owner ended"));
+    opening.reject(new Error("start interrupted"));
+    await Bun.sleep(0);
+    // The sharer ends by the cancel of its owner's end, not by a start it would read as failed.
+    sharer.abort(new Error("Cancelled: its parent run ended"));
+    await expect(waiting).rejects.toThrow("Cancelled: its parent run ended");
+
+    const failed = sandboxOf([spec("a")]);
+    failed.open(Promise.reject(new Error("no image")), new AbortController().signal);
+    await expect(failed.attach(run(new AbortController().signal))).rejects.toThrow("no image");
+  });
+});
 
 describe("sharedSandboxRefusal", () => {
   it("passes the same runner, whatever either run selects of its tools or its credential's age", () => {
@@ -151,6 +189,13 @@ describe("sharedSandboxRefusal", () => {
     );
   });
 
+  it("refuses a draft the owner was launched with: a child resolves a published version", () => {
+    const owner = sandboxOf([spec("a")], { [MAIL]: { version: null, source: "draft" } });
+    expect(sharedSandboxRefusal(owner, runs([spec("a")]))?.message).toContain(
+      "runs there at draft, the child run resolves 1.0.0",
+    );
+  });
+
   it("refuses any other set of connections: another, fewer, more, none", () => {
     const sets: [IntegrationSpawnSpec[], IntegrationSpawnSpec[]][] = [
       [[spec("a")], [spec("b")]],
@@ -185,9 +230,16 @@ describe("sharedSandboxRefusal", () => {
         { httpDeliveryAuths: { primary: { ...delivery, headerName: "X-Key" } } },
         "another credential delivery",
       ],
+      [{ connectLogin: login({ password: "live-secret" }) }, "another login"],
     ];
     for (const [shape, difference] of shapes) {
       expectMismatch([spec("a")], runs([spec("a", shape)]), difference);
     }
+    const signedIn = (inputs: Record<string, string>, tool?: string) =>
+      spec("a", { connectLogin: login(inputs, tool) });
+    const owner = [signedIn({ password: "live-secret" })];
+    expect(refusal(owner, runs([signedIn({ password: "newer" })]))).toBeNull();
+    expectMismatch(owner, runs([signedIn({ code: "live-secret" })]), "another login");
+    expectMismatch(owner, runs([signedIn({ password: "live-secret" }, "sso")]), "another login");
   });
 });

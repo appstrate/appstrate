@@ -3,11 +3,11 @@
 /**
  * The run's call journal on the sidecar side: every upstream call the sidecar dispatches for an
  * integration is queued here and POSTed in batches to `/internal/integration-calls` with the token
- * of the run that made it; the platform derives org, space, actor and owner from the run. Best-effort: a POST that
- * fails in transport or answers 5xx is retried once after a short backoff (`postToPlatform`; each record
- * carries its `call_id`, so a batch the platform already took is stored once), then logged and its
- * records dropped, never thrown into the call path. A drain ends by a deadline
- * ({@link CALL_JOURNAL_DRAIN_DEADLINE_MS}), whatever the platform does.
+ * of the run that made it; the platform derives org, space, actor and owner from the run.
+ * Best-effort: a POST that fails in transport or answers 5xx is retried once after a short backoff
+ * (`postToPlatform`; each record carries its `call_id`, so a batch the platform already took is
+ * stored once), then logged and its records dropped, never thrown into the call path. A drain ends
+ * by a deadline ({@link CALL_JOURNAL_DRAIN_DEADLINE_MS}), whatever the platform does.
  */
 
 import {
@@ -31,6 +31,11 @@ export interface CallReporter {
    * Drains that overlap share the one running deadline.
    */
   drain(): Promise<void>;
+  /**
+   * The same for the records of the run holding `runToken` alone, sent before the others': those
+   * it could not send by the deadline are dropped, every other run's stay queued.
+   */
+  drainRun(runToken: string): Promise<void>;
 }
 
 interface QueuedCall {
@@ -63,9 +68,11 @@ export function createCallReporter(opts: {
   let queue: QueuedCall[] = [];
   let dropped = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  // One POST at a time, in queue order: the journal's ids follow the calls.
-  const batches: QueuedCall[][] = [];
+  // One POST at a time, each run's in queue order: the journal's ids follow its calls.
+  let batches: QueuedCall[][] = [];
   let sending: Promise<void> | undefined;
+  /** The batch being POSTed, and the end of that POST. */
+  let posting: { batch: QueuedCall[]; settled: Promise<void> } | undefined;
   // The running drain's deadline: it also bounds every POST attempt made while it runs.
   let drainDeadline: AbortSignal | undefined;
   // Overlapping drains (the agent's flush, then SIGTERM) share one run, hence one deadline.
@@ -123,9 +130,27 @@ export function createCallReporter(opts: {
     // Nothing to send: a sender that finished at once would clear `sending` before it is assigned.
     if (sending || batches.length === 0) return;
     sending = (async () => {
-      for (let batch = batches.shift(); batch; batch = batches.shift()) await post(batch);
+      for (let batch = batches.shift(); batch; batch = batches.shift()) {
+        posting = { batch, settled: post(batch) };
+        await posting.settled;
+      }
+      posting = undefined;
       sending = undefined;
     })();
+  };
+
+  /** Out of time: what no POST has taken yet is dropped, and counted. */
+  const dropUnsent = (unsent: QueuedCall[][]) => {
+    let lost = 0;
+    for (const batch of unsent) {
+      lost += batch.length;
+      undeliver(batch);
+    }
+    if (lost === 0) return;
+    logger.warn("integration call journal drain hit its deadline, records dropped", {
+      records: lost,
+      deadline_ms: drainDeadlineMs,
+    });
   };
 
   return {
@@ -157,33 +182,36 @@ export function createCallReporter(opts: {
         drainDeadline = deadline;
         flush();
         const settled = sending;
-        if (settled) {
-          await new Promise<void>((resolve) => {
-            deadline.addEventListener("abort", () => resolve(), { once: true });
-            void settled.then(() => resolve());
-          });
-        }
+        if (settled) await settledOrAborted(settled, deadline);
         drainDeadline = undefined;
-        if (!deadline.aborted) return;
-        // Out of time: what no POST has taken yet is dropped, and counted.
-        const unsent = batches.splice(0);
-        let lost = 0;
-        for (const batch of unsent) {
-          lost += batch.length;
-          undeliver(batch);
-        }
-        if (lost === 0) return;
-        logger.warn("integration call journal drain hit its deadline, records dropped", {
-          records: lost,
-          deadline_ms: drainDeadlineMs,
-        });
+        if (deadline.aborted) dropUnsent(batches.splice(0));
       };
       draining = run().finally(() => {
         draining = undefined;
       });
       return draining;
     },
+    async drainRun(runToken) {
+      const deadline = AbortSignal.timeout(drainDeadlineMs);
+      const own = (batch: QueuedCall[]) => batch[0]!.runToken === runToken;
+      flush();
+      batches = [...batches.filter(own), ...batches.filter((batch) => !own(batch))];
+      while (posting && !deadline.aborted && (own(posting.batch) || batches.some(own))) {
+        await settledOrAborted(posting.settled, deadline);
+      }
+      dropUnsent(batches.filter(own));
+      batches = batches.filter((batch) => !own(batch));
+    },
   };
+}
+
+/** Resolves once `work` settles or `signal` aborts, whichever comes first. */
+function settledOrAborted(work: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    signal.addEventListener("abort", () => resolve(), { once: true });
+    void work.then(() => resolve());
+  });
 }
 
 /** One dispatched call, as a call site sees it. */

@@ -29,8 +29,6 @@ export const SIDECAR_OPERATOR_ENV_KEYS = [
   // SDK default.
   "APPSTRATE_MCP_TOOL_TIMEOUT_MS",
   "LOG_LEVEL",
-  "SIDECAR_INLINE_TOOL_OUTPUT_TOKENS",
-  "SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS",
 ] as const;
 
 export type SidecarOperatorEnvKey = (typeof SIDECAR_OPERATOR_ENV_KEYS)[number];
@@ -40,11 +38,7 @@ export type SidecarOperatorEnvKey = (typeof SIDECAR_OPERATOR_ENV_KEYS)[number];
 const logger = createLogger(process.env.LOG_LEVEL ?? "info");
 
 /** The operator keys the sidecar parses as a positive integer, throwing on anything else. */
-const NUMERIC_SIDECAR_ENV_KEYS = new Set<SidecarOperatorEnvKey>([
-  "SIDECAR_MAX_MCP_ENVELOPE_BYTES",
-  "SIDECAR_INLINE_TOOL_OUTPUT_TOKENS",
-  "SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS",
-]);
+const NUMERIC_SIDECAR_ENV_KEYS = new Set<SidecarOperatorEnvKey>(["SIDECAR_MAX_MCP_ENVELOPE_BYTES"]);
 
 /**
  * What `readPositiveIntEnv` (`sandbox/sidecar/helpers.ts`) requires before it

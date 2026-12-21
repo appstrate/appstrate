@@ -76,23 +76,6 @@ export interface SidecarConfig {
    */
   sidecarAuthToken?: string;
   platformApiUrl: string;
-  /**
-   * Upstream model's total context window (tokens). When set, the sidecar's
-   * {@link TokenBudget} adds a pre-flight guard: a runner result whose
-   * inline emission would push cumulative tool-output tokens past
-   * `modelContextWindow - modelMaxTokens` (reserve for the response) spills
-   * to the blob store instead — preventing a parallel batch of large
-   * tool_results from blowing past the upstream model's hard limit before
-   * Pi SDK's turn-boundary compaction has a chance to fire.
-   */
-  modelContextWindow?: number;
-  /**
-   * Reserve (tokens) the upstream model keeps for its response. Defaults
-   * to a conservative fraction of {@link modelContextWindow} when unset.
-   * Sourced from the resolved model's `maxTokens` — same value the runner
-   * passes to Pi SDK's compaction settings.
-   */
-  modelMaxTokens?: number;
 }
 
 /**
@@ -116,10 +99,6 @@ export interface SidecarLaunchSpec {
    * Absent: no upstream proxy.
    */
   proxyUrl?: string;
-  /** See {@link SidecarConfig.modelContextWindow}. */
-  modelContextWindow?: number;
-  /** See {@link SidecarConfig.modelMaxTokens}. */
-  modelMaxTokens?: number;
   /**
    * Integrations to bootstrap inside the sidecar. Each entry
    * declares an `type: integration` AFPS package the agent depends on —
@@ -363,7 +342,12 @@ export interface SidecarIntegrationReport {
   connection_label?: string;
   state: SidecarIntegrationState;
   error?: string;
-  tools?: Array<{ descriptor: Record<string, unknown> & { name: string }; fingerprint: string }>;
+  tools?: Array<{
+    descriptor: Record<string, unknown> & { name: string };
+    /** The name its server lists it under, which the descriptor's sanitising may have changed. */
+    listed_name: string;
+    fingerprint: string;
+  }>;
   unavailable_tools?: UnavailableTool[];
 }
 
@@ -759,6 +743,13 @@ export interface IntegrationSpawnSpec {
 }
 
 /**
+ * What one tool result weighs at most on the sidecar's `/mcp`, serialised. A runner's own answer is
+ * held to 1 MiB (`SubprocessTransport`'s message cap); the rest is for the resources it links to,
+ * which the sidecar reads into it (`sandbox/sidecar/linked-resources.ts`).
+ */
+export const SIDECAR_TOOL_RESULT_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
  * Bounds of one integration's tools in the sidecar's readiness report (`GET /integrations`): at
  * most this many, their descriptors and fingerprints serialised within this many bytes. The
  * sidecar reports a tool past them as unavailable (`listing_too_large`); the platform refuses an
@@ -1097,6 +1088,7 @@ export const sidecarIntegrationsReportSchema = z.object({
         .array(
           z.object({
             descriptor: z.looseObject({ name: z.string() }),
+            listed_name: z.string(),
             fingerprint: toolFingerprintSchema,
           }),
         )

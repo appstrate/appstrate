@@ -27,7 +27,6 @@
  */
 
 import { isMcpProtocolError } from "@appstrate/mcp-transport";
-import { assistantVisibleMcpResult, mirrorStructuredContent } from "@appstrate/core/mcp-result";
 import { normaliseMcpToolNamespace } from "@appstrate/core/naming";
 import { mcpNamespaceSlot } from "@appstrate/afps-shared/mcp-naming";
 import type { IntegrationSpawnSpec, UnavailableTool } from "@appstrate/core/sidecar-types";
@@ -49,11 +48,7 @@ import {
   type Progress,
 } from "@appstrate/mcp-transport";
 import { logger } from "./logger.ts";
-import {
-  boundUpstreamError,
-  budgetMcpToolResult,
-  type ToolOutputBudgetDeps,
-} from "@appstrate/runner-pi/large-result";
+import { withLinkedResources } from "./linked-resources.ts";
 
 /** Cap on a relayed progress `message`: upstream-controlled text bound for the agent. */
 const RELAYED_PROGRESS_MESSAGE_MAX_CHARS = 1024;
@@ -148,8 +143,6 @@ interface McpHostUpstream {
 interface McpHostOptions {
   /** Sink for `notifications/message` from third-party servers. */
   onLog?: (event: { source: string; level: "info" | "warn"; data: unknown }) => void;
-  /** Run-scoped budget applied to every upstream result. */
-  outputBudget?: ToolOutputBudgetDeps;
   /**
    * The namespaces are the slots the platform allocated (`SIDECAR_NAMESPACES=given`): a namespace
    * `mcpNamespaceSlot` would change (not normalised, or colliding with a held slot) is refused,
@@ -158,7 +151,7 @@ interface McpHostOptions {
   givenNamespaces?: boolean;
 }
 
-/** A listed tool the host cannot serve; an `invalid_definition`'s `detail` is for the run log only. */
+/** A listed tool the host cannot serve; `detail` is for the run log only. */
 export interface HostRefusedTool extends UnavailableTool {
   detail?: string;
 }
@@ -232,8 +225,8 @@ export class McpHost {
    * Ingest an upstream MCP server. Its `tools/list` is snapshotted once, here: server-side
    * `notifications/tools/list_changed` are not tracked, so the boot listing is the pinned
    * definition for the run. The registration carries the ALLOCATED namespace — the
-   * normalised slug, possibly disambiguated with a `_2`/`_3`/… suffix on collision — and the listed
-   * tools the host cannot serve, with the reason.
+   * normalised slug, possibly disambiguated with a `_2`/`_3`/… suffix on collision — and the
+   * listed tools the host cannot serve, with the reason.
    */
   async register(upstream: McpHostUpstream): Promise<McpHostRegistration> {
     if (this.disposed) throw new Error("McpHost: cannot register after dispose()");
@@ -475,7 +468,6 @@ export class McpHost {
         extra: AppstrateRequestExtra,
       ): Promise<CallToolResult> => {
         const relay = relayProgress(extra);
-        const budget = this.options.outputBudget;
         let result: CallToolResult;
         try {
           result = await route.client.callTool(
@@ -486,19 +478,21 @@ export class McpHost {
             },
           );
         } catch (err) {
-          // A JSON-RPC error message (or an HTTP body a transport echoes) is tool text too.
-          if (extra.signal?.aborted || (err instanceof Error && err.name === "AbortError"))
+          // The server's own JSON-RPC error goes on as such: the platform bounds its text.
+          if (
+            extra.signal?.aborted ||
+            isMcpProtocolError(err) ||
+            (err instanceof Error && err.name === "AbortError")
+          )
             throw err;
-          const bounded = budget ? boundUpstreamError(err, budget.tokenBudget, extra.signal) : err;
-          if (isMcpProtocolError(err)) throw bounded;
           return {
             isError: true,
             content: [
               {
                 type: "text",
                 text:
-                  bounded instanceof Error
-                    ? scrubSecretMaterial(bounded.message)
+                  err instanceof Error
+                    ? scrubSecretMaterial(err.message)
                     : "Upstream MCP tool call failed",
               },
             ],
@@ -506,18 +500,11 @@ export class McpHost {
         } finally {
           relay?.close();
         }
-        const visible = { ...mirrorStructuredContent(assistantVisibleMcpResult(result)) };
-        if (budget) {
-          const store = budget.blobStore;
-          visible.content = visible.content.map((block) => {
-            if (block.type !== "resource_link") return block;
-            const uri = store.link(block.uri, route.client);
-            return uri
-              ? { ...block, uri }
-              : { type: "text", text: "Resource link exceeds the supported URI length." };
-          });
-        }
-        return budget ? budgetMcpToolResult(visible, budget, desc.name) : visible;
+        return withLinkedResources(
+          result,
+          route.client,
+          extra.signal ? { signal: extra.signal } : {},
+        );
       };
       // One connection: the upstream descriptor as is. Several: every tool of the
       // slot names its connection, so a call always states the account it acts on.

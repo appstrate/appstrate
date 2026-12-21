@@ -54,7 +54,6 @@ import {
   type SidecarRunnerResources,
   type UnavailableTool,
 } from "@appstrate/core/sidecar-types";
-import type { ToolOutputBudgetDeps } from "@appstrate/runner-pi/large-result";
 import { SidecarEnvError } from "./env.ts";
 
 import type { CredentialBundle } from "@appstrate/connect/connect";
@@ -452,6 +451,8 @@ interface StartedLocalIntegration {
   wrapped: AppstrateMcpClient;
   /** The MITM credentials source when a listener was created, else null. */
   mitmSource: IntegrationCredentialsSource | null;
+  /** The runs' turns on this runner when a listener journals its upstream requests, else null. */
+  turns: RunnerTurns | null;
   /** Adapter diagnostic id (e.g. container id), when the adapter reports one. */
   diagnosticId?: string;
   /** Wall-clock ms spent in `adapter.spawn` (process fork / `docker create`+`cp`+`start`). */
@@ -556,8 +557,6 @@ async function startLocalIntegration(params: {
   onCredentialRejected?: () => void;
   /** The runner's call journal; `null` in a connect run, which has no run row. */
   journal: CallJournal | null;
-  /** The runs' turns on this runner, taken by the agent-facing client; `null` in a connect run. */
-  turns: RunnerTurns | null;
   /** Caller-owned teardown collectors — appended to as resources are built. */
   clients: AppstrateMcpClient[];
   mitmListeners: MitmListenerHandle[];
@@ -591,8 +590,10 @@ async function startLocalIntegration(params: {
   // caller as `mitmSource` (kept null when no listener exists, so the hook's
   // "MITM required" guard still fires on a CA-bring-up failure).
   let mitmMounted = false;
+  let turns: RunnerTurns | null = null;
   if (params.wantsMitm && ca !== null && params.source !== null) {
     const source = params.source;
+    turns = runnerTurns();
     const listener = createIntegrationMitmListener({
       caBundle: ca.bundle,
       minter: ca.minter,
@@ -604,7 +605,7 @@ async function startLocalIntegration(params: {
       egressPolicy: policy,
       isPeerAllowed,
       journal: params.journal,
-      ...(params.turns ? { callingRun: params.turns.current } : {}),
+      callingRun: turns.current,
       onEvent: (event) => {
         // Surface enough to debug auth-injection bugs without leaking
         // signed query params. URL is reduced to `host + path` (no
@@ -771,6 +772,7 @@ async function startLocalIntegration(params: {
   return {
     wrapped,
     mitmSource: mitmMounted ? params.source : null,
+    turns,
     spawnMs,
     connectMs,
     ...(spawnedIntegration.diagnosticId ? { diagnosticId: spawnedIntegration.diagnosticId } : {}),
@@ -1012,9 +1014,7 @@ type PreparedConnection = {
   /** Runner stderr captured so far; the runner keeps appending to it. */
   stderrTail: string[];
   prepareMs: number;
-} & (
-  { ok: false; error: unknown } | { ok: true; started: StartedLocalIntegration; turns: RunnerTurns }
-);
+} & ({ ok: false; error: unknown } | { ok: true; started: StartedLocalIntegration });
 
 /**
  * Boot each spec (one per bound connection): prepare them concurrently, register the surviving
@@ -1037,12 +1037,6 @@ export async function bootIntegrations(
     /** The instance's `PROXY_URL`, which a `network: "proxy"` runner's forward proxy chains to. */
     upstreamProxy?: UpstreamProxy | null;
   },
-  /**
-   * The run's token budget and blob store, which bound every runner's tool results. Built once
-   * per run by `server.ts`; its blob store also backs `/mcp`'s `resources/read` (`createApp`).
-   * Absent (tests): results pass unbounded.
-   */
-  outputBudget?: ToolOutputBudgetDeps,
   /** Called once the adapter is prepared, before any runner spawns. */
   onAdapterPrepared?: (adapter: IntegrationRuntimeAdapter) => void,
 ): Promise<BootIntegrationsResult> {
@@ -1055,7 +1049,6 @@ export async function bootIntegrations(
   }
   const host = new McpHost({
     onLog: ({ source, level, data }) => logger[level]("integration host event", { source, data }),
-    ...(outputBudget ? { outputBudget } : {}),
     ...(bundleFetchOpts.givenNamespaces ? { givenNamespaces: true } : {}),
   });
   const { readiness } = bundleFetchOpts;
@@ -1243,7 +1236,6 @@ export async function bootIntegrations(
       // source the MITM listener reads from. `spec.egress` is the
       // fallback: a no-injection runner that still needs an outbound route gets
       // a plain CONNECT egress listener instead.
-      const turns = runnerTurns();
       const started = await startLocalIntegration({
         spec,
         runId,
@@ -1260,12 +1252,11 @@ export async function bootIntegrations(
         onCredentialRejected: () =>
           reportRejectedCredential(spec, bundleFetchOpts, source?.snapshot().credentialRevision),
         journal: journalOf(spec, source),
-        turns,
         clients,
         mitmListeners,
         stderrTail,
       });
-      return settle({ ok: true as const, started, turns });
+      return settle({ ok: true as const, started });
     } catch (error) {
       return settle({ ok: false as const, error });
     }
@@ -1282,9 +1273,15 @@ export async function bootIntegrations(
     const elapsedMs = () => Math.round(prep.prepareMs + performance.now() - registerStart);
     try {
       if (!prep.ok) throw prep.error;
-      const { wrapped: runnerClient, mitmSource, diagnosticId, spawnMs, connectMs } = prep.started;
-      // Only a runner whose upstream requests the MITM listener journals needs turns.
-      const served = mitmSource ? prep.turns.through(runnerClient) : runnerClient;
+      const {
+        wrapped: runnerClient,
+        mitmSource,
+        turns,
+        diagnosticId,
+        spawnMs,
+        connectMs,
+      } = prep.started;
+      const served = turns ? turns.through(runnerClient) : runnerClient;
       const {
         allocatedNs,
         toolCount: added,
@@ -1560,7 +1557,6 @@ export async function runConnectOnce(
       wantsMitm: true,
       logLabel: "connect-run",
       journal: null,
-      turns: null,
       clients,
       mitmListeners,
     });

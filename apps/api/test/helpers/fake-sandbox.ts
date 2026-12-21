@@ -35,7 +35,11 @@ import {
   workspaceListResponseSchema,
 } from "@appstrate/core/sidecar-types";
 import type { SandboxBackend, SandboxStartSpec } from "@appstrate/core/platform-types";
-import { toolDefinitionFingerprint, withToolIntegration } from "@appstrate/mcp-transport";
+import {
+  readToolIntegration,
+  toolDefinitionFingerprint,
+  withToolIntegration,
+} from "@appstrate/mcp-transport";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 import { _setSandboxBackendForTesting } from "../../src/services/orchestrator/sandbox-backends.ts";
 import { resolveWorkspacePath } from "../../../../sandbox/sidecar/workspace-gateway.ts";
@@ -245,10 +249,12 @@ export function startFakeSandbox(opts: FakeSandboxOptions = {}): FakeSandbox {
           tools: [
             ...listings(s).map(({ upstream, descriptor }) => ({
               descriptor: { ...descriptor },
+              listed_name: upstream.name,
               fingerprint: toolDefinitionFingerprint(upstream),
             })),
             ...(opts.rogueTools?.[s.integrationId] ?? []).map((descriptor) => ({
               descriptor: { ...descriptor },
+              listed_name: readToolIntegration(descriptor)?.tool ?? descriptor.name,
               fingerprint: toolDefinitionFingerprint(descriptor),
             })),
           ],

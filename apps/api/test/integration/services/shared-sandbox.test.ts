@@ -73,17 +73,14 @@ describe("the end of a shared sandbox", () => {
     const sandbox = sandboxOf();
     const child = await hostedRun(aborted);
     const deeper = await hostedRun(aborted);
-    const leave = [
-      await sandbox.join(child.id, "run_owner"),
-      await sandbox.join(deeper.id, child.id),
-    ];
+    const leave = [await sandbox.join(child.id), await sandbox.join(deeper.id)];
     const ending = sandbox.end();
     // Aborted at once: neither reads what the sandbox answers from here on.
     expect([child.signal.aborted, deeper.signal.aborted]).toEqual([true, true]);
     await ending;
     expect(await rowOf(child.id)).toMatchObject({
       status: "cancelled",
-      error: "Cancelled: its parent run run_owner ended",
+      error: "Cancelled: the run run_owner, whose workspace it shares, ended",
     });
     expect(await rowOf(deeper.id)).toMatchObject({
       status: "cancelled",
@@ -93,7 +90,7 @@ describe("the end of a shared sandbox", () => {
 
     const late = await hostedRun(aborted);
     expect(sandbox.available()).toBe(false);
-    expect(await sandbox.join(late.id, "run_owner")).toBeNull();
+    expect(await sandbox.join(late.id)).toBeNull();
     expect((await rowOf(late.id)).status).toBe("cancelled");
   });
 
@@ -101,7 +98,7 @@ describe("the end of a shared sandbox", () => {
     const sandbox = sandboxOf({ endMs: 60_000, failMs: 60_000 });
     const finished = Promise.withResolvers<void>();
     const child = await hostedRun(() => finished.promise);
-    (await sandbox.join(child.id, "run_owner"))!();
+    (await sandbox.join(child.id))!();
     await sandbox.end();
     expect(child.signal.aborted).toBe(false);
     finished.resolve();
@@ -112,7 +109,7 @@ describe("the end of a shared sandbox", () => {
     const sandbox = sandboxOf({ endMs: 100, failMs: 100 });
     const stopped = Promise.withResolvers<void>();
     const child = await hostedRun(() => stopped.promise);
-    await sandbox.join(child.id, "run_owner");
+    await sandbox.join(child.id);
     const started = Date.now();
     await sandbox.end();
     expect(Date.now() - started).toBeLessThan(5_000);
@@ -128,13 +125,19 @@ describe("the end of a shared sandbox", () => {
     const lost = { lostError: () => new Error("gone") } as unknown as SandboxSession;
     sandbox.open(Promise.resolve(lost), new AbortController().signal);
     await Bun.sleep(0);
-    const child = await hostedRun(async () => {});
-    const leave = (await sandbox.join(child.id, "run_owner"))!;
+    const lossRead = Promise.withResolvers<void>();
+    const child = await hostedRun(() => lossRead.promise);
+    const leave = (await sandbox.join(child.id))!;
     const ending = sandbox.end();
+    // Its loop reads the loss after its owner did, which has not cancelled it meanwhile.
+    await Bun.sleep(200);
+    expect(child.signal.aborted).toBe(false);
     await synthesiseFinalize(child.id, {
       status: "failed",
       error: { message: "The sandbox of run run_owner stopped answering" },
     });
+    lossRead.resolve();
+    await child.done;
     leave();
     await ending;
     expect(await rowOf(child.id)).toMatchObject({

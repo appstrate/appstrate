@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it } from "bun:test";
-import type { IntegrationCallRecord } from "@appstrate/core/sidecar-types";
+import {
+  SIDECAR_CALLING_RUN_HEADER,
+  type IntegrationCallRecord,
+} from "@appstrate/core/sidecar-types";
 import { connectionCallJournal, createCallReporter, type CallReporter } from "../call-reporter.ts";
 import { _setLogSinkForTesting } from "../logger.ts";
 import { createTestApp } from "./helpers/authed-app.ts";
-import { recordingCallReporter } from "./helpers/call-journal.ts";
+import { noCallReporter, recordingCallReporter } from "./helpers/call-journal.ts";
 
 const record = (overrides: Partial<IntegrationCallRecord> = {}): IntegrationCallRecord => ({
   call_id: "01900000-0000-7000-8000-000000000000",
@@ -345,6 +348,64 @@ describe("createCallReporter — retry and drain deadline", () => {
   });
 });
 
+describe("createCallReporter — the end of one run of several", () => {
+  /** A reporter whose platform takes `postMs` a POST, and what it was sent, `<run>:<outcome>`. */
+  function shared(postMs: number, drainDeadlineMs: number) {
+    const sent: string[] = [];
+    const lost: string[] = [];
+    const reporter = createCallReporter({
+      platformApiUrl: "http://platform",
+      runToken: "owner",
+      fetchFn: (async (_url: string, init: RequestInit) => {
+        await Bun.sleep(postMs);
+        const run = new Headers(init.headers).get("authorization")!.replace("Bearer ", "");
+        const { calls } = JSON.parse(String(init.body)) as { calls: IntegrationCallRecord[] };
+        sent.push(...calls.map((call) => `${run}:${call.outcome}`));
+        return new Response(null, { status: 204 });
+      }) as unknown as typeof fetch,
+      flushIntervalMs: 60_000,
+      drainDeadlineMs,
+    });
+    const report = (run: string | undefined, outcome: string) =>
+      reporter.report(record({ outcome }), () => lost.push(`${run ?? "owner"}:${outcome}`), run);
+    return { reporter, report, sent, lost };
+  }
+
+  it("waits for its own records alone, and drops nobody else's", async () => {
+    const { reporter, report, sent, lost } = shared(60, 150);
+    report("sibling", "200");
+    report(undefined, "200");
+    report("sibling", "201");
+    report("child", "200");
+    await reporter.drainRun("child");
+    // The POST in flight, then the child's own, before the ones queued ahead of it.
+    expect(sent).toEqual(["sibling:200", "child:200"]);
+    await Bun.sleep(200);
+    expect(sent).toEqual(["sibling:200", "child:200", "owner:200", "sibling:201"]);
+    expect(lost).toEqual([]);
+  });
+
+  it("gives up its own at the deadline, and leaves the others queued", async () => {
+    const { reporter, report, sent, lost } = shared(120, 60);
+    report("sibling", "200");
+    report("child", "200");
+    report(undefined, "200");
+    await reporter.drainRun("child");
+    expect(lost).toEqual(["child:200"]);
+    await Bun.sleep(300);
+    expect(sent).toEqual(["sibling:200", "owner:200"]);
+    expect(lost).toEqual(["child:200"]);
+  });
+
+  it("returns at once when it has none", async () => {
+    const { reporter, report } = shared(200, 1_000);
+    report("sibling", "200");
+    const started = Date.now();
+    await reporter.drainRun("child");
+    expect(Date.now() - started).toBeLessThan(100);
+  });
+});
+
 describe("connectionCallJournal", () => {
   const binding = (pending: string | undefined) => {
     const asked: Array<string | undefined> = [];
@@ -507,8 +568,8 @@ describe("connectionCallJournal", () => {
   it("re-arms the streak when the record carrying its revision is not delivered", () => {
     const undelivered: Array<(() => void) | undefined> = [];
     const reporter: CallReporter = {
+      ...noCallReporter,
       report: (_record, onUndelivered) => undelivered.push(onUndelivered),
-      drain: async () => {},
     };
     const { rearmed, source } = binding("0123456789abcdef");
     const journal = connectionCallJournal(reporter, {
@@ -572,6 +633,19 @@ describe("POST /calls/flush", () => {
 
     release();
     expect((await response).status).toBe(204);
+  });
+
+  it("names the run that ended when one sharing the sandbox asks", async () => {
+    const ended: Array<string | undefined> = [];
+    const app = createTestApp({
+      config: { platformApiUrl: "http://platform", runToken: "run-tok" },
+      flushCallJournal: async (endedRunToken) => void ended.push(endedRunToken),
+    });
+    const flush = (headers: Record<string, string> = {}) =>
+      app.request("/calls/flush", { method: "POST", headers });
+    await flush({ [SIDECAR_CALLING_RUN_HEADER]: "child-tok" });
+    await flush();
+    expect(ended).toEqual(["child-tok", undefined]);
   });
 
   it("answers 204 on a sidecar with no journal", async () => {

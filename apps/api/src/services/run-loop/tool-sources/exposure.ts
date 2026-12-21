@@ -41,6 +41,13 @@ export interface SpecExposure {
   unavailable: { name: string; reason: UnavailableToolReason }[];
 }
 
+/** The platform's own tools of `spec`: each `api_call`, and the `api_upload` of one that uploads. */
+export function apiToolNames(spec: Pick<IntegrationSpawnSpec, "apiCalls">): string[] {
+  return (spec.apiCalls ?? []).flatMap(({ toolName, uploadProtocols }) =>
+    uploadProtocols?.length ? [toolName, apiUploadToolNameFor(toolName)] : [toolName],
+  );
+}
+
 /**
  * `spec` as its own MCP server's tools are exposed (a local runner's, a remote server's): each
  * `api_call` of the spec, and the `api_upload` of one declaring an upload protocol, is the
@@ -48,11 +55,7 @@ export interface SpecExposure {
  * one of those names is hidden, and the selection asks the server for none of them.
  */
 export function nativeUpstreamSpec(spec: IntegrationSpawnSpec): IntegrationSpawnSpec {
-  const served = new Set<string>();
-  for (const cfg of spec.apiCalls ?? []) {
-    served.add(cfg.toolName);
-    if ((cfg.uploadProtocols?.length ?? 0) > 0) served.add(apiUploadToolNameFor(cfg.toolName));
-  }
+  const served = new Set(apiToolNames(spec));
   if (served.size === 0) return spec;
   return {
     ...spec,
@@ -93,11 +96,7 @@ function specToolExclusion(
   return null;
 }
 
-/**
- * The descriptor `spec` exposes `tool` under, by who listed it: the `platform`'s own tool (an
- * `api_call`) as `{namespace}__{name}` without sanitising; a `server`'s sanitised and stamped; a
- * `sandbox`'s, which its sidecar sanitised and stamped, only renamed.
- */
+/** `tool` as `spec` exposes it: only a `server`'s is sanitised, a `sandbox`'s being so already. */
 function exposedDescriptor(
   spec: IntegrationSpawnSpec,
   tool: Tool,
@@ -183,7 +182,6 @@ export function exposeSpecTools(
   return exposure;
 }
 
-/** The exposure of a sandbox's report. */
 export interface ReportedExposure {
   definitions: ToolSourceDefinition[];
   /** Exposed name → the name the sidecar serves the tool under. */
@@ -194,10 +192,9 @@ export interface ReportedExposure {
 }
 
 /**
- * The exposed tools of `spec` among those its runner reports in the sandbox, served there under
- * `runnerNamespace`. A sandbox serves every tool of a runner to whichever run shares it, and is not
- * trusted: a tool is kept only under the runner's namespace and stamped with the integration, once,
- * then exposed by this run's own selection, as a stored listing's is.
+ * The exposed tools of `spec` among all those its runner reports, served under `runnerNamespace`.
+ * A sandbox is not trusted: a tool counts once, under that namespace and with the integration's
+ * stamp. It is judged by the name its server lists, the one a selection, a block or an approval records.
  */
 export function exposeReportedTools(
   spec: IntegrationSpawnSpec,
@@ -206,21 +203,20 @@ export function exposeReportedTools(
 ): ReportedExposure {
   const refused: string[] = [];
   const listed: UpstreamTool[] = [];
-  /** Upstream name → the sidecar's. */
+  /** Listed name → the sidecar's. */
   const served = new Map<string, string>();
-  for (const { descriptor: reported, fingerprint } of report.tools ?? []) {
+  for (const { descriptor: reported, listed_name: name, fingerprint } of report.tools ?? []) {
     const descriptor = reported as unknown as Tool;
-    const stamp = readToolIntegration(descriptor);
     if (
       !descriptor.name.startsWith(`${runnerNamespace}__`) ||
-      stamp?.id !== spec.integrationId ||
-      served.has(stamp.tool)
+      readToolIntegration(descriptor)?.id !== spec.integrationId ||
+      served.has(name)
     ) {
       refused.push(descriptor.name);
       continue;
     }
-    served.set(stamp.tool, descriptor.name);
-    listed.push({ tool: { ...descriptor, name: stamp.tool }, fingerprint });
+    served.set(name, descriptor.name);
+    listed.push({ tool: { ...descriptor, name }, fingerprint });
   }
   const { definitions, upstreamNames, unavailable } = exposeSpecTools(spec, listed, {
     from: "sandbox",
@@ -230,7 +226,6 @@ export function exposeReportedTools(
   return { definitions, servedNames, unavailable, refused };
 }
 
-/** Why an integration that started exposes nothing at all to the run, and where to look. */
 export function noToolExposedError(spec: IntegrationSpawnSpec): Error {
   const key = `integrations_configuration["${spec.integrationId}"].tools`;
   return new Error(

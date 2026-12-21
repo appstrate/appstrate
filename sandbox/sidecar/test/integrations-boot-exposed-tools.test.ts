@@ -2,8 +2,8 @@
 
 /**
  * What a booted integration exposes, and what its readiness report (`GET /integrations`) names
- * as unavailable: every tool the host can serve is reported, a runner listing past the sidecar's bounds fails, and the report keeps within
- * the bounds the platform reads it with. Driven through `bootIntegrations` against a runner served
+ * as unavailable: every tool the host can serve is reported, a runner listing past the sidecar's
+ * bounds fails, and the report keeps within the bounds the platform reads it with. Driven through `bootIntegrations` against a runner served
  * in-process, or a stdio server on the hermetic process adapter.
  */
 
@@ -252,6 +252,15 @@ for await (const line of console) {
       expect.objectContaining({ content: [{ type: "text", text: "ok" }] }),
     ]);
     expect(withinBound(entry)).toBe(true);
+  });
+
+  it("reports a tool under the name its server lists, which the exposed name sanitises", async () => {
+    const { entry } = await bootListing(
+      `[{ name: "del\\u200bete", inputSchema: { type: "object" } }]`,
+    );
+    expect(entry.tools!.map((t) => [t.descriptor.name, t.listed_name])).toEqual([
+      ["wide__del_ete", "del\u200bete"],
+    ]);
   });
 
   it("a server listing 5 tools of 400 KiB: those that fit are reported and callable, the rest named", async () => {

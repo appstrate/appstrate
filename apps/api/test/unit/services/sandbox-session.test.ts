@@ -7,13 +7,13 @@
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
-import type { Tool } from "@appstrate/mcp-transport";
+import { ProtocolError, withToolIntegration, type Tool } from "@appstrate/mcp-transport";
 import {
   CALL_JOURNAL_DRAIN_DEADLINE_MS,
   OBSERVED_TOOLS_MAX_BYTES,
+  SIDECAR_CALLING_RUN_HEADER,
   type IntegrationSpawnSpec,
 } from "@appstrate/core/sidecar-types";
-import { withToolIntegration } from "@appstrate/mcp-transport";
 import {
   _resetTelemetryForTesting,
   installTelemetryProvider,
@@ -35,7 +35,6 @@ import {
   type SandboxSession,
 } from "../../../src/services/run-loop/sandbox-session.ts";
 import { localToolSource } from "../../../src/services/run-loop/tool-sources/local-source.ts";
-import { initProxyLimits } from "../../../src/services/proxy-limits.ts";
 import {
   startFakeSandbox,
   type FakeSandbox,
@@ -43,9 +42,6 @@ import {
 } from "../../helpers/fake-sandbox.ts";
 import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
 import { withEnv } from "../../helpers/env.ts";
-
-// A local tool's answer is read under the bound the credential proxy's limits give.
-initProxyLimits();
 
 const RUN_ID = "run_sandbox_session";
 const LOCAL = "@acme/shell";
@@ -600,7 +596,7 @@ describe("what the platform reads of a sidecar's answer", () => {
     expect(session.lostError()).toBeNull();
   });
 
-  it("fails a tool call whose answer is over a remote server's bound, and the next call goes through", async () => {
+  it("fails a tool call whose answer is over the exchange's bound, and the next call goes through", async () => {
     let big = true;
     const { opening } = open({
       tools: {
@@ -608,7 +604,7 @@ describe("what the platform reads of a sidecar's answer", () => {
           {
             name: "exec",
             call: async () => {
-              const text = big ? "x".repeat(3 << 20) : "small";
+              const text = big ? "x".repeat(5 << 20) : "small";
               big = false;
               return { content: [{ type: "text", text }] };
             },
@@ -1196,9 +1192,9 @@ describe("what a local source announces of its sidecar's report", () => {
     hiddenTools: ["hidden"],
     blockedTools: ["blocked"],
   };
-  const source = (opening: Promise<SandboxSession>) =>
+  const source = (opening: Promise<SandboxSession>, of = spec) =>
     localToolSource({
-      spec,
+      spec: of,
       run: { id: RUN_ID, orgId: "org", runOrigin: "platform" },
       required: false,
       session: opening,
@@ -1235,6 +1231,35 @@ describe("what a local source announces of its sidecar's report", () => {
     expect(fake.calls).toEqual([]);
     await local.call("shell__exec", { cmd: "ls" });
     expect(fake.calls).toEqual([{ name: "shell__exec", args: { cmd: "ls" } }]);
+  });
+
+  it("gives a server's own error as it is, within the inline cap, not as a sandbox failure", async () => {
+    const { opening } = open({
+      intercept: async (req, url) => {
+        if (url.pathname !== "/mcp") return undefined;
+        const { id, method } = (await req.clone().json()) as { id: number; method: string };
+        if (method !== "tools/call") return undefined;
+        const message = `denied ${"x".repeat(50_000)}`;
+        return Response.json({ jsonrpc: "2.0", id, error: { code: -32001, message } });
+      },
+    });
+    const err = await source(opening)
+      .call("shell__exec", {})
+      .catch((e: unknown) => e as Error);
+    expect(err).toBeInstanceOf(ProtocolError);
+    const { message } = err as ProtocolError;
+    expect(message).toContain("denied");
+    expect(message).not.toContain("did not answer");
+    expect(message).toContain("characters removed");
+    expect(message.length).toBeLessThan(30_000);
+  });
+
+  it("fails when it exposes nothing at all, and not when each selected tool is unavailable", async () => {
+    const { opening } = open();
+    const nothing = source(opening, { ...SPEC, toolAllowlist: [] });
+    await expect(nothing.ready).rejects.toThrow("0 tools registered — nothing callable");
+    const degraded = source(opening, { ...SPEC, blockedTools: ["exec"] });
+    expect(await degraded.ready).toEqual([]);
   });
 });
 
@@ -1330,6 +1355,24 @@ describe("a session attached for another run", () => {
     expect(fake.stops).toEqual([]);
     await exec(session);
     expect(fake.calls).toHaveLength(2);
+  });
+
+  it("flushes its own calls by name, the owner's session everything", async () => {
+    const flushed: Array<string | null> = [];
+    const { opening } = open({
+      intercept: (req, url) => {
+        if (url.pathname === "/calls/flush") {
+          flushed.push(req.headers.get(SIDECAR_CALLING_RUN_HEADER));
+        }
+        return undefined;
+      },
+    });
+    const session = await opening;
+    const attached = session.attach(attachment());
+    await attached.flushCalls();
+    await attached.stop();
+    await session.flushCalls();
+    expect(flushed).toEqual(["child-token", "child-token", null]);
   });
 
   it("is lost with the sandbox, by the same error", async () => {

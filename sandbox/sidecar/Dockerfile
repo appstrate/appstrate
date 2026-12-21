@@ -63,16 +63,11 @@ RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked \
 #   - @appstrate/core/ustar                   the workspace gateway's and the file
 #                                             delivery's archives, and the archive
 #                                             API's path stat (import-free)
-#   - @appstrate/runner-pi/large-result       tool-output token budget, blob store
-#                                             and spill, shared with the platform's
-#                                             in-process loops (`src/large-result/`,
-#                                             under the directory copied below).
 COPY packages/connect/src        packages/connect/src
 COPY packages/afps-runtime/src   packages/afps-runtime/src
 COPY packages/afps-shared/src    packages/afps-shared/src
 COPY packages/mcp-transport/src  packages/mcp-transport/src
 COPY packages/core/src           packages/core/src
-COPY packages/runner-pi/src      packages/runner-pi/src
 
 # Sidecar sources. Glob is single-level (no recursion into `test/`),
 # so adding a new `.ts` file at `sandbox/sidecar/*.ts` is picked up
@@ -83,12 +78,8 @@ WORKDIR /build/sandbox/sidecar
 # `--define` is REQUIRED, not decoration. `bun build --compile` substitutes
 # `process.env.NODE_ENV` as a literal at BUNDLE time, so an `ENV NODE_ENV=` in
 # the runtime stage below is read by nothing — the value is already welded into
-# the binary. `token-budget.record()` guards its input validation with
-# `NODE_ENV !== "production"` precisely so a runtime misuse fails loudly in dev
-# and degrades to a silent no-op in production, where crashing a live run costs
-# more than a swallowed bad number. Without this flag the builder's ambient
-# (absent) NODE_ENV bakes in `"development"`, the guard is permanently true, and the
-# shipped sidecar THROWS on exactly the path documented as defensive.
+# the binary. Without this flag the builder's ambient (absent) NODE_ENV bakes in
+# `"development"`, and every dependency that branches on it takes that path.
 # Verified empirically: `bun build --compile` ignores runtime env (a binary
 # built with NODE_ENV unset prints "development", not `undefined`, and setting
 # NODE_ENV=production at run time does not change it); `--define` fixes it.

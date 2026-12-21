@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
 import { connectionCalls, files, runs, spacePackages } from "@appstrate/db/schema";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
+import { encrypt } from "@appstrate/connect";
 import { fileUri } from "@appstrate/core/file-uri";
 import type { Tool } from "@appstrate/mcp-transport";
 import {
@@ -19,12 +20,19 @@ import {
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { cancelRun } from "../../../src/services/run-cancel.ts";
-import { hostedRunReleased } from "../../../src/services/run-tracker.ts";
+import { hostedRunTreeScope } from "../../../src/services/run-tree.ts";
+import {
+  hostedRunReleased,
+  registerHostedRun,
+  trackRun,
+  untrackRun,
+} from "../../../src/services/run-tracker.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { parseSignedToken } from "../../../src/lib/run-token.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
+import { withEnv } from "../../helpers/env.ts";
 import {
   useFakeSandboxBackend,
   type FakeSandbox,
@@ -62,13 +70,17 @@ const SANDBOX_DEFINITIONS = Object.fromEntries(
 type Reply =
   | { text: string }
   | { calls: Array<{ tool: string; args: Record<string, unknown> }> }
-  | { hang: true };
+  | { hang: true }
+  | { refused: true };
 /** A run's script: its turns in order, each given the request's body; then it answers "Done.". */
 type Script = Array<Reply | ((body: string) => Reply | Promise<Reply>)>;
 
 const call = (tool: string, args: Record<string, unknown>): Reply => ({ calls: [{ tool, args }] });
 
-function completion(reply: Exclude<Reply, { hang: true }>, declared: string[]): Response {
+function completion(
+  reply: Exclude<Reply, { hang: true } | { refused: true }>,
+  declared: string[],
+): Response {
   const chunk = (delta: unknown, finish: string | null) =>
     `data: ${JSON.stringify({
       id: "chatcmpl-1",
@@ -184,6 +196,9 @@ describe("a run tree and its sandboxes", () => {
               once: true,
             }),
           );
+        }
+        if ("refused" in reply) {
+          return Response.json({ error: { message: "Bad request" } }, { status: 400 });
         }
         return completion(
           reply,
@@ -347,20 +362,25 @@ describe("a run tree and its sandboxes", () => {
     const reader = `@${ctx.org.slug}/reader`;
     await seedNamedAgent(reader, "Grandchild task.", { [SANDBOX]: ["read"] });
     // Its own size is not applied, so not recorded: the root's sandbox is the machine it ran on.
-    await db
-      .update(spacePackages)
-      .set({ runSize: "xl" })
-      .where(eq(spacePackages.packageId, reader));
-    const rootId = await launchRoot("Root task.");
-    const root = await ended(rootId);
+    await db.update(spacePackages).set({ runSize: "s" }).where(eq(spacePackages.packageId, reader));
+    // A backend that sizes its sandboxes: the prompts then name the machine.
+    const root = await withEnv({ SANDBOX_ADAPTER: "docker" }, async () =>
+      ended(await launchRoot("Root task.")),
+    );
+    const rootId = root.id;
     expect(root.status).toBe("success");
-    expect(root.runSize).not.toBe("xl");
+    expect(root.runSize).not.toBe("s");
     const [child] = await childrenOf(rootId);
     const [grandchild] = await childrenOf(child!.id);
     expect(grandchild).toMatchObject({ status: "success", runSize: root.runSize });
     expect(sandbox.starts.map((start) => start.id)).toEqual([rootId]);
     expect(callersOf("read")).toEqual([{ sandboxId: rootId, runId: grandchild!.id }]);
     expect(child!.sandboxEgress).toBeNull();
+    // It is told that machine too.
+    const machineOf = (prompt: string) =>
+      /\d+ MiB RAM and \d+ vCPU/.exec(asked.get(prompt)![0]!)?.[0];
+    expect(machineOf("Root task.")).toBeDefined();
+    expect(machineOf("Grandchild task.")).toBe(machineOf("Root task."));
   });
 
   /** An active published agent of the space, its prompt `prompt`, selecting `tools`. */
@@ -614,6 +634,25 @@ describe("a run tree and its sandboxes", () => {
       expect(asked.get("Named task.")![1]).toContain("second");
     });
 
+    it("places a sharer's large result under its own directory", async () => {
+      const big = "x".repeat(40_000);
+      sandbox.workspace.set("big.txt", new TextEncoder().encode(big));
+      serve({
+        "Root task.": [startChild("Child task."), call("read", { path: "big.txt" })],
+        "Child task.": [call("read", { path: "big.txt" })],
+      });
+      const rootId = await launchRoot("Root task.");
+      expect((await ended(rootId)).status).toBe("success");
+      const [child] = await childrenOf(rootId);
+      const written = [...sandbox.workspace.keys()].filter((path) => path.includes("resources/"));
+      const own = `.runs/${child!.id}/resources/`;
+      expect(written).toEqual([expect.stringMatching(/^\.runs\//), expect.any(String)]);
+      expect(written[0]).toStartWith(own);
+      expect(written[1]).toStartWith("resources/");
+      expect(written.map((path) => text(path))).toEqual([big, big]);
+      expect(asked.get("Child task.")![1]).toContain(own);
+    });
+
     it("refuses one the parent's actor may not read, launching nothing", async () => {
       const stranger = await createTestContext({ orgSlug: "stranger" });
       const theirs = await seedFile("secret.txt", "secret", stranger.user.id);
@@ -653,6 +692,83 @@ describe("a run tree and its sandboxes", () => {
   });
 
   describe("the end of the owner", () => {
+    /**
+     * A run sharing `rootId`'s sandbox without a row in its tree, as a launch racing the root's end
+     * leaves one: its loop lasts until it is aborted, then as long as `lastly`.
+     */
+    async function racingSharer(rootId: string, lastly: () => Promise<void>) {
+      const { id } = await seedRun({
+        packageId: `@${ctx.org.slug}/racing`,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        status: "running",
+        sinkSecretEncrypted: encrypt("sink-secret"),
+        sinkExpiresAt: new Date(Date.now() + 3_600_000),
+      });
+      const { signal } = trackRun(id);
+      const release = registerHostedRun(id);
+      const leave = await hostedRunTreeScope(rootId).sandbox!.join(id);
+      signal.addEventListener("abort", () => {
+        void lastly().finally(() => {
+          untrackRun(id);
+          release();
+          leave!();
+        });
+      });
+      return id;
+    }
+
+    it("succeeding: sweeps `outputs/` once a sharer launched meanwhile has ended", async () => {
+      await seedAgent({
+        id: `@${ctx.org.slug}/racing`,
+        orgId: ctx.orgId,
+        createdBy: ctx.user.id,
+      });
+      let sharer: string | undefined;
+      const rootId = Promise.withResolvers<string>();
+      serve({
+        "Root task.": [
+          call("write", { path: "outputs/own.md", content: "# Own" }),
+          async () => {
+            sharer = await racingSharer(await rootId.promise, async () => {
+              await Bun.sleep(200);
+              sandbox.workspace.set("outputs/late.md", new TextEncoder().encode("# Late"));
+            });
+            return { text: "Done." };
+          },
+        ],
+      });
+      rootId.resolve(await launchRoot("Root task."));
+      expect((await ended(await rootId.promise)).status).toBe("success");
+      expect((await ended(sharer!)).status).toBe("cancelled");
+      expect(await publishedBy(await rootId.promise)).toEqual(["late.md", "own.md"]);
+    });
+
+    it("cancelled: the sandbox stops once the last sharer, however slow, has ended", async () => {
+      await seedAgent({
+        id: `@${ctx.org.slug}/racing`,
+        orgId: ctx.orgId,
+        createdBy: ctx.user.id,
+      });
+      const order: string[] = [];
+      sandbox.close();
+      startSandboxes({ onStop: async () => void order.push("stopped") });
+      serve({
+        "Root task.": [call("read", { path: "brief.md" }), { hang: true }],
+      });
+      const rootId = await launchRoot("Root task.");
+      await until("the root's second turn", () => asked.get("Root task.")![1]);
+      const sharer = await racingSharer(rootId, async () => {
+        await Bun.sleep(500);
+        order.push("sharer ended");
+      });
+      await cancelRun(rootId, "Cancelled by user");
+      expect((await ended(rootId)).status).toBe("cancelled");
+      await ended(sharer);
+      expect(order).toEqual(["sharer ended", "stopped"]);
+    });
+
     /** The status of every run of the tree but its root, read as the sandbox is stopped. */
     function statusesAtStop() {
       const seen: string[][] = [];
@@ -700,22 +816,22 @@ describe("a run tree and its sandboxes", () => {
       await expectSharersCancelled(rootId, seen);
     });
 
-    it("timed out: its sharers end `cancelled` before the sandbox stops", async () => {
+    it("failed: its sharers end `cancelled` before the sandbox stops", async () => {
       const seen = statusesAtStop();
-      serve(living());
-      const rootId = await launchRoot("Root task.", manifest("Root", undefined, 3));
-      await untilAsked("Grandchild task.");
-      expect((await ended(rootId)).status).toBe("timeout");
+      serve({
+        ...living(),
+        "Root task.": [
+          startChild("Child task.", { wait: false }),
+          async () => {
+            await untilAsked("Grandchild task.");
+            return { refused: true };
+          },
+        ],
+      });
+      const rootId = await launchRoot("Root task.");
+      expect((await ended(rootId)).status).toBe("failed");
       await waitForRunPipelineSettled();
-      const [child] = await childrenOf(rootId);
-      const [grandchild] = await childrenOf(child!.id);
-      // Their own deadline is their parent's: either end may be read first, never a lost sandbox.
-      for (const sharer of [child!, grandchild!]) {
-        expect(["cancelled", "timeout"]).toContain(sharer.status);
-        expect(sharer.error).not.toContain("stopped answering");
-      }
-      expect(seen).toHaveLength(1);
-      expect(seen[0]!.every((status) => status === "cancelled" || status === "timeout")).toBe(true);
+      await expectSharersCancelled(rootId, seen);
     });
 
     it("a child cancelled alone leaves the sandbox to its owner", async () => {

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Which run a tool call is made for. Several runs of one tree may share this sandbox: the platform
- * names the calling one on each `/mcp` request ({@link SIDECAR_CALLING_RUN_HEADER}) with that run's
- * own signed token, which the call journal reports under. Absent, the caller is the run the
- * sandbox was started for.
+ * Which run of those sharing this sandbox a tool call is made for: the platform names it by its own
+ * signed token on each `/mcp` request (`SIDECAR_CALLING_RUN_HEADER`), and the call journal reports
+ * under it. `undefined`: the run the sandbox was started for.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -12,28 +11,29 @@ import type { AppstrateMcpClient } from "@appstrate/mcp-transport";
 
 const callingRun = new AsyncLocalStorage<string | undefined>();
 
-/** Runs `fn`, and every call it makes, for the run holding `runToken`. */
 export function forCallingRun<T>(runToken: string | undefined, fn: () => T): T {
   return callingRun.run(runToken, fn);
 }
 
-/** The token of the run the current tool call is made for; `undefined`: the sandbox's own run. */
 export function callingRunToken(): string | undefined {
   return callingRun.getStore();
 }
 
+const endedRuns = new Set<string>();
+
+export function callingRunEnded(runToken: string): void {
+  endedRuns.add(runToken);
+}
+
 export interface RunnerTurns {
-  /** `client` with each `tools/call` made in its run's turn. */
   through(client: AppstrateMcpClient): AppstrateMcpClient;
-  /** The run whose turn it is, or whose turn was last: an upstream request arriving now is its own. */
+  /** Whom an upstream request arriving now is for: the last run served, unless it ended since. */
   current(): string | undefined;
 }
 
 /**
- * One run at a time on a runner whose upstream requests are journaled one by one: such a request
- * names no `tools/call`, so it can be attributed only while a single run has calls in flight. The
- * calls of one run stay concurrent; runs are served in arrival order. A wait ends with the call's
- * own signal.
+ * One run at a time, in arrival order, on a runner whose upstream requests are journaled one by
+ * one: such a request names no `tools/call`, so only a run alone in flight can be told its own.
  */
 export function runnerTurns(): RunnerTurns {
   let holder: string | undefined;
@@ -70,19 +70,24 @@ export function runnerTurns(): RunnerTurns {
       admit();
     });
 
+  const inTurn = async <T>(signal: AbortSignal | undefined, call: () => Promise<T>): Promise<T> => {
+    await turn(callingRunToken(), signal);
+    try {
+      return await call();
+    } finally {
+      inFlight--;
+      admit();
+    }
+  };
+
   return {
-    current: () => holder,
+    current: () =>
+      inFlight === 0 && holder !== undefined && endedRuns.has(holder) ? undefined : holder,
     through: (client) => ({
       ...client,
-      async callTool(args, options) {
-        await turn(callingRunToken(), options?.signal);
-        try {
-          return await client.callTool(args, options);
-        } finally {
-          inFlight--;
-          admit();
-        }
-      },
+      callTool: (args, options) => inTurn(options?.signal, () => client.callTool(args, options)),
+      readResource: (args, options) =>
+        inTurn(options?.signal, () => client.readResource(args, options)),
     }),
   };
 }

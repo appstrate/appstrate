@@ -18,7 +18,7 @@ import {
   isMcpProtocolError,
   type AppstrateMcpClient,
 } from "@appstrate/mcp-transport";
-import { boundUpstreamError, TokenBudget } from "@appstrate/runner-pi/large-result";
+import { boundUpstreamError } from "@appstrate/runner-pi/large-result";
 import type { ToolSource, ToolSourceDefinition } from "@appstrate/runner-pi";
 import { ApiError } from "../../../lib/errors.ts";
 import { logger } from "../../../lib/logger.ts";
@@ -150,9 +150,7 @@ export function remoteMcpToolSource(input: {
    */
   const callFailure = (operation: McpOperation, err: unknown): Error => {
     const detail = getErrorMessage(failure(operation, err, true));
-    const own = isMcpProtocolError(err)
-      ? boundUpstreamError(err, new TokenBudget(), undefined)
-      : null;
+    const own = isMcpProtocolError(err) ? boundUpstreamError(err) : null;
     return new Error(own instanceof Error ? `${detail} Its own text: ${own.message}` : detail, {
       cause: err,
     });
