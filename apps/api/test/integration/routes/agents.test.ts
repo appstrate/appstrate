@@ -1420,7 +1420,7 @@ describe("Agents API", () => {
   });
 
   describe("GET /api/agents — published", () => {
-    it("is false for a draft-only agent whatever its manifest version, true once a version is cut, false again once that `latest` is yanked", async () => {
+    it("is false for a draft-only agent whatever its manifest version, true once a version is cut", async () => {
       await seedActiveAgent({
         id: "@myorg/publish-flag",
         orgId: ctx.orgId,
@@ -1447,10 +1447,6 @@ describe("Agents API", () => {
       });
       if (!cut.ok) throw new Error(`version not cut: ${cut.error}`);
       expect((await listed()).published).toBe(true);
-
-      // A yanked `latest` resolves to nothing, exactly as the run path reads it.
-      await db.update(packageVersions).set({ yanked: true }).where(eq(packageVersions.id, cut.id));
-      expect((await listed()).published).toBe(false);
     });
   });
 

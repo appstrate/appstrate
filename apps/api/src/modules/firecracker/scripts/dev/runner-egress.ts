@@ -190,7 +190,7 @@ const SIDECAR_TMPDIR = SIDECAR_DIRS.find((dir) => dir.mode === 0o711)?.path ?? "
 function probeIntegration(
   id: RunnerId,
   extra: Pick<IntegrationSpawnSpec, "spawnEnv" | "egress"> &
-    Partial<Pick<IntegrationSpawnSpec, "workspaceMount" | "httpDeliveryAuths">>,
+    Partial<Pick<IntegrationSpawnSpec, "workspaceMount" | "httpDelivery">>,
 ): IntegrationSpawnSpec {
   return {
     integrationId: INTEGRATION_OF[id],
@@ -244,17 +244,7 @@ function probeIntegrations(aliasIp: string, platformPort: number): IntegrationSp
     probeIntegration("mitm", {
       spawnEnv: env("mitm"),
       egress: { authorizedUris: MITM_URIS, declaredUris: MITM_URIS, allowAllUris: false },
-      httpDeliveryAuths: {
-        [MITM_AUTH_KEY]: {
-          authType: "api_key",
-          headerName: MITM_HEADER,
-          headerPrefix: "",
-          value: MITM_VALUE,
-          allowServerOverride: false,
-          authorizedUris: MITM_URIS,
-          expiresAtEpochMs: null,
-        },
-      },
+      httpDelivery: true,
     }),
   ];
 }

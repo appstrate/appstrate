@@ -15,7 +15,7 @@ import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import { omitTurnBudgetNote } from "@appstrate/core/chat-turn-metadata";
 
 /** Lifecycle phase of a tool call. */
-export type ToolPhase = "pending" | "running" | "success" | "error";
+export type ToolPhase = "running" | "success" | "error";
 
 /** HTTP status carried by an unwrapped result, when present. */
 export function httpStatusOf(unwrapped: unknown): number | undefined {

@@ -97,7 +97,7 @@ describe("dashboard reuses its own runs", () => {
     // rows the page is already holding.
     expect(code(DASHBOARD)).not.toMatch(/<RunList[\s/>]/);
     expect(code(DASHBOARD_CONTENT)).not.toMatch(/<RunList[\s/>]/);
-    expect(DASHBOARD_CONTENT).toContain("runs.slice(0, limit)");
+    expect(DASHBOARD_CONTENT).toContain("runs.slice(0, 7)");
   });
 
   it("requests only the recent feed and the independent running count", () => {

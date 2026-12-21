@@ -17,12 +17,21 @@ import { listModels } from "../src/llm.ts";
 const ORIGIN = "http://127.0.0.1:3000";
 
 function fetchReturning(body: unknown, status = 200): typeof fetch {
-  return (async () => new Response(JSON.stringify(body), { status })) as typeof fetch;
+  return (async (_input: Parameters<typeof fetch>[0]) =>
+    new Response(JSON.stringify(body), { status })) as typeof fetch;
 }
 
 describe("listModels", () => {
   it("reads the list envelope's data array", async () => {
-    const rows = [{ id: "preset_1", modelId: "gpt-4o", apiShape: "openai-completions" }];
+    const rows = [
+      {
+        id: "preset_1",
+        modelId: "gpt-4o",
+        apiShape: "openai-completions",
+        pi_provider: "openai",
+        pi_dialect: null,
+      },
+    ];
     const models = await listModels(
       ORIGIN,
       {},

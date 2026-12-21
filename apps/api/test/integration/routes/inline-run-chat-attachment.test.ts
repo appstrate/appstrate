@@ -19,20 +19,7 @@
  * answer with its field-precise 400 either. The run just starts with no file
  * and every layer reports success.
  *
- * The retired spelling gets its own case. `context_documents` is the pre-#1177
- * ARGUMENT name of the `run_and_wait` tool, and a model reaches for it from its
- * own transcript (an earlier turn of the same conversation) or from a tool
- * listing taken before the upgrade — the MCP server advertises
- * `tools.listChanged: false`, so calling the old shape afterwards is correct
- * client behaviour. It survives nowhere: the client refuses every argument it
- * does not declare, and `RUN_AND_WAIT_RETIRED_ARGUMENTS` only names the
- * replacement in the refusal message — "a message-quality table, not an alias
- * table: nothing here is accepted, canonicalized or relayed". The HTTP route
- * never knew the old name either (its body schema is `.strict()`). What that
- * case pins is the refusal rather than the drop: a name nobody reads is
- * invisible, which is the failure mode above wearing a retired spelling.
- *
- * The third case is the floor — no file argument at all still launches, with
+ * The second case is the floor — no file argument at all still launches, with
  * `runs.input` left null — so the allowlist cannot be read as gating the plain
  * prompt path.
  */
@@ -47,7 +34,7 @@ import { uploadStream } from "@appstrate/db/storage";
 import { createUpload } from "../../../src/services/uploads.ts";
 import { resolveChatAttachment } from "../../../src/services/files.ts";
 import { CONTEXT_FILES_FIELD } from "../../../src/services/inline-run.ts";
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { launchRunAndWait } from "@appstrate/core/run-and-wait-client";
 import { parseFileUri } from "@appstrate/core/file-uri";
 import {
@@ -157,23 +144,6 @@ describe("inline run launched from the chat with an attached file", () => {
     expect(launched.ok).toBe(true);
     if (!launched.ok) return;
     await expectFileIsRunInput(launched.launch.runId, uri, fileId);
-  });
-
-  it("refuses the retired tool-argument spelling instead of ignoring it", async () => {
-    // `context_documents` is no longer canonicalized. It must still be named
-    // in a refusal rather than left unrecognised: the launch body is built
-    // from an allowlist, so an argument nobody reads is invisible — the run
-    // would start with nothing mounted and every layer would report success.
-    const { uri } = await attachToChat();
-
-    const launched = await launchFromChat({
-      kind: "inline",
-      manifest: { display_name: "Analyse du fichier joint" },
-      prompt: "Résume le fichier joint.",
-      context_documents: [uri],
-    });
-
-    expect(launched.ok).toBe(false);
   });
 
   it("still launches a run with no file at all", async () => {

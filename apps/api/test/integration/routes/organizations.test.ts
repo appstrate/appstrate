@@ -1897,6 +1897,51 @@ describe("Organizations API", () => {
         .where(eq(orgInvitations.id, invitation.id));
       expect(row!.status).toBe("cancelled");
     });
+
+    it.each(["accepted", "declined", "cancelled", "expired"] as const)(
+      "answers 404 for an invitation already %s, which keeps its status and is not audited",
+      async (status) => {
+        const ctx = await createTestContext({ orgSlug: "settledinvorg" });
+        const invitation = await createInvitation({
+          email: "settled@test.com",
+          orgId: ctx.orgId,
+          role: "member",
+          invitedBy: ctx.user.id,
+          spaceAssignments: [],
+        });
+        await db.update(orgInvitations).set({ status }).where(eq(orgInvitations.id, invitation.id));
+
+        const res = await app.request(`/api/orgs/${ctx.orgId}/invitations/${invitation.id}`, {
+          method: "DELETE",
+          headers: orgOnlyHeaders(ctx),
+        });
+
+        expect(res.status).toBe(404);
+        const [row] = await db
+          .select()
+          .from(orgInvitations)
+          .where(eq(orgInvitations.id, invitation.id));
+        expect(row!.status).toBe(status);
+        expect(
+          await db
+            .select()
+            .from(auditEvents)
+            .where(eq(auditEvents.action, "org.invitation_cancelled")),
+        ).toHaveLength(0);
+      },
+    );
+
+    it.each([crypto.randomUUID(), "not-an-invitation-id"])(
+      "answers 404 for the unknown invitation %s",
+      async (invitationId) => {
+        const ctx = await createTestContext({ orgSlug: "unknowninvorg" });
+        const res = await app.request(`/api/orgs/${ctx.orgId}/invitations/${invitationId}`, {
+          method: "DELETE",
+          headers: orgOnlyHeaders(ctx),
+        });
+        expect(res.status).toBe(404);
+      },
+    );
   });
 
   // Issue #172 — API keys must stay confined to their bound organization.

@@ -5,8 +5,6 @@ import {
   validateManifest,
   extractSkillMeta,
   agentManifestSchema,
-  SUPPORTED_SCHEMA_VERSION_MAJOR,
-  SCHEMA_VERSION_REGEX,
   AFPS_SCHEMA_VERSION,
 } from "../src/validation.ts";
 import { agentManifestSchema as afpsAgentManifestSchema } from "@afps-spec/schema";
@@ -399,7 +397,7 @@ describe("validateManifest", () => {
     expect(result.valid).toBe(true);
   });
 
-  it("old array format for skills in dependencies is rejected", () => {
+  it("rejects a list of skills in dependencies, which is a map", () => {
     const result = validateManifest(
       validAgentManifest({
         dependencies: {
@@ -653,9 +651,7 @@ describe("validateManifest — v2 common fields (§3.1)", () => {
   });
 
   it("icons — rejects malformed size", () => {
-    // The base manifestSchema (used when type doesn't dispatch elsewhere) and
-    // the skill schema both inherit the icon-object regex from AFPS. Bad size
-    // strings must surface as validation errors.
+    // The icon-object regex comes from AFPS.
     const result = validateManifest(
       validSkillManifest({ icons: [{ src: "icon.png", size: "not-a-size" }] }),
     );
@@ -701,8 +697,7 @@ describe("validateManifest — v2 common fields (§3.1)", () => {
 
   it("common-field shapes — accept the canonical agent-full example (drift snapshot)", () => {
     // Audit 1.15 drift gate: the local common-field shapes (authorObject /
-    // repositoryObject / iconObject / compatibilityObject) must accept anything
-    // the canonical AFPS `agentManifestSchema` accepts. We pin a representative
+    // repositoryObject) must accept anything the canonical AFPS `agentManifestSchema` accepts. We pin a representative
     // sample derived from `afps-spec/examples/agent-full/manifest.json` and
     // assert BOTH schemas validate it. If `@afps-spec/schema` ever tightens one
     // of these shapes (e.g. requires `repository.directory`), the local copy
@@ -786,16 +781,9 @@ describe("validateManifest — v2 common fields (§3.1)", () => {
     expect(result.success).toBe(true);
   });
 
-  it("schema_version — SUPPORTED_SCHEMA_VERSION_MAJOR is 0", () => {
-    // Constant pinning so a future bump becomes a deliberate code edit.
-    expect(SUPPORTED_SCHEMA_VERSION_MAJOR).toBe(0);
-  });
-
-  it("schema_version — AFPS_SCHEMA_VERSION is a well-formed version of the supported MAJOR", () => {
-    // Pinned so a spec bump is a deliberate edit; and it must be one this build reads back.
+  it("schema_version — AFPS_SCHEMA_VERSION is a version this build reads back", () => {
+    // Pinned so a spec bump is a deliberate edit.
     expect(AFPS_SCHEMA_VERSION).toBe("0.3");
-    expect(AFPS_SCHEMA_VERSION).toMatch(SCHEMA_VERSION_REGEX);
-    expect(Number(AFPS_SCHEMA_VERSION.split(".")[0])).toBe(SUPPORTED_SCHEMA_VERSION_MAJOR);
     expect(
       validateManifest(validAgentManifest({ schema_version: AFPS_SCHEMA_VERSION })).valid,
     ).toBe(true);

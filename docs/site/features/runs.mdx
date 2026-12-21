@@ -40,16 +40,16 @@ curl -X POST https://your-instance/api/agents/@acme/support-triage/run \
 
 The call is fire-and-forget: it answers `201` with the created run resource (the same shape as `GET /api/runs/{id}`, with `status` usually `pending` or already `running`) and execution continues in the background. The route is rate-limited to 20 requests per minute and honours `Idempotency-Key`.
 
-The body is closed (an unknown field is a `400`) and every field is optional. There is no proxy field (Preview): a run's `api_call` calls and its sandbox's traffic go through the instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), if the operator set one.
+The body is closed (an unknown field is a `400`) and every field is optional. There is no proxy field: a run's `api_call` calls and its sandbox's traffic go through the instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), if the operator set one.
 
-| Field                  | Meaning                                                                                                                                                                        |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `input`                | Values for the agent's input schema. File fields take `upload://`, `appfile://` or inline data URIs (see [Files](/features/files)).                                            |
-| `rerun_from`           | A previous run id whose stored input is replayed. Mutually exclusive with `input`. The run must belong to the same agent (`409 rerun_agent_mismatch`).                         |
-| `modelId`              | Model for this run only (system model key or organization model id).                                                                                                           |
-| `generation`           | Per-run `temperature` and `reasoning_level`.                                                                                                                                   |
-| `connection_overrides` | Per-integration connection picks, as arrays of connection ids. A set imposed by an admin pin or an enforced default is always bound: an override can only add to it (Preview). |
-| `dependency_overrides` | Per-run version overrides for skills and integrations. `"draft"` requires write access to that package.                                                                        |
+| Field                  | Meaning                                                                                                                                                              |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `input`                | Values for the agent's input schema. File fields take `upload://`, `appfile://` or inline data URIs (see [Files](/features/files)).                                  |
+| `rerun_from`           | A previous run id whose stored input is replayed. Mutually exclusive with `input`. The run must belong to the same agent (`409 rerun_agent_mismatch`).               |
+| `modelId`              | Model for this run only (system model key or organization model id).                                                                                                 |
+| `generation`           | Per-run `temperature` and `reasoning_level`.                                                                                                                         |
+| `connection_overrides` | Per-integration connection picks, as arrays of connection ids. A set imposed by an admin pin or an enforced default is always bound: an override can only add to it. |
+| `dependency_overrides` | Per-run version overrides for skills and integrations. `"draft"` requires write access to that package.                                                              |
 
 Query parameter `version` chooses the agent definition: `published` (default, the latest published version), a version, dist-tag or semver range, or `draft` for callers who can write the agent. The run records the definition it used in `version_ref`.
 
@@ -109,7 +109,7 @@ A finished run exposes:
 
 - `result.output`: the structured value passed to the `output` tool, validated against `output.schema` when one exists. It is `null` while the run is in flight or when no output was emitted.
 - `error`: a message when the run did not succeed, kept verbatim for debugging.
-- `model_error` (Preview): for a run that failed on a model call, a `category` (`credential_unavailable`, `rate_limited`, `upstream_unavailable`, `invalid_request` or `unknown`), whether it is `retryable`, and the provider's `status` and `message`. It is `null` on every other run. Branch on it, not on the `error` text.
+- `model_error`: for a run that failed on a model call, a `category` (`credential_unavailable`, `rate_limited`, `upstream_unavailable`, `invalid_request` or `unknown`), whether it is `retryable`, and the provider's `status` and `message`. It is `null` on every other run. Branch on it, not on the `error` text.
 - **Files**: deliverables the agent wrote under `./outputs/` or published with `publish_file` (see [Files](/features/files)). `file_counts` gives the number of input and output files. `artifacts` summarises the end-of-run sweep (`complete` or `partial`, with the names of any files that could not be stored).
 - `checkpoint`: the carry-over snapshot of the run (see [Memory](/features/memory)).
 - `connections_used`: the connections bound to the run, for display.
@@ -145,7 +145,7 @@ Some things the platform cannot give a run are not errors, so the run starts any
 | `not_integration`           | The package is of another type (the `detail` names it).                                                                                                                                                                                  |
 | `invalid_manifest`          | The integration's manifest fails validation.                                                                                                                                                                                             |
 | `not_active`                | The integration is not active in the space.                                                                                                                                                                                              |
-| `remote_source_invalid`     | A remote integration has no usable `url` and `transport`.                                                                                                                                                                                |
+| `remote_source_invalid`     | A remote integration has no usable `url` and `transport`, or uses the SSE transport.                                                                                                                                                     |
 | `local_server_not_runnable` | The local integration's server cannot run: its archive carries no runnable server, or its version cannot be resolved.                                                                                                                    |
 | `no_delivery`               | The bound connection is no longer reachable, or it has no usable credential (for example a corrupted one). A credential encrypted under a key the instance does not hold fails the launch with `503 encryption_key_unavailable` instead. |
 | `bound_set_incomplete`      | Another connection of the same bound set had no usable credential.                                                                                                                                                                       |
@@ -164,7 +164,7 @@ The call returns the updated run, already `cancelled`, once its loop has stopped
 
 ## Listing and deleting
 
-`GET /api/runs` lists the runs of the current space. Filters: `user=me`, `kind` (`all`, `package`, `inline`), `status` (one or several, comma-separated, as in `status=failed,timeout`; several values are Preview), `q` (Preview: free text on the agent and the error, or on the run number), `start_date`, `end_date`, `chat_session_id`, `space_kind` (`team` or `personal`: only the runs of team spaces or of personal ones, among the spaces you reach; it only narrows), `spaceId` (one or several space ids, comma-separated: only the runs of those spaces, among the spaces you reach; it only narrows and combines with `space_kind`), with `limit` (max 100) and `startingAfter` (the last run id of the previous page). `GET /api/agents/{scope}/{name}/runs` lists one agent's runs. `GET /api/orgs/{orgId}/runs` lists the runs of every space you reach, with the same filters.
+`GET /api/runs` lists the runs of the current space. Filters: `user=me`, `kind` (`all`, `package`, `inline`), `status` (one or several, comma-separated, as in `status=failed,timeout`), `q` (free text on the agent and the error, or on the run number), `start_date`, `end_date`, `chat_session_id`, `space_kind` (`team` or `personal`: only the runs of team spaces or of personal ones, among the spaces you reach; it only narrows), `spaceId` (one or several space ids, comma-separated: only the runs of those spaces, among the spaces you reach; it only narrows and combines with `space_kind`), with `limit` (max 100) and `startingAfter` (the last run id of the previous page). `GET /api/agents/{scope}/{name}/runs` lists one agent's runs. `GET /api/orgs/{orgId}/runs` lists the runs of every space you reach, with the same filters.
 
 Every run list (`/api/runs`, `/api/orgs/{orgId}/runs`, an agent's and a schedule's runs) accepts `fields`, a comma-separated list of the fields to return per run, as in `fields=id,status,started_at,duration`. `id` is always included and an unknown field is a `400`. Leave out `result` and `input` to skip the unbounded payloads: they are then not read (`input` still is when `file_counts` is selected, to count its files). Without `fields`, each row is the full run.
 

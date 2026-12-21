@@ -34,7 +34,7 @@ import {
   unshareConnectionsOfOwnersWithoutAccess,
   type ConnectionShare,
 } from "./space-members.ts";
-import { DEFAULT_SPACE_NAME, ensurePersonalSpace } from "@appstrate/db/provision-org";
+import { DEFAULT_SPACE_NAME } from "@appstrate/db/provision-org";
 import { hasFullAccess } from "../lib/permissions.ts";
 import { applyAdminPinTransition, type PurgedMemberPin } from "./integration-pins-service.ts";
 import { lockGovernanceEnteringTeam, lockOrgGovernanceKey } from "./governance-levels.ts";
@@ -217,7 +217,7 @@ function personalSpaceNotDeletable() {
   );
 }
 
-/** The refusal every space deletion shares: the run cascade must not fire under a live container. */
+/** The refusal every space deletion shares: the run cascade must not fire under a live run. */
 function spaceHasActiveRuns() {
   return conflict(
     "space_has_active_runs",
@@ -304,8 +304,8 @@ async function deleteLockedSpace(
 
   // Same rule as organization deletion, and the SAME predicate
   // (`countInProgressRuns`): this delete cascade-drops `runs` and their transcripts, so
-  // performing it while a run is executing rips the rows out from under a
-  // live container — the run then writes to a row that is gone, and its
+  // performing it while a run is executing rips the rows out from under it
+  // — the run then writes to a row that is gone, and its
   // workspace objects are enqueued for deletion mid-flight. For EVERY actor,
   // the sweeper included: an orphaned space with a live run is a state to
   // wait out, and the sweeper logs the refusal and retries next pass.
@@ -477,33 +477,6 @@ export function assertSpaceAdminAct(
       "This personal space still has an owner in the organization.",
     );
   }
-}
-
-/**
- * The personal space `userId` owns in `orgId`, provisioned if missing — its own
- * transaction, because there is nothing else to commit with it; the membership
- * doors call `ensurePersonalSpace` inside theirs instead.
- *
- * `userId` is the CALLER for the lazy repair `GET /api/spaces` performs, and
- * ANOTHER MEMBER when a share is resolved to its recipient's space — the same
- * act on the same row. A member who has not opened the dashboard since the
- * feature shipped has no space yet, and refusing the share would make sharing
- * depend on the recipient having logged in first. The sharer never learns the
- * id: `POST …/shares` renders such a target as its OWNER (RBAC spec §6.10).
- *
- * Provisioning is for the paths that GRANT something. A path that WITHDRAWS one
- * must not create a space to then find nothing in it — those read
- * {@link findPersonalSpace} (`space-lookup.ts`) instead.
- *
- * Membership is rechecked under a lock: the caller's earlier check may have
- * preceded a concurrent removal.
- */
-export async function ensurePersonalSpaceFor(orgId: string, userId: string): Promise<SpaceRow> {
-  return db.transaction(async (tx) => {
-    const space = await ensurePersonalSpace(tx, orgId, userId);
-    if (!space) throw notFound("Organization member not found");
-    return space;
-  });
 }
 
 /**

@@ -326,7 +326,6 @@ function CandidateLines({
           manifest={picker.manifest}
           authKey={c.auth_key}
           scopes={c.scopes_granted}
-          className=""
         />
       )}
       {c.scope_fit === "broader" && (

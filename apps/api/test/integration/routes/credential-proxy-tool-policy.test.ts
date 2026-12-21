@@ -166,8 +166,21 @@ describe("the tool policy over a remote integration's typed tools", () => {
     const refused = await call("read_file");
     expect(refused.status).toBe(403);
     expect(refused.body.code).toBe("tool_blocked_in_space");
+    expect(refused.body.detail).toContain("is blocked by this space");
     expect(server.requests).toHaveLength(0);
     expect(await listNames()).toEqual([]);
+  });
+
+  it("names the organization when it is the one that blocked the tool", async () => {
+    const server = serve("Writes a file.");
+    await seedProxyIntegration(ctx, closed(server.url));
+    await insertToolBlocks(orgPolicyTarget(ctx, ID), ["read_file"]);
+    clearAllCachesLocally();
+
+    const refused = await call("read_file");
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe("tool_blocked_in_space");
+    expect(refused.body.detail).toContain("is blocked by the organization");
   });
 
   it("ignores an approval of a tool the manifest has since hidden", async () => {

@@ -19,13 +19,7 @@ await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
 
 function line(result: Parameters<typeof TestResultSpan>[0]["result"]): string {
-  return render(
-    <TestResultSpan
-      result={result}
-      successKey="credentials.testSuccess"
-      failedKey="credentials.testFailed"
-    />,
-  );
+  return render(<TestResultSpan result={result} successKey="credentials.testSuccess" />);
 }
 
 describe("TestResultSpan", () => {
@@ -57,12 +51,7 @@ describe("TestResultSpan", () => {
     const result = { ok: false, latency: 3, message: "Authentication failed", status: 401 };
     expect(line(result)).toContain("truncate");
     const wrapped = render(
-      <TestResultSpan
-        result={result}
-        successKey="credentials.testSuccess"
-        failedKey="credentials.testFailed"
-        wrap
-      />,
+      <TestResultSpan result={result} successKey="credentials.testSuccess" wrap />,
     );
     expect(wrapped).not.toContain("truncate");
     expect(wrapped).toContain("break-words");

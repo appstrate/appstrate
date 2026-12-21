@@ -12,11 +12,11 @@ import type { AgentDetail } from "@appstrate/shared-types";
 import agentsFr from "../../locales/fr/agents.json";
 import agentsEn from "../../locales/en/agents.json";
 import {
-  AGENT_RUN_BLOCKERS,
   agentLaunchRefusal,
   agentModelBlocker,
   agentRunBlocker,
   resolvesToUsableModel,
+  type AgentRunBlocker,
 } from "../use-agent-readiness";
 import { isModelPinUnavailable } from "../../lib/model-selectability";
 import { orgModelFixture as model } from "../../test/org-model-fixture";
@@ -185,7 +185,18 @@ describe("isModelPinUnavailable", () => {
   });
 });
 
-describe("AGENT_RUN_BLOCKERS", () => {
+/** Every blocker key: `satisfies` keeps the list exhaustive. */
+const AGENT_RUN_BLOCKERS = Object.keys({
+  "detail.titleNotActive": true,
+  "detail.titleNotActiveAcross": true,
+  "detail.titleNeverPublished": true,
+  "detail.titleEmptyPrompt": true,
+  "detail.titleMissingSkill": true,
+  "detail.titleModel": true,
+  "detail.titleNoDefaultModel": true,
+} satisfies Record<AgentRunBlocker, true>);
+
+describe("agent run blockers", () => {
   it("names a sentence in both locales for every blocker the run button renders", () => {
     for (const locale of [agentsFr, agentsEn] as Record<string, string>[]) {
       for (const key of AGENT_RUN_BLOCKERS) expect(locale[key]).toBeString();

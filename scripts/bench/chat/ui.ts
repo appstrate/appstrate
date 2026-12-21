@@ -43,7 +43,10 @@ interface PlaywrightContext {
 }
 interface PlaywrightPage {
   goto(url: string): Promise<unknown>;
-  getByPlaceholder(text: string): { fill(v: string): Promise<void>; waitFor(): Promise<void> };
+  getByRole(
+    role: "textbox",
+    options: { name: string; exact: true },
+  ): { fill(v: string): Promise<void>; waitFor(): Promise<void> };
   keyboard: { press(key: string): Promise<void> };
   waitForFunction(fn: string, arg: undefined, opts: { timeout: number }): Promise<unknown>;
   evaluate<T>(fn: string): Promise<T>;
@@ -62,7 +65,7 @@ interface PageStamps {
   longTaskMs: number;
 }
 
-const COMPOSER_PLACEHOLDER = "Message Appstrate…";
+const COMPOSER_NAME = "Message Appstrate…";
 const SLOW_FRAME_MS = 50;
 
 export interface Browser {
@@ -104,7 +107,7 @@ export async function openBrowser(repoRoot: string): Promise<Browser> {
       // The address names the organization and the space: the chat is
       // `/o/<org slug>/s/<space id>/chat`.
       await page.goto(`${origin}/o/${user.orgSlug}/s/${user.spaceId}/chat`);
-      const composer = page.getByPlaceholder(COMPOSER_PLACEHOLDER);
+      const composer = page.getByRole("textbox", { name: COMPOSER_NAME, exact: true });
       await composer.waitFor();
       await composer.fill(prompt);
       await page.keyboard.press("Enter");

@@ -87,8 +87,12 @@ beforeAll(async () => {
       [ORG, GMAIL, OLD.client],
     ],
     [
-      `INSERT INTO model_provider_credentials (org_id, label, provider_id, credentials_encrypted)
-       VALUES ($1, 'BYOK', 'openai', $2)`,
+      `WITH config AS (
+         INSERT INTO model_configs (org_id, label, provider_id) VALUES ($1, 'OpenAI', 'openai')
+         RETURNING id, org_id)
+       INSERT INTO model_provider_credentials
+         (org_id, config_id, label, provider_id, credentials_encrypted)
+       SELECT org_id, id, 'BYOK', 'openai', $2 FROM config`,
       [ORG, OLD.model],
     ],
     [

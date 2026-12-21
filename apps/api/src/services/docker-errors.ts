@@ -64,10 +64,8 @@ export function classifyDockerNetworkError(
  * Raised when a container vanishes from the daemon while the platform is
  * still waiting for its exit code.
  *
- * The honest answer to "how did it end?" is then *unknown*. The previous
- * behaviour — synthesising exit code 137 — asserted SIGKILL, which reads
- * downstream (and in the UI) as an OOM kill, sending every investigation
- * after a memory ceiling that was never reached. A container can
+ * The honest answer to "how did it end?" is then *unknown*: a made-up exit
+ * code 137 would assert SIGKILL, which reads as an OOM kill. A container can
  * disappear for reasons that have nothing to do with its process: a host
  * `docker container prune`, an infra-level image/container GC, a daemon
  * restart, or another Appstrate instance's boot sweep.

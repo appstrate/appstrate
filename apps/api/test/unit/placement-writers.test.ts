@@ -7,9 +7,7 @@
  * and every other insert sits inside the placement rule (home, system package,
  * a default-on opt-out). The route tests prove each door's behaviour; this pins
  * the SET of writers, so a new `insert(spacePackages)` anywhere must come here
- * and say which rule it lives under. The retired `package_shares` table is
- * named only by its schema declaration and the boot guard refusing to start
- * while it still holds a row.
+ * and say which rule it lives under.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -74,24 +72,5 @@ describe("space_packages writers", () => {
     }
     // placePackage takes `pkg` from a caller that read it with the lock.
     expect(bodies.get("placePackage")).not.toContain(".from(packages)");
-  });
-});
-
-describe("the retired package_shares table", () => {
-  const ALLOWED = [
-    "apps/api/src/lib/boot-guards/pending-data-scripts.ts",
-    "packages/db/src/schema/packages.ts",
-  ];
-
-  it("is named only by its schema declaration and the `0048` entry of PENDING_DATA_SCRIPTS", () => {
-    const named = [
-      ...grepFiles("packageShares", SOURCE_ROOTS, {
-        expectMatch: ["packages/db/src/schema/packages.ts"],
-      }),
-      ...grepFiles("package_shares", SOURCE_ROOTS, {
-        expectMatch: ["apps/api/src/lib/boot-guards/pending-data-scripts.ts"],
-      }),
-    ];
-    expect([...new Set(named)].sort()).toEqual(ALLOWED);
   });
 });

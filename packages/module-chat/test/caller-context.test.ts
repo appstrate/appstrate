@@ -10,10 +10,12 @@ import { MAX_DETAIL_SPACES } from "../src/space-details.ts";
 import { fullAgent, meBody } from "./me-context-body.ts";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "bun:test";
+import type { Context } from "hono";
 import {
   formatCallerContext,
   buildCallerContextBlock,
   type ChatCallerClient,
+  type ChatEnv,
 } from "../src/prompt.ts";
 import { turnCapabilities } from "../src/capabilities.ts";
 import { DEFAULT_SKILL_SELECTION } from "../src/skills.ts";
@@ -37,9 +39,8 @@ function identityContext(
 }
 
 /** Minimal Hono-context stub exposing the `c.get(key)` reads the builder makes. */
-
-function fakeContext(vars: Record<string, unknown>): any {
-  return { get: (k: string) => vars[k] };
+function fakeContext(vars: Record<string, unknown>): Context<ChatEnv> {
+  return { get: (k: string) => vars[k] } as unknown as Context<ChatEnv>;
 }
 
 /** The turn's capabilities, from the permission set a role actually grants. */
@@ -72,6 +73,12 @@ const REACH = [
   }),
 ];
 
+/** The stored conversation of every turn. */
+const CONVERSATION = {
+  id: "chs_1",
+  url: "https://app.example.com/o/org_1/s/spc_1/chat/chs_1",
+};
+
 /**
  * Opts every case shares; a case that is ABOUT one of them overrides it. The
  * permission-shaped fields are required, so a literal per call would be noise
@@ -81,6 +88,7 @@ const BASE_OPTS = {
   capabilities: caps(BUILDER),
   rolePreview: false,
   restricted: false,
+  conversation: CONVERSATION,
   permissions: ["agents:read", "mcp:invoke"],
   skills: DEFAULT_SKILL_SELECTION,
   spaces: [],
@@ -89,13 +97,14 @@ const BASE_OPTS = {
 
 /** A line of the catalogue: the published entry of `@<scope>/<name>`, or its draft. */
 const listedSkill = (packageId: string, description: string, version: string | null = null) => {
-  const [scope, name] = packageId.slice(1).split("/");
+  const [scope, name] = packageId.slice(1).split("/") as [string, string];
   return {
     packageId,
     name,
     description,
     version,
     uri: `skill://space-1/${scope}/${name}${version ? "" : "@draft"}/${name}/SKILL.md`,
+    bytes: null,
   };
 };
 
@@ -104,7 +113,7 @@ const skillOf = (name: string, content: string) => ({
   packageId: `@acme/${name}`,
   uri: `skill://space-1/acme/${name}/${name}/SKILL.md`,
   version: "1.0.0",
-  served: { definition: "published", version: "1.0.0" } as const,
+  served: { definition: "published", version: "1.0.0", spaceId: "space-1" } as const,
   content,
 });
 const mine = (content = "Mine body.") => skillOf("mine", content);
@@ -552,27 +561,18 @@ describe("formatCallerContext", () => {
 
   describe("the conversation's address", () => {
     const ctx = { user: { name: "Ada", email: "ada@acme.com" }, org: { role: "member" } };
-    const conversation = {
-      id: "chs_1",
-      url: "https://app.example.com/o/org_1/s/spc_1/chat/chs_1",
-    };
-
     it("names the stored conversation, its page and who can open it", () => {
-      const out = contextText(ctx, { ...BASE_OPTS, conversation });
+      const out = contextText(ctx, BASE_OPTS);
       expect(out).toContain(
         "This conversation is `chs_1`; its page is https://app.example.com/o/org_1/s/spc_1/chat/chs_1, which only Ada (ada@acme.com) can open.",
       );
     });
 
-    it("says nothing on a turn that persists no conversation", () => {
-      expect(contextText(ctx, BASE_OPTS)).not.toContain("This conversation is");
-    });
-
     it("keeps the block byte-identical from one turn of the conversation to the next", () => {
       const at = new Date("2026-06-25T09:05:00.000Z");
       const later = new Date("2026-06-25T09:50:00.000Z");
-      expect(contextText(ctx, { ...BASE_OPTS, conversation, now: later })).toBe(
-        contextText(ctx, { ...BASE_OPTS, conversation, now: at }),
+      expect(contextText(ctx, { ...BASE_OPTS, now: later })).toBe(
+        contextText(ctx, { ...BASE_OPTS, now: at }),
       );
     });
   });
@@ -690,6 +690,7 @@ describe("buildCallerContextBlock", () => {
     buildCallerContextBlock(fakeContext(vars), {
       spaces: REACH,
       restricted: false,
+      conversation: CONVERSATION,
       detailSpaces: [],
       user,
       capabilities,
@@ -719,6 +720,7 @@ describe("buildCallerContextBlock", () => {
       await buildCallerContextBlock(fakeContext({ orgRole: "member" }), {
         spaces: [personal, viewer],
         restricted: false,
+        conversation: CONVERSATION,
         detailSpaces: [],
         user,
         capabilities: caps(BUILDER),
@@ -767,6 +769,7 @@ describe("buildCallerContextBlock", () => {
         spaces: [perso, ventes, lecture],
         detailSpaces: [ventes, perso, lecture],
         restricted: false,
+        conversation: CONVERSATION,
         user,
         capabilities: caps(grants),
         permissions: grants,
@@ -826,6 +829,7 @@ describe("buildCallerContextBlock", () => {
       spaces: many,
       detailSpaces: many,
       restricted: false,
+      conversation: CONVERSATION,
       user,
       capabilities: caps(grants),
       permissions: grants,
@@ -849,6 +853,7 @@ describe("buildCallerContextBlock", () => {
       spaces: REACH,
       detailSpaces: [reachableSpace({ id: "spc_r", permissions: ["mcp:read"] })],
       restricted: false,
+      conversation: CONVERSATION,
       user,
       capabilities: caps(BUILDER),
       permissions: BUILDER,

@@ -46,12 +46,8 @@ import {
 } from "@appstrate/core/integration";
 import { parseScopedName } from "@appstrate/core/naming";
 import type { ModelCost } from "@appstrate/core/module";
-import { mintSinkCredentials } from "../lib/mint-sink-credentials.ts";
-import { encrypt } from "@appstrate/connect";
 import type { DbOrTx } from "../lib/db-helpers.ts";
-import { getEnv } from "@appstrate/env";
 import { assertSandboxBackend } from "./orchestrator/sandbox-backends.ts";
-import { IN_PROCESS_PLATFORM_ORIGIN } from "./run-launcher/run-transport.ts";
 import { assertRunCapacityReady } from "./orchestrator/agent-runtime-readiness.ts";
 import { ApiError, type ResolutionFieldError } from "../lib/errors.ts";
 import type { LoadedPackage } from "../types/index.ts";
@@ -445,9 +441,8 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
       orgId,
       agent: params.agent,
       credentialSource: credentialSourceForGate,
-      // This pipeline launches the run inside platform-operated isolation (a
-      // sandbox container / microVM), so the platform funds its compute
-      // whatever credential the model uses.
+      // The platform hosts this run (its loop, and its sandbox when it has
+      // one), so it funds the compute whatever credential the model uses.
       executionPlane: "platform",
     }),
   );
@@ -631,7 +626,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     // Every bundle-layer failure over stored artifacts — an unresolved
     // dependency pin, an integrity mismatch, a signature-policy
     // rejection, a malformed archive — is translated into a coded RFC 9457
-    // error BEFORE the container starts, never a silent draft fallback.
+    // error BEFORE the run starts, never a silent draft fallback.
     // Anything left unmapped reaches the global handler as an opaque
     // `500 internal_error` with no detail.
     const mapped = toBundleApiError(err);
@@ -639,18 +634,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     throw err;
   }
 
-  // --- Step 4: Mint the run's sink secret ---
-  // Every run — platform and remote — goes through the same event ingestion, which opens a
-  // run's sink from its row: the loop this process hosts reaches it in-process
-  // (`openInProcessEventSink`), so only the secret is kept, never the URLs.
-  const env = getEnv();
-  const sinkCredentials = mintSinkCredentials({
-    runId,
-    appUrl: IN_PROCESS_PLATFORM_ORIGIN,
-    ttlSeconds: env.REMOTE_RUN_SINK_DEFAULT_TTL_SECONDS,
-  });
-
-  // --- Step 5: Create run record (with sink state) ---
+  // --- Step 4: Create run record ---
   const agentDenorm = extractRunAgentDenorm(agent);
   // The serving connection and its label as they read now, pinned together. An alias hides its backing.
   const pinnedCredentialId = plan.llmConfig.aliased ? null : (plan.llmConfig.credentialId ?? null);
@@ -674,8 +658,8 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         modelId: plan.llmConfig.aliasId,
         inferenceRoute: inferenceRouteOf(plan.llmConfig),
         // Kickoff pricing snapshot — see `run-context-builder.ts`. Persisted on
-        // the run row so the runner's ledger row (whose cost the container
-        // computes) can be classified without trusting the container.
+        // the run row so the runner's ledger row is priced and classified from it,
+        // never from the cost the loop reports.
         modelCost,
         generationConfig,
         generationConfigOverride: params.generationConfigOverride ?? null,
@@ -685,8 +669,6 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         agentName: agentDenorm.name,
         dependencyOverrides: params.dependencyOverrides ?? null,
         runOrigin: "platform",
-        sinkSecretEncrypted: encrypt(sinkCredentials.secret),
-        sinkExpiresAt: new Date(sinkCredentials.expiresAt),
         connectionOverrides:
           params.launchOverrides?.source === "run_override" ? params.launchOverrides.ids : null,
         resolvedConnections,
@@ -757,7 +739,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   ];
   await recordRunUnavailableTools(orgId, runId, unavailableTools);
 
-  // --- Step 6: Fire-and-forget execution ---
+  // --- Step 5: Fire-and-forget execution ---
   executeAgentInBackground({
     runId,
     orgId,
@@ -765,7 +747,6 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     agent,
     context,
     plan,
-    modelSource,
     integrationsUnbound,
     launchSteps,
   }).catch((err) => {

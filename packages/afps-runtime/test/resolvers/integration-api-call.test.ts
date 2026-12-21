@@ -193,9 +193,13 @@ describe("readIntegrationRefs", () => {
 describe("readApiCallIntegrationMetas", () => {
   it("projects authKey, authType, authorizedUris, delivery.http from the manifest", () => {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const bundle = makeBundle(root, [integ]);
     const metas = readApiCallIntegrationMetas(bundle, { name: "@acme/api", version: "^1" });
     expect(metas).toHaveLength(1);
@@ -210,8 +214,12 @@ describe("readApiCallIntegrationMetas", () => {
 
   it("returns [] for an integration with no apiCall (pure MCP server)", () => {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/mcp", "1.0.0", "integration", {
-      "integration.json": JSON.stringify({
+    const integ = makePackage(
+      "@acme/mcp",
+      "1.0.0",
+      "integration",
+      {},
+      {
         schema_version: "0.1",
         type: "integration",
         source: {
@@ -236,16 +244,20 @@ describe("readApiCallIntegrationMetas", () => {
             },
           },
         },
-      }),
-    });
+      },
+    );
     const bundle = makeBundle(root, [integ]);
     expect(readApiCallIntegrationMetas(bundle, { name: "@acme/mcp", version: "^1" })).toEqual([]);
   });
 
   it("resolves the auth named by the api_call _meta block", () => {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify({
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      {
         schema_version: "0.1",
         type: "integration",
         source: { kind: "none" },
@@ -259,8 +271,8 @@ describe("readApiCallIntegrationMetas", () => {
             },
           },
         },
-      }),
-    });
+      },
+    );
     const bundle = makeBundle(root, [integ]);
     const metas = readApiCallIntegrationMetas(bundle, { name: "@acme/api", version: "^1" });
     expect(metas[0]!.authKey).toBe("only");
@@ -268,8 +280,12 @@ describe("readApiCallIntegrationMetas", () => {
 
   it("emits one meta per opted-in auth with api_call__{authToken} tool names (multi-auth)", () => {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/multi", "1.0.0", "integration", {
-      "integration.json": JSON.stringify({
+    const integ = makePackage(
+      "@acme/multi",
+      "1.0.0",
+      "integration",
+      {},
+      {
         schema_version: "0.1",
         type: "integration",
         source: { kind: "none" },
@@ -290,8 +306,8 @@ describe("readApiCallIntegrationMetas", () => {
             },
           },
         },
-      }),
-    });
+      },
+    );
     const bundle = makeBundle(root, [integ]);
     const metas = readApiCallIntegrationMetas(bundle, { name: "@acme/multi", version: "^1" });
     expect(metas).toHaveLength(2);
@@ -313,8 +329,12 @@ describe("readApiCallIntegrationMetas", () => {
       },
     });
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage(packageName, "1.0.0", "integration", {
-      "integration.json": JSON.stringify({
+    const integ = makePackage(
+      packageName,
+      "1.0.0",
+      "integration",
+      {},
+      {
         schema_version: "0.1",
         type: "integration",
         source: { kind: "none" },
@@ -325,8 +345,8 @@ describe("readApiCallIntegrationMetas", () => {
           short: auth("short.example.com"),
           [longAuthKey]: auth("long.example.com"),
         },
-      }),
-    });
+      },
+    );
     const bundle = makeBundle(root, [integ]);
     const meta = readApiCallIntegrationMetas(bundle, { name: packageName, version: "^1" }).find(
       (entry) => entry.authKey === longAuthKey,
@@ -343,9 +363,13 @@ describe("readApiCallIntegrationMetas", () => {
 
   it("carries a single {$credential.field} as a template", () => {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const bundle = makeBundle(root, [integ]);
     const meta = readApiCallIntegrationMetas(bundle, { name: "@acme/api", version: "^1" })[0]!;
     expect(meta.http?.valueFrom).toEqual({ template: "{$credential.api_key}" });
@@ -353,8 +377,12 @@ describe("readApiCallIntegrationMetas", () => {
 
   it("keeps encoding=base64 as a { template, encoding } valueFrom", () => {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/b64", "1.0.0", "integration", {
-      "integration.json": JSON.stringify({
+    const integ = makePackage(
+      "@acme/b64",
+      "1.0.0",
+      "integration",
+      {},
+      {
         schema_version: "0.1",
         type: "integration",
         source: { kind: "none" },
@@ -373,8 +401,8 @@ describe("readApiCallIntegrationMetas", () => {
             },
           },
         },
-      }),
-    });
+      },
+    );
     const bundle = makeBundle(root, [integ]);
     const meta = readApiCallIntegrationMetas(bundle, { name: "@acme/b64", version: "^1" })[0]!;
     expect(meta.http?.valueFrom).toEqual({ template: "{$credential.api_key}", encoding: "base64" });
@@ -382,8 +410,12 @@ describe("readApiCallIntegrationMetas", () => {
 
   it("carries a value with two {$credential.*} refs verbatim", () => {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/basic", "1.0.0", "integration", {
-      "integration.json": JSON.stringify({
+    const integ = makePackage(
+      "@acme/basic",
+      "1.0.0",
+      "integration",
+      {},
+      {
         schema_version: "0.1",
         type: "integration",
         source: { kind: "none" },
@@ -402,8 +434,8 @@ describe("readApiCallIntegrationMetas", () => {
             },
           },
         },
-      }),
-    });
+      },
+    );
     const bundle = makeBundle(root, [integ]);
     const meta = readApiCallIntegrationMetas(bundle, { name: "@acme/basic", version: "^1" })[0]!;
     expect(meta.http?.valueFrom).toEqual({
@@ -418,9 +450,7 @@ describe("LocalIntegrationResolver", () => {
     const second = "@scope-with-long-name/integration-two" as const;
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
     const packages = [first, second].map((name) =>
-      makePackage(name, "1.0.0", "integration", {
-        "integration.json": JSON.stringify(apiKeyIntegrationManifest(name).integration),
-      }),
+      makePackage(name, "1.0.0", "integration", {}, apiKeyIntegrationManifest(name).integration),
     );
     const bundle = makeBundle(root, packages);
     const resolver = new LocalIntegrationResolver({
@@ -449,9 +479,13 @@ describe("LocalIntegrationResolver", () => {
   it("injects the api_key header via the manifest delivery.http plan", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const bundle = makeBundle(root, [integ]);
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
@@ -472,9 +506,13 @@ describe("LocalIntegrationResolver", () => {
 
   it("raises RESOLVER_HEADER_INVALID, unsent, on an agent header that is no HTTP field value", async () => {
     let calls = 0;
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
       creds: { version: 1, integrations: { "@acme/api": { fields: { api_key: "secret" } } } },
@@ -498,9 +536,13 @@ describe("LocalIntegrationResolver", () => {
 
   it("sends one multipart Content-Type, its own boundary, whatever the agent's spelling", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
       creds: { version: 1, integrations: { "@acme/api": { fields: { api_key: "secret" } } } },
@@ -531,9 +573,13 @@ describe("LocalIntegrationResolver", () => {
 
   it("bounds the upstream call by the shared deadline combined with the tool signal", async () => {
     let sent: AbortSignal | undefined;
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
       creds: { version: 1, integrations: { "@acme/api": { fields: { api_key: "secret" } } } },
@@ -558,9 +604,13 @@ describe("LocalIntegrationResolver", () => {
   });
 
   it("rethrows the caller's own abort untouched, not as an api_call failure", async () => {
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const toolAbort = new AbortController();
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
@@ -592,8 +642,12 @@ describe("LocalIntegrationResolver", () => {
   it("injects oauth2 Bearer by default and substitutes {{var}} in the URL", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/oauth", "1.0.0", "integration", {
-      "integration.json": JSON.stringify({
+    const integ = makePackage(
+      "@acme/oauth",
+      "1.0.0",
+      "integration",
+      {},
+      {
         schema_version: "0.1",
         type: "integration",
         source: { kind: "none" },
@@ -614,8 +668,8 @@ describe("LocalIntegrationResolver", () => {
             },
           },
         },
-      }),
-    });
+      },
+    );
     const bundle = makeBundle(root, [integ]);
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
@@ -640,9 +694,13 @@ describe("LocalIntegrationResolver", () => {
 
   it("enforces authorizedUris from the manifest (no allowAllUris)", async () => {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const bundle = makeBundle(root, [integ]);
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
@@ -659,12 +717,14 @@ describe("LocalIntegrationResolver", () => {
 
   it("scrubs a templated secret from the host of an unresolvable-target refusal", async () => {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(
-        apiKeyIntegrationManifest("@acme/api", { authorizedUris: ["https://*.api-us1.com/**"] })
-          .integration,
-      ),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api", { authorizedUris: ["https://*.api-us1.com/**"] })
+        .integration,
+    );
     const bundle = makeBundle(root, [integ]);
     const secret = "SeCrEtKey42";
     const resolver = new LocalIntegrationResolver({
@@ -689,12 +749,14 @@ describe("LocalIntegrationResolver", () => {
 
   it("does not scrub a guessed credential value from the host of an untemplated call", async () => {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(
-        apiKeyIntegrationManifest("@acme/api", { authorizedUris: ["https://*.api-us1.com/**"] })
-          .integration,
-      ),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api", { authorizedUris: ["https://*.api-us1.com/**"] })
+        .integration,
+    );
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => [],
       creds: {
@@ -723,9 +785,13 @@ describe("LocalIntegrationResolver", () => {
 
   it("scrubs the substituted secret from a transport error and its event", async () => {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const secret = "SeCrEt loop/42";
     const encoded = encodeURIComponent(secret);
     for (const fetchImpl of [
@@ -767,9 +833,13 @@ describe("LocalIntegrationResolver", () => {
   it("strips a caller-supplied header of the same name (allowServerOverride default false)", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const bundle = makeBundle(root, [integ]);
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
@@ -800,15 +870,17 @@ describe("LocalIntegrationResolver", () => {
   it("preserves a case-insensitive caller header only when allowServerOverride is true", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(
-        apiKeyIntegrationManifest("@acme/api", {
-          headerName: "Authorization",
-          headerPrefix: "Bearer ",
-          allowServerOverride: true,
-        }).integration,
-      ),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api", {
+        headerName: "Authorization",
+        headerPrefix: "Bearer ",
+        allowServerOverride: true,
+      }).integration,
+    );
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
       creds: { version: 1, integrations: { "@acme/api": { fields: { api_key: "server" } } } },
@@ -838,15 +910,17 @@ describe("LocalIntegrationResolver", () => {
   it("repairs `Bearer{{field}}` in a kept Authorization header, as the platform and the sidecar do", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(
-        apiKeyIntegrationManifest("@acme/api", {
-          headerName: "Authorization",
-          headerPrefix: "Bearer ",
-          allowServerOverride: true,
-        }).integration,
-      ),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api", {
+        headerName: "Authorization",
+        headerPrefix: "Bearer ",
+        allowServerOverride: true,
+      }).integration,
+    );
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
       creds: {
@@ -880,9 +954,13 @@ describe("LocalIntegrationResolver", () => {
   it("honours an explicit injection override from the creds file", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const bundle = makeBundle(root, [integ]);
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
@@ -958,9 +1036,13 @@ describe("LocalIntegrationResolver", () => {
         }),
       );
       const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-      const integ = makePackage("@acme/api", "1.0.0", "integration", {
-        "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-      });
+      const integ = makePackage(
+        "@acme/api",
+        "1.0.0",
+        "integration",
+        {},
+        apiKeyIntegrationManifest("@acme/api").integration,
+      );
       const bundle = makeBundle(root, [integ]);
       const resolver = new LocalIntegrationResolver({ creds: file });
       await expect(
@@ -974,9 +1056,13 @@ describe("LocalIntegrationResolver", () => {
   it("injects a separator-carrying prefix, and leaves a bare one outside auth position alone", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const bundle = makeBundle(root, [integ]);
     const fetchImpl = ((url: string, init: RequestInit) => {
       calls.push({ url, init });
@@ -1007,9 +1093,13 @@ describe("LocalIntegrationResolver", () => {
 
   it("skips integrations without apiCall and fails on missing creds", async () => {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const bundle = makeBundle(root, [integ]);
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
@@ -1029,19 +1119,23 @@ describe("LocalIntegrationResolver", () => {
 describe("LocalIntegrationResolver — SSRF + redirect hardening (newly added on the CLI path)", () => {
   /** allow_all_uris is open only to an auth the proxy injects no credential for. */
   function allowAllManifest(name: `@${string}/${string}`, headerName = "") {
-    return makePackage(name, "1.0.0", "integration", {
-      "integration.json": JSON.stringify(
-        apiKeyIntegrationManifest(name, { allowAllUris: true, headerName }).integration,
-      ),
-    });
+    return makePackage(
+      name,
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest(name, { allowAllUris: true, headerName }).integration,
+    );
   }
 
   function narrowAllowlistManifest(name: `@${string}/${string}`, authorizedUris: string[]) {
-    return makePackage(name, "1.0.0", "integration", {
-      "integration.json": JSON.stringify(
-        apiKeyIntegrationManifest(name, { authorizedUris }).integration,
-      ),
-    });
+    return makePackage(
+      name,
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest(name, { authorizedUris }).integration,
+    );
   }
 
   // Even with allow_all_uris, the engine's SSRF gate must refuse internal targets.
@@ -1187,9 +1281,7 @@ describe("LocalIntegrationResolver — SSRF + redirect hardening (newly added on
         authorizedUris: [...authorizedUris],
       });
       const bundle = makeBundle(root, [
-        makePackage("@acme/api", "1.0.0", "integration", {
-          "integration.json": JSON.stringify(manifest.integration),
-        }),
+        makePackage("@acme/api", "1.0.0", "integration", {}, manifest.integration),
       ]);
       const resolver = new LocalIntegrationResolver({
         resolveHost: async () => ["203.0.113.7"],
@@ -1217,12 +1309,14 @@ describe("LocalIntegrationResolver — SSRF + redirect hardening (newly added on
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
     // allow_all_uris with NO authorized_uris — the normal allow-all shape.
     const bundle = makeBundle(root, [
-      makePackage("@acme/api", "1.0.0", "integration", {
-        "integration.json": JSON.stringify(
-          apiKeyIntegrationManifest("@acme/api", { allowAllUris: true, authorizedUris: [] })
-            .integration,
-        ),
-      }),
+      makePackage(
+        "@acme/api",
+        "1.0.0",
+        "integration",
+        {},
+        apiKeyIntegrationManifest("@acme/api", { allowAllUris: true, authorizedUris: [] })
+          .integration,
+      ),
     ]);
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
@@ -1253,12 +1347,14 @@ describe("LocalIntegrationResolver — SSRF + redirect hardening (newly added on
     let fetched = 0;
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
     const bundle = makeBundle(root, [
-      makePackage("@acme/api", "1.0.0", "integration", {
-        "integration.json": JSON.stringify(
-          apiKeyIntegrationManifest("@acme/api", { authorizedUris: ["https://*.amazonaws.com/**"] })
-            .integration,
-        ),
-      }),
+      makePackage(
+        "@acme/api",
+        "1.0.0",
+        "integration",
+        {},
+        apiKeyIntegrationManifest("@acme/api", { authorizedUris: ["https://*.amazonaws.com/**"] })
+          .integration,
+      ),
     ]);
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
@@ -1283,12 +1379,14 @@ describe("LocalIntegrationResolver — SSRF + redirect hardening (newly added on
   it("refuses a caller header that is no HTTP field value ahead of the URL policy", async () => {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
     const bundle = makeBundle(root, [
-      makePackage("@acme/api", "1.0.0", "integration", {
-        "integration.json": JSON.stringify(
-          apiKeyIntegrationManifest("@acme/api", { allowAllUris: true, authorizedUris: [] })
-            .integration,
-        ),
-      }),
+      makePackage(
+        "@acme/api",
+        "1.0.0",
+        "integration",
+        {},
+        apiKeyIntegrationManifest("@acme/api", { allowAllUris: true, authorizedUris: [] })
+          .integration,
+      ),
     ]);
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
@@ -1317,12 +1415,14 @@ describe("LocalIntegrationResolver — SSRF + redirect hardening (newly added on
     let fetched = 0;
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
     const bundle = makeBundle(root, [
-      makePackage("@acme/hooks", "1.0.0", "integration", {
-        "integration.json": JSON.stringify(
-          apiKeyIntegrationManifest("@acme/hooks", { allowAllUris: true, authorizedUris: [] })
-            .integration,
-        ),
-      }),
+      makePackage(
+        "@acme/hooks",
+        "1.0.0",
+        "integration",
+        {},
+        apiKeyIntegrationManifest("@acme/hooks", { allowAllUris: true, authorizedUris: [] })
+          .integration,
+      ),
     ]);
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
@@ -1365,11 +1465,13 @@ describe("LocalIntegrationResolver — authorized_uris rendered per connection (
   ) {
     const hits: string[] = [];
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/wp", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(
-        apiKeyIntegrationManifest("@acme/wp", { authorizedUris }).integration,
-      ),
-    });
+    const integ = makePackage(
+      "@acme/wp",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/wp", { authorizedUris }).integration,
+    );
     const resolver = new LocalIntegrationResolver({
       resolveHost,
       creds: { version: 1, integrations: { "@acme/wp": { fields: { api_key: "k", ...fields } } } },
@@ -1422,11 +1524,13 @@ describe("LocalIntegrationResolver — authorized_uris rendered per connection (
 
   it("refuses every target when the auth declares no authorized_uris and not allow_all_uris", async () => {
     const hits: string[] = [];
-    const integ = makePackage("@acme/wp", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(
-        apiKeyIntegrationManifest("@acme/wp", { authorizedUris: [] }).integration,
-      ),
-    });
+    const integ = makePackage(
+      "@acme/wp",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/wp", { authorizedUris: [] }).integration,
+    );
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
       // No api_key: the call carries no credential, so only the empty allowlist refuses it.
@@ -1499,8 +1603,12 @@ describe("LocalIntegrationResolver — authorized_uris rendered per connection (
 describe("LocalIntegrationResolver — connection variables (AFPS §7.12)", () => {
   async function toolFor(variables: Record<string, string> | undefined) {
     const hits: { url: string; headers: Headers }[] = [];
-    const integ = makePackage("@acme/forge", "1.0.0", "integration", {
-      "integration.json": JSON.stringify({
+    const integ = makePackage(
+      "@acme/forge",
+      "1.0.0",
+      "integration",
+      {},
+      {
         schema_version: "0.1",
         type: "integration",
         source: { kind: "none" },
@@ -1526,8 +1634,8 @@ describe("LocalIntegrationResolver — connection variables (AFPS §7.12)", () =
             },
           },
         },
-      }),
-    });
+      },
+    );
     const resolver = new LocalIntegrationResolver({
       resolveHost: async () => ["203.0.113.7"],
       creds: {
@@ -1579,12 +1687,14 @@ describe("LocalIntegrationResolver — the failure codes of every api_call path 
       headers?: Record<string, string>;
     } = {},
   ): Promise<ApiCallFailureError> {
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(
-        apiKeyIntegrationManifest("@acme/api", { authorizedUris: ["https://*.acme.com/**"] })
-          .integration,
-      ),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api", { authorizedUris: ["https://*.acme.com/**"] })
+        .integration,
+    );
     const resolver = new LocalIntegrationResolver({
       resolveHost: opts.resolveHost ?? (async () => ["203.0.113.7"]),
       creds: {
@@ -1667,9 +1777,13 @@ describe("RemoteAppstrateIntegrationResolver", () => {
   it("POSTs to /api/credential-proxy/proxy with X-Integration-Id = integration id", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const bundle = makeBundle(root, [integ]);
     const resolver = new RemoteAppstrateIntegrationResolver({
       instance: "https://app.appstrate.com",
@@ -1698,9 +1812,13 @@ describe("RemoteAppstrateIntegrationResolver", () => {
   it("drops an agent-supplied X-Run-Id (any casing) but keeps X-Connection-Id", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const bundle = makeBundle(root, [integ]);
     const resolver = new RemoteAppstrateIntegrationResolver({
       instance: "https://app.appstrate.com",
@@ -1731,9 +1849,13 @@ describe("RemoteAppstrateIntegrationResolver", () => {
   it("does not enforce authorizedUris locally (platform gates server-side)", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const bundle = makeBundle(root, [integ]);
     const resolver = new RemoteAppstrateIntegrationResolver({
       instance: "https://app.appstrate.com",
@@ -1755,9 +1877,13 @@ describe("RemoteAppstrateIntegrationResolver", () => {
   });
 
   it("announces the limit the bundle's agent sets, on the description and the method enum", async () => {
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const announced = async (root: BundlePackage) => {
       const resolver = new RemoteAppstrateIntegrationResolver({
         instance: "https://app.appstrate.com",
@@ -1793,9 +1919,13 @@ describe("RemoteAppstrateIntegrationResolver", () => {
 
   async function remoteTool(fetchImpl: typeof fetch): Promise<Tool> {
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});
-    const integ = makePackage("@acme/api", "1.0.0", "integration", {
-      "integration.json": JSON.stringify(apiKeyIntegrationManifest("@acme/api").integration),
-    });
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
     const resolver = new RemoteAppstrateIntegrationResolver({
       instance: "https://app.appstrate.com",
       apiKey: "ask_test",

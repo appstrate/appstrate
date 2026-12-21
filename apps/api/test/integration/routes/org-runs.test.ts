@@ -43,6 +43,7 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import {
   seedApiKey,
   seedPackage,
@@ -362,8 +363,9 @@ describe("GET /api/orgs/{orgId}/runs", () => {
   describe("personal spaces (RBAC spec §3.6)", () => {
     let admin: TestContext;
 
-    /** The caller's own personal space id, from the listing that provisions it. */
+    /** The caller's own personal space id, as their listing shows it. */
     async function personalSpaceOf(ctx: TestContext): Promise<string> {
+      await ensurePersonalSpaceFor(owner.orgId, ctx.user.id);
       const listed = await listedSpaces(ctx);
       const own = listed.filter((space) => space.personal);
       expect(own).toHaveLength(1);

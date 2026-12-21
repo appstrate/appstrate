@@ -35,11 +35,7 @@ const testOAuthProvider: ModelProviderDefinition = {
   authMode: "oauth2",
   oauth: {
     clientId: "test-client-id",
-    authorizationUrl: "https://auth.example.test/authorize",
-    tokenUrl: "https://auth.example.test/token",
     refreshUrl: "https://auth.example.test/token",
-    scopes: ["openid", "profile"],
-    pkce: "S256",
   },
   // Offers Pi's OpenAI records, so the seed route has a real catalog to gate on.
   catalogProviderId: "openai",
@@ -73,11 +69,7 @@ const testOAuthHooksProvider: ModelProviderDefinition = {
   authMode: "oauth2",
   oauth: {
     clientId: "test-hooks-client-id",
-    authorizationUrl: "https://auth.example-hooks.test/authorize",
-    tokenUrl: "https://auth.example-hooks.test/token",
     refreshUrl: "https://auth.example-hooks.test/token",
-    scopes: ["openid", "profile"],
-    pkce: "S256",
   },
   featuredModels: [],
   modelDiscovery: { mode: "static" },
@@ -108,7 +100,7 @@ export function mintTestOAuthHooksToken(payload: { accountId?: string; email?: s
  * Synthetic API-key provider. `SYSTEM_PROVIDER_KEYS` entries may only bind
  * providers whose `authMode` is `api-key` — the registry rejects an oauth2
  * binding at boot, because a subscription bearer configured as a static key
- * would be handed to the agent container verbatim. Registry tests that need a
+ * would be spent as a permanent key. Registry tests that need a
  * resolvable providerId for a static system key therefore seed against THIS
  * provider, not `test-oauth`.
  */
@@ -141,11 +133,7 @@ export const TEST_FAMILYLESS_PROVIDER: ModelProviderDefinition = {
   authMode: "oauth2",
   oauth: {
     clientId: "test-familyless-client-id",
-    authorizationUrl: "https://auth.familyless.example.test/authorize",
-    tokenUrl: "https://auth.familyless.example.test/token",
     refreshUrl: "https://auth.familyless.example.test/token",
-    scopes: ["openid"],
-    pkce: "S256",
   },
   catalogProviderId: "test-unregistered-family",
   featuredModels: [],

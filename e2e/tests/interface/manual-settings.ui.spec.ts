@@ -199,7 +199,7 @@ test("switching spaces under a mounted agent page drops its draft instead of sav
   const save = page.getByRole("button", { name: "Enregistrer", exact: true });
   await destination.fill("Draft made in the first space");
   await expect(save).toBeVisible();
-  // A space switch drops the space's caches (`selectSpace`), so the form unmounts with its draft.
+  // Leaving without saving discards the draft; the target space's form starts from its own values.
   await new Sidebar(page).switchSpace(target.name);
   const dialog = page.getByRole("alertdialog", { name: "Modifications non enregistrées" });
   await dialog.getByRole("button", { name: "Quitter sans enregistrer" }).click();

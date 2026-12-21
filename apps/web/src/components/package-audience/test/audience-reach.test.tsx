@@ -17,7 +17,7 @@ const space = (id: string, o: Partial<AudienceSpaceRow> = {}): AudienceSpaceRow 
   const after = o.after ?? "absent";
   return {
     ...{ id, name: id, member: true, after, verb: "activate", refusal: null },
-    ...{ write: null, joins: false, removable: false, here: id === "spc_live", home: false },
+    ...{ write: null, joins: false, here: id === "spc_live", home: false },
     ...{ active: false, switchVerb: null, switchRefusal: null, flip: null, previous: false },
     checked: after !== "absent",
     ...o,
@@ -30,9 +30,9 @@ const ROWS = [
   space("spc_live"),
   space("spc_locked", { verb: null, refusal: "notPlaced" }),
   space("spc_shared", { after: "awaitingMembers", verb: "share", write: "share" }),
-  space("spc_running", { after: "active", verb: "remove", removable: true }),
-  space("spc_off", { after: "off", verb: "remove", removable: true }),
-  space("spc_marked", { after: "absent", verb: "remove", write: "remove", removable: true }),
+  space("spc_running", { after: "active", verb: "remove" }),
+  space("spc_off", { after: "off", verb: "remove" }),
+  space("spc_marked", { after: "absent", verb: "remove", write: "remove" }),
   space("spc_via", { after: "viaOffer", verb: null }),
   space("spc_runtime", { verb: null, refusal: "runtimeBound" }),
 ];

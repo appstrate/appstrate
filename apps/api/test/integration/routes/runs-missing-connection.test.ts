@@ -522,6 +522,46 @@ describe("POST /api/agents/:scope/:name/run — 409 missing_integration_connecti
     expect(err!.code).toBe("integration_not_active");
   });
 
+  it("returns 409 integration_transport_unsupported when a stored required integration uses the SSE transport", async () => {
+    await seedAgent({
+      id: AGENT,
+      homeSpaceId: ctx.defaultSpaceId,
+      orgId: ctx.orgId,
+      createdBy: ctx.user.id,
+      draftManifest: buildAgentManifest([INTEGRATION]),
+    });
+    await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, AGENT);
+    await seedPackage({
+      id: INTEGRATION,
+      orgId: ctx.orgId,
+      type: "integration",
+      source: "local",
+      draftManifest: {
+        ...buildIntegrationManifest(INTEGRATION),
+        source: {
+          kind: "remote",
+          remote: { url: "https://mcp.example.com/sse", transport: "sse" },
+        },
+      },
+    });
+    await seedPackageShare(ctx.defaultSpaceId, INTEGRATION);
+    await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, INTEGRATION);
+    await seedConnection(INTEGRATION, ctx.user.id);
+
+    const res = await app.request(`/api/agents/${AGENT}/run?version=draft`, {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as ProblemDetails;
+    expect(body.code).toBe("missing_integration_connection");
+    expect(body.errors!.map((e) => [e.field, e.code])).toEqual([
+      [`integrations.${INTEGRATION}`, "integration_transport_unsupported"],
+    ]);
+  });
+
   it("returns 409 integration_not_active when a declared integration is NOT installed on the space", async () => {
     await seedAgent({
       id: AGENT,
@@ -1423,6 +1463,7 @@ describe("POST /api/agents/:scope/:name/run — 409 missing_integration_connecti
           getOrgOwnerEmails: async () => [],
           getOrgMembers: async () => [],
           getOrgName: async () => null,
+          getAccountLocale: async () => "fr",
           services: {} as ModuleInitContext["services"],
         };
       }

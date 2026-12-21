@@ -152,8 +152,8 @@ export interface RunWireDto {
    * Terminal summary of the run's `outputs/` sweep — `{ status, published,
    * failed }`. `status: "partial"` means at least one deliverable was LOST
    * (upload abandoned after retries, or over the per-file cap); the failed
-   * names + codes let the UI surface a warning. Null on older runs / containers
-   * that never reported it. Independent of `status` above (a successful run can
+   * names + codes let the UI surface a warning. Null when the run
+   * swept no `outputs/`. Independent of `status` above (a successful run can
    * still be `artifacts.status: "partial"`).
    */
   artifacts: RunArtifactsSummary | null;
@@ -1041,7 +1041,6 @@ interface PackageVersionInfo {
   version: string;
   integrity: string;
   artifact_size: number;
-  yanked: boolean;
   createdAt: string;
 }
 
@@ -1055,7 +1054,6 @@ export interface VersionListItem extends Omit<PackageVersionInfo, "createdAt"> {
 export interface VersionDetailResponse extends Omit<PackageVersionInfo, "createdAt"> {
   manifest: Record<string, unknown>;
   content?: string | null;
-  yanked_reason: string | null;
   createdAt: string | null;
   dist_tags: string[];
 }

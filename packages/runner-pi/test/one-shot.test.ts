@@ -72,6 +72,28 @@ describe("completeText", () => {
     expect(request!.body.tools).toBeUndefined();
   });
 
+  it("sends the request on the transport it is given", async () => {
+    captured = [];
+    const seen: string[] = [];
+    const result = await completeText({
+      model: model(),
+      systemPrompt: "Name it.",
+      prompt: "Bonjour",
+      apiKey: "proxy",
+      headers: { authorization: "Bearer minted" },
+      maxTokens: 40,
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        const request =
+          input instanceof Request ? new Request(input, init) : new Request(String(input), init);
+        seen.push(request.headers.get("authorization") ?? "");
+        return answer("Planifier");
+      }) as typeof fetch,
+    });
+    expect(result.text).toBe("Planifier");
+    expect(seen).toEqual(["Bearer minted"]);
+    expect(captured).toEqual([]);
+  });
+
   it("returns only the answer of a model that reasons first, and forwards the cap", async () => {
     captured = [];
     respond = () =>

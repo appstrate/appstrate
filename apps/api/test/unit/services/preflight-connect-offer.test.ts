@@ -177,6 +177,7 @@ describe("connectOfferTarget", () => {
       "pinned_connection_unavailable",
       "override_connection_unavailable",
       "integration_not_active",
+      "integration_transport_unsupported",
       "integration_invalid_manifest",
       // A layer chose `[]`: nothing to connect.
       "integration_unbound",

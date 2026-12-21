@@ -5,7 +5,6 @@ import {
   allocateMcpToolName,
   allocateMcpToolNamespace,
   isValidMcpToolName,
-  MCP_TOOL_NAME_MAX_LENGTH,
   normaliseMcpToolBody,
   normaliseMcpToolNamespace,
 } from "@appstrate/afps-shared/mcp-naming";
@@ -224,10 +223,8 @@ function toWellFormedName(name: string): string {
  * ONE table because the same question is asked on both sides of the run
  * boundary: the platform names an unnamed inline `data:` input
  * (`services/input-parser.ts`), and the runtime names a spilled MCP resource
- * inside the container (`runner-pi/.../resource-spill.ts`). They used to hold
- * separate lists that disagreed — the platform knew YAML but not `text/xml` or
- * PDF, the runtime the reverse — so the same payload could land as `report.yaml`
- * on one side and `report.bin` on the other.
+ * in the run's workspace (`runner-pi/.../resource-spill.ts`). Two lists would let
+ * the same payload land as `report.yaml` on one side and `report.bin` on the other.
  */
 const MIME_EXTENSIONS: ReadonlyMap<string, string> = new Map([
   ["text/plain", "txt"],
@@ -263,7 +260,7 @@ const MIME_EXTENSIONS: ReadonlyMap<string, string> = new Map([
  *
  * The one-line parameter strip below is deliberately inlined rather than taken
  * from `apps/api/src/services/mime-policy.ts` (`normalizeMime`): core sits BELOW
- * the API in the dependency graph — and below the container runtime, the other
+ * the API in the dependency graph — and below runner-pi, the other
  * consumer — so it cannot import the policy module.
  */
 export function extensionForMime(mime: string | undefined): string | null {
@@ -323,11 +320,6 @@ function encodeExtValue(name: string): string {
     (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
   );
 }
-
-/**
- * MCP tool name ceiling (grammar: `isValidToolName`, re-exported above).
- */
-export const TOOL_NAME_MAX_LEN = MCP_TOOL_NAME_MAX_LENGTH;
 
 /**
  * Deliverable filenames a model reaches for by reflex and that mean nothing

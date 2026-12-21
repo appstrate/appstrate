@@ -140,8 +140,12 @@ async function seedSinkRun(
           ? "sidecar"
           : null,
     modelCost: overrides.modelCost ?? null,
-    sinkSecretEncrypted: encrypt(RUN_SECRET),
-    sinkExpiresAt: new Date(Date.now() + 3600_000),
+    ...(platform
+      ? {}
+      : {
+          sinkSecretEncrypted: encrypt(RUN_SECRET),
+          sinkExpiresAt: new Date(Date.now() + 3600_000),
+        }),
     startedAt: new Date(),
     ...(overrides.tokenUsage !== undefined ? { tokenUsage: overrides.tokenUsage } : {}),
   });

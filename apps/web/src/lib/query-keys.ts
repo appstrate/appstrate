@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Centralized React Query keys for the legacy-pinned cache families: produced by a fetch hook but
- * PATCHED / INVALIDATED elsewhere (SSE in `use-global-run-sync`, mutations, the org-switch
- * reset). Building every key here makes producer/patcher drift a compile error, not a runtime
- * no-op. openapi-react-query hooks keep their own `[method, path, init]` keys; `invalidatePaths`
- * invalidates those.
+ * React Query keys of the positional cache families: produced by a fetch hook, written (`run`) or
+ * invalidated by prefix (the others) elsewhere: SSE in `use-global-run-sync`, mutations, the
+ * org-switch reset. Their positions narrow an invalidation to one organization and one space,
+ * where a typed key carries both in its init. Building every key here makes producer/patcher drift
+ * a compile error, not a runtime no-op. openapi-react-query hooks keep their own
+ * `[method, path, init]` keys; `invalidatePaths` invalidates those.
  */
 
 import type { InvalidateQueryFilters, Query, QueryClient } from "@tanstack/react-query";
@@ -166,7 +167,7 @@ export function invalidateVersionCaches(qc: QueryClient) {
   void invalidateLibraries(qc);
 }
 
-/** Schedule caches. Patched by the run SSE stream when a run carries a scheduleId. */
+/** Schedule caches. Invalidated by the run SSE stream when a run carries a scheduleId. */
 export const scheduleKeys = {
   listAll: ["schedules"] as const,
   detailAll: ["schedule"] as const,

@@ -129,8 +129,6 @@ export function RunResultsContent({
       output,
       expectedDocumentCount: run.file_counts.output,
       loadedDocumentCount: outputDocuments.length,
-      documentsLoading: isLoading,
-      documentsError: Boolean(error),
       hasRunMemory,
       // The featured file is DERIVED: a run that produced exactly one file
       // features it, zero or several feature none.

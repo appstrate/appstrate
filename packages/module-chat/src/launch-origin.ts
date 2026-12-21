@@ -18,16 +18,12 @@ export interface ChatTurnRef {
   turnId: string;
 }
 
-/**
- * `run()` with every platform hop it makes attributed to the conversation turn's tool call.
- * Without a conversation there is no origin to record and `run()` runs as is.
- */
+/** `run()` with every platform hop it makes attributed to the conversation turn's tool call. */
 export function withChatToolCall<T>(
-  turn: ChatTurnRef | undefined,
+  turn: ChatTurnRef,
   toolCallId: string | undefined,
   run: () => T,
 ): T {
-  if (!turn) return run();
   return current.run({ ...turn, toolCallId: toolCallId ?? null }, run);
 }
 

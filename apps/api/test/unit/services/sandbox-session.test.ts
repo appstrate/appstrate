@@ -457,6 +457,22 @@ describe("what the platform reads of a sidecar's answer", () => {
     expect(await session.workspace!.list(".")).toEqual({ entries: [], truncated: false });
   });
 
+  it("refuses a 503 over the bound of a failure, reading no further", async () => {
+    let answer: ReturnType<typeof endless> | undefined;
+    const { opening } = open({
+      intercept: (_req, url) => {
+        if (url.pathname !== "/workspace/list") return undefined;
+        answer = endless(64 << 20);
+        return new Response(answer.body, { status: 503 });
+      },
+    });
+    const session = await opening;
+
+    await expect(session.workspace!.list("outputs")).rejects.toThrow("status 503");
+    // The socket buffers read ahead by a few MiB; a whole read is 64 MiB.
+    expect(answer!.sent.bytes).toBeLessThan(32 << 20);
+  });
+
   const contract = (entries: unknown, extra: Record<string, unknown> = {}) =>
     open({
       intercept: (_req, url) =>
@@ -492,19 +508,19 @@ describe("what the platform reads of a sidecar's answer", () => {
       entries: [{ path: "outputs/a.md", type: "file", size: 1 }],
       truncated: true,
     });
-    expect(await session.workspace!.stat!("outputs/b.md")).toEqual({
+    expect(await session.workspace!.stat("outputs/b.md")).toEqual({
       path: "outputs/b.md",
       type: "file",
       size: 2,
     });
-    expect(await session.workspace!.stat!("outputs")).toEqual({
+    expect(await session.workspace!.stat("outputs")).toEqual({
       path: "outputs",
       type: "dir",
       size: 0,
     });
-    expect(await session.workspace!.stat!("outputs/none.md")).toBeNull();
+    expect(await session.workspace!.stat("outputs/none.md")).toBeNull();
     // A path the gateway accepts in another spelling names the same file.
-    expect(await session.workspace!.stat!("./outputs//b.md")).toEqual({
+    expect(await session.workspace!.stat("./outputs//b.md")).toEqual({
       path: "outputs/b.md",
       type: "file",
       size: 2,

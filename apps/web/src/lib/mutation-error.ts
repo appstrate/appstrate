@@ -34,6 +34,7 @@ function filePosition(err: { line?: number; column?: number }): string {
 /** Item codes whose sentence is `common:apiError.<code>`, or the server's own message. */
 type CommonSentenceCode =
   | "integration_not_active"
+  | "integration_transport_unsupported"
   | (typeof INTEGRATION_MANIFEST_FAILURE_CODES)[number]
   | "remote_binds_one_connection";
 

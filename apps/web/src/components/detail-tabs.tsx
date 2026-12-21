@@ -41,21 +41,18 @@ export function DetailTabs<T extends string>({
 export const CONTENT_TAB_RULE = "mb-6 shadow-[inset_0_-1px_0_0_var(--color-border)]";
 
 /**
- * Underlined tabs, `end` at the far right (a search, a filter): the tab list of `HeaderTabBar` and
- * of `ContentTabBar`. Needs a `<Tabs>` above.
+ * Underlined tabs: the tab list of `HeaderTabBar` and of `ContentTabBar`. Needs a `<Tabs>` above.
  */
 function UnderlineTabList<T extends string>({
   tabs,
-  end,
   label,
 }: {
   tabs: readonly DetailTab<T>[];
-  end?: React.ReactNode;
   /** Names the tab list for screen readers. */
   label?: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4">
+    <div className="flex items-center">
       {/* The dashboard's recent agents row fades the same way: shadcn's
           scroll-driven `scroll-fade-x`, on the edge that hides tabs only. */}
       <div className="no-scrollbar scroll-fade-x min-w-0 overflow-x-auto">
@@ -90,7 +87,6 @@ function UnderlineTabList<T extends string>({
           ))}
         </TabsList>
       </div>
-      {end && <div className="flex shrink-0 items-center gap-2">{end}</div>}
     </div>
   );
 }
@@ -101,16 +97,10 @@ function UnderlineTabList<T extends string>({
  * under it. Must render inside the page's `DetailTabs`: the portal keeps the
  * tabs' context.
  */
-export function HeaderTabBar<T extends string>({
-  tabs,
-  end,
-}: {
-  tabs: readonly DetailTab<T>[];
-  end?: React.ReactNode;
-}) {
+export function HeaderTabBar<T extends string>({ tabs }: { tabs: readonly DetailTab<T>[] }) {
   return (
     <ShellHeaderTabs>
-      <UnderlineTabList tabs={tabs} end={end} />
+      <UnderlineTabList tabs={tabs} />
     </ShellHeaderTabs>
   );
 }

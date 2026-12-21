@@ -29,6 +29,7 @@ export interface SubscriptionConfirmedProps {
   planName: string;
   price: number;
   periodEnd: string; // ISO date
+  billingUrl: string;
   locale: SupportedLocale;
 }
 
@@ -64,6 +65,7 @@ export interface PlanChangedProps {
   newPlanName: string;
   newPrice: number;
   effectiveDate: string; // ISO date
+  billingUrl: string;
   locale: SupportedLocale;
 }
 
@@ -93,6 +95,9 @@ export interface BillingEmailPropsMap {
   "quota-warning": QuotaWarningProps;
   "card-expiring": CardExpiringProps;
 }
+
+/** What a send site states: the language is each recipient's, resolved when the email is sent. */
+export type BillingEmailInput<T extends BillingEmailType> = Omit<BillingEmailPropsMap[T], "locale">;
 
 /**
  * Cross-cutting context shared by every billing email, resolved once at the

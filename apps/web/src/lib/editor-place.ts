@@ -2,8 +2,8 @@
 
 /**
  * What, beyond its pathname and hash, decides which editor a URL mounts: the
- * query parameters naming a settings section or a file, read into one key. A
- * modal's parameter is left out, since opening one keeps the editor under it.
+ * query parameter naming a settings section, read into one key. A modal's
+ * parameter is left out, since opening one keeps the editor under it.
  */
 export type EditorPlace = (search: URLSearchParams) => string;
 

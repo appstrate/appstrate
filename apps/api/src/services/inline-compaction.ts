@@ -18,6 +18,7 @@
 import { and, eq, lt, notInArray, sql, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, runs, transcriptEntries } from "@appstrate/db/schema";
+import { activeRunStatusValues } from "@appstrate/core/run-status";
 import { createQueue } from "../infra/queue/index.ts";
 import type { JobQueue } from "../infra/queue/index.ts";
 import { logger } from "../lib/logger.ts";
@@ -62,7 +63,7 @@ export async function compactInlineRuns(retentionDays: number): Promise<Compacti
         sql`NOT EXISTS (
           SELECT 1 FROM ${runs}
           WHERE ${runs.packageId} = ${packages.id}
-            AND ${runs.status} IN ('pending', 'running')
+            AND ${inArray(runs.status, [...activeRunStatusValues])}
         )`,
       ),
     );
@@ -92,7 +93,10 @@ export async function compactInlineRuns(retentionDays: number): Promise<Compacti
     .select({ id: runs.id })
     .from(runs)
     .where(
-      and(inArray(runs.packageId, candidateIds), notInArray(runs.status, ["pending", "running"])),
+      and(
+        inArray(runs.packageId, candidateIds),
+        notInArray(runs.status, [...activeRunStatusValues]),
+      ),
     );
 
   let deletedTranscriptEntries = 0;

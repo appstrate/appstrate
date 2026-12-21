@@ -100,7 +100,9 @@ async function seedRunWithSink(
      * the row without usage (exercises the heuristic on purpose).
      */
     tokenUsage?: Record<string, number> | null;
-    /** Persisted on `runs.modelSource` — forwarded to the terminal broadcast. */
+    /**
+     * Persisted on `runs.modelSource`. A remote run has none, so a value seeds a run this process hosts: finalize it with {@link finalizeHosted}.
+     */
     modelSource?: ModelPayer | null;
     /** Persisted on `runs.modelCost` — the kickoff rate snapshot the runner row is classified against. */
     modelCost?: ModelCost | null;
@@ -109,6 +111,7 @@ async function seedRunWithSink(
   } = {},
 ): Promise<string> {
   const runId = `run_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+  const hosted = overrides.modelSource != null;
   await db.insert(runs).values({
     id: runId,
     packageId,
@@ -116,9 +119,13 @@ async function seedRunWithSink(
     spaceId: ctx.defaultSpaceId,
     status: overrides.status ?? "running",
     ...(overrides.versionRef !== undefined ? { versionRef: overrides.versionRef } : {}),
-    runOrigin: "platform",
-    sinkSecretEncrypted: encrypt(RUN_SECRET),
-    sinkExpiresAt: new Date(Date.now() + 3600_000),
+    runOrigin: hosted ? "platform" : "remote",
+    ...(hosted
+      ? {}
+      : {
+          sinkSecretEncrypted: encrypt(RUN_SECRET),
+          sinkExpiresAt: new Date(Date.now() + 3600_000),
+        }),
     sinkClosedAt: overrides.sinkClosedAt ?? null,
     startedAt: new Date(),
     tokenUsage:
@@ -147,6 +154,12 @@ async function postFinalize(runId: string, result: Record<string, unknown>): Pro
     headers: signedHeaders(RUN_SECRET, body),
     body,
   });
+}
+
+/** Finalizes as the in-process sink does. */
+async function finalizeHosted(runId: string, result: Partial<TerminalRunResult>): Promise<void> {
+  const run = (await getRunSinkContext(runId))!;
+  await finalizeRun({ run, result: { ...emptyRunResult(), status: "success", ...result } });
 }
 
 function buildEnvelope(
@@ -226,49 +239,70 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(((await res.json()) as { code: string }).code).toBe("encryption_key_unavailable");
   });
 
-  // Retired event type from the removed `report` runtime tool: ingestion still
-  // accepts and sequences the envelope (a stale runner must not stall on a
-  // rejected POST) but writes nothing for it.
-  it("accepts but drops a retired report.appended envelope", async () => {
-    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+  it("answers a run this process hosts as an unknown one, even with a stored secret", async () => {
+    const hosted = await seedRunWithSink(ctx, "@test/ingest-agent");
+    await db.update(runs).set({ runOrigin: "platform" }).where(eq(runs.id, hosted));
+    const bare = await seedRunWithSink(ctx, "@test/ingest-agent");
+    await db
+      .update(runs)
+      .set({ runOrigin: "platform", sinkSecretEncrypted: null, sinkExpiresAt: null })
+      .where(eq(runs.id, bare));
 
-    const envelope = buildEnvelope(runId, "report.appended", { content: "legacy report body" }, 1);
-    const res = await postEvent(runId, envelope);
+    for (const suffix of ["events", "events/finalize", "events/heartbeat", "mcp"]) {
+      const post = async (runId: string, secret: string) => {
+        const body = JSON.stringify(
+          suffix === "events"
+            ? buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("forged"), 1)
+            : { status: "failed" },
+        );
+        const res = await app.request(`/api/runs/${runId}/${suffix}`, {
+          method: "POST",
+          headers: signedHeaders(secret, body),
+          body,
+        });
+        const problem = (await res.json()) as { code: string; detail: string };
+        return {
+          status: res.status,
+          code: problem.code,
+          detail: problem.detail.replace(runId, ""),
+        };
+      };
 
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: boolean; outcome: string; sequence: number };
-    expect(body.ok).toBe(true);
-    expect(body.outcome).toBe("persisted");
-    expect(body.sequence).toBe(1);
-
-    const logs = await runTranscriptRows(runId);
-    expect(logs).toHaveLength(0);
+      const unknown = await post("run_unknown", RUN_SECRET);
+      expect(unknown.status).toBe(404);
+      expect(await post(hosted, RUN_SECRET)).toEqual(unknown);
+      expect(await post(bare, RUN_SECRET)).toEqual(unknown);
+      expect(await post(bare, "")).toEqual(unknown);
+    }
+    for (const id of [hosted, bare]) {
+      const [row] = await db.select().from(runs).where(eq(runs.id, id)).limit(1);
+      expect(row).toMatchObject({ status: "running", lastEventSequence: 0, sinkClosedAt: null });
+    }
   });
 
-  // The envelope schema is `.strict()`, so every CloudEvents attribute the
-  // runtime emits must be modelled or the whole POST 400s. `dataschema` was
-  // modelled-and-ignored while a pre-removal runtime image could still stamp
-  // it; the runtime withdrew the attribute and the platform/runtime image trio
-  // is now version-locked at boot, so the field is gone from the schema. The
-  // assertion here is that its removal FAILS LOUDLY — a 400 naming the
-  // envelope, never a silently dropped event.
-  it("rejects an envelope carrying the withdrawn dataschema attribute", async () => {
+  it("refuses any signature on a remote run that has no secret", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    await db
+      .update(runs)
+      .set({ sinkSecretEncrypted: null, sinkExpiresAt: null })
+      .where(eq(runs.id, runId));
 
-    const envelope = {
-      ...buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("hi"), 1),
-      dataschema: "https://schemas.afps.dev/v0/events/output.emitted.schema.json",
-    };
-    const res = await postEvent(runId, envelope);
-
-    expect(res.status).toBe(400);
-
-    // Loud means loud: nothing was persisted behind the 400.
-    const logs = await runTranscriptRows(runId);
-    expect(logs).toHaveLength(0);
+    const body = JSON.stringify(
+      buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("forged"), 1),
+    );
+    for (const secret of ["", "null", RUN_SECRET]) {
+      const res = await app.request(`/api/runs/${runId}/events`, {
+        method: "POST",
+        headers: signedHeaders(secret, body),
+        body,
+      });
+      expect(res.status).toBe(401);
+      expect(((await res.json()) as { code: string }).code).toBe("invalid_signature");
+    }
+    expect(await runTranscriptRows(runId)).toEqual([]);
   });
 
-  it("still rejects an unmodelled envelope attribute (strictness preserved)", async () => {
+  it("rejects an unmodelled envelope attribute, persisting nothing", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
     const envelope = {
@@ -278,6 +312,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const res = await postEvent(runId, envelope);
 
     expect(res.status).toBe(400);
+    expect(await runTranscriptRows(runId)).toEqual([]);
   });
 
   it("dedupes replayed webhook-ids — a second POST with the same id returns replay", async () => {
@@ -822,11 +857,9 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
 
   it("writes nothing for an event type that is not a transcript entry or a metric", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
-    const res = await postEvent(
-      runId,
-      buildEnvelope(runId, "appstrate.progress", { message: "retired" }, 1),
-    );
+    const res = await postEvent(runId, buildEnvelope(runId, "acme.custom", { message: "x" }, 1));
     expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, outcome: "persisted", sequence: 1 });
     const [run] = await db.select().from(runs).where(eq(runs.id, runId));
     expect(run?.lastEventSequence).toBe(1);
     expect(await runTranscriptRows(runId)).toEqual([]);
@@ -865,7 +898,7 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
     expect(persisted?.output).toEqual({ answer: 42 });
   });
 
-  it("persists the artifacts summary from the finalize body onto runs.artifacts", async () => {
+  it("persists the artifacts summary beside the run's success, and serves it", async () => {
     const runId = await seedRunWithSink(ctx, "@test/final-agent");
 
     const artifacts = {
@@ -879,16 +912,13 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
         { name: "outputs/n201.txt", code: "file_limit" },
       ],
     } satisfies RunArtifactsSummary;
-    const res = await postFinalize(runId, {
+    await finalizeHosted(runId, {
       output: { ok: true },
-      status: "success",
       usage: { input_tokens: 10, output_tokens: 5 },
       artifacts,
     });
-    expect(res.status).toBe(200);
 
     const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
-    // A `partial` artifacts summary coexists with a SUCCESSFUL run.
     expect(row?.status).toBe("success");
     expect(row?.artifacts).toEqual(artifacts);
 
@@ -901,108 +931,6 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
       undefined,
     );
     expect(dto?.artifacts).toEqual(artifacts);
-  });
-
-  it("leaves runs.artifacts null when an older container omits the summary", async () => {
-    const runId = await seedRunWithSink(ctx, "@test/final-agent");
-
-    const res = await postFinalize(runId, {
-      output: { ok: true },
-      status: "success",
-      usage: { input_tokens: 10, output_tokens: 5 },
-    });
-    expect(res.status).toBe(200);
-
-    const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
-    expect(row?.status).toBe("success");
-    expect(row?.artifacts).toBeNull();
-  });
-
-  it("never fails finalize on a MALFORMED artifacts summary — 200, field degrades to null", async () => {
-    const runId = await seedRunWithSink(ctx, "@test/final-agent");
-
-    // `artifacts` is a SOFT partial-deliverables signal: finalize reports the
-    // outcome of an already-finished run, so a cosmetic field must never turn
-    // a successful run's finalize into a hard 400 the container cannot recover
-    // from — the run would then sit `running` until the watchdog synthesised a
-    // timeout, i.e. a successful run reported as failed. Anything invalid
-    // degrades to `undefined` (column null) instead.
-    const res = await postFinalize(runId, {
-      output: { ok: true },
-      status: "success",
-      usage: { input_tokens: 10, output_tokens: 5 },
-      // `status` outside the enum + `published` a string.
-      artifacts: { status: "mostly", published: "two", failed: [] },
-    });
-    expect(res.status).toBe(200);
-
-    const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
-    // The run finalized normally: terminal status, sink closed, output kept.
-    expect(row?.status).toBe("success");
-    expect(row?.sinkClosedAt).not.toBeNull();
-    expect((row?.result as { output?: unknown } | null)?.output).toEqual({ ok: true });
-    // Only the cosmetic field was dropped.
-    expect(row?.artifacts).toBeNull();
-  });
-
-  it("STRIPS unknown artifacts keys instead of rejecting them", async () => {
-    const runId = await seedRunWithSink(ctx, "@test/final-agent");
-
-    // Where the trio tag rule is blind — a floating tag rebuilt on one side, a
-    // digest-pinned ref, a platform with no build identity — a runtime image
-    // newer than the platform can legitimately add a field to the summary, or
-    // to a `failed` entry. An extra cosmetic key must not cost the run its
-    // finalize, so unknown keys are stripped and everything the platform DOES
-    // understand is persisted.
-    const res = await postFinalize(runId, {
-      output: { ok: true },
-      status: "success",
-      usage: { input_tokens: 10, output_tokens: 5 },
-      artifacts: {
-        status: "partial",
-        published: 1,
-        failed: [{ name: "outputs/big.csv", code: "file_too_large", detail: "from a newer image" }],
-        skipped: 7,
-      },
-    });
-    expect(res.status).toBe(200);
-
-    const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
-    expect(row?.status).toBe("success");
-    expect(row?.artifacts).toEqual({
-      status: "partial",
-      published: 1,
-      failed: [{ name: "outputs/big.csv", code: "file_too_large" }],
-    });
-  });
-
-  it("tolerates an OVERSIZED artifacts summary — finalize 200, persisted truncated", async () => {
-    const runId = await seedRunWithSink(ctx, "@test/final-agent");
-
-    // A version-skewed container emits 1500 failures with over-long strings.
-    // Size overruns must be CLAMPED (not a 400): finalize succeeds and the row
-    // persists a truncated summary (≤1000 entries, name ≤512, code ≤64).
-    const failed = Array.from({ length: 1500 }, (_, i) => ({
-      name: "x".repeat(600) + `-${i}`,
-      code: "y".repeat(100),
-    }));
-    const res = await postFinalize(runId, {
-      output: { ok: true },
-      status: "success",
-      usage: { input_tokens: 10, output_tokens: 5 },
-      artifacts: { status: "partial", published: 3, failed },
-    });
-    expect(res.status).toBe(200);
-
-    const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
-    expect(row?.status).toBe("success");
-    const persisted = row?.artifacts as RunArtifactsSummary | null;
-    expect(persisted?.status).toBe("partial");
-    expect(persisted?.published).toBe(3);
-    expect(persisted?.failed).toHaveLength(1000);
-    expect(persisted?.failed[0]!.name.length).toBe(512);
-    expect(persisted?.failed[0]!.code.length).toBe(64);
-    expect(persisted?.failed.every((f) => f.name.length <= 512 && f.code.length <= 64)).toBe(true);
   });
 
   // The `report` channel is gone. Finalize reports an ALREADY-FINISHED run, so
@@ -1842,14 +1770,12 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
     }
 
     async function finalizeAndRead(runId: string) {
-      const res = await postFinalize(runId, {
-        status: "success",
+      await finalizeHosted(runId, {
         output: { ok: true },
         durationMs: 100,
         usage: { input_tokens: 100, output_tokens: 50 },
         cost: 0.002,
       });
-      expect(res.status).toBe(200);
       const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
       return row;
     }
@@ -1910,12 +1836,9 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
 });
 
 // ---------------------------------------------------------------------------
-// Terminal broadcast contract — finalize MUST forward `runs.modelSource` so a
-// metering subscriber can distinguish platform-paid (system) runs from BYOK
-// (org) runs. Skipping the field collapses every run to "system" in a
-// subscriber's fallback and silently charges runs the platform never paid for.
+// Terminal broadcast contract — what a subscriber is told of the end of a run.
 // ---------------------------------------------------------------------------
-describe("POST /api/runs/:id/events/finalize — terminal broadcast params", () => {
+describe("finalizeRun — terminal broadcast params", () => {
   let ctx: TestContext;
 
   beforeEach(async () => {
@@ -1951,51 +1874,29 @@ describe("POST /api/runs/:id/events/finalize — terminal broadcast params", () 
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
+      getAccountLocale: async () => "fr",
       services: {} as never,
     });
     return { captured: () => last };
   }
 
-  it("forwards runs.modelSource = 'system' to the terminal broadcast", async () => {
+  it("tells a subscriber which run ended, how, and how long it took", async () => {
     const { captured } = await captureTerminalParams();
     const runId = await seedRunWithSink(ctx, "@test/hook-agent", { modelSource: "system" });
-    const res = await postFinalize(runId, {
-      status: "success",
+    await finalizeHosted(runId, {
       output: { ok: true },
       durationMs: 100,
       usage: { input_tokens: 10, output_tokens: 5 },
     });
-    expect(res.status).toBe(200);
-    expect(captured()).not.toBeNull();
-    expect(captured()!.modelSource).toBe("system");
-  });
-
-  it("forwards runs.modelSource = 'org' (BYOK) so a metering subscriber can skip it", async () => {
-    const { captured } = await captureTerminalParams();
-    const runId = await seedRunWithSink(ctx, "@test/hook-agent", { modelSource: "org" });
-    const res = await postFinalize(runId, {
+    expect(captured()).toMatchObject({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      runId,
+      packageId: "@test/hook-agent",
       status: "success",
-      output: { ok: true },
-      durationMs: 100,
-      usage: { input_tokens: 10, output_tokens: 5 },
+      packageEphemeral: false,
+      duration: 100,
     });
-    expect(res.status).toBe(200);
-    expect(captured()).not.toBeNull();
-    expect(captured()!.modelSource).toBe("org");
-  });
-
-  it("omits modelSource when the run row has none (legacy / inline runs)", async () => {
-    const { captured } = await captureTerminalParams();
-    const runId = await seedRunWithSink(ctx, "@test/hook-agent", { modelSource: null });
-    const res = await postFinalize(runId, {
-      status: "success",
-      output: { ok: true },
-      durationMs: 100,
-      usage: { input_tokens: 10, output_tokens: 5 },
-    });
-    expect(res.status).toBe(200);
-    expect(captured()).not.toBeNull();
-    expect(captured()!.modelSource).toBeUndefined();
   });
 });
 
@@ -2161,6 +2062,7 @@ describe("remote run.started — emitted at first event, not at row insert", () 
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
+      getAccountLocale: async () => "fr",
       services: {} as never,
     });
     return { started: () => seen };
@@ -2261,6 +2163,7 @@ describe("remote run.started — emitted at first event, not at row insert", () 
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
+      getAccountLocale: async () => "fr",
       services: {} as never,
     });
     const runId = await seedPendingRemoteRun({

@@ -59,9 +59,9 @@ import type { KnipConfig } from "knip";
  *
  * Recorded so the next audit reads an answer instead of re-deriving one. Turn
  * `includeEntryExports: true` on for `packages/core` and `packages/afps-shared`
- * below and knip reports **26** names with no in-tree reader — 24 in core, 2 in
+ * below and knip reports **22** names with no in-tree reader — 20 in core, 2 in
  * afps-shared. Reproduce it that way, then restore this file; the two flags are
- * off on purpose, and none of the 26 is evidence of death on its own.
+ * off on purpose, and none of the 22 is evidence of death on its own.
  *
  *   afps-shared  CREDENTIAL_REF, defaultHostResolver
  *   core values  AGENT_OUTPUT_FILE_PURPOSE, MCP_SERVER_APPSTRATE_META_KEY,
@@ -70,10 +70,8 @@ import type { KnipConfig } from "knip";
  *                RUN_AND_WAIT_MAX_MS, RUN_AND_WAIT_BACKOFF_MS,
  *                RUN_AND_WAIT_TERMINAL_STATUSES, isRunAndWaitTerminalStatus,
  *                projectRunAndWaitPayload, RESERVE_FRACTION,
- *                RESERVE_CEILING_FRACTION, integrationManifestSchema,
- *                SCHEMA_VERSION_REGEX, manifestSchema
- *   core types   FieldErrorCode, IntegrationsConfiguration,
- *                IntegrityCheckResult, SidecarConfig, LlmProxyConfig,
+ *                RESERVE_CEILING_FRACTION, integrationManifestSchema
+ *   core types   FieldErrorCode, IntegrityCheckResult, SidecarConfig,
  *                BoundedUnzipLimits
  *
  * The one out-of-tree consumer was checked at `origin/main` (its working tree
@@ -82,7 +80,7 @@ import type { KnipConfig } from "knip";
  * `test/pairing-token.test.ts` — so that name is proven live and the exemption
  * earned its keep on it alone.
  *
- * The other 25 are unresolved, NOT dead. Third-party modules are the third
+ * The other 21 are unresolved, NOT dead. Third-party modules are the third
  * consumer class and this repo cannot see them; removing a published name is a
  * major either way (see `packages/core/test/export-surface.test.ts`). Two carry
  * their own recorded disposition at the declaration and should not be re-raised
@@ -370,23 +368,8 @@ const config: KnipConfig = {
       entry: [
         ...manifestEntries("."),
         // Dev utility that mints a CONFORMANCE_TOKENS bearer, documented in
-        // its own header. Run by hand and by hand only — unlike the two
-        // operator backstops (`scripts/storage-orphans.ts`,
-        // `scripts/audit-empty-integration-selections.ts`) it has no `bun run`
-        // script, so nothing derives it and it has to be named here.
-        //
-        // Those two backstops used to be listed alongside it, from a time when
-        // they had no package.json entry either — which made the exemption a
-        // claim about a script nothing could invoke, 800 lines kept alive by
-        // the list that was supposed to justify keeping them. They have
-        // `audit:storage-orphans` / `audit:empty-integrations` now, knip's Bun
-        // plugin derives an entry from each, and it flagged the duplicate
-        // declarations as redundant. Deleting them is not the usual
-        // entry-redundant trap described below: that trap is about knip
-        // reaching a file through module *resolution*, which moves with the
-        // host, whereas this reachability is read straight out of
-        // package.json. Delete the `bun run` script and the file goes back to
-        // being reported as unused — which is the claim we wanted anchored.
+        // its own header. Run by hand: no `bun run` script names it, so nothing
+        // derives it and it has to be named here.
         "scripts/conformance/grab-token.ts",
         // Operator data scripts, run by hand (`bun scripts/migration/…`); nothing imports them.
         "scripts/migration/*.ts",

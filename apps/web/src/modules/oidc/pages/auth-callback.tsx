@@ -4,11 +4,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
+import { useTranslation } from "react-i18next";
 import { handleOidcCallback } from "../lib/oidc";
-import { refreshAuth, AuthRefreshError } from "../../../hooks/use-auth";
+import { signInFailureText } from "../lib/sign-in-failure";
+import { refreshAuth } from "../../../hooks/use-auth";
 import { authStore } from "../../../stores/auth-store";
 import { Spinner } from "@appstrate/ui/components/spinner";
-import { errorMessage } from "../../../lib/mutation-error";
 import { FieldError } from "@appstrate/ui/components/field";
 
 /** Server-rendered prefixes outside the SPA's router: they need a full navigation, or the SPA catch-all swallows them. Keep tight. */
@@ -22,7 +23,8 @@ function isServerRenderedPath(path: string): boolean {
 export function AuthCallbackPage() {
   const navigate = useNavigate();
   const handled = useRef(false);
-  const [error, setError] = useState<string | null>(null);
+  const { t } = useTranslation("settings");
+  const [failure, setFailure] = useState<{ error: unknown } | null>(null);
 
   useEffect(() => {
     if (handled.current) return;
@@ -40,24 +42,18 @@ export function AuthCallbackPage() {
           return;
         }
         navigate(redirectTo, { replace: true });
-      } catch (err) {
-        if (err instanceof AuthRefreshError && err.code === "no_session") {
-          setError(
-            "Authentication did not complete — the session could not be established. Please sign in again.",
-          );
-          return;
-        }
-        setError(errorMessage(err));
+      } catch (error) {
+        setFailure({ error });
       }
     })();
   }, [navigate]);
 
-  if (error) {
+  if (failure) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-8">
-        <FieldError>{error}</FieldError>
+        <FieldError>{signInFailureText(t, failure.error)}</FieldError>
         <a href="/login" className="text-primary text-sm underline">
-          Retour à la connexion
+          {t("magicLink.backToLogin")}
         </a>
       </div>
     );

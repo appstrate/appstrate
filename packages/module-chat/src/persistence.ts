@@ -21,6 +21,7 @@ import { toPgSafe } from "@appstrate/db/pg-safe";
 import { invalidRequest, notFound } from "@appstrate/core/api-errors";
 import { userEntryTitleText } from "./message-text.ts";
 import type { UserEntryBody } from "./user-entry.ts";
+import type { RunNotice } from "./run-notice.ts";
 import type { ChatPlatformDeps } from "./platform-services.ts";
 import { notifySessionUpdate } from "./realtime.ts";
 import { markerAfterTouch, noLiveTurn } from "./turn-claim.ts";
@@ -146,7 +147,7 @@ export async function createSession(input: {
 export async function fileSpaceId(
   orgId: string,
   fileId: string,
-  conversation: { chatSessionId: string | null; personalSpaceId: string | null },
+  conversation: { chatSessionId: string; personalSpaceId: string | null },
 ): Promise<string | undefined> {
   const { chatSessionId, personalSpaceId } = conversation;
   const [row] = await db
@@ -412,8 +413,8 @@ export function runNoticeTurnId(runId: string): string {
 }
 
 /**
- * Append a server notice (a run's reconciliation, `run-reconcile.ts`) to a conversation as an
- * assistant message of its own, closed turn. Returns false when nothing was written: the session is gone or
+ * Append a run's notice (`run-reconcile.ts`) to a conversation: a turn of its own, whose `turn_end`
+ * step carries it (`run-notice.ts`). Returns false when nothing was written: the session is gone or
  * another tenant's, a turn is generating on it, or this notice is already there.
  *
  * Liveness is decided inside the write: the transaction locks the session row `FOR UPDATE` where
@@ -426,9 +427,9 @@ export async function persistNotice(input: {
   sessionId: string;
   orgId: string;
   turnId: string;
-  text: string;
+  notice: RunNotice;
 }): Promise<boolean> {
-  const { sessionId, orgId, turnId, text } = input;
+  const { sessionId, orgId, turnId, notice } = input;
   const outcome = await db.transaction(async (tx) => {
     const [idle] = await tx
       .select({ id: chatSessions.id })
@@ -456,15 +457,18 @@ export async function persistNotice(input: {
       )
       .limit(1);
     if (existing) return null;
-    // Closed like any turn: a reader that finds the transcript ending on an open turn takes the
-    // conversation for generating, and draws two notices in a row as one reply. The step names
-    // no model: no model answered. The replay reads no `turn_end`.
+    // A closed turn: a reader that finds the transcript ending on an open one takes the
+    // conversation for generating. The step names no model: no model answered.
     const positions = await input.transcript.append(
       orgId,
       { chatSessionId: sessionId, turnId },
       [
-        { kind: "message", role: "assistant", parts: [{ type: "text", content: text }] },
-        { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
+        {
+          kind: "step",
+          type: "turn_end",
+          level: "info",
+          data: { finish_reason: "stop", run_notice: notice },
+        },
       ],
       tx,
     );

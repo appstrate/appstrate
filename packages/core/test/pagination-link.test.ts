@@ -14,21 +14,12 @@ async function linkFor(path: string, set: Handler): Promise<string | null> {
 }
 
 describe("pagination links", () => {
-  it("roots next/prev cursor links on the public origin, replacing stale cursors", async () => {
-    const link = await linkFor("/list?limit=2&endingBefore=x", (c) => {
-      setCursorLinkHeader({
-        c,
-        publicOrigin: ORIGIN,
-        hasMore: true,
-        lastId: "b",
-        firstId: "a",
-        hasPrev: true,
-      });
+  it("roots the next cursor link on the public origin, replacing the inbound cursor", async () => {
+    const link = await linkFor("/list?limit=2&startingAfter=a", (c) => {
+      setCursorLinkHeader({ c, publicOrigin: ORIGIN, hasMore: true, lastId: "b" });
       return c.body(null, 204);
     });
-    expect(link).toBe(
-      `<${ORIGIN}/list?limit=2&startingAfter=b>; rel="next", <${ORIGIN}/list?limit=2&endingBefore=a>; rel="prev"`,
-    );
+    expect(link).toBe(`<${ORIGIN}/list?limit=2&startingAfter=b>; rel="next"`);
   });
 
   it("emits an after link carrying the caller's other params", async () => {

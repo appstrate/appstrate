@@ -197,7 +197,7 @@ export function openApiPaths(): Record<string, unknown> {
         tags: ["Billing"],
         summary: "Create a Stripe Checkout session",
         description:
-          "Returns a one-time Stripe Checkout URL the dashboard redirects to. Admin-only (`billing:manage`). Rate-limited to 5/min per org.",
+          "Returns a one-time Stripe Checkout URL the dashboard redirects to. Admin-only (`billing:manage`). Rate-limited to 5/min per user.",
         parameters: [{ $ref: "#/components/parameters/XOrgId" }],
         requestBody: {
           required: true,
@@ -250,7 +250,7 @@ export function openApiPaths(): Record<string, unknown> {
             content: { "application/problem+json": { schema: errorProblemRef } },
           },
           "429": {
-            description: "Rate-limited (5/min per org) or Stripe-side rate limit",
+            description: "Rate-limited (5/min per user) or Stripe-side rate limit",
             content: { "application/problem+json": { schema: errorProblemRef } },
           },
           "503": {
@@ -267,7 +267,7 @@ export function openApiPaths(): Record<string, unknown> {
         tags: ["Billing"],
         summary: "Change the plan of the existing subscription",
         description:
-          "Moves the organization's EXISTING Stripe subscription onto another plan, in place, with proration — the door for an org that already subscribes, where `POST /api/billing/checkout` would create a second subscription and bill it twice. Admin-only (`billing:manage`). Rate-limited to 5/min per org. Returns the billing snapshot; the new plan itself is applied when Stripe's `customer.subscription.updated` arrives, so the returned `plan` may still name the previous one.",
+          "Moves the organization's EXISTING Stripe subscription onto another plan, in place, with proration — the door for an org that already subscribes, where `POST /api/billing/checkout` would create a second subscription and bill it twice. Admin-only (`billing:manage`). Rate-limited to 5/min per user. Returns the billing snapshot; the new plan itself is applied when Stripe's `customer.subscription.updated` arrives, so the returned `plan` may still name the previous one.",
         parameters: [{ $ref: "#/components/parameters/XOrgId" }],
         requestBody: {
           required: true,
@@ -305,7 +305,7 @@ export function openApiPaths(): Record<string, unknown> {
             content: { "application/problem+json": { schema: errorProblemRef } },
           },
           "429": {
-            description: "Rate-limited (5/min per org) or Stripe-side rate limit",
+            description: "Rate-limited (5/min per user) or Stripe-side rate limit",
             content: { "application/problem+json": { schema: errorProblemRef } },
           },
           "503": {
@@ -322,7 +322,7 @@ export function openApiPaths(): Record<string, unknown> {
         tags: ["Billing"],
         summary: "Create a Stripe Customer Portal session",
         description:
-          "Returns a one-time Stripe Customer Portal URL the dashboard redirects to (manage payment method, cancel subscription, view invoices). Admin-only (`billing:manage`). Rate-limited to 5/min per org.",
+          "Returns a one-time Stripe Customer Portal URL the dashboard redirects to (manage payment method, cancel subscription, view invoices). Admin-only (`billing:manage`). Rate-limited to 5/min per user.",
         parameters: [{ $ref: "#/components/parameters/XOrgId" }],
         responses: {
           "200": {
@@ -342,7 +342,7 @@ export function openApiPaths(): Record<string, unknown> {
             content: { "application/problem+json": { schema: errorProblemRef } },
           },
           "429": {
-            description: "Rate-limited (5/min per org)",
+            description: "Rate-limited (5/min per user)",
             content: { "application/problem+json": { schema: errorProblemRef } },
           },
           "503": {

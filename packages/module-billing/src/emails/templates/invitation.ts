@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { EmailPropsMap, RenderedEmail } from "@appstrate/emails";
-import { ctaButton, escapeHtml, interpolate, wrapBillingLayout } from "../layout.ts";
+import { escapeHtml } from "@appstrate/core/html";
+import { orgRoleLabels, type EmailPropsMap, type RenderedEmail } from "@appstrate/emails";
+import { ctaButton, interpolate, wrapBillingLayout } from "../layout.ts";
 
 const strings = {
   fr: {
@@ -28,7 +29,7 @@ export function renderBillingInvitationEmail(props: EmailPropsMap["invitation"])
 
   const safeOrgName = escapeHtml(orgName);
   const safeInviterName = escapeHtml(inviterName);
-  const safeRole = escapeHtml(role);
+  const safeRole = escapeHtml((orgRoleLabels[locale] ?? orgRoleLabels.fr)[role]);
   const vars = { orgName: safeOrgName, inviterName: safeInviterName, role: safeRole };
 
   const subject = interpolate(s.subject, { orgName }).replace(/[\r\n]/g, "");

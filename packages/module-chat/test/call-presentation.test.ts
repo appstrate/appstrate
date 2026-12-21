@@ -53,7 +53,7 @@ describe("presentedCalls", () => {
     calls.heard("c1", announcement(OPERATION));
     expect(await pending(stamped)).toBe(true);
     calls.heard("c2", announcement(REMOTE));
-    expect((await stamped).parts).toEqual([
+    expect<unknown[]>((await stamped).parts).toEqual([
       entry.parts[0]!,
       { ...entry.parts[1]!, presentation: OPERATION },
       { ...entry.parts[2]!, presentation: REMOTE },

@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { ALIAS_BACKING_API_SHAPES } from "@appstrate/core/model-swap";
+import { MODEL_API_SHAPES } from "@appstrate/core/sidecar-types";
 import {
   type CatalogRecord,
   parseModelCatalog,
@@ -43,7 +43,7 @@ import { piReasoningOff, piTakesReasoningOff } from "../packages/runner-pi/src/p
 import { privateKeyFromSeed } from "./lib/ed25519-seed.ts";
 
 const SECRET_ENV = "MODEL_CATALOG_SIGNING_KEY";
-const SERVED_SHAPES: ReadonlySet<string> = new Set(ALIAS_BACKING_API_SHAPES);
+const SERVED_SHAPES: ReadonlySet<string> = new Set(MODEL_API_SHAPES);
 
 /** A record of Pi's catalog, as Pi wrote it. */
 interface SourceRecord extends Record<string, unknown> {

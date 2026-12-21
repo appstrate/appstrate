@@ -75,6 +75,6 @@ for (const l of extra) console.error(`  + ${l}`);
 console.error(
   "\nOn a freshly migrated database this means a migration changed the schema: regenerate the fingerprint " +
     "(`bun run verify:schema-catalog --write` against an EMPTY database you just migrated) and commit it.\n" +
-    "On a long-lived database (production) it is drift from the chain: see scripts/migration/0018-prod-schema-realign.sql (#1507).",
+    "On a long-lived database (production) it is drift from the chain: see scripts/migration/0018-prod-schema-realign.sql at tag v1.0.0-beta.75 (#1507).",
 );
 process.exit(1);

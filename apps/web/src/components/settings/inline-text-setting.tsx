@@ -12,18 +12,12 @@ import { SaveControls } from "./manual-save";
 export function InlineTextSetting({
   value,
   onCommit,
-  disabled = false,
-  placeholder,
   maxLength,
-  className,
   "aria-label": ariaLabel,
 }: {
   value: string;
   onCommit: (next: string) => Promise<unknown>;
-  disabled?: boolean;
-  placeholder?: string;
   maxLength?: number;
-  className?: string;
   "aria-label"?: string;
 }) {
   const draft = useSettingDraft(value);
@@ -33,16 +27,14 @@ export function InlineTextSetting({
     draft.accept(sent);
   });
   const next = draft.value.trim();
-  const saveDisabled = disabled || next === "" || next === value;
+  const saveDisabled = next === "" || next === value;
   return (
     <div className="w-full min-w-0">
       <Input
         value={draft.value}
-        disabled={action.saving || disabled}
-        placeholder={placeholder}
+        disabled={action.saving}
         maxLength={maxLength}
         aria-label={ariaLabel}
-        className={className}
         onChange={(event) => draft.set(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter") {

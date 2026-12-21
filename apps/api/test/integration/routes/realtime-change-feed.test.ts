@@ -37,7 +37,6 @@ import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { collectSSEEvents, pgNotify } from "../../helpers/sse.ts";
 import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
 import {
-  addChangeSubscriber,
   addLoadingChangeSubscriber,
   handleMembershipChange,
   initRealtime,
@@ -106,11 +105,11 @@ describe("realtime change feed", () => {
       for (const id of subscribed.splice(0)) removeSubscriber(id);
     });
 
-    function subscribe(userId: string, orgIds: string[]) {
+    async function subscribe(userId: string, orgIds: string[]) {
       const send = mock((_evt: ChangeFeedEvent) => {});
       const id = `test-changes-${crypto.randomUUID()}`;
       subscribed.push(id);
-      addChangeSubscriber({ id, userId, orgIds, send });
+      await addLoadingChangeSubscriber({ id, userId, send }, async () => orgIds);
       return send;
     }
 
@@ -124,8 +123,8 @@ describe("realtime change feed", () => {
     });
 
     it("delivers a frame to every member of its org, without its routing", async () => {
-      const member = subscribe(ctx.user.id, [ctx.orgId]);
-      const stranger = subscribe(other.user.id, [other.orgId]);
+      const member = await subscribe(ctx.user.id, [ctx.orgId]);
+      const stranger = await subscribe(other.user.id, [other.orgId]);
 
       await pgNotify("resource_change", frame({}));
       await waitFor(() => member.mock.calls.length > 0);
@@ -143,8 +142,8 @@ describe("realtime change feed", () => {
     it("delivers an audience frame to the users it names alone", async () => {
       const second = await createTestUser();
       await addOrgMember(ctx.orgId, second.id);
-      const addressee = subscribe(ctx.user.id, [ctx.orgId]);
-      const colleague = subscribe(second.id, [ctx.orgId]);
+      const addressee = await subscribe(ctx.user.id, [ctx.orgId]);
+      const colleague = await subscribe(second.id, [ctx.orgId]);
 
       await pgNotify(
         "resource_change",
@@ -158,8 +157,8 @@ describe("realtime change feed", () => {
     });
 
     it("sends request_done to its user alone", async () => {
-      const own = subscribe(ctx.user.id, [ctx.orgId]);
-      const colleague = subscribe(other.user.id, [ctx.orgId]);
+      const own = await subscribe(ctx.user.id, [ctx.orgId]);
+      const colleague = await subscribe(other.user.id, [ctx.orgId]);
 
       await pgNotify("request_done", { request_id: "req_x", user_id: ctx.user.id });
       await waitFor(() => own.mock.calls.length > 0);
@@ -172,7 +171,7 @@ describe("realtime change feed", () => {
     });
 
     it("drops a payload that fails validation", async () => {
-      const member = subscribe(ctx.user.id, [ctx.orgId]);
+      const member = await subscribe(ctx.user.id, [ctx.orgId]);
       await pgNotify("resource_change", frame({ type: "not-a-resource" }));
       await pgNotify("request_done", { request_id: "req_y" });
       await wait();
@@ -204,11 +203,11 @@ describe("realtime change feed", () => {
       for (const id of subscribed.splice(0)) removeSubscriber(id);
     });
 
-    function listen(userId: string, orgIds: string[]) {
+    async function listen(userId: string, orgIds: string[]) {
       const send = mock((_evt: ChangeFeedEvent) => {});
       const id = `test-changes-${crypto.randomUUID()}`;
       subscribed.push(id);
-      addChangeSubscriber({ id, userId, orgIds, send });
+      await addLoadingChangeSubscriber({ id, userId, send }, async () => orgIds);
       return send;
     }
 
@@ -254,9 +253,9 @@ describe("realtime change feed", () => {
     it("sends a connection frame to its owner alone, not to a member or a guest", async () => {
       const member = await memberContext(ctx, "member");
       const guest = await memberContext(ctx, "guest");
-      const owner = listen(ctx.user.id, [ctx.orgId]);
-      const asMember = listen(member.user.id, [ctx.orgId]);
-      const asGuest = listen(guest.user.id, [ctx.orgId]);
+      const owner = await listen(ctx.user.id, [ctx.orgId]);
+      const asMember = await listen(member.user.id, [ctx.orgId]);
+      const asGuest = await listen(guest.user.id, [ctx.orgId]);
 
       const id = await seedConnection(ctx.user.id);
       await waitFor(() => owner.mock.calls.length > 0);
@@ -274,7 +273,7 @@ describe("realtime change feed", () => {
 
     it("stops a removed member's feed from receiving the org's frames, without reconnecting", async () => {
       const member = await memberContext(ctx, "member");
-      const feed = listen(member.user.id, [ctx.orgId]);
+      const feed = await listen(member.user.id, [ctx.orgId]);
 
       await seedNotification(member.user.id);
       await waitFor(() => feed.mock.calls.length > 0);
@@ -443,7 +442,9 @@ describe("realtime change feed", () => {
         if (evt.event === "request_done") announced.push(evt.data.requestId);
       };
       const subId = `test-changes-${crypto.randomUUID()}`;
-      addChangeSubscriber({ id: subId, userId: ctx.user.id, orgIds: [ctx.orgId], send });
+      await addLoadingChangeSubscriber({ id: subId, userId: ctx.user.id, send }, async () => [
+        ctx.orgId,
+      ]);
       try {
         // A read.
         const read = await app.request(`/api/notifications/${id}`, { headers: authHeaders(ctx) });

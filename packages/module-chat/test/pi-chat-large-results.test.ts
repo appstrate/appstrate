@@ -28,6 +28,7 @@ import {
 } from "@appstrate/ui/transcript/tool-result";
 import { stubPlatformMcp } from "./pi-turn.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
+import { TURN } from "./turn-fixture.ts";
 
 interface ToolResult {
   content: Array<{ type: string; text?: string }>;
@@ -93,11 +94,13 @@ async function turnTools(
     organization: inertTurnSpaces([{ id: "spc_a", name: "A", role: "admin", permissions: [] }]),
     fileDelivery: { image: false, pdf: false },
     signal: new AbortController().signal,
-    turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0 },
+    turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0, turn: TURN },
     largeResults,
   });
   const registered: RegisteredTool[] = [];
-  const pi = { registerTool: (tool: RegisteredTool) => registered.push(tool) } as ExtensionAPI;
+  const pi = {
+    registerTool: (tool: RegisteredTool) => registered.push(tool),
+  } as unknown as ExtensionAPI;
   for (const factory of built.extensionFactories) factory(pi);
   return {
     tool: (name: string) => registered.find((tool) => tool.name === name)!,

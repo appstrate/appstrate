@@ -72,8 +72,8 @@ export function buildOutputExtension(
 ): ExtensionFactory {
   // Compiled through the ONE shared Ajv2020 instance and its cache
   // (`@appstrate/core/schema-validation`), the instance the server's
-  // `validateOutput` uses on the same `output.schema`: both sides of the
-  // container boundary give the same verdict (2020-12 keywords, formats).
+  // `validateOutput` uses on the same `output.schema`: the tool and the
+  // finalize give the same verdict (2020-12 keywords, formats).
   //
   // A schema that cannot compile refuses every call: the server's
   // `compileCached` throws on it too, so refusing here changes the failure's

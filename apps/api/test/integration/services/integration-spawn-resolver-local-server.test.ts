@@ -140,7 +140,7 @@ describe("resolveIntegrationSpawns — inline local server", () => {
     }
   });
 
-  it("drops a local integration the run froze no version for", async () => {
+  it("drops an integration the run froze no version for", async () => {
     await seed(ctx);
 
     const { specs, dropped } = await resolveIntegrationSpawns({
@@ -152,7 +152,7 @@ describe("resolveIntegrationSpawns — inline local server", () => {
     });
 
     expect(specs).toHaveLength(0);
-    expect(dropped).toMatchObject([{ integrationId: INTEG, reason: "local_server_not_runnable" }]);
+    expect(dropped).toMatchObject([{ integrationId: INTEG, reason: "not_found" }]);
   });
 
   it("merges the server's literal mcp_config.env into spawnEnv, delivery.env winning", async () => {

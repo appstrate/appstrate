@@ -978,8 +978,22 @@
     {
       "idx": 139,
       "version": "7",
-      "when": 1797886214211,
-      "tag": "0139_refuse_broader_connections",
+      "when": 1797885919028,
+      "tag": "0139_run_stall_sweep_active_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "7",
+      "when": 1797886876057,
+      "tag": "0140_drop_retired_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "7",
+      "when": 1797893204013,
+      "tag": "0141_refuse_broader_connections",
       "breakpoints": true
     }
   ]

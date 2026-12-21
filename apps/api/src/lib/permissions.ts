@@ -228,7 +228,7 @@ const SPACE_PRESET_PERMISSIONS: Record<SpaceRolePreset, ReadonlySet<SpaceLevelPe
 
 /**
  * Core exceptions to "`R:a` needs `R:read`" ({@link readGrantsFor}); the first
- * read is the canonical one (the editor ticks it, `0020` adds it).
+ * read is the canonical one (the editor ticks it).
  */
 const READ_REQUIREMENT_OVERRIDES: Partial<
   Record<SpaceLevelPermission, readonly SpaceLevelPermission[]>

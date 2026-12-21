@@ -5,7 +5,7 @@
  *
  * Trigger: `POST /api/agents/:scope/:name/run` returns `201` + the bare
  * created run resource (same shape as `GET /runs/:id` — we read its `id`)
- * and the platform spawns a Pi container (same path as the dashboard
+ * and the platform starts the run (same path as the dashboard
  * "Run" button). The CLI then polls `GET /api/runs/:id` until the run is
  * terminal, and reconciles the final RunResult/error/cost from that record.
  *

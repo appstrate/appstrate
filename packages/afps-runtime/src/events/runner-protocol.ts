@@ -13,9 +13,8 @@
  * every change to that protocol a platform of the previous version would
  * misread, in the same commit as the change: both sides read this constant.
  *
- * Runs the platform executes itself are bound by the image version contract
- * instead (the platform, `PI_IMAGE` and `SIDECAR_IMAGE` checked at boot); their
- * runner sends the header too, it costs nothing.
+ * A run the platform hosts never sends it: its loop hands its events to the
+ * ingestion in-process.
  *
  * Version `2`: a run reports its transcript as `appstrate.transcript.entry` events, one settled
  * entry each, and its usage as `appstrate.metric`.

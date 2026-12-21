@@ -5,13 +5,11 @@ export interface RunResultsStateInput {
   output: Record<string, unknown> | null;
   expectedDocumentCount: number;
   loadedDocumentCount: number;
-  documentsLoading: boolean;
-  documentsError: boolean;
   hasRunMemory: boolean;
   hasPrimaryDocument: boolean;
 }
 
-/** Keep "no results" distinct from "results could not be loaded". */
+/** What a run left. A failed or loading file list is the view's to say: only counts and rows are read here. */
 export function classifyRunResults(input: RunResultsStateInput) {
   const hasStructuredOutput = !!input.output && Object.keys(input.output).length > 0;
   const shouldRenderDocuments =

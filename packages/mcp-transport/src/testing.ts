@@ -11,9 +11,12 @@
  * The modern handler is written from the specification, not from the client SDK, so a test
  * against it checks the client's wire behaviour rather than the SDK agreeing with itself; so is
  * {@link modernMcpRequestInit}, the request a test sends a server of its own on that revision.
+ *
+ * {@link createInProcessPair} and {@link inProcessTransport} connect this package's own server
+ * in memory, without HTTP.
  */
 
-import { InMemoryTransport } from "@modelcontextprotocol/client";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import {
   WebStandardStreamableHTTPServerTransport,
   type Implementation,
@@ -300,6 +303,40 @@ export function modernMcpRequestInit(
         },
       },
     }),
+  };
+}
+
+const DEFAULT_SERVER_INFO: Implementation = {
+  name: "appstrate-mcp-server",
+  version: "0.0.0",
+};
+
+/** A client connected to an in-process server over a linked in-memory transport. */
+export interface InProcessMcpPair {
+  client: Client;
+  /** Closes both ends. Idempotent. */
+  close(): Promise<void>;
+}
+
+/** The package's server for `tools`, in-process, with a v2 SDK client connected on `initialize`. */
+export async function createInProcessPair(
+  tools: ReadonlyArray<AppstrateToolDefinition>,
+  options: {
+    serverInfo?: Implementation;
+    clientInfo?: Implementation;
+  } & McpServerOptions = {},
+): Promise<InProcessMcpPair> {
+  const { serverInfo, clientInfo, ...providers } = options;
+  const server = createServer(tools, serverInfo ?? DEFAULT_SERVER_INFO, providers);
+  const client = new Client(clientInfo ?? { name: "appstrate-mcp-client", version: "0.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  return {
+    client,
+    async close() {
+      await client.close();
+      await server.close();
+    },
   };
 }
 

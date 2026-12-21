@@ -172,7 +172,7 @@ describe("the origin space of a new conversation", () => {
     const skills = { skillDiscovery: false, pinnedSkills: ["@acme/a", "@acme/tone"] };
     const keys = (body: object) => Object.keys(body).filter((key) => /skill|pins/.test(key));
     expect(keys(turnBody({ ...base, creation: undefined, skills }))).toEqual([]);
-    const creation = { spaceId: "spc_a", restricted: false };
+    const creation = { spaceId: "spc_a" };
     expect(keys(turnBody({ ...base, creation, skills: undefined }))).toEqual([]);
     expect(
       turnBody({ ...base, creation, skills: { skillDiscovery: true, pinnedSkills: [] } }),

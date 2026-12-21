@@ -55,6 +55,7 @@ import {
   type FileAccess,
 } from "../services/files.ts";
 import { parseListFilesQuery } from "../lib/list-query.ts";
+import { setCursorLinkHeader } from "../lib/pagination-link.ts";
 import {
   verifyPreviewToken,
   buildPreviewCsp,
@@ -67,14 +68,14 @@ import {
 /** The gallery list over `grants`: `GET /api/files` and `GET /api/orgs/{orgId}/files`. */
 export async function respondFileList(c: Context<AppEnv>, orgId: string, grants: SpaceGrant[]) {
   const filters = parseListFilesQuery(c);
-  return c.json(
-    await listFilesForActor(orgId, grants, getActor(c), filters, {
-      ...fileLifecycleCeiling(c),
-      // Only a run's inputs leave the listed spaces; every other row is in `grants`, which then
-      // decides its capabilities as the request's reach would.
-      fileAccess: filters.runId ? await requestFileAccess(c) : { grants },
-    }),
-  );
+  const page = await listFilesForActor(orgId, grants, getActor(c), filters, {
+    ...fileLifecycleCeiling(c),
+    // Only a run's inputs leave the listed spaces; every other row is in `grants`, which then
+    // decides its capabilities as the request's reach would.
+    fileAccess: filters.runId ? await requestFileAccess(c) : { grants },
+  });
+  setCursorLinkHeader({ c, hasMore: page.hasMore, lastId: page.data.at(-1)?.id });
+  return c.json(page);
 }
 
 /**

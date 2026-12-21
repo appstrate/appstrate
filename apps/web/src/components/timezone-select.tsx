@@ -10,6 +10,7 @@ export function TimezoneSelect({
   value,
   onChange,
 }: {
+  /** Handed down by the `FormItem` around it: the label names the trigger. */
   id?: string;
   value: string;
   onChange: (timezone: string) => void;

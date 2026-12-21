@@ -2,7 +2,7 @@
 
 /**
  * Script `0075` on a database the boot migrator built to the release's head, which still holds the
- * proxy selection (the release drops nothing; the follow-up release does): the boot refuses while
+ * proxy selection (the script drops nothing): the boot refuses while
  * anything of `RETIRED_RUN_PROXY_SELECTION` is stored, naming the script; the dry run lists every
  * selection, grant and audit url without a URL or a credential and writes nothing; `--apply`
  * clears exactly those, leaves every other setting, input, schedule, scope, audit event and run as
@@ -39,7 +39,7 @@ const REPO_ROOT = resolve(import.meta.dir, "../..");
 const SCRIPT_PATH = "scripts/migration/0075-retire-run-proxy-selection.ts";
 const SCRIPT = resolve(REPO_ROOT, SCRIPT_PATH);
 const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.script === SCRIPT_PATH)!;
-/** What the follow-up release drops, as `information_schema` lists it: all still there. */
+/** The table and columns dropped with the script, as `information_schema` lists them: all still there. */
 const RETIRED_SCHEMA = `SELECT table_name || '.' || column_name AS c FROM information_schema.columns
   WHERE table_schema = 'public' AND (table_name = 'org_proxies'
     OR (table_name, column_name) IN (('organizations', 'default_proxy_id'),

@@ -24,20 +24,12 @@ function asStringArray(v: unknown): string[] {
 
 export type SourceKind = "remote" | "local" | "none";
 
-/**
- * AFPS §7.1's transport enum. A union (not `string`) because `setSource` writes it straight into
- * `source.remote.transport`. Absent resolves to `"streamable-http"`, the initial selection when
- * authoring; a stored manifest cannot carry another value (re-parsed against the schema).
- */
-type RemoteTransport = "streamable-http" | "sse";
-
 /** AFPS `source.server.type`: how the integration's own MCP server is started. */
 export const LOCAL_SERVER_TYPES = ["node", "python", "binary", "uv"] as const;
 
 export interface SourceState {
   kind: SourceKind;
   remoteUrl: string;
-  remoteTransport: RemoteTransport;
   /**
    * The local run declaration (`source.server`); `mcp_config.env` and `tools` are not surfaced here,
    * only preserved. `serverType` is the stored string as is, a value this form does not list
@@ -58,7 +50,6 @@ export function getSource(manifest: Rec): SourceState {
   return {
     kind: kind === "local" || kind === "none" ? kind : "remote",
     remoteUrl: typeof remote.url === "string" ? remote.url : "",
-    remoteTransport: remote.transport === "sse" ? "sse" : "streamable-http",
     // A server not declared yet starts as node; a declared type is never second-guessed.
     serverType: typeof server.type === "string" ? server.type : "node",
     entryPoint: typeof server.entry_point === "string" ? server.entry_point : "",
@@ -103,7 +94,7 @@ export function setSource(manifest: Rec, s: SourceState): Rec {
   const base = asRec(manifest.source);
   const source: Rec = { ...base, kind: s.kind };
   if (s.kind === "remote") {
-    source.remote = { ...asRec(base.remote), url: s.remoteUrl, transport: s.remoteTransport };
+    source.remote = { ...asRec(base.remote), url: s.remoteUrl, transport: "streamable-http" };
     delete source.server;
   } else if (s.kind === "local") {
     // Merge onto the stored declaration: `mcp_config.env`, `platform_overrides`, `tools` and any

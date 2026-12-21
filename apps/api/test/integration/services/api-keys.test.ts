@@ -89,12 +89,12 @@ describe("api-keys service", () => {
       expect(isWellFormedApiKey(tampered)).toBe(false);
     });
 
-    it("rejects a wrong length, a foreign alphabet and the retired prefix", () => {
+    it("rejects a wrong length, a foreign alphabet and another prefix", () => {
       const key = generateApiKey();
 
       expect(isWellFormedApiKey(key.slice(0, -1))).toBe(false);
       expect(isWellFormedApiKey(key.replace(/.$/, "-"))).toBe(false);
-      expect(isWellFormedApiKey(`ask_${"0".repeat(48)}`)).toBe(false);
+      expect(isWellFormedApiKey(key.replace(/^apst_/, "nope_"))).toBe(false);
     });
   });
 

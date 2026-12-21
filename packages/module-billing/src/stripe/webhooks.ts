@@ -426,12 +426,12 @@ async function processEvent(
       afterCommit.push(() => syncOrgStorageEntitlement(orgId));
 
       afterCommit.push(() =>
-        sendBillingEmail(orgId, "subscription-confirmed", {
+        sendBillingEmailToBillingPage(orgId, "subscription-confirmed", (billingUrl) => ({
           planName: plan.name,
           price: plan.monthlyPrice,
           periodEnd: (subscriptionPeriodEnd(checkoutSubscription) ?? new Date()).toISOString(),
-          locale: "fr",
-        }),
+          billingUrl,
+        })),
       );
       break;
     }
@@ -603,7 +603,6 @@ async function processEvent(
           amount: amountPaid,
           invoiceUrl: invoice.hosted_invoice_url ?? null,
           periodEnd: (subscriptionPeriodEnd(subscription) ?? new Date()).toISOString(),
-          locale: "fr",
         }),
       );
       break;
@@ -688,7 +687,6 @@ async function processEvent(
           sendBillingEmail(orgId, "cancellation-confirmed", {
             planName: historicalPlan?.name ?? subMetadata.planId,
             accessUntil,
-            locale: "fr",
           }),
         );
       }
@@ -705,13 +703,13 @@ async function processEvent(
 
         if (oldPlan && oldPlan.id !== historicalPlan.id) {
           afterCommit.push(() =>
-            sendBillingEmail(orgId, "plan-changed", {
+            sendBillingEmailToBillingPage(orgId, "plan-changed", (billingUrl) => ({
               oldPlanName: oldPlan.name,
               newPlanName: historicalPlan.name,
               newPrice: historicalPlan.monthlyPrice,
               effectiveDate: accessUntil,
-              locale: "fr",
-            }),
+              billingUrl,
+            })),
           );
         }
       }
@@ -771,7 +769,6 @@ async function processEvent(
       afterCommit.push(() =>
         sendBillingEmailToBillingPage(orgId, "subscription-expired", (resubscribeUrl) => ({
           resubscribeUrl,
-          locale: "fr",
         })),
       );
       break;
@@ -824,7 +821,6 @@ async function processEvent(
               amount: amountDue,
               attemptNumber: attemptCount,
               updateUrl,
-              locale: "fr",
             })),
           );
         }
@@ -859,7 +855,6 @@ async function processEvent(
               cardLast4: source.last4,
               expiryMonth: `${String(source.exp_month).padStart(2, "0")}/${String(source.exp_year).slice(-2)}`,
               updateUrl,
-              locale: "fr",
             })),
           );
         }

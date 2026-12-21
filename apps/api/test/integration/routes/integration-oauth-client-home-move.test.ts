@@ -35,7 +35,7 @@ import {
   seedSpacePackage,
   spaceClientChoice,
 } from "../../helpers/seed.ts";
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import { chosenSpaceIds as chosenOf } from "../../helpers/connection-shares.ts";

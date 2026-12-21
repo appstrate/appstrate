@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What a remote MCP server URL says about the integration it would back: its
- * transport, its auth (an unauthenticated MCP connect, in whichever protocol era
+ * What a remote MCP server URL says about the integration it would back: whether
+ * it answers over Streamable HTTP, its auth (an unauthenticated MCP connect, in whichever protocol era
  * the server speaks, then RFC 9728 → RFC 8414) and its identity (`server/discover`
  * or `initialize`, when the server answers either without a credential), as a
  * manifest proposal the editor merges. Persists nothing.
@@ -25,7 +25,6 @@ import { isIconImage } from "@appstrate/core/appearance";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { CONNECTION_META_KEY, OAUTH_META_KEY, scopeTokenSchema } from "@appstrate/core/integration";
 import { toSlug } from "@appstrate/core/naming";
-import { parseSseFrames } from "@appstrate/core/sse";
 import { ApiError, badGateway, invalidRequest } from "../lib/errors.ts";
 import {
   checkEgressUrl,
@@ -35,7 +34,7 @@ import {
   isBlockedEgressUrl,
 } from "../lib/egress-host-guard.ts";
 import type { GuardedFetchResult } from "@appstrate/afps-shared/guarded-fetch";
-import { readBodyPrefix, readBodyUnder } from "../lib/capped-body.ts";
+import { readBodyUnder } from "../lib/capped-body.ts";
 import { logger } from "../lib/logger.ts";
 import {
   presentsClientMetadataDocument,
@@ -44,7 +43,6 @@ import {
 import { fetchServerIcon, siteIconFetch } from "./integration-icon.ts";
 
 type Provenance = "detected" | "guessed";
-type Transport = "streamable-http" | "sse";
 
 export interface RemoteIntegrationProposal {
   manifest: Record<string, unknown>;
@@ -60,8 +58,6 @@ const PROBE_TIMEOUT_MS = 10_000;
 const DISCOVERY_TIMEOUT_MS = 25_000;
 /** An open server's metadata lookup (RFC 9728 + RFC 8414): an optional answer holds the proposal less. */
 const OPEN_SERVER_AUTH_TIMEOUT_MS = 8_000;
-/** The SSE fallback reads the head of a stream that may never end. */
-const PROBE_BODY_MAX_BYTES = 64 * 1024;
 /** One MCP answer of the probe (`server/discover`, `initialize`, a first `tools/list` page). */
 const PROBE_EXCHANGE_MAX_BYTES = 1024 * 1024;
 
@@ -70,8 +66,7 @@ const PROBE_EXCHANGE_MAX_BYTES = 1024 * 1024;
  * without (`challenge` undefined) serves MCP openly.
  */
 interface ProbedServer {
-  transport: Transport;
-  /** Whether the transport was seen answering, rather than guessed from the URL. */
+  /** Whether Streamable HTTP was seen answering, rather than assumed behind a challenge. */
   transportDetected: boolean;
   challenge: BearerChallenge | undefined;
   /** What the server says it is, when it answered `server/discover` or `initialize` openly. */
@@ -114,8 +109,8 @@ export async function discoverRemoteIntegration(
       { ...init, signal: init.signal ? AbortSignal.any([init.signal, deadline]) : deadline },
       deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {},
     );
-  const { challenge, endpoint, ...server } = await probeServer(url, fetchImpl, probeFetch);
-  const uriBound = credentialBound(endpoint, server.transport);
+  const { challenge, endpoint, ...server } = await probeServer(url, probeFetch);
+  const uriBound = credentialBound(endpoint);
   const [auth, iconSource] = await Promise.all([
     // AFPS §7.2: an open server without RFC 9728 metadata for its URL declares no auths.
     challenge === undefined
@@ -141,7 +136,7 @@ export async function discoverRemoteIntegration(
   const manifest: Record<string, unknown> = {
     display_name: detectedName || identity.display_name || hostDisplayName(url),
     name: `@${input.orgSlug}/${toSlug(hostDisplayName(url))}`,
-    source: { kind: "remote", remote: { url: endpoint, transport: server.transport } },
+    source: { kind: "remote", remote: { url: endpoint, transport: "streamable-http" } },
     ...(auth
       ? {
           auths: { [auth.key]: auth.auth },
@@ -192,23 +187,16 @@ const AUTHENTICATION_FROM_METADATA = {
  * first (MCP 2026-07-28), the legacy `initialize` when the server gives no modern evidence. A
  * Bearer challenge on the way is a server wanting a credential. A server answering the connect
  * openly is read (its identity), then asked for its tools: a challenge there still makes it a
- * protected server, an answer an open one. A 404/405 to every POST falls back to the SSE
- * transport's GET, as the spec's backward compatibility asks.
+ * protected server, an answer an open one. A server speaking only the SSE transport refuses the
+ * POSTs: it is refused as one the platform cannot open.
  */
-async function probeServer(
-  url: string,
-  fetchImpl: typeof fetch,
-  probeFetch: ProbeFetch,
-): Promise<ProbedServer> {
+async function probeServer(url: string, probeFetch: ProbeFetch): Promise<ProbedServer> {
   const seen: ProbeObservation = {};
   const observed = observingFetch(url, probeFetch, seen);
   const endpoint = () =>
     seen.finalUrl !== undefined && new URL(seen.finalUrl).origin === new URL(url).origin
       ? seen.finalUrl
       : canonicalUrl(url)!;
-  // A server refusing before it answers says nothing of its transport.
-  const guessed = (): Transport =>
-    new URL(url).pathname.endsWith("/sse") ? "sse" : "streamable-http";
 
   let client;
   try {
@@ -216,7 +204,6 @@ async function probeServer(
   } catch (err) {
     if (seen.challenge !== undefined) {
       return {
-        transport: guessed(),
         transportDetected: false,
         challenge: seen.challenge,
         identity: undefined,
@@ -227,7 +214,6 @@ async function probeServer(
     // A handshake answer past the probe's bound could not be read: no verdict on the server.
     if (seen.oversized) throw unreachable(url, err);
     const status = httpStatusOf(err) ?? seen.status;
-    if (status === 404 || status === 405) return probeSse(url, fetchImpl);
     // A server that could not answer (the probe, then `initialize`): not a verdict on it.
     if (status !== undefined && isRetryableHttpStatus(status)) throw unreachable(url, err);
     throw notAnMcpServer(url);
@@ -241,7 +227,6 @@ async function probeServer(
     });
     if (seen.challenge !== undefined) {
       return {
-        transport: "streamable-http",
         transportDetected: true,
         challenge: seen.challenge,
         identity,
@@ -257,7 +242,6 @@ async function probeServer(
     // It listed its tools — or answered the ask, if past the probe's bound or with a JSON-RPC
     // error — without a credential: an open server.
     return {
-      transport: "streamable-http",
       transportDetected: true,
       challenge: undefined,
       identity,
@@ -320,43 +304,6 @@ function observingFetch(url: string, probeFetch: ProbeFetch, seen: ProbeObservat
   }) as typeof fetch;
 }
 
-/** The deprecated HTTP+SSE transport: a GET opening a stream whose first event names the endpoint. */
-async function probeSse(url: string, fetchImpl: typeof fetch): Promise<ProbedServer> {
-  const sse = await reach(url, fetchImpl, {
-    method: "GET",
-    headers: { Accept: "text/event-stream" },
-  });
-  const sseChallenge = bearerChallenge(sse);
-  if (sseChallenge !== undefined) {
-    await sse.body?.cancel();
-    return {
-      transport: "sse",
-      transportDetected: true,
-      challenge: sseChallenge,
-      identity: undefined,
-      endpoint: canonicalUrl(url)!,
-    };
-  }
-  if (sse.ok && sse.headers.get("content-type")?.includes("text/event-stream")) {
-    const isEndpoint = (text: string) =>
-      parseSseFrames(text, "").frames.some((frame) => frame.event === "endpoint");
-    const head = await readOrFail(url, () => readBodyPrefix(sse, PROBE_BODY_MAX_BYTES, isEndpoint));
-    if (isEndpoint(`${head}\n\n`)) {
-      return {
-        transport: "sse",
-        transportDetected: true,
-        challenge: undefined,
-        identity: undefined,
-        endpoint: canonicalUrl(url)!,
-      };
-    }
-  } else {
-    await sse.body?.cancel().catch(() => {});
-    if (isRetryableHttpStatus(sse.status)) throw unreachable(url, `HTTP ${sse.status}`);
-  }
-  throw notAnMcpServer(url);
-}
-
 /**
  * The manifest fields a server's self-reported `Implementation` fills: its display name, its
  * description, its website as the homepage (http(s) only). Self-reported, so only a proposal.
@@ -387,23 +334,6 @@ function bearerChallenge(res: Response): BearerChallenge | undefined {
   return challenge ? parseBearerChallenge(challenge) : undefined;
 }
 
-async function reach(url: string, fetchImpl: typeof fetch, init: RequestInit): Promise<Response> {
-  try {
-    return await fetchImpl(url, { ...init, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
-  } catch (err) {
-    throw unreachable(url, err);
-  }
-}
-
-/** A body read cut short (timeout, reset) is the server's fault, as a failed request is. */
-async function readOrFail<T>(url: string, read: () => Promise<T>): Promise<T> {
-  try {
-    return await read();
-  } catch (err) {
-    throw unreachable(url, err);
-  }
-}
-
 /** Logs and problem details name the origin only: a URL's path or query may carry a secret. */
 const originOf = (url: string) => new URL(url).origin;
 
@@ -418,7 +348,7 @@ const notAnMcpServer = (url: string) =>
     status: 422,
     code: "not_an_mcp_server",
     title: "Not an MCP Server",
-    detail: `The server at ${originOf(url)} did not answer as a Streamable HTTP or SSE MCP server.`,
+    detail: `The server at ${originOf(url)} did not answer as a Streamable HTTP MCP server. The SSE transport is not supported.`,
   });
 
 interface DiscoveredAuth {
@@ -440,13 +370,11 @@ const unreadableMetadata = (which: "protected_resource" | "authorization_server"
   );
 
 /**
- * Streamable HTTP keeps every exchange on its endpoint; SSE posts where the server says. A `*`
- * reads as a wildcard in `authorized_uris`, so an endpoint holding one keeps its origin too.
+ * Streamable HTTP keeps every exchange on its endpoint. A `*` reads as a wildcard in
+ * `authorized_uris`, so an endpoint holding one is bounded to its origin.
  */
-function credentialBound(endpoint: string, transport: Transport): string {
-  return transport === "streamable-http" && !endpoint.includes("*")
-    ? endpoint
-    : `${new URL(endpoint).origin}/**`;
+function credentialBound(endpoint: string): string {
+  return endpoint.includes("*") ? `${new URL(endpoint).origin}/**` : endpoint;
 }
 
 /**

@@ -11,8 +11,6 @@ import { commitRename } from "../lib/commit-rename";
 interface RenameProps {
   /** The current name: the field opens on it. */
   value: string;
-  /** Names the field; defaults to « Nom ». */
-  label?: string;
   placeholder?: string;
   /** Writes the new, trimmed name; a rejection keeps the modal open (the mutation's toast reports it). */
   onSave: (next: string) => void | Promise<void>;
@@ -24,7 +22,6 @@ interface RenameProps {
  */
 export function RenameBody({
   value,
-  label,
   placeholder,
   onSave,
   onCancel,
@@ -54,7 +51,7 @@ export function RenameBody({
 
   return (
     <FormBody onCancel={onCancel} onSubmit={(e) => void submit(e)} isPending={saving}>
-      <FormItem id={fieldId} label={label ?? t("rename.field")}>
+      <FormItem id={fieldId} label={t("rename.field")}>
         <Input
           autoFocus
           value={draft}

@@ -193,7 +193,7 @@ export function NotificationBell({ className }: { className?: string }) {
     hasNextPage,
     isFetchingNextPage,
     fetchNextPage,
-  } = useNotifications({ unread: true, limit: 50, spanning, enabled: open });
+  } = useNotifications({ spanning, enabled: open });
   const markAllRead = useMarkAllRead();
   const canReach = useCanReachInSpace();
   const unread = count ?? 0;

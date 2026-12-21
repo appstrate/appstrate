@@ -82,6 +82,7 @@ describe("late proxy rows — the cached spend of a settled run", () => {
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
+      getAccountLocale: async () => "fr",
       services: {} as never,
     });
   });
@@ -112,8 +113,12 @@ describe("late proxy rows — the cached spend of a settled run", () => {
       modelId: platform ? "sys-preset" : null,
       inferenceRoute: route.inferenceRoute,
       modelCost: platform ? RATES : null,
-      sinkSecretEncrypted: encrypt("l".repeat(43)),
-      sinkExpiresAt: new Date(Date.now() + 3600_000),
+      ...(platform
+        ? {}
+        : {
+            sinkSecretEncrypted: encrypt("l".repeat(43)),
+            sinkExpiresAt: new Date(Date.now() + 3600_000),
+          }),
       startedAt: new Date(),
     });
     return runId;

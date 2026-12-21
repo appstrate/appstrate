@@ -191,18 +191,11 @@ export function readApiCallSurfaces(
 }
 
 /**
- * The integration manifest `ref` resolves to in the bundle, unvalidated: its
- * `integration.json` (else `manifest.json`) file, else the package's parsed
- * manifest; `undefined` when the bundle does not carry the package.
+ * The integration manifest `ref` resolves to in the bundle, unvalidated;
+ * `undefined` when the bundle does not carry the package.
  */
 export function readIntegrationManifest(bundle: Bundle, ref: IntegrationRef): unknown {
-  const pkg = resolvePackageRef(bundle, ref);
-  if (!pkg) return undefined;
-  for (const candidate of ["integration.json", "manifest.json"] as const) {
-    const bytes = pkg.files.get(candidate);
-    if (bytes) return JSON.parse(new TextDecoder().decode(bytes));
-  }
-  return pkg.manifest;
+  return resolvePackageRef(bundle, ref)?.manifest;
 }
 
 function projectApiCallMetas(name: string, parsed: unknown): ApiCallIntegrationMeta[] {
@@ -276,8 +269,8 @@ function resolvedApiCallTool(
   call: ApiCallFn,
   access?: ApiAccess,
 ): Tool {
-  const tool = makeApiCallTool(meta, call, {
-    toolName: apiCallToolName(meta),
+  const tool = makeApiCallTool(call, {
+    name: apiCallToolName(meta),
     description:
       `Make an authenticated request through the "${meta.name}" integration's ` +
       "credential-injecting proxy. Supply method, target URL, optional headers/body, " +

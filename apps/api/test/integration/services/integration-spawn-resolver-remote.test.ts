@@ -3,9 +3,9 @@
 /**
  * Spawn resolver — `source.kind: "remote"` (Phase 7 Streamable HTTP MCP) and
  * the source-discriminant error guards. A remote integration sets the spec's
- * `sourceKind: "remote"`, emits a server spec of `{ url, transport }` (no
+ * `sourceKind: "remote"`, emits a server spec of `{ url }` (no
  * `type` sentinel — dispatch keys on `sourceKind`), and deliberately drops
- * `httpDeliveryAuths` (the run's loop injects the token directly, no MITM
+ * `httpDelivery` (the run's loop injects the token directly, no MITM
  * listener). A remote source missing its `source.remote` block yields no
  * spawn.
  */
@@ -99,7 +99,7 @@ describe("resolveIntegrationSpawns — remote source", () => {
     ctx = await createTestContext({ orgSlug: "orga" });
   });
 
-  it("emits sourceKind=remote with a { url, transport } server spec and drops httpDeliveryAuths", async () => {
+  it("emits sourceKind=remote with a { url } server spec and drops httpDelivery", async () => {
     await seed(true);
     const { specs } = await resolveIntegrationSpawns({
       spaceId: ctx.defaultSpaceId,
@@ -110,12 +110,37 @@ describe("resolveIntegrationSpawns — remote source", () => {
     expect(specs.length).toBe(1);
     const spec = specs[0]!;
     expect(spec.sourceKind).toBe("remote");
-    expect(spec.manifest.server).toEqual({
-      url: "https://mcp.example.com/mcp/v1",
-      transport: "streamable-http",
-    });
+    expect(spec.manifest.server).toEqual({ url: "https://mcp.example.com/mcp/v1" });
     // Remote HTTP MCP bypasses the per-integration MITM listener.
-    expect(spec.httpDeliveryAuths).toBeUndefined();
+    expect(spec.httpDelivery).toBeUndefined();
+  });
+
+  it("does not start a stored integration on the SSE transport, and says why", async () => {
+    const stored = manifest(true);
+    (stored.source as { remote: { transport: string } }).remote.transport = "sse";
+    await seedPackage({
+      id: INTEG,
+      orgId: ctx.orgId,
+      type: "integration",
+      source: "local",
+      draftManifest: stored,
+    });
+    await seedSpacePackage(ctx.defaultSpaceId, INTEG);
+    const { specs, dropped } = await resolveIntegrationSpawns({
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      agentManifest: agentManifest(),
+      // What the launch gate leaves an optional one: bound to none.
+      resolvedConnections: { [INTEG]: [] },
+    });
+    expect(specs).toEqual([]);
+    expect(dropped).toEqual([
+      {
+        integrationId: INTEG,
+        reason: "remote_source_invalid",
+        detail: "its server uses the SSE transport; only Streamable HTTP is supported",
+      },
+    ]);
   });
 
   it("yields no spawn when a remote source omits source.remote.url", async () => {
@@ -274,7 +299,7 @@ describe("resolveIntegrationSpawns — unauthenticated integration (AFPS §7.2)"
         manifest: {
           name: OPEN,
           version: "0.1.0",
-          server: { url: "https://mcp.example.com/open/mcp", transport: "streamable-http" },
+          server: { url: "https://mcp.example.com/open/mcp" },
         },
         spawnEnv: {},
         toolAllowlist: ["search"],
@@ -322,7 +347,7 @@ describe("resolveIntegrationSpawns — an optional connection served without a c
         manifest: {
           name: INTEG,
           version: "0.1.0",
-          server: { url: "https://mcp.example.com/mcp/v1", transport: "streamable-http" },
+          server: { url: "https://mcp.example.com/mcp/v1" },
         },
         spawnEnv: {},
         toolAllowlist: ["search"],
@@ -374,7 +399,7 @@ describe("resolveIntegrationSpawns — integration bound to the runtime", () => 
         manifest: {
           name: PLATFORM,
           version: "1.0.0",
-          server: { platformEndpoint: true, transport: "streamable-http" },
+          server: { platformEndpoint: true },
         },
         spawnEnv: {},
         toolAllowlist: ["log"],

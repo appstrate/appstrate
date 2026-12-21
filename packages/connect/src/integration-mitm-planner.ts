@@ -11,7 +11,7 @@
  * the operational listener applies verbatim. No I/O, no node/Bun APIs,
  * no globals — every branch is unit-testable.
  *
- * Returned action covers three orthogonal mutations:
+ * Returned action covers two orthogonal mutations:
  *
  *   1. **Strip** — header names (case-insensitive) the listener MUST
  *      remove from the inbound request before injecting. Defaults to
@@ -24,19 +24,12 @@
  *      on the upstream request. `null` when no auth matches (proposal
  *      §4.1.4 step 1 — forward without credentials, let upstream 401).
  *
- *   3. **Retry401** — boolean: when the upstream returns 401 on the
- *      first attempt and the matched auth is OAuth-shaped, the listener
- *      forces a credential refresh and retries once (§4.1.4 step 5).
- *      Pure planner cannot know if the refresh succeeded — it just
- *      tells the listener "this auth supports retry". The listener
- *      drives the refresh via the credential-resolver callback.
- *
  * What this module does NOT do:
- *   - Refresh OAuth tokens (planner has no network).
- *   - Resolve the manifest's `delivery.http` plan — the caller passes the
- *     payload's `auths[].delivery` decisions through {@link resolveHttpDelivery}
- *     and hands the {@link HttpDeliveryPlan} in as part of the
- *     {@link MitmRequestContext}. Keeps this file dependency-free.
+ *   - Refresh a credential or replay after a 401 (§4.1.4 step 5): the
+ *     listener does both, on the auth `matchedAuth` names.
+ *   - Resolve the manifest's `delivery.http` plan: the platform renders each
+ *     {@link HttpDeliveryPlan}, and the listener hands them in as part of the
+ *     {@link MitmRequestContext}.
  *   - Step-up auth via `WWW-Authenticate: Bearer scope="..."` — that
  *     belongs in `packages/mcp-transport` for the HTTP transport. The MITM
  *     listener does NOT step up because the spec only requires step-up
@@ -74,12 +67,10 @@ export interface MitmRequestContext {
   /** Case-preserving list of header names the caller supplied. */
   headerNames: readonly string[];
   /**
-   * Pre-computed delivery plans for each connected auth, keyed by
-   * `authKey`. The caller (the listener wire-up) builds this by calling
-   * {@link resolveHttpDelivery} on each `payload.auths[]` entry once and
-   * caching the result. Mid-call refresh (after a 401 retry) replaces
-   * the entry in place. Auths with no delivery plan (`null` from the
-   * resolver) are simply absent from this map.
+   * Delivery plans of the connected auths, keyed by `authKey`: the
+   * `deliveryPlans` of `IntegrationCredentialsWire`, or the plan of a login
+   * session. Read again after a refresh. An auth with nothing to inject is
+   * absent from this map.
    */
   deliveryPlans: Readonly<Record<string, HttpDeliveryPlan>>;
 }
@@ -129,7 +120,7 @@ function pickAuthForUrl(
  *   2. If no auth matched → strip nothing custom (the universal pair
  *      `Authorization` + `Proxy-Authorization` are still removed so the
  *      MCP server cannot smuggle a token the listener wouldn't recognise),
- *      inject nothing, do not retry.
+ *      inject nothing.
  *   3. If an auth matched → strip the universal pair PLUS the manifest
  *      `headerName`, EXCEPT each header the auth declared
  *      `allowServerOverride: true` for (currently a single flag covering

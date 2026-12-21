@@ -2,11 +2,8 @@
 
 /**
  * Bounded concurrency for the in-process Pi chat engine: the
- * counting gate (cap via CHAT_PI_MAX_CONCURRENCY, default 6), the 429 capacity
- * error, and the slot-release stream wrapper. The wrapper is the leak guard
- * — it must fire exactly once on every terminal path: normal completion,
- * downstream cancellation (client disconnected while the persistence drain
- * also stopped), and source error.
+ * counting gate (cap via CHAT_PI_MAX_CONCURRENCY, default 6) and the 429 capacity
+ * error.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -16,7 +13,6 @@ import {
   piChatConcurrencyStats,
   piChatMaxConcurrency,
   warnIfDefaultChatConcurrency,
-  releaseOnClose,
   resetPiChatConcurrencyStats,
   type PiChatSlot,
 } from "../src/pi-chat/concurrency.ts";
@@ -109,66 +105,6 @@ describe("chatCapacityError", () => {
     expect(err.code).toBe("chat_capacity");
     expect(err.retryAfter).toBe(5);
     expect(err.toProblemDetail("req_x")).toMatchObject({ retry_after: 5, request_id: "req_x" });
-  });
-});
-
-describe("releaseOnClose", () => {
-  it("passes chunks through and fires onClose once on normal completion", async () => {
-    let closed = 0;
-    const source = new ReadableStream<string>({
-      start(controller) {
-        controller.enqueue("a");
-        controller.enqueue("b");
-        controller.close();
-      },
-    });
-    const out: string[] = [];
-    const reader = releaseOnClose<string>(source, () => closed++).getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      out.push(value);
-    }
-    expect(out).toEqual(["a", "b"]);
-    expect(closed).toBe(1);
-  });
-
-  it("fires onClose when the downstream reader cancels mid-stream", async () => {
-    let closed = 0;
-    const source = new ReadableStream<string>({
-      pull(controller) {
-        controller.enqueue("chunk");
-      },
-    });
-    const reader = releaseOnClose<string>(source, () => closed++).getReader();
-    await reader.read();
-    await reader.cancel("client disconnected");
-    expect(closed).toBe(1);
-  });
-
-  it("fires onClose when the source errors mid-stream", async () => {
-    let closed = 0;
-    const source = new ReadableStream<string>({
-      start(controller) {
-        controller.error(new Error("upstream exploded"));
-      },
-    });
-    const reader = releaseOnClose<string>(source, () => closed++).getReader();
-    await expect(reader.read()).rejects.toThrow("upstream exploded");
-    expect(closed).toBe(1);
-  });
-
-  it("swallows an onClose that throws (never breaks the stream teardown)", async () => {
-    const source = new ReadableStream<string>({
-      start(controller) {
-        controller.close();
-      },
-    });
-    const reader = releaseOnClose<string>(source, () => {
-      throw new Error("release exploded");
-    }).getReader();
-    const { done } = await reader.read();
-    expect(done).toBe(true);
   });
 });
 

@@ -78,6 +78,11 @@ describe("billing platform email overrides", () => {
     });
   }
 
+  it("names the invited role as the dashboard does", () => {
+    expect(renderers.invitation!("fr").html).toContain(">Utilisateur standard</strong>");
+    expect(renderers.invitation!("en").html).toContain(">Standard user</strong>");
+  });
+
   it("states how long each expiring link stays valid", () => {
     expect(renderers.verification!("fr").html).toContain("Ce lien expire dans 1 heure.");
     expect(renderers["magic-link"]!("en").html).toContain("This link expires in 15 minutes.");

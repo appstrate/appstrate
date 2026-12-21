@@ -145,12 +145,7 @@ export function createEndUsersRouter() {
     const endUserId = c.req.param("id")!;
 
     const data = await readJsonBody(c, updateEndUserSchema);
-    const result = await updateEndUser(scope, endUserId, {
-      name: data.name ?? undefined,
-      email: data.email ?? undefined,
-      externalId: data.externalId ?? undefined,
-      metadata: data.metadata,
-    });
+    const result = await updateEndUser(scope, endUserId, data);
     await recordAuditFromContext(c, {
       action: "end_user.updated",
       resourceType: "end_user",

@@ -35,8 +35,13 @@ import {
 import { TEST_OAUTH_MODEL_ID, TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
-import { createOrgModel, listOrgModels } from "../../../src/services/org-models.ts";
+import { listOrgModels } from "../../../src/services/org-models.ts";
+import { createOrgModel } from "../../helpers/run-connection-fixtures.ts";
 import { recordChatUsage, resolveChatModel } from "../../../src/services/chat-platform-services.ts";
+import {
+  LLM_FIRST_RESPONSE_TIMEOUT_MS,
+  LLM_STREAM_IDLE_TIMEOUT_MS,
+} from "../../../src/services/llm-proxy/helpers.ts";
 import { logger } from "../../../src/lib/logger.ts";
 
 // `resolveChatModel` reads the system model registry; the HTTP harness initializes it at boot.
@@ -180,6 +185,31 @@ describe("resolveChatModel", () => {
         subscription: true,
         needsReconnection: true,
       });
+    });
+
+    it("hands the turn requests that read, renew and declare dead the stored credential", async () => {
+      let refusesRefresh = false;
+      const { presetId, credentialId } = await expiredSubscription(() =>
+        refusesRefresh
+          ? Response.json({ error: "invalid_grant" }, { status: 400 })
+          : Response.json({ access_token: "renewed", refresh_token: "r2", expires_in: 3_600 }),
+      );
+      const resolution = await resolveChatModel(ctx.orgId, presetId, ctx.user.id);
+      if (!resolution.subscription || !("requests" in resolution)) {
+        throw new Error("expected a subscription binding");
+      }
+      const { auth, bounds } = resolution.requests;
+      expect(await auth.current()).toBe("renewed");
+      expect(bounds).toEqual({
+        firstResponseMs: LLM_FIRST_RESPONSE_TIMEOUT_MS,
+        idleMs: LLM_STREAM_IDLE_TIMEOUT_MS,
+      });
+
+      refusesRefresh = true;
+      const refusal = await auth.renewed().catch((err: unknown) => err);
+      expect(auth.isDead(refusal)).toBe(true);
+      expect(await storedNeedsReconnection(credentialId)).toBe(true);
+      expect(String(refusal)).not.toContain("r2");
     });
 
     it("throws, and asks for no reconnect, when the token endpoint is down", async () => {

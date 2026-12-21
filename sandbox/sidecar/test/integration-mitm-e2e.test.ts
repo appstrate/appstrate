@@ -23,7 +23,8 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { planCaBundle, type HttpDeliveryPlan } from "@appstrate/connect";
+import type { HttpDeliveryPlan } from "@appstrate/connect";
+import { planCaBundle } from "@appstrate/connect/proxy-ca-planner";
 import { createOpensslCertGenerator } from "../ca-cert-openssl.ts";
 import { createCertMinter } from "../integration-cert-minter.ts";
 import {
@@ -62,9 +63,7 @@ describe("MITM listener — subprocess end-to-end", () => {
       const gen = createOpensslCertGenerator({ workDir });
       const bundle = await planCaBundle({
         runId: "e2e",
-        tmpfsRoot: workDir,
         generator: gen,
-        serverCommonName: "localhost",
         notAfterSeconds: 3600,
       });
 
@@ -114,7 +113,6 @@ describe("MITM listener — subprocess end-to-end", () => {
 
       const listener = createIntegrationMitmListener({
         journal: null,
-        caBundle: bundle,
         minter,
         credentials: creds,
         // `api.e2e.local` doesn't resolve in real DNS — stub the rebind-guard

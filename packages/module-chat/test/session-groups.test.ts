@@ -10,7 +10,16 @@ const at = (y: number, m: number, d: number, h = 0, min = 0) =>
   new Date(y, m - 1, d, h, min).toISOString();
 
 function row(id: string, updatedAt: string): SessionSummary {
-  return { id, title: id, generating: false, unread: false, updatedAt };
+  return {
+    id,
+    title: id,
+    generating: false,
+    unread: false,
+    updatedAt,
+    spaceId: null,
+    restricted: false,
+    space_ids: [],
+  };
 }
 
 describe("sessionGroupKey", () => {

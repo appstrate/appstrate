@@ -35,7 +35,8 @@ type AudienceRow = Pick<
 /** A team space as « Accès » names it; `member`: the reader belongs to it (a share needs it). */
 export type AudienceSpace = TeamSpace & { member: boolean };
 
-type SpaceVerb = "activate" | "share" | "deactivate" | "remove";
+/** What a tick writes. The switch has its own two (`SpaceSwitch`). */
+type SpaceVerb = "activate" | "share" | "remove";
 
 /**
  * What a space holds once saved. `awaitingMembers` is only this session's `share`: a standing
@@ -70,8 +71,6 @@ export type AudienceSpaceRow = AudienceSpace &
      * lands it on where the reader may activate).
      */
     joins: boolean;
-    /** A placement the reader may take away by unticking it, whatever its state. */
-    removable: boolean;
     /** The working space, marked « ici ». */
     here: boolean;
     /** The package's home: its owner space. */
@@ -128,7 +127,6 @@ function accessVerb(
 const AFTER_VERB: Record<SpaceVerb, SpaceAfter> = {
   activate: "active",
   share: "awaitingMembers",
-  deactivate: "off",
   remove: "absent",
 };
 
@@ -246,7 +244,6 @@ export function audiencePlan(
       refusal,
       write,
       joins,
-      removable,
       here: space.id === input.workingSpaceId,
       home: space.id === row.home_space_id,
       previous,
@@ -279,8 +276,8 @@ export function audiencePlan(
   // The switches of placements that stand (a system package's, the activation's), then the personal
   // space's own.
   const switches = rows.flatMap((entry) =>
-    !entry.joins && (entry.write === "activate" || entry.write === "deactivate")
-      ? [{ spaceId: entry.id, verb: entry.write }]
+    !entry.joins && entry.write === "activate"
+      ? [{ spaceId: entry.id, verb: "activate" as const }]
       : [],
   );
   // A personal space has no team row: it is switched on directly, when the package is placed there
@@ -345,7 +342,6 @@ export type AudiencePlan = ReturnType<typeof audiencePlan>;
  * Where the team spaces stand: the offer, else the spaces beyond the home ticked, else its home
  * alone.
  */
-
 export function packageMode(plan: Pick<AudiencePlan, "chosen" | "rows">): ReachMode {
   if (plan.chosen.all_team_spaces) return "all";
   return plan.rows.some((row) => !row.home && row.checked) ? "chosen" : "own";
@@ -353,7 +349,7 @@ export function packageMode(plan: Pick<AudiencePlan, "chosen" | "rows">): ReachM
 
 /**
  * The team spaces beyond the home « {home} uniquement » unticks once the team axis is off: each one
- * ticked that the reader may untick (a removal, a switch-off, a tick of this session undone).
+ * ticked that the reader may untick (a removal, a tick of this session undone).
  */
 export function homeOnlyUnticks(rows: readonly AudienceSpaceRow[]): string[] {
   return rows.filter((row) => !row.home && row.checked && row.verb).map((row) => row.id);

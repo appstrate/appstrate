@@ -12,22 +12,11 @@
 import type { ModelApiShape } from "@appstrate/core/sidecar-types";
 
 /**
- * Pi provider key an aliased model is bound to — canonical, naming no
- * vendor. {@link PROVIDER_BY_API} resolves `pi-messages` to it; not a built-in
- * pi provider id, so its credential goes in via `setPiRuntimeCredential`.
- */
-export const ALIAS_PI_PROVIDER_KEY = "appstrate";
-
-/**
- * `@earendil-works/pi-ai` build this package is pinned to, stamped onto
- * {@link PI_SDK_VERSION_HEADER}. A proxy for `pi-messages` compatibility, not a
- * protocol version.
+ * `@earendil-works/pi-ai` build this package is pinned to; the model catalog is
+ * built for it. Pinned against every manifest in the repo by
+ * `test/pi-sdk-version.test.ts`.
  */
 export const PI_SDK_VERSION = "1.10.0";
-/* Pinned against every manifest in the repo by `test/pi-sdk-version.test.ts`. */
-
-/** Pi session → the platform's LLM proxy only; never forwarded to a backing. */
-export const PI_SDK_VERSION_HEADER = "x-appstrate-pi-sdk";
 
 /**
  * Single source of truth for the api→provider translation: the CLI's local-run
@@ -35,7 +24,6 @@ export const PI_SDK_VERSION_HEADER = "x-appstrate-pi-sdk";
  * keeping its own copy.
  */
 export const PROVIDER_BY_API: Record<ModelApiShape, string> = {
-  "pi-messages": ALIAS_PI_PROVIDER_KEY,
   "anthropic-messages": "anthropic",
   "openai-completions": "openai",
   "openai-responses": "openai",

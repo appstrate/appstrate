@@ -18,15 +18,11 @@ import {
 const INTEGRATION = "/o/acme/s/spc_a/integrations/@acme/gmail";
 const SHEET = "/o/acme/packages/@acme/gmail";
 const url = (path: string) => new URL(path, "https://app.test");
-const definitionHref = (section: string, extra?: Record<string, string>) =>
-  sectionHref(SHEET, "definition", SECTION_PARAM, section, extra);
+const definitionHref = (section: string) =>
+  sectionHref(SHEET, "definition", SECTION_PARAM, section);
 
 const place = (search: URLSearchParams) =>
-  settingsEditorPlace(
-    search.get(SECTION_PARAM) ?? "identity",
-    search,
-    INTEGRATION_DEFINITION_SECTIONS,
-  );
+  settingsEditorPlace(search.get(SECTION_PARAM) ?? "identity", INTEGRATION_DEFINITION_SECTIONS);
 const leaves = (from: string, to: string) => leavesEditor(url(from), url(to), place);
 
 describe("integrationConfigurationHref", () => {
@@ -55,6 +51,6 @@ describe("leavesEditor on an integration's Définition", () => {
   });
 
   it("lets the raw manifest open over Identité", () => {
-    expect(leaves(identity, definitionHref("identity", { editManifest: "1" }))).toBe(false);
+    expect(leaves(identity, identity.replace("#", "&editManifest=1#"))).toBe(false);
   });
 });

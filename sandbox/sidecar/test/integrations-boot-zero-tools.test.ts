@@ -10,8 +10,8 @@
  * the runner advertises, so the integration "booted" with an empty surface,
  * warning into the run log only.
  *
- * The boot-level tests assert the boot report: `ok: false` + a `failed[]`
- * entry. `assertIntegrationExposesTools`, the gate itself, is pinned below them.
+ * The boot-level tests assert the `failed[]` entry. `assertIntegrationExposesTools`,
+ * the gate itself, is pinned below them.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -89,11 +89,9 @@ function boot(spec: IntegrationSpawnSpec, adapterId = ECHO_ADAPTER) {
 }
 
 describe("bootIntegrations — zero callable tools is a boot failure", () => {
-  it("fails the boot report when a declared integration exposes nothing", async () => {
+  it("fails a declared integration that exposes nothing", async () => {
     const result = await boot(zeroToolSpec());
     try {
-      expect(result.report.ok).toBe(false);
-      expect(result.report.declaredConnections).toBe(1);
       expect(result.spawned).toEqual([]);
       expect(result.failed).toHaveLength(1);
       expect(result.failed[0]!.integrationId).toBe(INTEGRATION_ID);
@@ -108,29 +106,12 @@ describe("bootIntegrations — zero callable tools is a boot failure", () => {
     }
   });
 
-  it("reports the failure on exactly one breadcrumb, with no 'ready' one", async () => {
-    const result = await boot(zeroToolSpec());
-    try {
-      const crumbs = result.report.breadcrumbs.filter((b) => b.message.includes(INTEGRATION_ID));
-      // The gate runs before the "ready" breadcrumb, so the failure path's
-      // `error` crumb is the only one, and it carries the full actionable
-      // sentence. Two crumbs would print the same sentence twice in the run log.
-      expect(crumbs).toHaveLength(1);
-      expect(crumbs[0]!.level).toBe("error");
-      expect(crumbs[0]!.message).toContain(`integrations_configuration["${INTEGRATION_ID}"].tools`);
-      expect(crumbs[0]!.data).toMatchObject({ kind: "local" });
-    } finally {
-      await result.shutdown();
-    }
-  });
-
   it("blames the integration, not the agent's tools key, under the wildcard", async () => {
     // Under `tools: "*"` the author already selected everything; pointing them
     // at `integrations_configuration[id].tools` would send them to fix the one
     // field that is already correct.
     const result = await boot(wildcardSpec(), EMPTY_ADAPTER);
     try {
-      expect(result.report.ok).toBe(false);
       expect(result.failed).toHaveLength(1);
       const error = result.failed[0]!.error;
       expect(error).toContain('tools: "*"');
@@ -142,10 +123,9 @@ describe("bootIntegrations — zero callable tools is a boot failure", () => {
     }
   });
 
-  it("still reports ok for a healthy integration (no regression)", async () => {
+  it("spawns a healthy integration", async () => {
     const result = await boot(healthySpec());
     try {
-      expect(result.report.ok).toBe(true);
       expect(result.failed).toEqual([]);
       expect(result.spawned).toHaveLength(1);
       expect(result.spawned[0]!.toolCount).toBe(1);

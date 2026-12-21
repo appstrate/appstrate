@@ -35,7 +35,7 @@ A space id is `spc_` followed by a UUID. Requests that act inside a space name i
 | Server-Sent Events | `?spaceId=` query parameter. See [Realtime](/features/realtime). |
 | CLI                | The space saved in the profile, or `APPSTRATE_SPACE_ID`.         |
 
-A browser session without a space header gets a `400`. A retired `app_` id is rejected with an explicit message. Being in the organization is not enough to enter a space: you also need a role in it.
+A browser session without a space header gets a `400`. Being in the organization is not enough to enter a space: you also need a role in it.
 
 ## Visibility and who gets in
 
@@ -84,7 +84,7 @@ curl -X PATCH https://your-instance/api/spaces/spc_... \
 
 - `name`: 1 to 100 characters, on a team space.
 - `settings.allowedRedirectDomains`: up to 20 domains allowed as OAuth redirect targets.
-- `icon` and `color` (Preview): the space's visual identity, shown in the organization switcher and the list of spaces (**Icon and colour** under **Workspace › General** in the Studio sidebar, with the space selected). `icon` is a Lucide icon (`lucide:<name>`) or an emoji (`emoji:<emoji>`), `color` is `neutral`, `transparent` (no tile colour), `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink` or `orange`, and `null` clears either. A personal space accepts neither (`409 personal_space_immutable`).
+- `icon` and `color`: the space's visual identity, shown in the organization switcher and the list of spaces (**Icon and colour** under **Workspace › General** in the Studio sidebar, with the space selected). `icon` is a Lucide icon (`lucide:<name>`) or an emoji (`emoji:<emoji>`), `color` is `neutral`, `transparent` (no tile colour), `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink` or `orange`, and `null` clears either. A personal space accepts neither (`409 personal_space_immutable`).
 - `visibility` and `default_role` are changed with `PATCH`. Setting a default role or opening a space requires that you hold every permission of that role.
 - API keys cannot create spaces, and a key only lists its own space.
 - `GET /api/spaces` lists the spaces you reach, each with your `role`, your effective `permissions` and `access` (`member` or `none`).

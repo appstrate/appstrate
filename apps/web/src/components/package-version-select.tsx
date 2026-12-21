@@ -20,9 +20,9 @@ const exactVersion = (version: string): SelectOption => ({ value: version, label
  * Bare version picker for any package — the rendering primitive shared by the
  * agent version field (schedule editor + run launcher) and the per-skill
  * dependency rows. It owns ONLY the shared knowledge: fetch the package's
- * published versions and render the non-yanked ones as `v{version}` options
+ * published versions and render them as `v{version}` options
  * (`toOption` for another shape, e.g. a dependency's caret range). A `value`
- * the list does not offer (a hand-typed pin, a yanked version) stays visible as
+ * the list does not offer (a hand-typed pin, a deleted version) stays visible as
  * its own option rather than being silently dropped.
  *
  * The *semantics* differ by context and stay with the caller, supplied as data
@@ -41,7 +41,6 @@ export function PackageVersionSelect({
   onChange,
   leadingOptions = NO_LEADING_OPTIONS,
   toOption = exactVersion,
-  disabled,
   className,
   "aria-label": ariaLabel,
 }: {
@@ -53,17 +52,13 @@ export function PackageVersionSelect({
   leadingOptions?: VersionLeadingOption[];
   /** How a published version is offered; the default is the exact version. */
   toOption?: (version: string) => SelectOption;
-  disabled?: boolean;
   /** On the trigger (and its loading skeleton). */
   className?: string;
   "aria-label"?: string;
 }) {
   const { data: versions, isLoading } = usePackageVersions(type, packageId, spaceId);
   if (isLoading) return <Skeleton className={cn("h-9 w-full", className)} />;
-  const options = [
-    ...leadingOptions,
-    ...(versions?.filter((v) => !v.yanked).map((v) => toOption(v.version)) ?? []),
-  ];
+  const options = [...leadingOptions, ...(versions?.map((v) => toOption(v.version)) ?? [])];
   if (value && !options.some((option) => option.value === value)) {
     options.unshift({ value, label: value });
   }
@@ -71,7 +66,6 @@ export function PackageVersionSelect({
     <OptionSelect
       value={value}
       onValueChange={onChange}
-      disabled={disabled}
       options={options}
       className={className}
       aria-label={ariaLabel}

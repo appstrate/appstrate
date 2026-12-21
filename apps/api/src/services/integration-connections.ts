@@ -2371,18 +2371,6 @@ export async function listUsableIntegrationsForActor(
   if (ids.length === 0) return [];
   const activations = await resolveIntegrationActivations(ids, scope.spaceId);
   const nameMap = new Map(pkgRows.map((p) => [p.id, getPackageDisplayName(p)]));
-  // The integration's own version, off the selected draft manifest: a caller pinning a
-  // `dependencies.integrations` range needs no guess.
-  const versionMap = new Map(
-    pkgRows.map((p) => {
-      const m = p.draftManifest as { version?: unknown } | null;
-      return [p.id, typeof m?.version === "string" ? m.version : undefined] as const;
-    }),
-  );
-  // AFPS §4.4 `default_tools`, off the same manifest: what an agent-builder inherits.
-  const defaultToolsMap = new Map(
-    pkgRows.map((p) => [p.id, readDefaultTools(p.draftManifest as IntegrationManifest)] as const),
-  );
 
   return ids.map((integrationId) => {
     const { own, shared, healthy, connections } = acc.get(integrationId)!;
@@ -2403,8 +2391,8 @@ export async function listUsableIntegrationsForActor(
       // What a run would bind: nothing of an inactive integration.
       ...(isActive
         ? {
-            version: versionMap.get(integrationId),
-            default_tools: defaultToolsMap.get(integrationId),
+            version: typeof governing?.version === "string" ? governing.version : undefined,
+            default_tools: governing ? readDefaultTools(governing) : undefined,
           }
         : {}),
       ...(healthy ? {} : { needs_reconnection: true as const }),

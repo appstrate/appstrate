@@ -7,13 +7,13 @@ author:
 
 - `@earendil-works/pi-ai`
 - `@earendil-works/pi-coding-agent`
+- `@earendil-works/pi-schema` (declared by `packages/runner-pi` alone)
 
-(plus their transitive siblings `@earendil-works/pi-agent-core`,
-`@earendil-works/pi-tui`).
+(plus their transitive siblings, `@earendil-works/pi-agent-core`,
+`@earendil-works/pi-tui` and the others of the root `overrides`).
 
 This document records why that risk is bounded today, the controls in place,
 and the concrete plan for substituting a forked/vendored SDK in an emergency.
-It is intended to double as the rationale for a future ADR.
 
 ## 1. Isolation wall — the coupling is shallow
 
@@ -37,12 +37,12 @@ system integration (`scripts/system-packages/integration-sandbox-1.0.2/server/in
 builds its terminal and file tools from `@earendil-works/pi-coding-agent`, and the
 guard below does not cover it.
 
-The platform's import surface, after this hardening, is **two barrel files**, `pi-model.ts` and `pi-payload.ts`:
+The platform's import surface is **two barrel files**, `pi-model.ts` and `pi-payload.ts`:
 
-| Package                | Barrel                             | Symbols consumed                                                                                                                                                                                                                                                                                                                                                       |
-| ---------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@appstrate/runner-pi` | `packages/runner-pi/src/pi-sdk.ts` | `unsafeSchema`, `InMemoryCredentialStore` (values), plus `createAgentSession`, `DefaultResourceLoader`, `SessionManager`, `SettingsManager` through the `loadPiCodingAgentSdk()` dynamic loader; `ExtensionAPI`, `ExtensionFactory`, `ModelRuntime`, `Api`, `KnownApi`, `Model`, `Transport`, `Message`, `AgentSessionEvent`, `AssistantMessageEvent`, `Usage` (types) |
-| `@appstrate/cli`       | `apps/cli/src/lib/pi-sdk.ts`       | `Api`, `Model` (types)                                                                                                                                                                                                                                                                                                                                                 |
+| Package                | Barrel                             | Symbols consumed                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@appstrate/runner-pi` | `packages/runner-pi/src/pi-sdk.ts` | `unsafeSchema`, `InMemoryCredentialStore`, `isContextOverflow`, `isRetryableAssistantError`, `completeSimple`, `createAssistantMessageEventStream` (values), plus the values of `pi-coding-agent` (`createAgentSession`, `SessionManager`, …) through the `loadPiCodingAgentSdk()` dynamic loader; `ExtensionAPI`, `ExtensionFactory`, `ModelRuntime`, `Api`, `KnownApi`, `Model`, `Transport`, `Message`, `AssistantMessage`, `AssistantMessageEvent`, `AgentSessionEvent`, `Usage` (types) |
+| `@appstrate/cli`       | `apps/cli/src/lib/pi-sdk.ts`       | `Api`, `Model` (types)                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 Every other module imports these symbols from its package-local barrel, never
 from the SDK directly — except `packages/runner-pi/src/pi-model.ts`, which imports
@@ -66,7 +66,7 @@ and the tests import it; nothing on the run path does.
 
 ### Exact version pin (no caret)
 
-Both packages are pinned to an **exact** version (no `^`) in every
+Every Pi package is pinned to an **exact** version (no `^`) in every
 `package.json` that declares them. **Never copy a version number out of this
 document** — read the live pin instead, or you will silently downgrade a
 single-vendor dependency:
@@ -75,17 +75,12 @@ single-vendor dependency:
 grep -rn '"@earendil-works/pi-' --include=package.json . | grep -v node_modules
 ```
 
-The six manifests carrying the pin: `package.json` (root), `apps/api`,
-`apps/cli`, `sandbox/sidecar`, `packages/runner-pi`
-(peer + dev), `packages/afps-runtime` (peer, optional). Combined with the
+The five manifests carrying the pin: `package.json` (root), `apps/api`,
+`apps/cli`, `packages/runner-pi` (peer + dev), `packages/afps-runtime` (peer,
+optional). Combined with the
 committed `bun.lock`
 (integrity hashes), this blocks **silent minor/patch bumps** of a single-author
 dependency — every version change is an explicit, reviewable diff.
-
-Peer-dependency ranges on the published `@appstrate/runner-pi` /
-`@appstrate/afps-runtime` are pinned exact for the same reason: external embedders
-get the same controlled version, and the fork-contingency below remains a
-one-line override for them too.
 
 ### Single swap point (barrel) + ESLint guard
 
@@ -162,9 +157,8 @@ abandonment) is the **drop-in fork**: one `overrides` line, no code change.
 
 ## 4. Fork-contingency plan (emergency substitution)
 
-> Out of scope for this change: we do **not** vendor `node_modules` or stand up a
-> registry mirror here. This section documents the concrete recipe so it can be
-> executed under pressure.
+> The repository does **not** vendor `node_modules` nor run a registry mirror.
+> This section is the recipe to execute under pressure.
 
 If the upstream package must be replaced (compromise, yank, abandonment), point
 the dependency tree at a controlled artifact using a Bun/npm **`overrides`** block
@@ -209,5 +203,4 @@ that is the only place the rest of the codebase touches the SDK.
 
 For a fully air-gapped posture (vendored tarball or registry mirror), pair option
 (c) with a committed `vendor/` artifact and verify its SHA against the original
-before committing. That work is deliberately deferred — this document is the
-playbook for when it becomes necessary.
+before committing.

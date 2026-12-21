@@ -42,11 +42,6 @@ A call that is refused logs `Target refused (SSRF)` with the host in the platfor
 
 ## Outbound proxy
 
-<Callout type="info" title="Preview">
-  `PROXY_URL` as the one route of every run, checked for `http://` at boot, is not yet in the latest
-  release, where an organization, an agent, a schedule or a run can still choose a proxy.
-</Callout>
-
 An instance has one outbound route for its runs: `PROXY_URL`, set by the operator. Unset, empty or blank means none. No organization, agent, schedule or run chooses another proxy or skips it.
 
 - **Format.** `http://[user:pass@]host[:port]` only, credentials percent-encoded. An `https://` or `socks5://` URL, port `0`, a path, a query or a fragment fails boot with an error that names the reason, never the value. The sidecar checks the same rule when it starts.
@@ -56,7 +51,7 @@ An instance has one outbound route for its runs: `PROXY_URL`, set by the operato
 - **Only a route.** `PROXY_URL` gives no right to leave: under `SANDBOX_EGRESS=closed` the sandbox sends nothing through it ([network policy](/features/sandbox-and-sidecar#network-policy)).
 - **Name resolution.** On the sandbox's traffic the proxy resolves the target names, not the sidecar, which still refuses a blocked IP literal or a name such as `localhost`. A name that resolves to an internal address is stopped only if the proxy refuses it: the proxy is the barrier for names on that path.
 - **What does not.** The egress of the other local runners (local MCP servers), remote MCP servers and model calls. `PROXY_URL` is not a firewall for the whole instance, and it does not govern the rest of the platform process (OAuth flows, webhooks, model calls and tests, credential-proxy calls outside a platform run, a remote runner's included): those `fetch` calls follow the standard `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables of the platform's own environment, if you set them.
-- **Failure.** A proxy that cannot be reached or times out fails the request it carried. Nothing is retried directly. A `407` from the proxy reaches the sandbox as `502`, and fails an `api_call` as a transport failure (`upstream_unreachable`) naming the proxy's host and port (Preview). Another error status refusing an HTTPS tunnel is relayed.
+- **Failure.** A proxy that cannot be reached or times out fails the request it carried. Nothing is retried directly. A `407` from the proxy reaches the sandbox as `502`, and fails an `api_call` as a transport failure (`upstream_unreachable`) naming the proxy's host and port. Another error status refusing an HTTPS tunnel is relayed.
 
 The paths it covers, with the code and tests behind each, are listed in [SIDECAR.md](https://github.com/appstrate/appstrate/blob/main/docs/architecture/SIDECAR.md#upstream-egress-proxy-proxy_url).
 
@@ -89,7 +84,7 @@ The platform, `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` change in lockstep. Deploy a
 The `docker` backend needs the Docker socket, and access to it is effectively root on the host. Harden around it:
 
 - Keep the socket owned by `root:docker` with mode `0660`, and run the platform container with the host's docker group (`group_add: ["${DOCKER_GID:-0}"]`, as the tier templates do).
-- The root `docker-compose.yml` ships a commented `appstrate-docker-proxy` service that filters Docker API verbs. Read its comment before enabling it: it narrows the reachable API surface but is not a security boundary, because container creation is itself a host-root primitive, and the platform needs a build whose Docker client can target a TCP `DOCKER_HOST`.
+- The root `docker-compose.yml` ships a commented `appstrate-docker-proxy` service that filters Docker API verbs. Read its comment before enabling it: it narrows the reachable API surface but is not a security boundary, because container creation is itself a host-root primitive, and the platform reaches it through `DOCKER_SOCKET=http://appstrate-docker-proxy:2375`.
 - For a stronger boundary, use a rootless or VM-isolated Docker daemon, or `SANDBOX_ADAPTER=firecracker` (early preview).
 
 Sandbox containers are siblings of the platform container, not children: there is no Docker-in-Docker.

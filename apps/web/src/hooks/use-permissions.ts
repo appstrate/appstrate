@@ -77,7 +77,7 @@ export function usePermissions() {
 }
 
 /**
- * The caller's standing in ONE named space (`maySetPackageActive`). Activation is judged in the
+ * The caller's standing in ONE named space (`mayActivatePackage`). Activation is judged in the
  * TARGET space and owning it is its own authorization — the working space cannot answer for another space. Works for a space the caller is not standing in; the server already unions the
  * org half into every row (`effectiveInSpace`). `undefined` (loading, no space, unreached) reads
  * as "not yet", never as a refusal.

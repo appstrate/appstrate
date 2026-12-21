@@ -59,10 +59,9 @@ type Subscriber = {
      * forwards a row when it belongs to this actor (own connection).
      * Cross-actor shared-connection invalidations rely on the consumer
      * refetching from the server, so we don't need the shared/owner
-     * tables here. Either `userId` or `endUserId` is set, never both.
+     * tables here.
      */
     userId?: string;
-    endUserId?: string;
     /**
      * Does the subscriber read every run of the streamed space? Without it the
      * run channels carry only the runs this principal launched. Required
@@ -171,21 +170,19 @@ function anyAccepts(channel: RealtimeChannel): boolean {
  * Run-read gate (RBAC spec §3.4), applied to every run channel.
  *
  * `readAll` is the whole space; without it a principal receives only the frames
- * of the runs it launched — `user_id` for a dashboard session or an API key,
- * `end_user_id` for an end-user. Strict: a frame whose actor column is NULL (an
- * end-user's run seen from a dashboard stream, or a row with no actor at all —
- * no live launch path writes one) reaches `readAll` subscribers alone.
+ * of the runs it launched (`user_id`). Strict: a frame whose `user_id` is NULL
+ * (an end-user's run, or a row with no actor at all — no live launch path
+ * writes one) reaches `readAll` subscribers alone.
  *
  * Closed by default: a subscriber that declares neither `readAll` nor an
  * identity to match the frame against is one this gate cannot place, so it
  * receives nothing. Every subscriber therefore says which of the two it is.
  */
 function readsRun(
-  reader: Pick<Subscriber["filter"], "readAll" | "userId" | "endUserId">,
+  reader: Pick<Subscriber["filter"], "readAll" | "userId">,
   raw: Record<string, unknown>,
 ): boolean {
   if (reader.readAll) return true;
-  if (reader.endUserId !== undefined) return raw.end_user_id === reader.endUserId;
   if (reader.userId !== undefined) return raw.user_id === reader.userId;
   return false;
 }
@@ -293,7 +290,6 @@ function receivesConnection(sub: Subscriber, data: ConnectionUpdate): boolean {
   // Actor filter: only fan out rows the subscriber owns; a subscription
   // without an actor is skipped rather than leaked to.
   if (sub.filter.userId !== undefined) return data.userId === sub.filter.userId;
-  if (sub.filter.endUserId !== undefined) return data.endUserId === sub.filter.endUserId;
   return false;
 }
 
@@ -702,16 +698,6 @@ export function realtimeReady(): boolean {
 
 export function addSubscriber(sub: Subscriber): void {
   subscribers.set(sub.id, sub);
-}
-
-/** Register a change feed whose memberships are already known. */
-export function addChangeSubscriber(sub: {
-  id: string;
-  userId: string;
-  orgIds: Iterable<string>;
-  send: (event: ChangeFeedEvent) => void;
-}): void {
-  changeSubscribers.set(sub.id, { ...sub, orgIds: new Set(sub.orgIds), loading: null, held: [] });
 }
 
 /**

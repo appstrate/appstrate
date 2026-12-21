@@ -19,12 +19,12 @@ const SHEET = "/o/acme/packages/@acme/worker";
 const AGENT = "/o/acme/s/spc_a/agents/@acme/worker";
 const origin = "https://app.test";
 const url = (path: string) => new URL(path, origin);
-const definitionHref = (section: string, extra?: Record<string, string>) =>
-  sectionHref(SHEET, "definition", SECTION_PARAM, section, extra);
+const definitionHref = (section: string) =>
+  sectionHref(SHEET, "definition", SECTION_PARAM, section);
 
 /** The sheet's resolution, for a reader who may edit the definition. */
 const place = (search: URLSearchParams) =>
-  settingsEditorPlace(search.get(SECTION_PARAM) ?? "general", search);
+  settingsEditorPlace(search.get(SECTION_PARAM) ?? "general");
 
 const leaves = (from: string, to: string) => leavesEditor(url(from), url(to), place);
 
@@ -50,7 +50,7 @@ describe("leavesEditor on an agent's Définition", () => {
   });
 
   it("lets a modal open and close over the editor", () => {
-    const withModal = definitionHref("schema", { editManifest: "1" });
+    const withModal = definition.replace("#", "&editManifest=1#");
     expect(leaves(definition, withModal)).toBe(false);
     expect(leaves(withModal, definition)).toBe(false);
   });
@@ -63,8 +63,5 @@ describe("leavesEditor on an agent's Définition", () => {
 describe("agentConfigurationHref", () => {
   it("names the section under the Configuration tab, and nothing from the page left", () => {
     expect(agentConfigurationHref(AGENT, "model")).toBe(`${AGENT}?section=model#configuration`);
-    expect(agentConfigurationHref(AGENT, "inputs", { a: "b c" })).toBe(
-      `${AGENT}?section=inputs&a=b+c#configuration`,
-    );
   });
 });

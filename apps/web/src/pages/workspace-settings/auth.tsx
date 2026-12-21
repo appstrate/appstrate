@@ -19,7 +19,7 @@ export function WorkspaceSettingsAuthPage() {
 
   return (
     <Suspense fallback={<SpaceAuthSkeleton />}>
-      <SpaceAuthTab />
+      <SpaceAuthTab key={spaceId} />
     </Suspense>
   );
 }

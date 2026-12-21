@@ -7,9 +7,8 @@ import type {
   UsageRejection,
 } from "@appstrate/core/module";
 import { initBillingDb, migrateBillingDb, closeBillingDb, getBillingDb } from "./db.ts";
-import { initBillingRedis, getBillingRedis } from "./redis.ts";
 import { describeEnvIssues, getBillingEnv } from "./env.ts";
-import { getAppUrl, setAppUrl, setPlatformServices } from "./platform.ts";
+import { getAppUrl, getPlatformServices, setAppUrl, setPlatformServices } from "./platform.ts";
 import { setOrgQueries } from "./platform-org-queries.ts";
 import { checkQuota, QuotaExceededError } from "./billing/quota-check.ts";
 import { quoteUsage } from "./billing/usage-quote.ts";
@@ -118,16 +117,11 @@ const billingModule: AppstrateModule = {
     initBillingDb(databaseUrl);
     await migrateBillingDb(databaseUrl);
 
-    if (ctx.redisUrl) {
-      initBillingRedis(ctx.redisUrl);
-    }
-
-    // Initialize billing email transport. `getOrgName` is a required member of the workspace
-    // `ModuleInitContext`, so it is read directly — no fallback.
     initBillingEmail({
       sendMail: await ctx.getSendMail(),
       getRecipients: resolveBillingRecipients,
       getOrgName: ctx.getOrgName,
+      getLocale: ctx.getAccountLocale,
     });
 
     // Seed the billing cursor synchronously, BEFORE the sweeper starts and
@@ -154,7 +148,7 @@ const billingModule: AppstrateModule = {
   publicPaths: ["/api/billing/webhooks"],
 
   createRouter() {
-    return createBillingRoutes(getAppUrl());
+    return createBillingRoutes(getAppUrl(), getPlatformServices().http.rateLimit);
   },
 
   openApiPaths,
@@ -311,10 +305,6 @@ const billingModule: AppstrateModule = {
     // cleared FIRST so nothing new starts while we drain.
     stopBillingSweeper();
     await drainBillingSweeper();
-    const redis = getBillingRedis();
-    if (redis) {
-      await redis.quit();
-    }
     await closeBillingDb();
   },
 };

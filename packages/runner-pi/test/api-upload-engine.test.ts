@@ -28,11 +28,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import {
-  createInProcessPair,
-  wrapClient,
-  type AppstrateToolDefinition,
-} from "@appstrate/mcp-transport";
+import { wrapClient, type AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import {
   createApiUploadEngine,
   localFileReader,

@@ -15,8 +15,8 @@ import { API_META_KEY } from "./integration.ts";
  * Package dependency maps as declared in manifest.json (AFPS §4.1). Each
  * value is a bare semver range string — the maps declare which packages are
  * depended on and at what versions, nothing more. Per-integration agent
- * configuration lives in the top-level `integrations_configuration` map
- * ({@link IntegrationsConfiguration}, AFPS §4.4).
+ * configuration lives in the top-level `integrations_configuration` map (one
+ * {@link IntegrationConfiguration} per integration id, AFPS §4.4).
  */
 export interface Dependencies {
   skills?: Record<string, string>;
@@ -151,9 +151,6 @@ export interface IntegrationConfiguration {
   /** AFPS §4.4 — no run starts without a connection. Not the auth-level `_meta` `required`. */
   required?: boolean;
 }
-
-/** The agent manifest's `integrations_configuration` map (AFPS §4.4). */
-export type IntegrationsConfiguration = Record<string, IntegrationConfiguration>;
 
 // ─────────────────────────────────────────────
 // Dependency extraction from manifests

@@ -10,30 +10,20 @@ export function VersionBanners({
   activeUrl,
 }: {
   isHistorical: boolean;
-  versionDetail: { version: string; yanked?: boolean; yanked_reason?: string | null } | undefined;
+  versionDetail: { version: string } | undefined;
   activeUrl: string;
 }) {
   const { t } = useTranslation("agents");
   if (!isHistorical || !versionDetail) return null;
 
   return (
-    <>
-      {versionDetail.yanked && (
-        <Alert variant="warning" className="mb-3">
-          <AlertDescription>
-            {t("version.yanked")}
-            {versionDetail.yanked_reason ? ` — ${versionDetail.yanked_reason}` : ""}
-          </AlertDescription>
-        </Alert>
-      )}
-      <Alert className="mb-3">
-        <AlertDescription>
-          {t("version.viewingArchive", { version: versionDetail.version })}{" "}
-          <Link to={activeUrl} className="font-medium underline">
-            {t("version.goToActive")}
-          </Link>
-        </AlertDescription>
-      </Alert>
-    </>
+    <Alert className="mb-3">
+      <AlertDescription>
+        {t("version.viewingArchive", { version: versionDetail.version })}{" "}
+        <Link to={activeUrl} className="font-medium underline">
+          {t("version.goToActive")}
+        </Link>
+      </AlertDescription>
+    </Alert>
   );
 }

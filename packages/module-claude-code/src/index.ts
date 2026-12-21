@@ -27,8 +27,7 @@
  * request shape natively from the token, including the `oauth-2025-04-20` beta
  * header; the in-process token resolution (run and chat) only supplies the
  * bearer and adds or modifies no `anthropic-beta` header.
- * The provider declares no `oauthWireFormat`; the module's only `hooks`
- * entry is `validateCredential`, an OFFLINE check (no network) that confirms
+ * The provider's only `hooks` entry is `validateCredential`, an OFFLINE check (no network) that confirms
  * the bearer is well-formed and unexpired — its presence is what makes
  * credential validation offline. Model discovery neither probes nor persists:
  * `modelDiscovery: { mode: "static" }` makes the served set the provider's
@@ -96,19 +95,7 @@ const claudeCodeProvider: ModelProviderDefinition = {
   featured: true,
   oauth: {
     clientId: "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
-    authorizationUrl: "https://claude.ai/oauth/authorize",
-    tokenUrl: "https://platform.claude.com/v1/oauth/token",
     refreshUrl: "https://platform.claude.com/v1/oauth/token",
-    // Must match pi-ai's /authorize scopes (pinned by the pi-ai-oauth-parity test).
-    scopes: [
-      "org:create_api_key",
-      "user:profile",
-      "user:inference",
-      "user:sessions:claude_code",
-      "user:mcp_servers",
-      "user:file_upload",
-    ],
-    pkce: "S256",
   },
   // A model the plan does not serve (Pro/Max/Team differ) fails at first run.
   catalogProviderId: "anthropic",

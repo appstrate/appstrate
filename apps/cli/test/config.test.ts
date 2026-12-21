@@ -16,7 +16,6 @@ import {
   setProfile,
   updateProfile,
   deleteProfile,
-  listProfiles,
   resolveProfileName,
   resolveActiveProfileOrNull,
   syncSpaceIds,
@@ -227,7 +226,7 @@ describe("setProfile + getProfile + deleteProfile", () => {
     expect(ok).toBe(true);
     const config = await readConfig();
     expect(config.defaultProfile).toBe("b");
-    expect(await listProfiles()).toEqual(["b"]);
+    expect(Object.keys(config.profiles)).toEqual(["b"]);
   });
 
   it("deleteProfile falls back to 'default' when no profiles remain", async () => {
@@ -235,7 +234,7 @@ describe("setProfile + getProfile + deleteProfile", () => {
     await deleteProfile("only");
     const config = await readConfig();
     expect(config.defaultProfile).toBe("default");
-    expect(await listProfiles()).toEqual([]);
+    expect(config.profiles).toEqual({});
   });
 });
 
@@ -412,7 +411,7 @@ describe("sync space configuration validation", () => {
   it("lets logout remove the offending profile", async () => {
     const path = await withMalformedWorkProfile('"spc_active"');
     expect(await deleteProfile("work")).toBe(true);
-    expect(await listProfiles()).toEqual(["default"]);
+    expect(Object.keys((await readConfig()).profiles)).toEqual(["default"]);
     expect(await readFile(path, "utf8")).not.toContain("syncSpaces");
   });
 

@@ -19,10 +19,10 @@ import {
 import { assertHttpFieldValue } from "@appstrate/afps-shared/delivery-http";
 
 /**
- * Payload produced by the platform's DB-backed integration credential
- * resolver (`apps/api/src/services/integration-credentials-resolver.ts`), and
- * the shape of `/internal/integration-credentials` the sidecar fetches
- * (`./integration-credentials.ts` parses that wire form).
+ * What the platform's credential proxy injects from: built by
+ * `buildProxyCredentialsPayload` (`./integration-credentials.ts`) for the
+ * proxy's resolver (`apps/api/src/services/credential-proxy/integration-resolver.ts`).
+ * It never crosses a wire: the sidecar fetches `IntegrationCredentialsWire`.
  *
  * Lives in `proxy-primitives.ts` (not a `@appstrate/db`-importing module) so
  * it is read without pulling in the DB layer.
@@ -53,8 +53,8 @@ export interface ProxyCredentialsPayload {
    */
   credentialHeaderPrefix?: string;
   /**
-   * Whether a caller-supplied header with the same name wins. Optional for
-   * rolling compatibility; absent follows the AFPS default (`false`).
+   * Whether a caller-supplied header with the same name wins. Absent follows
+   * the AFPS default (`false`).
    */
   credentialAllowServerOverride?: boolean;
   /**
@@ -115,30 +115,11 @@ export function buildInjectedCredentialHeader(
 }
 
 /**
- * Apply {@link buildInjectedCredentialHeader} onto an existing header
- * map in-place. The platform credential replaces a case-insensitive caller
- * match by default. A caller header is preserved only when the manifest
- * explicitly declares `allowServerOverride: true`. A credential that is no HTTP
- * field value throws `InvalidHeaderValueError` (`@appstrate/afps-shared/delivery-http`).
- */
-export function applyInjectedCredentialHeader(
-  headers: Record<string, string>,
-  creds: InjectableCredentials,
-): HttpDeliveryInjectionDecision {
-  const decision = planInjectedCredentialHeader(creds, Object.keys(headers));
-  if (decision.kind !== "inject") return decision;
-  assertHttpFieldValue(decision.header.name, decision.header.value);
-  const lower = decision.header.name.toLowerCase();
-  for (const key of Object.keys(headers)) {
-    if (key.toLowerCase() === lower) delete headers[key];
-  }
-  headers[decision.header.name] = decision.header.value;
-  return decision;
-}
-
-/**
- * Same as {@link applyInjectedCredentialHeader} but for a `Headers`
- * instance (streaming-friendly), with the same injection semantics.
+ * Apply {@link buildInjectedCredentialHeader} onto `headers` in-place. The
+ * platform credential replaces a case-insensitive caller match by default. A
+ * caller header is preserved only when the manifest explicitly declares
+ * `allowServerOverride: true`. A credential that is no HTTP field value throws
+ * `InvalidHeaderValueError` (`@appstrate/afps-shared/delivery-http`).
  */
 export function applyInjectedCredentialHeaderToHeaders(
   headers: Headers,
@@ -193,9 +174,9 @@ export function stripUpstreamResponseHeaders(src: Headers, extraSkip?: Set<strin
  * operator override `LLM_PROXY_STREAM_IDLE_TIMEOUT_MS`.
  *
  * This is the bound that fixes the reported bug. Pi's SDK passes a `timeoutMs`
- * down to its provider adapters, but not every adapter honours it (`pi-messages`
- * does not — grep `timeoutMs` in `@earendil-works/pi-ai/dist/api/*.js`; it
- * honours only `options.signal`). A stalled stream on such a shape is bounded by
+ * down to its provider adapters, but not every adapter bounds silence between
+ * two chunks with it (`mistral-conversations` bounds the response headers only;
+ * grep `timeoutMs` in `@earendil-works/pi-ai/dist/api/*.js`). A stalled stream on such a shape is bounded by
  * nothing tighter than the proxy's absolute cap, and the run dies on its
  * wall-clock watchdog with no error to show the user. An Appstrate-owned proxy
  * is the only provider-agnostic place that covers every shape.

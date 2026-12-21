@@ -332,8 +332,8 @@ const proxyResponses = {
       "(`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's " +
       "`credential_proxy_open` is `false`, whatever the caller's role " +
       "(`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an " +
-      "`api_call` tool the space blocked, or (on a streamed upload, `X-Stream-Request`) an " +
-      "`api_upload` tool it blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's " +
+      "`api_call` tool the space or the organization blocked, or (on a streamed upload, " +
+      "`X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's " +
       "remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin " +
       "of an SSE endpoint): that server is reached through its tools, which apply the space's tool " +
       "policy (a redirect hop that would be followed onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path " +
@@ -1227,7 +1227,7 @@ export const credentialProxyPaths = {
             "answers the egress guard refusing a redirect hop, after the first hop was sent; for " +
             "an integration declaring no auths, also plain `http` to a host the operator does " +
             "not trust, on the server URL (nothing sent) or a hop; `tool_blocked_in_space` — " +
-            "the space blocked that tool (declared or not), before any exchange.",
+            "the space or the organization blocked that tool (declared or not), before any exchange.",
           headers: PROXY_STATUS_HEADER,
           content: problemContent,
         },
@@ -1251,7 +1251,7 @@ export const credentialProxyPaths = {
             "`needs_reconnection`, `pinned_connection_unavailable`, and under an enforced org " +
             "default that cannot bind `required_integration_unbound` (an empty set) or " +
             "`connection_set_too_large`; `tool_definition_not_approved` — the tool holds an " +
-            "approval (this space's or the organization's) or is undeclared on a closed catalog, " +
+            "approval of the organization or is undeclared on a closed catalog, " +
             "and the server lists it at a definition nobody approved (review it in the " +
             "integration's settings), no longer offers a tool under that name, or cut its tool " +
             "list before reaching it, so its definition could not be checked; in all three " +

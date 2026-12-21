@@ -13,13 +13,30 @@ function ctx(overrides: Partial<ExecutionContext> = {}): ExecutionContext {
   };
 }
 
+/** The form of a run whose workspace is a sandbox: the only one that states a machine's facts. */
+const sandbox = { readTool: "read", skills: [] as const };
+
 describe("renderPlatformPrompt", () => {
   it("emits a System + Environment section with the default platform name", () => {
     const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() }).systemPrompt;
     expect(out).toContain("## System");
     expect(out).toContain("running on the Appstrate platform");
     expect(out).toContain("### Environment");
-    expect(out).toContain("Ephemeral container");
+  });
+
+  it("tells a run with neither form of sandbox that it acts on the user's machine", () => {
+    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() }).systemPrompt;
+    expect(out).toContain("directly on the user's machine, with the user's rights");
+    expect(out).toContain("Nothing isolates you from it");
+    expect(out).toContain("Whatever you change outside your workspace stays changed after the run");
+    expect(out).toContain(
+      "Do NOT read, modify or delete the user's files beyond the workspace, nor change the system, unless the task asks for it",
+    );
+    expect(out).toContain("- **Workspace**: your current working directory is a temporary");
+    expect(out).toContain("**Network access**: Outbound HTTP/HTTPS is available");
+    for (const claim of ["container", "sandbox", "isolated", "ephemeral"]) {
+      expect(out.toLowerCase()).not.toContain(claim);
+    }
   });
 
   it("advertises the pre-installed Python data libraries in the pi runner image (#628)", () => {
@@ -27,6 +44,7 @@ describe("renderPlatformPrompt", () => {
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
+      sandbox,
     }).systemPrompt;
     expect(out).toContain("`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`");
     expect(out).toContain("no `pip install` needed");
@@ -39,6 +57,7 @@ describe("renderPlatformPrompt", () => {
         template: "TEMPLATE",
         context: ctx(),
         runsInAgentImage: true,
+        sandbox,
         ...(sandboxEgress ? { sandboxEgress } : {}),
       }).systemPrompt;
       expect(out).toContain("Outbound HTTP/HTTPS is available");
@@ -48,31 +67,29 @@ describe("renderPlatformPrompt", () => {
   });
 
   it("closes the network, package installs and network tools under closed egress", () => {
-    for (const sandbox of [undefined, { readTool: "read", skills: [] as const }]) {
-      const out = renderPlatformPrompt({
-        template: "TEMPLATE",
-        context: ctx(),
-        runsInAgentImage: true,
-        sandboxEgress: "closed",
-        workspaceTmpfsSizeMb: 512,
-        ...(sandbox ? { sandbox } : {}),
-      }).systemPrompt;
-      expect(out).toContain("**Network access**: none.");
-      expect(out).toContain("refused by the platform's policy, not by an outage");
-      expect(out).toContain("through your integration tools");
-      expect(out).toContain("`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`");
-      expect(out).toContain("Nothing else is installed, and nothing else can be.");
-      expect(out).toContain("Keep bulky scratch work under `/tmp`");
-      for (const offer of [
-        "Outbound HTTP/HTTPS is available",
-        "`pip install` before the first import",
-        "`curl`",
-        "`git`",
-        "dependency installs",
-        "clones",
-      ]) {
-        expect(out).not.toContain(offer);
-      }
+    const out = renderPlatformPrompt({
+      template: "TEMPLATE",
+      context: ctx(),
+      runsInAgentImage: true,
+      sandbox,
+      sandboxEgress: "closed",
+      workspaceTmpfsSizeMb: 512,
+    }).systemPrompt;
+    expect(out).toContain("**Network access**: none.");
+    expect(out).toContain("refused by the platform's policy, not by an outage");
+    expect(out).toContain("through your integration tools");
+    expect(out).toContain("`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`");
+    expect(out).toContain("Nothing else is installed, and nothing else can be.");
+    expect(out).toContain("Keep bulky scratch work under `/tmp`");
+    for (const offer of [
+      "Outbound HTTP/HTTPS is available",
+      "`pip install` before the first import",
+      "`curl`",
+      "`git`",
+      "dependency installs",
+      "clones",
+    ]) {
+      expect(out).not.toContain(offer);
     }
   });
 
@@ -81,6 +98,7 @@ describe("renderPlatformPrompt", () => {
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
+      sandbox,
     }).systemPrompt;
     expect(out).toContain("`file`, `zip`, `unzip`, `git` and `curl` are installed");
   });
@@ -90,6 +108,7 @@ describe("renderPlatformPrompt", () => {
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
+      sandbox,
     }).systemPrompt;
     expect(out).toContain(
       "`pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` (poppler) are installed",
@@ -97,7 +116,11 @@ describe("renderPlatformPrompt", () => {
   });
 
   it("names no image tool where the run does not execute in the pi runner image", () => {
-    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() }).systemPrompt;
+    const out = renderPlatformPrompt({
+      template: "TEMPLATE",
+      context: ctx(),
+      sandbox,
+    }).systemPrompt;
     expect(out).not.toContain("**Python**");
     expect(out).not.toContain("**PDF tools**");
     expect(out).not.toContain("**Shell tools**");
@@ -149,6 +172,7 @@ describe("renderPlatformPrompt", () => {
         template: "T",
         context: ctx(),
         runsInAgentImage: true,
+        sandbox,
       }).systemPrompt;
       const bullets = prompt
         .split("\n")
@@ -280,6 +304,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
+      sandbox,
       workspaceTmpfsSizeMb: 512,
     }).systemPrompt;
     const diskLine = out.split("\n").find((line) => line.startsWith("- **Disk**"));
@@ -294,6 +319,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
+      sandbox,
       workspaceTmpfsSizeMb: 2048,
     }).systemPrompt;
     expect(out).toContain("capped at 2048 MB");
@@ -304,12 +330,13 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
+      sandbox,
       workspaceTmpfsSizePercent: 50,
     }).systemPrompt;
     const diskLine = out.split("\n").find((line) => line.startsWith("- **Disk**"));
     expect(diskLine).toBe(
       "- **Disk**: the writable root, including the workspace, is a RAM-backed tmpfs capped at 50% of guest RAM. " +
-        "All writes consume guest RAM shared with the agent, system, and sidecar. " +
+        "All writes consume guest RAM shared with everything running in the sandbox. " +
         "Keep installations, clones, and verification artifacts lean; " +
         "write user deliverables under `./outputs/`.",
     );
@@ -320,6 +347,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
+      sandbox,
       workspaceTmpfsSizeMb: 512,
       workspaceTmpfsSizePercent: 50,
     }).systemPrompt;
@@ -332,10 +360,15 @@ describe("renderPlatformPrompt", () => {
   it("omits the disk line when the workspace is not tmpfs-backed (#1019)", () => {
     // Absent option (unknown backing) and an explicit 0 (disk-backed volume)
     // must both stay silent — a wrong cap is worse than no cap.
-    const withoutCap = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
+    const withoutCap = renderPlatformPrompt({
+      template: "T",
+      context: ctx(),
+      sandbox,
+    }).systemPrompt;
     const withZeroCap = renderPlatformPrompt({
       template: "T",
       context: ctx(),
+      sandbox,
       workspaceTmpfsSizeMb: 0,
       workspaceTmpfsSizePercent: 0,
     }).systemPrompt;
@@ -343,17 +376,18 @@ describe("renderPlatformPrompt", () => {
     expect(withZeroCap).toBe(withoutCap);
   });
 
-  it("renders hard container limits without claiming visible cores are reduced", () => {
+  it("renders hard sandbox limits without claiming visible cores are reduced", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
+      sandbox,
       workspaceTmpfsSizeMb: 512,
       agentResources: { memoryMb: 2048, cpu: 3, semantics: "limits" },
     }).systemPrompt;
     const computeLine = out.split("\n").find((line) => line.startsWith("- **Compute**"));
     expect(computeLine).toBe(
-      "- **Compute**: hard container limits: 2048 MiB RAM and 3 vCPU quota. " +
-        "The RAM-backed workspace counts toward this container RAM limit. " +
+      "- **Compute**: hard sandbox limits: 2048 MiB RAM and 3 vCPU quota. " +
+        "The RAM-backed workspace counts toward this sandbox RAM limit. " +
         "Exceeding the memory limit can kill a process (often exit 137); " +
         "fit installations and verification work within this budget.",
     );
@@ -364,34 +398,36 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
+      sandbox,
       agentResources: { memoryMb: 2048, cpu: 3, semantics: "limits" },
     }).systemPrompt;
-    expect(out).toContain("hard container limits: 2048 MiB RAM and 3 vCPU quota");
-    expect(out).not.toContain("workspace counts toward this container RAM limit");
+    expect(out).toContain("hard sandbox limits: 2048 MiB RAM and 3 vCPU quota");
+    expect(out).not.toContain("workspace counts toward this sandbox RAM limit");
   });
 
-  it("renders a distinct microVM agent sizing budget", () => {
+  it("renders a distinct microVM sandbox sizing budget", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
+      sandbox,
       workspaceTmpfsSizePercent: 50,
       agentResources: { memoryMb: 4096, cpu: 7, semantics: "sizing" },
     }).systemPrompt;
     const computeLine = out.split("\n").find((line) => line.startsWith("- **Compute**"));
     expect(computeLine).toBe(
-      "- **Compute**: agent sizing budget: 4096 MiB RAM and 7 vCPU. " +
-        "The microVM adds or shares capacity for the system and sidecar, so the total visible " +
-        "capacity may be higher; keep agent work within this budget.",
+      "- **Compute**: sandbox sizing budget: 4096 MiB RAM and 7 vCPU. " +
+        "The microVM adds or shares capacity for the system, so the total visible " +
+        "capacity may be higher; keep your work within this budget.",
     );
     expect(computeLine).not.toContain("hard");
     expect(computeLine).not.toContain("workspace counts toward");
   });
 
   it("omits compute resources when backend semantics are absent", () => {
-    const out = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
+    const out = renderPlatformPrompt({ template: "T", context: ctx(), sandbox }).systemPrompt;
     expect(out).not.toContain("**Compute**");
     expect(out).not.toContain("sizing budget");
-    expect(out).not.toContain("hard container limits");
+    expect(out).not.toContain("hard sandbox limits");
   });
 
   it("renders the integrations catalog with name, description and location", () => {
@@ -555,7 +591,7 @@ describe("renderPlatformPrompt", () => {
     expect(out).toContain("**report.pdf** (application/pdf, 2.0 KB) → `./files/report.pdf`");
     // Neutral wording — an input file may come from a sibling run
     // (`context_files`), not only from a human upload.
-    expect(out).toContain("The following files are available on the local filesystem:");
+    expect(out).toContain("The following files are in your workspace:");
     expect(out).not.toContain("have been uploaded");
   });
 
@@ -568,11 +604,9 @@ describe("renderPlatformPrompt", () => {
     expect(withFiles.task).toContain("`./files/r.pdf`");
   });
 
-  it("omits the `./files/` mention from the Workspace bullet when no uploads are wired", () => {
+  it("omits the Files section when no uploads are wired", () => {
     const { systemPrompt, task } = renderPlatformPrompt({ template: "T", context: ctx() });
-    // Workspace bullet itself must still render — only the uploads sentence is gated.
     expect(systemPrompt).toContain("**Workspace**");
-    expect(systemPrompt).toContain("filesystem for temporary processing");
     expect(systemPrompt).not.toContain("./files/");
     expect(task).not.toContain("## Files");
   });

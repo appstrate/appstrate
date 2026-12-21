@@ -15,26 +15,7 @@ export const tokenUsageSchema = z.unknown().transform((raw, ctx): TokenUsage => 
 });
 
 /**
- * In-place accumulator for {@link TokenUsage} totals.
- *
- * Adds every counter of `addition` onto `total`. Optional fields default to
- * zero on both sides — `undefined` on `addition` is a no-op, and the
- * cache-creation / cache-read totals are coerced to a numeric zero on
- * `total` so subsequent reads always yield a number. Tier bands are not summed
- * (`addRequestUsage` in `@appstrate/runner-pi/pi-model` does).
- */
-export function accumulateTokenUsage(total: TokenUsage, addition: TokenUsage): void {
-  total.input_tokens = (total.input_tokens ?? 0) + (addition.input_tokens ?? 0);
-  total.output_tokens = (total.output_tokens ?? 0) + (addition.output_tokens ?? 0);
-  total.cache_creation_input_tokens =
-    (total.cache_creation_input_tokens ?? 0) + (addition.cache_creation_input_tokens ?? 0);
-  total.cache_read_input_tokens =
-    (total.cache_read_input_tokens ?? 0) + (addition.cache_read_input_tokens ?? 0);
-}
-
-/**
- * Symmetric read of {@link accumulateTokenUsage} — the single number that
- * describes a {@link TokenUsage} record. Sums all four buckets, treating an
+ * The single number that describes a {@link TokenUsage} record. Sums all four buckets, treating an
  * absent field as zero.
  *
  * It exists because `input_tokens` is NET of cache by construction: the

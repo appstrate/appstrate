@@ -42,7 +42,7 @@ const remote = {
   manifest: {
     name: "@vendor/remote",
     version: "1.0.0",
-    server: { url: "https://mcp.example.test/mcp", transport: "streamable-http" },
+    server: { url: "https://mcp.example.test/mcp" },
   },
 } as unknown as IntegrationSpawnSpec;
 
@@ -113,7 +113,6 @@ describe("bootIntegrations — a spec the sidecar does not serve", () => {
         },
       ];
       expect(result.failed).toEqual(expected);
-      expect(result.report.ok).toBe(false);
       expect(readiness.report().integrations.map((entry) => [entry.state, entry.error])).toEqual([
         ...expected.map((entry) => ["failed", entry.error]),
         ["ready", undefined],

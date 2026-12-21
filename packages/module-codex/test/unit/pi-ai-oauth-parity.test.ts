@@ -6,8 +6,7 @@ import codexModule from "../../src/index.ts";
 
 describe("codex OAuth config", () => {
   it("matches the config pi-ai logs in with", async () => {
-    expect(codexModule.modelProviders?.()[0]?.oauth).toEqual(
-      await piAiOAuthConfig("openai-codex.js", "SCOPE"),
-    );
+    const oauth: unknown = codexModule.modelProviders?.()[0]?.oauth;
+    expect(oauth).toEqual(await piAiOAuthConfig("openai-codex.js"));
   });
 });

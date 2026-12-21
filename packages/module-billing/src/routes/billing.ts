@@ -20,7 +20,6 @@ import {
   type PlanDefinition,
 } from "../config.ts";
 import { logger } from "../logger.ts";
-import { billingRateLimit } from "../middleware.ts";
 import {
   listBillingManagers,
   replaceBillingManagers,
@@ -42,7 +41,7 @@ import {
 import { ApiError, internalError, invalidRequest } from "@appstrate/core/api-errors";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { listResponse } from "@appstrate/core/list-query";
-import type { AuditPayload } from "@appstrate/core/module";
+import type { AuditPayload, PlatformServices } from "@appstrate/core/module";
 import {
   ORG_ROLES_WITH_FULL_ACCESS,
   requireModulePermission,
@@ -255,7 +254,11 @@ function stripeCallFailure(
   return problemJson(c, paymentServiceUnavailable());
 }
 
-export function createBillingRoutes(appUrl: string): Hono<BillingEnv> {
+/** `rateLimit` is the platform's per-user limiter (`services.http.rateLimit`). */
+export function createBillingRoutes(
+  appUrl: string,
+  rateLimit: PlatformServices["http"]["rateLimit"],
+): Hono<BillingEnv> {
   const router = new Hono<BillingEnv>();
 
   // The shared permission guards and body reader signal a refusal by THROWING an
@@ -278,7 +281,7 @@ export function createBillingRoutes(appUrl: string): Hono<BillingEnv> {
   router.post(
     "/api/billing/checkout",
     requireModulePermission("billing", "manage"),
-    billingRateLimit(5, (c) => `checkout:${c.get("orgId")}`),
+    rateLimit(5),
     async (c) => {
       const orgId = c.get("orgId");
       const body = await readJsonBody(c, checkoutBodySchema);
@@ -303,7 +306,7 @@ export function createBillingRoutes(appUrl: string): Hono<BillingEnv> {
   router.post(
     "/api/billing/plan",
     requireModulePermission("billing", "manage"),
-    billingRateLimit(5, (c) => `plan:${c.get("orgId")}`),
+    rateLimit(5),
     async (c) => {
       const orgId = c.get("orgId");
       const body = await readJsonBody(c, planBodySchema);
@@ -328,7 +331,7 @@ export function createBillingRoutes(appUrl: string): Hono<BillingEnv> {
   router.post(
     "/api/billing/portal",
     requireModulePermission("billing", "manage"),
-    billingRateLimit(5, (c) => `portal:${c.get("orgId")}`),
+    rateLimit(5),
     async (c) => {
       const orgId = c.get("orgId");
 

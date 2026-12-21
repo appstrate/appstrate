@@ -22,7 +22,6 @@ import { deriveProviderFromApi } from "../src/provider-map.ts";
 import { PLATFORM_MODEL_COMPAT, ZERO_MODEL_COST } from "../src/model-compat.ts";
 import { capturePayload } from "../src/pi-payload.ts";
 import { nativeModel } from "./pi-payload.ts";
-import { ALIAS_CLIENT_API_SHAPE } from "@appstrate/core/model-swap";
 import type { ModelCost } from "@appstrate/core/module";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 
@@ -289,17 +288,6 @@ describe("a reasoning model Pi keeps no record of", () => {
     const model = gateway("anthropic-messages");
     expect(await offPayload(model)).toMatchObject({ thinking: { type: "disabled" } });
     expect(await capturePayload(model, "low")).toMatchObject({ thinking: { type: "enabled" } });
-  });
-
-  it("leaves an alias's client model Pi's own set: the platform clamped the level already", () => {
-    const client = buildPiModel({
-      id: "alias",
-      dialect: null,
-      apiShape: ALIAS_CLIENT_API_SHAPE,
-      baseUrl: PROXY,
-      reasoning: true,
-    });
-    expect(piReasoningLevels(client)).toContain("minimal");
   });
 });
 

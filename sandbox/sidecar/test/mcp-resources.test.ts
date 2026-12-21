@@ -6,7 +6,8 @@
  * by the runner resources a hosted tool link stands for.
  */
 
-import { createInProcessPair, wrapClient } from "@appstrate/mcp-transport";
+import { wrapClient } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import { McpHost } from "../mcp-host.ts";
 import { describe, it, expect } from "bun:test";
 import { buildSidecarRuntimeDeps, type AppDeps } from "../app.ts";

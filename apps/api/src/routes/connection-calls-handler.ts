@@ -13,7 +13,7 @@ import type { ListEnvelope } from "@appstrate/shared-types";
 import type { AppEnv } from "../types/index.ts";
 import { connectionPrincipal } from "../lib/connection-principal.ts";
 import { notFound, parseBody } from "../lib/errors.ts";
-import { parseListPagination } from "@appstrate/core/list-query";
+import { parseListLimit } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 import {
@@ -37,7 +37,7 @@ const ownCallsQueryShape = {
     .string()
     .regex(/^[1-9]\d{0,14}$/)
     .optional(),
-  // Checked by `parseListPagination`.
+  // Checked by `parseListLimit`.
   limit: z.string().optional(),
 };
 const ownCallsQuerySchema = z.object(ownCallsQueryShape).strict();
@@ -60,7 +60,7 @@ function readQuery(
       endDate: query.end_date ? new Date(query.end_date) : undefined,
     },
     page: {
-      limit: parseListPagination(c, PAGE).limit,
+      limit: parseListLimit(c, PAGE),
       startingAfter: query.startingAfter ? Number(query.startingAfter) : undefined,
     },
   };

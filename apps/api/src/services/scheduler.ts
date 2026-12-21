@@ -7,6 +7,7 @@ import { getCache } from "../infra/index.ts";
 import { and, eq, asc, inArray, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { prefixedId } from "@appstrate/db/ids";
 import {
   schedules,
   endUsers,
@@ -457,7 +458,7 @@ export async function triggerScheduledRun(
 
   /** Create a failed run record + emit onRunStatusChange so modules (webhooks, …) can notify. */
   async function failSchedule(error: string): Promise<void> {
-    const runId = `run_${crypto.randomUUID()}`;
+    const runId = prefixedId("run");
     try {
       await createFailedRun(
         { orgId, spaceId },
@@ -689,7 +690,7 @@ export async function triggerScheduledRun(
       throw err;
     }
 
-    const runId = `run_${crypto.randomUUID()}`;
+    const runId = prefixedId("run");
 
     const finalModelIds = [
       ...(row.modelIdOverride ? [row.modelIdOverride] : []),
@@ -988,7 +989,7 @@ export async function createSchedule(
     judgedGovernance?: ScheduleGovernance;
   },
 ): Promise<EnrichedSchedule> {
-  const id = `sched_${crypto.randomUUID()}`;
+  const id = prefixedId("sched");
   const tz = data.timezone || "UTC";
 
   // Compute next run (cron parsing only)

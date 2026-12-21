@@ -10,7 +10,6 @@ import {
   setSubscriptionResponse,
   requests,
 } from "../../helpers/stripe.ts";
-import { flushBillingRedis } from "../../helpers/redis.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { getPlans } from "../../../src/config.ts";
 import { useBillingTestSeams } from "../../helpers/setup.ts";
@@ -34,7 +33,6 @@ describe("billing routes", () => {
   beforeEach(async () => {
     await truncateBillingTables();
     resetStripeMock();
-    await flushBillingRedis();
   });
 
   describe("GET /api/billing", () => {
@@ -787,33 +785,6 @@ describe("billing routes", () => {
     it("returns 401 without X-Test-Org-Id header", async () => {
       const res = await app.request("/api/billing");
       expect(res.status).toBe(401);
-    });
-  });
-
-  describe("rate limiting on checkout", () => {
-    it("rate limits after too many checkout requests", async () => {
-      await seedBillingAccount({
-        orgId,
-        stripeCustomerId: "cus_ratelimit_001",
-      });
-
-      // Make 5 successful requests (rate limit is 5/min)
-      for (let i = 0; i < 5; i++) {
-        const res = await app.request("/api/billing/checkout", {
-          method: "POST",
-          headers: { ...headers(), "Content-Type": "application/json" },
-          body: JSON.stringify({ plan_id: "starter" }),
-        });
-        expect(res.status).toBe(200);
-      }
-
-      // 6th request should be rate limited
-      const res = await app.request("/api/billing/checkout", {
-        method: "POST",
-        headers: { ...headers(), "Content-Type": "application/json" },
-        body: JSON.stringify({ plan_id: "starter" }),
-      });
-      expect(res.status).toBe(429);
     });
   });
 });

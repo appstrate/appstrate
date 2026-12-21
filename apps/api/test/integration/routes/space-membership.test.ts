@@ -22,6 +22,7 @@ import {
   authHeaders,
   type TestContext,
 } from "../../helpers/auth.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { seedSpace, seedSpaceMember, seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
 import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
 
@@ -158,8 +159,11 @@ describe("space membership", () => {
       const asMember = await member("member");
       const asGuest = await explicitMember(closed.id, "guest", "operator");
 
-      // Every listing carries the CALLER's own personal space, provisioned by
-      // this very request (RBAC spec §3.6) — and nobody else's, which is the
+      for (const caller of [owner, asMember, asGuest]) {
+        await ensurePersonalSpaceFor(owner.orgId, caller.user.id);
+      }
+
+      // Every listing carries the CALLER's own personal space (RBAC spec §3.6) — and nobody else's, which is the
       // property the team-space assertions below would otherwise hide.
       const team = (items: SpaceItem[]) => items.filter((s) => !s.personal);
       const own = (items: SpaceItem[]) => items.filter((s) => s.personal);

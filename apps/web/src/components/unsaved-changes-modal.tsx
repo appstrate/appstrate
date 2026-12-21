@@ -52,7 +52,7 @@ export function UnsavedChangesModal({ blocker, onSaveDraft, saveLabel }: Unsaved
           <Button variant="outline" onClick={() => blocker.reset()} disabled={isSaving}>
             {t("btn.cancel")}
           </Button>
-          <Button variant="ghost" onClick={() => blocker.proceed()} disabled={isSaving}>
+          <Button variant="ghost" onClick={() => blocker.discard()} disabled={isSaving}>
             {t("unsaved.discard")}
           </Button>
           {onSaveDraft && !blocker.othersDirty && (

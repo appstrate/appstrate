@@ -48,17 +48,16 @@ describe("SectionCard", () => {
     expect(new Set(ids).size).toBe(2);
   });
 
-  it("keeps the heading class-free and headerRight in the header row", () => {
+  it("keeps the heading class-free", () => {
     // Tailwind's preflight zeroes `h1`-`h6` margins and makes them inherit font-size and
     // weight, so the title takes the header row's type: a class on the `<h3>` would fight it.
     const html = render(
-      <SectionCard title="Configuration" headerRight={<button>Ajouter</button>}>
+      <SectionCard title="Configuration">
         <p>corps</p>
       </SectionCard>,
     );
 
     expect(html).toContain(`<h3 id=`);
     expect(html).not.toMatch(/<h3 [^>]*class=/);
-    expect(html).toContain(`</h3><button>Ajouter</button>`);
   });
 });

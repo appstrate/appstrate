@@ -547,7 +547,6 @@ const O_DIR_NOFOLLOW = fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | O_NOWAIT
 /** Bytes one read of a local file moves. */
 const LOCAL_READ_CHUNK = 64 * 1024;
 
-/** Bytes `start` to `end` of an open file, read as the consumer pulls them; closes it at the end. */
 /** Write every chunk of `bytes` into `file` from its start; resolves to how many there were. */
 async function writeChunks(
   file: FileHandle,

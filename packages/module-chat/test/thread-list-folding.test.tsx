@@ -54,6 +54,8 @@ function render(activeId: string | null = null): string {
     unread: false,
     generating: false,
     updatedAt: new Date().toISOString(),
+    spaceId: "spc_a",
+    restricted: false,
     space_ids: ["spc_a"],
   });
   qc.setQueryData<SessionsCache>(sessionsQueryKey("org_1", "spc_a"), {

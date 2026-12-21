@@ -18,8 +18,8 @@ import type { InferenceRoute } from "@appstrate/db/schema";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 
 /**
- * Narrow projection of the `runs` row used for signature verification +
- * event dispatch on `POST /api/runs/:id/events`.
+ * Narrow projection of the `runs` row used for event dispatch, whichever sink the events come
+ * through, and for the signature check of the HTTP one.
  */
 export interface RunSinkContext {
   id: string;
@@ -30,7 +30,8 @@ export interface RunSinkContext {
   userId: string | null;
   endUserId: string | null;
   runOrigin: "platform" | "remote";
-  sinkSecretEncrypted: string;
+  /** The secret a remote run's runner signs with, and its expiry: null on a run this process hosts. */
+  sinkSecretEncrypted: string | null;
   sinkExpiresAt: Date | null;
   sinkClosedAt: Date | null;
   lastEventSequence: number;
@@ -43,9 +44,8 @@ export interface RunSinkContext {
    */
   versionRef: string;
   /**
-   * Model source resolved at run creation time (`"system"` for platform-paid
-   * models, `"org"` for BYOK). Forwarded to the `onRunStatusChange` event so
-   * module listeners can distinguish billable from non-billable runs.
+   * Whose credential pays the run's model (`runs.model_source`), resolved at run creation;
+   * null on a remote run. Decides how its runner ledger row is priced.
    */
   modelSource: ModelPayer | null;
   /** `runs.payer_user_id`: the member whose own credential pays this run, null when no member pays. Stamped on the runner ledger rows. */

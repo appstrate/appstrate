@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Everything the boot loop puts in its report (`failed[].error`, the error
- * breadcrumb's `message` and `data.error`) reaches the run's log and the model
- * — the error through `GET /integrations` — and much of it is text the sidecar
- * did not write: a `connect.tool` login
- * tool's own error prose, a `docker`/runner diagnostic quoting back what it was
- * given, a platform error `detail`. Runner stderr also flows to the operator's
+ * What the boot loop puts in `failed[].error` reaches the run's log and the model
+ * through `GET /integrations`, and much of it is text the sidecar did not write:
+ * a `connect.tool` login tool's own error prose, a `docker`/runner diagnostic
+ * quoting back what it was given, a platform error `detail`. Runner stderr also flows to the operator's
  * log aggregator on its way there.
  *
  * These tests pin the no-leak contract on both sinks. They do NOT assert that a
@@ -72,8 +70,8 @@ async function boot(spec: IntegrationSpawnSpec, fetchFn: typeof fetch) {
   }
 }
 
-describe("boot report — third-party failure text is scrubbed", () => {
-  it("masks credential material in failed[].error and on the error breadcrumb", async () => {
+describe("boot result — third-party failure text is scrubbed", () => {
+  it("masks credential material in failed[].error", async () => {
     // The bundle route is the shortest path to an error message the sidecar did
     // not author: `fetchBundleBytes` surfaces the upstream `detail` verbatim.
     // The sink under test is the per-spec catch, which is shared by every
@@ -85,7 +83,6 @@ describe("boot report — third-party failure text is scrubbed", () => {
 
     const result = await boot(localSpec("@tractr/leaky"), fetchFn);
     try {
-      expect(result.report.ok).toBe(false);
       expect(result.failed).toHaveLength(1);
 
       const error = result.failed[0]!.error;
@@ -94,19 +91,14 @@ describe("boot report — third-party failure text is scrubbed", () => {
       // ...but the credential shapes are gone.
       expect(error).not.toContain(SECRET);
       expect(error).toContain("[redacted");
-
-      const crumb = result.report.breadcrumbs.find((b) => b.level === "error")!;
-      expect(crumb.message).not.toContain(SECRET);
-      expect(String((crumb.data as { error?: unknown }).error)).not.toContain(SECRET);
     } finally {
       await result.shutdown();
     }
   });
 
-  it("masks the MITM CA bring-up breadcrumb", async () => {
-    // The CA breadcrumb interpolated `err.message` raw into the same
-    // unauthenticated report. The message is not sidecar-authored on every
-    // path: here `mkdtemp` quotes the TMPDIR it was handed straight back.
+  it("masks the cause of a failed MITM CA bring-up", async () => {
+    // The message is not sidecar-authored on every path: here the workdir
+    // error quotes the TMPDIR it was handed straight back.
     const spec = {
       integrationId: "@tractr/mitm",
       namespace: "mitm",
@@ -118,14 +110,8 @@ describe("boot report — third-party failure text is scrubbed", () => {
         server: { type: "bun", entry_point: "./server.ts" },
       },
       spawnEnv: {},
-      httpDeliveryAuths: {
-        main: {
-          authKey: "main",
-          authType: "custom",
-          authorizedUris: ["https://api.example.com/**"],
-        },
-      },
-    } as unknown as IntegrationSpawnSpec;
+      httpDelivery: true,
+    } as IntegrationSpawnSpec;
 
     const previousTmp = process.env.TMPDIR;
     const previousAdapter = process.env.INTEGRATION_RUNTIME_ADAPTER;
@@ -145,14 +131,11 @@ describe("boot report — third-party failure text is scrubbed", () => {
         },
         undefined,
       );
-      const crumb = result.report.breadcrumbs.find((b) =>
-        b.message.startsWith("MITM CA bring-up failed"),
-      );
-      expect(crumb).toBeDefined();
+      expect(result.failed).toHaveLength(1);
       // Still diagnosable — the failure mode survives.
-      expect(crumb!.message).toContain("nonexistent");
-      expect(crumb!.message).not.toContain(SECRET);
-      expect(String((crumb!.data as { error?: unknown }).error)).not.toContain(SECRET);
+      expect(result.failed[0]!.error).toContain("certificate authority could not be created");
+      expect(result.failed[0]!.error).toContain("nonexistent");
+      expect(result.failed[0]!.error).not.toContain(SECRET);
     } finally {
       if (previousTmp === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = previousTmp;

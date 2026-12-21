@@ -2,8 +2,7 @@
 
 /**
  * The Docker resources of one sandbox, built by `DockerSandboxBackend`: the
- * run's isolated network, its workspace volume, its sidecar container, and the
- * image presence cache.
+ * run's isolated network, its workspace volume and its sidecar container.
  */
 
 import { getEnv } from "@appstrate/env";
@@ -27,23 +26,6 @@ export const SIDECAR_CONTROL_PORT = 8080;
 const SIDECAR_RUN_NETWORK_ALIAS = "sidecar";
 /** Where a workspace volume is mounted, in every container that mounts it. */
 export const WORKSPACE_MOUNT_PATH = "/workspace";
-
-/** Images verified present in this process's lifetime. */
-export class VerifiedImages {
-  private readonly verified = new Set<string>();
-
-  add(...images: readonly string[]): void {
-    for (const image of images) this.verified.add(image);
-  }
-
-  /** Ensure every image not verified yet, then remember it. */
-  async ensure(images: readonly string[]): Promise<void> {
-    const missing = images.filter((image) => !this.verified.has(image));
-    if (missing.length === 0) return;
-    await Promise.all(missing.map((image) => docker.ensureImage(image)));
-    this.add(...missing);
-  }
-}
 
 /** A run's network, and its workspace volume when it has one. */
 interface RunBoundary {
@@ -305,7 +287,7 @@ export async function createRunSidecar(input: RunSidecarInput): Promise<RunSidec
   //
   // When the run declares AFPS integrations, the sidecar needs to spawn
   // per-integration runner containers (`appstrate-mcp-runner-{node,python,
-  // binary,bun,uv}`). It shells out to the Docker daemon via the mounted socket
+  // binary,bun,pi,uv}`). It shells out to the Docker daemon via the mounted socket
   // + `docker-cli` baked into the sidecar image. Running as root is the
   // simplest portable way to access the socket (group GIDs vary across
   // hosts: Docker Desktop on macOS exposes a 0-owned socket, Linux a

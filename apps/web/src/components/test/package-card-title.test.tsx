@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** A card's title is its keyboard target: a link to the page, or a button opening it in place. */
+/** A card's title is its keyboard target: a link to the page. */
 
 import { describe, expect, it } from "bun:test";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -48,24 +48,14 @@ describe("a package card's title", () => {
     expect(card("skill", ["skills:read"])).toContain("hover:bg-muted/50");
   });
 
-  it("is a button, and no link, when the card opens in place", () => {
-    const html = render(
-      <PackageCard id="@acme/notes" displayName="Notes" type="skill" onOpen={() => {}} />,
-      CATALOGUE,
-    );
-    expect(html).toMatch(/<button\b[^>]*type="button"[^>]*>Notes<\/button>/);
-    expect(html).not.toContain("<a ");
-  });
-
   // The catalogue's card opens the package's sheet: a page, so a link (a new tab, a copied address).
-  it("links to the address it is given, the in-place opener aside", () => {
+  it("links to the address it is given", () => {
     const html = render(
       <PackageCard
         id="@acme/notes"
         displayName="Notes"
         type="skill"
         href="/o/acme/packages/@acme/notes"
-        onOpen={() => {}}
       />,
       CATALOGUE,
     );

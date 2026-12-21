@@ -9,7 +9,7 @@
  * - `skill://…` and `integration://…`: documents of the run's frozen bundle, never the
  *   space's current skills;
  * - `appstrate://run-input/…`: a file the run was launched with, read from the copy the launch
- *   streamed into the run's workspace storage, as a container run reads it from `./files/`.
+ *   streamed into the run's workspace storage, as a run with a workspace reads it from `./files/`.
  *   The launch authorised each file against the launcher's access; the run reads only its copy.
  *
  * Nothing here touches the host's file system.

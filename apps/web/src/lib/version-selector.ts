@@ -26,8 +26,3 @@ export function replayVersion(
 ): string | undefined {
   return versionRef === VERSION_DRAFT ? defaultRunVersion(homeWritable) : versionRef;
 }
-
-/** True when `version` pins a published definition (semver, dist-tag, `"published"`), not the draft. */
-export function isVersioned(version: string | undefined): version is string {
-  return !!version && version !== VERSION_DRAFT;
-}

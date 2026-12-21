@@ -5,6 +5,7 @@
  * load (`MODULES`) is `getModuleRegistry` in `module-loader.ts`.
  */
 
+import { accountLocale } from "@appstrate/db/auth";
 import { db } from "@appstrate/db/client";
 import { organizationMembers, organizations, user } from "@appstrate/db/schema";
 import { eq, and, inArray } from "drizzle-orm";
@@ -30,6 +31,7 @@ import {
   setOrgFileStorageLimit,
 } from "../../services/files.ts";
 import { recordAuditFromContext } from "../../services/audit.ts";
+import { abortTurn, trackTurn } from "../../services/run-tracker.ts";
 import { reachedSpaces } from "../reachable-spaces.ts";
 import { appendTranscriptEntries, listTranscriptEntries } from "../../services/state/transcript.ts";
 import { openTranscriptLive } from "../../services/transcript-live.ts";
@@ -47,7 +49,7 @@ import type { AppEnv } from "../../types/index.ts";
  * (`resolveChatModel` + `recordChatUsage` + `checkUsageAllowed`) by
  * which the chat module drives the single generic in-process Pi chat engine,
  * meters it, and gates admission — the module resolves credentials/tokens,
- * records usage, and gates through here because it has no DB access. See the
+ * records usage, and gates through here because those services are the platform's. See the
  * `PlatformServices` doc in core for the razor.
  */
 function buildPlatformServices(): PlatformServices {
@@ -70,10 +72,10 @@ function buildPlatformServices(): PlatformServices {
       // origin, never a space pin.
       dispatch: (request, options) => dispatchInProcess(request, { origin: options?.origin }),
     },
+    turnStop: { register: trackTurn, request: abortTurn },
     // Chat seam — the chat module resolves a subscription model's real binding +
     // fresh token (credential resolution stays server-side), meters each turn,
-    // and gates admission for EVERY turn (subscription included) through these,
-    // since it has no DB access.
+    // and gates admission for EVERY turn (subscription included) through these.
     resolveChatModel,
     recordChatUsage,
     checkUsageAllowed,
@@ -147,6 +149,7 @@ export function buildModuleInitContext(): ModuleInitContext {
     getOrgOwnerEmails,
     getOrgMembers,
     getOrgName,
+    getAccountLocale: (email) => accountLocale(undefined, email),
     services: buildPlatformServices(),
   };
   return ctx;

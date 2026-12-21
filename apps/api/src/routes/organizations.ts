@@ -494,7 +494,9 @@ router.delete(
     const orgId = c.req.param("orgId")!;
     const invitationId = c.req.param("invitationId")!;
 
-    await cancelInvitation(invitationId, orgId);
+    if (!(await cancelInvitation(invitationId, orgId))) {
+      throw notFound("Invitation not found or no longer pending");
+    }
     await recordAuditFromContext(c, {
       action: "org.invitation_cancelled",
       resourceType: "invitation",

@@ -8,19 +8,15 @@
 
 import { describe, it, expect } from "bun:test";
 import {
-  ALIAS_BACKING_API_SHAPES,
   checkAliasInvariants,
-  isAliasBackingShape,
-  isAliasClientShape,
   projectAliasUpstreamStatus,
-  ALIAS_CLIENT_API_SHAPE,
   ALIAS_COLLAPSED_TRANSIENT_UPSTREAM_STATUS,
   ALIAS_COLLAPSED_TERMINAL_UPSTREAM_STATUS,
   syntheticAliasClassifierMessage,
   syntheticAliasErrorBody,
 } from "../src/model-swap.ts";
 import { classifyModelError } from "../src/model-error.ts";
-import { MODEL_API_SHAPES, type ModelApiShape, type ModelSwap } from "../src/sidecar-types.ts";
+import type { ModelSwap } from "../src/sidecar-types.ts";
 
 describe("checkAliasInvariants", () => {
   const wellFormed = {
@@ -44,24 +40,6 @@ describe("checkAliasInvariants", () => {
 
   it("reports the label violation before the auth one (route error precedence)", () => {
     expect(checkAliasInvariants({ label: undefined, authMode: "oauth2" })).toBe("missing_label");
-  });
-
-  it("isAliasBackingShape accepts every shape but the client dialect", () => {
-    for (const shape of MODEL_API_SHAPES) {
-      expect(isAliasBackingShape(shape)).toBe(shape !== "pi-messages");
-    }
-  });
-
-  it("ALIAS_BACKING_API_SHAPES lists every shape but the client dialect", () => {
-    expect(ALIAS_BACKING_API_SHAPES).toEqual(MODEL_API_SHAPES.filter((s) => s !== "pi-messages"));
-  });
-
-  it("isAliasClientShape accepts only the canonical client dialect", () => {
-    expect(isAliasClientShape(ALIAS_CLIENT_API_SHAPE)).toBe(true);
-    expect(isAliasClientShape("pi-messages")).toBe(true);
-    for (const shape of ["anthropic-messages", "openai-completions"] as ModelApiShape[]) {
-      expect(isAliasClientShape(shape)).toBe(false);
-    }
   });
 });
 
@@ -205,12 +183,7 @@ describe("alias error text stays out of every classifier's reach", () => {
     "billing-tier-model",
   ];
 
-  const swapFor = (alias: string): ModelSwap => ({
-    alias,
-    real: "deepseek-SECRET",
-    clientApiShape: "pi-messages",
-    backingApiShape: "anthropic-messages",
-  });
+  const swapFor = (alias: string): ModelSwap => ({ alias, real: "deepseek-SECRET" });
 
   it("keeps the alias out of the classified sentence and in a structured field", () => {
     for (const alias of HOSTILE_ALIASES) {

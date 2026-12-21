@@ -22,11 +22,10 @@ import {
   readToolIntegration,
 } from "@appstrate/mcp-transport";
 import { getErrorMessage } from "@appstrate/core/errors";
-import type { ToolSource, ToolSourceDefinition } from "@appstrate/runner-pi";
+import { untilAborted, type ToolSource, type ToolSourceDefinition } from "@appstrate/runner-pi";
 import type { ToolSnapshot } from "../../integration-tool-snapshot-reads.ts";
 import { logger } from "../../../lib/logger.ts";
 import { recordRunObservedTools } from "../../run-observed-tools.ts";
-import { untilAborted } from "../../credential-proxy/mcp-over-proxy.ts";
 import {
   SandboxAnswerError,
   SandboxNotReadyError,

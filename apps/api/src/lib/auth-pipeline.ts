@@ -351,19 +351,9 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
     // .before` + `session.additionalFields.realm` in packages/db/src/
     // auth.ts), so `getSession` returns it with the declared additionalField
     // — read it from there instead of re-querying the user table on every
-    // session-backed request.
-    //
-    // `cookieCache` is an operator knob
-    // (`AUTH_SESSION_COOKIE_CACHE_SECONDS`, `packages/db/src/auth.ts`),
-    // defaulting to off. Nothing here depends on which way it is set — the
-    // cached cookie carries the same declared fields — and the fallback
-    // below is what keeps the read correct either way.
-    //
-    // Fall back to the user-table lookup only
-    // when the field is absent (sessions created before the
-    // denormalization shipped, or a BA version stripping undeclared
-    // output fields) so audience enforcement never silently degrades.
-    const sessionRealm = await sessionRealmOf(session);
+    // session-backed request. A session cookie cached by
+    // `AUTH_SESSION_COOKIE_CACHE_SECONDS` carries the same declared fields.
+    const sessionRealm = sessionRealmOf(session);
     if (sessionRealm !== undefined) c.set("sessionRealm", sessionRealm);
 
     // After `next()`, so the cookie also lands on a hand-built response.
@@ -523,7 +513,7 @@ function applyOrgPermissions(
  * Device-flow + CLI-token content-type shim.
  *
  * RFC 8628 specifies `application/x-www-form-urlencoded` at `/device/code`;
- * the 2.x CLI extends that convention to the `/cli/token`
+ * the CLI extends that convention to the `/cli/token`
  * and `/cli/revoke` endpoints it polls. Better Auth's `better-call` router
  * only accepts JSON, so if the incoming request targets any of those paths
  * with a form-urlencoded body we parse the body, rewrite it as JSON, and
@@ -535,7 +525,7 @@ function applyOrgPermissions(
  */
 const FORM_TO_JSON_PATHS = new Set([
   "/api/auth/device/code",
-  // The 2.x CLI polls these endpoints with form-urlencoded
+  // The CLI posts to these endpoints with form-urlencoded
   // bodies for protocol parity with the RFC 8628 endpoint above. Without
   // this shim entry, every real CLI login hits `/api/auth/cli/token` with
   // a form body that better-call refuses — the integration tests pass

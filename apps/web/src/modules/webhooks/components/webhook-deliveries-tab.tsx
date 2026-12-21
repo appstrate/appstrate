@@ -15,14 +15,12 @@ import type { WebhookDelivery } from "../hooks/use-webhooks";
 import { errorMessage } from "../../../lib/mutation-error";
 import { formatDateField, formatRelativeTime } from "../../../lib/format-date";
 
-function deliveryStatusVariant(d: WebhookDelivery): "success" | "failed" | "pending" {
-  if (d.status === "pending") return "pending";
+function deliveryStatusVariant(d: WebhookDelivery): "success" | "failed" {
   if (d.statusCode && d.statusCode >= 200 && d.statusCode < 300) return "success";
   return "failed";
 }
 
 function deliveryStatusLabel(d: WebhookDelivery): string {
-  if (d.status === "pending") return "pending";
   if (d.statusCode) return `${d.statusCode}`;
   return d.status;
 }

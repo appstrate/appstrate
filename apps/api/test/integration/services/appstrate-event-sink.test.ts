@@ -127,17 +127,10 @@ describe("persistRunEvent", () => {
     });
   });
 
-  // Runners send only transcript entries and metrics; anything else (a retired type, a
-  // third party's) is sequenced by ingestion and writes nothing here.
+  // Runners send only transcript entries and metrics; anything else (a third party's
+  // type) is sequenced by ingestion and writes nothing here.
   it("writes nothing for any other event type", async () => {
-    for (const type of [
-      "report.appended",
-      "appstrate.progress",
-      "appstrate.error",
-      "output.emitted",
-    ]) {
-      await persist(event(type, { message: "x", data: { a: 1 } }));
-    }
+    await persist(event("acme.custom", { message: "x", data: { a: 1 } }));
     expect(await runTranscriptRows(runId)).toHaveLength(0);
   });
 
@@ -419,11 +412,10 @@ describe("persistRunEvent", () => {
   /**
    * The ledger row's `cost_usd` is computed by the PLATFORM, from
    * `runs.model_cost` × the reported token counts — never taken from the `cost`
-   * the agent container reports alongside them. The container is the sandbox the
-   * platform is isolating, and `llm_usage.cost_usd` is the sole number the billing
-   * module's billing module debits credits from.
+   * the run loop reports alongside them. `llm_usage.cost_usd` is the sole number
+   * the billing module debits credits from.
    *
-   * Every test here makes the container's figure DIFFER from the correct product
+   * Every test here makes the reported figure DIFFER from the correct product
    * on purpose, so an assertion passing by coincidence is impossible.
    */
   describe("runner row cost is server-computed", () => {

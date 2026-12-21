@@ -42,6 +42,10 @@ import {
   findUnboundedInjectedCredentials,
   findUnevaluableExpressions,
   findUnexposedDefaultTools,
+  connectToolName,
+  findInvalidConnectMeta,
+  findUnsupportedRemoteTransport,
+  hiddenToolNames,
   findInvalidScopeTokens,
   scopeTokenSchema,
   acquiresByConnectLogin,
@@ -76,7 +80,7 @@ import {
   getRemoteSource,
 } from "../src/integration.ts";
 import { validateManifest, metaSchema } from "../src/validation.ts";
-import { TOOL_NAME_MAX_LEN } from "../src/naming.ts";
+import { MCP_TOOL_NAME_MAX_LENGTH } from "@appstrate/afps-shared/mcp-naming";
 
 /** A `local` source: the MCP server is declared inline and shipped in the integration archive. */
 const LOCAL_SOURCE = {
@@ -163,10 +167,10 @@ describe("integrationManifestSchema — source kinds", () => {
     expect(r.success).toBe(true);
   });
 
-  it("rejects the retired { name, version } local server reference", () => {
+  it("rejects a local source whose server is not declared in full", () => {
     const r = integrationManifestSchema.safeParse(
       baseManifest({
-        source: { kind: "local", server: { name: "@official/gmail-server", version: "^1.2.0" } },
+        source: { kind: "local", server: { type: "node" } },
       }),
     );
     expect(r.success).toBe(false);
@@ -175,13 +179,6 @@ describe("integrationManifestSchema — source kinds", () => {
   it("accepts a none source (no MCP backing)", () => {
     const r = integrationManifestSchema.safeParse(baseManifest({ source: { kind: "none" } }));
     expect(r.success).toBe(true);
-  });
-
-  it("rejects the removed api source kind", () => {
-    const r = integrationManifestSchema.safeParse(
-      baseManifest({ source: { kind: "api", api: {} } }),
-    );
-    expect(r.success).toBe(false);
   });
 
   it("rejects an unknown source kind", () => {
@@ -1878,7 +1875,7 @@ describe("getApiCallConfigs", () => {
     expect(config.authKey).toBe(longAuthKey);
     expect(config.toolName).toBe(canonicalCall);
     expect(config.uploadToolName).toBe(config.toolName.replace(/^api_call/, "api_upload"));
-    expect(`${"n".repeat(24)}__${config.uploadToolName}`).toHaveLength(TOOL_NAME_MAX_LEN);
+    expect(`${"n".repeat(24)}__${config.uploadToolName}`).toHaveLength(MCP_TOOL_NAME_MAX_LENGTH);
     expect(readDefaultTools(manifest)).toEqual([canonicalCall]);
 
     const hiddenCanonical = {
@@ -2006,6 +2003,22 @@ describe("getConnectToolNames — AFPS spec-natural", () => {
     expect(getConnectToolNames(m)).toEqual(["perform_login"]);
   });
 
+  it("reads the platform's `_meta` location, which wins over `connect.tool.name`", () => {
+    const _meta = { "dev.appstrate/connect": { tool: "login", run_at: "run-start" } };
+    for (const tool of [{}, { name: "perform_login" }]) {
+      const m = connectToolManifest({ tool, _meta });
+      expect(getConnectToolNames(m)).toEqual(["login"]);
+      expect(hiddenToolNames(m).has("login")).toBe(true);
+    }
+  });
+
+  it("names no login tool without `connect.tool`", () => {
+    expect(
+      connectToolName({ connect: { _meta: { "dev.appstrate/connect": { tool: "login" } } } }),
+    ).toBeUndefined();
+    expect(connectToolName({ connect: { tool: {} } })).toBeUndefined();
+  });
+
   it("returns [] when no auth declares connect.tool", () => {
     expect(getConnectToolNames(parse(baseManifest()))).toEqual([]);
   });
@@ -2030,6 +2043,56 @@ function scopedManifest(): IntegrationManifest {
   ];
   return parse(m);
 }
+
+describe("findInvalidConnectMeta", () => {
+  const withMeta = (meta: unknown) => ({
+    auths: { session: { connect: { tool: {}, _meta: { "dev.appstrate/connect": meta } } } },
+  });
+  const path = ["auths", "session", "connect", "_meta", "dev.appstrate/connect"];
+
+  it("accepts the keys of the schema, and a manifest without the block", () => {
+    const every = {
+      tool: "login",
+      run_at: "run-start",
+      reauth_on: [401],
+      produces: ["token"],
+      persist_login_secret: true,
+    };
+    expect(findInvalidConnectMeta(withMeta(every))).toEqual([]);
+    expect(findInvalidConnectMeta(baseManifest())).toEqual([]);
+    expect(findInvalidConnectMeta({ auths: { session: { connect: { tool: {} } } } })).toEqual([]);
+    expect(findInvalidConnectMeta(null)).toEqual([]);
+  });
+
+  it("refuses an unknown key, naming the keys that exist", () => {
+    const [issue, ...rest] = findInvalidConnectMeta(withMeta({ tool: "login", outputs: ["t"] }));
+    expect(rest).toEqual([]);
+    expect(issue).toMatchObject({ authKey: "session", path });
+    expect(issue!.message).toContain('"outputs"');
+    expect(issue!.message).toContain("produces");
+  });
+
+  it("refuses a known key of the wrong type", () => {
+    expect(
+      findInvalidConnectMeta(withMeta({ tool: "login", produces: "token" })).map((i) => i.path),
+    ).toEqual([[...path, "produces"]]);
+  });
+});
+
+describe("findUnsupportedRemoteTransport", () => {
+  const remote = (transport: string) => ({
+    source: { kind: "remote", remote: { url: "https://mcp.example.test/mcp", transport } },
+  });
+
+  it("refuses the SSE transport on its field, and nothing else", () => {
+    expect(findUnsupportedRemoteTransport(remote("sse")).map((i) => i.path)).toEqual([
+      ["source", "remote", "transport"],
+    ]);
+    expect(findUnsupportedRemoteTransport(remote("streamable-http"))).toEqual([]);
+    expect(findUnsupportedRemoteTransport({ source: { kind: "none" } })).toEqual([]);
+    expect(findUnsupportedRemoteTransport(null)).toEqual([]);
+  });
+});
 
 describe("expandScopesGranted", () => {
   it("expands transitively (admin:org → write:org → read:org)", () => {

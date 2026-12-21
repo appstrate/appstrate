@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
+import { MCP_TOOL_NAME_MAX_LENGTH } from "@appstrate/afps-shared/mcp-naming";
 import {
   normalizeScope,
   stripScope,
@@ -11,7 +12,6 @@ import {
   isReservedScope,
   INLINE_SHADOW_SCOPE,
   isValidToolName,
-  TOOL_NAME_MAX_LEN,
   sanitizeFilename,
   attachmentDisposition,
   MAX_FILENAME_LEN,
@@ -205,9 +205,9 @@ describe("isValidToolName", () => {
     expect(isValidToolName("fs__1file")).toBe(true);
   });
 
-  it("rejects names exceeding TOOL_NAME_MAX_LEN", () => {
+  it("rejects names exceeding MCP_TOOL_NAME_MAX_LENGTH", () => {
     const long = "a".repeat(60) + "__b";
-    expect(long.length).toBeGreaterThan(TOOL_NAME_MAX_LEN);
+    expect(long.length).toBeGreaterThan(MCP_TOOL_NAME_MAX_LENGTH);
     expect(isValidToolName(long)).toBe(false);
   });
 

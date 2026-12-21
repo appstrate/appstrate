@@ -1,5 +1,5 @@
 {
-  "id": "fdb99e4e-8e77-4ed0-aa4a-ca26447bc314",
+  "id": "ce5bd3f1-4529-4fba-8c26-448bde071115",
   "prevId": "40149e10-643e-4fbe-a2d7-a4d0a7ee70de",
   "version": "7",
   "dialect": "postgresql",
@@ -2909,13 +2909,6 @@
           "notNull": true,
           "default": false
         },
-        "refuse_broader_connections": {
-          "name": "refuse_broader_connections",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "input_values": {
           "name": "input_values",
           "type": "jsonb",
@@ -3666,13 +3659,6 @@
         },
         "block_user_connections": {
           "name": "block_user_connections",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "refuse_broader_connections": {
-          "name": "refuse_broader_connections",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
@@ -5217,7 +5203,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"runs\".\"sink_closed_at\" IS NULL AND \"runs\".\"sink_expires_at\" IS NOT NULL",
+          "where": "\"runs\".\"sink_closed_at\" IS NULL AND \"runs\".\"status\" IN ('pending', 'running')",
           "concurrently": false,
           "method": "btree",
           "with": {}

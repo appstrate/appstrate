@@ -144,8 +144,7 @@ describe("chat proxy-routed path — session attribution via the loopback bearer
         ),
     );
 
-    // An ephemeral turn mints the bearer WITHOUT a session id — usage is still
-    // metered, but attributed to no context.
+    // A bearer minted without a session id: usage is still metered, attributed to no context.
     const token = mintLoopbackToken({
       userId: ctx.user.id,
       email: ctx.user.email,

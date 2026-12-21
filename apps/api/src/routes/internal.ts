@@ -609,11 +609,7 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
     if (!row) throw notFound(`Draft files unavailable for '${integrationId}'`);
     // The explorer's reader, so the archive carries the same DB-authoritative `manifest.json`
     // overlay every other draft reader sees — the one the spawn spec was built from.
-    const { files } = await readPackageSnapshot(row, {
-      kind: "draft",
-      snapshotId: null,
-      yanked: false,
-    });
+    const { files } = await readPackageSnapshot(row, { kind: "draft", snapshotId: null });
     const bytes = zipArtifact(files, 6);
     logger.info("integration bundle delivered (draft)", {
       ...caller,

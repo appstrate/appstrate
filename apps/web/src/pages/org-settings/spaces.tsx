@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { requestScopeChange } from "../../hooks/use-unsaved-changes";
-
 /**
  * The organization's spaces as one table. Personal and ORPHANED personal spaces
  * (owner left, 30-day window, convert or sweep: RBAC spec §3.6) are ordinary
@@ -45,7 +43,7 @@ export function OrgSettingsSpacesPage() {
   // personal space has no General page).
   const handleSpaceClick = (spaceId: string) => {
     if (!isSpaceId(spaceId)) return;
-    requestScopeChange(() => navigate(studioPath("settings", spaceId)));
+    navigate(studioPath("settings", spaceId));
   };
 
   const runSweep = () => {

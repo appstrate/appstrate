@@ -71,16 +71,9 @@ describe("billing module exports", () => {
   });
 
   describe("module initialization", () => {
-    it("init was called successfully by preload (DB and Redis are available)", async () => {
+    it("init was called successfully by preload (DB is available)", async () => {
       const { getBillingDb } = await import("../../src/db.ts");
       expect(() => getBillingDb()).not.toThrow();
-    });
-
-    it("Redis is initialized and reachable", async () => {
-      const { getBillingRedis } = await import("../../src/redis.ts");
-      const redis = getBillingRedis();
-      const pong = await redis!.ping();
-      expect(pong).toBe("PONG");
     });
   });
 });
