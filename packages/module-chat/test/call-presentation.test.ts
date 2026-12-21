@@ -113,6 +113,16 @@ describe("presentedCalls", () => {
     expect(((await again) as AssistantEntry).parts[1]).toMatchObject({ presentation: REMOTE });
   });
 
+  it("settles every part of a message that carries one call id twice", async () => {
+    const calls = forwarded();
+    const entry = message(["dup", "invoke_operation"], ["dup", "invoke_operation"]);
+    const stamped = presentedCalls(entry, calls) as Promise<AssistantEntry>;
+    calls.heard("dup", announcement(OPERATION));
+    const [, first, second] = (await stamped).parts;
+    expect(first).toMatchObject({ presentation: OPERATION });
+    expect(second).toMatchObject({ presentation: OPERATION });
+  });
+
   it("waits for no call of a message that failed or was stopped: the loop runs none", () => {
     const calls = forwarded();
     for (const finish_reason of ["error", "cancelled"] as const) {

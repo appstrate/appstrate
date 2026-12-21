@@ -50,7 +50,7 @@ export function presentedCalls(
 
 /** `forwarded`: the tools the platform serves, by the name the model calls. */
 export function createCallPresentations(forwarded: ReadonlySet<string>): CallPresentations {
-  // What settles each call's wait; settling one twice changes nothing.
+  // What settles each call's waits; settling one twice changes nothing.
   const waits = new Map<string, (presentation: ToolPresentation | undefined) => void>();
   let closed = false;
   return {
@@ -58,7 +58,14 @@ export function createCallPresentations(forwarded: ReadonlySet<string>): CallPre
       if (!forwarded.has(toolName)) return undefined;
       const { promise, resolve } = Promise.withResolvers<ToolPresentation | undefined>();
       if (closed) resolve(undefined);
-      else waits.set(toolCallId, resolve);
+      else {
+        // Chained: an id a provider gives twice leaves no earlier wait unsettled.
+        const earlier = waits.get(toolCallId);
+        waits.set(toolCallId, (presentation) => {
+          earlier?.(presentation);
+          resolve(presentation);
+        });
+      }
       return promise;
     },
     heard(toolCallId, progress) {

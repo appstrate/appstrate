@@ -585,10 +585,6 @@ describe("run_and_wait", () => {
       expect(description).not.toContain("wait: true");
     });
 
-    /**
-     * `send` receives the tool's own progress. The announcement of how the call is shown, sent
-     * first to every caller with a token (`presentation.test.ts`), is left out.
-     */
     const progressOf = (n: SentNotification) => (n.params as { progress?: number }).progress;
 
     /** `send` receives the run's own progress; `announced`, how the call is shown, sent first. */

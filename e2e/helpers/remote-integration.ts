@@ -17,7 +17,7 @@ type RemoteTools = NonNullable<LegacyServerOptions["tools"]>;
 /** Runs `run` with the integration `name` published; its server is closed afterwards. */
 export async function withRemoteIntegration<T>(
   apiClient: Pick<ApiClient, "post">,
-  options: { name: string; displayName: string; description: string; tools: RemoteTools },
+  options: { name: string; display_name: string; description: string; tools: RemoteTools },
   run: () => Promise<T>,
 ): Promise<T> {
   const mcp = legacyMcpHandler({ tools: options.tools });
@@ -46,7 +46,7 @@ export async function withRemoteIntegration<T>(
         type: "integration",
         name: options.name,
         version: "1.0.0",
-        display_name: options.displayName,
+        display_name: options.display_name,
         description: options.description,
         source: {
           kind: "remote",
@@ -59,6 +59,8 @@ export async function withRemoteIntegration<T>(
     expect(created.ok(), await created.text()).toBe(true);
     return await run();
   } finally {
+    // A tool call a failed `run` left in flight would hold the close open.
+    server.closeAllConnections();
     await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve())),
     );

@@ -88,7 +88,7 @@ for (const [scenario, title] of [
       apiClient,
       {
         name: integration,
-        displayName: "Photo",
+        display_name: "Photo",
         description: "Returns a test PNG",
         tools: [
           {

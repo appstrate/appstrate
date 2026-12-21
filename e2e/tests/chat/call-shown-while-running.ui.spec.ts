@@ -23,7 +23,7 @@ test("a call of an integration's tool is named for its integration while it runs
       apiClient,
       {
         name: integration,
-        displayName: "Lenteur",
+        display_name: "Lenteur",
         description: "Answers when released",
         tools: [
           {
