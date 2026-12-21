@@ -438,6 +438,23 @@ describe("NestedRunBlock", () => {
     expect(failed).toContain("text-destructive");
   });
 
+  it("takes the end the host lists over a launch's `pending`, a host following the run first", () => {
+    const listing = (node: React.ReactNode) =>
+      render(
+        <NestedRunHostContext value={{ ...host, endedRuns: new Map([["run_1", "cancelled"]]) }}>
+          {node}
+        </NestedRunHostContext>,
+      );
+    for (const aroundRunning of [false, true]) {
+      const html = listing(block(launched("pending"), false, { aroundRunning }));
+      expect(html).toContain("run.status.cancelled");
+      expect(html).not.toContain("transcript.run.running");
+    }
+    expect(listing(block(launched("pending"), false, { status: "success" }))).toContain(
+      "run.status.success",
+    );
+  });
+
   it("shows a call with no response yet as a run starting, with nothing to open", () => {
     const html = render(block(call("start_run", AGENT)));
     expect(html).toContain("run.starting");

@@ -35,6 +35,7 @@ import { OpenRunScope } from "@appstrate/ui/transcript/nested-run";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useUrlModal } from "../../hooks/use-url-modal";
+import { useEndedChildren } from "../../hooks/use-run-children";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
 import { useFillHeight } from "../../hooks/use-fill-height";
 import { triggerBlobDownload } from "../../lib/blob-download";
@@ -45,6 +46,7 @@ import {
   transcriptExport,
   transcriptIsWhole,
 } from "../../lib/run-journal";
+import { launchedRunCount } from "../../lib/run-transcript-facts";
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
 import { JournalRowsSkeleton } from "../loading-skeletons";
 import { PageActionsMenu } from "../page-actions-menu";
@@ -53,18 +55,21 @@ import { TranscriptReadError } from "../transcript-read-error";
 
 /**
  * Around a run's transcript (its Journal, its detail in the chat's panel): the words it is drawn
- * with, where the runs it names are read (in its own space), and the run marked open so a run
- * naming it does not open it again inside itself.
+ * with, where the runs it names are read (in its own space), how those it launched ended, and the
+ * run marked open so a run naming it does not open it again inside itself.
  */
 export function RunTranscriptScope({
   run,
+  entries,
   children,
 }: {
   run: { id: string; spaceId: string };
+  entries: readonly PublicTranscriptEntry[];
   children: ReactNode;
 }) {
   const words = useTranscriptWords();
-  const host = useNestedRunHost(run.spaceId);
+  const launched = useMemo(() => launchedRunCount(entries), [entries]);
+  const host = useNestedRunHost(run.spaceId, useEndedChildren(run.id, launched));
   return (
     <TranscriptTextContext value={words}>
       <NestedRunHostContext value={host}>
@@ -214,7 +219,7 @@ export function RunExecutionView({
   }
 
   return (
-    <RunTranscriptScope run={run}>
+    <RunTranscriptScope run={run} entries={transcript.entries}>
       <div className="min-w-0">
         <ListToolbar
           search={{ value: query, onChange: setQuery, placeholder: t("log.search") }}

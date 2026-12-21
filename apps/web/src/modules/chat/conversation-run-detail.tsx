@@ -121,7 +121,7 @@ function RunTranscript({ run, running }: { run: EnrichedRun; running: boolean })
           partial
         />
       ) : null}
-      <RunTranscriptScope run={run}>
+      <RunTranscriptScope run={run} entries={transcript.entries}>
         <TranscriptView
           blocks={blocks}
           open={open}

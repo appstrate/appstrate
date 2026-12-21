@@ -5,10 +5,9 @@ import { useTranslation } from "react-i18next";
 import { GitBranch } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { cn } from "@appstrate/ui/cn";
-import { $api } from "../../api/client";
 import { useRunAgentName } from "../../hooks/use-run-agent-name";
+import { CHILD_RUNS_LIMIT, useRunChildren, type ChildRun } from "../../hooks/use-run-children";
 import { useRunPageHref } from "../../hooks/use-run-page-href";
-import { useCurrentOrgId } from "../../hooks/use-scope";
 import { formatNumber } from "../../lib/format-number";
 import { isQueryInFlight } from "../../lib/query-state";
 import { DetailSectionCard } from "../detail-section-card";
@@ -17,28 +16,9 @@ import { SkeletonBadge, SkeletonLine } from "../skeleton-line";
 import { SpaceNameOf } from "../space-name";
 import { RunStatusBadge } from "../status-badge";
 
-/** The route's largest page. */
-const CHILD_RUNS_LIMIT = 100;
-
-const CHILD_RUN_FIELDS = [
-  "id",
-  "packageId",
-  "spaceId",
-  "status",
-  "runNumber",
-  "agent_name",
-  "package_ephemeral",
-] as const satisfies readonly (keyof EnrichedRun)[];
-
-type ChildRun = Pick<EnrichedRun, (typeof CHILD_RUN_FIELDS)[number]>;
-
 const ROW_CLASS = "flex min-h-11 items-center gap-3 px-4 py-2 text-sm";
 
-/**
- * The runs this run launched (`origin_run_id`): its child runs and those its calls to the MCP
- * server launched, which may run in another space, hence the organization's list. The realtime
- * stream refreshes it (`use-global-run-sync`).
- */
+/** The runs this run launched ({@link useRunChildren}). */
 export function RunChildrenCard({
   run,
   launched,
@@ -50,22 +30,7 @@ export function RunChildrenCard({
   className?: string;
 }) {
   const { t } = useTranslation("agents");
-  const orgId = useCurrentOrgId();
-  const query = $api.useQuery(
-    "get",
-    "/api/orgs/{orgId}/runs",
-    {
-      params: {
-        path: { orgId: orgId ?? "" },
-        query: {
-          origin_run_id: run.id,
-          limit: CHILD_RUNS_LIMIT,
-          fields: CHILD_RUN_FIELDS.join(","),
-        },
-      },
-    },
-    { enabled: !!orgId && launched !== 0 },
-  );
+  const query = useRunChildren(run.id, launched);
   // The list schema types a row as optional-keyed; every field `ChildRun` holds is asked for.
   const children = (query.data?.data ?? []) as ChildRun[];
   const total = query.data?.total ?? 0;

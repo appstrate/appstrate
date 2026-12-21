@@ -4,6 +4,8 @@
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { QueryObserver, type QueryClient } from "@tanstack/react-query";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
 
@@ -13,6 +15,7 @@ const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { client } = await import("../../../api/client.ts");
 const { ApiError } = await import("../../../api/errors.ts");
 const { RunChildrenCard } = await import("../run-children-card.tsx");
+const { RunExecutionView } = await import("../run-execution-view.tsx");
 const { RunParentLink } = await import("../run-parent-link.tsx");
 const { RunSnapshotInspector } = await import("../run-snapshot-inspector.tsx");
 const { createBroadInvalidator, handleSSEMessage } =
@@ -24,6 +27,7 @@ const { memberSpaceClient, renderInSpace, testSpace } =
 
 await i18nReady;
 await i18n.changeLanguage("fr");
+await i18n.loadNamespaces(["chat", "agents"]);
 
 const GRANTS = ["runs:read", "agents:read"];
 const SPACES = [testSpace("spc_a", GRANTS), testSpace("spc_b", GRANTS)];
@@ -216,6 +220,82 @@ describe("RunChildrenCard", () => {
     const without = titles(overview(0, memberSpaceClient(SPACES)));
     expect(without).not.toContain(TITLE);
     expect(titles(overview(1, answered([child()])))).toEqual([...without, TITLE]);
+  });
+});
+
+describe("a child's line in the Journal", () => {
+  const base = { turn_id: "trn_1" };
+  /** `run_p` launched `run_c` without waiting, cancelled it, and was told so by `cancel_run` alone. */
+  const cancelled: PublicTranscriptEntry[] = [
+    {
+      ...base,
+      id: "1",
+      kind: "message",
+      role: "assistant",
+      parts: [
+        {
+          type: "tool_call",
+          id: "c1",
+          name: "appstrate_platform__start_run",
+          arguments: { scope: "@acme", name: "reporter", wait: false },
+        },
+      ],
+    },
+    {
+      ...base,
+      id: "2",
+      kind: "step",
+      type: "run_launched",
+      level: "info",
+      data: { tool_call_id: "c1", runId: "run_c", spaceId: "spc_a", packageId: "@acme/reporter" },
+    },
+    {
+      ...base,
+      id: "3",
+      kind: "message",
+      role: "tool",
+      parts: [
+        {
+          type: "tool_call_response",
+          id: "c1",
+          is_error: false,
+          response: { id: "run_c", status: "pending" },
+        },
+      ],
+    },
+  ];
+  const journal = (queryClient: QueryClient, entries = cancelled) =>
+    inAtelier(
+      <RunExecutionView
+        run={published({ id: "run_p", status: "success" })}
+        transcript={
+          {
+            entries,
+            live: [],
+            lastId: "3",
+            settled: [],
+            status: "ready",
+          } as unknown as TranscriptReading
+        }
+      />,
+      queryClient,
+    );
+
+  it("says how the child ended off the overview's own list, no other read", () => {
+    const queryClient = answered([child({ status: "cancelled" })]);
+    const queries = queryClient.getQueryCache().getAll().length;
+    const html = journal(queryClient);
+    expect(html).toContain('data-run-id="run_c"');
+    expect(html).toContain("Annulé");
+    const lists = queryClient.getQueryCache().findAll({ queryKey: listOf(queryClient).queryKey });
+    expect(lists).toHaveLength(1);
+    expect(queryClient.getQueryCache().getAll().length).toBe(queries);
+  });
+
+  it("asks for nothing when the run launched none", () => {
+    const queryClient = memberSpaceClient(SPACES);
+    journal(queryClient, []);
+    expect(isEnabled(listOf(queryClient))).toBe(false);
   });
 });
 
