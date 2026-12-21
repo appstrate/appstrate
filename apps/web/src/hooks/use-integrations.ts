@@ -41,6 +41,7 @@ import { spacesResetBody, type OverridesReset, type SettingLevel } from "../lib/
 import type { AdminPinBody } from "../lib/admin-pin-payload";
 import type { StoredDefault } from "../lib/connection-set";
 import type { ToolAdmission } from "../lib/integration-tool-policy";
+import { writeToolDecision, type ToolBatchDecision } from "../lib/tool-batch-decision";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -349,8 +350,11 @@ export function useToolPolicyView(packageId: string | undefined, decides: boolea
 
 export type ToolPolicyAction = "approve" | "revoke" | "block" | "unblock";
 
-type ApprovedTools =
-  paths["/api/org-integrations/{scope}/{name}/tool-policy/approvals"]["post"]["requestBody"]["content"]["application/json"]["tools"];
+type ApprovedTool =
+  paths["/api/org-integrations/{scope}/{name}/tool-policy/approvals"]["post"]["requestBody"]["content"]["application/json"]["tools"][number] & {
+    /** The organization blocks the tool: lift the block once the definition is approved. */
+    liftBlock: boolean;
+  };
 
 /** A tool-policy write refreshes every integrations read (the catalog's statuses) and the policy. */
 function settleToolPolicyWrite(qc: QueryClient) {
@@ -361,22 +365,29 @@ function settleToolPolicyWrite(qc: QueryClient) {
 }
 
 /**
- * The organization's four writes on the integration's tools: approve definitions, withdraw a
+ * The organization's four writes on the integration's tools: approve a definition, withdraw a
  * tool's approvals, block it everywhere, lift that block. A refusal is toasted by the mutation cache.
  */
 export function useOrgToolPolicyActions(packageId: string) {
   const qc = useQueryClient();
-  const onSuccess = () => settleToolPolicyWrite(qc);
+  const settle = () => settleToolPolicyWrite(qc);
   const path = splitPackageRef(packageId);
   const tool = (toolName: string) => ({ ...path, toolName });
+  const deleteBlock = (toolName: string) =>
+    client.DELETE("/api/org-integrations/{scope}/{name}/tool-policy/blocks/{toolName}", {
+      params: { path: tool(toolName) },
+    });
   const approve = useMutation({
-    mutationFn: async (tools: ApprovedTools) => {
+    mutationFn: async ({ name, fingerprint, liftBlock }: ApprovedTool) => {
       await client.POST("/api/org-integrations/{scope}/{name}/tool-policy/approvals", {
         params: { path },
-        body: { tools },
+        body: { tools: [{ name, fingerprint }] },
       });
+      // Last: should it fail, the tool stays blocked, never open at a definition nobody approved.
+      if (liftBlock) await deleteBlock(name);
     },
-    onSuccess,
+    // A failure midway leaves the approval applied.
+    onSettled: settle,
   });
   const revoke = useMutation({
     mutationFn: async (toolName: string) => {
@@ -384,7 +395,7 @@ export function useOrgToolPolicyActions(packageId: string) {
         params: { path: tool(toolName) },
       });
     },
-    onSuccess,
+    onSuccess: settle,
   });
   const block = useMutation({
     mutationFn: async (name: string) => {
@@ -393,25 +404,18 @@ export function useOrgToolPolicyActions(packageId: string) {
         body: { tools: [name] },
       });
     },
-    onSuccess,
+    onSuccess: settle,
   });
-  const unblock = useMutation({
-    mutationFn: async (toolName: string) => {
-      await client.DELETE("/api/org-integrations/{scope}/{name}/tool-policy/blocks/{toolName}", {
-        params: { path: tool(toolName) },
-      });
-    },
-    onSuccess,
-  });
+  const unblock = useMutation({ mutationFn: deleteBlock, onSuccess: settle });
   const byName = { revoke, block, unblock };
   const isPending = (action: ToolPolicyAction, name: string): boolean =>
     action === "approve"
-      ? approve.isPending && !!approve.variables?.some((item) => item.name === name)
+      ? approve.isPending && approve.variables.name === name
       : byName[action].isPending && byName[action].variables === name;
   return {
     /** `onDone` runs once the write succeeded (a confirmation closes then, the queue moves on). */
-    approve: (items: ApprovedTools, onDone?: () => void) =>
-      approve.mutate(items, { onSuccess: onDone }),
+    approve: (item: ApprovedTool, onDone?: () => void) =>
+      approve.mutate(item, { onSuccess: onDone }),
     revoke: (toolName: string, onDone?: () => void) =>
       revoke.mutate(toolName, { onSuccess: onDone }),
     block: (name: string, onDone?: () => void) => block.mutate(name, { onSuccess: onDone }),
@@ -426,6 +430,37 @@ export function useOrgToolPolicyActions(packageId: string) {
       isPending("approve", name) ||
       (Object.keys(byName) as (keyof typeof byName)[]).some((action) => isPending(action, name)),
   };
+}
+
+/**
+ * One decision on many tools: blocks, approvals, then the rule. Resolves with the tools the server
+ * refused to approve, for the caller to name; any other failure is toasted by the mutation cache.
+ */
+export function useDecideTools(packageId: string) {
+  const qc = useQueryClient();
+  const params = { path: splitPackageRef(packageId) };
+  return useMutation({
+    mutationFn: (decision: ToolBatchDecision) =>
+      writeToolDecision(decision, {
+        block: (tools) =>
+          client.POST("/api/org-integrations/{scope}/{name}/tool-policy/blocks", {
+            params,
+            body: { tools },
+          }),
+        approve: (tools) =>
+          client.POST("/api/org-integrations/{scope}/{name}/tool-policy/approvals", {
+            params,
+            body: { tools },
+          }),
+        setRule: (tool_admission) =>
+          client.PUT("/api/org-integrations/{scope}/{name}/tool-policy/admission", {
+            params,
+            body: { tool_admission },
+          }),
+      }),
+    // A failure midway leaves the earlier requests applied.
+    onSettled: () => settleToolPolicyWrite(qc),
+  });
 }
 
 /**

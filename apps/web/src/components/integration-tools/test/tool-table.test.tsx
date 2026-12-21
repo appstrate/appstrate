@@ -41,7 +41,7 @@ function table(rows: ToolTableRow[], extra: { decideReason?: string; scoped?: bo
 }
 
 const switchOf = (html: string, name: string) =>
-  new RegExp(`<button[^>]*data-testid="tool-authorized-${name}"[^>]*>`).exec(html)?.[0] ?? "";
+  new RegExp(`<button[^>]*data-testid="tool-available-${name}"[^>]*>`).exec(html)?.[0] ?? "";
 
 describe("ToolTable", () => {
   it("draws the « Disponible » switch on for an available tool, off for a blocked one", () => {
@@ -51,7 +51,7 @@ describe("ToolTable", () => {
     ]);
     expect(switchOf(html, "on")).toContain('aria-checked="true"');
     expect(switchOf(html, "off")).toContain('aria-checked="false"');
-    expect(switchOf(html, "on")).toContain('aria-label="Autoriser on"');
+    expect(switchOf(html, "on")).toContain('aria-label="Disponible : on"');
   });
 
   it("offers « Examiner » instead of a switch for a tool waiting for a decision, once", () => {
@@ -59,7 +59,7 @@ describe("ToolTable", () => {
     expect(html).toContain('data-testid="tool-review-open-wait"');
     // The row is no link: one control carries the name « Examiner wait ».
     expect(html.match(/Examiner wait/g)).toHaveLength(1);
-    expect(html).not.toContain('data-testid="tool-authorized-wait"');
+    expect(html).not.toContain('data-testid="tool-available-wait"');
     expect(html).toContain("Définition modifiée");
   });
 
@@ -79,7 +79,7 @@ describe("ToolTable", () => {
   it("draws no scopes column for an integration without an OAuth auth", () => {
     const html = table([row("plain")], { scoped: false });
     expect(html).not.toContain("Scopes requis");
-    expect(html).toContain('data-testid="tool-authorized-plain"');
+    expect(html).toContain('data-testid="tool-available-plain"');
   });
 });
 

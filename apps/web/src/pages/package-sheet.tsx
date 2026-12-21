@@ -46,6 +46,7 @@ import {
 } from "../hooks/use-packages";
 import { useSheetPath } from "../hooks/use-scope";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
+import { decidesTools } from "../lib/integration-tool-policy";
 import { isQueryInFlight } from "../lib/query-state";
 import { getVersionRedirect, hasActualChanges } from "../lib/version-helpers";
 import type { SheetTab } from "../lib/addresses";
@@ -137,10 +138,10 @@ function PackageSheetBody({
   // The tools waiting for the organization's decision, counted on the « Outils » tab. Whoever
   // decides for the organization (or writes the package's home) reads its view; anyone else the space's.
   const { can } = usePermissions();
-  const decidesTools = can("org-integrations:configure") || !!base?.home_writable;
+  const decides = decidesTools(can, base);
   const toolPolicy = useToolPolicyView(
     type === "integration" && base ? packageId : undefined,
-    decidesTools,
+    decides,
   ).data;
   const pendingTools =
     toolPolicy?.tools.filter((tool) => tool.organization_status === "pending").length ?? 0;
@@ -300,7 +301,7 @@ function PackageSheetBody({
               packageId={packageId}
               row={row}
               definition={editable ? other : undefined}
-              decides={decidesTools}
+              decides={decides}
               system={system}
               published={published}
             />

@@ -97,6 +97,24 @@ export function toolRowDeeds(
 }
 
 /**
+ * Whether lifting the organization's block of a tool would only send it to review: what
+ * `resolveEffectiveToolCatalog` (the API's) would call `pending`. `open`: undeclared tools are allowed.
+ */
+export function unblockNeedsReview(
+  name: string,
+  policy: Pick<ToolPolicy, "tools" | "listed" | "approvals">,
+  open: boolean,
+): boolean {
+  const listed = policy.listed.filter((tool) => tool.name === name);
+  if (listed.length === 0) return false;
+  const approved = new Set(
+    policy.approvals.filter((a) => a.tool_name === name).map((a) => a.fingerprint),
+  );
+  if (approved.size > 0) return !listed.some((tool) => approved.has(tool.fingerprint));
+  return !open && policy.tools.find((tool) => tool.name === name)?.origin !== "declared";
+}
+
+/**
  * The scopes a connection asks for, per auth: the auth's own, plus those of every tool agents may
  * call. A blocked tool asks for nothing.
  */

@@ -18,7 +18,7 @@ describe("ToolAdmissionRule", () => {
     const html = render(<ToolAdmissionRule value="review" open={false} onChange={noop} />);
     expect(html).toContain("Quand le serveur ajoute ou modifie un outil");
     expect(html).toContain("et dès maintenant pour les outils en attente");
-    for (const title of ["Retenir pour examen", "Tout autoriser"]) expect(html).toContain(title);
+    for (const title of ["Retenir pour examen", "Tout approuver"]) expect(html).toContain(title);
     expect(html.match(/role="radio"/g)).toHaveLength(2);
     expect(html).toContain("Recommandé");
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*id="[^"]*-review"/);
