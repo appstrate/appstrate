@@ -26,6 +26,7 @@ import {
   spillTextIfOverBudget,
   type ToolOutputBudgetDeps,
 } from "./large-result/tool-output-spill.ts";
+import { withApiCallStatusLine } from "./api-call-files.ts";
 import { callToolResultToPi } from "./mcp-forward.ts";
 import { spillResourcesToWorkspace } from "./resource-spill.ts";
 import type { RuntimeEventEmitter } from "./runtime-event.ts";
@@ -148,7 +149,8 @@ interface FinisherWorkspace {
  *   its path (`spillResourcesToWorkspace`);
  * - without one, {@link linkLargeToolResult}.
  *
- * Images keep the inline-image policy.
+ * Images keep the inline-image policy. An `api_call` result then gets its status line
+ * ({@link withApiCallStatusLine}).
  */
 export function largeResultFinisher(
   budget: ToolOutputBudgetDeps,
@@ -156,7 +158,10 @@ export function largeResultFinisher(
 ): LargeResultFinish {
   const { workspace } = opts;
   return async (result, { toolCallId, integrationId }) => {
-    if (!workspace) return callToolResultToPi(linkLargeToolResult(result, budget, integrationId));
+    if (!workspace) {
+      const linked = linkLargeToolResult(result, budget, integrationId);
+      return callToolResultToPi(withApiCallStatusLine(linked));
+    }
     const budgeted = budgetMcpToolResult(result, budget, integrationId);
     const spilled = await spillResourcesToWorkspace(budgeted, {
       workspace: workspace.port,
@@ -173,7 +178,7 @@ export function largeResultFinisher(
         };
       },
     });
-    return callToolResultToPi(spilled);
+    return callToolResultToPi(withApiCallStatusLine(spilled));
   };
 }
 

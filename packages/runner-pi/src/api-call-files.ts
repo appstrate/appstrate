@@ -8,19 +8,20 @@
  *
  * - {@link readUpstreamMeta} reads the upstream status and headers the
  *   credential side ships on `_meta`, re-applying the header allowlist;
- * - {@link shapeApiCallResponse} surfaces the status to the model and honours
- *   `responseMode.toFile` (the credential side has no workspace to write to);
+ * - {@link withApiCallStatusLine} surfaces the status to the model;
+ * - {@link shapeApiCallResponse} honours `responseMode.toFile` (the credential
+ *   side has no workspace to write to);
  * - {@link apiUploadCallThrough} dispatches one `api_upload` chunk as an
  *   `api_call` tool call;
  * - {@link apiCallSurface} is what a loop outside its workspace offers: the
  *   file-capable `api_call` and `api_upload` when the run has a workspace, the
  *   inline `api_call` alone when it has none.
  *
- * The status is ALL that reaches the
- * model of the `_meta`: allowlisted headers are read and dropped. A raw
- * upstream URL is credential-bearing (an authorize hop's `?code=`, an S3
- * redirect's `?X-Amz-Signature=`), so an agent cannot follow a redirect the
- * proxy returned unfollowed — a known limitation, not an oversight.
+ * Of the `_meta`, the model gets the status and the `Location` of a 3xx, which
+ * the credential side returned unfollowed for the caller to fetch itself: a
+ * signed URL (#2154). A call that substitutes a credential is refused such a
+ * redirect, as its `Location` could carry the value back. Every other header is
+ * read and dropped.
  *
  * With `toFile`, the descriptor rides twice, per the MCP spec's
  * backwards-compat recommendation: as `structuredContent` and as a JSON text
@@ -124,6 +125,25 @@ function safeUpstream(result: CallToolResult): UpstreamMeta | null {
   }
 }
 
+/** Where a 3xx points. The credential side follows the redirects it may: one it returns, it did not. */
+function redirectLocation({ status, headers }: UpstreamMeta): string | undefined {
+  return status >= 300 && status < 400 ? headers.location : undefined;
+}
+
+/**
+ * An `api_call` result led by its status line, which stands alone for an empty body. A result that
+ * carries no upstream status is returned as is. Applied once the body is budgeted, so the line
+ * stays inline beside a body kept aside, and out of the file or link that keeps it.
+ */
+export function withApiCallStatusLine(result: CallToolResult): CallToolResult {
+  const upstream = safeUpstream(result);
+  if (!upstream) return result;
+  const { status, required_scopes } = upstream;
+  const body = result.content.filter((block) => block.type !== "text" || block.text !== "");
+  const line = apiCallStatusLine(status, undefined, required_scopes, redirectLocation(upstream));
+  return { ...result, content: [{ type: "text", text: line }, ...body] };
+}
+
 /**
  * The full response body: api_call returns inline `text` (small) or a
  * `resource_link` (a large body kept aside) — never an embedded `resource`.
@@ -154,24 +174,24 @@ async function extractBodyBytes(
 /**
  * Shape an api_call result for the model. With `responseMode.toFile`, writes
  * the body to that workspace path and returns a file descriptor; else spills
- * large bodies and resources to `resources/<file>` and prepends the status line.
+ * large bodies and resources to `resources/<file>`.
  */
 export async function shapeApiCallResponse(
   result: CallToolResult,
   opts: ShapeApiCallResponseOptions,
 ): Promise<CallToolResult> {
   opts.signal?.throwIfAborted();
-  const upstream = safeUpstream(result);
-  const status = upstream?.status ?? null;
-
   if (opts.toFile) {
+    const upstream = safeUpstream(result);
+    const location = upstream ? redirectLocation(upstream) : undefined;
     const bytes = await extractBodyBytes(result, opts.readResource, opts.signal);
     await opts.workspace.write(opts.toFile, bytes, opts.signal ? { signal: opts.signal } : {});
     const descriptor = {
       kind: "file" as const,
       path: opts.toFile,
       size: bytes.byteLength,
-      ...(status !== null ? { status } : {}),
+      ...(upstream ? { status: upstream.status } : {}),
+      ...(location ? { location } : {}),
     };
     return {
       content: [{ type: "text", text: JSON.stringify(descriptor) }],
@@ -180,7 +200,7 @@ export async function shapeApiCallResponse(
     };
   }
 
-  const spilled = await spillResourcesToWorkspace(result, {
+  return spillResourcesToWorkspace(result, {
     workspace: opts.workspace,
     signal: opts.signal,
     toolCallId: opts.toolCallId,
@@ -188,18 +208,6 @@ export async function shapeApiCallResponse(
     runId: opts.runId,
     readResource: opts.readResource,
   });
-  if (status === null) return spilled;
-  // The spread keeps `_meta` intact; the body owns `content`.
-  return {
-    ...spilled,
-    content: [
-      {
-        type: "text",
-        text: apiCallStatusLine(status, undefined, upstream?.required_scopes),
-      },
-      ...spilled.content,
-    ],
-  };
 }
 
 /** Calls one tool of the run by name: the `{ns}__api_call` an upload goes through. */

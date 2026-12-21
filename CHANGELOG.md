@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `describe` of an operation that takes a manifest (the nine above) names the manifest's fields.
 - A tool call that carries a `progressToken` is told how it is shown before it runs: one `notifications/progress` (`progress: 0`) carrying `_meta["dev.appstrate/presentation"]`, the presentation its result will carry, or `null` when nothing is known before the call runs. The dashboard chat reads it: a call of an operation or of an integration's tool is named and drawn (« Agents · Lecture », an integration's name and its tool's title) as soon as it is made, where it showed the tool's raw name until the call had finished. See [Showing a call](docs/guides/connecting-mcp-clients.md#showing-a-call).
 
+### Runs
+
+- In a run the platform executes, the agent sees the HTTP status of every `api_call` response again: the result starts with a line `[api_call status=<code>]`, where an empty 204, 404 or 3xx read as a tool that returned nothing. The body follows as before. A redirect off `authorized_uris`, returned unfollowed since #2154, now gives its `Location` too (`location` in a `responseMode.toFile` descriptor), so the agent can fetch a signed URL such as GitHub Actions logs. A call that fills in a credential `{{field}}` is still refused that redirect.
+
 ### Operators
 
 - The live model catalog is built from the catalog Pi publishes on pi.dev for the Pi version an instance runs, several times a day between Pi releases, instead of from the latest Pi npm package: models Pi adds between its releases now reach instances (for example Mistral 5 Flash and Mistral 5 Nano on Pi 1.10.0). Nothing changes on an instance; its file's `source_version` is now the catalog's revision, `sha256-…`.

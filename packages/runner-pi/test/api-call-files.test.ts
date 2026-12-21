@@ -5,7 +5,7 @@
  *   - `responseMode.toFile` writes the body to a workspace path and returns
  *     a `{ kind:"file", path, size, status, sha256 }` descriptor (inline
  *     body and `resource_link` body both).
- *   - without `toFile`, the upstream status is prepended so the LLM sees it.
+ *   - `withApiCallStatusLine` leads the content with the upstream status, so the LLM sees it.
  *   - `readUpstreamMeta` re-applies the header allowlist to what the wire carries.
  */
 
@@ -23,7 +23,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UPSTREAM_META_KEY } from "@appstrate/mcp-transport";
 import type { CallToolResult } from "@appstrate/mcp-transport";
-import { apiCallSurface, readUpstreamMeta, shapeApiCallResponse } from "../src/api-call-files.ts";
+import {
+  apiCallSurface,
+  readUpstreamMeta,
+  shapeApiCallResponse,
+  withApiCallStatusLine,
+} from "../src/api-call-files.ts";
 import { localWorkspacePort } from "../src/workspace-port.ts";
 
 /** The shaper over a structural result: the fixtures below carry only the fields it reads. */
@@ -163,48 +168,45 @@ describe("shapeApiCallResponse — toFile under a symlinked workspace root", () 
   });
 });
 
-describe("shapeApiCallResponse — no toFile (status surfacing)", () => {
-  it("prepends an [api_call status=N] line to the content", async () => {
-    const workspace = ws();
-    const result = withStatus([{ type: "text", text: "hi" }], 404);
-    const out = await shape(result, baseOpts(workspace));
-    expect((out.content[0] as { text: string }).text).toBe("[api_call status=404]");
-    expect((out.content[1] as { text: string }).text).toBe("hi");
+describe("withApiCallStatusLine", () => {
+  const texts = (content: Block[], status: number, upstream: Record<string, unknown> = {}) =>
+    withApiCallStatusLine({
+      content,
+      _meta: { [UPSTREAM_META_KEY]: { status, headers: {}, ...upstream } },
+    } as CallToolResult).content.map((block) => (block as { text: string }).text);
+  const body = (text: string): Block[] => [{ type: "text", text }];
+
+  it("leads the body, whatever the status", () => {
+    expect(texts(body('{"files":[]}'), 200)).toEqual(["[api_call status=200]", '{"files":[]}']);
+    expect(texts(body("hi"), 404)).toEqual(["[api_call status=404]", "hi"]);
   });
 
-  it("names the scopes the upstream asked for, and renders nothing extra without them", async () => {
-    const workspace = ws();
-    const asked = {
-      content: [],
-      _meta: {
-        [UPSTREAM_META_KEY]: { status: 403, headers: {}, required_scopes: ["a", "b]=x,c"] },
-      },
-    };
-    const out = await shape(asked, baseOpts(workspace));
-    expect((out.content[0] as { text: string }).text).toBe(
+  it("stands for an empty body, whatever the status", () => {
+    expect(texts(body(""), 204)).toEqual(["[api_call status=204]"]);
+    expect(texts(body(""), 404)).toEqual(["[api_call status=404]"]);
+    expect(texts([], 200)).toEqual(["[api_call status=200]"]);
+  });
+
+  // #876: a client could surface structuredContent instead of the body.
+  it("adds no structuredContent, and returns another tool's result as it is", () => {
+    const ok = withStatus(body('{"files":[]}'), 200) as CallToolResult;
+    expect(withApiCallStatusLine(ok).structuredContent).toBeUndefined();
+    const other = { content: body("") } as CallToolResult;
+    expect(withApiCallStatusLine(other)).toBe(other);
+  });
+
+  it("names the scopes the upstream asked for", () => {
+    expect(texts([], 403, { required_scopes: ["a", "b]=x,c"] })).toEqual([
       '[api_call status=403 required_scopes="a b]=x,c"]',
-    );
-    const plain = await shape(withStatus([], 403), baseOpts(workspace));
-    expect((plain.content[0] as { text: string }).text).toBe("[api_call status=403]");
+    ]);
   });
 
-  // #876: the sidecar attaches no structuredContent on the inline path, so the
-  // body stays the sole payload. Shaping must not invent one either — a
-  // structuredContent-preferring client would surface it instead of the body.
-  it("emits no structuredContent on the inline path, leaving the body in content", async () => {
-    const workspace = ws();
-    const result = withStatus([{ type: "text", text: '{"files":[]}' }], 200);
-    const out = await shape(result, baseOpts(workspace));
-    expect(out.structuredContent).toBeUndefined();
-    expect((out.content[1] as { text: string }).text).toBe('{"files":[]}');
-  });
-
-  it("leaves the result unchanged when no upstream _meta is present", async () => {
-    const workspace = ws();
-    const result = { content: [{ type: "text", text: "hi" }] as Block[] };
-    const out = await shape(result, baseOpts(workspace));
-    expect(out.content).toHaveLength(1);
-    expect((out.content[0] as { text: string }).text).toBe("hi");
+  it("gives the `Location` of a 3xx only", () => {
+    const headers = { location: "https://blob.example.com/x?sig=a" };
+    expect(texts([], 302, { headers })).toEqual([
+      '[api_call status=302 location="https://blob.example.com/x?sig=a"]',
+    ]);
+    expect(texts([], 201, { headers })).toEqual(["[api_call status=201]"]);
   });
 });
 

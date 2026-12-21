@@ -961,6 +961,8 @@ describe("remote MCP tool source: a transient fault while connecting", () => {
 
 describe("api_call tool source", () => {
   const REST = "@acme/rest";
+  /** Off the integration's `authorized_uris`: a redirect there comes back unfollowed. */
+  const SIGNED_URL = "https://blob.example.com/log.txt?sig=abc";
   let upstream: ReturnType<typeof Bun.serve>;
   const received: { authorization: string | null; body: string }[] = [];
   /** The Cookie header of each call to `/items`, `null` when none. */
@@ -1019,6 +1021,24 @@ describe("api_call tool source", () => {
         if (new URL(req.url).pathname === "/binary") {
           return new Response(new Uint8Array(2 * 1024 * 1024).fill(7), {
             headers: { "content-type": "application/octet-stream" },
+          });
+        }
+        if (url.pathname === "/no-content") return new Response(null, { status: 204 });
+        if (url.pathname === "/missing") return new Response(null, { status: 404 });
+        if (url.pathname === "/missing-named") {
+          return Response.json({ error: "no such item" }, { status: 404 });
+        }
+        if (url.pathname === "/missing-page") {
+          return new Response("x".repeat(100_000), {
+            status: 404,
+            headers: { "content-type": "text/html" },
+          });
+        }
+        if (url.pathname === "/logs") {
+          // As a real upstream does, the query string is carried into `Location`.
+          return new Response(null, {
+            status: 302,
+            headers: { location: `${SIGNED_URL}${url.search.replace("?", "&")}` },
           });
         }
         return Response.json({ echoed: true });
@@ -1229,6 +1249,90 @@ describe("api_call tool source", () => {
     ]);
   });
 
+  describe("the status the model reads", () => {
+    /** The text blocks the model gets for a GET of `path`, finished as a run finishes them. */
+    async function textsOf(
+      path: string,
+      workspace?: WorkspacePort,
+      args: Record<string, unknown> = {},
+    ): Promise<string[]> {
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
+      const { tools } = await open([spec], {
+        ...(workspace ? { workspace } : {}),
+        finishResult: largeResultFinisher(
+          store.open({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, kind: "run", id: host.id }),
+        ),
+      });
+      const result = (await tools.get("rest__api_call")!.execute("c1", {
+        method: "GET",
+        target: `http://127.0.0.1:${upstream.port}${path}`,
+        ...args,
+      })) as { content: { text: string }[] };
+      return result.content.map((block) => block.text);
+    }
+
+    it("names the status of an empty 204", async () => {
+      expect(await textsOf("/no-content")).toEqual(["[api_call status=204]"]);
+    });
+
+    it("names the status of a 404 without a body", async () => {
+      expect(await textsOf("/missing")).toEqual(["[api_call status=404]"]);
+    });
+
+    it("names the status of a 404 before its body", async () => {
+      expect(await textsOf("/missing-named")).toEqual([
+        "[api_call status=404]",
+        '{"error":"no such item"}',
+      ]);
+    });
+
+    it("keeps the status beside an error body too large to show inline", async () => {
+      const [status, notice, ...rest] = await textsOf("/missing-page");
+      expect(status).toBe("[api_call status=404]");
+      expect(notice).toStartWith("[Result too large to show inline");
+      expect(rest).toEqual([]);
+    });
+
+    it("gives the `Location` of a redirect returned unfollowed", async () => {
+      expect(await textsOf("/logs")).toEqual([`[api_call status=302 location="${SIGNED_URL}"]`]);
+    });
+
+    it("gives that `Location` in the descriptor of a response written to a file", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "appstrate-api-call-status-"));
+      try {
+        const [descriptor, ...rest] = await textsOf("/logs", localWorkspacePort(dir), {
+          responseMode: { toFile: "log.txt" },
+        });
+        expect(JSON.parse(descriptor!)).toEqual({
+          kind: "file",
+          path: "log.txt",
+          size: 0,
+          status: 302,
+          location: SIGNED_URL,
+        });
+        expect(rest).toEqual([]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("refuses that redirect to a call that substitutes a credential, never showing it", async () => {
+      const refused = await textsOf("/logs?key={{token}}").then(
+        (texts) => texts.join("\n"),
+        (err: Error) => err.message,
+      );
+      expect(refused).toStartWith("unauthorized_target: ");
+      expect(refused).not.toContain(TOKEN);
+      expect(received).toHaveLength(1);
+    });
+
+    it("names the status of a 200 before its text body, left as the upstream sent it", async () => {
+      expect(await textsOf("/items")).toEqual(["[api_call status=200]", '{"echoed":true}']);
+    });
+  });
+
   it("names a 2 MB binary response by media type and size, never its bytes", async () => {
     const { spec } = await seedRest();
     await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
@@ -1243,6 +1347,7 @@ describe("api_call tool source", () => {
       target: `http://127.0.0.1:${upstream.port}/binary`,
     })) as { content: unknown[] };
     expect(result.content).toEqual([
+      { type: "text", text: "[api_call status=200]" },
       {
         type: "text",
         text:
