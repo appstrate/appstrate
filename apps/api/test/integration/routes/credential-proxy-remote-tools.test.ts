@@ -379,6 +379,7 @@ describe("the typed tools of a remote MCP integration", () => {
       .from(connectionCalls)
       .where(eq(connectionCalls.connectionId, connectionId));
     expect(rows.map((row) => row.outcome)).toEqual(["200"]);
+    expect(rows[0]).toMatchObject({ mcpMethod: "tools/list", toolName: null, toolError: null });
   });
 
   /** The outcomes journaled for `connectionId`, once every pending write landed. */
@@ -389,6 +390,17 @@ describe("the typed tools of a remote MCP integration", () => {
       .from(connectionCalls)
       .where(eq(connectionCalls.connectionId, connectionId));
     return rows.map((row) => row.outcome);
+  };
+
+  /** As {@link journaled}, with what each exchange was. */
+  const journaledTools = async (connectionId: string) => {
+    await drainAudits(5_000);
+    const rows = await db
+      .select()
+      .from(connectionCalls)
+      .where(eq(connectionCalls.connectionId, connectionId))
+      .orderBy(connectionCalls.id);
+    return rows.map((row) => [row.outcome, row.mcpMethod, row.toolName, row.toolError]);
   };
 
   it("journals the operation's own exchange over a later one of its session", async () => {
@@ -766,8 +778,31 @@ describe("the typed tools of a remote MCP integration", () => {
       runId: null,
       chatSessionId: null,
       method: "POST",
+      mcpMethod: "tools/call",
+      toolName: "search",
+      toolError: false,
     });
   });
+
+  const failures: [string, FakeMcpServerOptions, number][] = [
+    [
+      "an isError result",
+      { tools: [{ name: "search", result: { isError: true, content: [] } }] },
+      200,
+    ],
+    ["a JSON-RPC error", { tools: ["search"], callError: { code: -32603, message: "boom" } }, 502],
+  ];
+  for (const [answer, failing, status] of failures) {
+    it(`journals a tool answering with ${answer} as failed, on a 200 exchange`, async () => {
+      await withServer(failing, async (other) => {
+        await seedProxyIntegration(ctx, on(other, { tools_policy: { search: {} } }));
+        const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+        const res = await post("call", { integration_package_id: ID, name: "search" });
+        expect(res.status).toBe(status);
+        expect(await journaledTools(connectionId)).toEqual([["200", "tools/call", "search", true]]);
+      });
+    });
+  }
 
   describe("a credential bounded to the server's endpoint exactly (as discovery proposes it)", () => {
     it("lists and calls the tools of the server it names, a query included", async () => {
@@ -1668,7 +1703,9 @@ describe("the typed tools of a remote MCP integration", () => {
           expect(res.headers.get("proxy-status")).toBe("appstrate; error=http_response_timeout");
           expect(((await res.json()) as { code: string }).code).toBe("upstream_timeout");
           // The handshake answered 200: the row is the tools/call's.
-          expect(await journaled(connectionId)).toEqual(["upstream_timeout"]);
+          expect(await journaledTools(connectionId)).toEqual([
+            ["upstream_timeout", "tools/call", "search", null],
+          ]);
         },
       );
     });

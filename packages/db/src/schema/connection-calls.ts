@@ -7,6 +7,7 @@ import {
   timestamp,
   bigserial,
   integer,
+  boolean,
   uuid,
   index,
   uniqueIndex,
@@ -45,6 +46,14 @@ import {
  * placeholder is stored as written, so the row never holds a decrypted credential value; NULL for
  * an operation of a local MCP server. `outcome` is the upstream's HTTP status as a string, or the
  * proxy's (or sidecar's) own failure code when it answered itself after dispatch.
+ *
+ * `mcp_method` is the JSON-RPC method an MCP exchange carried (`tools/call`, `tools/list`,
+ * `initialize`…), NULL for a plain HTTP call. A `tools/call` also carries `tool_name`, the tool as
+ * its server names it (NULL when the name is out of bounds), and `tool_error`: true when the server
+ * answered with an `isError` result or a JSON-RPC error, false for a clean result, NULL when no
+ * answer was read (a timeout, an unreachable server, an HTTP error) or when the client sent the
+ * call again, whose row then carries the verdict. `outcome` stays the exchange's: a failed tool is
+ * a `200` with `tool_error`. The three are NULL on a row recorded before migration 0139.
  */
 export const connectionCalls = pgTable(
   "connection_calls",
@@ -66,6 +75,9 @@ export const connectionCalls = pgTable(
     host: text("host"),
     outcome: text("outcome").notNull(),
     durationMs: integer("duration_ms").notNull(),
+    mcpMethod: text("mcp_method"),
+    toolName: text("tool_name"),
+    toolError: boolean("tool_error"),
     requestId: text("request_id"),
     calledAt: timestamp("called_at", { withTimezone: true }),
     callId: uuid("call_id"),
@@ -95,6 +107,11 @@ export const connectionCalls = pgTable(
     check(
       "connection_calls_owner_type_valid",
       sql`owner_type IS NULL OR owner_type IN ('user', 'end_user')`,
+    ),
+    // `IS NOT DISTINCT FROM`: with a NULL `mcp_method`, `=` is NULL, which a CHECK lets through.
+    check(
+      "connection_calls_tool_on_tools_call",
+      sql`(tool_name IS NULL AND tool_error IS NULL) OR mcp_method IS NOT DISTINCT FROM 'tools/call'`,
     ),
   ],
 );

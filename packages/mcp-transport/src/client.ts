@@ -370,6 +370,14 @@ export function invalidResultOf(err: unknown): string | undefined {
     : undefined;
 }
 
+/**
+ * Whether a `tools/call` that threw `err` was answered: with a JSON-RPC error, or with a result the
+ * client refuses. Any other failure (a timeout, a transport fault, an HTTP refusal) read no answer.
+ */
+export function isAnsweredCallError(err: unknown): boolean {
+  return isMcpProtocolError(err) || invalidResultOf(err) !== undefined;
+}
+
 /** The HTTP status a refused connect or call carries, from the SDK's data or its message. */
 export function httpStatusOf(err: unknown): number | undefined {
   if (err instanceof SdkHttpError) return err.status;

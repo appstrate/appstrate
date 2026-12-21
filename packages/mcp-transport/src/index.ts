@@ -108,6 +108,7 @@ export {
   createMcpHttpClient,
   httpStatusOf,
   invalidResultOf,
+  isAnsweredCallError,
   isMcpProtocolError,
   isRequestTimeout,
   jsonRpcErrorOf,
@@ -168,7 +169,7 @@ export {
 export { toolDefinitionFingerprint } from "./tool-fingerprint.ts";
 
 // The `fetch` an MCP client transport is given, built from a `(url, init)` sender.
-export { isMcpOperationExchange, mcpFetch } from "./mcp-fetch.ts";
+export { mcpFetch, mcpRequestOf, type McpRequest } from "./mcp-fetch.ts";
 
 // Upstream-response metadata wire format — `_meta` key, header
 // allowlist, and `UpstreamMeta` type shared by the platform's `api_call`

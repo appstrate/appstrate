@@ -26994,6 +26994,21 @@
                           "minimum": 0,
                           "maximum": 2147483647
                         },
+                        "mcp_method": {
+                          "type": "string",
+                          "enum": ["tools/call"],
+                          "description": "Set on a local MCP server's `tools/call`, the one MCP exchange a sidecar journals."
+                        },
+                        "tool_name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "description": "The tool as its server names it, without a NUL character; absent when the name is out of bounds. Only with `mcp_method`."
+                        },
+                        "tool_error": {
+                          "type": "boolean",
+                          "description": "Whether the server answered with an `isError` result or a JSON-RPC error; absent when it gave no answer. Only with `mcp_method`."
+                        },
                         "credential_revision": {
                           "type": "string",
                           "pattern": "^[0-9a-f]{16}$",
@@ -40883,6 +40898,9 @@
                               "host",
                               "outcome",
                               "duration_ms",
+                              "mcp_method",
+                              "tool_name",
+                              "tool_error",
                               "request_id",
                               "called_at",
                               "call_id"
@@ -40952,11 +40970,23 @@
                               },
                               "outcome": {
                                 "type": "string",
-                                "description": "The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …)."
+                                "description": "The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). It is the exchange's: a tool that failed answers `200`, and `tool_error` says so."
                               },
                               "duration_ms": {
                                 "type": "integer",
                                 "minimum": 0
+                              },
+                              "mcp_method": {
+                                "type": ["string", "null"],
+                                "description": "The JSON-RPC method of an MCP exchange (`tools/call`, `tools/list`, `initialize`, …). Null for a plain HTTP call, and on calls recorded before the method was journaled."
+                              },
+                              "tool_name": {
+                                "type": ["string", "null"],
+                                "description": "The tool a `tools/call` named, as its server names it. Null on any other call, and when the name is out of bounds."
+                              },
+                              "tool_error": {
+                                "type": ["boolean", "null"],
+                                "description": "Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, when no answer was read (`outcome` says why), and on an exchange the client sent again, whose later row carries the answer."
                               },
                               "request_id": {
                                 "type": ["string", "null"],
@@ -41145,6 +41175,9 @@
                           "host",
                           "outcome",
                           "duration_ms",
+                          "mcp_method",
+                          "tool_name",
+                          "tool_error",
                           "request_id",
                           "called_at",
                           "call_id"
@@ -41214,11 +41247,23 @@
                           },
                           "outcome": {
                             "type": "string",
-                            "description": "The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …)."
+                            "description": "The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). It is the exchange's: a tool that failed answers `200`, and `tool_error` says so."
                           },
                           "duration_ms": {
                             "type": "integer",
                             "minimum": 0
+                          },
+                          "mcp_method": {
+                            "type": ["string", "null"],
+                            "description": "The JSON-RPC method of an MCP exchange (`tools/call`, `tools/list`, `initialize`, …). Null for a plain HTTP call, and on calls recorded before the method was journaled."
+                          },
+                          "tool_name": {
+                            "type": ["string", "null"],
+                            "description": "The tool a `tools/call` named, as its server names it. Null on any other call, and when the name is out of bounds."
+                          },
+                          "tool_error": {
+                            "type": ["boolean", "null"],
+                            "description": "Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, when no answer was read (`outcome` says why), and on an exchange the client sent again, whose later row carries the answer."
                           },
                           "request_id": {
                             "type": ["string", "null"],

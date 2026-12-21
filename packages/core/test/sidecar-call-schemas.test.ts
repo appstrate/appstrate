@@ -19,4 +19,18 @@ describe("integrationCallRecordSchema", () => {
     expect(integrationCallRecordSchema.safeParse(record).success).toBe(true);
     expect(integrationCallRecordSchema.safeParse({ ...record, extra: 1 }).success).toBe(false);
   });
+
+  it("takes a tool's name and error with `mcp_method` tools/call alone", () => {
+    const accepts = (fields: Record<string, unknown>) =>
+      integrationCallRecordSchema.safeParse({ ...record, ...fields }).success;
+    const mcp_method = "tools/call";
+    expect(accepts({ mcp_method })).toBe(true);
+    expect(accepts({ mcp_method, tool_name: "echo", tool_error: true })).toBe(true);
+    expect(accepts({ tool_name: "echo" })).toBe(false);
+    expect(accepts({ tool_error: false })).toBe(false);
+    expect(accepts({ mcp_method: "tools/list" })).toBe(false);
+    for (const tool_name of ["", "t".repeat(129), "ec\0ho"]) {
+      expect(accepts({ mcp_method, tool_name })).toBe(false);
+    }
+  });
 });

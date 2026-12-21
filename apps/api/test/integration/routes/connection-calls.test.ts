@@ -155,10 +155,35 @@ describe("connection call journal routes", () => {
         host: "api.example.com",
         outcome: "unauthorized_target",
         duration_ms: 12,
+        mcp_method: null,
+        tool_name: null,
+        tool_error: null,
         request_id: "req_2",
         called_at: CALLED_AT.toISOString(),
         call_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
       });
+    });
+
+    it("names the tool of an MCP exchange and whether it failed, apart from the outcome", async () => {
+      const connectionId = await seedIntegrationConnection(ctx, CRM);
+      await record(connectionId, { mcp: { method: "tools/list" } });
+      await record(connectionId, {
+        mcp: { method: "tools/call", tool: { name: "search", error: true } },
+      });
+      await record(connectionId, {
+        outcome: "upstream_timeout",
+        mcp: { method: "tools/call", tool: { name: "search", error: null } },
+      });
+
+      const { data } = await page(ownDoor(connectionId));
+
+      expect(
+        data.map((call) => [call.outcome, call.mcp_method, call.tool_name, call.tool_error]),
+      ).toEqual([
+        ["upstream_timeout", "tools/call", "search", null],
+        ["200", "tools/call", "search", true],
+        ["200", "tools/list", null, null],
+      ]);
     });
 
     it("lists the calls made from every space, and none of another connection", async () => {

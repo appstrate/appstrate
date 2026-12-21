@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   connectionCalls,
@@ -484,6 +484,111 @@ describe("remote MCP tool source: start-up, deadline and close", () => {
     const { sources, notStarted } = await open([remoteSpec()]);
     expect(notStarted.map((f) => f.integrationId)).toEqual([ID]);
     expect(await journalOf(connectionId)).toEqual([{ outcome: "401" }]);
+    await sources.close();
+  });
+
+  const journaledTools = async () => {
+    await drainAudits(5_000);
+    const rows = await db
+      .select()
+      .from(connectionCalls)
+      .where(eq(connectionCalls.connectionId, connectionId))
+      .orderBy(asc(connectionCalls.toolName));
+    return rows.map((row) => [row.outcome, row.mcpMethod, row.toolName, row.toolError]);
+  };
+
+  it("journals calls in flight together on one session, each with its own tool's verdict", async () => {
+    await seedRunFor([ID]);
+    server.setTools(["search", { name: "other", result: { isError: true, content: [] } }]);
+    try {
+      const { sources, tools } = await open([
+        remoteSpec({ toolAllowlist: ["search", "other"], hiddenTools: [], blockedTools: [] }),
+      ]);
+      const held = holdAnswers("tools/call", 4);
+      const names = ["docs__other", "docs__search", "docs__search", "docs__other"];
+      await Promise.allSettled(names.map((name, i) => tools.get(name)!.execute(`c${i}`, {})));
+      expect(held.count()).toBe(4);
+      expect(await journaledTools()).toEqual([
+        ["200", "tools/call", "other", true],
+        ["200", "tools/call", "other", true],
+        ["200", "tools/call", "search", false],
+        ["200", "tools/call", "search", false],
+        ["200", "tools/list", null, null],
+      ]);
+      await sources.close();
+    } finally {
+      server.setTools(serverOptions.tools!);
+    }
+  });
+
+  it("leaves the verdict of a call the client sent again on its last exchange", async () => {
+    const MODERN = "@acme/modern";
+    const regional = (region: Record<string, string>) => ({
+      name: "regional",
+      inputSchema: { type: "object" as const, properties: { region } },
+    });
+    const modern = startFakeMcpServer({ tools: [regional({ type: "string" })], era: "modern" });
+    try {
+      await seedProxyIntegration(
+        ctx,
+        remoteIntegrationManifest({
+          name: MODERN,
+          url: modern.url,
+          tools_policy: { regional: {} },
+        }),
+      );
+      await seedRunFor([MODERN], "platform", {});
+      const { sources, tools } = await open([
+        remoteSpec({
+          integrationId: MODERN,
+          namespace: "modern",
+          connection: undefined,
+          manifest: { name: MODERN, version: "1.0.0", server: { url: modern.url } },
+          toolAllowlist: ["regional"],
+          hiddenTools: [],
+          blockedTools: [],
+        }),
+      ]);
+      // The server now wants `region` in a header the client's stale definition omits: it refuses
+      // the call, which the client sends again once it has listed the tools anew.
+      modern.setTools([regional({ type: "string", "x-mcp-header": "Region" })]);
+      await tools.get("modern__regional")!.execute("c1", { region: "eu" });
+      await sources.close();
+      await drainAudits(5_000);
+      const rows = await db
+        .select()
+        .from(connectionCalls)
+        .where(eq(connectionCalls.mcpMethod, "tools/call"))
+        .orderBy(asc(connectionCalls.id));
+      expect(rows.map((row) => [row.outcome, row.toolName, row.toolError])).toEqual([
+        ["400", "regional", null],
+        ["200", "regional", false],
+      ]);
+    } finally {
+      modern.stop();
+    }
+  });
+
+  it("journals a call cut before its answer, its tool named and no verdict", async () => {
+    await seedRunFor([ID]);
+    const run = new AbortController();
+    const { sources, tools } = await open([remoteSpec()], { signal: run.signal });
+    const held = holdAnswers("tools/call");
+    const call = tools.get("docs__search")!.execute("c1", {});
+    const failed = call.catch((e: unknown) => e);
+    while (held.count() === 0) await Bun.sleep(5);
+    run.abort(new Error("run stopped"));
+    expect(await failed).toBeInstanceOf(Error);
+    // The caller gets its refusal before the cut exchange ends, and with it its row.
+    let rows = await journaledTools();
+    for (let i = 0; rows.length < 2 && i < 200; i++) {
+      await Bun.sleep(10);
+      rows = await journaledTools();
+    }
+    expect(rows).toEqual([
+      ["upstream_unreachable", "tools/call", "search", null],
+      ["200", "tools/list", null, null],
+    ]);
     await sources.close();
   });
 
@@ -1068,10 +1173,19 @@ describe("api_call tool source", () => {
     expect(received).toEqual([{ authorization: `Bearer ${TOKEN}`, body: '{"a":1}' }]);
     await drainAudits(5_000);
     const journaled = await db
-      .select({ runId: connectionCalls.runId, outcome: connectionCalls.outcome })
+      .select({
+        runId: connectionCalls.runId,
+        outcome: connectionCalls.outcome,
+        mcpMethod: connectionCalls.mcpMethod,
+        toolName: connectionCalls.toolName,
+        toolError: connectionCalls.toolError,
+      })
       .from(connectionCalls)
       .where(eq(connectionCalls.connectionId, spec.connection!.id));
-    expect(journaled).toEqual([{ runId: host.id, outcome: "200" }]);
+    // A plain HTTP call is no MCP exchange, whatever body it posts.
+    expect(journaled).toEqual([
+      { runId: host.id, outcome: "200", mcpMethod: null, toolName: null, toolError: null },
+    ]);
   });
 
   it("refuses a finalised run's call before the credential goes out", async () => {

@@ -275,6 +275,24 @@ export const internalPaths = {
                         minimum: 0,
                         maximum: 2147483647,
                       },
+                      mcp_method: {
+                        type: "string",
+                        enum: ["tools/call"],
+                        description:
+                          "Set on a local MCP server's `tools/call`, the one MCP exchange a sidecar journals.",
+                      },
+                      tool_name: {
+                        type: "string",
+                        minLength: 1,
+                        maxLength: 128,
+                        description:
+                          "The tool as its server names it, without a NUL character; absent when the name is out of bounds. Only with `mcp_method`.",
+                      },
+                      tool_error: {
+                        type: "boolean",
+                        description:
+                          "Whether the server answered with an `isError` result or a JSON-RPC error; absent when it gave no answer. Only with `mcp_method`.",
+                      },
                       credential_revision: {
                         type: "string",
                         pattern: "^[0-9a-f]{16}$",

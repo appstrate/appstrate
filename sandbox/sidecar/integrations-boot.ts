@@ -39,7 +39,7 @@ import { findCause } from "@appstrate/core/error-cause";
 
 import {
   connectMcpClient,
-  isMcpProtocolError,
+  isAnsweredCallError,
   isMcpToolName,
   isRequestTimeout,
   type AppstrateMcpClient,
@@ -872,8 +872,8 @@ export function refuseLoginPlaceholders(
 
 /**
  * One journal row per `tools/call` of a local MCP server whose upstream requests the sidecar does
- * not see: `host` NULL, method `POST`, and `200` for any answer of the server (a tool or JSON-RPC
- * error included), as the platform's MCP operation rows record the exchange (`mcp-over-proxy.ts`).
+ * not see: `host` NULL, method `POST`, and `200` for any answer of the server, as the platform's MCP
+ * operation rows record the exchange (`mcp-over-proxy.ts`); a tool or JSON-RPC error is the tool's.
  */
 export function journalToolCalls(
   client: AppstrateMcpClient,
@@ -884,7 +884,7 @@ export function journalToolCalls(
     async callTool(args, options) {
       const started = performance.now();
       const startedAtMs = Date.now();
-      const record = (outcome: string) =>
+      const record = (outcome: string, toolError: boolean | null) =>
         journal({
           method: "POST",
           host: null,
@@ -892,24 +892,25 @@ export function journalToolCalls(
           durationMs: performance.now() - started,
           startedAtMs,
           credential: null,
+          tool: { name: args.name, error: toolError },
         });
       try {
         const result = await client.callTool(args, options);
-        record("200");
+        record("200", result.isError === true);
         return result;
       } catch (err) {
-        record(localToolCallFailureOutcome(err));
+        if (isAnsweredCallError(err)) record("200", true);
+        else record(unansweredCallOutcome(err), null);
         throw err;
       }
     },
   };
 }
 
-function localToolCallFailureOutcome(err: unknown): string {
-  if (isRequestTimeout(err) || findCause(err, (e) => e.name === "TimeoutError") !== undefined) {
-    return "upstream_timeout";
-  }
-  return isMcpProtocolError(err) ? "200" : "upstream_unreachable";
+function unansweredCallOutcome(err: unknown): string {
+  return isRequestTimeout(err) || findCause(err, (e) => e.name === "TimeoutError") !== undefined
+    ? "upstream_timeout"
+    : "upstream_unreachable";
 }
 
 /**

@@ -1226,6 +1226,9 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
           host: "api.example.com",
           outcome: "201",
           durationMs: 42,
+          mcpMethod: null,
+          toolName: null,
+          toolError: null,
           requestId: null,
           calledAt: new Date(STARTED_AT),
           callId: expect.stringMatching(/^[0-9a-f-]{36}$/),
@@ -1247,6 +1250,9 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
           host: "{{tenant}}.example.com",
           outcome: "upstream_timeout",
           durationMs: 7,
+          mcpMethod: null,
+          toolName: null,
+          toolError: null,
           requestId: null,
           calledAt: new Date(STARTED_AT),
           callId: expect.stringMatching(/^[0-9a-f-]{36}$/),
@@ -1371,14 +1377,26 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
       ]);
     });
 
-    it("journals a local MCP operation with no host", async () => {
+    it("journals a local MCP operation with no host, its tool and whether it failed", async () => {
       await seedIntegration(INTEGRATION, true);
+      const toolCall = (overrides: Record<string, unknown>) =>
+        callRecord({ method: "POST", host: null, mcp_method: "tools/call", ...overrides });
 
-      const res = await reportCalls([callRecord({ method: "POST", host: null })]);
+      const res = await reportCalls([
+        toolCall({ tool_name: "echo", tool_error: false }),
+        toolCall({ tool_name: "echo", tool_error: true }),
+        toolCall({ tool_name: "echo", outcome: "upstream_timeout" }),
+        toolCall({ tool_error: false }),
+      ]);
       expect(res.status).toBe(204);
       const rows = await journaledCalls(ctx, INTEGRATION);
-      expect(rows.map((row) => [row.method, row.host, row.outcome])).toEqual([
-        ["POST", null, "200"],
+      expect(
+        rows.map((row) => [row.host, row.outcome, row.mcpMethod, row.toolName, row.toolError]),
+      ).toEqual([
+        [null, "200", "tools/call", "echo", false],
+        [null, "200", "tools/call", "echo", true],
+        [null, "upstream_timeout", "tools/call", "echo", null],
+        [null, "200", "tools/call", null, false],
       ]);
     });
 
@@ -1399,6 +1417,13 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
         [callRecord({ host: "api.example.com/path with space" })],
         [callRecord({ method: "GET /" })],
         [callRecord({ duration_ms: -1 })],
+        [callRecord({ tool_name: "echo" })],
+        [callRecord({ tool_error: false })],
+        [callRecord({ mcp_method: "tools/list" })],
+        [callRecord({ mcp_method: "tools/call", tool_name: "" })],
+        [callRecord({ mcp_method: "tools/call", tool_name: "t".repeat(129) })],
+        [callRecord({ mcp_method: "tools/call", tool_name: "ec\0ho" })],
+        [callRecord({ mcp_method: "tools/call", tool_error: "yes" })],
       ]) {
         expect((await reportCalls(calls)).status).toBe(400);
       }

@@ -32,6 +32,9 @@ const connectionCallSchema = {
     "host",
     "outcome",
     "duration_ms",
+    "mcp_method",
+    "tool_name",
+    "tool_error",
     "request_id",
     "called_at",
     "call_id",
@@ -105,9 +108,30 @@ const connectionCallSchema = {
       type: "string",
       description:
         "The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the " +
-        "proxy answered itself (`unauthorized_target`, `upstream_timeout`, …).",
+        "proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). It is the exchange's: " +
+        "a tool that failed answers `200`, and `tool_error` says so.",
     },
     duration_ms: { type: "integer", minimum: 0 },
+    mcp_method: {
+      type: ["string", "null"],
+      description:
+        "The JSON-RPC method of an MCP exchange (`tools/call`, `tools/list`, `initialize`, …). " +
+        "Null for a plain HTTP call, and on calls recorded before the method was journaled.",
+    },
+    tool_name: {
+      type: ["string", "null"],
+      description:
+        "The tool a `tools/call` named, as its server names it. Null on any other call, and when " +
+        "the name is out of bounds.",
+    },
+    tool_error: {
+      type: ["boolean", "null"],
+      description:
+        "Whether the tool of a `tools/call` failed: true when its server answered with an " +
+        "`isError` result or a JSON-RPC error, false for a clean result. Null on any other call, " +
+        "when no answer was read (`outcome` says why), and on an exchange the client sent again, " +
+        "whose later row carries the answer.",
+    },
     request_id: {
       type: ["string", "null"],
       description:

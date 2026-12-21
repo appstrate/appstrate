@@ -16161,9 +16161,15 @@ export interface operations {
                             method: string;
                             /** @description The target's host as the caller wrote it, before substitution: a `{{field}}` placeholder is kept as written, never its value. `<templated>` or `<unparseable>` when the target names no readable host. Null for a `tools/call` of a local MCP server a run's sidecar answered without seeing its upstream requests (an env- or files-delivery integration, or one with no credential). */
                             host: string | null;
-                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). */
+                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). It is the exchange's: a tool that failed answers `200`, and `tool_error` says so. */
                             outcome: string;
                             duration_ms: number;
+                            /** @description The JSON-RPC method of an MCP exchange (`tools/call`, `tools/list`, `initialize`, …). Null for a plain HTTP call, and on calls recorded before the method was journaled. */
+                            mcp_method: string | null;
+                            /** @description The tool a `tools/call` named, as its server names it. Null on any other call, and when the name is out of bounds. */
+                            tool_name: string | null;
+                            /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, when no answer was read (`outcome` says why), and on an exchange the client sent again, whose later row carries the answer. */
+                            tool_error: boolean | null;
                             /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
                             request_id: string | null;
                             /**
@@ -21007,9 +21013,15 @@ export interface operations {
                             method: string;
                             /** @description The target's host as the caller wrote it, before substitution: a `{{field}}` placeholder is kept as written, never its value. `<templated>` or `<unparseable>` when the target names no readable host. Null for a `tools/call` of a local MCP server a run's sidecar answered without seeing its upstream requests (an env- or files-delivery integration, or one with no credential). */
                             host: string | null;
-                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). */
+                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). It is the exchange's: a tool that failed answers `200`, and `tool_error` says so. */
                             outcome: string;
                             duration_ms: number;
+                            /** @description The JSON-RPC method of an MCP exchange (`tools/call`, `tools/list`, `initialize`, …). Null for a plain HTTP call, and on calls recorded before the method was journaled. */
+                            mcp_method: string | null;
+                            /** @description The tool a `tools/call` named, as its server names it. Null on any other call, and when the name is out of bounds. */
+                            tool_name: string | null;
+                            /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, when no answer was read (`outcome` says why), and on an exchange the client sent again, whose later row carries the answer. */
+                            tool_error: boolean | null;
                             /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
                             request_id: string | null;
                             /**
@@ -36302,6 +36314,15 @@ export interface operations {
                         /** @description The upstream's HTTP status (any three digits: some upstreams answer outside 1xx-5xx), or the failure code of a call that was sent and got no response: `unauthorized_target`, `blocked_target`, `upstream_unresolvable`, `upstream_unreachable`, `upstream_timeout`. */
                         outcome: string;
                         duration_ms: number;
+                        /**
+                         * @description Set on a local MCP server's `tools/call`, the one MCP exchange a sidecar journals.
+                         * @enum {string}
+                         */
+                        mcp_method?: "tools/call";
+                        /** @description The tool as its server names it, without a NUL character; absent when the name is out of bounds. Only with `mcp_method`. */
+                        tool_name?: string;
+                        /** @description Whether the server answered with an `isError` result or a JSON-RPC error; absent when it gave no answer. Only with `mcp_method`. */
+                        tool_error?: boolean;
                         /** @description Set on a 2xx answered with the injected credential when it ends a rejection streak the sidecar knows of: the `credential_revision` of that credential. Only with a non-null `connection_id` and a 2xx `outcome`. */
                         credential_revision?: string;
                         /** @description Set on a `403` answered through a connection whose `WWW-Authenticate` challenge is `insufficient_scope` and names scopes: the valid scope tokens it named. The platform records them as the connection's step-up demand (`requested_scopes`, minus what it holds) when it is an OAuth2 connection the run's actor still reaches, and stamps the run's `metadata.scope_requests[]` with the connection's whole standing demand. Only with a non-null `connection_id` and a `403` `outcome`. */

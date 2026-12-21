@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Upgrade and client changes
 
 - **BREAKING** (spec readers, generated clients): the OpenAPI spec describes the manifest a package or inline-run route takes, where it declared an open object or pointed outside itself. `AgentManifest` is no longer a reference to `https://schemas.afps.dev/v0/agent.schema.json`: like the new `SkillManifest` and `IntegrationManifest`, it is the JSON Schema generated from the validator the server applies (`author` optional, `schema_version` required), and the spec holds no external `$ref` any more. They type `manifest` on `createAgent`, `updateAgent`, `createSkill`, `updateSkill`, `createIntegrationPackage`, `updateIntegrationPackage`, `runInline`, `validateInlineRun` and the inline source of `createRemoteRun`. The server accepts and refuses the same manifests as before (an inline run still fills a missing `display_name` from `name`); a client generated from the spec now types them. `AgentDetail.manifest`, a read, is an open object like every other manifest a response carries: the spec no longer promises an `author` on it.
+- The integration call journal (`GET /api/integrations/calls`, `GET /api/me/connections/{connectionId}/calls`) names the tool: each call carries `mcp_method`, `tool_name` and `tool_error`. A tool that answered with an error keeps its `200` `outcome` and has `tool_error: true`. The three are `null` on a plain HTTP call and on calls recorded before this release.
 
 ### MCP clients
 
@@ -19,7 +20,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Operators
 
 - The live model catalog is built from the catalog Pi publishes on pi.dev for the Pi version an instance runs, several times a day between Pi releases, instead of from the latest Pi npm package: models Pi adds between its releases now reach instances (for example Mistral 5 Flash and Mistral 5 Nano on Pi 1.10.0). Nothing changes on an instance; its file's `source_version` is now the catalog's revision, `sha256-…`.
-
 - The integration call journal (`connection_calls`) is kept 90 days instead of forever: a daily sweep (03:37 UTC) deletes the rows recorded earlier, those of deleted organizations included, and logs `Call journal retention sweep finished` with the number deleted. The first sweep after the upgrade deletes the whole backlog, in batches of 5,000 rows, and what it deletes is gone: to keep more, set `CONNECTION_CALLS_RETENTION_DAYS` (1 to 3650) **before** upgrading. On a Compose install, take this release's compose file, which forwards the variable.
 
 ### Dashboard

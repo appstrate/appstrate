@@ -42,6 +42,12 @@ export interface ConnectionCallView {
   host: string | null;
   outcome: string;
   duration_ms: number;
+  /** The JSON-RPC method of an MCP exchange; NULL for a plain HTTP call, or when not recorded. */
+  mcp_method: string | null;
+  /** The upstream tool of a `tools/call`. */
+  tool_name: string | null;
+  /** Whether the tool of a `tools/call` failed; NULL when its server gave no answer. */
+  tool_error: boolean | null;
   /** The platform request that made the call; NULL for a call a run's sidecar reported. */
   request_id: string | null;
   /** When the call started; NULL when not recorded. */
@@ -84,6 +90,9 @@ function toView(row: ConnectionCallRow): ConnectionCallView {
     host: row.host,
     outcome: row.outcome,
     duration_ms: row.durationMs,
+    mcp_method: row.mcpMethod,
+    tool_name: row.toolName,
+    tool_error: row.toolError,
     request_id: row.requestId,
     called_at: row.calledAt?.toISOString() ?? null,
     call_id: row.callId,

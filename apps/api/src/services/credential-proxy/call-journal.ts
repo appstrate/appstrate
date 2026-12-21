@@ -22,6 +22,18 @@ import type { AppEnv } from "../../types/index.ts";
 const MAX_METHOD_LENGTH = 16;
 const MAX_HOST_LENGTH = 255;
 
+/** The JSON-RPC message an MCP exchange carried, as the journal records it. */
+export interface JournaledMcpMessage {
+  method: string;
+  /** Set on a `tools/call`, and only on it (`connection_calls_tool_on_tools_call`). */
+  tool?: {
+    /** The tool as its server names it; NULL when `observedToolNameSchema` refuses the name. */
+    name: string | null;
+    /** Whether the tool failed; NULL when no answer was read. */
+    error: boolean | null;
+  };
+}
+
 export interface ConnectionCall {
   orgId: string;
   spaceId: string;
@@ -45,6 +57,8 @@ export interface ConnectionCall {
   /** The upstream's HTTP status as a string, or the proxy's own problem code. */
   outcome: string;
   durationMs: number;
+  /** Absent for a plain HTTP call. */
+  mcp?: JournaledMcpMessage;
   /** The platform request that made the call; NULL for a call a run's sidecar reported. */
   requestId: string | null;
   /** When the call started. */
@@ -126,6 +140,9 @@ export async function insertConnectionCalls(rows: readonly ConnectionCall[]): Pr
           outcome: row.outcome,
           // A wall-clock difference: a clock stepped back mid-call reads negative.
           durationMs: Math.max(row.durationMs, 0),
+          mcpMethod: row.mcp?.method ?? null,
+          toolName: row.mcp?.tool?.name ?? null,
+          toolError: row.mcp?.tool?.error ?? null,
           requestId: row.requestId,
           calledAt: row.calledAt,
           callId: row.callId ?? Bun.randomUUIDv7(),

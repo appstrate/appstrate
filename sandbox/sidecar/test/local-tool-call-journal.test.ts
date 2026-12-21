@@ -2,8 +2,8 @@
 
 /**
  * The journal of a local MCP server the sidecar does not front with a MITM listener: one row per
- * `tools/call` it forwards (`journalToolCalls`), host NULL, outcome `200` for any answer of the
- * server and a failure code when there is none.
+ * `tools/call` it forwards (`journalToolCalls`), host NULL, the tool named, outcome `200` for any
+ * answer of the server, a failed one flagged on the tool, and a failure code when there is none.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -44,8 +44,20 @@ describe("journalToolCalls", () => {
     expect(await client.callTool({ name: "a", arguments: {} })).toBe(ok);
     expect(await client.callTool({ name: "b", arguments: {} })).toBe(toolError);
     expect(calls.map(({ durationMs: _, startedAtMs: __, ...call }) => call)).toEqual([
-      { method: "POST", host: null, outcome: "200", credential: null },
-      { method: "POST", host: null, outcome: "200", credential: null },
+      {
+        method: "POST",
+        host: null,
+        outcome: "200",
+        credential: null,
+        tool: { name: "a", error: false },
+      },
+      {
+        method: "POST",
+        host: null,
+        outcome: "200",
+        credential: null,
+        tool: { name: "b", error: true },
+      },
     ]);
   });
 
@@ -56,7 +68,24 @@ describe("journalToolCalls", () => {
     try {
       const error = await client.callTool({ name: "a", arguments: {} }).catch((e: unknown) => e);
       expect(isMcpProtocolError(error)).toBe(true);
-      expect(calls.map((c) => c.outcome)).toEqual(["200"]);
+      expect(calls.map((c) => [c.outcome, c.tool])).toEqual([["200", { name: "a", error: true }]]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("journals a result the client refuses as answered, the tool failed", async () => {
+    const { journal, calls } = recordingJournal();
+    const pair = await createInProcessPair([
+      {
+        descriptor: { name: "a", inputSchema: { type: "object" } },
+        handler: async () => ({ content: "not a list" }) as unknown as CallToolResult,
+      },
+    ]);
+    const client = journalToolCalls(wrapClient(pair.client, pair), journal);
+    try {
+      await expect(client.callTool({ name: "a", arguments: {} })).rejects.toBeDefined();
+      expect(calls.map((c) => [c.outcome, c.tool])).toEqual([["200", { name: "a", error: true }]]);
     } finally {
       await client.close();
     }
@@ -91,6 +120,7 @@ describe("journalToolCalls", () => {
       "upstream_timeout",
       "upstream_unreachable",
     ]);
+    expect(calls.map((c) => c.tool!.error)).toEqual([null, null, null, null]);
   });
 
   it("journals nothing for a listing", async () => {

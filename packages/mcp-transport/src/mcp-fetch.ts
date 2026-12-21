@@ -19,22 +19,32 @@ export function mcpFetch(
 }
 
 /** The methods whose exchange is an MCP operation itself, not its session's handshake or upkeep. */
-const OPERATION_METHODS: ReadonlySet<unknown> = new Set(["tools/call", "tools/list"]);
+const OPERATION_METHODS: ReadonlySet<string> = new Set(["tools/call", "tools/list"]);
 
-/**
- * Whether a request body is a JSON-RPC request of an operation (`tools/call`, a `tools/list`
- * page): the exchanges a call journal records as one row each.
- */
-export function isMcpOperationExchange(body: RequestInit["body"]): boolean {
-  if (typeof body !== "string") return false;
+/** The JSON-RPC message an exchange sends, as a call journal records it. */
+export interface McpRequest {
+  method: string;
+  /** The tool a `tools/call` names, as the server names it. */
+  toolName?: string;
+  /** A `tools/call` or a `tools/list` page: the exchanges a call journal records as one row each. */
+  operation: boolean;
+}
+
+/** The JSON-RPC request or notification `body` carries, or `undefined` when it carries none. */
+export function mcpRequestOf(body: RequestInit["body"]): McpRequest | undefined {
+  if (typeof body !== "string") return undefined;
+  let message: { method?: unknown; params?: { name?: unknown } | null } | null;
   try {
-    const message: unknown = JSON.parse(body);
-    return (
-      typeof message === "object" &&
-      message !== null &&
-      OPERATION_METHODS.has((message as { method?: unknown }).method)
-    );
+    message = JSON.parse(body);
   } catch {
-    return false;
+    return undefined;
   }
+  const method = message?.method;
+  if (typeof method !== "string") return undefined;
+  const name = method === "tools/call" ? message?.params?.name : undefined;
+  return {
+    method,
+    ...(typeof name === "string" ? { toolName: name } : {}),
+    operation: OPERATION_METHODS.has(method),
+  };
 }
