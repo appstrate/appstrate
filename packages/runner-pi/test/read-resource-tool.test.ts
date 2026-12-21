@@ -311,7 +311,7 @@ describe("largeResultFinisher with a workspace", () => {
         content: [{ type: "text", text: large }],
         _meta: { [UPSTREAM_META_KEY]: { status: 200, headers: {} } },
       },
-      ctx,
+      { ...ctx, servesApiCalls: true },
     );
     expect(finished.content[0]).toEqual({ type: "text", text: "[api_call status=200]" });
     expect(port.text([...port.files.keys()][0]!)).toBe(large);

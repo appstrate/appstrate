@@ -129,7 +129,7 @@ export function readResourceToolFactory(options: ReadResourceToolOptions): Exten
 /** What finishes a tool call's MCP result into the Pi result the model reads. */
 export type LargeResultFinish = (
   result: CallToolResult,
-  ctx: { toolCallId: string; integrationId: string },
+  ctx: { toolCallId: string; integrationId: string; servesApiCalls?: true },
 ) => Promise<PiToolResult>;
 
 /** The workspace a loop reaches through a port, as {@link largeResultFinisher} writes to it. */
@@ -149,19 +149,18 @@ interface FinisherWorkspace {
  *   its path (`spillResourcesToWorkspace`);
  * - without one, {@link linkLargeToolResult}.
  *
- * Images keep the inline-image policy. An `api_call` result then gets its status line
- * ({@link withApiCallStatusLine}).
+ * Images keep the inline-image policy. A result of the platform's `api_call` then gets its status
+ * line ({@link withApiCallStatusLine}); a third-party server's never does, whatever its `_meta`.
  */
 export function largeResultFinisher(
   budget: ToolOutputBudgetDeps,
   opts: { workspace?: FinisherWorkspace } = {},
 ): LargeResultFinish {
   const { workspace } = opts;
-  return async (result, { toolCallId, integrationId }) => {
-    if (!workspace) {
-      const linked = linkLargeToolResult(result, budget, integrationId);
-      return callToolResultToPi(withApiCallStatusLine(linked));
-    }
+  return async (result, { toolCallId, integrationId, servesApiCalls }) => {
+    const toPi = (finished: CallToolResult) =>
+      callToolResultToPi(servesApiCalls ? withApiCallStatusLine(finished) : finished);
+    if (!workspace) return toPi(linkLargeToolResult(result, budget, integrationId));
     const budgeted = budgetMcpToolResult(result, budget, integrationId);
     const spilled = await spillResourcesToWorkspace(budgeted, {
       workspace: workspace.port,
@@ -178,7 +177,7 @@ export function largeResultFinisher(
         };
       },
     });
-    return callToolResultToPi(withApiCallStatusLine(spilled));
+    return toPi(spilled);
   };
 }
 

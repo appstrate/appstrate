@@ -261,6 +261,7 @@ export function apiToolSource(input: {
   return {
     integrationId: spec.integrationId,
     required: input.required,
+    servesApiCalls: true,
     ...connectionOf(spec),
     announced: exposure.definitions,
     ready: Promise.resolve(exposure.definitions),

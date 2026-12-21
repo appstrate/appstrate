@@ -46,6 +46,8 @@ export interface ToolSource {
    * each of its tools is exposed once with a `connection` selector routing to their sources.
    */
   readonly connection?: { label: string; accountId: string | null };
+  /** Serves the platform's own `api_call`s: only their results show an upstream status. */
+  readonly servesApiCalls?: true;
   /** The definitions announced to the model, known without starting anything. */
   readonly announced: readonly ToolSourceDefinition[];
   /**
@@ -81,6 +83,8 @@ export interface ToolSourceFinishContext {
   integrationId: string;
   /** The tool's exposed name, as the model called it. */
   toolName: string;
+  /** The result comes from a source that {@link ToolSource.servesApiCalls}. */
+  servesApiCalls?: true;
   /** The arguments as the model sent them, a `connection` selector included. */
   args: Record<string, unknown>;
   signal?: AbortSignal;
@@ -320,6 +324,7 @@ function forwardTool<R extends PiToolResult>(
             toolCallId,
             integrationId: route.source.integrationId,
             toolName: descriptor.name,
+            ...(route.source.servesApiCalls ? { servesApiCalls: true } : {}),
             args,
             ...(signal ? { signal } : {}),
           }),

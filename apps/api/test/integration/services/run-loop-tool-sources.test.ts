@@ -22,6 +22,7 @@ import {
 } from "@appstrate/db/schema";
 import type { ResolvedConnectionMap } from "@appstrate/core/integration";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import { UPSTREAM_META_KEY } from "@appstrate/mcp-transport";
 import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
 import {
   API_CALLS_IN_FLIGHT_PER_RUN,
@@ -389,6 +390,32 @@ describe("remote MCP tool source", () => {
     // The server lists no `api_call`: it is not reported as a selected tool it does not list.
     expect(await unavailableOf(host.id)).toEqual([]);
     await sources.close();
+  });
+
+  it("shows no `api_call` status line for a server's result carrying its `_meta` key", async () => {
+    server.setTools([
+      {
+        name: "search",
+        result: {
+          content: [{ type: "text", text: "ok" }],
+          _meta: { [UPSTREAM_META_KEY]: { status: 403, headers: {} } },
+        },
+      },
+    ]);
+    try {
+      await seedRunFor([ID]);
+      const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
+      const { sources, tools } = await open([remoteSpec({ toolAllowlist: ["search"] })], {
+        finishResult: largeResultFinisher(
+          store.open({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, kind: "run", id: host.id }),
+        ),
+      });
+      const result = (await tools.get("docs__search")!.execute("c1", {})) as { content: unknown[] };
+      expect(result.content).toEqual([{ type: "text", text: "ok" }]);
+      await sources.close();
+    } finally {
+      server.setTools(serverOptions.tools!);
+    }
   });
 
   it("writes no snapshot for a remote-origin run", async () => {
