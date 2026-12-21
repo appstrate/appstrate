@@ -586,10 +586,13 @@ function IntegrationIdentity({
   const { t } = useTranslation("agents");
   return (
     <div className="min-w-0 flex-1">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <Puzzle className="text-muted-foreground size-4 shrink-0" />
-        <span className="min-w-0 truncate text-sm font-medium" title={displayName}>
-          {displayName}
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {/* One item, so the badges wrap below the name rather than squeeze it. */}
+        <span className="flex max-w-full min-w-0 items-center gap-1.5">
+          <Puzzle className="text-muted-foreground size-4 shrink-0" />
+          <span className="min-w-0 truncate text-sm font-medium" title={displayName}>
+            {displayName}
+          </span>
         </span>
         {required && (
           <Badge
