@@ -9,6 +9,7 @@ import {
   paramRows,
   requestedScopes,
   toolRowDeeds,
+  unblockNeedsReview,
   type OrgToolRow,
 } from "../org-tool-governance";
 
@@ -129,6 +130,58 @@ describe("toolRowDeeds", () => {
         .revoke,
     ).toBe(false);
   });
+});
+
+describe("unblockNeedsReview", () => {
+  const needs = (
+    origin: PolicyTool["origin"],
+    listed: string[],
+    approved: string[],
+    open = false,
+  ): boolean =>
+    unblockNeedsReview(
+      "x",
+      {
+        tools: [
+          tool("other", "available", { origin: "declared" }),
+          tool("x", "blocked", { origin }),
+        ],
+        // Another tool's listing and approval never count for this one.
+        listed: [...listed.map((fingerprint) => ["x", fingerprint]), ["other", "a"]].map(
+          ([name, fingerprint]) => ({ name: name!, fingerprint: fingerprint!, definition: {} }),
+        ),
+        approvals: [...approved.map((fingerprint) => ["x", fingerprint]), ["other", "b"]].map(
+          ([name, fingerprint]) => ({
+            tool_name: name!,
+            fingerprint: fingerprint!,
+            definition: {},
+            approved_by: null,
+            approved_at: "2026-12-01T00:00:00.000Z",
+          }),
+        ),
+      },
+      open,
+    );
+
+  // As the platform judges the tool once unblocked (`resolveEffectiveToolCatalog`).
+  it.each([
+    // origin, listed at, approved at, open catalog, needs a review
+    ["listed", [], [], false, false],
+    ["approved", [], ["a"], false, false],
+    ["approved", ["a"], ["a"], false, false],
+    ["approved", ["a", "b"], ["b"], false, false],
+    ["approved", ["b"], ["a"], false, true],
+    ["approved", ["b"], ["a"], true, true],
+    ["declared", ["b"], ["a"], false, true],
+    ["declared", ["a"], [], false, false],
+    ["listed", ["a"], [], true, false],
+    ["listed", ["a"], [], false, true],
+  ] as const)(
+    "%s, listed at %j, approved at %j, open %p: %p",
+    (origin, listed, approved, open, expected) => {
+      expect(needs(origin, [...listed], [...approved], open)).toBe(expected);
+    },
+  );
 });
 
 describe("requestedScopes", () => {

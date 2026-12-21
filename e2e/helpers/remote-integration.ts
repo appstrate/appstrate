@@ -1,31 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A remote integration for the chat specs: a local MCP server answering `tools`, published as an
- * integration of the org, whose tools the chat finds with `search` and calls with
+ * A local MCP server the instance reaches over loopback and, for the chat specs, that server
+ * published as an integration of the org, whose tools the chat finds with `search` and calls with
  * `call_integration_tool`.
  */
 
 import { createServer } from "node:http";
 import { expect } from "@playwright/test";
-import { legacyMcpHandler, type LegacyServerOptions } from "@appstrate/mcp-transport/testing";
+import {
+  legacyMcpHandler,
+  type LegacyServerOptions,
+  type McpHandler,
+} from "@appstrate/mcp-transport/testing";
 import type { ApiClient } from "./api-client.ts";
 import type { CompletionAnswer } from "./completion-stream.ts";
 
 type RemoteTools = NonNullable<LegacyServerOptions["tools"]>;
 
-/** Runs `run` with the integration `name` published; its server is closed afterwards. */
-export async function withRemoteIntegration<T>(
-  apiClient: Pick<ApiClient, "post">,
-  options: { name: string; display_name: string; description: string; tools: RemoteTools },
-  run: () => Promise<T>,
+/** Runs `run` with `handler` served at the URL it is given; the server is closed afterwards. */
+export async function withMcpServer<T>(
+  handler: McpHandler,
+  run: (url: string) => Promise<T>,
 ): Promise<T> {
-  const mcp = legacyMcpHandler({ tools: options.tools });
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
-    const response = await mcp(
-      new Request("http://localhost/mcp", {
+    const response = await handler(
+      new Request(new URL(req.url ?? "/", "http://localhost"), {
         method: req.method,
         headers: Object.entries(req.headers).flatMap(([key, value]): [string, string][] =>
           value === undefined ? [] : [[key, String(value)]],
@@ -39,6 +41,23 @@ export async function withRemoteIntegration<T>(
   try {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing MCP port");
+    return await run(`http://127.0.0.1:${address.port}/mcp`);
+  } finally {
+    // A tool call a failed `run` left in flight would hold the close open.
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve())),
+    );
+  }
+}
+
+/** Runs `run` with the integration `name` published; its server is closed afterwards. */
+export async function withRemoteIntegration<T>(
+  apiClient: Pick<ApiClient, "post">,
+  options: { name: string; display_name: string; description: string; tools: RemoteTools },
+  run: () => Promise<T>,
+): Promise<T> {
+  return withMcpServer(legacyMcpHandler({ tools: options.tools }), async (url) => {
     const names = options.tools.map((tool) => tool.descriptor.name);
     const created = await apiClient.post("/packages/integrations", {
       manifest: {
@@ -50,21 +69,15 @@ export async function withRemoteIntegration<T>(
         description: options.description,
         source: {
           kind: "remote",
-          remote: { url: `http://127.0.0.1:${address.port}/mcp`, transport: "streamable-http" },
+          remote: { url, transport: "streamable-http" },
         },
         tools_policy: Object.fromEntries(names.map((name) => [name, {}])),
         default_tools: names,
       },
     });
     expect(created.ok(), await created.text()).toBe(true);
-    return await run();
-  } finally {
-    // A tool call a failed `run` left in flight would hold the close open.
-    server.closeAllConnections();
-    await new Promise<void>((resolve, reject) =>
-      server.close((err) => (err ? reject(err) : resolve())),
-    );
-  }
+    return run();
+  });
 }
 
 /**

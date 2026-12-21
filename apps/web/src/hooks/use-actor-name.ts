@@ -35,6 +35,15 @@ export function useActor(
   return { name: null, resolving: false };
 }
 
+/** Names a member from the organization's list: `null` when it does not hold them, or is unread. */
+export function useMemberName(options?: { enabled?: boolean }): (userId: string) => string | null {
+  const members = useOrgDetail(options).data?.members;
+  return (userId) => {
+    const member = members?.find((candidate) => candidate.userId === userId);
+    return member ? memberLabel(member) : null;
+  };
+}
+
 /** {@link useActor}'s name alone, for a caller that can live with the id standing in. */
 export function useActorName(
   value: ActorValue | undefined,

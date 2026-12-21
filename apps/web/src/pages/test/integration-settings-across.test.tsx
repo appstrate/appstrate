@@ -230,6 +230,6 @@ describe("an integration's tools in its Configuration", () => {
     expect(html).toContain(settingsT("levelOverrides.toolBlockedIn", { count: 2 }));
     // Nothing is decided or withdrawn here.
     expect(html).not.toContain(WITHDRAW);
-    expect(html).not.toContain('data-testid="tool-authorized-fetch"');
+    expect(html).not.toContain('data-testid="tool-available-fetch"');
   });
 });

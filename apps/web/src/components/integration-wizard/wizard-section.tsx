@@ -6,13 +6,14 @@ import { Check } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import { focusOnMount } from "@/lib/focus-on-mount";
 
-const WIZARD_STEPS = ["address", "review", "connect", "tools"] as const;
+const WIZARD_STEPS = ["address", "review", "connect", "publish", "tools"] as const;
 export type WizardStepId = (typeof WIZARD_STEPS)[number];
 
 const STEP_LABEL_KEYS: Record<WizardStepId, string> = {
   address: "integrationWizard.steps.address",
   review: "integrationWizard.steps.review",
   connect: "integrationWizard.steps.connect",
+  publish: "integrationWizard.steps.publish",
   tools: "integrationWizard.steps.tools",
 };
 

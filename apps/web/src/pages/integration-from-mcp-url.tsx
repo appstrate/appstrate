@@ -2,11 +2,11 @@
 
 /**
  * Adding an integration from an MCP server URL, guided: analyse the address, review the proposal,
- * create the draft (activated here, nothing published), connect an account, choose how the
- * server's tools reach agents, then publish once — the draft's own version (1.0.0). No tool is
- * declared: they are read into the tool snapshot, which each space reviews. The only state carried
- * across a reload is `?package=<id>` once the package exists: every later step is read from the
- * package (published version, usable connection).
+ * create the draft (activated here, nothing published), connect an account, publish once — the
+ * draft's own version (1.0.0) — then decide on the server's tools, read right after the publish,
+ * for the organization. No tool is declared. The only state carried across a reload is
+ * `?package=<id>` once the package exists: every later step is read from the package (published
+ * version, usable connection, tools still waiting).
  */
 
 import { useState } from "react";
@@ -20,6 +20,8 @@ import { ErrorState, ResourceErrorState } from "../components/page-states";
 import { AddressStep } from "../components/integration-wizard/address-step";
 import { ReviewStep } from "../components/integration-wizard/review-step";
 import { ConnectStep } from "../components/integration-wizard/connect-step";
+import { PublishStep } from "../components/integration-wizard/publish-step";
+import { ReadyStep } from "../components/integration-wizard/ready-step";
 import { ToolsStep } from "../components/integration-wizard/tools-step";
 import { InactiveStep } from "../components/integration-wizard/inactive-step";
 import {
@@ -34,28 +36,41 @@ import { usePermissions } from "../hooks/use-permissions";
 import { useCreatePackage } from "../hooks/use-mutations";
 import { usePackageActivation } from "../hooks/use-library";
 import { usePackageDetail } from "../hooks/use-packages";
-import { useIntegrationDetail, type IntegrationDetailWire } from "../hooks/use-integrations";
+import {
+  useDecideTools,
+  useIntegrationDetail,
+  useToolPolicyView,
+  useToolSnapshotRefresh,
+} from "../hooks/use-integrations";
+import { useSheetOpens } from "../hooks/use-sheet-opens";
+import { useToolBatchReview } from "../hooks/use-tool-batch-review";
 import { encodeIconDataUri } from "../lib/icon-image";
-import { agentCreationWithIntegrationPath } from "../lib/creation-handoff";
-import { packageRest, packageListRest } from "../lib/addresses";
+import { packageRest } from "../lib/addresses";
+import { decidesTools, hasOAuthAuth } from "../lib/integration-tool-policy";
+import { manifestServerRead, toolSnapshot } from "../lib/integration-tool-snapshot";
+import { toolBatch } from "../lib/tool-batch-decision";
+import { getAuths } from "../components/integration-editor/utils";
 import {
   integrationWizardStep,
   isRemoteSource,
   reviewedManifest,
-  type ProxyConnectionStatus,
-  toolsPublishVersion,
+  wizardPublishVersion,
   type IntegrationWizardStep,
   wizardCreateBody,
   wizardResumePath,
   wizardReview,
+  wizardToolsOutcome,
+  wizardToolsPhase,
   type WizardReview,
 } from "../lib/integration-wizard";
-import { useCurrentSpaceId, useStudioPath } from "../hooks/use-scope";
+import { useCurrentSpaceId, useSheetPath, useStudioPath } from "../hooks/use-scope";
 
 const PROGRESS: Record<IntegrationWizardStep, WizardStepId | null> = {
   notRemote: null,
   inactive: null,
   connect: "connect",
+  publish: "publish",
+  loading: null,
   tools: "tools",
   ready: null,
 };
@@ -204,7 +219,21 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
   const studio = useStudioPath();
   const draft = usePackageDetail("integration", packageId);
   const integration = useIntegrationDetail(packageId);
+  const { can } = usePermissions();
+  const published = (draft.data?.version_count ?? 0) > 0;
+  const decides = decidesTools(can, draft.data);
+  const policy = useToolPolicyView(published && decides ? packageId : undefined, decides);
+  // Begun by the publish step and shown by the next one: held here, both outlive their step.
+  const read = useToolSnapshotRefresh(packageId);
+  const decision = useDecideTools(packageId);
+  const review = useToolBatchReview(
+    policy.data && !read.isPending ? toolBatch(policy.data) : null,
+    decision,
+  );
+  const sheet = useSheetPath();
+  const { opens } = useSheetOpens();
   const [withoutAccount, setWithoutAccount] = useState(false);
+  const [decideLater, setDecideLater] = useState(false);
   const activation = usePackageActivation(packageId, {
     enabled: integration.data?.active === false,
   });
@@ -216,7 +245,28 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
 
   const detail = integration.data;
   const manifest = detail.manifest as Record<string, unknown>;
-  const published = (draft.data.version_count ?? 0) > 0;
+  const availability = manifestServerRead(
+    detail.manifest,
+    detail,
+    can("credential-proxy:call-own"),
+  );
+  const snapshot = toolSnapshot(detail, availability, published);
+  const listed = snapshot ? snapshot.summary !== null : null;
+  const readState = read.isPending ? "pending" : read.error ? "failed" : "idle";
+  const phase = wizardToolsPhase({
+    decides,
+    governed: snapshot !== undefined && !detail.allow_undeclared_tools,
+    settling: detail.proxy_connection.status === "not_published" && integration.isFetching,
+    read: readState,
+    listed: listed === true,
+    policy: policy.data
+      ? { rule: policy.data.tool_admission, waiting: review.tools.length }
+      : policy.error
+        ? "failed"
+        : "loading",
+    refused: (decision.data?.refused.length ?? 0) > 0,
+    later: decideLater,
+  });
   const step = integrationWizardStep({
     remote: isRemoteSource(manifest),
     active: detail.active,
@@ -225,12 +275,10 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
     withoutAccount,
     connected:
       detail.auths.length === 0 || detail.auths.some((auth) => auth.connections.length > 0),
+    tools: phase,
   });
-  const version = toolsPublishVersion({
-    published,
-    publishedVersion: detail.manifest.version,
-    draftVersion: draft.data.manifest?.version,
-  });
+  if (step === "loading") return <TextSkeleton lines={6} />;
+  const version = wizardPublishVersion(draft.data.manifest?.version);
   const detailPath = studio(packageRest("integration", packageId));
   const name = detail.display_name;
 
@@ -262,21 +310,48 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
           onContinueWithoutAccount={() => setWithoutAccount(true)}
         />
       )}
-      {step === "tools" &&
+      {step === "publish" &&
         (version ? (
-          <ToolsStep
+          <PublishStep
             packageId={packageId}
             draft={draft.data}
             version={version}
-            published={published}
+            onPublished={() => {
+              if (availability === "available") read.run();
+            }}
           />
         ) : (
           <ErrorState />
         ))}
-      {step === "ready" && (
-        <ReadyStep packageId={packageId} detail={detail} detailPath={detailPath} />
+      {step === "tools" && phase !== "loading" && phase !== "settled" && (
+        <ToolsStep
+          phase={phase}
+          review={review}
+          policyError={policy.error}
+          futureApproved={policy.data?.tool_admission === "auto"}
+          scoped={hasOAuthAuth(getAuths(manifest))}
+          snapshot={snapshot}
+          read={read}
+          decision={decision}
+          onLater={() => setDecideLater(true)}
+        />
       )}
-      {step !== "ready" && step !== "notRemote" && (
+      {step === "ready" && (
+        <ReadyStep
+          packageId={packageId}
+          detail={detail}
+          tools={wizardToolsOutcome({
+            policy: policy.data,
+            open: detail.allow_undeclared_tools,
+            listed,
+            read: readState,
+          })}
+          detailPath={detailPath}
+          toolsPath={opens(packageId) ? sheet(packageId, { tab: "tools" }) : null}
+        />
+      )}
+      {/* The tools step has its own « Décider plus tard »; the ready step its own ways on. */}
+      {step !== "tools" && step !== "ready" && step !== "notRemote" && (
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" render={<Link to={studio("integrations")} />}>
             {t("integrationWizard.resume.later")}
@@ -287,55 +362,5 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
         </div>
       )}
     </>
-  );
-}
-
-const READY_DESCRIPTION: Partial<Record<ProxyConnectionStatus, string>> = {
-  not_required: "integrationWizard.ready.descriptionNoConnection",
-  optional: "integrationWizard.ready.descriptionOptional",
-};
-
-function ReadyStep({
-  packageId,
-  detail,
-  detailPath,
-}: {
-  packageId: string;
-  detail: IntegrationDetailWire;
-  detailPath: string;
-}) {
-  const { t } = useTranslation("agents");
-  const studio = useStudioPath();
-  const { can } = usePermissions();
-  return (
-    <WizardSection
-      title={t("integrationWizard.ready.title")}
-      description={t(
-        READY_DESCRIPTION[detail.proxy_connection.status] ?? "integrationWizard.ready.description",
-        { name: detail.display_name, version: detail.manifest.version },
-      )}
-    >
-      <p className="text-sm">{t("integrationWizard.ready.tools")}</p>
-      {detail.proxy_connection.status === "must_choose" && (
-        <p className="text-muted-foreground text-sm">{t("integrationWizard.ready.mustChoose")}</p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {/* The agent creation hand-off; it opens only for a caller who may create one. */}
-        {can("agents:write") && (
-          <Button
-            render={
-              <Link
-                to={agentCreationWithIntegrationPath(studio(packageListRest("agent")), packageId)}
-              />
-            }
-          >
-            {t("integrationWizard.ready.useInAgent")}
-          </Button>
-        )}
-        <Button variant="outline" render={<Link to={detailPath} />}>
-          {t("integrationWizard.ready.open")}
-        </Button>
-      </div>
-    </WizardSection>
   );
 }
