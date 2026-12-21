@@ -28,6 +28,8 @@ import {
 } from "@appstrate/connect";
 import { getApiCallConfigs } from "@appstrate/core/integration";
 import type { McpEndpoint } from "@appstrate/core/mcp-endpoint";
+import type { ApiAccess } from "@appstrate/core/api-access";
+import { readRunApiAccess } from "../run-integration-access.ts";
 import { credentialTemplateRefs } from "@appstrate/afps-shared/credential-template";
 import {
   renderAuthAuthorizedUris,
@@ -89,6 +91,8 @@ export type ForcedRefreshResult =
 export interface ProxyRunSelection extends RunBoundSelection {
   /** The version the run froze at kickoff for this integration; `null` when it froze none. */
   frozenVersion: () => Promise<ResolvedIntegrationVersion | null>;
+  /** The agent's limit on this integration's `api_call`; `undefined` = none. */
+  apiAccess: () => Promise<ApiAccess | undefined>;
 }
 
 /**
@@ -110,6 +114,8 @@ export function runBoundSelection(input: {
     boundSet: async () => (await callerRun()).resolvedConnections?.[integrationId] ?? [],
     frozenVersion: async () =>
       (await callerRun()).resolvedIntegrationVersions?.[integrationId] ?? null,
+    apiAccess: async () =>
+      readRunApiAccess(integrationId, { ...(await callerRun()), orgId }, runId),
   };
 }
 
@@ -118,20 +124,22 @@ export function runBoundSelection(input: {
  * run reaches the snapshot it bound at kickoff, and only it, while it is in flight
  * (`requireAttributableRun`, the predicate every run door applies): a finished run lends nothing.
  * The caller has already checked the integration against the run's definition
- * (`run-integration-access.ts`).
+ * (`run-integration-access.ts`). `apiAccess` is the spawn spec's, frozen at launch.
  */
 export function platformRunSelection(input: {
   orgId: string;
   spaceId: string;
   runId: string;
   integrationId: string;
+  apiAccess: ApiAccess | undefined;
 }): ProxyRunSelection {
-  const { orgId, spaceId, runId, integrationId } = input;
+  const { orgId, spaceId, runId, integrationId, apiAccess } = input;
   const run = () => requireAttributableRun({ orgId, runId, spaceId });
   return {
     id: runId,
     boundSet: async () => (await run()).resolvedConnections?.[integrationId] ?? [],
     frozenVersion: async () => (await run()).resolvedIntegrationVersions?.[integrationId] ?? null,
+    apiAccess: async () => apiAccess,
   };
 }
 

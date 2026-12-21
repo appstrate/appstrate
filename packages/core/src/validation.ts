@@ -12,8 +12,13 @@ import {
   packageTypeEnum as afpsPackageTypeEnum,
   metaSchema as afpsMetaSchema,
 } from "@afps-spec/schema";
-import { integrationManifestSchema, type IntegrationManifest } from "./integration.ts";
+import {
+  API_META_KEY,
+  integrationManifestSchema,
+  type IntegrationManifest,
+} from "./integration.ts";
 import { findRetiredDependencyKeys } from "./dependencies.ts";
+import { apiAccessSchema, apiAccessValue } from "./api-access.ts";
 import { parseSkillFrontmatter } from "@appstrate/afps-shared/companion-files";
 import { asRecord } from "./safe-json.ts";
 import { isAppearanceColor, type AppearanceColor } from "./appearance.ts";
@@ -275,6 +280,17 @@ export const agentManifestSchema = agentManifestObjectSchema.superRefine((m, ctx
   // is the plain object here so it stays extendable; the rule lives in the
   // shared `refineIntegrationsConfiguration` to avoid drift).
   refineIntegrationsConfiguration(m, ctx);
+  for (const [id, config] of Object.entries(asRecord(m.integrations_configuration))) {
+    const limit = apiAccessValue(config);
+    if (limit === undefined) continue;
+    for (const issue of apiAccessSchema.safeParse(limit).error?.issues ?? []) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["integrations_configuration", id, "_meta", API_META_KEY, ...issue.path],
+        message: issue.message,
+      });
+    }
+  }
 });
 
 /** Inferred type from the agent manifest schema. */

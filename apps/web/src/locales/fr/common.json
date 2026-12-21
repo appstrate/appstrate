@@ -326,6 +326,7 @@
   "apiError.integration_not_remote": "Cette intégration n'est pas servie par un serveur MCP distant.",
   "apiError.remote_url_unrenderable": "Cette intégration construit l'URL de son serveur à partir des informations de la connexion, et elles ne donnent pas d'URL valide. Reconnectez-la avec des valeurs valides.",
   "apiError.tool_blocked_in_space": "Cet outil est bloqué dans cet espace.",
+  "apiError.api_access_refused": "La limite api_call de cet agent refuse cet appel.",
   "apiError.remote_mcp_endpoint_not_proxied": "Ce point d’accès MCP n’est joignable que par les outils de l’intégration, qui appliquent la politique d’outils de cet espace.",
   "apiError.tool_approvals_limit": "Cet outil a déjà le nombre maximal de définitions approuvées. Retirez d’abord l’approbation d’une définition de l’outil (une par empreinte, ou toutes), puis approuvez la définition à garder.",
   "apiError.tool_blocks_limit": "Un espace bloquerait plus que le nombre maximal d’outils de cette intégration, ses blocages et ceux de l’organisation ensemble : levez un blocage avant d’en ajouter un autre.",

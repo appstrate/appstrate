@@ -126,6 +126,31 @@ describe("resolveIntegrationSpawns — api_upload companion (#881)", () => {
     ctx = await createTestContext({ orgSlug: "orga" });
   });
 
+  it("freezes the agent's api_call limit on the spec", async () => {
+    const limit = { methods: ["GET"], uris: ["https://api.example.com/files/**"] };
+    await seedPackage({
+      id: INTEG,
+      orgId: ctx.orgId,
+      type: "integration",
+      source: "local",
+      draftManifest: integManifest({}),
+    });
+    await seedSpacePackage(ctx.defaultSpaceId, INTEG);
+    await seedConnection(ctx);
+    const { specs } = await resolveIntegrationSpawns({
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      agentManifest: {
+        ...agentManifest(),
+        integrations_configuration: {
+          [INTEG]: { tools: ["api_call"], _meta: { "dev.appstrate/api": limit } },
+        },
+      },
+      resolvedConnections: await bindAllConnections(INTEG),
+    });
+    expect(specs[0]!.apiCalls![0]!.apiAccess).toEqual(limit as never);
+  });
+
   it("selecting api_call plumbs uploadProtocols so api_upload is advertised", async () => {
     const spec = await seedAndResolve(ctx, { uploadProtocols: PROTOCOLS, tools: ["api_call"] });
     expect(spec.apiCalls).toBeDefined();

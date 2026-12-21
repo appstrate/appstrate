@@ -4,6 +4,8 @@
 import { parseScopedName } from "./naming.ts";
 import { getErrorMessage } from "./errors";
 import { isValidRange } from "./semver.ts";
+import { readApiAccess, type ApiAccess } from "./api-access.ts";
+import { API_META_KEY } from "./integration.ts";
 
 // ─────────────────────────────────────────────
 // Dependencies shape (manifest format)
@@ -256,6 +258,8 @@ export interface ManifestIntegrationEntry {
   auth_key?: string;
   /** See {@link IntegrationConfiguration.required}. */
   required?: boolean;
+  /** The agent's limit on `api_call` (`_meta["dev.appstrate/api"]`); `undefined` = no limit. */
+  api_access?: ApiAccess;
 }
 
 /** Type guard — `tools` field is the AFPS wildcard literal. */
@@ -313,6 +317,7 @@ export function parseManifestIntegrations(
       scopes: toStringArray(config?.scopes),
       auth_key: pickString(config?.auth_key),
       required: typeof config?.required === "boolean" ? config.required : undefined,
+      api_access: readApiAccess(config),
     });
   }
   return out;
@@ -378,6 +383,11 @@ export function writeManifestIntegrations(
       if (value === undefined) delete config[key];
       else config[key] = value;
     }
+    const meta = { ...asRecord(config._meta) };
+    if (e.api_access === undefined) delete meta[API_META_KEY];
+    else meta[API_META_KEY] = e.api_access;
+    if (Object.keys(meta).length > 0) config._meta = meta;
+    else delete config._meta;
     if (Object.keys(config).length > 0) configMap[e.id] = config;
   }
 

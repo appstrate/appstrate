@@ -27,6 +27,13 @@
 import { HOP_BY_HOP_HEADERS } from "@appstrate/afps-runtime/resolvers";
 import { isPlatformRequestHeader } from "./platform-request-headers.ts";
 
+/** Request headers some servers read as the method to run instead of the request line's. */
+export const METHOD_OVERRIDE_HEADERS: readonly string[] = [
+  "x-http-method-override",
+  "x-http-method",
+  "x-method-override",
+];
+
 const DROPPED = new Set([
   ...HOP_BY_HOP_HEADERS,
   // Vendor credential slots, never forwarded: each proxy sets its own auth.
@@ -40,9 +47,7 @@ const DROPPED = new Set([
   "accept-encoding",
   "openai-organization",
   "openai-project",
-  "x-http-method-override",
-  "x-http-method",
-  "x-method-override",
+  ...METHOD_OVERRIDE_HEADERS,
   "x-original-url",
   "x-rewrite-url",
 ]);

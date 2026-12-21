@@ -770,6 +770,30 @@ describe("Packages API", () => {
   // ═══════════════════════════════════════════════
 
   describe("POST /api/packages/agents", () => {
+    it("refuses a malformed api_call limit, naming its path", async () => {
+      const res = await app.request("/api/packages/agents", {
+        method: "POST",
+        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          manifest: {
+            name: `@pkgorg/limited-agent`,
+            version: "0.1.0",
+            type: "agent",
+            schema_version: "0.1",
+            display_name: "Limited",
+            dependencies: { integrations: { "@pkgorg/mail": "^1.0.0" } },
+            integrations_configuration: {
+              "@pkgorg/mail": { _meta: { "dev.appstrate/api": { uris: ["/me"] } } },
+            },
+          },
+          content: "You are a helpful assistant.",
+        }),
+      });
+
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(await res.json())).toContain("dev.appstrate/api.uris.0");
+    });
+
     it("creates an agent with valid manifest and content", async () => {
       const res = await app.request("/api/packages/agents", {
         method: "POST",

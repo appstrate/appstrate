@@ -10,6 +10,7 @@
  */
 
 import { deliverySchema } from "@afps-spec/schema";
+import { API_METHODS, type ApiAccess } from "./api-access.ts";
 import { z } from "zod";
 import { scopeTokenSchema, type IntegrationManifest } from "./integration.ts";
 import { MAX_REQUIRED_SCOPES } from "./www-authenticate.ts";
@@ -447,6 +448,8 @@ export interface ApiCallSpec {
   allowAllUris?: boolean;
   /** Resumable-upload protocols the tool advertises (may be empty). */
   uploadProtocols?: readonly string[];
+  /** The agent's limit, frozen at launch; absent = none. */
+  apiAccess?: ApiAccess;
 }
 
 /** The published interface accepts readonly lists and supports downstream declaration merging.
@@ -811,6 +814,13 @@ export const integrationSpawnSpecSchema = z.object({
         authorizedUris: uris,
         allowAllUris: z.boolean().optional(),
         uploadProtocols: uris.optional(),
+        // Lax, unlike the manifest's schema: an unreadable limit is carried as empty arrays.
+        apiAccess: z
+          .object({
+            methods: z.array(z.enum(API_METHODS)).optional(),
+            uris: z.array(z.string()).optional(),
+          })
+          .optional(),
       }),
     )
     .optional(),

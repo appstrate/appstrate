@@ -649,7 +649,10 @@ describe("Agents API", () => {
               auth_key: "oauth",
               required: true,
             },
-            "@myorg/int-b": { required: false },
+            "@myorg/int-b": {
+              required: false,
+              _meta: { "dev.appstrate/api": { methods: ["GET"] } },
+            },
           },
         },
       });
@@ -666,7 +669,12 @@ describe("Agents API", () => {
           auth_key: "oauth",
           required: true,
         },
-        { id: "@myorg/int-b", version: "^2.0.0", required: false },
+        {
+          id: "@myorg/int-b",
+          version: "^2.0.0",
+          required: false,
+          api_access: { methods: ["GET"] },
+        },
       ]);
     });
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { API_METHODS } from "@appstrate/core/api-access";
 import { MODEL_ERROR_CATEGORIES, MODEL_ERROR_REASONS } from "@appstrate/core/model-error";
 import {
   MODEL_CONFIG_PROVIDED_BY,
@@ -1577,6 +1578,23 @@ export const schemas = {
                   type: "boolean",
                   description:
                     "AFPS §4.4 — `true`: a run refuses to start unless a connection binds. Absent or `false`: the run starts without it, reported in the launch response's `warnings`.",
+                },
+                api_access: {
+                  type: "object",
+                  description:
+                    "The agent's limit on `api_call` (`_meta[\"dev.appstrate/api\"]`): a run's calls outside it answer `403 api_access_refused`. Absent: no limit. An empty array allows nothing (a stored limit that cannot be read).",
+                  properties: {
+                    methods: {
+                      type: "array",
+                      items: { type: "string", enum: [...API_METHODS] },
+                    },
+                    uris: {
+                      type: "array",
+                      items: { type: "string" },
+                      description:
+                        "`authorized_uris` patterns, matched without query string and fragment.",
+                    },
+                  },
                 },
               },
             },

@@ -29,6 +29,8 @@ import {
   buildInjectedCredentialHeader,
   credentialCarryingHeader,
 } from "@appstrate/connect/proxy-primitives";
+import { METHOD_OVERRIDE_HEADERS } from "@appstrate/connect/llm-request-headers";
+import { apiMethodAllowed, apiUrlAllowed, describeApiAccess } from "@appstrate/core/api-access";
 import {
   classifyApiCallFailure,
   cookieScope,
@@ -246,6 +248,27 @@ function credentialOf(forced: ForcedRefreshResult): { credential?: CredentialSta
  * upstream response headers + body, streamed back as-is.
  */
 export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult> {
+  // The agent's limit, for a run's calls. Method and headers are judged here, before any
+  // credential is read; the URL once rendered, on the target and every redirect hop.
+  const access = input.run && !input.mcpTransport ? await input.run.apiAccess() : undefined;
+  const limitRefusal = (what: string, connectionId?: string) =>
+    new ProxyCallError(
+      "api_access_refused",
+      `Integration ${input.integrationId}: this agent's api_call ${describeApiAccess(access!)}; ${what}`,
+      connectionId,
+    );
+  if (access) {
+    if (!apiMethodAllowed(access, input.method)) {
+      throw limitRefusal(`${input.method.toUpperCase()} refused`);
+    }
+    const override =
+      access.methods &&
+      Object.keys(input.headers ?? {}).find((name) =>
+        METHOD_OVERRIDE_HEADERS.includes(name.toLowerCase()),
+      );
+    if (override) throw limitRefusal(`the ${override} header is refused`);
+  }
+
   const selection = {
     integrationId: input.integrationId,
     orgId: input.orgId,
@@ -315,6 +338,8 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     });
 
   const upstreamProxy = input.upstreamProxy ?? null;
+
+  let redirectOutsideLimit = false;
 
   // The jar is saved on both ways out: hops received before a throw (off-allowlist redirect,
   // SSRF, timeout) keep their Set-Cookie.
@@ -387,17 +412,27 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
           }),
       // The MCP endpoint is refused on the target before the URL policy, and on every hop: a
       // redirect from an allowlisted URL onto it would otherwise reach the server without the
-      // tool policy.
-      ...(remoteMcp !== null
+      // tool policy. The agent's `uris` are judged the same way. A redirect needs no method
+      // check: fetch only ever rewrites to GET or HEAD, and 307/308 keep the judged method.
+      checkTarget: (url: string) => {
+        if (remoteMcp !== null && targetsMcpEndpoint(url, remoteMcp)) {
+          throw remoteMcpEndpointNotProxied(input.integrationId);
+        }
+        if (!apiUrlAllowed(access, url)) {
+          throw limitRefusal(`${templateTarget(input.target)} refused`);
+        }
+      },
+      ...(remoteMcp !== null || access?.uris
         ? {
-            checkTarget: (url: string) => {
-              if (targetsMcpEndpoint(url, remoteMcp)) {
-                throw remoteMcpEndpointNotProxied(input.integrationId);
-              }
-            },
             refusedTarget: {
-              matches: (url: URL) => targetsMcpEndpoint(url, remoteMcp),
-              message: remoteMcpEndpointNotProxied(input.integrationId).message,
+              matches: (url: URL) => {
+                if (remoteMcp !== null && targetsMcpEndpoint(url, remoteMcp)) return true;
+                redirectOutsideLimit = !apiUrlAllowed(access, url.href);
+                return redirectOutsideLimit;
+              },
+              // The limit's own refusal replaces this below.
+              message:
+                remoteMcp !== null ? remoteMcpEndpointNotProxied(input.integrationId).message : "",
             },
           }
         : {}),
@@ -452,6 +487,9 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     answer = outcome.replayOf;
   } else {
     await persistJar().catch(logJarFault);
+    if (redirectOutsideLimit) {
+      throw limitRefusal("a redirect leaving it was not followed", connectionId);
+    }
     // A refreshed credential no header can carry is the connection's fault, not transient.
     throw outcome.stage === "inject"
       ? unusableCredential(

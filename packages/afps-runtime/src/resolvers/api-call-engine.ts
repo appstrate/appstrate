@@ -223,8 +223,9 @@ export interface FetchApiCallOptions {
    */
   internalHost: (hostname: string) => boolean;
   /**
-   * A target refused on every hop, the initial one included, before anything is sent to it,
-   * whatever the allowlist says. `message` is the refusal's text.
+   * A target refused on the initial URL and on every redirect hop that would be followed, before
+   * anything is sent to it, whatever the allowlist says. A redirect returned unfollowed is not
+   * judged: nothing is sent to it. `message` is the refusal's text.
    */
   refusedTarget?: { matches: (url: URL) => boolean; message: string };
   /** The caller's cookie view; omitted = a jar living for this call's redirect chain only. */
@@ -327,10 +328,7 @@ export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFe
               // the call substitutes a credential into its URL, headers or body: an upstream
               // routinely carries the query string into `Location`, which would hand the agent
               // the substituted value; that hop stays refused, its message naming the host only.
-              returnRedirect: (url: URL, hop: number) => {
-                refuseTarget(url, hop);
-                return !substitutesCredential && !inAllowlist(url);
-              },
+              returnRedirect: (url: URL) => !substitutesCredential && !inAllowlist(url),
               forwardCredentials,
             }
           : {}),
