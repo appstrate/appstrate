@@ -198,6 +198,21 @@ For headless use, connect accounts to an [end-user](/features/end-users); the fa
 
 Every layer yields connections the actor can still reach. A pinned or default connection that was deleted or unshared fails the run (`pinned_connection_unavailable`) instead of silently falling back to another account.
 
+## See how an integration is used
+
+<Callout type="info" title="Preview">
+  The Usage tab is not yet in the latest release.
+</Callout>
+
+The **Usage** tab of an integration's page adds up the calls recorded for it over the last 7, 30 or 90 days, for whoever holds `integrations:configure` in the space:
+
+- the number of calls and its change from the preceding period, the failure rate, the active agents and the median duration;
+- the calls per day, succeeded and failed, in your time zone;
+- who calls (agents, inline runs, chat conversations, API and MCP clients) and which tools, or which hosts for plain HTTP calls;
+- the active agents and the allowed tools with no recorded call. A call counts in the space it is made from: a member running a team's agent from their personal space is counted there, so no recorded call in a space does not mean that nobody uses the access. This part also needs `agents:read`.
+
+Under **All spaces**, the tab adds up every space where you hold `integrations:configure`. Calls are kept 90 days, unless the instance sets another length (`CONNECTION_CALLS_RETENTION_DAYS`). The same figures come from `GET /api/integrations/{packageId}/usage` and `GET /api/integrations/{packageId}/unused-access`.
+
 ## Where to go next
 
 <Cards>

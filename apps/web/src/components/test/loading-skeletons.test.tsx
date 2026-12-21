@@ -304,6 +304,16 @@ describe("integration and run results skeletons", () => {
     expect(count(html, "h-7 w-full")).toBe(1 + INTEGRATION_CONFIGURATION_SECTIONS.length);
   });
 
+  it("draws an integration's Utilisation in its own shape when the address opens on it", () => {
+    const at = (hash: string) =>
+      render(<PackageDetailSkeleton type="integration" />, {
+        initialEntries: [`/o/acme/s/spc_a/integrations/@acme/crm${hash}`],
+      });
+    const figures = "grid-cols-2 gap-px overflow-hidden rounded-lg border lg:grid-cols-4";
+    expect(at("#usage")).toContain(figures);
+    expect(at("")).not.toContain(figures);
+  });
+
   it("draws a run's Résultats tab as the frame the results view draws while it loads", () => {
     const page = render(<RunDetailSkeleton />, {
       initialEntries: ["/o/acme/s/spc_a/agents/@acme/briefing/runs/run_1#results"],

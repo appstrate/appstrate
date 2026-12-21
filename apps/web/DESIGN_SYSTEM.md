@@ -262,7 +262,7 @@ they start with `packages/` or `e2e/`.
   package as a whole (version, duplicate, download, export, use in an agent, delete). It launches
   nothing: a run acts in a space, from the Studio page. Its **Studio page** (Work shell) holds what it does HERE: an agent's
   Aperçu · Runs · Mémoire · Configuration (`pages/agent-detail.tsx`), an integration's Aperçu ·
-  Connexions · Configuration, a skill's Aperçu alone (`pages/skill-detail.tsx`: its definition,
+  Connexions · Utilisation · Configuration, a skill's Aperçu alone (`pages/skill-detail.tsx`: its definition,
   whether the space runs it and what that offers its chat and MCP clients; one tab still draws its
   bar). The agents declaring a skill are a fact of their definitions, not of a space: the sheet's
   « Utilisé par » lists them, then the other packages declaring it (each to its own sheet), the
@@ -965,6 +965,17 @@ surface that picks a model uses this component.
   and unread runs marked on its tile; a run as
   a dense list row is `RunRow` (the dashboard); the chat's context panel draws its
   runs with `RunLine` (section 13).
+- **Chart**: `DailyCallsChart` (`components/integration-detail/daily-calls-chart.tsx`) is the
+  one chart: stacked bars in CSS, no library. One axis, its top a round number (`scaleTop`,
+  `lib/daily-calls.ts`), three gridlines; `bg-primary` for what went well, `bg-destructive` on
+  top for what failed, 2 px between them, a legend naming both, all text in text tokens. A value
+  that is not zero is never invisible (3 px for a failure). No tooltip: one line above the plot
+  reads the day hovered or focused, and says what matters while none is. The days are one tab
+  stop moved by the arrows, and each one's accessible name is its sentence: the text alternative.
+- **Period**: figures over time open with a `ToggleGroup` of lengths (« 7 jours · 30 jours ·
+  90 jours »), kept in the address (`?period=`, `usePanelQueryTab` inside a tab), the dates it
+  covers beside it. Days are the reader's (`lib/usage-period.ts`). What is not known is « — »,
+  never 0, and a period older than the records says since when they exist.
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one
   stretched link (`absolute inset-0`), never a link around a button.
 

@@ -6,7 +6,6 @@ import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { Trans, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import i18n from "../i18n";
 import type { AgentListItem, EnrichedRun, EnrichedSchedule } from "@appstrate/shared-types";
 import { ArrowRight, Bot, MessageSquareText, Copy, LayoutDashboard, Sparkles } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
@@ -20,6 +19,7 @@ import { ScheduleStateBadges } from "../components/schedule-status-badge";
 import { PackageCard } from "../components/package-card";
 import { CardList } from "../components/card-list";
 import { RowSpaceName, RunRow } from "../components/run-row";
+import { formatPercent } from "../lib/format-number";
 import { scheduleLabel, scheduleNextRunAt } from "../lib/schedule-options";
 import { agentCardItem } from "../lib/package-card-item";
 import { spacesWhere } from "../lib/space-lists";
@@ -330,11 +330,7 @@ function dashboardMetrics(
   const terminal = data.runs.filter((run) => !["running", "pending"].includes(run.status));
   const successful = terminal.filter((run) => run.status === "success").length;
   // No finished run has no rate: « 0 % » would read as every run failing.
-  const successRate = terminal.length
-    ? new Intl.NumberFormat(i18n.language, { style: "percent" }).format(
-        successful / terminal.length,
-      )
-    : "—";
+  const successRate = terminal.length ? formatPercent(successful / terminal.length) : "—";
   const activeSchedules = data.schedules.filter((schedule) => schedule.enabled);
   // The five that fire soonest; an active schedule with no next run is counted, not listed.
   const upcomingSchedules = data.schedules

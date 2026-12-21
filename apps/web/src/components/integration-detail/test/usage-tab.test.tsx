@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * An integration's « Utilisation »: which spaces it reads, for whom, and what it says when a figure,
+ * a caller's name or a part of the history is not known.
+ */
+
+import { afterAll, beforeAll, describe, expect, it, setSystemTime } from "bun:test";
+import type { IntegrationUsage, UnusedAccess } from "../../../hooks/use-integration-usage.ts";
+import { installSpaStorage } from "../../../test/fake-storage.ts";
+
+installSpaStorage({
+  location: { pathname: "/", origin: "http://localhost", search: "" },
+  matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+});
+
+const { default: i18n, i18nReady } = await import("../../../i18n.ts");
+const { $api } = await import("../../../api/client.ts");
+const { ApiError } = await import("../../../api/errors.ts");
+const { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } =
+  await import("../../../test/space-context.ts");
+const { readerTimeZone, usageRange } = await import("../../../lib/usage-period.ts");
+const { IntegrationUsageTab } = await import("../usage-tab.tsx");
+
+await i18nReady;
+await i18n.changeLanguage("fr");
+
+const NOW = new Date("2026-12-21T15:00:00Z");
+beforeAll(() => setSystemTime(NOW));
+afterAll(() => setSystemTime());
+
+const ID = "@acme/crm";
+const READS = ["integrations:read", "integrations:configure", "agents:read"];
+
+const USAGE: IntegrationUsage = {
+  totals: { calls: 1200, failed: 30, median_duration_ms: 180, active_agents: 4 },
+  previous: { calls: 1000, failed: 0, median_duration_ms: 200, active_agents: 1 },
+  days: [
+    { date: "2026-12-20", calls: 400, failed: 10 },
+    { date: "2026-12-21", calls: 800, failed: 20 },
+  ],
+  callers: [
+    {
+      spaceId: "spc_a",
+      origin: "agent",
+      agent_package_id: "@acme/triage",
+      name: "Triage",
+      calls: 1100,
+      failed: 30,
+      last_call_at: "2026-12-21T14:00:00.000Z",
+    },
+    {
+      spaceId: "spc_a",
+      origin: "agent",
+      agent_package_id: null,
+      name: null,
+      calls: 60,
+      failed: 0,
+      last_call_at: "2026-12-21T13:00:00.000Z",
+    },
+    {
+      spaceId: "spc_a",
+      origin: "chat",
+      agent_package_id: null,
+      name: null,
+      calls: 40,
+      failed: 0,
+      last_call_at: "2026-12-20T14:00:00.000Z",
+    },
+  ],
+  callers_omitted: 0,
+  tools: [
+    {
+      tool_name: "list_deals",
+      method: null,
+      host: null,
+      calls: 1200,
+      failed: 30,
+      median_duration_ms: 180,
+    },
+  ],
+  tools_omitted: 0,
+};
+
+const NO_CALL: IntegrationUsage = {
+  ...USAGE,
+  totals: { calls: 0, failed: 0, median_duration_ms: null, active_agents: 0 },
+  previous: null,
+  callers: [],
+  tools: [],
+};
+
+const ACCESS: UnusedAccess = {
+  retention_days: 90,
+  calls_recorded_since: "2026-09-23T10:00:00.000Z",
+  tools_recorded_since: "2026-12-10T10:00:00.000Z",
+  declaring_agents: 3,
+  agents_without_call: [{ spaceId: "spc_a", agent_package_id: "@acme/digest", name: "Digest" }],
+  agents_with_unused_tools: [
+    { spaceId: "spc_a", agent_package_id: "@acme/triage", name: "Triage", tools: ["delete_deal"] },
+  ],
+};
+
+interface Case {
+  usage?: IntegrationUsage;
+  access?: UnusedAccess;
+  period?: "7d" | "30d" | "90d";
+  spanning?: boolean;
+  /** Grants in Atelier, then in Studio. */
+  grants?: [string[], string[]];
+  active?: boolean;
+  placedIn?: string[];
+  usageError?: Error;
+}
+
+function renderTab({
+  usage,
+  access,
+  period = "30d",
+  spanning = false,
+  grants = [READS, READS],
+  active = true,
+  placedIn = ["spc_a", "spc_b"],
+  usageError,
+}: Case) {
+  const qc = memberSpaceClient([testSpace("spc_a", grants[0]), testSpace("spc_b", grants[1])]);
+  const range = usageRange(period, NOW.getTime(), readerTimeZone());
+  const query = {
+    start_date: range.start.toISOString(),
+    end_date: range.end.toISOString(),
+    time_zone: range.timeZone,
+  };
+  const here = {
+    path: { packageId: ID },
+    header: { "X-Org-Id": TEST_ORG.id, "X-Space-Id": "spc_a" },
+  };
+  const across = { path: { orgId: TEST_ORG.id, scope: "@acme", name: "crm" } };
+  const usageKey = spanning
+    ? $api.queryOptions("get", "/api/orgs/{orgId}/integrations/{scope}/{name}/usage", {
+        params: { ...across, query },
+      }).queryKey
+    : $api.queryOptions("get", "/api/integrations/{packageId}/usage", {
+        params: { ...here, query },
+      }).queryKey;
+  const accessKey = spanning
+    ? $api.queryOptions("get", "/api/orgs/{orgId}/integrations/{scope}/{name}/unused-access", {
+        params: across,
+      }).queryKey
+    : $api.queryOptions("get", "/api/integrations/{packageId}/unused-access", { params: here })
+        .queryKey;
+  if (usage) qc.setQueryData(usageKey, usage);
+  if (access) qc.setQueryData(accessKey, access);
+  if (usageError) {
+    qc.setDefaultOptions({ queries: { retryOnMount: false } });
+    const failed = qc.getQueryCache().build(qc, { queryKey: usageKey, retry: false });
+    failed.setState({
+      status: "error",
+      error: usageError,
+      fetchStatus: "idle",
+      errorUpdateCount: 1,
+    });
+  }
+  const html = renderInSpace(
+    <IntegrationUsageTab packageId={ID} active={active} placedIn={placedIn} />,
+    {
+      spanning,
+      queryClient: qc,
+      rest: `integrations/${ID}`,
+      search: `${period === "30d" ? "" : `?period=${period}`}#usage`,
+    },
+  );
+  const reads = qc
+    .getQueryCache()
+    .getAll()
+    .filter((read) => /\/(usage|unused-access)$/.test(String(read.queryKey[1])));
+  /** The paths the tab asks for: a disabled read is in the cache too, and sends nothing. */
+  const asked = reads
+    .filter((read) => (read.options as { enabled?: boolean }).enabled !== false)
+    .map((read) => read.queryKey[1]);
+  return { html, reads, asked };
+}
+
+const NBSP = /[\u00a0\u202f]/g;
+const plain = (html: string) => html.replace(NBSP, " ");
+
+describe("who reads the usage", () => {
+  it("tells a role that does not configure the integration, and reads nothing", () => {
+    const { html, reads } = renderTab({ grants: [["integrations:read"], READS] });
+    expect(html).toContain('role="note"');
+    expect(html).not.toContain("integration-usage");
+    expect(reads).toEqual([]);
+  });
+
+  it("does not ask for the unused access without agents:read, and says nothing of it", () => {
+    const { html, asked } = renderTab({
+      usage: USAGE,
+      grants: [["integrations:read", "integrations:configure"], []],
+    });
+    expect(asked).toEqual(["/api/integrations/{packageId}/usage"]);
+    expect(html).not.toContain("Accès sans appel");
+    expect(html).not.toContain("déclare");
+  });
+
+  it("asks the organization's routes in « Tous les espaces », the space's in a space", () => {
+    expect(renderTab({ spanning: true, usage: USAGE }).asked).toEqual([
+      "/api/orgs/{orgId}/integrations/{scope}/{name}/usage",
+      "/api/orgs/{orgId}/integrations/{scope}/{name}/unused-access",
+    ]);
+    expect(renderTab({ usage: USAGE }).asked).toEqual([
+      "/api/integrations/{packageId}/usage",
+      "/api/integrations/{packageId}/unused-access",
+    ]);
+  });
+});
+
+describe("the usage in « Tous les espaces »", () => {
+  const configuresStudioOnly: Case = {
+    spanning: true,
+    usage: USAGE,
+    access: ACCESS,
+    grants: [["integrations:read"], READS],
+  };
+
+  it("names the spaces the figures cover when the reader configures only some", () => {
+    const { html } = renderTab(configuresStudioOnly);
+    const covered = html.slice(html.indexOf("Espaces comptés"));
+    expect(covered.slice(0, covered.indexOf("<dl"))).toContain("Studio");
+    expect(covered.slice(0, covered.indexOf("<dl"))).not.toContain("Atelier");
+    expect(renderTab({ ...configuresStudioOnly, grants: [READS, READS] }).html).not.toContain(
+      "Espaces comptés",
+    );
+  });
+
+  it("refuses only a reader who configures it in none of its spaces", () => {
+    const { html, reads } = renderTab({
+      spanning: true,
+      grants: configuresStudioOnly.grants,
+      placedIn: ["spc_a"],
+    });
+    expect(html).toContain('role="note"');
+    expect(reads).toEqual([]);
+  });
+
+  it("gives an agent called from two spaces two rows, each naming its space", () => {
+    const [triage] = USAGE.callers;
+    const { html } = renderTab({
+      spanning: true,
+      usage: { ...USAGE, callers: [triage!, { ...triage!, spaceId: "spc_b", calls: 90 }] },
+    });
+    const table = html.slice(html.indexOf('aria-label="Qui appelle"'));
+    const rows = table.slice(0, table.indexOf("</table>")).split("<tr").slice(2);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain("Atelier");
+    expect(rows[1]).toContain("Studio");
+    expect(rows[1]).toContain("/s/spc_b/agents/@acme/triage");
+  });
+});
+
+describe("the figures", () => {
+  it("compare the calls with the period before, and count the failures", () => {
+    const html = plain(renderTab({ usage: USAGE, access: ACCESS }).html);
+    expect(html).toContain("1 200");
+    expect(html).toContain("+20 % par rapport aux 30 jours précédents");
+    expect(html).toContain("2,5 %");
+    expect(html).toContain("30 échecs");
+  });
+
+  it("state the agents that called and those declaring it as two facts", () => {
+    const html = renderTab({ usage: USAGE, access: ACCESS }).html;
+    expect(html).toContain("3 agents déclarent l’intégration");
+    expect(html).not.toContain("sur 3");
+  });
+
+  it("claim no change when the journal does not cover the period before", () => {
+    const html = renderTab({ usage: { ...USAGE, previous: null } }).html;
+    expect(html).not.toContain("jours précédents");
+  });
+});
+
+describe("the callers and the tools", () => {
+  it("link the named agents and name the rest neutrally", () => {
+    const { html } = renderTab({ usage: USAGE });
+    expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/triage"');
+    expect(html).toContain(">Agents</span>");
+    expect(html).toContain("Conversations");
+    expect(html).toContain("Outils appelés");
+  });
+
+  it("say what the API left out", () => {
+    const html = renderTab({ usage: { ...USAGE, callers_omitted: 12, tools_omitted: 1 } }).html;
+    expect(html).toContain("et 12 autres");
+    expect(html).toContain("et 1 autre<");
+  });
+
+  it("show the method and the host of an integration called over HTTP", () => {
+    const http = { ...USAGE.tools[0]!, tool_name: null, method: "GET", host: "api.acme.test" };
+    const { html } = renderTab({ usage: { ...USAGE, tools: [http] } });
+    expect(html).toContain("Requêtes HTTP");
+    expect(html).toContain("GET api.acme.test");
+    expect(html).not.toContain("Outils appelés");
+  });
+});
+
+describe("the access without a call", () => {
+  it("dates each claim and keeps it to the space, never saying the access is unused", () => {
+    const { html } = renderTab({ usage: USAGE, access: ACCESS });
+    expect(html).toContain("Accès sans appel depuis le 23/09/2026");
+    expect(html).toContain("Agents : aucun appel enregistré dans cet espace");
+    expect(html).toContain(
+      "Outils autorisés : aucun appel enregistré dans cet espace depuis le 10/12/2026",
+    );
+    expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/digest"');
+    expect(html).toContain("delete_deal");
+    expect(html).not.toMatch(/jamais|inutilis/i);
+  });
+
+  it("points at the row's space across spaces", () => {
+    const { html } = renderTab({ spanning: true, usage: USAGE, access: ACCESS });
+    expect(html).toContain("Agents : aucun appel enregistré dans l’espace indiqué");
+    expect(html).not.toContain("dans cet espace");
+  });
+
+  it("claims nothing on tools before their names are recorded, and is absent with nothing to say", () => {
+    const early = { ...ACCESS, tools_recorded_since: null, agents_with_unused_tools: [] };
+    expect(renderTab({ usage: USAGE, access: early }).html).not.toContain("Outils autorisés");
+    expect(
+      renderTab({ usage: USAGE, access: { ...early, agents_without_call: [] } }).html,
+    ).not.toContain("Accès sans appel");
+  });
+
+  it("folds a long list", () => {
+    const agents = Array.from({ length: 8 }, (_, i) => ({
+      spaceId: "spc_a",
+      agent_package_id: `@acme/a${i}`,
+      name: `Agent ${i}`,
+    }));
+    const { html } = renderTab({
+      usage: USAGE,
+      access: { ...ACCESS, agents_without_call: agents },
+    });
+    expect(html).toContain("Agent 4");
+    expect(html).not.toContain("Agent 5");
+    expect(html).toContain("Afficher les 3 autres");
+  });
+});
+
+describe("the period", () => {
+  it("is thirty days unless the address says otherwise, its dates beside it", () => {
+    expect(renderTab({ usage: USAGE }).html).toContain("Du 22 nov. au 21 déc.");
+    expect(renderTab({ usage: USAGE, period: "7d" }).html).toContain("Du 15 déc. au 21 déc.");
+  });
+
+  it("says since when, where recording began inside it or less is kept", () => {
+    const recent = { ...ACCESS, calls_recorded_since: "2026-12-02T10:00:00.000Z" };
+    expect(renderTab({ usage: USAGE, access: recent }).html).toContain(
+      "Les appels sont enregistrés depuis le 02/12/2026.",
+    );
+    expect(renderTab({ usage: USAGE, access: ACCESS }).html).not.toContain("sont enregistrés");
+    expect(
+      renderTab({ usage: USAGE, period: "90d", access: { ...recent, retention_days: 30 } }).html,
+    ).toContain("Les appels sont conservés 30 jours : ceux comptés ici partent du 02/12/2026.");
+  });
+});
+
+describe("the states", () => {
+  it("draws one empty state in place of the chart and the tables, the period kept", () => {
+    const { html } = renderTab({ usage: NO_CALL, access: ACCESS });
+    expect(html).toContain("Aucun appel enregistré du 22 nov. au 21 déc.");
+    expect(html).toContain("Les appels sont enregistrés depuis le 23/09/2026.");
+    expect(html).toContain('aria-label="Période"');
+    expect(html).not.toContain("Appels par jour");
+    expect(html).not.toContain("Qui appelle");
+    // Not known is a dash, never 0: the failure rate and the duration.
+    expect(html.split("—").length - 1).toBe(2);
+  });
+
+  it("draws the failure, the period kept", () => {
+    const { html } = renderTab({
+      usageError: new ApiError("internal_error", "boom", 500),
+    });
+    expect(html).toContain(i18n.t("common:error.generic"));
+    expect(html).toContain('aria-label="Période"');
+    expect(html).not.toContain("Appels par jour");
+  });
+
+  it("waits in the tab's final shape", () => {
+    const { html } = renderTab({});
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain("Appels par jour");
+    expect(html).toContain("Qui appelle");
+  });
+
+  it("says the integration is off in the space, over the calls it made", () => {
+    const { html } = renderTab({ usage: USAGE, active: false });
+    expect(html).toContain("n’est pas activée dans cet espace");
+    expect(html).toContain("Appels par jour");
+    expect(renderTab({ usage: USAGE, active: false, spanning: true }).html).not.toContain(
+      "n’est pas activée",
+    );
+  });
+});

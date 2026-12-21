@@ -38,6 +38,25 @@ export function formatDateField(
   }
 }
 
+const DAY_STYLES = {
+  short: { day: "numeric", month: "short" },
+  long: { weekday: "long", day: "numeric", month: "long" },
+} as const satisfies Record<string, Intl.DateTimeFormatOptions>;
+
+/**
+ * A day in words: « 22 nov. », or « mardi 9 décembre » when `long`. A calendar date
+ * (`YYYY-MM-DD`) parses as midnight UTC, so it is read in `UTC` or the day before would show.
+ */
+export function formatDay(
+  day: string | Date,
+  style: keyof typeof DAY_STYLES,
+  timeZone = "UTC",
+): string {
+  return new Intl.DateTimeFormat(i18n.language, { ...DAY_STYLES[style], timeZone }).format(
+    new Date(day),
+  );
+}
+
 /** `formatRelativeTime` of `@appstrate/core/format` on an ISO date, in the interface's language. */
 export function formatRelativeTime(
   at: string,

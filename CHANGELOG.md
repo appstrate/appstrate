@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Dashboard
 
+- An integration's page has a « Utilisation » tab, for whoever may configure the integration: its calls over the last 7, 30 or 90 days (count and change, failure rate, active agents, median duration, calls per day), who makes them, which tools they use, and the access agents hold that no recorded call used. In « Tous les espaces », it adds up the spaces where the reader configures the integration, and names them when some are left out.
 - In a transcript (the chat and a run's Journal), an activity made of reasoning alone, with no tool call, opens on its text in one click: the line under it that repeated its label, with a second disclosure, is gone.
 
 ## [1.0.0-beta.77] - 2026-12-21

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * An integration's Studio page (spec §6.4): what a space does with it, in three tabs — Aperçu,
- * Connexions (the accounts connected here) and Configuration (authentication, access, the tools
- * as this space has them). What it IS (definition, files, versions) is its package sheet's. OAuth clients are
+ * An integration's Studio page (spec §6.4): what a space does with it, in four tabs — Aperçu,
+ * Connexions (the accounts connected here), Utilisation (what its calls add up to) and
+ * Configuration (authentication, access, the tools as this space has them). What it IS (definition, files, versions) is its package sheet's. OAuth clients are
  * listed in one table across tiers (the space's own, the organization's, the system's); client and
  * connection mutations retain their ownership gates. The sections live in
  * `components/integration-detail/`.
@@ -12,7 +12,15 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams, useLocation, useNavigate } from "react-router";
-import { ShieldCheck, KeyRound, Plug, Wrench, LayoutGrid, SlidersHorizontal } from "lucide-react";
+import {
+  ChartColumn,
+  ShieldCheck,
+  KeyRound,
+  Plug,
+  Wrench,
+  LayoutGrid,
+  SlidersHorizontal,
+} from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Badge } from "@appstrate/ui/components/badge";
@@ -55,6 +63,7 @@ import { ConnectionRequestsSection } from "../components/integration-detail/conn
 import { DefaultConnectionLine } from "../components/integration-detail/default-connection-section";
 import { IntegrationActivateButton } from "../components/integration-detail/integration-activate-button";
 import { IntegrationActions } from "../components/integration-detail/integration-actions";
+import { IntegrationUsageTab } from "../components/integration-detail/usage-tab";
 import { AddConnectionAction } from "../components/integration-connect/add-integration-connection";
 import { useIntegrationAddConnection } from "../components/integration-connect/use-integration-add-connection";
 import { usePermissions } from "../hooks/use-permissions";
@@ -82,7 +91,7 @@ import {
 } from "../lib/settings-section-href";
 import { isSpaceId } from "@appstrate/core/dashboard-addresses";
 
-const INTEGRATION_TABS = ["overview", "connections", CONFIGURATION_TAB] as const;
+const INTEGRATION_TABS = ["overview", "connections", "usage", CONFIGURATION_TAB] as const;
 
 /** The rail row of each section every integration shows. */
 const RAIL_ITEMS = {
@@ -432,6 +441,7 @@ export function IntegrationDetailPage() {
   const tabs: DetailTab<(typeof INTEGRATION_TABS)[number]>[] = [
     { value: "overview", label: t("agents:detail.tabOverview"), icon: LayoutGrid },
     { value: "connections", label: t("integration.tabs.connections"), icon: Plug },
+    { value: "usage", label: t("integration.tabs.usage"), icon: ChartColumn },
     {
       value: CONFIGURATION_TAB,
       label: t("integration.tabs.configuration"),
@@ -551,6 +561,14 @@ export function IntegrationDetailPage() {
         {!spanning && active && detail.auths.length > 0 && (
           <ConnectionRequestsSection packageId={packageId} detail={detail} />
         )}
+      </DetailTabPanel>
+
+      <DetailTabPanel value="usage">
+        <IntegrationUsageTab
+          packageId={packageId}
+          active={active}
+          placedIn={pkgLoading ? undefined : (pkg?.read_space_ids ?? [])}
+        />
       </DetailTabPanel>
 
       <DetailTabPanel value={CONFIGURATION_TAB} framed>
