@@ -28,6 +28,7 @@ import { useTranslation } from "react-i18next";
 import { Check, Circle, Filter, PlusCircle, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import { pickValue, toggleValue } from "../lib/toggle-value";
+import { formatNumber } from "../lib/format-number";
 import { filterRowOpen, readerFiltered } from "../lib/list-filters";
 import { TOOLBAR_UTILITY } from "../lib/toolbar-button";
 import { Badge } from "@appstrate/ui/components/badge";
@@ -394,7 +395,7 @@ export function KeysetListFooter({
       ? undefined
       : total === undefined
         ? t("pagination.loaded", { count: loaded })
-        : t("pagination.loadedOf", { count: loaded, total }));
+        : t("pagination.loadedOf", { count: loaded, total: formatNumber(total) }));
   return (
     <ListFooter count={ready ? label : undefined}>
       {ready && query.hasNextPage && (

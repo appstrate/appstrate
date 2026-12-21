@@ -28,48 +28,56 @@ import { SkeletonLine } from "../skeleton-line";
 const SUCCEEDED = "bg-primary";
 const FAILED = "bg-destructive";
 const PLOT_HEIGHT = "h-40";
+const COMPACT_HEIGHT = "h-18";
 
-/** « 26 appels, dont 11 en échec ». */
-function figuresText(t: TFunction, { calls, failed }: Pick<DailyCalls, "calls" | "failed">) {
+/** « 26 appels, dont 11 en échec », or « 11 échecs » where only the failures are counted. */
+function figuresText(
+  t: TFunction,
+  { calls, failed }: Pick<DailyCalls, "calls" | "failed">,
+  failedOnly: boolean,
+) {
+  if (failedOnly)
+    return t("integration.usage.failures", { count: failed, value: formatNumber(failed) });
   const counted = t("integration.usage.calls", { count: calls, value: formatNumber(calls) });
   return failed
     ? t("integration.usage.callsFailed", { calls: counted, failed: formatNumber(failed) })
     : counted;
 }
 
-function dayText(t: TFunction, day: DailyCalls) {
+function dayText(t: TFunction, day: DailyCalls, failedOnly: boolean) {
   return t("integration.usage.chart.day", {
     day: formatDay(day.date, "long"),
-    figures: figuresText(t, day),
+    figures: figuresText(t, day, failedOnly),
   });
-}
-
-function defaultReadout(t: TFunction, days: readonly DailyCalls[]) {
-  const worst = standoutDay(days);
-  return worst
-    ? t("integration.usage.chart.worst", {
-        day: formatDay(worst.date, "long"),
-        figures: figuresText(t, worst),
-      })
-    : t("integration.usage.chart.total", { figures: figuresText(t, sumCalls(days)) });
 }
 
 export function DailyCallsChart({
   days,
   dayHref,
+  compact = false,
+  chosenDay,
+  failedOnly = false,
 }: {
   /** Every day of the period, those without a call included. */
   days: readonly DailyCalls[];
-  /** Where a day leads (its calls); without it a day is read, not followed. */
-  dayHref?: (date: string) => To;
+  /** Where a day leads: its calls. */
+  dayHref: (date: string) => To;
+  /** Above the list of these calls: lower, and read as their count rather than for its worst day. */
+  compact?: boolean;
+  /** The day the list is narrowed to. */
+  chosenDay?: string;
+  /** `days` counts the failures alone. */
+  failedOnly?: boolean;
 }) {
   const { t } = useTranslation("settings");
   const last = days.length - 1;
+  const chosen = days.findIndex((day) => day.date === chosenDay);
   const [hovered, setHovered] = useState<number | null>(null);
   const [focused, setFocused] = useState<number | null>(null);
-  const [tabStop, setTabStop] = useState(last);
+  const [tabStop, setTabStop] = useState(chosen < 0 ? last : chosen);
   const active = hovered ?? focused;
-  const read = active === null ? undefined : days[active];
+  const read = days[active ?? chosen];
+  const worst = compact ? null : standoutDay(days);
   const top = scaleTop(Math.max(...days.map((day) => day.calls)));
 
   const onKeyDown = (e: KeyboardEvent<HTMLOListElement>) => {
@@ -83,13 +91,24 @@ export function DailyCallsChart({
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="min-h-5 text-sm tabular-nums" data-testid="daily-calls-readout">
-          {read ? dayText(t, read) : defaultReadout(t, days)}
+          {read
+            ? dayText(t, read, failedOnly)
+            : worst
+              ? t("integration.usage.chart.worst", {
+                  day: formatDay(worst.date, "long"),
+                  figures: figuresText(t, worst, failedOnly),
+                })
+              : t("integration.usage.chart.total", {
+                  figures: figuresText(t, sumCalls(days), failedOnly),
+                })}
         </p>
         <ul className="text-muted-foreground flex items-center gap-4 text-xs">
-          <li className="flex items-center gap-1.5">
-            <span aria-hidden className={cn("size-2 rounded-[2px]", SUCCEEDED)} />
-            {t("integration.usage.chart.succeeded")}
-          </li>
+          {!failedOnly && (
+            <li className="flex items-center gap-1.5">
+              <span aria-hidden className={cn("size-2 rounded-[2px]", SUCCEEDED)} />
+              {t("integration.usage.chart.succeeded")}
+            </li>
+          )}
           <li className="flex items-center gap-1.5">
             <span aria-hidden className={cn("size-2 rounded-[2px]", FAILED)} />
             {t("integration.usage.chart.failed")}
@@ -106,7 +125,7 @@ export function DailyCallsChart({
             <span key={value}>{formatNumber(value)}</span>
           ))}
         </div>
-        <div className={cn("relative", PLOT_HEIGHT)}>
+        <div className={cn("relative", compact ? COMPACT_HEIGHT : PLOT_HEIGHT)}>
           <div aria-hidden className="absolute inset-0 flex flex-col justify-between">
             <span className="border-border/60 border-t" />
             <span className="border-border/60 border-t" />
@@ -118,39 +137,32 @@ export function DailyCallsChart({
             onKeyDown={onKeyDown}
             onPointerLeave={() => setHovered(null)}
           >
-            {days.map((day, index) => {
-              const mark = {
-                tabIndex: index === tabStop ? 0 : -1,
-                "aria-label": dayText(t, day),
-                onFocus: () => {
-                  setFocused(index);
-                  setTabStop(index);
-                },
-                onBlur: () => setFocused(null),
-                className: cn(
-                  "focus-visible:outline-ring block h-full px-[0.5px] focus-visible:outline-2 sm:px-px",
-                  index === active && "bg-muted",
-                ),
-              };
-              const bar = <DayBar day={day} top={top} />;
-              return (
-                <li
-                  key={day.date}
-                  className="h-full min-w-0 flex-1"
-                  onPointerEnter={() => setHovered(index)}
-                >
-                  {dayHref ? (
-                    <Link to={dayHref(day.date)} {...mark}>
-                      {bar}
-                    </Link>
-                  ) : (
-                    <span role="img" {...mark}>
-                      {bar}
-                    </span>
+            {days.map((day, index) => (
+              <li
+                key={day.date}
+                className="h-full min-w-0 flex-1"
+                onPointerEnter={() => setHovered(index)}
+              >
+                <Link
+                  to={dayHref(day.date)}
+                  tabIndex={index === tabStop ? 0 : -1}
+                  aria-label={dayText(t, day, failedOnly)}
+                  aria-current={index === chosen || undefined}
+                  onFocus={() => {
+                    setFocused(index);
+                    setTabStop(index);
+                  }}
+                  onBlur={() => setFocused(null)}
+                  className={cn(
+                    "focus-visible:outline-ring block h-full px-[0.5px] focus-visible:outline-2 sm:px-px",
+                    (index === active || index === chosen) && "bg-muted",
+                    chosen >= 0 && index !== chosen && "opacity-40",
                   )}
-                </li>
-              );
-            })}
+                >
+                  <DayBar day={day} top={top} />
+                </Link>
+              </li>
+            ))}
           </ol>
         </div>
         <div
@@ -200,11 +212,11 @@ function DayBar({ day, top }: { day: DailyCalls; top: number }) {
   );
 }
 
-export function DailyCallsChartSkeleton() {
+export function DailyCallsChartSkeleton({ compact = false }: { compact?: boolean }) {
   return (
     <div className="flex flex-col gap-4">
       <SkeletonLine className="w-56 max-w-full text-sm leading-5" />
-      <Skeleton className={cn("w-full rounded-md", PLOT_HEIGHT)} />
+      <Skeleton className={cn("w-full rounded-md", compact ? COMPACT_HEIGHT : PLOT_HEIGHT)} />
       <SkeletonLine className="-mt-2 w-full text-xs leading-4" />
     </div>
   );

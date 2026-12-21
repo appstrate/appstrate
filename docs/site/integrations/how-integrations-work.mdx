@@ -211,7 +211,9 @@ The **Usage** tab of an integration's page adds up the calls recorded for it ove
 - who calls (agents, inline runs, chat conversations, API and MCP clients) and which tools, or which hosts for plain HTTP calls;
 - the active agents and the allowed tools with no recorded call. A call counts in the space it is made from: a member running a team's agent from their personal space is counted there, so no recorded call in a space does not mean that nobody uses the access. This part also needs `agents:read`.
 
-Under **All spaces**, the tab adds up every space where you hold `integrations:configure`. Calls are kept 90 days, unless the instance sets another length (`CONNECTION_CALLS_RETENTION_DAYS`). The same figures come from `GET /api/integrations/{packageId}/usage` and `GET /api/integrations/{packageId}/unused-access`.
+Pick a day, a caller, a tool or a figure to open the **Calls** view on the calls it counts, newest first: the date, where the call came from, the tool, the result, the duration and the connection. A row opens its run when an agent made the call; a chat conversation is named, not linked, since it is private to its author. Filter by result, tool and caller (and by space under **All spaces**); the page's address keeps the filters, so you can share it.
+
+Under **All spaces**, the tab adds up every space where you hold `integrations:configure`. Calls are kept 90 days, unless the instance sets another length (`CONNECTION_CALLS_RETENTION_DAYS`). The same data comes from `GET /api/integrations/{packageId}/usage`, `GET /api/integrations/{packageId}/unused-access` and `GET /api/integrations/calls`.
 
 ## Where to go next
 

@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * An integration's « Utilisation »: what its recorded calls add up to over a period, in the space
- * or, in « Tous les espaces », over every space where the reader configures integrations.
+ * An integration's « Utilisation »: what its recorded calls add up to over a period, then the calls
+ * themselves, in the space or, in « Tous les espaces », over every space where the reader
+ * configures integrations.
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import { useLocation, useNavigate } from "react-router";
 import { ChartColumn } from "lucide-react";
+import { cn } from "@appstrate/ui/cn";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@appstrate/ui/components/toggle-group";
@@ -19,8 +22,8 @@ import {
   type UnusedAccess,
 } from "../../hooks/use-integration-usage";
 import { usePermissions } from "../../hooks/use-permissions";
-import { usePanelQueryTab } from "../../hooks/use-query-tab";
 import { useSpacesFor } from "../../hooks/use-space-action";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { formatDateField, formatDay } from "../../lib/format-date";
 import { formatDuration } from "../../lib/format-duration";
 import { failureRate, formatNumber, formatPercent } from "../../lib/format-number";
@@ -32,13 +35,16 @@ import {
   type UsagePeriod,
   type UsageRange,
 } from "../../lib/usage-period";
+import { changeUsageView, readUsageView, usageHref, type UsageView } from "../../lib/usage-view";
 import { DetailSectionCard } from "../detail-section-card";
+import { CollectionTabs } from "../detail-tabs";
 import { Waiting } from "../loading-skeletons";
 import { OperationalStat } from "../operational-stat";
 import { EmptyState, ErrorState } from "../page-states";
 import { RoleLimitNotice } from "../role-limit-notice";
 import { SkeletonLine } from "../skeleton-line";
 import { SpaceTilesOf } from "../space-name";
+import { CallJournal, CallJournalSkeleton } from "./call-journal";
 import { DailyCallsChart, DailyCallsChartSkeleton } from "./daily-calls-chart";
 import { UnusedAccessCard } from "./unused-access-card";
 import { CallersCard, ToolsCard } from "./usage-tables";
@@ -73,8 +79,9 @@ export function IntegrationUsageTab({
     );
   const covered = targets.map((space) => space.id);
   return (
-    <UsageSummary
+    <UsagePanel
       packageId={packageId}
+      spaces={targets}
       inactive={!spanning && !active}
       covered={spanning && placedIn?.some((id) => !covered.includes(id)) ? covered : undefined}
       // The agents holding an access are agent content, asked where the reader reads some.
@@ -89,36 +96,88 @@ export function IntegrationUsageTab({
   );
 }
 
-function UsageSummary({
+/** The view the address holds, and the address of any other. */
+function useUsageView(offered: readonly string[]) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  // Held while the tab is open: the bounds it gives are in the reads' keys.
+  const [now] = useState(() => Date.now());
+  const timeZone = readerTimeZone();
+  const params = new URLSearchParams(location.search);
+  const view = readUsageView(params, offered, now, timeZone);
+  const hrefOf = (patch: Partial<UsageView>) =>
+    usageHref(params, changeUsageView(view, patch, now, timeZone));
+  return {
+    view,
+    now,
+    range: usageRange(view.period, now, timeZone),
+    hrefOf,
+    change: (patch: Partial<UsageView>) => void navigate(hrefOf(patch), { state: location.state }),
+  };
+}
+
+function UsagePanel({
   packageId,
+  spaces,
   inactive,
   covered,
   readsAgents,
 }: {
   packageId: string;
+  /** The spaces the figures cover. */
+  spaces: ReturnType<typeof useSpacesFor>["targets"];
   inactive: boolean;
-  /** The spaces the figures cover, when they leave some of the integration's out. */
+  /** Those spaces' ids, when they leave some of the integration's out. */
   covered: readonly string[] | undefined;
   readsAgents: "all" | "some" | "none";
 }) {
   const { t } = useTranslation("settings");
-  const [period, setPeriod] = usePanelQueryTab<UsagePeriod>("period", ["30d", "7d", "90d"]);
-  // Held while the tab is open: the bounds are in the query's key.
-  const [now] = useState(() => Date.now());
-  const range = usageRange(period, now, readerTimeZone());
-  const { data: usage, error } = useIntegrationUsage(packageId, range);
+  const spanning = useSpansSpaces();
+  const { view, now, range, hrefOf, change } = useUsageView(
+    spanning ? spaces.map((space) => space.id) : [],
+  );
+  const usage = useIntegrationUsage(packageId, range);
   const access = useIntegrationUnusedAccess(packageId, readsAgents !== "none");
   const dates = {
     from: formatDay(range.start, "short", range.timeZone),
     to: formatDay(range.end, "short", range.timeZone),
   };
-  const history = historyText(t, access.data, period, range);
+  const history = historyText(t, access.data, view.period, range);
+  const empty = (
+    <EmptyState
+      icon={ChartColumn}
+      message={t("integration.usage.empty", dates)}
+      hint={
+        access.data?.calls_recorded_since
+          ? t("integration.usage.recordedSince", {
+              date: formatDateField(access.data.calls_recorded_since, "date"),
+            })
+          : t("integration.usage.emptyHint")
+      }
+    />
+  );
+
+  // A row or a day at the foot of the summary opens the calls: they are read from their top, clear
+  // of the sticky header (the margin is more than its tallest, the page stops at its own top).
+  const top = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (view.view === "calls") top.current?.scrollIntoView({ block: "nearest" });
+  }, [view.view]);
 
   return (
     <div className="flex flex-col gap-6" data-testid="integration-usage">
-      <div className="flex flex-col gap-2">
+      <div ref={top} className="flex scroll-mt-80 flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <PeriodControl period={period} onChange={setPeriod} />
+          <CollectionTabs<UsageView["view"]>
+            value={view.view}
+            label={t("integration.usage.view.label")}
+            options={[
+              { value: "summary", label: t("integration.usage.view.summary") },
+              { value: "calls", label: t("integration.usage.view.calls") },
+            ]}
+            hrefOf={(next) => hrefOf({ view: next })}
+          />
+          <PeriodControl period={view.period} onChange={(period) => change({ period })} />
           <p className="text-muted-foreground text-sm tabular-nums">
             {t("integration.usage.period.dates", dates)}
           </p>
@@ -136,38 +195,74 @@ function UsageSummary({
           <AlertDescription>{t("integration.usage.inactive")}</AlertDescription>
         </Alert>
       )}
+      {view.view === "calls" ? (
+        <CallJournal
+          packageId={packageId}
+          range={range}
+          usage={usage.data}
+          spaces={spaces}
+          view={view}
+          hrefOf={hrefOf}
+          change={change}
+          now={now}
+          empty={empty}
+        />
+      ) : (
+        <UsageSummary
+          usage={usage}
+          access={access}
+          period={view.period}
+          now={now}
+          // Where the reader reads the agents of some of the spaces only, the count is short.
+          countsAgents={readsAgents === "all"}
+          callsHref={(filter) => hrefOf({ view: "calls", ...filter })}
+          empty={empty}
+        />
+      )}
+    </div>
+  );
+}
+
+function UsageSummary({
+  usage: { data: usage, error },
+  access,
+  period,
+  now,
+  countsAgents,
+  callsHref,
+  empty,
+}: {
+  usage: ReturnType<typeof useIntegrationUsage>;
+  access: ReturnType<typeof useIntegrationUnusedAccess>;
+  period: UsagePeriod;
+  now: number;
+  countsAgents: boolean;
+  callsHref: CallsHref;
+  empty: ReactNode;
+}) {
+  const { t } = useTranslation("settings");
+  return (
+    <>
       {error ? (
         <ErrorState error={error} />
       ) : !usage ? (
         <Waiting className="flex flex-col gap-6">
-          <UsageBody usage={undefined} period={period} now={now} />
+          <UsageBody usage={undefined} period={period} now={now} callsHref={callsHref} />
         </Waiting>
       ) : (
         <UsageBody
           usage={usage}
           period={period}
           now={now}
+          callsHref={callsHref}
           declaring={
-            // Where the reader reads the agents of some of the spaces only, the count is short.
-            readsAgents === "all"
+            countsAgents
               ? access.isPending
                 ? "pending"
                 : access.data?.declaring_agents
               : undefined
           }
-          empty={
-            <EmptyState
-              icon={ChartColumn}
-              message={t("integration.usage.empty", dates)}
-              hint={
-                access.data?.calls_recorded_since
-                  ? t("integration.usage.recordedSince", {
-                      date: formatDateField(access.data.calls_recorded_since, "date"),
-                    })
-                  : t("integration.usage.emptyHint")
-              }
-            />
-          }
+          empty={empty}
         />
       )}
       {access.error ? (
@@ -177,7 +272,7 @@ function UsageSummary({
       ) : (
         access.data && <UnusedAccessCard access={access.data} />
       )}
-    </div>
+    </>
   );
 }
 
@@ -231,38 +326,57 @@ function PeriodControl({
   );
 }
 
+type CallsHref = (filter: Partial<UsageView>) => string;
+
 /** The figures, then the chart and the tables, or `empty` in their place; `usage` undefined draws it all loading. */
 function UsageBody({
   usage,
   period,
   now,
+  callsHref,
   declaring,
   empty,
 }: {
   usage: IntegrationUsage | undefined;
   period: UsagePeriod;
   now: number;
+  callsHref: CallsHref;
   declaring?: number | "pending";
   empty?: ReactNode;
 }) {
   const { t } = useTranslation("settings");
+  const spanning = useSpansSpaces();
   return (
     <>
-      <UsageFigures usage={usage} period={period} declaring={declaring} />
+      <UsageFigures usage={usage} period={period} callsHref={callsHref} declaring={declaring} />
       {usage?.totals.calls === 0 ? (
         <div className="bg-card rounded-lg border">{empty}</div>
       ) : (
         <>
           <DetailSectionCard title={t("integration.usage.chart.title")} icon={ChartColumn}>
             {usage ? (
-              <DailyCallsChart key={period} days={usage.days} />
+              <DailyCallsChart
+                key={period}
+                days={usage.days}
+                dayHref={(day) => callsHref({ day })}
+              />
             ) : (
               <DailyCallsChartSkeleton />
             )}
           </DetailSectionCard>
-          <div className="grid items-start gap-4 lg:grid-cols-2">
-            <CallersCard usage={usage} now={now} />
-            <ToolsCard usage={usage} />
+          {/* Side by side once each table has its columns' full width, the space's included. */}
+          <div className="@container">
+            <div
+              className={cn(
+                "grid items-start gap-4",
+                spanning
+                  ? "@min-[1130px]:grid-cols-[minmax(0,596fr)_minmax(0,516fr)]"
+                  : "@min-[1050px]:grid-cols-2",
+              )}
+            >
+              <CallersCard usage={usage} callsHref={callsHref} now={now} />
+              <ToolsCard usage={usage} callsHref={callsHref} />
+            </div>
           </div>
         </>
       )}
@@ -273,10 +387,12 @@ function UsageBody({
 function UsageFigures({
   usage,
   period,
+  callsHref,
   declaring,
 }: {
   usage: IntegrationUsage | undefined;
   period: UsagePeriod;
+  callsHref: CallsHref;
   declaring?: number | "pending";
 }) {
   const { t } = useTranslation("settings");
@@ -285,7 +401,13 @@ function UsageFigures({
     detail: <SkeletonLine className="w-24" />,
   };
   const totals = usage?.totals;
-  const figures: { id: string; label: string; value: ReactNode; detail?: ReactNode }[] = [
+  const figures: {
+    id: string;
+    label: string;
+    value: ReactNode;
+    detail?: ReactNode;
+    href?: string;
+  }[] = [
     {
       id: "calls",
       label: t("integration.usage.figure.calls"),
@@ -293,6 +415,7 @@ function UsageFigures({
         ? {
             value: formatNumber(totals.calls),
             detail: changeText(t, totals.calls, usage.previous?.calls, period),
+            href: totals.calls ? callsHref({}) : undefined,
           }
         : waiting),
     },
@@ -308,6 +431,7 @@ function UsageFigures({
                   value: formatNumber(totals.failed),
                 })
               : undefined,
+            href: totals.failed ? callsHref({ failed: true }) : undefined,
           }
         : waiting),
     },
@@ -342,12 +466,13 @@ function UsageFigures({
   ];
   return (
     <dl className="bg-border grid grid-cols-2 gap-px overflow-hidden rounded-lg border lg:grid-cols-4">
-      {figures.map(({ id, label, value, detail }) => (
+      {figures.map(({ id, label, value, detail, href }) => (
         <OperationalStat
           key={id}
           label={label}
           // From the top: a detail that wraps would shift its figure out of line with the others.
-          className="bg-card [&>div]:justify-start"
+          className="bg-card [&>*]:justify-start"
+          target={href === undefined ? undefined : { to: href }}
           value={
             <>
               {value}
@@ -377,15 +502,21 @@ function changeText(
       });
 }
 
-/** The tab while the page loads, in its final shape. */
+/** The tab while the page loads, in the shape of the view its address opens on. */
 export function IntegrationUsageSkeleton() {
+  const { view, now, hrefOf } = useUsageView([]);
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Skeleton className="h-8 w-44" />
         <Skeleton className="h-8 w-56" />
         <SkeletonLine className="w-40 text-sm" />
       </div>
-      <UsageBody usage={undefined} period="30d" now={0} />
+      {view.view === "calls" ? (
+        <CallJournalSkeleton />
+      ) : (
+        <UsageBody usage={undefined} period={view.period} now={now} callsHref={hrefOf} />
+      )}
     </div>
   );
 }

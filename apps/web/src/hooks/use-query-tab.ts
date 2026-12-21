@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { urlListParams, useListParams, usePanelListParams } from "../lib/list-params";
+import { urlListParams, useListParams } from "../lib/list-params";
 
 /**
  * The tab of a collection split (`CollectionTabs`), kept in `?<name>=`. The first option is the
@@ -29,15 +29,7 @@ export function useQueryTab<T extends string>(
 ): [T, (tab: T) => void] {
   // A tab press activates twice (on focus during pointer-down, then on click) before React
   // re-renders: the guard reads the live URL, or the second identical push would leave Back on the same tab.
-  return queryTab(useListParams([]), name, options, liveParam(name));
+  return queryTab(useListParams([]), name, options, () =>
+    new URLSearchParams(window.location.search).get(name),
+  );
 }
-
-/** {@link useQueryTab} inside a detail page's panel, whose own tab stays in the hash. */
-export function usePanelQueryTab<T extends string>(
-  name: string,
-  options: readonly [T, ...T[]],
-): [T, (tab: T) => void] {
-  return queryTab(usePanelListParams({}), name, options, liveParam(name));
-}
-
-const liveParam = (name: string) => () => new URLSearchParams(window.location.search).get(name);

@@ -252,7 +252,10 @@ describe("the usage in « Tous les espaces »", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toContain("Atelier");
     expect(rows[1]).toContain("Studio");
-    expect(rows[1]).toContain("/s/spc_b/agents/@acme/triage");
+    // The calls of the row: this agent's, in this space.
+    expect(rows[1]).toContain(
+      'href="/o/acme/s/all/integrations/@acme/crm?view=calls&amp;caller=%40acme%2Ftriage&amp;space=spc_b#usage"',
+    );
   });
 });
 
@@ -271,6 +274,15 @@ describe("the figures", () => {
     expect(html).not.toContain("sur 3");
   });
 
+  it("lead to the calls they count, a zero nowhere", () => {
+    const failures = "view=calls&amp;failed=true#usage";
+    const html = renderTab({ usage: USAGE }).html;
+    expect(html).toContain(failures);
+    expect(html).toContain("view=calls&amp;day=2026-12-20#usage");
+    const none = { ...USAGE, totals: { ...USAGE.totals, failed: 0 } };
+    expect(renderTab({ usage: none }).html).not.toContain(failures);
+  });
+
   it("claim no change when the journal does not cover the period before", () => {
     const html = renderTab({ usage: { ...USAGE, previous: null } }).html;
     expect(html).not.toContain("jours précédents");
@@ -278,9 +290,16 @@ describe("the figures", () => {
 });
 
 describe("the callers and the tools", () => {
-  it("link the named agents and name the rest neutrally", () => {
-    const { html } = renderTab({ usage: USAGE });
-    expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/triage"');
+  it("lead to their calls, the callers no agent names by their origin", () => {
+    const { html } = renderTab({ usage: USAGE, period: "7d" });
+    const calls = "/integrations/@acme/crm?period=7d&amp;view=calls";
+    for (const filter of [
+      "caller=%40acme%2Ftriage",
+      "caller=agent",
+      "caller=chat",
+      "tool=list_deals",
+    ])
+      expect(html).toContain(`${calls}&amp;${filter}#usage"`);
     expect(html).toContain(">Agents</span>");
     expect(html).toContain("Conversations");
     expect(html).toContain("Outils appelés");
@@ -298,6 +317,9 @@ describe("the callers and the tools", () => {
     expect(html).toContain("Requêtes HTTP");
     expect(html).toContain("GET api.acme.test");
     expect(html).not.toContain("Outils appelés");
+    // The calls have no filter for it.
+    const table = html.slice(html.indexOf('aria-label="Requêtes HTTP"'));
+    expect(table.slice(0, table.indexOf("</table>"))).not.toContain("<a ");
   });
 });
 

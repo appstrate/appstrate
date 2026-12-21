@@ -312,6 +312,9 @@ describe("integration and run results skeletons", () => {
     const figures = "grid-cols-2 gap-px overflow-hidden rounded-lg border lg:grid-cols-4";
     expect(at("#usage")).toContain(figures);
     expect(at("")).not.toContain(figures);
+    const calls = at("?view=calls#usage");
+    expect(calls).not.toContain(figures);
+    expect(calls).toContain("Appels par jour");
   });
 
   it("draws a run's Résultats tab as the frame the results view draws while it loads", () => {

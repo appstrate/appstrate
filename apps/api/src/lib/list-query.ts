@@ -19,6 +19,7 @@ import { parseListPagination, type ListPagination } from "@appstrate/core/list-q
 import { scopedNameRegex } from "@appstrate/core/validation";
 import type { AppEnv } from "../types/index.ts";
 import type { ListFilesFilters } from "../services/files.ts";
+import { assertSpaceId } from "./ids.ts";
 import { invalidRequest, parseBody, zodIssuesToFieldErrors } from "./errors.ts";
 
 /**
@@ -62,6 +63,24 @@ export const packageIdFilter = z.preprocess(
     .regex(scopedNameRegex, { error: "packageId must be a package id (@scope/name)" })
     .optional(),
 );
+
+/** More ids than a reader can tick: the UI sends what was ticked, the bound keeps the `IN` list small. */
+const MAX_SPACE_IDS = 100;
+
+/**
+ * The `?spaceId=spc_a,spc_b` filter of a list (runs, integration calls): each member must be a space
+ * id, a repeated one collapses, an empty value reads as absent. A malformed member is a 400 for the
+ * whole list, never dropped, because dropping one widens an answer the caller reads as narrowed.
+ */
+export function parseSpaceIdFilter(raw: string | undefined): string[] | undefined {
+  if (!raw) return undefined;
+  const ids = [...new Set(raw.split(",").map((part) => part.trim()))];
+  if (ids.length > MAX_SPACE_IDS) {
+    throw invalidRequest(`spaceId takes at most ${MAX_SPACE_IDS} space ids`, "spaceId");
+  }
+  for (const id of ids) assertSpaceId(id, "spaceId");
+  return ids;
+}
 
 /** Slice an in-memory array into a page + report `total` / `hasMore`. */
 export function paginate<T>(

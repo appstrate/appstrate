@@ -507,4 +507,44 @@ describe("integration usage", () => {
       [ctx.defaultSpaceId, AGENT, ctx.user.name],
     ]);
   });
+
+  it("narrows the calls and their usage to the picked spaces, never widening", async () => {
+    const configured = await seedSpace({ orgId: ctx.orgId, name: "Configured" });
+    const operated = await seedSpace({ orgId: ctx.orgId, name: "Operated" });
+    for (const { id } of [configured, operated]) await seedSpacePackage(id, CRM);
+    const member = await memberContext(ctx, "member", "builder");
+    const userId = member.user.id;
+    await seedSpaceMember({ spaceId: configured.id, userId, presetRole: "admin" });
+    await seedSpaceMember({ spaceId: operated.id, userId, presetRole: "operator" });
+    for (const spaceId of [ctx.defaultSpaceId, configured.id, operated.id]) {
+      await journalCall(ctx, CRM, { spaceId });
+    }
+    const headers = { Cookie: member.cookie };
+    const picked = async (...ids: string[]) => {
+      const spaceId = ids.join(",");
+      const { totals, callers } = await usage({ spaceId }, orgDoor(), headers);
+      const query = new URLSearchParams({ spaceId, integration_package_id: CRM });
+      const res = await get(`/api/orgs/${ctx.orgId}/integrations/calls?${query}`, headers);
+      expect(res.status).toBe(200);
+      const { data } = (await res.json()) as { data: SpaceConnectionCallView[] };
+      const listed = data.map((call) => call.spaceId).sort();
+      expect(callers.map((c) => c.spaceId).sort()).toEqual(listed);
+      expect(totals.calls).toBe(listed.length);
+      return listed;
+    };
+
+    expect(await picked(configured.id)).toEqual([configured.id]);
+    expect(await picked(configured.id, ctx.defaultSpaceId)).toEqual(
+      [configured.id, ctx.defaultSpaceId].sort(),
+    );
+    // Not configured by the caller: nothing, not a refusal, alone or beside a reached one.
+    expect(await picked(operated.id)).toEqual([]);
+    expect(await picked(configured.id, operated.id)).toEqual([configured.id]);
+    // An empty value is no filter.
+    expect(await picked("")).toEqual([configured.id, ctx.defaultSpaceId].sort());
+
+    // In a space, another space's id matches nothing.
+    expect((await usage({ spaceId: configured.id })).totals.calls).toBe(0);
+    expect((await get(`${orgDoor()}?${period({ spaceId: "nope" })}`, headers)).status).toBe(400);
+  });
 });

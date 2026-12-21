@@ -19,11 +19,12 @@ import { notFound, parseBody } from "../lib/errors.ts";
 import type { SpaceGrant } from "../lib/permissions.ts";
 import { parseListPagination } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
-import { packageIdFilter, parseEmptyQuery } from "../lib/list-query.ts";
+import { packageIdFilter, parseEmptyQuery, parseSpaceIdFilter } from "../lib/list-query.ts";
 import { ianaTimeZone } from "../lib/time-zone.ts";
 import {
   listOwnConnectionCalls,
   listSpaceConnectionCalls,
+  type CallReader,
   type ConnectionCallFilters,
   type ConnectionCallPage,
   type ConnectionCallView,
@@ -62,6 +63,8 @@ const spaceCallFilterShape = {
   agent_package_id: packageIdFilter,
   origin: z.enum(CALL_ORIGINS).optional(),
   failed: z.literal("true").optional(),
+  // Checked by `parseSpaceIdFilter`.
+  spaceId: z.string().optional(),
 };
 const pageShape = {
   // A row id: a positive integer within the safe range.
@@ -119,6 +122,13 @@ function readSpaceFilters(
   };
 }
 
+/** `reader` over the spaces `?spaceId=` keeps: one outside its reach is no space, never a refusal. */
+function within(reader: CallReader, spaceId: string | undefined): CallReader {
+  const picked = parseSpaceIdFilter(spaceId);
+  if (!picked) return reader;
+  return { ...reader, grants: reader.grants.filter((grant) => picked.includes(grant.spaceId)) };
+}
+
 function readPage(c: Context<AppEnv>, query: { startingAfter?: string }): ConnectionCallPage {
   return {
     limit: parseListPagination(c, PAGE).limit,
@@ -165,7 +175,7 @@ export async function respondSpaceConnectionCalls(
 ): Promise<Response> {
   const query = parseBody(spaceCallsQuerySchema, c.req.query());
   const filters = { ...readSpaceFilters(query), integrationId: query.integration_package_id };
-  const reader = { orgId, grants, actor: getActor(c) };
+  const reader = within({ orgId, grants, actor: getActor(c) }, query.spaceId);
   return send(c, await listSpaceConnectionCalls(reader, filters, readPage(c, query)));
 }
 
@@ -179,7 +189,7 @@ export async function respondConnectionUsage(
   const query = parseBody(usageQuerySchema, c.req.query());
   return c.json(
     await readConnectionUsage(
-      { orgId, grants, actor: getActor(c) },
+      within({ orgId, grants, actor: getActor(c) }, query.spaceId),
       { ...readSpaceFilters(query), integrationId },
       {
         start: new Date(query.start_date),

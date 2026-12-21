@@ -6,13 +6,14 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, Users, Wrench } from "lucide-react";
 import { Progress } from "@appstrate/ui/components/progress";
-import { useAgentLinkInSpace } from "../../hooks/use-can-reach";
 import type { IntegrationUsage } from "../../hooks/use-integration-usage";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { formatDateField, formatRelativeTime } from "../../lib/format-date";
 import { formatDuration } from "../../lib/format-duration";
 import { failureRate, formatNumber } from "../../lib/format-number";
+import { CALLERS_LABELS, toolText } from "../../lib/integration-calls";
 import { INTEGRATED_TABLE_SURFACE } from "../../lib/table-surface";
+import type { UsageView } from "../../lib/usage-view";
 import { DataTable, type DataColumn } from "../data-table";
 import { DetailSectionCard } from "../detail-section-card";
 import { useSpaceColumn } from "../space-column";
@@ -20,15 +21,6 @@ import { CellText } from "../table-cells";
 
 type Caller = IntegrationUsage["callers"][number];
 type Tool = IntegrationUsage["tools"][number];
-
-/** A caller that is no named agent; an agent the reader may not be told about reads « Agents ». */
-const CALLER_LABELS: Record<Caller["origin"], string> = {
-  agent: "integration.usage.callers.agents",
-  inline_run: "integration.usage.callers.inlineRuns",
-  deleted_agent: "integration.usage.callers.deletedAgents",
-  chat: "integration.usage.callers.chat",
-  api: "integration.usage.callers.api",
-};
 
 /** « Appels » (over a bar, its share of the busiest row's) and « Échecs », in both tables. */
 function useCountColumns<T extends { calls: number; failed: number }>(
@@ -97,17 +89,20 @@ function TableCard({
   );
 }
 
-/**
- * One row per caller and, across spaces, per space: an agent called from two of them has two.
- * `usage` is undefined while it loads, here and in {@link ToolsCard}.
- */
-export function CallersCard({ usage, now }: { usage: IntegrationUsage | undefined; now: number }) {
+interface CardProps {
+  /** Undefined while it loads. */
+  usage: IntegrationUsage | undefined;
+  /** The calls narrowed to a row's. */
+  callsHref: (filter: Partial<UsageView>) => string;
+}
+
+/** One row per caller and, across spaces, per space: an agent called from two of them has two. */
+export function CallersCard({ usage, callsHref, now }: CardProps & { now: number }) {
   const { t } = useTranslation("settings");
   const spanning = useSpansSpaces();
-  const agentLink = useAgentLinkInSpace();
   const spaceColumn = useSpaceColumn<Caller>(spanning);
   const rows = usage?.callers ?? [];
-  const nameOf = (row: Caller) => row.name ?? row.agent_package_id ?? t(CALLER_LABELS[row.origin]);
+  const nameOf = (row: Caller) => row.name ?? row.agent_package_id ?? t(CALLERS_LABELS[row.origin]);
   const columns: DataColumn<Caller>[] = [
     {
       id: "caller",
@@ -147,7 +142,10 @@ export function CallersCard({ usage, now }: { usage: IntegrationUsage | undefine
         rows={rows}
         rowKey={(row) => `${row.spaceId} ${row.origin} ${row.agent_package_id ?? ""}`}
         rowHref={(row) =>
-          row.agent_package_id ? agentLink(row.agent_package_id, row.spaceId) : undefined
+          callsHref({
+            caller: row.agent_package_id ?? row.origin,
+            spaces: spanning ? [row.spaceId] : [],
+          })
         }
         rowLabel={nameOf}
         isLoading={!usage}
@@ -168,10 +166,7 @@ function toolsKind(rows: readonly Tool[]): keyof typeof TOOLS_WORDS {
   return rows.every((row) => row.tool_name === null) ? "http" : "mixed";
 }
 
-const toolText = (row: Tool) =>
-  row.tool_name ?? [row.method, row.host].filter((part) => part !== null).join(" ");
-
-export function ToolsCard({ usage }: { usage: IntegrationUsage | undefined }) {
+export function ToolsCard({ usage, callsHref }: CardProps) {
   const { t } = useTranslation("settings");
   const rows = usage?.tools ?? [];
   const words = TOOLS_WORDS[toolsKind(rows)];
@@ -210,6 +205,9 @@ export function ToolsCard({ usage }: { usage: IntegrationUsage | undefined }) {
         columns={columns}
         rows={rows}
         rowKey={(row) => JSON.stringify([row.tool_name, row.method, row.host])}
+        // The calls are filtered by tool, never by request: a row over HTTP leads nowhere.
+        rowHref={(row) => (row.tool_name === null ? undefined : callsHref({ tool: row.tool_name }))}
+        rowLabel={toolText}
         isLoading={!usage}
       />
     </TableCard>

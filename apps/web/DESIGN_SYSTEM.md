@@ -972,10 +972,17 @@ surface that picks a model uses this component.
   that is not zero is never invisible (3 px for a failure). No tooltip: one line above the plot
   reads the day hovered or focused, and says what matters while none is. The days are one tab
   stop moved by the arrows, and each one's accessible name is its sentence: the text alternative.
+  Each day is a link to what it counts. `compact` (72 px) stands over that list, on the same
+  filters: its line says their total, the chosen day keeps its colour while the others fade, and
+  choosing it again clears it.
 - **Period**: figures over time open with a `ToggleGroup` of lengths (« 7 jours · 30 jours ·
-  90 jours »), kept in the address (`?period=`, `usePanelQueryTab` inside a tab), the dates it
-  covers beside it. Days are the reader's (`lib/usage-period.ts`). What is not known is « — »,
-  never 0, and a period older than the records says since when they exist.
+  90 jours »), kept in the address (`?period=`), the dates it covers beside it. Days are the
+  reader's (`lib/usage-period.ts`). What is not known is « — », never 0, and a period older than
+  the records says since when they exist.
+- **From a figure to its rows**: the integration's « Utilisation » is two views of one tab
+  (`CollectionTabs`, « Synthèse · Appels »). A figure, a day, a caller or a tool links to the
+  rows it counts, already filtered; a failure rate of zero is no link. The whole state is the address, read and
+  written in one place (`lib/usage-view.ts`), and a value the page cannot show reads as absent.
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one
   stretched link (`absolute inset-0`), never a link around a button.
 

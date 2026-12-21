@@ -3,7 +3,7 @@
 import { formatRelativeTime as formatRelativeTimeIn } from "@appstrate/core/format";
 import i18n from "../i18n";
 
-type DateGranularity = "date" | "datetime";
+type DateGranularity = "date" | "datetime" | "seconds";
 
 /**
  * Uses the active i18n language. null/undefined → em-dash.
@@ -24,9 +24,10 @@ export function formatDateField(
       month: "2-digit",
       year: "numeric",
     };
-    if (granularity === "datetime") {
+    if (granularity !== "date") {
       options.hour = "2-digit";
       options.minute = "2-digit";
+      if (granularity === "seconds") options.second = "2-digit";
       if (timeZone) {
         options.timeZone = timeZone;
         options.timeZoneName = "short";

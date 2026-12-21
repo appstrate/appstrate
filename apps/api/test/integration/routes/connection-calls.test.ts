@@ -567,6 +567,7 @@ describe("connection call journal routes", () => {
         "end_date=9999-12-31T23:59:59-10:00",
         "actor=me",
         "connection_id=nope",
+        "spaceId=nope",
         "start_date=yesterday",
         "startingAfter=abc",
         "limit=0",

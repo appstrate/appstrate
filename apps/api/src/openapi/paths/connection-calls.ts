@@ -3,7 +3,7 @@
 import { CALL_ORIGINS } from "../../lib/call-origin.ts";
 import { extensibleEnum } from "../extensible-enum.ts";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
-import { ORG_READ_REACH } from "../parameters.ts";
+import { ORG_READ_REACH, spaceIdFilterParameter } from "../parameters.ts";
 import { packageIdParam } from "./integrations.ts";
 
 /**
@@ -299,6 +299,7 @@ const spaceFilterParameters = [
     schema: { type: "string", enum: ["true"] },
     description: "Only the failed calls (the rows' `failed`).",
   },
+  spaceIdFilterParameter("calls", "the answer holds no call"),
 ] as const;
 
 const integrationFilterParameter = packageIdQuery(

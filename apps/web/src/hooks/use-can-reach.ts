@@ -105,14 +105,14 @@ export function useReachableSpaceLink(): (
 
 /**
  * An agent's page in the space a row speaks of, « Tous les espaces » included, where the same agent
- * may have a row per space; none where the reader cannot open it there.
+ * may have a row per space, or in the page's own scope; none where the reader cannot open it there.
  */
-export function useAgentLinkInSpace(): (packageId: string, spaceId: string) => string | undefined {
+export function useAgentLinkInSpace(): (packageId: string, spaceId?: string) => string | undefined {
   const studio = useStudioPath();
   const canReach = useCanReach();
   return useCallback(
     (packageId, spaceId) => {
-      if (!isSpaceId(spaceId)) return undefined;
+      if (spaceId !== undefined && !isSpaceId(spaceId)) return undefined;
       const link = studio(packageRest("agent", packageId), spaceId);
       return canReach(link) ? link : undefined;
     },

@@ -381,7 +381,7 @@ The space door also names what a row points at, under the reader's role in the r
 - `GET /api/integrations/{packageId}/usage`: totals, days, callers and tools of a period, through the filter function of the list, so the two agree. The preceding period is compared only when the retention window and the recorded history cover all of it.
 - `GET /api/integrations/{packageId}/unused-access`: over the whole window, the active agents declaring the integration with no recorded call, and the tools the others select with none. It says since when calls carry their tool, claims nothing without such a call (a local server behind the MITM listener is journaled per HTTP request, so never has one), and takes "all tools" for no selection. An agent a personal space only derives from its owner's teams (RBAC spec §6.10) is not judged there but in the team space, where the access is given and withdrawn: it counts neither in `declaring_agents` nor in the two lists. It also asks `agents:read`: a tool selection is agent content.
 
-Each of the three space reads has an organization twin (`/api/orgs/{orgId}/integrations/calls`, `/api/orgs/{orgId}/integrations/{scope}/{name}/usage|unused-access`), which spans the spaces where the caller holds the same permissions.
+Each of the three space reads has an organization twin (`/api/orgs/{orgId}/integrations/calls`, `/api/orgs/{orgId}/integrations/{scope}/{name}/usage|unused-access`), which spans the spaces where the caller holds the same permissions. The calls and the usage take the run lists' `spaceId` filter (`parseSpaceIdFilter`): it keeps the reached spaces it names and ignores the others.
 
 What the journal does not do:
 
