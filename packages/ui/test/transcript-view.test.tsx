@@ -155,6 +155,64 @@ describe("TranscriptView", () => {
     );
   });
 
+  describe("a reasoning", () => {
+    const reasoning = (id: string, content: string): PublicTranscriptEntry => ({
+      id,
+      turn_id: "trn_1",
+      kind: "message",
+      role: "assistant",
+      parts: [{ type: "reasoning", content }],
+    });
+    const call: PublicTranscriptEntry = {
+      id: "8",
+      turn_id: "trn_1",
+      kind: "message",
+      role: "assistant",
+      parts: [{ type: "tool_call", id: "c2", name: "search", arguments: { q: "x" } }],
+    };
+    const opened = (list: PublicTranscriptEntry[]) => {
+      const blocks = transcriptBlocks(transcriptItems(list, [], { running: false }), {
+        fold: true,
+      });
+      return renderToStaticMarkup(
+        <TranscriptTextContext value={{ t, locale: "en" }}>
+          <TranscriptView
+            blocks={blocks}
+            open={Object.fromEntries(blocks.map((block) => [block.id, true]))}
+            onOpenChange={() => {}}
+            running={false}
+            aria-label="Journal"
+          />
+        </TranscriptTextContext>,
+      );
+    };
+    const disclosures = (html: string) => html.split("aria-expanded=").length - 1;
+
+    it("alone, opens on its text under the one line that reads its title", () => {
+      const html = opened([
+        reasoning("1", "**Chercher.**\n\nPuis lire."),
+        reasoning("2", "Enfin répondre.\nEn deux lignes."),
+      ]);
+      expect(disclosures(html)).toBe(1);
+      expect(html).not.toContain("lucide-brain");
+      // The title once, as the line; then each text whole, the reader's link to it kept.
+      expect(html.split(">Chercher.<").length - 1).toBe(1);
+      expect(html).toContain("Puis lire.");
+      expect(html).toContain("En deux lignes.");
+      expect(html).toContain('data-entry-id="1"');
+      expect(html).toContain('data-entry-id="2"');
+    });
+
+    it("beside a call, keeps a line of its own that opens its text", () => {
+      const html = opened([reasoning("1", "**Chercher.**\n\nPuis lire."), call]);
+      expect(html).toContain("tool.actions.done:1");
+      expect(html).toContain("lucide-brain");
+      expect(html).toContain(">Chercher.<");
+      // Its own line is folded: its text waits for the reader's click.
+      expect(html).not.toContain("Puis lire.");
+    });
+  });
+
   it("draws every line flat when nothing folds, with each line's actions", () => {
     const html = render({ itemActions: (item) => <button>{`inspect ${item.id}`}</button> }, false);
     expect(html).toContain("hello");

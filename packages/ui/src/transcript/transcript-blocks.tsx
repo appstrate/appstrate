@@ -111,7 +111,10 @@ export function blockRenderer(
     return slots?.toolLine ? slots.toolLine(props) : <ToolCallLine {...props} />;
   };
 
-  const renderItem = (item: TranscriptItem, isTail = false): React.ReactNode => {
+  const renderItem = (
+    item: TranscriptItem,
+    { tail: isTail = false, titled = false }: { tail?: boolean; titled?: boolean } = {},
+  ): React.ReactNode => {
     switch (item.kind) {
       case "message":
         if (item.role === "system") {
@@ -139,6 +142,7 @@ export function blockRenderer(
             item={item}
             open={itemOpen(item)}
             onOpenChange={(next) => onOpenChange(item.id, next)}
+            titled={titled}
           />,
         );
       case "tool": {
@@ -176,7 +180,7 @@ export function blockRenderer(
             block={block}
             open={opened.has(block.id)}
             onOpenChange={(next) => onOpenChange(block.id, next)}
-            renderItem={(item) => renderItem(item)}
+            renderItem={(item, titled) => renderItem(item, { titled })}
             running={blockRunning}
             {...slots?.activity?.(block, blockRunning)}
             breakout={breakouts.length > 0 ? breakouts : null}
@@ -194,7 +198,7 @@ export function blockRenderer(
           />
         );
       default:
-        return renderItem(block, block === tail);
+        return renderItem(block, { tail: block === tail });
     }
   };
 }

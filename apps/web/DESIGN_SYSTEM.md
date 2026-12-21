@@ -1201,8 +1201,9 @@ calls, one or more (« 1 consultation », « 3 consultations · 1 action »), fa
 them (« · 1 erreur »); reasoning alone reads its first line. A running turn holds one spark: on
 that line, on a run it waits on, or on the loading line (« Réflexion en cours… ») of the same
 shape before any step exists. The thread names, the context panel details: a reasoning reads in
-place, a call never unfolds in the thread. Opened, the group is a rail of steps of the same height:
-a reasoning (`ReasoningBlock`, led by a brain) opens its text under its line, a call
+place, a call never unfolds in the thread. Opened, a group without a call is its reasoning's text
+under its line, one disclosure and no second line repeating the first; a group with calls is a rail
+of steps of the same height: a reasoning (`ReasoningBlock`, led by a brain) opens its text under its line, a call
 (`ToolCallLine` given `onOpen`) is a button, darkening under the pointer like the group's trigger,
 that opens it on its line of the panel's Tools tab, its raw input / output there. A failed call is
 marked, not told: no red border or lead icon, no message under its line, and a small red cross
