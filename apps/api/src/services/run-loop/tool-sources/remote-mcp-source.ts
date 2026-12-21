@@ -4,9 +4,10 @@
  * A remote integration's MCP server for a run the platform executes in-process: ONE client kept
  * open for the whole run, every exchange through the credential proxy's core on the run's bound
  * connection (or the egress guard when the integration authenticates nothing), the same path a
- * call outside a run takes (`credential-proxy/remote-tools.ts`). Each operation exchange is
- * journaled as a connection call of the run. This instance's own MCP endpoint is served
- * in-process, a run it launches recording this run and the model's tool call (`own-mcp-endpoint.ts`).
+ * call outside a run takes (`credential-proxy/remote-tools.ts`). Each tool call and each page of
+ * the listing is journaled as a connection call of the run. This instance's own MCP endpoint is
+ * served in-process, a run it launches recording this run and the model's tool call
+ * (`own-mcp-endpoint.ts`).
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";

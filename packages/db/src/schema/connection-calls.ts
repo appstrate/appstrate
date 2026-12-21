@@ -51,9 +51,10 @@ import {
  * `initialize`…), NULL for a plain HTTP call. A `tools/call` also carries `tool_name`, the tool as
  * its server names it (NULL when the name is out of bounds), and `tool_error`: true when the server
  * answered with an `isError` result or a JSON-RPC error, false for a clean result, NULL when no
- * answer was read (a timeout, an unreachable server, an HTTP error) or when the client sent the
- * call again, whose row then carries the verdict. `outcome` stays the exchange's: a failed tool is
- * a `200` with `tool_error`. The three are NULL on a row recorded before migration 0139.
+ * answer was read; `outcome` then says why, even past a `200` whose event stream carried none. One
+ * tool call is one row, however many times its client sends it. A failed tool keeps the status its
+ * answer came in: a `200` with `tool_error`. The three are NULL on a row recorded before migration
+ * 0139.
  */
 export const connectionCalls = pgTable(
   "connection_calls",

@@ -24,14 +24,18 @@ export const SWEEP_BATCH_SIZE = 5_000;
  * Invariant: `created_at` follows `id`, up to the overlap of concurrent inserts, so a whole batch
  * with no expired row means none lies beyond it. Inside a batch the order does not matter: each row
  * is judged on its own date. `afterId` only grows, so the walk ends; a row it leaves behind (its id
- * taken before the walk, committed after) is met again by the next sweep.
+ * taken before the walk, committed after) is met again by the next sweep, as is what `stop`,
+ * read between two batches, leaves.
  */
-export async function sweepExpiredConnectionCalls(retentionDays: number): Promise<number> {
+export async function sweepExpiredConnectionCalls(
+  retentionDays: number,
+  stop?: AbortSignal,
+): Promise<number> {
   const cutoff = new Date(Date.now() - retentionDays * 86_400_000);
   let deleted = 0;
   let afterId = 0;
 
-  while (true) {
+  while (!stop?.aborted) {
     const batch = db
       .select({ id: connectionCalls.id, createdAt: connectionCalls.createdAt })
       .from(connectionCalls)
@@ -59,7 +63,10 @@ export async function sweepExpiredConnectionCalls(retentionDays: number): Promis
     afterId = bounds.lastId;
   }
 
-  logger.info("Call journal retention sweep finished", { deleted, retentionDays });
+  logger.info(`Call journal retention sweep ${stop?.aborted ? "stopped" : "finished"}`, {
+    deleted,
+    retentionDays,
+  });
   return deleted;
 }
 
@@ -69,6 +76,8 @@ const SCHEDULER_ID = "connection-calls-retention-daily";
 const DAILY_CRON = "37 3 * * *"; // 03:37 UTC, off-peak, away from the other schedulers.
 
 let retentionQueue: JobQueue<Record<string, never>> | null = null;
+/** Aborted at shutdown: closing the queue waits for the sweep in progress. */
+let stop = new AbortController();
 
 async function getQueue(): Promise<JobQueue<Record<string, never>>> {
   if (!retentionQueue) {
@@ -80,12 +89,13 @@ async function getQueue(): Promise<JobQueue<Record<string, never>>> {
 /** Start the worker + register the daily repeatable scheduler. */
 export async function initConnectionCallsRetentionWorker(): Promise<void> {
   const queue = await getQueue();
+  stop = new AbortController();
 
   queue.process(
     async () => {
       // Read here, not carried by the job: Redis holds the next job, built with the value of the
       // process that scheduled it.
-      await sweepExpiredConnectionCalls(getEnv().CONNECTION_CALLS_RETENTION_DAYS);
+      await sweepExpiredConnectionCalls(getEnv().CONNECTION_CALLS_RETENTION_DAYS, stop.signal);
     },
     { concurrency: 1 },
   );
@@ -101,6 +111,7 @@ export async function initConnectionCallsRetentionWorker(): Promise<void> {
 
 /** Graceful shutdown — part of the boot.ts shutdown ordering. */
 export async function shutdownConnectionCallsRetentionWorker(): Promise<void> {
+  stop.abort();
   await retentionQueue?.shutdown();
   retentionQueue = null;
 }

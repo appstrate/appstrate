@@ -62,10 +62,10 @@ import { assertActiveOutsideRun, noConnectionMessage } from "./integration-resol
 import {
   directMcpOperation,
   isCredentialRejection,
+  journalToolCalls,
   listToolPages,
   mcpServerFailure,
   proxiedMcpOperation,
-  readingToolCalls,
   untilAborted,
   untrustedText,
   type McpOperation,
@@ -319,12 +319,12 @@ export function offeredRemoteToolNames(
 /** A failed operation, with the HTTP status of the last exchange its server answered. */
 type OperationFailure = (err: unknown, receivedStatus: number | undefined) => unknown;
 
-/** An MCP client over `operation`'s exchanges, its tool calls journaled with their answer. */
+/** An MCP client over `operation`'s exchanges, each tool call journaled as its caller gets it. */
 export async function openMcpClient(
   url: string,
   operation: McpOperation,
 ): Promise<AppstrateMcpClient> {
-  return readingToolCalls(
+  return journalToolCalls(
     await createMcpHttpClient(url, { fetch: operation.fetch, signal: operation.signal }),
   );
 }

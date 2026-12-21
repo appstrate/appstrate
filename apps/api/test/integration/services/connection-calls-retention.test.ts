@@ -85,6 +85,19 @@ describe("sweepExpiredConnectionCalls", () => {
     expect(await agesLeft()).toEqual([RECENT, 1]);
   });
 
+  it("stops between two batches once the process stops, the rest left to the next sweep", async () => {
+    await seedCalls(Array<number>(SWEEP_BATCH_SIZE + 3).fill(EXPIRED));
+    const stop = new AbortController();
+
+    const sweep = sweepExpiredConnectionCalls(RETENTION_DAYS, stop.signal);
+    stop.abort();
+    expect(await sweep).toBe(SWEEP_BATCH_SIZE);
+    expect(await agesLeft()).toEqual([EXPIRED, EXPIRED, EXPIRED]);
+
+    expect(await sweepExpiredConnectionCalls(RETENTION_DAYS, stop.signal)).toBe(0);
+    expect(await sweepExpiredConnectionCalls(RETENTION_DAYS)).toBe(3);
+  });
+
   it("judges each row on its own date where ids and dates disagree around the boundary", async () => {
     await seedCalls([EXPIRED, RECENT, EXPIRED, RECENT, 1, EXPIRED, 1]);
 

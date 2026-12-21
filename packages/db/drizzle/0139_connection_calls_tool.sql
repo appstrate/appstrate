@@ -3,7 +3,9 @@
 -- CHECK holds to that method.
 --
 -- SHAPE ONLY (`docs/NO_TRANSITIONAL_CODE.md` §2). Rows recorded before this migration keep the three
--- NULL. The columns are catalog-only; the CHECK scans the journal once under ACCESS EXCLUSIVE.
+-- NULL. The columns are catalog-only; the CHECK scans the journal once. The pending migrations run in
+-- one transaction: its ACCESS EXCLUSIVE lock holds the journal's reads and writes until the last of
+-- them commits.
 --
 -- ROLLBACK: a previous build ignores the three columns, and what it writes leaves them NULL.
 ALTER TABLE "connection_calls" ADD COLUMN "mcp_method" text;--> statement-breakpoint

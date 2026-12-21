@@ -172,61 +172,74 @@ export async function listToolPages(
   };
 }
 
-/** One `callTool` of a client: where the verdict its caller reads goes. */
-interface ToolCallReading {
-  /** Settles the call's latest `tools/call` exchange. */
-  verdict?: (toolError: boolean | null) => void;
-  ended: boolean;
+/** One `callTool` of a client, one row however many times the client sends it. */
+interface ToolCall {
+  exchanges: FollowedExchange[];
+  ended: Promise<EndedToolCall>;
 }
 
-/** The `callTool` an exchange is sent for: several share one session, each its own reading. */
-const toolCallReading = new AsyncLocalStorage<ToolCallReading>();
+/** What the caller of a `callTool` got, and when. */
+interface EndedToolCall {
+  calledAt: Date;
+  durationMs: number;
+  /** Whether the tool failed; `null` when no answer was read. */
+  toolError: boolean | null;
+  /** Set when no answer was read; else the outcome is the status the answer came in. */
+  unanswered?: string;
+}
+
+/** The `callTool` an exchange is sent for: several share one session, each its own row. */
+const toolCallInFlight = new AsyncLocalStorage<ToolCall>();
 
 /**
- * `client`, each `tools/call` exchange it sends journaled with the answer its caller reads: the
- * body is parsed once, by the client. A call that reads none (a timeout, an abort) settles too.
+ * `client`, each `callTool` journaled once with what its caller gets: an exchange's status says
+ * nothing of the answer, which an event stream carries after its headers.
  */
-export function readingToolCalls(client: AppstrateMcpClient): AppstrateMcpClient {
+export function journalToolCalls(client: AppstrateMcpClient): AppstrateMcpClient {
   return {
     ...client,
     async callTool(args, options) {
-      const reading: ToolCallReading = { ended: false };
-      let toolError: boolean | null = null;
+      const { promise: ended, resolve } = Promise.withResolvers<EndedToolCall>();
+      const call: ToolCall = { exchanges: [], ended };
+      const started = Date.now();
+      const end = (toolError: boolean | null, unanswered?: string) =>
+        resolve({
+          calledAt: new Date(started),
+          durationMs: Date.now() - started,
+          toolError,
+          ...(unanswered !== undefined ? { unanswered } : {}),
+        });
       try {
-        const result = await toolCallReading.run(reading, () => client.callTool(args, options));
-        toolError = result.isError === true;
+        const result = await toolCallInFlight.run(call, () => client.callTool(args, options));
+        end(result.isError === true);
         return result;
       } catch (err) {
-        if (isAnsweredCallError(err)) toolError = true;
+        const cut = options?.signal?.aborted ? options.signal : undefined;
+        if (cut) end(null, failureOutcome(cut.reason) ?? "upstream_unreachable");
+        else if (isAnsweredCallError(err)) end(true);
+        else {
+          // An HTTP refusal says why in its status; a 2xx no answer was read from says nothing.
+          const last = call.exchanges.at(-1)?.reached?.outcome;
+          const refused = last !== undefined && !/^2\d\d$/.test(last) ? last : undefined;
+          end(null, failureOutcome(err) ?? refused ?? "bad_gateway");
+        }
         throw err;
-      } finally {
-        reading.ended = true;
-        reading.verdict?.(toolError);
       }
     },
   };
 }
 
 /**
- * The verdict on the `tools/call` exchange being sent, once its caller has read the answer. A
- * client sending the call again leaves the exchange before it without one.
+ * How a call that failed with `err` ended, in the codes {@link mcpServerFailure} answers its
+ * caller, a refused credential by its status; `undefined` for an error that says nothing of it.
  */
-function toolErrorOfExchange(): Promise<boolean | null> {
-  const reading = toolCallReading.getStore();
-  if (!reading || reading.ended) return Promise.resolve(null);
-  reading.verdict?.(null);
-  return new Promise((resolve) => (reading.verdict = resolve));
-}
-
-/** The message of the exchange being sent, to journal; called as it is sent, never rejects. */
-async function journaledMessage(
-  request: McpRequest | undefined,
-): Promise<JournaledMcpMessage | undefined> {
-  if (!request) return undefined;
-  const { method, toolName } = request;
-  if (method !== "tools/call") return { method };
-  const name = observedToolNameSchema.safeParse(toolName).data ?? null;
-  return { method, tool: { name, error: await toolErrorOfExchange() } };
+function failureOutcome(err: unknown): string | undefined {
+  if (err instanceof ApiError || err instanceof ProxyCallError) return err.code;
+  if (err instanceof McpCredentialRejectedError) return String(err.status);
+  if (findCause(err, (e) => e instanceof McpExchangeTooLargeError)) {
+    return "upstream_response_too_large";
+  }
+  return isRequestTimeout(err) || isTimeout(err) ? "upstream_timeout" : undefined;
 }
 
 /**
@@ -240,7 +253,16 @@ interface JournaledExchange {
   outcome: string;
   durationMs: number;
   calledAt: Date;
-  mcp: Promise<JournaledMcpMessage | undefined>;
+  mcp?: JournaledMcpMessage;
+}
+
+/** An exchange being sent, as the journal follows it. */
+interface FollowedExchange {
+  request: McpRequest | undefined;
+  /** Journaled by the call or the page it is, not as the session's. */
+  own: boolean;
+  reached?: JournaledExchange;
+  done: Promise<void>;
 }
 
 interface JournalEntry {
@@ -248,140 +270,99 @@ interface JournalEntry {
   ended(): void;
 }
 
-/**
- * The journal of a run's session: one row per operation exchange (a `tools/call` once its answer is
- * read, a `tools/list` page as it ends), the run named, registered with the audit drain as the
- * exchange ends. A handshake exchange is kept aside, and journaled at the end
- * only when the session never carried an operation (the last one that reached the server).
- */
-function runSessionJournal(input: McpOperationInput, runId: string) {
-  let handshake: JournaledExchange | undefined;
-  let journaled = false;
-  let settled = false;
-  const { actor } = input;
-  const write = (row: JournaledExchange) => {
-    if (!actor) return warnRunCallsNotJournaled(runId, 1);
-    void trackAudit(
-      row.mcp.then((mcp) =>
-        recordConnectionCalls([
-          {
-            ...input.caller,
-            ...row,
-            mcp,
-            orgId: input.scope.orgId,
-            spaceId: input.scope.spaceId,
-            integrationId: input.integrationId,
-            actor,
-            runId,
-          },
-        ]),
-      ),
-    );
-  };
+function journaledMessage(request: McpRequest, toolError: boolean | null): JournaledMcpMessage {
+  const { method, toolName } = request;
+  if (method !== "tools/call") return { method };
+  const name = observedToolNameSchema.safeParse(toolName).data ?? null;
+  return { method, tool: { name, error: toolError } };
+}
+
+/** The row of a tool call: its last exchange that reached the server, none when none did. */
+async function toolCallRow(call: ToolCall): Promise<JournaledExchange | undefined> {
+  const { calledAt, durationMs, toolError, unanswered } = await call.ended;
+  await Promise.all(call.exchanges.map((exchange) => exchange.done));
+  const last = call.exchanges.findLast((exchange) => exchange.reached);
+  if (!last?.reached) return undefined;
   return {
-    dispatch(method: string, target: string, request?: McpRequest): JournalEntry | null {
-      if (settled) return null;
-      const started = Date.now();
-      const mcp = journaledMessage(request);
-      let reached: JournaledExchange | undefined;
-      return {
-        reached: (connectionId, outcome) => {
-          reached = {
-            connectionId,
-            method,
-            host: templateHost(target),
-            outcome,
-            durationMs: Date.now() - started,
-            calledAt: new Date(started),
-            mcp,
-          };
-        },
-        ended: () => {
-          if (!reached) return;
-          if (!request?.operation) handshake = reached;
-          else {
-            journaled = true;
-            write(reached);
-          }
-        },
-      };
-    },
-    settle(): void {
-      if (settled) return;
-      settled = true;
-      if (!journaled && handshake) write(handshake);
-    },
+    ...last.reached,
+    calledAt,
+    durationMs,
+    outcome: unanswered ?? last.reached.outcome,
+    mcp: journaledMessage(last.request!, toolError),
   };
 }
 
 /**
- * The journal row of one operation: the last exchange of the operation itself (the `tools/call`,
- * a `tools/list` page) that reached the server, else the last exchange that did, whatever its
- * outcome (a timeout included); none when nothing reached it (a catalog served from cache, a
- * refusal before dispatch). Registered with the audit drain at its first exchange, so a shutdown
- * waits for an operation outliving its request; written once every exchange has ended.
+ * The journal rows of an operation. A tool call is one row, on every path ({@link toolCallRow}).
+ * What else its session exchanged is one row when it carried no call: the last `tools/list` page
+ * that reached the server, else the last exchange that did, whatever its outcome; none when nothing
+ * reached it (a catalog served from cache, a refusal before dispatch). In a run, whose session stays
+ * open for its length, each page is a row as it ends. A row is registered with the audit drain as
+ * its first exchange is sent, so a shutdown waits for what outlives its request.
  */
 function operationJournal(input: McpOperationInput) {
-  if (input.runId !== undefined) return runSessionJournal(input, input.runId);
-  const entries: { reached?: JournaledExchange; operation: boolean; done: Promise<void> }[] = [];
-  let release: (() => void) | undefined;
+  const { actor, runId } = input;
+  const exchanges: FollowedExchange[] = [];
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
   let settled = false;
-  const write = async () => {
-    await Promise.all(entries.map((entry) => entry.done));
-    const row = (
-      entries.findLast((entry) => entry.reached && entry.operation) ??
-      entries.findLast((entry) => entry.reached)
-    )?.reached;
-    // Outside a run every caller is someone: a null actor is a run's alone.
-    if (!row || !input.actor) return;
-    const mcp = await row.mcp;
+  const write = async (row: Promise<JournaledExchange | undefined>) => {
+    const journaled = await row;
+    if (!journaled) return;
+    // A run's user may be deleted since; outside a run every caller is someone.
+    if (!actor) return void (runId !== undefined && warnRunCallsNotJournaled(runId, 1));
     await recordConnectionCalls([
       {
         ...input.caller,
-        ...row,
-        mcp,
+        ...journaled,
         orgId: input.scope.orgId,
         spaceId: input.scope.spaceId,
         integrationId: input.integrationId,
-        actor: input.actor,
-        runId: null,
+        actor,
+        runId: runId ?? null,
       },
     ]);
+  };
+  const sessionRow = async () => {
+    await released;
+    await Promise.all(exchanges.map((exchange) => exchange.done));
+    const reached = exchanges.filter((exchange) => exchange.reached);
+    if (reached.some((exchange) => exchange.own)) return undefined;
+    return (reached.findLast((exchange) => exchange.request?.operation) ?? reached.at(-1))?.reached;
   };
   return {
     /** `null` once settled: an exchange then (the session's close) is none of the operation's. */
     dispatch(method: string, target: string, request?: McpRequest): JournalEntry | null {
       if (settled) return null;
-      if (!release) {
-        const released = new Promise<void>((resolve) => (release = resolve));
-        void trackAudit(released.then(write));
-      }
       const started = Date.now();
-      const mcp = journaledMessage(request);
-      let end!: () => void;
-      const entry: (typeof entries)[number] = {
-        operation: request?.operation === true,
-        done: new Promise((resolve) => (end = resolve)),
-      };
-      entries.push(entry);
+      const { promise: done, resolve: ended } = Promise.withResolvers<void>();
+      const call = request?.method === "tools/call" ? toolCallInFlight.getStore() : undefined;
+      const page = !call && runId !== undefined && request?.operation === true;
+      const exchange: FollowedExchange = { request, own: !!call || page, done };
+      if (exchanges.push(exchange) === 1 && runId === undefined)
+        void trackAudit(write(sessionRow()));
+      if (page) void trackAudit(write(done.then(() => exchange.reached)));
+      if (call && call.exchanges.push(exchange) === 1) void trackAudit(write(toolCallRow(call)));
       return {
         reached: (connectionId, outcome) => {
-          entry.reached = {
+          exchange.reached = {
             connectionId,
             method,
             host: templateHost(target),
             outcome,
             durationMs: Date.now() - started,
             calledAt: new Date(started),
-            mcp,
+            ...(request ? { mcp: journaledMessage(request, null) } : {}),
           };
         },
-        ended: end,
+        ended,
       };
     },
     settle(): void {
+      if (settled) return;
       settled = true;
-      release?.();
+      release();
+      // Registered now only: the drain would otherwise wait for the run's session itself.
+      if (runId !== undefined) void trackAudit(write(sessionRow()));
     },
   };
 }
@@ -671,7 +652,6 @@ export function directMcpOperation(
     if (res.status === 401 || res.status === 403) {
       fail(new McpCredentialRejectedError(res.status, res.headers.get("www-authenticate"), null));
     }
-    // The journal keeps the status received: a body failing later is not journaled again.
     const relayed = relayAnswer(res.body, {
       request: init?.body,
       headers: res.headers,

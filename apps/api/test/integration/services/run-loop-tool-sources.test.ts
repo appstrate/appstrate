@@ -70,7 +70,9 @@ import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-ser
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import {
+  startBreakingEventStreamRelay,
   startFakeMcpServer,
+  UNREADABLE_TOOL_ANSWERS,
   type FakeMcpServer,
   type FakeMcpServerOptions,
 } from "../../helpers/fake-mcp-server.ts";
@@ -521,76 +523,126 @@ describe("remote MCP tool source: start-up, deadline and close", () => {
     }
   });
 
-  it("leaves the verdict of a call the client sent again on its last exchange", async () => {
-    const MODERN = "@acme/modern";
+  /** Opens the one tool `name` of an integration that authenticates nothing, served at `url`. */
+  const openDirect = async (url: string, name: string, signal?: AbortSignal) => {
+    const DIRECT = "@acme/direct";
+    await seedProxyIntegration(
+      ctx,
+      remoteIntegrationManifest({ name: DIRECT, url, tools_policy: { [name]: {} } }),
+    );
+    await seedRunFor([DIRECT], "platform", {});
+    const { sources, tools } = await open(
+      [
+        remoteSpec({
+          integrationId: DIRECT,
+          namespace: "direct",
+          connection: undefined,
+          manifest: { name: DIRECT, version: "1.0.0", server: { url } },
+          toolAllowlist: [name],
+          hiddenTools: [],
+          blockedTools: [],
+        }),
+      ],
+      signal ? { signal } : {},
+    );
+    return { sources, tool: tools.get(`direct__${name}`)! };
+  };
+  /** The `tools/call` rows, oldest first. */
+  const callRows = async () => {
+    await drainAudits(5_000);
+    return db
+      .select()
+      .from(connectionCalls)
+      .where(eq(connectionCalls.mcpMethod, "tools/call"))
+      .orderBy(asc(connectionCalls.id));
+  };
+
+  it("journals a call the client sent again once: its last outcome, the time of the whole call", async () => {
     const regional = (region: Record<string, string>) => ({
       name: "regional",
       inputSchema: { type: "object" as const, properties: { region } },
     });
-    const modern = startFakeMcpServer({ tools: [regional({ type: "string" })], era: "modern" });
+    const options: FakeMcpServerOptions = {
+      tools: [regional({ type: "string" })],
+      era: "modern",
+    };
+    const modern = startFakeMcpServer(options);
     try {
-      await seedProxyIntegration(
-        ctx,
-        remoteIntegrationManifest({
-          name: MODERN,
-          url: modern.url,
-          tools_policy: { regional: {} },
-        }),
-      );
-      await seedRunFor([MODERN], "platform", {});
-      const { sources, tools } = await open([
-        remoteSpec({
-          integrationId: MODERN,
-          namespace: "modern",
-          connection: undefined,
-          manifest: { name: MODERN, version: "1.0.0", server: { url: modern.url } },
-          toolAllowlist: ["regional"],
-          hiddenTools: [],
-          blockedTools: [],
-        }),
-      ]);
+      const { sources, tool } = await openDirect(modern.url, "regional");
       // The server now wants `region` in a header the client's stale definition omits: it refuses
       // the call, which the client sends again once it has listed the tools anew.
       modern.setTools([regional({ type: "string", "x-mcp-header": "Region" })]);
-      await tools.get("modern__regional")!.execute("c1", { region: "eu" });
+      options.delayMs = 60;
+      await tool.execute("c1", { region: "eu" });
+      const sent = modern.requests.filter((r) => r.body.includes('"tools/call"'));
+      expect(sent).toHaveLength(2);
+      delete options.delayMs;
+      // The same call again, twice at once: calls of their own.
+      await Promise.all(["c2", "c3"].map((id) => tool.execute(id, { region: "eu" })));
       await sources.close();
-      await drainAudits(5_000);
-      const rows = await db
-        .select()
-        .from(connectionCalls)
-        .where(eq(connectionCalls.mcpMethod, "tools/call"))
-        .orderBy(asc(connectionCalls.id));
+      const rows = await callRows();
       expect(rows.map((row) => [row.outcome, row.toolName, row.toolError])).toEqual([
-        ["400", "regional", null],
+        ["200", "regional", false],
+        ["200", "regional", false],
         ["200", "regional", false],
       ]);
+      // The refused exchange, the listing and the second one.
+      expect(rows[0]!.durationMs).toBeGreaterThanOrEqual(170);
     } finally {
       modern.stop();
     }
   });
 
-  it("journals a call cut before its answer, its tool named and no verdict", async () => {
-    await seedRunFor([ID]);
-    const run = new AbortController();
-    const { sources, tools } = await open([remoteSpec()], { signal: run.signal });
-    const held = holdAnswers("tools/call");
-    const call = tools.get("docs__search")!.execute("c1", {});
-    const failed = call.catch((e: unknown) => e);
-    while (held.count() === 0) await Bun.sleep(5);
-    run.abort(new Error("run stopped"));
-    expect(await failed).toBeInstanceOf(Error);
-    // The caller gets its refusal before the cut exchange ends, and with it its row.
-    let rows = await journaledTools();
-    for (let i = 0; rows.length < 2 && i < 200; i++) {
-      await Bun.sleep(10);
-      rows = await journaledTools();
-    }
-    expect(rows).toEqual([
-      ["upstream_unreachable", "tools/call", "search", null],
-      ["200", "tools/list", null, null],
-    ]);
-    await sources.close();
-  });
+  for (const { answer, code, timesOut, start } of UNREADABLE_TOOL_ANSWERS) {
+    it(`journals a call answered with ${answer} once, as ${code}`, async () => {
+      const other = start("search");
+      try {
+        const { sources, tool } = await openDirect(other.url, "search");
+        const signal = timesOut ? AbortSignal.timeout(300) : undefined;
+        await expect(tool.execute("c1", {}, signal)).rejects.toThrow();
+        expect((await callRows()).map((row) => [row.outcome, row.toolName, row.toolError])).toEqual(
+          [[code, "search", null]],
+        );
+        await sources.close();
+      } finally {
+        other.stop();
+      }
+    });
+  }
+
+  for (const [cut, relayed] of [
+    ["before its answer", false],
+    ["while its answer streams", true],
+  ] as const) {
+    it(`journals a call the run cuts ${cut} as unanswered, its tool named and no verdict`, async () => {
+      const run = new AbortController();
+      const upstream = startFakeMcpServer({
+        tools: ["search"],
+        ...(relayed ? {} : { delayMs: 2_000, delayedMethod: "tools/call" }),
+      });
+      const relay = startBreakingEventStreamRelay(upstream.url, { afterMs: 5_000 });
+      try {
+        const { sources, tool } = await openDirect(
+          relayed ? relay.url : upstream.url,
+          "search",
+          run.signal,
+        );
+        const failed = tool.execute("c1", {}).catch((e: unknown) => e);
+        while (!upstream.requests.some((r) => r.body.includes('"tools/call"'))) await Bun.sleep(5);
+        await Bun.sleep(50);
+        run.abort(new Error("run stopped"));
+        expect(await failed).toBeInstanceOf(Error);
+        // The drain the shutdown runs waits for the row: nothing else does.
+        expect((await callRows()).map((row) => [row.outcome, row.toolName, row.toolError])).toEqual(
+          [["upstream_unreachable", "search", null]],
+        );
+        await sources.close();
+      } finally {
+        relay.stop();
+        upstream.stop();
+      }
+    });
+  }
 
   it("stops a handshake past the connect deadline: nothing more goes out with the credential", async () => {
     await seedRunFor([ID]);

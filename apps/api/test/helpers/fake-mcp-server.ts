@@ -172,6 +172,93 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
   };
 }
 
+/** A server whose answer to a `tools/call` cannot be read: how, and the code its caller gets. */
+export interface UnreadableToolAnswer {
+  answer: string;
+  code: string;
+  /** Under a call deadline of 300 ms when set. */
+  timesOut?: boolean;
+  start(tool: string, bearer?: string): { url: string; origin: string; stop(): void };
+}
+
+/**
+ * Every way a `tools/call` answered `200` fails after its headers: the exchange's status says
+ * nothing of it, on any door.
+ */
+export const UNREADABLE_TOOL_ANSWERS: UnreadableToolAnswer[] = [
+  {
+    answer: "an event stream past the deadline",
+    code: "upstream_timeout",
+    timesOut: true,
+    start: (tool, bearer) => relayed(tool, bearer, { afterMs: 3_000 }),
+  },
+  {
+    answer: "an event stream broken before its result",
+    code: "upstream_unreachable",
+    start: (tool, bearer) => relayed(tool, bearer, {}),
+  },
+  ...[true, false].map((sse) => ({
+    answer: `${sse ? "an event stream" : "a JSON body"} over the exchange bound`,
+    code: "upstream_response_too_large",
+    start: (tool: string, bearer?: string) => {
+      const text = "x".repeat(3 * 1024 * 1024);
+      return startFakeMcpServer({
+        tools: [{ name: tool, result: { content: [{ type: "text", text }] } }],
+        sse,
+        ...(bearer ? { bearer } : {}),
+      });
+    },
+  })),
+  {
+    answer: "a page that is not MCP",
+    code: "bad_gateway",
+    start: (tool, bearer) => {
+      const upstream = startFakeMcpServer({ tools: [tool], ...(bearer ? { bearer } : {}) });
+      const http = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(req) {
+          const body = await req.text();
+          if (body.includes('"tools/call"')) {
+            return new Response("<html></html>", { headers: { "Content-Type": "text/html" } });
+          }
+          return fetch(upstream.url, {
+            method: req.method,
+            headers: req.headers,
+            ...(body ? { body } : {}),
+          });
+        },
+      });
+      const origin = `http://127.0.0.1:${http.port}`;
+      return {
+        url: `${origin}/mcp`,
+        origin,
+        stop: () => {
+          http.stop(true);
+          upstream.stop();
+        },
+      };
+    },
+  },
+];
+
+function relayed(
+  tool: string,
+  bearer: string | undefined,
+  opts: Parameters<typeof startBreakingEventStreamRelay>[1],
+) {
+  const upstream = startFakeMcpServer({ tools: [tool], ...(bearer ? { bearer } : {}) });
+  const relay = startBreakingEventStreamRelay(upstream.url, opts);
+  return {
+    url: relay.url,
+    origin: relay.origin,
+    stop: () => {
+      relay.stop();
+      upstream.stop();
+    },
+  };
+}
+
 /**
  * A loopback relay to `upstream` (raw HTTP/1.1, one small request per connection) whose answer to
  * `method` is a 200 event stream cut `afterMs` later, without its last chunk: before any event,
