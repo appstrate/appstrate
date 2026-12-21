@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **BREAKING**: `describe` of an `operation` returns what a call is built from: its parameters and request body, with the component schemas they reference. Each response is now its status and description only; the response bodies, their headers and the schemas they reference, most of a definition, come back with the new `include_responses: true` argument. An `include_responses` that is not a boolean, or sent with another `kind`, is refused (`invalid_argument`).
 - `describe` of an operation that takes a manifest (the nine above) names the manifest's fields.
 
+### Operators
+
+- The live model catalog is built from the catalog Pi publishes on pi.dev for the Pi version an instance runs, several times a day between Pi releases, instead of from the latest Pi npm package: models Pi adds between its releases now reach instances (for example Mistral 5 Flash and Mistral 5 Nano on Pi 1.10.0). Nothing changes on an instance; its file's `source_version` is now the catalog's revision, `sha256-…`.
+
 ## [1.0.0-beta.77] - 2026-12-21
 
 ### Operators

@@ -1,13 +1,14 @@
 name: Publish Model Catalog
 
 # Publishes the live model catalog (docs/architecture/MODEL_CATALOG.md): for
-# each Pi version a recent release or `main` pins, the models the latest Pi
-# registry records that the pinned Pi code can serve, signed, under
-# `model-catalog/` on the installer-pages branch (get.appstrate.dev).
+# each Pi version a recent release or `main` pins, the models the catalog
+# pi.dev serves to that version records that the pinned Pi code can serve,
+# signed, under `model-catalog/` on the installer-pages branch
+# (get.appstrate.dev).
 #
 # Each file is built from the checkout that pins its Pi version, so the code
-# that weighs a record is the code that will serve it. Of the latest Pi
-# package only JSON data is read: nothing of it is installed or run.
+# that weighs a record is the code that will serve it. Of pi.dev only JSON
+# data is read: nothing is installed or run.
 #
 # Not in the `publish-installer` concurrency group on purpose: a run queued
 # behind a release there would cancel any other pending one. The two workflows
@@ -43,11 +44,10 @@ jobs:
         run: |
           # The two newest release tags, then main: an instance runs a release,
           # and the newest may not be deployed yet. The first ref to pin a Pi
-          # version builds its file; a ref older than this workflow is skipped.
+          # version builds its file.
           seen=""
           entries=""
           for ref in $(git tag --list 'v*' --sort=-v:refname | head -2) origin/main; do
-            git cat-file -e "$ref:scripts/build-model-catalog.ts" 2>/dev/null || continue
             pi=$(git show "$ref:packages/runner-pi/src/provider-map.ts" \
               | sed -n 's/^export const PI_SDK_VERSION = "\([0-9A-Za-z.-]*\)";$/\1/p')
             if [ -z "$pi" ]; then
@@ -100,22 +100,16 @@ jobs:
         if: steps.key.outputs.configured == 'true'
         run: bun install --frozen-lockfile
 
-      - name: Fetch the latest Pi registry data
+      - name: Fetch the catalog pi.dev serves to this Pi version
         if: steps.key.outputs.configured == 'true'
-        id: source
+        env:
+          PI_VERSION: ${{ matrix.pi }}
         run: |
-          # Data only: the tarball is neither installed nor run, and only its
-          # manifest and its data directory leave the archive.
-          mkdir -p "$RUNNER_TEMP/pi"
-          cd "$RUNNER_TEMP/pi"
-          npm pack @earendil-works/pi-ai@latest --ignore-scripts --silent
-          tar -xzf ./*.tgz package/package.json package/dist/providers/data
-          version=$(jq -r .version package/package.json)
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Unexpected Pi version: $version"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # The catalog Pi's own client of this version reads, published between
+          # Pi releases. Data only. A failed fetch fails the job: the published
+          # file stays.
+          curl -fsS --max-time 60 --max-filesize 33554432 -o "$RUNNER_TEMP/catalog.json" \
+            "https://pi.dev/api/models?pi-version=${PI_VERSION}&types=chat,image,classifier"
 
       - name: Checkout installer-pages branch
         if: steps.key.outputs.configured == 'true'
@@ -129,20 +123,15 @@ jobs:
         if: steps.key.outputs.configured == 'true'
         env:
           MODEL_CATALOG_SIGNING_KEY: ${{ secrets.MODEL_CATALOG_SIGNING_KEY }}
-          SOURCE_VERSION: ${{ steps.source.outputs.version }}
         run: |
           # Writes nothing when the published file already lists these records.
-          bun run build:model-catalog \
-            --data "$RUNNER_TEMP/pi/package/dist/providers/data" \
-            --source-version "$SOURCE_VERSION" \
-            --out pages/model-catalog
+          bun run build:model-catalog --catalog "$RUNNER_TEMP/catalog.json" --out pages/model-catalog
 
       - name: Commit & push
         if: steps.key.outputs.configured == 'true'
         working-directory: pages
         env:
           PI_VERSION: ${{ matrix.pi }}
-          SOURCE_VERSION: ${{ steps.source.outputs.version }}
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -151,7 +140,8 @@ jobs:
             echo "Nothing to publish"
             exit 0
           fi
-          git commit -m "model-catalog: pi-${PI_VERSION} from ${SOURCE_VERSION}"
+          revision=$(jq -r .source_version "model-catalog/pi-${PI_VERSION}.json")
+          git commit -m "model-catalog: pi-${PI_VERSION} from ${revision}"
           # A release publishing its installer may push in between.
           for attempt in 1 2 3; do
             if git push origin HEAD:installer-pages; then
