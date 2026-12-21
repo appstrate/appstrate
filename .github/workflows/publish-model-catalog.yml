@@ -2,12 +2,13 @@ name: Publish Model Catalog
 
 # Publishes the live model catalog (docs/architecture/MODEL_CATALOG.md): for
 # each Pi version a recent release or `main` pins, the models the latest Pi
-# registry records that the pinned Pi code can serve, signed, under
-# `model-catalog/` on the installer-pages branch (get.appstrate.dev).
+# registry or the catalog pi.dev serves to that version records that the
+# pinned Pi code can serve, signed, under `model-catalog/` on the
+# installer-pages branch (get.appstrate.dev).
 #
 # Each file is built from the checkout that pins its Pi version, so the code
 # that weighs a record is the code that will serve it. Of the latest Pi
-# package only JSON data is read: nothing of it is installed or run.
+# package and of pi.dev only JSON data is read: nothing is installed or run.
 #
 # Not in the `publish-installer` concurrency group on purpose: a run queued
 # behind a release there would cancel any other pending one. The two workflows
@@ -117,6 +118,29 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Fetch the catalog pi.dev serves to this Pi version
+        if: steps.key.outputs.configured == 'true'
+        id: live
+        env:
+          PI_VERSION: ${{ matrix.pi }}
+        run: |
+          # Pi publishes its catalog between releases; this is the one its own
+          # client of the pinned version reads. Data only, checked against its
+          # revision by the producer. A failure fails the job: a file built
+          # without it would withdraw its models from every instance.
+          mkdir -p "$RUNNER_TEMP/pi-live"
+          cd "$RUNNER_TEMP/pi-live"
+          curl -fsS --max-time 60 --max-filesize 33554432 -D headers.txt -o catalog.json \
+            "https://pi.dev/api/models?pi-version=${PI_VERSION}&types=chat,image,classifier"
+          revision=$(tr -d '\r' < headers.txt \
+            | awk 'tolower($1) == "x-pi-model-catalog-revision:" { print $2 }' \
+            | grep -E '^sha256-[0-9a-f]{64}$' | tail -n 1 || true)
+          if [ -z "$revision" ]; then
+            echo "::error::pi.dev named no catalog revision"
+            exit 1
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
       - name: Checkout installer-pages branch
         if: steps.key.outputs.configured == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -130,11 +154,21 @@ jobs:
         env:
           MODEL_CATALOG_SIGNING_KEY: ${{ secrets.MODEL_CATALOG_SIGNING_KEY }}
           SOURCE_VERSION: ${{ steps.source.outputs.version }}
+          LIVE_REVISION: ${{ steps.live.outputs.revision }}
+          REF: ${{ matrix.ref }}
         run: |
           # Writes nothing when the published file already lists these records.
+          # A release older than the live source builds from the Pi package alone.
+          live=()
+          if grep -q -- '"live-revision"' scripts/build-model-catalog.ts; then
+            live=(--live "$RUNNER_TEMP/pi-live/catalog.json" --live-revision "$LIVE_REVISION")
+          else
+            echo "::notice::${REF} predates the live source: built from the Pi package alone."
+          fi
           bun run build:model-catalog \
             --data "$RUNNER_TEMP/pi/package/dist/providers/data" \
             --source-version "$SOURCE_VERSION" \
+            "${live[@]}" \
             --out pages/model-catalog
 
       - name: Commit & push

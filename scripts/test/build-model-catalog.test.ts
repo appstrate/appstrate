@@ -15,6 +15,7 @@ import { PI_SDK_VERSION } from "../../packages/runner-pi/src/provider-map.ts";
 import {
   buildModelCatalog,
   readChatRecords,
+  readLiveChatRecords,
   selectCatalogRecords,
   summarize,
 } from "../build-model-catalog.ts";
@@ -32,6 +33,13 @@ const BUNDLED_DATA = join(
 const LATER = "99.0.0";
 const BUNDLED_ID = "claude-sonnet-5-5";
 const bundled = getPiModel("anthropic", BUNDLED_ID, "anthropic-messages")!;
+
+/** A catalog as pi.dev serves it (typed: provider → records), named by its revision. */
+function liveCatalog(providers: Record<string, unknown[]>) {
+  const bytes = new TextEncoder().encode(JSON.stringify(providers));
+  const revision = `sha256-${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`;
+  return { bytes, revision };
+}
 
 /** A throwaway signing key: its seed as the producer reads it, its public key as instances pin it. */
 async function keyPair() {
@@ -165,7 +173,7 @@ describe("build-model-catalog", () => {
     expect(accepted).toMatchObject({ serial: 1_800_000_000, sourceVersion: LATER, skipped: [] });
     expect(accepted.models.map((m) => `${m.provider}/${m.id}`)).toEqual(["anthropic/claude-next"]);
     expect(JSON.parse(payload)).toMatchObject({ schema: 1, sdk_version: PI_SDK_VERSION });
-    expect(summarize(built, LATER)).toContain("- `anthropic/claude-next`");
+    expect(summarize(built)).toContain("- `anthropic/claude-next`");
   });
 
   // The seed is checked against the key instances pin before anything is written.
@@ -200,5 +208,61 @@ describe("build-model-catalog", () => {
     const built = await build({ sourceVersion: PI_SDK_VERSION });
     expect(built.records).toEqual([]);
     expect(JSON.parse(built.file!.payload).records).toEqual([]);
+  });
+  it("reads the catalog pi.dev serves, chat records only, and only under its revision", () => {
+    const record = (over: Record<string, unknown>) => ({ ...bundled, type: "chat", ...over });
+    const live = liveCatalog({
+      anthropic: [
+        record({ id: "claude-next", name: "first" }),
+        record({ id: "claude-next", name: "last" }),
+        record({ id: "claude-draw", type: "image" }),
+      ],
+    });
+    const records = readLiveChatRecords(live.bytes, live.revision);
+    expect(records.map((r) => [r.id, r["name"]])).toEqual([["claude-next", "last"]]);
+
+    expect(() => readLiveChatRecords(live.bytes, `sha256-${"0".repeat(64)}`)).toThrow(
+      /not sha256-0/,
+    );
+    const flat = liveCatalog({ anthropic: { "claude-next": record({}) } as unknown as unknown[] });
+    expect(() => readLiveChatRecords(flat.bytes, flat.revision)).toThrow(/not a list of records/);
+    const misfiled = liveCatalog({ openai: [record({ id: "claude-next" })] });
+    expect(() => readLiveChatRecords(misfiled.bytes, misfiled.revision)).toThrow(
+      /not filed under its provider/,
+    );
+  });
+
+  // pi.dev serves the catalog to the pinned version between Pi releases: its
+  // records are read whatever the latest package's version, and win on an id
+  // the package also lists.
+  it("publishes the live catalog's new records, ahead of the package's", async () => {
+    withRecords([
+      { id: "claude-next", name: "from the package" },
+      { id: "claude-package", name: "from the package" },
+    ]);
+    const live = liveCatalog({
+      anthropic: [
+        { ...bundled, type: "chat" },
+        { ...bundled, type: "chat", id: "claude-next", name: "from pi.dev" },
+        { ...bundled, type: "chat", id: "claude-live" },
+      ],
+    });
+    const later = await build({ live });
+    expect(later.records.map((r) => [r.id, r.name])).toEqual([
+      ["claude-live", bundled.name],
+      ["claude-next", "from pi.dev"],
+      ["claude-package", "from the package"],
+    ]);
+
+    const built = await build({ sourceVersion: PI_SDK_VERSION, live });
+    expect(built.records.map((r) => r.id)).toEqual(["claude-live", "claude-next"]);
+    const source = `${PI_SDK_VERSION}+pi.dev.${live.revision}`;
+    expect(built.source).toBe(source);
+    const accepted = await readModelCatalog(
+      built.file!.payload,
+      built.file!.signature,
+      key.publicKey,
+    );
+    expect(accepted.sourceVersion).toBe(source);
   });
 });

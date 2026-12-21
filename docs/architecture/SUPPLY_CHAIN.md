@@ -134,11 +134,12 @@ three match.
 One path reads a Pi release this repository does not pin: the live model
 catalog (`docs/architecture/MODEL_CATALOG.md`). Every six hours a workflow
 downloads the latest `@earendil-works/pi-ai` tarball and extracts its model
-**data** (`dist/providers/data/*.json`). Nothing of that package is installed,
-imported or run, on the runner or on an instance; the code that serves a model
-stays the pinned one.
+**data** (`dist/providers/data/*.json`), and fetches the catalog pi.dev serves
+to the pinned version, checked against the revision pi.dev names it by. Nothing
+of either is installed, imported or run, on the runner or on an instance; the
+code that serves a model stays the pinned one.
 
-What a compromised or mistaken upstream release can reach through it is
+What a compromised or mistaken upstream release, or pi.dev, can reach through it is
 bounded by what a record is allowed to say: a new id on a provider and an API
 shape the pinned registry already pairs, in the dialect vocabulary the pinned
 registry already uses, with a price and limits of its choosing. It cannot name
