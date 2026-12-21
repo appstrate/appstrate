@@ -4,23 +4,20 @@
  * Platform capabilities the chat module depends on, captured ONCE at module
  * init from `ctx.services` into an immutable {@link ChatPlatformDeps} object and
  * threaded explicitly into the router, the stream handler, and the model
- * helpers. No module-level mutable globals: there used to be a handful of
- * `let xService = null` slots with `setX` setters, which leaked state across
- * tests/inits; the deps object replaces them.
+ * helpers. No module-level mutable globals: they would leak state across
+ * tests and inits.
  *
  *   - `dispatch` re-enters the fully-wired platform Hono app IN-PROCESS (auth +
- *     RBAC still run on the dispatched Request). The loopback `fetch` fallback —
- *     reachable only from the test harness, which builds deps without an init
- *     context — lives INSIDE this object, so callers never branch on it.
+ *     RBAC still run on the dispatched Request).
  *   - `rateLimit` is the platform's authenticated per-route limiter.
  *   - `resolveChatModel` resolves the chosen model row to an
- *     oauth-subscription binding + a fresh access token (or a reconnect signal),
- *     so the module's generic in-process Pi chat engine can drive ANY
- *     subscription provider without importing the provider module, the
- *     model-provider registry, or any vendor SDK. `recordChatUsage` persists one
- *     metered `llm_usage` row for a turn. Both are first-party core contracts
- *     (`@appstrate/core/chat-contract`), so they cross through `ctx.services`,
- *     never a module-to-module import.
+ *     oauth-subscription binding, its first access token and how its requests
+ *     are sent (or a reconnect signal), so the module's generic in-process Pi
+ *     chat engine can drive ANY subscription provider without importing the
+ *     provider module, the model-provider registry, or any vendor SDK.
+ *     `recordChatUsage` persists one metered `llm_usage` row for a turn. Both
+ *     are first-party core contracts (`@appstrate/core/chat-contract`), so they
+ *     cross through `ctx.services`, never a module-to-module import.
  */
 
 import type { Context, MiddlewareHandler } from "hono";
@@ -103,12 +100,10 @@ export function conversationOrigin(
 }
 
 export interface ChatPlatformDeps {
-  /**
-   * Dispatch a request into the platform. In-process via the wired platform app
-   * when available, else a loopback `fetch` (test harness only, which records no
-   * origin). The auth pipeline runs either way.
-   */
+  /** Dispatch a request into the wired platform app, in process; the auth pipeline runs. */
   dispatch(request: Request, options?: InProcessDispatchOptions): Promise<Response>;
+  /** The stop of a turn, reaching the replica that generates it. */
+  turnStop: PlatformServices["turnStop"];
   /** Platform per-route rate limiter factory. */
   rateLimit(maxPerMinute: number): MiddlewareHandler;
   /** Public origin (`APP_URL`) that pagination `Link` headers are rooted on. */
@@ -143,7 +138,7 @@ export interface ChatPlatformDeps {
    * Pass the SAME transaction that deletes the `chat_sessions` row so the two
    * commit atomically (closes the materialize-in-the-gap orphan window).
    */
-  cleanupSessionFiles(chatSessionId: string, orgId: string, tx?: ChatDbTx): Promise<void>;
+  cleanupSessionFiles(chatSessionId: string, orgId: string, tx: ChatDbTx): Promise<void>;
   /**
    * Admission gate for a turn — EVERY turn, on either binding (llm-proxy or
    * native OAuth subscription). The platform resolves the chosen model for the
@@ -159,7 +154,7 @@ export interface ChatPlatformDeps {
   checkUsageAllowed(args: {
     orgId: string;
     presetId: string;
-    sessionId: string | null;
+    sessionId: string;
     /** The session user, whose payer credentials the turn resolves against. */
     userId: string;
   }): Promise<UsageRejection | null>;
@@ -184,10 +179,9 @@ export interface ChatPlatformDeps {
  * working one.
  */
 export function buildChatPlatformDeps(ctx: ModuleInitContext): ChatPlatformDeps {
-  const inProcess = ctx.services.inProcess ?? null;
   return {
-    dispatch: (request, options) =>
-      inProcess ? inProcess.dispatch(request, options) : fetch(request),
+    dispatch: (request, options) => ctx.services.inProcess.dispatch(request, options),
+    turnStop: ctx.services.turnStop,
     rateLimit: (maxPerMinute) => ctx.services.http.rateLimit(maxPerMinute),
     publicOrigin: ctx.appUrl,
     resolveChatModel: (orgId, presetId, userId) =>

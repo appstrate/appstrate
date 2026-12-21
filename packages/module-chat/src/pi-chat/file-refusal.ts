@@ -202,7 +202,7 @@ export function createFileRefusal(api: string | null | undefined): FileRefusal {
         pi.on("provider_stream_event", ({ data }) => {
           const frame = asRecordOrNull(data);
           if (frame?.type !== "error" && frame?.type !== "response.failed") return;
-          // WebSocket errors and failures inside HTTP 200 SSE streams carry their own verdict.
+          // A failure inside an HTTP 200 SSE stream carries its own verdict.
           const error = asRecordOrNull(
             frame.type === "error" ? frame.error : asRecordOrNull(frame.response)?.error,
           );

@@ -30,7 +30,8 @@ const fileRow = (id: string, runId = RUN) => ({
 function fakeTransport(routes: Record<string, () => unknown>, scoped = false) {
   const calls: string[] = [];
   const transport: ChatTransport = {
-    getHeaders: () => (scoped ? { "X-Org-Id": "org_1", "X-Space-Id": "spc_1" } : {}),
+    getHeaders: (): Record<string, string> =>
+      scoped ? { "X-Org-Id": "org_1", "X-Space-Id": "spc_1" } : {},
     orgId: "org_1",
     spaceId: null,
     request: async (path) => {

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Injected into the page before the SPA loads (ui.ts): wraps `fetch` to stamp
-// the moment the composer sends `POST /api/orgs/:orgId/chat` and the moment its stream
-// ends, and watches the DOM for what the user sees. Plain JS because it runs in
-// the browser, outside the scripts' Bun types. Mock upstream text: answer
-// words are `lorem`.
+// the moment the composer sends `POST /api/orgs/:orgId/chat` and the moment the live
+// transcript carries the turn's `turn_end`, and watches the DOM for what the user
+// sees. Plain JS because it runs in the browser, outside the scripts' Bun types.
+// Mock upstream text: answer words are `lorem`.
 /* global window, document, requestAnimationFrame, MutationObserver */
 (() => {
   const b = (window.__bench = {
@@ -27,15 +27,20 @@
     const isTurn = method.toUpperCase() === "POST" && /\/api\/orgs\/[^/]+\/chat$/.test(url);
     if (isTurn) b.sendAt = performance.now();
     const res = await originalFetch(input, init);
-    if (isTurn && res.body) {
-      // A tee'd copy, read to the end: the SPA's own reader is left untouched.
+    if (url.includes("/api/realtime/transcript?") && res.ok && res.body) {
+      // A tee'd copy: the SPA's own reader is left untouched.
       const reader = res.clone().body.getReader();
       void (async () => {
-        while (!(await reader.read()).done) {
-          // drain
+        const decoder = new TextDecoder();
+        let text = "";
+        while (b.streamEndAt === null) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          text += decoder.decode(value, { stream: true });
+          if (text.includes('"type":"turn_end"')) b.streamEndAt = performance.now();
         }
-        b.streamEndAt = performance.now();
-      })();
+        await reader.cancel();
+      })().catch(() => {});
     }
     return res;
   };

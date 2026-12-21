@@ -56,7 +56,7 @@ interface StepCapController {
 }
 
 export function createStepCapController(options: {
-  /** Model calls completed so far in this turn (`PiChatUiStreamMapper.stepCount`). */
+  /** Model calls completed so far in this turn (`TranscriptDriver.modelCalls`). */
   modelCallCount: () => number;
   /** Model calls allowed to use tools. Defaults to the shared chat budget. */
   budget?: number;

@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Reconciliation of a run that OUTLIVES the chat turn that launched it (C3/D5).
+ * Reconciliation of a run that OUTLIVES the chat turn that launched it: a turn cut by its deadline
+ * leaves its run working, and the run's files are attached to the run, so the conversation says
+ * nothing of them.
  *
- * The audited session produced a 22 846-byte `report.html` two minutes AFTER its
- * turn was killed by the turn deadline. The file exists, attached to the
- * run, and no message in the session ever mentioned it — 4.68 USD of work
- * delivered to nobody.
- *
- * The fix is a MESSAGE, not a change of ownership: `files.run_id` and
+ * What it adds is a MESSAGE, not a change of ownership: `files.run_id` and
  * `files.chat_session_id` are an exclusive container pair
  * (`chk_files_single_container`), so there is no re-parenting a run's
  * deliverable into the conversation. It reads which conversation launched the
@@ -46,79 +43,9 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { files, runs } from "@appstrate/db/schema";
-import { fileUri } from "@appstrate/core/file-uri";
-import { runPath } from "@appstrate/core/dashboard-addresses";
 import { persistNotice, runNoticeTurnId } from "./persistence.ts";
 import type { ChatPlatformDeps } from "./platform-services.ts";
-import { UNNAMED_FILE } from "./ui/run-events.ts";
 import { logger } from "./logger.ts";
-
-/** One file named in the notice. */
-interface NoticedFile {
-  id: string;
-  name: string;
-  size: number;
-}
-
-/** Display ceiling for a file name inside the notice. */
-const NOTICE_NAME_MAX_CHARS = 80;
-
-/**
- * Render an agent-chosen file name safely inside the notice.
- *
- * The name is UNTRUSTED: a sub-agent processing injected third-party content
- * picks it, and `sanitizeFilename` only strips path separators and control
- * characters (truncating at 255), so arbitrary prose survives. This notice is
- * stored as an assistant message and replayed to the model on the next
- * turn, so an unquoted name would let a file name become text the orchestrator
- * reads back as its OWN prior statement — prompt injection with the assistant's
- * authority. File names already reach the model through `run_and_wait`'s
- * `files` list, but that is a tool result, not the assistant channel.
- *
- * Two defences: a hard length cap well under `sanitizeFilename`'s 255, and a
- * code span. Backticks in the name are stripped rather than escaped — a name is
- * a label here, not markup, and stripping cannot be undone by nesting.
- */
-function renderNoticeName(name: string): string {
-  const flattened = name.replace(/[`\r\n]+/g, " ").trim();
-  const clipped =
-    flattened.length > NOTICE_NAME_MAX_CHARS
-      ? `${flattened.slice(0, NOTICE_NAME_MAX_CHARS - 1)}…`
-      : flattened;
-  return `\`${clipped || UNNAMED_FILE}\``;
-}
-
-/**
- * The user-facing notice (French — this product's UI language, matching
- * `turnDeadlineNoticeText`). States that the run finished after its turn, names
- * it, links its run page when there is one, and lists what it produced.
- */
-export function runNoticeText(input: {
-  runId: string;
-  packageId: string | null;
-  status: string;
-  files: readonly NoticedFile[];
-  /** The run's space and its organization's id (stored text: a slug rename keeps it working). */
-  runPage: { orgId: string; spaceId: string };
-}): string {
-  // The notice is persisted text in the transcript: no host is at hand to build the link.
-  const href = input.packageId
-    ? runPath(
-        { org: input.runPage.orgId, space: input.runPage.spaceId },
-        input.packageId,
-        input.runId,
-      )
-    : undefined;
-  const lines = input.files.map(
-    (file) => `- ${renderNoticeName(file.name)} (${file.size} o) — \`${fileUri(file.id)}\``,
-  );
-  const label = href ? `[\`${input.runId}\`](${href})` : `\`${input.runId}\``;
-  return (
-    `📦 Le run ${label} s'est terminé (${input.status}) après la fin du tour qui l'avait lancé. ` +
-    `Voici ce qu'il a produit :\n\n${lines.join("\n")}\n\n` +
-    `Ces fichiers sont conservés. Envoyez-moi un message si vous voulez que je les reprenne.`
-  );
-}
 
 /**
  * Post the reconciliation notice for a terminal run, when it is owed. Returns
@@ -167,13 +94,13 @@ export async function reconcileChatRun(input: {
     sessionId: chatSessionId,
     orgId: input.orgId,
     turnId: runNoticeTurnId(input.runId),
-    text: runNoticeText({
+    notice: {
       runId: input.runId,
+      spaceId: run.spaceId,
       packageId: run.packageId,
       status: run.status,
       files: published,
-      runPage: { orgId: input.orgId, spaceId: run.spaceId },
-    }),
+    },
   });
   if (posted) {
     logger.info("chat: announced an orphaned run's files in its session", {

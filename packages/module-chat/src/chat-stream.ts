@@ -64,7 +64,6 @@ import {
   titleFromText,
   touchSessionSpaces,
 } from "./persistence.ts";
-import { registerStopController, unregisterStopController } from "./stop-registry.ts";
 import { setActiveStream, clearActiveStream, type TurnScope } from "./turn-claim.ts";
 import {
   actingSpaces,
@@ -287,7 +286,6 @@ export async function handleChatStream(
     Authorization: `Bearer ${mintInferenceAuth()}`,
     "X-Org-Id": orgId,
   };
-  const modelId = c.req.header("X-Model-Id") ?? body.modelId;
 
   const turn = conversation.then((conv) => {
     // The origin space, while the caller can still act there.
@@ -424,11 +422,11 @@ export async function handleChatStream(
     await Promise.all([listModels(origin, inferenceHeaders, platformFetch), turn]);
   let chosen;
   try {
-    chosen = pickModel(models, modelId);
+    chosen = pickModel(models, body.modelId);
   } catch (error) {
     logger.info("chat turn refused: no usable model", {
       orgId,
-      requested: modelId ?? null,
+      requested: body.modelId ?? null,
       reason: error instanceof Error ? error.message : String(error),
     });
     throw error;
@@ -592,7 +590,8 @@ ${contextBlock}`;
   });
 
   const generation = new AbortController();
-  registerStopController(turnId, generation);
+  // Only an explicit stop aborts it: a client that disconnects leaves the turn running.
+  const unregisterStop = deps.turnStop.register(turnId, generation);
 
   const firstTurn = !history.some((entry) => entry.kind === "message" && entry.role === "user");
   const mcpToken = mintMcpLoopbackToken(
@@ -695,7 +694,7 @@ ${contextBlock}`;
     .finally(async () => {
       // Idempotent: the engine frees it itself, but a turn it never reached must not keep it.
       slot.release();
-      unregisterStopController(turnId);
+      unregisterStop();
       await clearActiveStream(chatSessionId, turnId).catch(() => {});
     });
   const running = turnEnded

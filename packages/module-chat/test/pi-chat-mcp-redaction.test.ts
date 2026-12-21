@@ -12,6 +12,7 @@
 import { describe, expect, it } from "bun:test";
 import { mcpResultToPi, toPiToolResult } from "../src/pi-chat/mcp-tools.ts";
 import { offerScopeOf, splitConnectPayload } from "../src/connect-offer.ts";
+import { blockText } from "./turn-fixture.ts";
 
 const OFFER = {
   status: "auth_required",
@@ -25,7 +26,7 @@ const RUN_AND_WAIT = offerScopeOf("run_and_wait", {});
 describe("toPiToolResult (run_and_wait payloads)", () => {
   it("redacts connect_url everywhere, surfaces it only through connectOffers", () => {
     const result = toPiToolResult(OFFER, RUN_AND_WAIT);
-    const modelText = result.content[0]!.text;
+    const modelText = blockText(result.content[0]);
     expect(modelText).not.toContain("token=SECRET");
     expect(modelText).toContain("connect link hidden");
     // The persisted payload channels carry the placeholder, never the URL.
@@ -39,7 +40,7 @@ describe("toPiToolResult (run_and_wait payloads)", () => {
   it("leaves payloads without connect links byte-identical, with no offers", () => {
     const payload = { status: "success", output: { ok: true } };
     const result = toPiToolResult(payload, RUN_AND_WAIT);
-    expect(result.content[0]!.text).toBe(JSON.stringify(payload));
+    expect(blockText(result.content[0])).toBe(JSON.stringify(payload));
     expect(result.details).toBe(payload);
     // Absent, not an empty array: an offer-less payload stays byte-identical.
     expect("connectOffers" in result).toBe(false);
@@ -97,7 +98,7 @@ describe("toPiToolResult (run_and_wait payloads)", () => {
     ]);
     // Both tokens are gone from every model-visible channel — the whole point
     // of minting server-side is that the model never has to handle the link.
-    const modelText = result.content[0]!.text;
+    const modelText = blockText(result.content[0]);
     for (const token of ["token=AAA", "token=BBB"]) {
       expect(modelText).not.toContain(token);
       expect(JSON.stringify(result.details)).not.toContain(token);
@@ -138,7 +139,7 @@ describe("toPiToolResult (run_and_wait payloads)", () => {
         packageId: "@appstrate/gmail",
       },
     ]);
-    const modelText = result.content[0]!.text;
+    const modelText = blockText(result.content[0]);
     expect(modelText).not.toContain("token=CCC");
     expect(JSON.stringify(result.details)).not.toContain("token=CCC");
     expect(modelText).toContain("integration_unbound");
@@ -151,8 +152,8 @@ describe("mcpResultToPi (forwarded MCP tool results)", () => {
       content: [{ type: "text", text: JSON.stringify(OFFER) }],
     };
     const result = mcpResultToPi(mcp as never, splitConnectPayload);
-    expect(result.content[0]!.text).not.toContain("token=SECRET");
-    expect(result.content[0]!.text).toContain("connect link hidden");
+    expect(blockText(result.content[0])).not.toContain("token=SECRET");
+    expect(blockText(result.content[0])).toContain("connect link hidden");
     // Details are redacted too — the URL lives only in the typed offers.
     expect(JSON.stringify(result.details)).not.toContain("token=SECRET");
     expect(result.connectOffers).toEqual([
@@ -192,7 +193,7 @@ describe("mcpResultToPi (forwarded MCP tool results)", () => {
       ],
     };
     const result = mcpResultToPi(mcp as never, splitConnectPayload);
-    expect(result.content[0]!.text).not.toContain("s=SECRET");
+    expect(blockText(result.content[0])).not.toContain("s=SECRET");
     expect(result.connectOffers).toEqual([
       { connect_url: "https://x/authorize?s=SECRET", state: "st-1" },
     ]);
@@ -201,7 +202,7 @@ describe("mcpResultToPi (forwarded MCP tool results)", () => {
   it("passes non-JSON text through byte-identical", () => {
     const mcp = { content: [{ type: "text", text: "plain prose, no JSON" }] };
     const result = mcpResultToPi(mcp as never, splitConnectPayload);
-    expect(result.content[0]!.text).toBe("plain prose, no JSON");
+    expect(blockText(result.content[0])).toBe("plain prose, no JSON");
     expect("connectOffers" in result).toBe(false);
   });
 

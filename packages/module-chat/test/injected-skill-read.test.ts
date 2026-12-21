@@ -44,6 +44,7 @@ import { createHash } from "node:crypto";
 import { unzipArtifact } from "@appstrate/core/zip";
 import { reachableSpace } from "./reachable-space.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
+import { TURN, requestOf } from "./turn-fixture.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -81,6 +82,7 @@ async function discoveryOffTurn(
     { get: (key: string) => ({ orgRole })[key as "orgRole"] } as never,
     {
       restricted: false,
+      conversation: { id: "chs_1", url: "https://app.example.com/chat/chs_1" },
       detailSpaces: [],
       spaces: [
         reachableSpace({
@@ -111,8 +113,8 @@ async function discoveryOffTurn(
             })}`,
             "x-org-id": owner.orgId,
           },
-          fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
-            app.request(new Request(input, init))) as typeof fetch,
+          fetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+            app.request(requestOf(input, init))) as typeof fetch,
         });
         protocols.push(client.getProtocol());
         return client;
@@ -333,9 +335,9 @@ describe("`read_resource` in a discovery turn, over the turn's own bearer", () =
       ]),
       fileDelivery: { image: false, pdf: false },
       signal: new AbortController().signal,
-      turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0 },
-      fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
-        app.request(new Request(input, init))) as typeof fetch,
+      turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0, turn: TURN },
+      fetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+        app.request(requestOf(input, init))) as typeof fetch,
     });
     const tools: Tool[] = [];
     const pi = { registerTool: (tool: Tool) => tools.push(tool) } as unknown as ExtensionAPI;
@@ -418,8 +420,8 @@ describe("what a space holds, read with `get_me` over the caller's own connectio
             })}`,
             "x-org-id": owner.orgId,
           },
-          fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
-            app.request(new Request(input, init))) as typeof fetch,
+          fetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+            app.request(requestOf(input, init))) as typeof fetch,
         }),
       (client, signal) => readSpaceDetails(client, signal, [space]),
     );

@@ -173,11 +173,8 @@ describe("run-events helpers", () => {
 
   it("resolves a sent attachment's content to a downloadable file or inert", () => {
     // Image part: the converter puts the URI in the `image` field.
-    expect(
-      resolveAttachmentContent([
-        { type: "image", image: "appfile://file_abcd1234", filename: "photo.png" },
-      ]),
-    ).toEqual({ kind: "file", id: "file_abcd1234" });
+    const image = { type: "image", image: "appfile://file_abcd1234", filename: "photo.png" };
+    expect(resolveAttachmentContent([image])).toEqual({ kind: "file", id: "file_abcd1234" });
 
     // File part: the URI lives in the `data` field instead.
     expect(resolveAttachmentContent([{ type: "file", data: "appfile://file_efgh5678" }])).toEqual({
@@ -240,6 +237,7 @@ describe("run-events helpers", () => {
     expect(orgSpaceFromHeaders({ "X-Org-Id": "o", "X-Space-Id": "a" })).toEqual({
       orgId: "o",
       spaceId: "a",
+      viewAs: undefined,
     });
     expect(orgSpaceFromHeaders({ "x-ORG-id": "o2", "x-Space-iD": "a2" })).toEqual({
       orgId: "o2",

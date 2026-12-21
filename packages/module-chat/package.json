@@ -1,7 +1,7 @@
 {
   "name": "@appstrate/module-chat",
   "version": "0.1.0",
-  "description": "Appstrate module — conversational chat over the platform (sessions, message tree, full-page ChatPage UI). Opt-in: append `@appstrate/module-chat` to MODULES to enable.",
+  "description": "Appstrate module — conversational chat over the platform (sessions, transcript, full-page ChatPage UI). In the MODULES default.",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -25,7 +25,7 @@
     "./capabilities": "./src/capabilities.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.platform-tests.json",
     "test": "bun test test/"
   },
   "dependencies": {
