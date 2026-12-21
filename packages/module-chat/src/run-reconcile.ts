@@ -1,57 +1,160 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Reconciliation of a run that OUTLIVES the chat turn that launched it (C3/D5).
+ * The runs a conversation launched that ended without telling it, and how it is told.
  *
- * The audited session produced a 22 846-byte `report.html` two minutes AFTER its
- * turn was killed by the turn deadline. The file exists, attached to the
- * run, and no message in the session ever mentioned it — 4.68 USD of work
- * delivered to nobody.
+ * A run is OWED to the conversation that launched it (`runs.origin_chat_session_id`) from its
+ * terminal status until its transcript tells it: a `start_run` call returned its result, a turn it
+ * woke opened on it (`run-wake.ts`), or, told with no turn, its notice was posted. Nothing else is
+ * stored: an end no process handled is still owed.
  *
- * The fix is a MESSAGE, not a change of ownership: `files.run_id` and
- * `files.chat_session_id` are an exclusive container pair
- * (`chk_files_single_container`), so there is no re-parenting a run's
- * deliverable into the conversation. It reads which conversation launched the
- * run from `runs.origin_chat_session_id`, which the platform writes at creation
- * from the server-side origin of the chat's in-process dispatch (never from a
- * request, so "write a message into a chat session" is not reachable from the
- * public run routes), and {@link reconcileChatRun}, on the terminal
- * `onRunStatusChange` event, posts a notice naming the run and its published
- * files when that session has no live turn.
- *
- * Liveness is `noLiveTurn` (`turn-claim.ts`): `chat_sessions.active_stream_id` is
- * null, or older than the turn deadline plus a teardown allowance, a dead
- * process's. That column is the platform's existing single source of truth for
- * "a turn is generating" (the session DTO's `generating` flag reads the twin,
- * `liveTurn`), set when a turn starts and cleared when it ends. It is also the SAFE condition
- * rather than merely the convenient one: chat persistence is single-writer, and
- * a notice inserted while a turn is mid-flight would chain onto the in-progress
- * user message and race the assistant message that turn is about to persist.
- * This module does NOT evaluate it — `persistNotice` does, inside the same
- * transaction as the insert and behind a row lock. Reading it here first and
- * writing after would be exactly the read-then-write the rule exists to
- * prevent: `setActiveStream` can start a turn in the gap between the two.
- *
- * Consequences, accepted deliberately:
- *  - a run still being awaited by its own live turn is skipped — that turn's
- *    `start_run` receives the result and the model reports it (the turn
- *    budget guarantees the wait cannot outlive the turn), so a notice would
- *    duplicate what the user is already reading;
- *  - if a NEWER turn happens to be generating at the instant the orphan
- *    finalizes, the notice is skipped and not retried. The deliverable is still
- *    reachable (run page, files gallery). Retrying would mean a queue, a
- *    worker or a table — all three out of proportion for this.
+ * A notice is a MESSAGE, not a change of ownership: `files.run_id` and `files.chat_session_id` are
+ * an exclusive container pair (`chk_files_single_container`).
  */
 
-import { and, asc, eq } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  min,
+  notExists,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { files, runs } from "@appstrate/db/schema";
-import { fileUri } from "@appstrate/core/file-uri";
+import { chatSessions, files, runs, transcriptEntries } from "@appstrate/db/schema";
+import {
+  activeRunStatusValues,
+  terminalRunStatusValues,
+  type TerminalRunStatus,
+} from "@appstrate/core/run-status";
+import { AGENT_OUTPUT_FILE_PURPOSE, fileUri } from "@appstrate/core/file-uri";
 import { runPath } from "@appstrate/core/dashboard-addresses";
-import { persistNotice, runNoticeTurnId } from "./persistence.ts";
+import { persistNotices, runNoticeTurnId, type RunNotice } from "./persistence.ts";
 import type { ChatPlatformDeps } from "./platform-services.ts";
+import { noLiveTurn, STALE_MARKER_MIN_AGE_MS } from "./turn-claim.ts";
 import { UNNAMED_FILE } from "./ui/run-events.ts";
-import { logger } from "./logger.ts";
+
+export interface ConversationRef {
+  orgId: string;
+  sessionId: string;
+}
+
+export interface OwedRun {
+  id: string;
+  packageId: string | null;
+  spaceId: string;
+  status: string;
+}
+
+/** How long an ended run stays owed: several times the longest a turn can hold a conversation. */
+export const OWED_WINDOW_MS = 6 * STALE_MARKER_MIN_AGE_MS;
+
+/** How long an end waits for a turn before its notice: past the longest hold, half the window left. */
+export const TURN_WAIT_MS = OWED_WINDOW_MS / 2;
+
+const OWED_RUNS_PER_LOOK = 50;
+
+export const RUNS_ENDED_REASON = "runs_ended";
+
+type Reader = Pick<typeof db, "select">;
+
+export async function launchingSession(orgId: string, runId: string): Promise<string | null> {
+  const [run] = await db
+    .select({ sessionId: runs.originChatSessionId })
+    .from(runs)
+    .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)));
+  return run?.sessionId ?? null;
+}
+
+function owed(endedBefore?: Date): SQL {
+  const told = db
+    .select({ id: transcriptEntries.id })
+    .from(transcriptEntries)
+    .where(
+      and(
+        eq(transcriptEntries.orgId, runs.orgId),
+        eq(transcriptEntries.chatSessionId, runs.originChatSessionId),
+        or(
+          eq(transcriptEntries.turnId, sql`'run_notice_' || ${runs.id}`),
+          // A woken turn opened on it, whatever became of that turn.
+          sql`${transcriptEntries.entry} @> jsonb_build_object('type', 'reprompt', 'data', jsonb_build_object('reason', ${RUNS_ENDED_REASON}::text, 'runs', jsonb_build_array(jsonb_build_object('id', ${runs.id}))))`,
+          // The call that launched it answered this run, `done: true` (some models reuse a call's
+          // id). The payload is JSON text inside the stored response, so its own keys read
+          // `\"done\":true` in the entry's text; a deeper one, in the result, is escaped once more.
+          and(
+            sql`${transcriptEntries.entry} @> jsonb_build_object('role', 'tool', 'parts', jsonb_build_array(jsonb_build_object('id', ${runs.originToolCallId})))`,
+            sql`strpos(${transcriptEntries.entry}::text, ${'\\"id\\":\\"'} || ${runs.id} || ${'\\"'}) > 0`,
+            sql`strpos(${transcriptEntries.entry}::text, ${'\\"done\\":true'}) > 0`,
+          ),
+          // The conversation's own model cancelled it.
+          and(
+            eq(runs.status, "cancelled"),
+            sql`${transcriptEntries.entry} @> jsonb_build_object('role', 'assistant', 'parts', jsonb_build_array(jsonb_build_object('type', 'tool_call', 'arguments', jsonb_build_object('operation_id', 'cancelRun', 'path_params', jsonb_build_object('id', ${runs.id})))))`,
+          ),
+        ),
+      ),
+    );
+  return and(
+    inArray(runs.status, [...terminalRunStatusValues]),
+    gt(runs.completedAt, new Date(Date.now() - OWED_WINDOW_MS)),
+    endedBefore ? sql`${runs.completedAt} < ${endedBefore.toISOString()}::timestamptz` : undefined,
+    notExists(told),
+  )!;
+}
+
+export function owedRuns(
+  { orgId, sessionId }: ConversationRef,
+  endedBefore?: Date,
+  client: Reader = db,
+): Promise<OwedRun[]> {
+  return client
+    .select({
+      id: runs.id,
+      packageId: runs.packageId,
+      spaceId: runs.spaceId,
+      status: runs.status,
+    })
+    .from(runs)
+    .where(and(eq(runs.orgId, orgId), eq(runs.originChatSessionId, sessionId), owed(endedBefore)))
+    .orderBy(asc(runs.completedAt), asc(runs.id))
+    .limit(OWED_RUNS_PER_LOOK);
+}
+
+/** The conversations no turn holds that are owed a run ended before `endedBefore`, oldest end first. */
+export function owedConversations(endedBefore: Date): Promise<ConversationRef[]> {
+  return (
+    db
+      .select({ orgId: chatSessions.orgId, sessionId: chatSessions.id })
+      .from(runs)
+      .innerJoin(
+        chatSessions,
+        and(eq(chatSessions.id, runs.originChatSessionId), eq(chatSessions.orgId, runs.orgId)),
+      )
+      // Implied by the join, stated for the planner: the partial index carries it.
+      .where(and(isNotNull(runs.originChatSessionId), noLiveTurn(), owed(endedBefore)))
+      .groupBy(chatSessions.id)
+      .orderBy(min(runs.completedAt))
+  );
+}
+
+export function livingRuns({ orgId, sessionId }: ConversationRef): Promise<{ id: string }[]> {
+  return db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.orgId, orgId),
+        eq(runs.originChatSessionId, sessionId),
+        inArray(runs.status, [...activeRunStatusValues]),
+      ),
+    )
+    .orderBy(asc(runs.startedAt));
+}
 
 /** One file named in the notice. */
 interface NoticedFile {
@@ -88,10 +191,19 @@ function renderNoticeName(name: string): string {
   return `\`${clipped || UNNAMED_FILE}\``;
 }
 
+/** How the run ended, in the words of its line (`run.status.*` of the chat's locale). */
+const STATUS_TEXT: Record<string, string> = {
+  success: "Complété",
+  failed: "Échec",
+  timeout: "Expiré",
+  cancelled: "Annulé",
+} satisfies Record<TerminalRunStatus, string>;
+
 /**
  * The user-facing notice (French — this product's UI language, matching
- * `turnDeadlineNoticeText`). States that the run finished after its turn, names
- * it, links its run page when there is one, and lists what it produced.
+ * `turnDeadlineNoticeText`): that the run ended, by its agent, linked to its page, and the files it
+ * published. The agent's name is a plain token: a package id is two slugs, which hold no prose, and
+ * a code span would show its backticks in the link.
  */
 export function runNoticeText(input: {
   runId: string;
@@ -109,78 +221,57 @@ export function runNoticeText(input: {
         input.runId,
       )
     : undefined;
+  const label = href ? `[${input.packageId}](${href})` : `\`${input.runId}\``;
+  const ended = `📦 Le run ${label} est terminé : ${STATUS_TEXT[input.status] ?? input.status}.`;
+  if (input.files.length === 0) return ended;
   const lines = input.files.map(
     (file) => `- ${renderNoticeName(file.name)} (${file.size} o) — \`${fileUri(file.id)}\``,
   );
-  const label = href ? `[\`${input.runId}\`](${href})` : `\`${input.runId}\``;
-  return (
-    `📦 Le run ${label} s'est terminé (${input.status}) après la fin du tour qui l'avait lancé. ` +
-    `Voici ce qu'il a produit :\n\n${lines.join("\n")}\n\n` +
-    `Ces fichiers sont conservés. Envoyez-moi un message si vous voulez que je les reprenne.`
-  );
+  return `${ended} Fichiers produits, conservés :\n\n${lines.join("\n")}`;
 }
 
-/**
- * Post the reconciliation notice for a terminal run, when it is owed. Returns
- * true only when a notice was actually written — every other outcome is a
- * deliberate skip:
- *
- *  - the run was not launched from a chat session;
- *  - the run published no file, so there is nothing to announce;
- *  - `persistNotice` refused: the session is gone, a turn is generating on it
- *    (see the liveness rationale above), or the notice is already in the
- *    transcript.
- */
-export async function reconcileChatRun(input: {
-  runId: string;
-  orgId: string;
-  transcript: ChatPlatformDeps["transcript"];
-}): Promise<boolean> {
-  const [run] = await db
-    .select({
-      chatSessionId: runs.originChatSessionId,
-      packageId: runs.packageId,
-      status: runs.status,
-      spaceId: runs.spaceId,
-    })
-    .from(runs)
-    .where(and(eq(runs.id, input.runId), eq(runs.orgId, input.orgId)))
-    .limit(1);
-  const chatSessionId = run?.chatSessionId;
-  if (!run || !chatSessionId) return false;
-
-  const published = await db
-    .select({ id: files.id, name: files.name, size: files.size })
+async function runNotices(
+  orgId: string,
+  ended: readonly OwedRun[],
+  client: Reader,
+): Promise<RunNotice[]> {
+  if (ended.length === 0) return [];
+  const published = await client
+    .select({ runId: files.runId, id: files.id, name: files.name, size: files.size })
     .from(files)
     .where(
       and(
-        eq(files.runId, input.runId),
-        eq(files.orgId, input.orgId),
-        eq(files.purpose, "agent_output"),
+        inArray(
+          files.runId,
+          ended.map((run) => run.id),
+        ),
+        eq(files.orgId, orgId),
+        eq(files.purpose, AGENT_OUTPUT_FILE_PURPOSE),
       ),
     )
     .orderBy(asc(files.createdAt));
-  if (published.length === 0) return false;
-
-  const posted = await persistNotice({
-    transcript: input.transcript,
-    sessionId: chatSessionId,
-    orgId: input.orgId,
-    turnId: runNoticeTurnId(input.runId),
+  return ended.map((run) => ({
+    turnId: runNoticeTurnId(run.id),
     text: runNoticeText({
-      runId: input.runId,
+      runId: run.id,
       packageId: run.packageId,
       status: run.status,
-      files: published,
-      runPage: { orgId: input.orgId, spaceId: run.spaceId },
+      files: published.filter((file) => file.runId === run.id),
+      runPage: { orgId, spaceId: run.spaceId },
     }),
+  }));
+}
+
+/** Post the notices of the runs an idle conversation is owed. Returns how many. */
+export function postOwedNotices(
+  transcript: ChatPlatformDeps["transcript"],
+  conversation: ConversationRef,
+  endedBefore?: Date,
+): Promise<number> {
+  return persistNotices({
+    transcript,
+    ...conversation,
+    noticesOf: async (tx) =>
+      runNotices(conversation.orgId, await owedRuns(conversation, endedBefore, tx), tx),
   });
-  if (posted) {
-    logger.info("chat: announced an orphaned run's files in its session", {
-      runId: input.runId,
-      chatSessionId,
-      files: published.length,
-    });
-  }
-  return posted;
 }

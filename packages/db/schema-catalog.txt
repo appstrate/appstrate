@@ -58,6 +58,7 @@ column chat_sessions.skill_discovery boolean not null default true
 column chat_sessions.skill_status jsonb not null default '{}'::jsonb
 column chat_sessions.space_id text
 column chat_sessions.title text
+column chat_sessions.turn_choices jsonb
 column chat_sessions.updated_at timestamp with time zone not null default now()
 column chat_sessions.user_id text not null
 column cli_refresh_tokens.client_id text not null
@@ -1357,6 +1358,7 @@ index CREATE INDEX idx_runs_boot_deadline_sweep ON public.runs USING btree (boot
 index CREATE INDEX idx_runs_end_user_id ON public.runs USING btree (end_user_id)
 index CREATE INDEX idx_runs_model_credential_id ON public.runs USING btree (model_credential_id) WHERE (model_credential_id IS NOT NULL)
 index CREATE INDEX idx_runs_org_id ON public.runs USING btree (org_id)
+index CREATE INDEX idx_runs_origin_chat_completed ON public.runs USING btree (completed_at) WHERE (origin_chat_session_id IS NOT NULL)
 index CREATE INDEX idx_runs_origin_chat_session_started ON public.runs USING btree (origin_chat_session_id, started_at) WHERE (origin_chat_session_id IS NOT NULL)
 index CREATE INDEX idx_runs_origin_run_started ON public.runs USING btree (origin_run_id, started_at) WHERE (origin_run_id IS NOT NULL)
 index CREATE INDEX idx_runs_package_run_number ON public.runs USING btree (package_id, run_number)

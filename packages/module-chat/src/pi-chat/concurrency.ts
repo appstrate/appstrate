@@ -45,9 +45,13 @@ export const resetPiChatConcurrencyStats = (): void => gate.resetStats();
 
 /**
  * Try to reserve a session slot. Returns the slot when below the cap, or `null`
- * when the engine is already at capacity (caller should 429).
+ * when the engine is already at capacity (caller should 429). `woken`: a turn no person waits
+ * for, which leaves the last free slot to one who sends (unless the cap is that one slot).
  */
-export const acquirePiChatSlot = (): PiChatSlot | null => gate.tryAcquire();
+export function acquirePiChatSlot({ woken = false } = {}): PiChatSlot | null {
+  const { active, max } = gate.stats();
+  return woken && active > 0 && active >= max - 1 ? null : gate.tryAcquire();
+}
 
 /**
  * Wrap a stream so `onClose` runs exactly once when it terminates — used to

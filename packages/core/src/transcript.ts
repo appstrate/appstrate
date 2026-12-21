@@ -17,7 +17,8 @@
  * any turn (a run that finished after its turn) is a turn of its own, `run_notice_` + the run id.
  * A run has exactly one turn, whose id is the run id. A prompt the
  * platform injects into a loop (a run's output re-prompt or deadline nudge, the chat's final
- * step) opens no turn: it is a `reprompt` step of the turn it serves, never a `user` message.
+ * step) opens no turn: it is a `reprompt` step of the turn it serves, never a `user` message. A
+ * chat turn the platform starts because runs ended opens on one too (`reason: "runs_ended"`).
  *
  * System instructions. A run's transcript opens with one `system` message: the instructions its
  * model is given apart from the conversation (OpenTelemetry's `gen_ai.system_instructions`), once,

@@ -188,7 +188,7 @@ describe("buildPlatformMcpTools fetch seam", () => {
     }
   });
 
-  it("offers the chat model no `wait` and refuses one without launching", async () => {
+  it("offers the chat model `wait`, and returns right after the launch with 0", async () => {
     const transport = seamFetch();
     const built = await buildTurn(transport);
 
@@ -196,19 +196,18 @@ describe("buildPlatformMcpTools fetch seam", () => {
       const { pi, tools } = capturePi();
       for (const factory of built.extensionFactories) factory(pi);
       const startRun = tools.find((t) => t.name === "start_run")!;
-      // The turn's deadline bounds the chat's wait: the platform's `wait` is dropped.
-      expect(Object.keys(startRun.parameters.properties ?? {})).toEqual(["kind"]);
+      expect(Object.keys(startRun.parameters.properties ?? {})).toEqual(["kind", "wait"]);
 
       const result = await startRun.execute("call_1", {
         kind: "agent",
         scope: "@acme",
         name: "demo",
         space_id: "spc_1",
-        wait: 600,
+        wait: 0,
       });
       const payload = JSON.parse(result.content[0]!.text) as Record<string, unknown>;
-      expect(payload).toMatchObject({ code: "unknown_argument", arguments: ["wait"] });
-      expect(transport.seen.some((h) => h.method === "POST" && h.url.includes("/run"))).toBe(false);
+      expect(payload).toMatchObject({ id: RUN_ID, done: false });
+      expect(transport.seen.some((h) => h.url.startsWith(`/api/runs/${RUN_ID}`))).toBe(false);
     } finally {
       await built.close();
     }

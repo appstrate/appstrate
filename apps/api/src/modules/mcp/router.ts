@@ -63,7 +63,6 @@ import {
   type McpPost,
 } from "@appstrate/mcp-transport";
 import { CHAT_LOOPBACK_AUTH_METHOD, OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
-import { START_RUN_RESUME_INSTRUCTION } from "@appstrate/core/start-run-client";
 import { requireModulePermission } from "@appstrate/core/permissions";
 import { forbidden, invalidRequest, methodNotAllowed, notFound } from "../../lib/errors.ts";
 import { getActor, issuingChatSessionId } from "../../lib/actor.ts";
@@ -99,6 +98,7 @@ import {
   deriveMcpSurface,
   FORWARDED_AUTH_HEADERS,
   START_RUN_DEFAULT_WAIT_SECONDS,
+  START_RUN_CHAT_RESUME,
   START_RUN_LONG_POLL_RESUME,
   WARNING_CODES_PHRASE,
   type Dispatch,
@@ -254,22 +254,24 @@ export function buildServerInstructions(
   // Everything about launching a run — intro sentences, run bullets, readiness
   // and connect guidance — is absent together for a caller who cannot launch.
   const runIntro = runs
-    ? ` To launch a run, prefer the start_run tool directly; it launches the run, follows it within the call and declares its own schema. For intentionally fire-and-forget runs, use ${runOps} through describe and invoke_operation.`
+    ? ` To launch a run, use the start_run tool directly: it launches the run, follows it within the call, or returns right after the launch with \`wait: 0\`.`
     : launchesInline
       ? " To launch an inline run without waiting, describe runInline and call it with invoke_operation."
       : "";
-  // A `done:false` run is still going. An external client waits on it; the chat
-  // gets `done:false` at the end of its turn budget, too late for a long-poll.
-  const doneFalseFollowUp = rendersCards
-    ? START_RUN_RESUME_INSTRUCTION
-    : START_RUN_LONG_POLL_RESUME;
-  // The chat's `start_run` takes no `wait`: its wait descends from the turn's deadline.
-  const launchWithoutWaiting = rendersCards
-    ? `Use the fully discoverable ${runOps} when you deliberately want to launch without waiting.`
-    : `Its wait is short (${START_RUN_DEFAULT_WAIT_SECONDS} s unless \`wait\` says otherwise): keep it for a single short run, and pass \`wait: 0\` to get the run back right after the launch for long or parallel work.`;
+  // A `done:false` run is still going: its end resumes the chat's conversation, and is told to
+  // no external client, which waits on it.
+  const doneFalseFollowUp = rendersCards ? START_RUN_CHAT_RESUME : START_RUN_LONG_POLL_RESUME;
+  const defaultWait = rendersCards
+    ? "Its wait lasts as long as your turn allows"
+    : `Its wait is short (${START_RUN_DEFAULT_WAIT_SECONDS} s unless \`wait\` says otherwise)`;
+  // The chat's own prompt holds the longer form.
+  const leadRun =
+    inline && !rendersCards
+      ? " Work on common material (a repository, a large folder) belongs to ONE inline run that declares `@appstrate/sandbox` and the `start_run`/`cancel_run` tools of `@appstrate/platform`, plus all its children need: it launches them itself, in its own workspace by default."
+      : "";
   const runBullets = runs
-    ? `- Runs are asynchronous: triggering one returns the created run resource (use its \`id\`), then it moves pending→running→success|failed|timeout|cancelled. When you need the result of a run you are launching now, prefer \`start_run\` over manually composing ${runOps} plus \`getRun\`; it launches the run and follows it in one call. Use \`getRun\` with \`query: { wait: true }\` when you are inspecting or waiting on an existing run that \`start_run\` did not launch in this turn; for a run \`start_run\` returned with \`done:false\`, see the shortcut below.
-- Shortcut — \`start_run\` launches a run, exposes the created run to chat for live progress, then waits for it within the call and returns \`{ id, packageId, status, done:true, result?, error?, warnings, files?${orgSpaces ? ", space" : ""} }\` once the run is terminal (\`error\`: the run's own failure; \`warnings\`: see the connect bullet). ${launchWithoutWaiting} \`done:true\` means the run is over: do not call \`getRun\` to wait for it. \`done:false\` means its wait ended first. ${doneFalseFollowUp}
+    ? `- Runs are asynchronous: triggering one returns the created run resource (use its \`id\`), then it moves pending→running→success|failed|timeout|cancelled. When you need the result of a run you are launching now, prefer \`start_run\` over manually composing ${runOps} plus \`getRun\`; it launches the run and follows it in one call. Use \`getRun\` with \`query: { wait: true }\` when you are inspecting or waiting on an existing run that \`start_run\` did not launch in this ${rendersCards ? "conversation" : "turn"}; for a run \`start_run\` returned with \`done:false\`, see the shortcut below.
+- Shortcut — \`start_run\` launches a run, then waits for it within the call and returns \`{ id, packageId, status, done:true, result?, error?, warnings, files?${orgSpaces ? ", space" : ""} }\` once the run is terminal (\`error\`: the run's own failure; \`warnings\`: see the connect bullet). ${defaultWait}: keep it for a single short run, and pass \`wait: 0\` to get the run back right after the launch for long or parallel work. \`done:true\` means the run is over: do not call \`getRun\` to wait for it. \`done:false\` means its wait ended first. ${doneFalseFollowUp}${leadRun}
 `
     : "";
   const authKeySource = readsIntegration
@@ -688,7 +690,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     const reqUrl = new URL(c.req.url);
     const origin = getPublicAppOrigin();
     // `?renders_cards=true` tags a client that renders connect offers and run cards
-    // itself and resumes an unfinished run on a later turn (the in-process chat):
+    // itself and is told when a run it launched ends (the in-process chat):
     // it changes the instructions' delivery wording, never the tools. External MCP
     // clients omit it.
     const rendersCards = reqUrl.searchParams.get("renders_cards") === "true";

@@ -15,10 +15,11 @@ import {
   chatSessionSpaces,
   chatSkillStatusValues,
   files,
-  transcriptEntries,
+  type ChatTurnChoices,
 } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { invalidRequest, notFound } from "@appstrate/core/api-errors";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { userEntryTitleText } from "./message-text.ts";
 import type { UserEntryBody } from "./user-entry.ts";
 import type { ChatPlatformDeps } from "./platform-services.ts";
@@ -30,9 +31,10 @@ import type { ChatSkillSelection, PinnedSkill, SkillSettingsPatch } from "./skil
  * The slice of the Drizzle client the writers below use — satisfied by `db` and
  * by an open transaction handle alike, so the same helpers serve the
  * autocommit callers and the one that must run inside a transaction
- * ({@link persistNotice}).
+ * ({@link persistNotices}).
  */
 type ChatDbClient = Pick<typeof db, "select" | "insert" | "update">;
+type ChatTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
  * The touched set T of the outer `chat_sessions` row, as `(space_id, touched_at)` rows: its
@@ -271,6 +273,40 @@ export async function ensureSession(
   };
 }
 
+/** {@link ensureSession} for a turn no person sent: never creates the conversation. */
+export async function openSession(
+  id: string,
+  orgId: string,
+  userId: string,
+  readable: readonly string[],
+): Promise<TurnConversation & { turnChoices: ChatTurnChoices | null }> {
+  const [row] = await db
+    .select({
+      turnChoices: chatSessions.turnChoices,
+      skillDiscovery: chatSessions.skillDiscovery,
+      pinnedSkills: chatSessions.pinnedSkills,
+      spaceId: chatSessions.spaceId,
+      restricted: chatSessions.restricted,
+    })
+    .from(chatSessions)
+    .where(
+      and(
+        eq(chatSessions.id, id),
+        eq(chatSessions.orgId, orgId),
+        eq(chatSessions.userId, userId),
+        sessionVisible(readable),
+      ),
+    );
+  if (!row) throw notFound("Chat session not found");
+  return {
+    turnChoices: row.turnChoices,
+    selection: { skillDiscovery: row.skillDiscovery, pinnedSkills: row.pinnedSkills },
+    spaceId: row.spaceId,
+    restricted: row.restricted,
+    touched: (await touchedSpaceIds([id])).get(id) ?? [],
+  };
+}
+
 /**
  * Write a session's skill settings (the skills PATCH): `pinnedSkills` replaces the set, dropping
  * the `skill_status` of every skill it no longer holds (a new pin has none until a turn evaluates
@@ -406,72 +442,90 @@ export async function recordAnswer(sessionId: string, position: number): Promise
   if (owner) notifySessionUpdate(sessionId, owner.orgId, owner.userId);
 }
 
-/** The turn id a run's notice opens: one per run, so a replayed event finds it already there. */
+/** The turn id a run's notice opens: one per run, which is how the run reads as told. */
 export function runNoticeTurnId(runId: string): string {
   return `run_notice_${runId}`;
 }
 
+export interface RunNotice {
+  turnId: string;
+  text: string;
+}
+
 /**
- * Append a server notice (a run's reconciliation, `run-reconcile.ts`) to a conversation as an
- * assistant message of its own, closed turn. Returns false when nothing was written: the session is gone or
- * another tenant's, a turn is generating on it, or this notice is already there.
- *
- * Liveness is decided inside the write: the transaction locks the session row `FOR UPDATE` where
- * no live turn holds it (`active_stream_id` null or stale), the serialization point a starting
- * turn's claim contends on, so the notice commits before the turn starts or the turn wins and the
- * notice is skipped.
+ * `write` behind the conversation row's lock, which a starting turn's claim contends on, if `holds`
+ * is true of the row: nobody else tells what it reads as owed before it commits.
  */
-export async function persistNotice(input: {
+async function behindSession<T>(
+  { orgId, sessionId }: { orgId: string; sessionId: string },
+  holds: SQL,
+  write: (tx: ChatTx) => Promise<T>,
+): Promise<T | undefined> {
+  return db.transaction(async (tx) => {
+    const [held] = await tx
+      .select({ id: chatSessions.id })
+      .from(chatSessions)
+      .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId), holds))
+      .limit(1)
+      .for("update");
+    return held && write(tx);
+  });
+}
+
+/**
+ * Append the run notices `noticesOf` finds owed (`run-reconcile.ts`) to a conversation no live turn
+ * holds, each an assistant message of its own closed turn. Returns how many.
+ */
+export async function persistNotices(input: {
+  transcript: ChatPlatformDeps["transcript"];
+  sessionId: string;
+  orgId: string;
+  noticesOf: (client: Pick<typeof db, "select">) => Promise<readonly RunNotice[]>;
+}): Promise<number> {
+  const { transcript, sessionId, orgId, noticesOf } = input;
+  const written = await behindSession(input, noLiveTurn(), async (tx) => {
+    const notices = await noticesOf(tx);
+    let last: number | undefined;
+    for (const { turnId, text } of notices) {
+      // Closed like any turn: a reader that finds the transcript ending on an open turn takes the
+      // conversation for generating, and draws two notices in a row as one reply. The step names
+      // no model: no model answered. The replay reads no `turn_end`.
+      const positions = await transcript.append(
+        orgId,
+        { chatSessionId: sessionId, turnId },
+        [
+          { kind: "message", role: "assistant", parts: [{ type: "text", content: text }] },
+          { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
+        ],
+        tx,
+      );
+      last = positions.at(-1);
+    }
+    const owner = last === undefined ? null : await touchSession(tx, sessionId, "answer", last);
+    return { posted: notices.length, owner };
+  });
+  if (written?.owner) notifySessionUpdate(sessionId, written.owner.orgId, written.owner.userId);
+  return written?.posted ?? 0;
+}
+
+/** Append the prompt of a turn ended runs start. No position once another turn took over. */
+export function storeWakePrompt(input: {
   transcript: ChatPlatformDeps["transcript"];
   sessionId: string;
   orgId: string;
   turnId: string;
-  text: string;
-}): Promise<boolean> {
-  const { sessionId, orgId, turnId, text } = input;
-  const outcome = await db.transaction(async (tx) => {
-    const [idle] = await tx
-      .select({ id: chatSessions.id })
-      .from(chatSessions)
-      .where(
-        and(
-          eq(chatSessions.id, sessionId),
-          eq(chatSessions.orgId, orgId),
-          // A marker past the turn deadline is a dead process's: the notice may land.
-          noLiveTurn(),
-        ),
-      )
-      .limit(1)
-      .for("update");
-    if (!idle) return null;
-    const [existing] = await tx
-      .select({ id: transcriptEntries.id })
-      .from(transcriptEntries)
-      .where(
-        and(
-          eq(transcriptEntries.orgId, orgId),
-          eq(transcriptEntries.chatSessionId, sessionId),
-          eq(transcriptEntries.turnId, turnId),
-        ),
-      )
-      .limit(1);
-    if (existing) return null;
-    // Closed like any turn: a reader that finds the transcript ending on an open turn takes the
-    // conversation for generating, and draws two notices in a row as one reply. The step names
-    // no model: no model answered. The replay reads no `turn_end`.
-    const positions = await input.transcript.append(
+  prompt: Extract<TranscriptEntryBody, { kind: "step" }>;
+}): Promise<number | undefined> {
+  const { transcript, sessionId, orgId, turnId, prompt } = input;
+  return behindSession(input, eq(chatSessions.activeStreamId, turnId), async (tx) => {
+    const [position] = await transcript.append(
       orgId,
       { chatSessionId: sessionId, turnId },
-      [
-        { kind: "message", role: "assistant", parts: [{ type: "text", content: text }] },
-        { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
-      ],
+      [prompt],
       tx,
     );
-    return touchSession(tx, sessionId, "answer", positions.at(-1)!);
+    return position;
   });
-  if (outcome) notifySessionUpdate(sessionId, outcome.orgId, outcome.userId);
-  return outcome !== null;
 }
 
 /** The session's current title; `undefined` when the row is gone. */

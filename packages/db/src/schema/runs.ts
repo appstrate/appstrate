@@ -397,6 +397,10 @@ export const runs = pgTable(
     index("idx_runs_origin_chat_session_started")
       .on(table.originChatSessionId, table.startedAt)
       .where(sql`${table.originChatSessionId} IS NOT NULL`),
+    // Sweep of the recent ends no conversation was told (module-chat `owedConversations`).
+    index("idx_runs_origin_chat_completed")
+      .on(table.completedAt)
+      .where(sql`${table.originChatSessionId} IS NOT NULL`),
     index("idx_runs_origin_run_started")
       .on(table.originRunId, table.startedAt)
       .where(sql`${table.originRunId} IS NOT NULL`),

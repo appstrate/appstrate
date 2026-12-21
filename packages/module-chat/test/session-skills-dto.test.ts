@@ -20,7 +20,7 @@ import { db } from "@appstrate/db/client";
 import { chatSessions } from "@appstrate/db/schema";
 import { pinnedSkillsOf } from "../src/persistence.ts";
 import { setActiveStream } from "../src/turn-claim.ts";
-import { NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
+import { NO_CHOICES, NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
 
 const app = getTestApp();
 
@@ -266,7 +266,7 @@ describe("chat session skills", () => {
 
     it("is allowed while a turn is running, and leaves the turn's claim in place", async () => {
       const { id } = await createSession();
-      await setActiveStream(id, "strm_live", UNLIMITED_SCOPE, NO_SKILL_STATUS);
+      await setActiveStream(id, "strm_live", UNLIMITED_SCOPE, NO_SKILL_STATUS, NO_CHOICES);
       const res = await patchSkills(id, { pins: ["@acme/a"], skill_discovery: false });
       expect(res.status).toBe(200);
       const [row] = await db

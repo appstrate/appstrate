@@ -12,7 +12,8 @@
  *     writes a turn, `POST /api/orgs/:orgId/chat` (the conversational loop below):
  *     it stores the user entry, answers `202`, and the turn records its entries as
  *     they settle, streamed live on `GET /api/realtime/transcript`. The other
- *     writer, `persistNotice`, has no route — the `onRunStatusChange` event drives it.
+ *     writer, `persistNotices`, has no route: it tells a conversation the ended runs
+ *     no turn of that route could tell it (`run-wake.ts`).
  *     Auto-exposed over MCP through the `mcp` module's `invoke_operation`
  *     once documented in the OpenAPI spec — no dedicated MCP tool needed.
  *   - Full-page React UI exported from `@appstrate/module-chat/ui`
@@ -39,7 +40,9 @@ import { chatLoopbackStrategy } from "./loopback-auth.ts";
 import { buildChatPlatformDeps, type ChatPlatformDeps } from "./platform-services.ts";
 import { drainTurns } from "./inflight.ts";
 import { sweepStaleActiveStreams } from "./turn-claim.ts";
-import { reconcileChatRun } from "./run-reconcile.ts";
+import { launchingSession } from "./run-reconcile.ts";
+import { startWakes, stopWakes, wakeConversation } from "./run-wake.ts";
+import { chatWakeStrategy } from "./wake-auth.ts";
 import { logger } from "./logger.ts";
 import { warnIfDefaultChatConcurrency } from "./pi-chat/concurrency.ts";
 import { getChatEnv } from "./env.ts";
@@ -68,13 +71,11 @@ const chatModule: AppstrateModule = {
   async init(ctx: ModuleInitContext) {
     // Fail boot on a bad CHAT_* value rather than on the first chat turn.
     getChatEnv();
-    // Tables are centralized in the core schema — nothing to migrate. No
-    // workers: chat is request-driven. Capture the platform deps once: the
-    // rate limiter, the in-process dispatcher (re-enters the platform app for
-    // /api/models and the MCP hops —
-    // loopback fetch fallback inside; inference does NOT ride it, pi-ai opens a
-    // real socket to the llm-proxy at `CHAT_SELF_ORIGIN`), and the chat-model
-    // resolution + usage metering.
+    // Tables are centralized in the core schema — nothing to migrate.
+    // Capture the platform deps once: the rate limiter, the in-process dispatcher
+    // (re-enters the platform app for /api/models and the MCP hops — loopback fetch fallback
+    // inside; inference does NOT ride it, pi-ai opens a real socket to the llm-proxy at
+    // `CHAT_SELF_ORIGIN`), and the chat-model resolution + usage metering.
     deps = buildChatPlatformDeps(ctx);
     // No Redis → one replica: every `active_stream_id` still set belongs to a turn of the
     // process before this one. With Redis another replica may own a live turn: a stale
@@ -89,6 +90,7 @@ const chatModule: AppstrateModule = {
         logger.warn("chat: stale active stream sweep failed at boot", { err: String(err) });
       }
     }
+    startWakes(deps);
     // Chat now runs entirely in-process, so its concurrency cap is a capacity
     // decision an operator must make deliberately. Say so at boot.
     warnIfDefaultChatConcurrency();
@@ -122,9 +124,10 @@ const chatModule: AppstrateModule = {
 
   // Loopback bearer for the module's own inference calls — the proxy
   // surfaces are bearer-only (cookies refused), and this strategy is the
-  // only consumer of its token shape (see @appstrate/runner-pi/loopback-token).
+  // only consumer of its token shape (see @appstrate/runner-pi/loopback-token) — and the
+  // one a woken turn enters the chat route with (`wake-auth.ts`).
   authStrategies() {
-    return [chatLoopbackStrategy];
+    return [chatLoopbackStrategy, chatWakeStrategy];
   },
 
   openApiPaths() {
@@ -174,27 +177,11 @@ const chatModule: AppstrateModule = {
     conversationAccess: conversationReadable,
   },
 
-  // A run launched from a chat turn can outlive it. On every terminal transition,
-  // check whether the launching session is idle and, if so, tell it what the run
-  // produced — see `run-reconcile.ts` for the liveness rule and its trade-offs.
-  // Event errors are isolated by the loader; the catch is only here so a failure
-  // leaves a trace instead of vanishing.
   events: {
     onRunStatusChange: async (params) => {
-      if (params.status === "started") return;
-      try {
-        if (!deps) return;
-        await reconcileChatRun({
-          runId: params.runId,
-          orgId: params.orgId,
-          transcript: deps.transcript,
-        });
-      } catch (err) {
-        logger.warn("chat: orphaned-run reconciliation failed", {
-          runId: params.runId,
-          err: String(err),
-        });
-      }
+      if (params.status === "started" || !deps) return;
+      const sessionId = await launchingSession(params.orgId, params.runId);
+      if (sessionId) void wakeConversation(deps, { orgId: params.orgId, sessionId });
     },
   },
 
@@ -227,6 +214,7 @@ const chatModule: AppstrateModule = {
   // Graceful shutdown: await in-flight turns so a deploy/restart does not drop a
   // reply that was mid-generation (bounded — a wedged turn cannot block exit).
   async shutdown() {
+    stopWakes();
     const drained = await drainTurns();
     if (drained > 0) logger.info("chat: drained in-flight turns on shutdown", { count: drained });
   },

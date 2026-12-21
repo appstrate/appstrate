@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `POST /api/orgs/:orgId/chat` — a person's message, and the turn that answers it.
+ * `POST /api/orgs/:orgId/chat` — a person's message, and the turn that answers it. The chat calls
+ * it too, with a bearer no client can hold, to wake a conversation whose runs ended
+ * (`run-wake.ts`): that turn passes the same gates and answers the ended runs, not a message.
  *
  * The route admits the turn (model, admission gate, capacity, the conversation's claim), stores the
  * message as the turn's `user` entry, and answers `202` with the turn's id and the entry's
@@ -18,6 +20,7 @@
 import type { Context } from "hono";
 import { z } from "zod";
 import { invalidRequest, conflict, forbidden } from "@appstrate/core/api-errors";
+import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { parseFileUri } from "@appstrate/core/file-uri";
 import { ALL_SPACES, chatConversationPath } from "@appstrate/core/dashboard-addresses";
@@ -29,7 +32,7 @@ import {
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
-import type { ChatSkillStatusEntry } from "@appstrate/db/schema";
+import type { ChatSkillStatusEntry, ChatTurnChoices } from "@appstrate/db/schema";
 import type { UsageRejection } from "@appstrate/core/module";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import {
@@ -49,23 +52,40 @@ import { listModels, pickModel } from "./llm.ts";
 import { actingOrgRole, callerMcpOpener, dispatchFetch, platformMcpUrl } from "./platform-mcp.ts";
 import { platformMcpSurfaceKey } from "./pi-chat/mcp-surface-cache.ts";
 import { selfOrigin } from "./self.ts";
-import { runPiChat, type ChatTurnOutcome, type PiChatInput } from "./pi-chat/engine.ts";
+import {
+  runPiChat,
+  type ChatTurnOutcome,
+  type PiChatInput,
+  type TurnPrompt,
+} from "./pi-chat/engine.ts";
 import { acquirePiChatSlot, chatCapacityError } from "./pi-chat/concurrency.ts";
 import { callerGrants, turnPermissions, turnUsesDrafts } from "./turn-permissions.ts";
-import { buildSystemPrompt, buildCallerContextBlock, type ChatEnv } from "./prompt.ts";
+import {
+  buildSystemPrompt,
+  buildCallerContextBlock,
+  normalizeChatLocale,
+  type ChatEnv,
+} from "./prompt.ts";
 import { normalizePins, type ChatSkillSelection } from "./skills.ts";
 export type { ChatEnv } from "./prompt.ts";
 import { titleFirstTurn } from "./session-title.ts";
 import {
   ensureSession,
   fileSpaceId,
+  openSession,
   recordAnswer,
   storeUserEntry,
   titleFromText,
   touchSessionSpaces,
+  type TurnConversation,
 } from "./persistence.ts";
 import { registerStopController, unregisterStopController } from "./stop-registry.ts";
-import { setActiveStream, clearActiveStream, type TurnScope } from "./turn-claim.ts";
+import {
+  setActiveStream,
+  clearActiveStream,
+  type ClaimedChoices,
+  type TurnScope,
+} from "./turn-claim.ts";
 import {
   actingSpaces,
   conversationOrigin,
@@ -77,12 +97,14 @@ import { turnCapabilities } from "./capabilities.ts";
 import { mintTurnId, SESSION_ID_PATTERN } from "./session-id.ts";
 import { userEntryOf, type UserEntryBody } from "./user-entry.ts";
 import type { ChatTurnAccepted } from "./attachments.ts";
+import { openWokenTurn, USAGE_NOT_ALLOWED_TYPE, wakeConversation } from "./run-wake.ts";
+import { wokenSessionOf } from "./wake-auth.ts";
 
 function usageRejectionResponse(rejection: UsageRejection): Response {
   const status = rejection.status ?? 403;
   return new Response(
     JSON.stringify({
-      type: "https://docs.appstrate.dev/errors/usage-not-allowed",
+      type: USAGE_NOT_ALLOWED_TYPE,
       title: "Usage not allowed",
       status,
       detail: rejection.message,
@@ -167,21 +189,22 @@ async function conversationEntries(
  * holds the conversation.
  *
  * THE ORDER IS THE INVARIANT, not a preference. Chat persistence has a second
- * writer — `persistNotice`, driving the orphaned-run reconciliation — and the
+ * writer — `persistNotices`, telling a conversation its ended runs — and the
  * rule it obeys is "a turn owns its conversation from start to finalize",
  * evaluated as `noLiveTurn` (no marker, or a stale one) under the session row's
  * lock. Were the user message written before the claim, that predicate would be
- * TRUE while a turn was already under way: `onRunStatusChange` →
- * `reconcileChatRun` → `persistNotice` would take the lock, legitimately see
- * NULL, and commit a notice between this turn's user entry and its answer.
+ * TRUE while a turn was already under way: a run's end would take the lock,
+ * legitimately see NULL, and commit a notice between this turn's user entry and
+ * its answer.
  */
 export async function claimTurn(
   sessionId: string,
   streamId: string,
   scope: TurnScope,
   skillStatus: Readonly<Record<string, ChatSkillStatusEntry>>,
+  choices: ClaimedChoices,
 ): Promise<void> {
-  const claim = await setActiveStream(sessionId, streamId, scope, skillStatus);
+  const claim = await setActiveStream(sessionId, streamId, scope, skillStatus, choices);
   if (claim === "scope_changed") {
     throw conflict(
       "chat_turn_scope_changed",
@@ -194,6 +217,19 @@ export async function claimTurn(
       "A turn is already running in this conversation. Send the message again once it ends.",
     );
   }
+}
+
+/** What a send chose for its turn, as the conversation keeps it for the turns it wakes. */
+function sentChoices(c: Context<ChatEnv>, body: z.infer<typeof chatStreamSchema>): ChatTurnChoices {
+  const locale = c.req.header("X-Chat-Locale");
+  return {
+    modelId: c.req.header("X-Model-Id") ?? body.modelId,
+    generation: body.generation,
+    inlineRunsUseChatModel: body.inline_runs_use_chat_model,
+    contextAllSpaces: body.context_all_spaces,
+    ...(locale !== undefined && { locale: normalizeChatLocale(locale) }),
+    viewAs: c.req.header(VIEW_AS_HEADER),
+  };
 }
 
 /**
@@ -235,25 +271,32 @@ export async function handleChatStream(
   const personalSpaceId = reachable.find((space) => space.personal)?.id ?? null;
   const persona = c.get("viewAs");
   const orgRole = actingOrgRole(c);
-  const body = await readJsonBody(c, chatStreamSchema);
+  const readable = readableSpaceIds(reachable);
+  // A woken turn has no body: no message, and the choices of the conversation's last send.
+  const wokenId = wokenSessionOf(c.get("authExtra"));
+  const woken =
+    wokenId === undefined ? undefined : await openSession(wokenId, orgId, user.id, readable);
+  const viewAs = c.req.header(VIEW_AS_HEADER);
+  // The rights a woken turn runs with are those of the send whose choices it takes.
+  if (woken && woken.turnChoices?.viewAs !== viewAs) {
+    throw conflict("chat_turn_scope_changed", "The conversation's role preview changed.");
+  }
+  const sent = woken ? undefined : await readJsonBody(c, chatStreamSchema);
+  const body: Partial<z.infer<typeof chatStreamSchema>> = sent ?? { id: wokenId };
+  const choices = sent ? sentChoices(c, sent) : (woken?.turnChoices ?? {});
   const message = body.message;
   const asksOrigin = body.spaceId !== undefined || body.restricted === true;
   const originRequest = asksOrigin ? () => conversationOrigin(reachable, body) : undefined;
-  const chatSessionId = body.id;
+  const chatSessionId = body.id!;
   const turnStart = Date.now();
 
   const bodySkills: Partial<ChatSkillSelection> = {
     ...(body.pins !== undefined && { pinnedSkills: body.pins }),
     ...(body.skill_discovery !== undefined && { skillDiscovery: body.skill_discovery }),
   };
-  const conversation = ensureSession(
-    chatSessionId,
-    orgId,
-    user.id,
-    readableSpaceIds(reachable),
-    bodySkills,
-    originRequest,
-  );
+  const conversation: Promise<TurnConversation> = woken
+    ? Promise.resolve(woken)
+    : ensureSession(chatSessionId, orgId, user.id, readable, bodySkills, originRequest);
   // The conversation as stored before the claim: read for the skills its messages cite, which the
   // caller context needs before the turn can be claimed, and kept as the head of the history the
   // turn replays. The transcript is append-only, so only the entries stored since are read after
@@ -270,7 +313,7 @@ export async function handleChatStream(
           : [],
       ),
       // The typed text: a directive read as `/label` cites nothing.
-      ...message.parts.flatMap((part) =>
+      ...(message?.parts ?? []).flatMap((part) =>
         part.type === "text" && typeof part.text === "string" ? [part.text] : [],
       ),
     ]),
@@ -287,8 +330,6 @@ export async function handleChatStream(
     Authorization: `Bearer ${mintInferenceAuth()}`,
     "X-Org-Id": orgId,
   };
-  const modelId = c.req.header("X-Model-Id") ?? body.modelId;
-
   const turn = conversation.then((conv) => {
     // The origin space, while the caller can still act there.
     const originSpace = acting.find((space) => space.id === conv.spaceId);
@@ -336,7 +377,7 @@ export async function handleChatStream(
     const engaged = new Set(priority.filter((id) => id !== null));
     // Priority order, which the read is capped on: origin, personal, touched, then the rest.
     const detailSpaces = orderDetailSpaces(
-      body.context_all_spaces === true ? spaces : spaces.filter((space) => engaged.has(space.id)),
+      choices.contextAllSpaces === true ? spaces : spaces.filter((space) => engaged.has(space.id)),
       priority,
     );
     return {
@@ -401,8 +442,8 @@ export async function handleChatStream(
           restricted,
           conversation,
           user,
-          // UI language forwarded by the client; validated/defaulted in the builder.
-          locale: c.req.header("X-Chat-Locale"),
+          // UI language forwarded by the client; defaulted in the builder.
+          locale: choices.locale,
           capabilities,
           permissions,
           skills,
@@ -424,11 +465,11 @@ export async function handleChatStream(
     await Promise.all([listModels(origin, inferenceHeaders, platformFetch), turn]);
   let chosen;
   try {
-    chosen = pickModel(models, modelId);
+    chosen = pickModel(models, choices.modelId);
   } catch (error) {
     logger.info("chat turn refused: no usable model", {
       orgId,
-      requested: modelId ?? null,
+      requested: choices.modelId ?? null,
       reason: error instanceof Error ? error.message : String(error),
     });
     throw error;
@@ -437,7 +478,7 @@ export async function handleChatStream(
   try {
     generationSettings = resolveModelGenerationSettings({
       capabilities: chosen.generation,
-      override: body.generation,
+      override: choices.generation,
     });
   } catch (error) {
     if (error instanceof ModelGenerationError) throw invalidRequest(error.message);
@@ -477,7 +518,7 @@ ${contextBlock}`;
   const credentialMode = subscription.subscription ? "oauth2" : "api-key";
 
   // Before the claim: a launch the server refuses leaves the conversation as it was.
-  const launch = await resolveAgentLaunch(message.parts, openCaller);
+  const launch = await resolveAgentLaunch(message?.parts ?? [], openCaller);
 
   const resolution = resolvePiChatModelBinding({
     model: chosen,
@@ -495,7 +536,7 @@ ${contextBlock}`;
   if (resolution.status !== "ready") {
     throw invalidRequest(`Model family "${chosen.apiShape}" is not supported by the chat.`);
   }
-  const slot = acquirePiChatSlot();
+  const slot = acquirePiChatSlot({ woken: woken !== undefined });
   if (!slot) throw chatCapacityError();
   const modelBinding = resolution.binding;
   const subscriptionCredentialId =
@@ -510,7 +551,13 @@ ${contextBlock}`;
   const turnId = mintTurnId();
   const claimStart = Date.now();
   try {
-    await claimTurn(chatSessionId, turnId, scope, skillStatus);
+    await claimTurn(
+      chatSessionId,
+      turnId,
+      scope,
+      skillStatus,
+      woken ? { read: woken.turnChoices } : { sent: choices },
+    );
   } catch (err) {
     slot.release();
     throw err;
@@ -521,8 +568,8 @@ ${contextBlock}`;
     await clearActiveStream(chatSessionId, turnId).catch(() => {});
   };
 
-  let userEntry: Awaited<ReturnType<typeof userEntryOf>>;
-  let userPosition: number;
+  let prompt: TurnPrompt;
+  let uploads: ChatTurnAccepted["uploads"] = [];
   let history: TranscriptEntry[];
   try {
     // The claim holds the conversation: the previous turn has stored its last entry, and the next
@@ -552,31 +599,57 @@ ${contextBlock}`;
         recordedDetails,
       );
     }
-    userEntry = await userEntryOf(message, launch, (uri) =>
-      deps.resolveChatAttachment({
+    if (message) {
+      const userEntry = await userEntryOf(message, launch, (uri) =>
+        deps.resolveChatAttachment({
+          orgId,
+          userId: user.id,
+          chatSessionId,
+          uri,
+          spaces: attachmentSpaces,
+          personalSpaceId,
+          beforeResolve: organization.touch,
+        }),
+      );
+      if (userEntry.entry.parts.length === 0) {
+        throw invalidRequest("The message carries nothing to send.", "message");
+      }
+      // The model reads the entry as the store keeps it, now and on every later turn.
+      const entry = boundTranscriptEntry(
+        userEntry.entry,
+        TRANSCRIPT_PART_BYTE_LIMIT,
+      ) as UserEntryBody;
+      const position = await storeUserEntry(deps.transcript, {
         orgId,
-        userId: user.id,
-        chatSessionId,
-        uri,
-        spaces: attachmentSpaces,
-        personalSpaceId,
-        beforeResolve: organization.touch,
-      }),
-    );
-    if (userEntry.entry.parts.length === 0) {
-      throw invalidRequest("The message carries nothing to send.", "message");
+        sessionId: chatSessionId,
+        turnId,
+        entry,
+      });
+      prompt = { ...entry, id: String(position), turn_id: turnId };
+      uploads = userEntry.uploads;
+    } else {
+      prompt = await openWokenTurn({
+        transcript: deps.transcript,
+        conversation: { orgId, sessionId: chatSessionId },
+        turnId,
+        history,
+        client: {
+          origin,
+          fetch: platformFetch,
+          headers: {
+            Authorization: c.req.header("Authorization")!,
+            "X-Org-Id": orgId,
+            ...(viewAs !== undefined && { [VIEW_AS_HEADER]: viewAs }),
+          },
+        },
+      });
+      const told = history.at(-1);
+      history.push(
+        ...(
+          await conversationEntries(deps, orgId, chatSessionId, told ? Number(told.id) : undefined)
+        ).filter((entry) => Number(entry.id) < Number(prompt.id)),
+      );
     }
-    // The model reads the entry as the store keeps it, now and on every later turn.
-    userEntry = {
-      ...userEntry,
-      entry: boundTranscriptEntry(userEntry.entry, TRANSCRIPT_PART_BYTE_LIMIT) as UserEntryBody,
-    };
-    userPosition = await storeUserEntry(deps.transcript, {
-      orgId,
-      sessionId: chatSessionId,
-      turnId,
-      entry: userEntry.entry,
-    });
   } catch (err) {
     await abandonClaim();
     throw err;
@@ -594,7 +667,9 @@ ${contextBlock}`;
   const generation = new AbortController();
   registerStopController(turnId, generation);
 
-  const firstTurn = !history.some((entry) => entry.kind === "message" && entry.role === "user");
+  const firstTurn =
+    message !== undefined &&
+    !history.some((entry) => entry.kind === "message" && entry.role === "user");
   const mcpToken = mintMcpLoopbackToken(
     {
       userId: user.id,
@@ -618,7 +693,8 @@ ${contextBlock}`;
     logger.warn("chat turn live channel unavailable", { chatSessionId, err: String(err) });
     return undefined;
   });
-  let lastPosition = userPosition;
+  const promptPosition = Number(prompt.id);
+  let lastPosition = promptPosition;
   const sink = {
     async append(entry: TranscriptEntryBody): Promise<number> {
       const [position] = await deps.transcript.append(orgId, { chatSessionId, turnId }, [entry]);
@@ -627,7 +703,6 @@ ${contextBlock}`;
     },
     ...(live ? { live } : {}),
   };
-  const prompt = { ...userEntry.entry, id: String(userPosition), turn_id: turnId };
 
   // The turn ends when its entries are stored: the conversation is free from then on, the title
   // (a model call of its own) follows off the turn's path.
@@ -671,11 +746,11 @@ ${contextBlock}`;
           organization,
           fetch: platformFetch,
           surfaceKey: platformMcpSurfaceKey(mcpUrl, permissions, spaces),
-          ...(body.inline_runs_use_chat_model === true
+          ...(choices.inlineRunsUseChatModel === true
             ? {
                 inlineRunModel: {
                   modelId: chosen.id,
-                  ...(body.generation && { generation: body.generation }),
+                  ...(choices.generation && { generation: choices.generation }),
                 },
               }
             : {}),
@@ -685,7 +760,7 @@ ${contextBlock}`;
       }),
     )
     .then(async (outcome) => {
-      if (lastPosition > userPosition) await recordAnswer(chatSessionId, lastPosition);
+      if (lastPosition > promptPosition) await recordAnswer(chatSessionId, lastPosition);
       return outcome;
     })
     .catch((err: unknown) => {
@@ -697,16 +772,23 @@ ${contextBlock}`;
       slot.release();
       unregisterStopController(turnId);
       await clearActiveStream(chatSessionId, turnId).catch(() => {});
+      // The runs that ended meanwhile. A person who stopped the turn gets no other at once.
+      void wakeConversation(
+        deps,
+        { orgId, sessionId: chatSessionId },
+        { noticesOnly: generation.signal.aborted },
+      );
     });
   const running = turnEnded
     .then(async (outcome) => {
-      if (!firstTurn || !outcome) return;
+      if (!firstTurn || !outcome || prompt.kind !== "message") return;
+      const userText = userEntryTitleText(prompt.parts);
       await generateTitle({
         sessionId: chatSessionId,
         orgId,
         userId: user.id,
-        derived: titleFromText(userEntryTitleText(userEntry.entry.parts)),
-        userText: userEntryTitleText(userEntry.entry.parts),
+        derived: titleFromText(userText),
+        userText,
         answerText: outcome.answerText,
         binding: modelBinding,
         presetId: chosen.id,
@@ -721,8 +803,8 @@ ${contextBlock}`;
 
   const accepted: ChatTurnAccepted = {
     turn_id: turnId,
-    user_entry_id: String(userPosition),
-    uploads: userEntry.uploads,
+    user_entry_id: prompt.id,
+    uploads,
   };
   return c.json(accepted, 202);
 }

@@ -25,9 +25,8 @@ import type { ChatPlatformDeps } from "./platform-services.ts";
  * names its `space_id`; the turn's bearer allowlists the spaces it may name — a limited
  * conversation's origin alone), tagged `?renders_cards=true`.
  *
- * The tag tells the server this client renders connect offers and run cards itself and resumes an
- * unfinished run on a later turn, so its instructions say so; the tools are the same as any
- * client's.
+ * The tag tells the server this client renders connect offers and run cards itself and is told when
+ * a run it launched ends, so its instructions say so; the tools are the same as any client's.
  */
 export function platformMcpUrl(origin: string, orgId: string): string {
   return `${origin}/api/mcp/o/${encodeURIComponent(orgId)}?renders_cards=true`;

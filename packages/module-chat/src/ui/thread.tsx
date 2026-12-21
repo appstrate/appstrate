@@ -37,7 +37,9 @@ import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 import { ChatReply } from "./chat-reply.tsx";
+import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata";
 import { parseResume, rawResumeOf } from "./resume-metadata.ts";
+import { resumeOf } from "./chat-route.ts";
 import { ActivityLabel, ActivityLine } from "@appstrate/ui/transcript/activity-line";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import {
@@ -51,7 +53,7 @@ import {
   stagedImagePreviewUrl,
   subscribeResolvedUploads,
 } from "./upload.ts";
-import { actsIn, useChatHost, useChatTransport } from "./runtime-context.ts";
+import { actsIn, useChatHost, useChatTransport, type ChatTranslate } from "./runtime-context.ts";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
 import { sentenceWithName } from "./sentence-with-name.tsx";
 import { providedByMembers, turnErrorState } from "./turn-error-state.ts";
@@ -99,17 +101,13 @@ import {
 } from "./phone-text.ts";
 import {
   canQueueDraft,
-  flushDecision,
-  joinQueued,
+  draftInQueue,
   type MessageQueue,
+  type QueuedMessage,
   type QueueSnapshot,
 } from "./message-queue.ts";
-import {
-  agentPromptOf,
-  precedingUserMessage,
-  retryContent,
-  hasBubbleContent,
-} from "./agent-prompt-part.ts";
+import { sendQueued, useQueueFlush } from "./use-queue-flush.ts";
+import { agentOfTurn, retryContent, hasBubbleContent } from "./agent-prompt-part.ts";
 import { refusedTurnIdOf } from "./chat-thread.ts";
 import { useResendTurn } from "./turn-retry.ts";
 import { DirectiveText } from "./directive-chip.tsx";
@@ -504,34 +502,25 @@ function DraftContextNotice({ crosses }: { crosses: boolean }) {
   );
 }
 
-/** Sends everything queued as ONE user message, then empties the queue. */
-function sendQueued(aui: ReturnType<typeof useAui>, queue: MessageQueue) {
-  const text = joinQueued(queue.getSnapshot().items);
-  queue.clear();
-  aui.thread().append({ content: [{ type: "text", text }] });
-}
-
-/**
- * Sends the queue when a turn ends (error included). A turn the user stopped
- * keeps its queue: the composer offers a manual send instead. Lives in `Thread`,
- * which outlives both composers (welcome and footer).
- */
-function useQueueFlush(queue: MessageQueue) {
-  const aui = useAui();
-  const running = useAuiState((s) => s.thread.isRunning);
-  const wasRunning = React.useRef(false);
-  React.useEffect(() => {
-    const decision = flushDecision({
-      wasRunning: wasRunning.current,
-      running,
-      snapshot: queue.getSnapshot(),
-    });
-    const ended = wasRunning.current && !running;
-    wasRunning.current = running;
-    if (decision === "send") sendQueued(aui, queue);
-    // A Stop only holds the queue for the turn it stopped.
-    else if (ended) queue.releaseStop();
-  }, [running, aui, queue]);
+/** What the queue shows of a message: its text, its files' names, or the connection it reports. */
+function QueuedLabel({ item: { text, append } }: { item: QueuedMessage }) {
+  const { t } = useChatHost();
+  const resume = append && resumeOf(append);
+  const files = (append?.attachments ?? []).map((file) => file.name).join(", ");
+  return (
+    <span
+      className="min-w-0 flex-1 truncate"
+      title={resume ? undefined : `${readableDirectives(text)} ${files}`.trim()}
+    >
+      {resume ? (
+        sentenceWithName(t, "connect.resumed", resumedName(resume, t))
+      ) : (
+        <>
+          <DirectiveText text={text} /> {files}
+        </>
+      )}
+    </span>
+  );
 }
 
 /** The queued messages, as a compact list at the top of the composer card. */
@@ -573,19 +562,18 @@ function QueuedMessages({
         )}
       </div>
       <ul className="flex flex-col gap-0.5">
-        {items.map((text, index) => (
-          // Texts may repeat and the list only ever shrinks or appends: the index is the identity.
+        {items.map((item, index) => (
+          // Texts may repeat and a row holds no state: the index is the identity.
           <li key={index} className="text-muted-foreground flex items-center gap-1 text-xs">
-            <span className="min-w-0 flex-1 truncate" title={readableDirectives(text)}>
-              <DirectiveText text={text} />
-            </span>
+            <QueuedLabel item={item} />
             <IconButton
               label={t("composer.queue.edit")}
               className="desktop-pointer:size-6"
-              disabled={!composerEmpty}
+              // The composer would take its text alone.
+              disabled={!composerEmpty || item.append !== undefined}
               onClick={() => {
                 queue.remove(index);
-                onEdit(text);
+                onEdit(item.text);
               }}
             >
               <PencilIcon />
@@ -641,10 +629,10 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
   const draft = useAuiState((s) => s.composer.text);
   // The turn carries the limit and its files go to its spaces: none leaves before the change lands.
   const limitPending = useConversationScope().pending;
-  // Only text is queued: attachments stay in the composer until the next real send.
+  // Only text is added to the queue: attachments stay in the composer until the next real send.
   const queued = React.useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot);
   // While a turn runs the draft joins the queue, which is sent as one message: it is counted whole.
-  const message = running ? joinQueued([...queued.items, draft]) : draft;
+  const message = running ? draftInQueue(queued.items, draft) : draft;
   const conversationSkills = useConversationSkillsContext()?.skills ?? null;
   const draftSkills = useDraftSkillsOf(conversationSkills, message);
   // What the message names must be sendable: one agent.
@@ -766,6 +754,9 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
   );
 }
 
+const resumedName = (resume: AppstrateResumeMetadata, t: ChatTranslate) =>
+  resume.name || resume.packageId?.split("/").pop() || t("connect.integrationName");
+
 // ─── User message (bubble only — no edit/branch on a single-path thread) ─────
 
 /** Module-level: assistant-ui memoizes each part on these members' identity. */
@@ -791,11 +782,7 @@ export function UserMessage() {
       <MessagePrimitive.Root className="flex w-full max-w-(--thread-max-width) justify-end">
         <ActivityLine lead={<IntegrationIcon src={resume.icon} className="size-4" />}>
           <ActivityLabel className="text-foreground">
-            {sentenceWithName(
-              t,
-              "connect.resumed",
-              resume.name || resume.packageId?.split("/").pop() || t("connect.integrationName"),
-            )}
+            {sentenceWithName(t, "connect.resumed", resumedName(resume, t))}
           </ActivityLabel>
           <CheckIcon aria-hidden className="text-primary size-3.5 shrink-0" />
         </ActivityLine>
@@ -909,11 +896,7 @@ export function MessageError() {
                     }
                     // The retry names the agent the failed turn launched, or the launch is lost.
                     // Read at the click: a selector on the thread would run on every chunk.
-                    const asked = precedingUserMessage(
-                      aui.thread().getState().messages,
-                      message.id,
-                    );
-                    const agent = asked ? agentPromptOf(asked) : null;
+                    const agent = agentOfTurn(aui.thread().getState().messages, message);
                     aui.thread().append({
                       role: "user",
                       content: retryContent(t("turn.retryPrompt"), agent),

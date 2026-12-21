@@ -54,6 +54,7 @@ import {
   INLINE_MANIFEST_RULE,
   START_RUN_MAX_MS,
   START_RUN_RESUME_INSTRUCTION,
+  takeStartRunWait,
   type StartRunFile,
   type StartRunLaunch,
 } from "@appstrate/core/start-run-client";
@@ -1801,7 +1802,12 @@ const RUN_LAUNCH_WARNING_PHRASE =
   "the run started, but no integration it declares gives it a workspace, so that skill's " +
   "scripts cannot run";
 
-/** The resume instruction for a caller with time to wait (not the chat). */
+/** What a `done:false` result asks of the chat, whose conversation the run's end resumes. */
+export const START_RUN_CHAT_RESUME =
+  "The run goes on without you: never launch it again, never poll it with `getRun`. When it ends, " +
+  "its result is given to you in a new turn of this conversation.";
+
+/** The same for any other caller, which nothing tells that the run ended. */
 export const START_RUN_LONG_POLL_RESUME = `${START_RUN_RESUME_INSTRUCTION} \`query: { wait: true }\` holds that read until the run ends.`;
 
 /** At most one log notification per period; a line arriving within it waits, replaced by any newer one. */
@@ -1988,6 +1994,7 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
   // The route is the gate; this only decides what the model is told.
   // Inline-only descriptor spans are absent, not contradicted, for a caller
   // who cannot launch one.
+  const chat = ctx.chatCaller !== undefined;
   const descriptor: Tool = {
     name: "start_run",
     description:
@@ -1996,12 +2003,10 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
         ? 'an agent run (`kind:"agent"`, by `scope`/`name`) or an inline run (`kind:"inline"`, ' +
           "by `manifest`+`prompt`)"
         : 'a run of an existing agent (`kind:"agent"`, by `scope`/`name`)') +
-      ", exposes the created run to chat for live progress, then waits for it within this " +
-      "call" +
-      (ctx.chatCaller === undefined
-        ? ` (${START_RUN_DEFAULT_WAIT_SECONDS} s unless \`wait\` says otherwise; \`wait: 0\` ` +
-          "returns right after the launch, for long or parallel work)"
-        : "") +
+      ", then waits for it within this call (" +
+      (chat ? "as long as your turn allows" : `${START_RUN_DEFAULT_WAIT_SECONDS} s`) +
+      " unless `wait` says otherwise; `wait: 0` returns right after the launch, for long or " +
+      "parallel work)" +
       " and returns " +
       "`{ id, packageId, status, done:true, result?, error?, warnings, files?" +
       (ctx.orgSpaces ? ", space" : "") +
@@ -2013,7 +2018,7 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
       "`integration_unbound` alone: a pin or override bound none): " +
       `${SERVED_WITHOUT_CONNECTION_DISTINCTION}; and ` +
       `${RUN_LAUNCH_WARNING_PHRASE}. If its wait ends first, it ` +
-      `returns \`done:false\` with the run \`id\`. ${START_RUN_RESUME_INSTRUCTION} ` +
+      `returns \`done:false\` with the run \`id\`. ${chat ? START_RUN_CHAT_RESUME : START_RUN_RESUME_INSTRUCTION} ` +
       "After `done:true`, do NOT call `getRun` to wait; the run is over. " +
       "File deliverables: every file the run publishes, with its `publish_file` tool or, with a " +
       "workspace, by writing it under `outputs/`, is returned here as a `resource_link`" +
@@ -2077,11 +2082,14 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
           minimum: 0,
           description:
             "Seconds this call waits for the run to end, launch included: " +
-            `${START_RUN_DEFAULT_WAIT_SECONDS} when omitted, at most ` +
-            `${START_RUN_MAX_WAIT_SECONDS} (a larger value is clamped to it); \`0\` returns ` +
-            "right after the launch. Set it only when you know your client keeps a tool call " +
-            "open longer than the default. When the wait ends first, the call returns " +
-            "`done:false` and the run goes on.",
+            (chat
+              ? "as long as your turn allows when omitted, and never longer; `0` returns right " +
+                "after the launch. "
+              : `${START_RUN_DEFAULT_WAIT_SECONDS} when omitted, at most ` +
+                `${START_RUN_MAX_WAIT_SECONDS} (a larger value is clamped to it); \`0\` returns ` +
+                "right after the launch. Set it only when you know your client keeps a tool call " +
+                "open longer than the default. ") +
+            "When the wait ends first, the call returns `done:false` and the run goes on.",
         },
         connection_overrides: {
           type: "object",
@@ -2144,26 +2152,19 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
       });
     }
 
-    // `wait` is this tool's own argument; the launch reads every other one.
-    const { wait, ...launchArgs } = args;
-    const waitSeconds =
-      wait === undefined
-        ? START_RUN_DEFAULT_WAIT_SECONDS
-        : typeof wait === "number" && Number.isInteger(wait) && wait >= 0
-          ? Math.min(wait, START_RUN_MAX_WAIT_SECONDS)
-          : null;
-    if (waitSeconds === null) {
+    const call = takeStartRunWait(args);
+    if (!call.ok) {
       emit(ctx, {
         tool: "start_run",
         durationMs: performance.now() - start,
         outcome: "rejected",
       });
-      return refusalResult({
-        code: "invalid_argument",
-        error: "`wait` must be a non-negative integer number of seconds.",
-        arguments: ["wait"],
-      });
+      return jsonResult(call.step.payload, true);
     }
+    const waitSeconds = Math.min(
+      call.waitSeconds ?? START_RUN_DEFAULT_WAIT_SECONDS,
+      START_RUN_MAX_WAIT_SECONDS,
+    );
 
     // Trusted in-process dispatch: forward the caller's auth + the self-dispatch
     // marker (same as invoke_operation), and route the launch and poll fetches
@@ -2176,7 +2177,7 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
       return ctx.dispatch(request);
     }) as typeof fetch;
 
-    const launched = await launchStartRun(launchArgs, {
+    const launched = await launchStartRun(call.args, {
       origin: ctx.origin,
       headers: forwarded,
       fetch: dispatchFetch,

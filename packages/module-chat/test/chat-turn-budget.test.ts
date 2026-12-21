@@ -4,212 +4,102 @@
  * Turn-budget propagation (A1) and budget visibility (A5).
  *
  * Companion to `pi-chat-turn-control.test.ts`: that file covers what ENDS a turn,
- * this one covers what a turn is allowed to START — the single budget helper both
- * engines share, the refusal of a launch that cannot finish, and the budget the
- * model is shown on every step.
+ * this one covers how long a run launched inside one is waited for, and the budget
+ * the model is shown on every step.
  */
 
 import { describe, expect, it } from "bun:test";
 import {
   CHAT_MAX_STEPS,
-  CHAT_MIN_RUN_BUDGET_MS,
   CHAT_TURN_DEADLINE_MS,
   CHAT_TURN_SAFETY_MARGIN_MS,
-  computeTurnRunBudget,
   formatTurnBudgetNote,
 } from "@appstrate/core/chat-turn-metadata";
 import type { StartRunStep } from "@appstrate/core/start-run-client";
-import {
-  decideStartRunBudget,
-  startRunStepsWithinTurnBudget,
-  type BudgetLogger,
-} from "../src/run-budget.ts";
+import { startRunStepsWithinTurnBudget } from "../src/run-budget.ts";
 import { withTurnBudgetNote } from "../src/pi-chat/mcp-tools.ts";
 
 const NOW = 1_800_000_000_000;
 
-/** Capturing logger — dependency injection, never `mock.module()`. */
-function captureLogger() {
-  const warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
-  const log: BudgetLogger = {
-    warn: (message, fields) => warnings.push({ message, ...(fields ? { fields } : {}) }),
-  };
-  return { log, warnings };
-}
-
-describe("computeTurnRunBudget", () => {
-  it("hands a child call the remaining turn time minus the closing-step reserve", () => {
-    const budget = computeTurnRunBudget(NOW + CHAT_TURN_DEADLINE_MS, NOW);
-    expect(budget.remainingMs).toBe(CHAT_TURN_DEADLINE_MS);
-    expect(budget.maxMs).toBe(CHAT_TURN_DEADLINE_MS - CHAT_TURN_SAFETY_MARGIN_MS);
-    expect(budget.launchable).toBe(true);
-  });
-
-  it("refuses below the launch floor", () => {
-    // One millisecond under the floor, once the reserve is taken out.
-    const budget = computeTurnRunBudget(
-      NOW + CHAT_MIN_RUN_BUDGET_MS + CHAT_TURN_SAFETY_MARGIN_MS - 1,
-      NOW,
-    );
-    expect(budget.launchable).toBe(false);
-    // Exactly at the floor it launches — the boundary is inclusive.
-    expect(
-      computeTurnRunBudget(NOW + CHAT_MIN_RUN_BUDGET_MS + CHAT_TURN_SAFETY_MARGIN_MS, NOW)
-        .launchable,
-    ).toBe(true);
-  });
-
-  it("clamps a deadline already in the past (never negative)", () => {
-    const budget = computeTurnRunBudget(NOW - 60_000, NOW);
-    expect(budget).toEqual({ remainingMs: 0, maxMs: 0, launchable: false });
-  });
-});
-
-describe("decideStartRunBudget", () => {
-  it("grants the derived budget on an ample turn, silently", () => {
-    const { log, warnings } = captureLogger();
-    const decision = decideStartRunBudget(
-      { turnDeadlineAt: NOW + CHAT_TURN_DEADLINE_MS, now: () => NOW },
-      log,
-    );
-    expect(decision).toEqual({
-      launch: true,
-      maxMs: CHAT_TURN_DEADLINE_MS - CHAT_TURN_SAFETY_MARGIN_MS,
-    });
-    expect(warnings).toEqual([]);
-  });
-
-  it("grants a tight — but still launchable — budget just as silently", () => {
-    // Past the floor there is one outcome and no middle tier: only a REFUSAL
-    // warns. Two minutes of run budget used to trip a "thin budget" warn.
-    const { log, warnings } = captureLogger();
-    const decision = decideStartRunBudget(
-      {
-        turnDeadlineAt: NOW + 2 * 60_000 + CHAT_TURN_SAFETY_MARGIN_MS,
-        chatSessionId: "chs_1",
-        now: () => NOW,
-      },
-      log,
-    );
-    expect(decision).toEqual({ launch: true, maxMs: 2 * 60_000 });
-    expect(warnings).toEqual([]);
-  });
-
-  it("refuses below the floor with an actionable, non-error payload", () => {
-    const { log, warnings } = captureLogger();
-    // The audited incident: 22 s left on the turn.
-    const decision = decideStartRunBudget({ turnDeadlineAt: NOW + 22_000, now: () => NOW }, log);
-    expect(decision.launch).toBe(false);
-    if (decision.launch) throw new Error("unreachable");
-    expect(decision.payload).toMatchObject({
-      launched: false,
-      reason: "insufficient_turn_budget",
-      remaining_ms: 22_000,
-      run_budget_ms: 0,
-      min_run_budget_ms: CHAT_MIN_RUN_BUDGET_MS,
-    });
-    // Not a failure: nothing that reads like one.
-    expect(decision.payload).not.toHaveProperty("error");
-    const message = String(decision.payload.message);
-    expect(message).toContain("next turn");
-    // The prose must agree with the structured fields AND with the budget note:
-    // it states the turn's real remainder (22s — NOT the post-reserve 0s) and
-    // quotes the threshold the gate applies (2m15s — NOT the bare 1m30s floor).
-    // Both were wrong here while `formatTurnBudgetNote` was already right, which
-    // is why the arithmetic now lives in ONE exported constant.
-    expect(message).toContain("22s left");
-    expect(message).toContain("2m15s");
-    expect(message).not.toMatch(/0s of|only 0s/);
-    expect(warnings[0]?.message).toContain("insufficient turn budget");
-  });
-});
-
 describe("startRunStepsWithinTurnBudget", () => {
-  const clientOpts = {
-    origin: "https://test.local",
-    headers: {},
-    fetch: (async () => {
-      throw new Error("must not reach the platform");
-    }) as unknown as typeof fetch,
-  };
+  const LAUNCH = { kind: "agent", scope: "@acme", name: "writer" };
 
-  it("passes the derived maxMs down to the run client", async () => {
-    const seen: Array<number | undefined> = [];
+  /** The wait and the arguments the run client is given for a call made with `leftMs` to go. */
+  async function handedDown(args: Record<string, unknown>, leftMs: number) {
+    const seen: { args: unknown; maxMs: number | undefined }[] = [];
     async function* fakeSteps(
-      _args: unknown,
+      given: unknown,
       opts: { maxMs?: number },
     ): AsyncGenerator<StartRunStep> {
-      seen.push(opts.maxMs);
-      yield { payload: { id: "run_1", done: true } };
+      seen.push({ args: given, maxMs: opts.maxMs });
+      yield { payload: { id: "run_1" } };
     }
-
     const steps: StartRunStep[] = [];
     for await (const step of startRunStepsWithinTurnBudget(
-      { kind: "agent", scope: "@acme", name: "writer" },
-      {
-        ...clientOpts,
-        budget: { turnDeadlineAt: NOW + CHAT_TURN_DEADLINE_MS, now: () => NOW },
-      },
-      fakeSteps as never,
-    )) {
-      steps.push(step);
-    }
-
-    expect(seen).toEqual([CHAT_TURN_DEADLINE_MS - CHAT_TURN_SAFETY_MARGIN_MS]);
-    expect(steps).toEqual([{ payload: { id: "run_1", done: true } }]);
-  });
-
-  it("never reaches the run client — nor the network — when the budget is spent", async () => {
-    let called = false;
-    async function* fakeSteps(): AsyncGenerator<StartRunStep> {
-      called = true;
-      yield { payload: {} };
-    }
-
-    const steps: StartRunStep[] = [];
-    for await (const step of startRunStepsWithinTurnBudget(
-      { kind: "agent", scope: "@acme", name: "writer" },
-      {
-        ...clientOpts,
-        budget: { turnDeadlineAt: NOW + 22_000, now: () => NOW },
-      },
-      fakeSteps as never,
-    )) {
-      steps.push(step);
-    }
-
-    // No launch call at all → no `runs` row, no cost, no orphaned output.
-    expect(called).toBe(false);
-    expect(steps).toHaveLength(1);
-    expect(steps[0]?.isError).toBeUndefined();
-    expect(steps[0]?.payload).toMatchObject({
-      launched: false,
-      reason: "insufficient_turn_budget",
-    });
-  });
-
-  it("refuses through the REAL run client too (fetch is never invoked)", async () => {
-    const calls: string[] = [];
-    const fetchImpl: typeof fetch = async (input) => {
-      calls.push(String(input));
-      throw new Error("must not reach the platform");
-    };
-
-    const steps: StartRunStep[] = [];
-    for await (const step of startRunStepsWithinTurnBudget(
-      { kind: "agent", scope: "@acme", name: "writer" },
+      args,
       {
         origin: "https://test.local",
         headers: {},
-        fetch: fetchImpl,
-        budget: { turnDeadlineAt: NOW + 1_000, now: () => NOW },
+        fetch,
+        budget: { turnDeadlineAt: NOW + leftMs, now: () => NOW },
+      },
+      fakeSteps as never,
+    )) {
+      steps.push(step);
+    }
+    return { seen, steps };
+  }
+
+  it("waits what the turn has left, less the closing reply's reserve", async () => {
+    const { seen } = await handedDown(LAUNCH, CHAT_TURN_DEADLINE_MS);
+    expect(seen).toEqual([
+      { args: LAUNCH, maxMs: CHAT_TURN_DEADLINE_MS - CHAT_TURN_SAFETY_MARGIN_MS },
+    ]);
+  });
+
+  it("waits what the model asked for, never past the turn", async () => {
+    const waits = async (wait: number) => (await handedDown({ ...LAUNCH, wait }, 120_000)).seen[0];
+    expect(await waits(0)).toEqual({ args: LAUNCH, maxMs: 0 });
+    expect(await waits(30)).toEqual({ args: LAUNCH, maxMs: 30_000 });
+    expect(await waits(3_600)).toEqual({
+      args: LAUNCH,
+      maxMs: 120_000 - CHAT_TURN_SAFETY_MARGIN_MS,
+    });
+  });
+
+  it("launches with no time left to wait: the run's end resumes the conversation", async () => {
+    expect((await handedDown(LAUNCH, 22_000)).seen).toEqual([{ args: LAUNCH, maxMs: 0 }]);
+  });
+
+  it("refuses a `wait` that is no number of seconds, before any launch", async () => {
+    for (const wait of [-1, 1.5, "0", null]) {
+      const { seen, steps } = await handedDown({ ...LAUNCH, wait }, CHAT_TURN_DEADLINE_MS);
+      expect(seen).toEqual([]);
+      expect(steps).toMatchObject([
+        { isError: true, payload: { code: "invalid_argument", arguments: ["wait"] } },
+      ]);
+    }
+  });
+
+  it("returns right after the launch with `wait: 0`, without reading the run", async () => {
+    const calls: string[] = [];
+    const steps: StartRunStep[] = [];
+    for await (const step of startRunStepsWithinTurnBudget(
+      { ...LAUNCH, wait: 0 },
+      {
+        origin: "https://test.local",
+        headers: {},
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          calls.push(`${init?.method} ${new URL(String(input)).pathname}`);
+          return Response.json({ id: "run_1", status: "pending" }, { status: 201 });
+        }) as typeof fetch,
+        budget: { turnDeadlineAt: NOW + CHAT_TURN_DEADLINE_MS, now: () => NOW },
       },
     )) {
       steps.push(step);
     }
-
-    expect(calls).toEqual([]);
-    expect(steps[0]?.payload.reason).toBe("insufficient_turn_budget");
+    expect(calls).toEqual(["POST /api/agents/@acme/writer/run"]);
+    expect(steps.at(-1)?.payload).toMatchObject({ id: "run_1", status: "pending", done: false });
   });
 });
 
@@ -218,13 +108,6 @@ describe("turn budget shown to the model (A5)", () => {
     const note = formatTurnBudgetNote({ remainingMs: 4 * 60_000 + 12_000, stepsUsed: 7 });
     expect(note).toContain("4m12s");
     expect(note).toContain(`step 7/${CHAT_MAX_STEPS}`);
-    // The quoted threshold must be the one the GATE applies, not the bare floor:
-    // `computeTurnRunBudget` spends the 45 s safety margin before comparing
-    // against the 90 s floor, so a launch actually needs 2m15s of remaining time.
-    // Quoting 1m30s here would tell a model with 1m50s left that it may launch,
-    // and it would then be refused.
-    expect(note).toContain("2m15s");
-    expect(note).not.toContain("1m30s");
   });
 
   it("renders sub-minute budgets without a minute component", () => {

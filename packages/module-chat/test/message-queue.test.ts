@@ -4,9 +4,21 @@ import { describe, expect, it } from "bun:test";
 import {
   canQueueDraft,
   createMessageQueue,
+  draftInQueue,
   flushDecision,
   joinQueued,
+  queuedAgain,
 } from "../src/ui/message-queue.ts";
+
+const AGENT = ":agent[Report]{name=run-report} for Q3";
+const text = (content: string) => ({ type: "text" as const, text: content });
+const FILE = {
+  id: "att_1",
+  type: "document" as const,
+  name: "contrat.pdf",
+  status: { type: "complete" as const },
+  content: [],
+};
 
 describe("joinQueued", () => {
   it("joins queued texts into one message, a blank line apart", () => {
@@ -15,7 +27,7 @@ describe("joinQueued", () => {
 });
 
 describe("flushDecision", () => {
-  const queued = { items: ["a"], stopped: false } as const;
+  const queued = { items: [{ text: "a" }], stopped: false };
 
   it("sends when the turn ends with a queue", () => {
     expect(flushDecision({ wasRunning: true, running: false, snapshot: queued })).toBe("send");
@@ -26,7 +38,7 @@ describe("flushDecision", () => {
       flushDecision({
         wasRunning: true,
         running: false,
-        snapshot: { items: ["a"], stopped: true },
+        snapshot: { ...queued, stopped: true },
       }),
     ).toBe("hold");
   });
@@ -51,7 +63,7 @@ describe("createMessageQueue", () => {
     expect(q.add("   ")).toBe(false);
     q.add("world");
     q.remove(0);
-    expect(q.getSnapshot().items).toEqual(["world"]);
+    expect(q.getSnapshot().items).toEqual([{ text: "world" }]);
   });
 
   it("notifies subscribers and gives a new snapshot per change", () => {
@@ -67,15 +79,50 @@ describe("createMessageQueue", () => {
     expect(calls).toBe(1);
   });
 
-  it("clear empties the queue and forgets a Stop; releaseStop keeps the items", () => {
+  it("take empties the queue and forgets a Stop; releaseStop keeps the items", () => {
     const q = createMessageQueue();
     q.add("a");
     q.markStopped();
     q.releaseStop();
-    expect(q.getSnapshot()).toEqual({ items: ["a"], stopped: false });
+    expect(q.getSnapshot()).toEqual({ items: [{ text: "a" }], stopped: false });
     q.markStopped();
-    q.clear();
+    expect(q.take()).toEqual({ text: "a" });
     expect(q.getSnapshot()).toEqual({ items: [], stopped: false });
+    expect(q.take()).toBeUndefined();
+  });
+
+  it("takes the texts up to the next message that leaves alone, put back first", () => {
+    const q = createMessageQueue();
+    const withFile = { ...queuedAgain({ content: [text("lis")], attachments: [FILE] }) };
+    for (const item of ["b", "c"]) q.add(item);
+    q.putBack({ text: AGENT });
+    q.putBack({ text: "a" });
+    q.putBack(withFile);
+    expect(q.take()).toEqual(withFile);
+    expect(q.take()).toEqual({ text: "a" });
+    expect(q.take()).toEqual({ text: AGENT });
+    expect(q.take()).toEqual({ text: "b\n\nc" });
+  });
+});
+
+describe("queuedAgain", () => {
+  it("keeps a plain send as its text, to join the others", () => {
+    expect(
+      queuedAgain({ content: [text("a")], attachments: [], metadata: { custom: {} } }),
+    ).toEqual({ text: "a" });
+  });
+
+  it("keeps the whole of a send with files", () => {
+    const send = { content: [text("lis")], attachments: [FILE] };
+    expect(queuedAgain(send)).toMatchObject({ text: "lis", append: send });
+  });
+});
+
+describe("draftInQueue", () => {
+  it("joins the draft to the texts it would leave with, not to a message leaving alone", () => {
+    expect(draftInQueue([{ text: "a" }, { text: "b" }], "c")).toBe("a\n\nb\n\nc");
+    expect(draftInQueue([{ text: "a" }, { text: AGENT }, { text: "b" }], "c")).toBe("b\n\nc");
+    expect(draftInQueue([{ text: AGENT }], "c")).toBe("c");
   });
 });
 
@@ -87,7 +134,7 @@ describe("canQueueDraft", () => {
   });
 
   it("does not queue a draft that names an agent: no launch waits in a queue", () => {
-    expect(canQueueDraft({ ...draft, text: ":agent[Report]{name=run-report} for Q3" })).toBe(false);
+    expect(canQueueDraft({ ...draft, text: AGENT })).toBe(false);
   });
 
   it("queues a draft that names a skill: it is pinned when the queue is sent", () => {

@@ -20,8 +20,10 @@ import {
   RUN_LAUNCH_WARNING_CODES,
   INSUFFICIENT_SCOPES_REMEDIES,
 } from "@appstrate/core/integration";
-import { START_RUN_RESUME_INSTRUCTION } from "@appstrate/core/start-run-client";
-import { START_RUN_LONG_POLL_RESUME } from "../../../../src/modules/mcp/tools.ts";
+import {
+  START_RUN_CHAT_RESUME,
+  START_RUN_LONG_POLL_RESUME,
+} from "../../../../src/modules/mcp/tools.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 import { instructionsFor, orgSpace, orgWideInstructionsFor } from "./helpers.ts";
 
@@ -345,9 +347,16 @@ describe("MCP server instructions — run guidance", () => {
     }
   });
 
-  it("follows a `done:false` run up by client: a long-poll outside the chat, a read inside it", () => {
-    // The chat gets `done:false` at the end of its turn budget, with less time
-    // left than a `wait: true` long-poll may block; an external client has time.
+  it("tells an external client that composes runs to give common material to one lead run", () => {
+    const composer = new Set([...RUNNER, "agents:write"]);
+    expect(instructionsFor(composer, false)).toContain("belongs to ONE inline run");
+    // The chat's own prompt says it; a caller that composes nothing has no use for it.
+    expect(instructionsFor(composer, true)).not.toContain("belongs to ONE inline run");
+    expect(instructionsFor(RUNNER, false)).not.toContain("belongs to ONE inline run");
+  });
+
+  it("follows a `done:false` run up by client: a long-poll outside the chat, nothing inside it", () => {
+    // The run's end resumes the chat's conversation; an external client is told nothing.
     const shortcutOf = (rendersCards: boolean) =>
       instructionsFor(RUNNER, rendersCards)
         .split("\n")
@@ -358,10 +367,9 @@ describe("MCP server instructions — run guidance", () => {
     );
     expect(external).not.toContain("with an `error`");
     const chat = shortcutOf(true);
-    expect(chat).toContain(
-      `\`done:false\` means its wait ended first. ${START_RUN_RESUME_INSTRUCTION}`,
-    );
+    expect(chat).toContain(`\`done:false\` means its wait ended first. ${START_RUN_CHAT_RESUME}`);
     expect(chat).not.toContain("wait: true");
+    for (const line of [external, chat]) expect(line).toContain("pass `wait: 0`");
     // The generic run bullet defers to the shortcut instead of contradicting it.
     for (const rendersCards of [false, true]) {
       expect(instructionsFor(RUNNER, rendersCards)).toContain(

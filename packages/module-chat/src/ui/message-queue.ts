@@ -3,14 +3,37 @@
 /**
  * Client-side queue of messages typed while the agent is still answering. The
  * server only ever sees ONE user message: when the turn ends, everything queued
- * is joined and sent together. Pure logic + a tiny external store, so React reads
- * it with `useSyncExternalStore` (no setState in effects) and tests need no DOM.
+ * is joined and sent together. A send that found another turn running comes back
+ * at its head, and leaves alone when it is more than text. Pure logic + a tiny
+ * external store, so React reads it with `useSyncExternalStore` (no setState in
+ * effects) and tests need no DOM.
  */
 
+import type { AppendMessage } from "@assistant-ui/react";
 import { namesAgent } from "./directive-send.ts";
 
+export interface QueuedMessage {
+  readonly text: string;
+  /** The refused send, when its text is not all of it (files, a connect card's resume). */
+  readonly append?: Pick<AppendMessage, "content" | "attachments" | "metadata">;
+}
+
+export function queuedAgain({
+  content,
+  attachments,
+  metadata,
+}: Pick<AppendMessage, "content" | "attachments" | "metadata">): QueuedMessage {
+  const text = joinQueued(content.flatMap((part) => (part.type === "text" ? [part.text] : [])));
+  const textAlone =
+    (attachments ?? []).length === 0 && Object.keys(metadata?.custom ?? {}).length === 0;
+  return textAlone ? { text } : { text, append: { content, attachments, metadata } };
+}
+
+/** Whether the message cannot be joined with others: one agent per message, files kept as sent. */
+const leavesAlone = (item: QueuedMessage) => item.append !== undefined || namesAgent(item.text);
+
 export interface QueueSnapshot {
-  readonly items: readonly string[];
+  readonly items: readonly QueuedMessage[];
   /** The user pressed Stop during the current turn: its queue is held, not auto-sent. */
   readonly stopped: boolean;
 }
@@ -18,6 +41,12 @@ export interface QueueSnapshot {
 /** Queued texts become one message, one paragraph each. */
 export function joinQueued(items: readonly string[]): string {
   return items.join("\n\n");
+}
+
+/** The message the draft would leave in: the texts queued since the last one leaving alone, and it. */
+export function draftInQueue(items: readonly QueuedMessage[], draft: string): string {
+  const joined = items.filter((_, i) => !items.slice(i).some(leavesAlone));
+  return joinQueued([...joined.map((item) => item.text), draft]);
 }
 
 /** Whether the draft can join the queue: a turn runs, text alone, no agent launch (none waits in a queue). */
@@ -52,9 +81,11 @@ export interface MessageQueue {
   subscribe: (listener: () => void) => () => void;
   /** Appends a text; blank text is ignored. Returns whether it was queued. */
   add: (text: string) => boolean;
+  /** Puts a refused send back, before what was queued since. */
+  putBack: (message: QueuedMessage) => void;
   remove: (index: number) => void;
-  /** Empties the queue and clears the stopped mark. */
-  clear: () => void;
+  /** Takes the next message to send out of the queue, and clears the stopped mark. */
+  take: () => QueuedMessage | undefined;
   markStopped: () => void;
   /** The turn ended without the queue being sent: forget the Stop, keep the items. */
   releaseStop: () => void;
@@ -76,16 +107,22 @@ export function createMessageQueue(): MessageQueue {
     add: (text) => {
       const trimmed = text.trim();
       if (!trimmed) return false;
-      set({ ...snapshot, items: [...snapshot.items, trimmed] });
+      set({ ...snapshot, items: [...snapshot.items, { text: trimmed }] });
       return true;
     },
+    putBack: (message) => set({ ...snapshot, items: [message, ...snapshot.items] }),
     remove: (index) => {
       if (index < 0 || index >= snapshot.items.length) return;
       set({ ...snapshot, items: snapshot.items.filter((_, i) => i !== index) });
     },
-    clear: () => {
-      if (snapshot.items.length === 0 && !snapshot.stopped) return;
-      set({ items: [], stopped: false });
+    take: () => {
+      const { items } = snapshot;
+      const [first] = items;
+      if (!first) return undefined;
+      const next = items.findIndex(leavesAlone);
+      const count = next === 0 ? 1 : next === -1 ? items.length : next;
+      set({ items: items.slice(count), stopped: false });
+      return count === 1 ? first : { text: joinQueued(items.slice(0, count).map((i) => i.text)) };
     },
     markStopped: () => {
       if (!snapshot.stopped) set({ ...snapshot, stopped: true });

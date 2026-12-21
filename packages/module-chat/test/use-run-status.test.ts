@@ -140,6 +140,21 @@ describe("useRunStatus", () => {
     }
   }
 
+  it("says how a run stored as under way ended from its read alone, the stream silent", async () => {
+    const { transport } = fakeTransport(
+      { [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }) },
+      true,
+    );
+    const silent = () =>
+      new Response(new ReadableStream(), { headers: { "Content-Type": "text/event-stream" } });
+    await withStream(silent, async () => {
+      const probe = mount(transport, "pending");
+      await settle();
+      expect(probe.read().status).toBe("success");
+      probe.unmount();
+    });
+  });
+
   it("reads the files once the live tail reports the run over", async () => {
     const { transport, calls } = fakeTransport(
       {

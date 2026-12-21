@@ -1028,23 +1028,9 @@ async function liveResources(
 }
 
 /**
- * The platform `start_run` schema minus its `wait` argument: the chat's wait
- * descends from the turn's deadline, so the model is never offered one, and the
- * shared launch refuses it as an unknown argument.
- */
-function withoutWaitArgument(inputSchema: unknown): Record<string, unknown> {
-  const schema = (inputSchema as Record<string, unknown> | undefined) ?? { type: "object" };
-  const properties = schema.properties as Record<string, unknown> | undefined;
-  if (!properties || !("wait" in properties)) return schema;
-  const { wait: _wait, ...rest } = properties;
-  return { ...schema, properties: rest };
-}
-
-/**
- * `start_run` Pi tool: launch a run, wait for it, and return the FINAL run payload as the tool
- * result. While it waits, the call has no response: the platform records the run in the turn's
- * transcript when it creates it (a `run_launched` step naming this call), and a reader follows
- * the run's own transcript.
+ * `start_run` Pi tool: launch a run, wait for it as long as asked and the turn allows, and return
+ * the payload the wait ended on. Meanwhile the platform records the run in the turn's transcript (a
+ * `run_launched` step naming this call), and a reader follows the run's own transcript.
  */
 function makeStartRunExtension(
   tool: { name: string; description?: string; inputSchema: unknown },
@@ -1066,8 +1052,10 @@ function makeStartRunExtension(
     pi.registerTool({
       name: START_RUN_TOOL,
       label: START_RUN_TOOL,
-      description: tool.description ?? "Launch an Appstrate run and wait for completion.",
-      parameters: unsafeSchema<Record<string, unknown>>(withoutWaitArgument(tool.inputSchema)),
+      description: tool.description ?? "Launch an Appstrate run.",
+      parameters: unsafeSchema<Record<string, unknown>>(
+        tool.inputSchema as Record<string, unknown>,
+      ),
       async execute(toolCallId: string, params: unknown, execSignal?: AbortSignal) {
         // Taken out of the arguments (the shared launch refuses one it does not declare) and
         // recorded before anything is launched.
@@ -1125,9 +1113,6 @@ function makeStartRunExtension(
         let finalPayload: Record<string, unknown> = {
           error: "start_run produced no result",
         };
-        // The run's wait budget descends from the TURN's deadline (never the
-        // 30-minute client default), and a launch with no room left is refused
-        // here — before any run row exists.
         for await (const step of startRunStepsWithinTurnBudget(args, {
           origin: ctx.origin,
           headers: { ...ctx.headers, "x-space-id": target.id },
@@ -1144,7 +1129,6 @@ function makeStartRunExtension(
           ...(ctx.inlineRunModel ? { inlineRunModel: ctx.inlineRunModel } : {}),
           budget: {
             turnDeadlineAt: ctx.turnBudget.deadlineAt,
-            chatSessionId: ctx.turnBudget.turn?.chatSessionId,
             ...(ctx.turnBudget.now ? { now: ctx.turnBudget.now } : {}),
           },
         })) {

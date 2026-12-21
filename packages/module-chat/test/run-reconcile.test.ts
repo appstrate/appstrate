@@ -1,24 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * C3/D5 — a run that outlives the chat turn that launched it reports back.
- *
- * The audited session's `report.html` (22 846 bytes) was produced two minutes
- * AFTER the turn was killed by its deadline, and nothing in the conversation
- * ever mentioned it. Files are an exclusive container pair (run XOR chat
- * session), so the reconciliation is a MESSAGE — posted through the same
- * single-writer persistence path as every other chat message.
- *
- * What is asserted here:
- *   - the launching session (`runs.origin_chat_session_id`) is detached when
- *     its conversation is deleted;
- *   - the notice is posted exactly ONCE, even on a replayed terminal event;
- *   - nothing is posted while a turn is live on that session (that turn is the
- *     writer, and it is the one reporting the result), even one that starts
- *     while the notice is being written (external PostgreSQL only); the guard
- *     itself is `notice-single-writer.test.ts`;
- *   - nothing is posted for a run that produced no file, nor for a run that
- *     was never launched from a chat session.
+ * What a conversation is owed of the runs it launched, and the notices that tell it with no turn
+ * to answer them (`run-reconcile.ts`). The turn those ends wake is `run-wake.test.ts`; the write's
+ * guard is `notice-single-writer.test.ts`.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -29,14 +14,23 @@ import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
 import { seedPackage, seedRun } from "../../../apps/api/test/helpers/seed.ts";
 import { describeRequiresPostgres } from "../../../apps/api/test/helpers/tier.ts";
-import { reconcileChatRun as reconcile, runNoticeText } from "../src/run-reconcile.ts";
+import {
+  OWED_WINDOW_MS,
+  owedConversations,
+  owedRuns,
+  postOwedNotices,
+  runNoticeText,
+  RUNS_ENDED_REASON,
+} from "../src/run-reconcile.ts";
 import { runNoticeTurnId } from "../src/persistence.ts";
+import { chatToolResponse } from "../src/pi-chat/tool-response.ts";
 import { transcriptService } from "./transcript-service.ts";
+import { terminalRunStatusValues } from "@appstrate/core/run-status";
+import frChat from "../../../apps/web/src/locales/fr/chat.json";
 
-const reconcileChatRun = (input: { runId: string; orgId: string }) =>
-  reconcile({ ...input, transcript: transcriptService });
+type RunRow = typeof runs.$inferInsert;
 
-describe("orphaned chat run reconciliation", () => {
+describe("runs owed to a conversation", () => {
   let ctx: TestContext;
   let packageId: string;
 
@@ -55,14 +49,19 @@ describe("orphaned chat run reconciliation", () => {
     return id;
   }
 
-  async function createRun(chatSessionId: string | null) {
+  const post = (sessionId: string, orgId = ctx.orgId) =>
+    postOwedNotices(transcriptService, { orgId, sessionId });
+
+  async function createRun(chatSessionId: string | null, overrides: Partial<RunRow> = {}) {
     const run = await seedRun({
       packageId,
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       userId: ctx.user.id,
       status: "success",
+      completedAt: new Date(),
       ...(chatSessionId ? { originChatSessionId: chatSessionId } : {}),
+      ...overrides,
     });
     return run.id;
   }
@@ -110,7 +109,7 @@ describe("orphaned chat run reconciliation", () => {
     const session = await createSession();
     const run = await createRun(session);
     await publishFile(run, "report.html");
-    await reconcileChatRun({ runId: run, orgId: ctx.orgId });
+    await post(session);
     const [notice] = await messages(session);
     // The whole link, from its `](`: the stored notice names the organization by its id.
     expect(JSON.stringify(notice)).toContain(
@@ -137,7 +136,7 @@ describe("orphaned chat run reconciliation", () => {
     const runId = await createRun(sessionId);
     await publishFile(runId, "report.html");
 
-    await expect(reconcileChatRun({ runId, orgId: ctx.orgId })).resolves.toBe(true);
+    expect(await post(sessionId)).toBe(1);
 
     const rows = await messages(sessionId);
     expect(rows).toHaveLength(1);
@@ -170,10 +169,10 @@ describe("orphaned chat run reconciliation", () => {
     const runId = await createRun(sessionId);
     await publishFile(runId, "report.html");
 
-    await expect(reconcileChatRun({ runId, orgId: ctx.orgId })).resolves.toBe(true);
+    expect(await post(sessionId)).toBe(1);
     const before = await sessionRow(sessionId);
-    await expect(reconcileChatRun({ runId, orgId: ctx.orgId })).resolves.toBe(false);
-    await expect(reconcileChatRun({ runId, orgId: ctx.orgId })).resolves.toBe(false);
+    expect(await post(sessionId)).toBe(0);
+    expect(await post(sessionId)).toBe(0);
 
     const rows = await messages(sessionId);
     expect(rows).toHaveLength(1);
@@ -183,35 +182,179 @@ describe("orphaned chat run reconciliation", () => {
     expect(after.updatedAt).toEqual(before.updatedAt);
   });
 
-  it("stays silent when the run produced nothing", async () => {
+  it("tells a run that produced no file", async () => {
     const sessionId = await createSession();
-    const runId = await createRun(sessionId);
+    const runId = await createRun(sessionId, { status: "failed" });
 
-    await expect(reconcileChatRun({ runId, orgId: ctx.orgId })).resolves.toBe(false);
+    expect(await post(sessionId)).toBe(1);
+    const [notice] = await messages(sessionId);
+    expect(JSON.stringify(notice)).toContain(runId);
+    expect(JSON.stringify(notice)).not.toContain("Fichiers");
+  });
+
+  it("owes a run still going, or one ended past the window, nothing", async () => {
+    const sessionId = await createSession();
+    await createRun(sessionId, { status: "running", completedAt: null });
+    await createRun(sessionId, { completedAt: new Date(Date.now() - OWED_WINDOW_MS - 1_000) });
+    await createRun(null);
+    expect(await owedRuns({ orgId: ctx.orgId, sessionId })).toEqual([]);
+  });
+
+  it("owes nothing to another organization's query", async () => {
+    const sessionId = await createSession();
+    await createRun(sessionId);
+    expect(await post(sessionId, "00000000-0000-0000-0000-000000000000")).toBe(0);
     expect(await messages(sessionId)).toHaveLength(0);
   });
 
-  it("ignores a run that was never launched from a chat session", async () => {
+  it("owes nothing of a run its own model cancelled, unlike one cancelled elsewhere", async () => {
     const sessionId = await createSession();
-    const runId = await createRun(null);
-    await publishFile(runId, "report.html");
-
-    await expect(reconcileChatRun({ runId, orgId: ctx.orgId })).resolves.toBe(false);
-    expect(await messages(sessionId)).toHaveLength(0);
+    const cancelled = await createRun(sessionId, { status: "cancelled" });
+    const elsewhere = await createRun(sessionId, { status: "cancelled" });
+    const finished = await createRun(sessionId);
+    const cancelCall = (id: string) => ({
+      type: "tool_call" as const,
+      id: `call_${id}`,
+      name: "invoke_operation",
+      arguments: { operation_id: "cancelRun", path_params: { id }, space_id: ctx.defaultSpaceId },
+    });
+    await transcriptService.append(
+      ctx.orgId,
+      { chatSessionId: sessionId, turnId: "trn_00000000000000000000000000000001" },
+      [
+        {
+          kind: "message",
+          role: "assistant",
+          parts: [
+            { type: "text", content: `J'annule, pas ${elsewhere}` },
+            cancelCall(cancelled),
+            // Refused: it had finished first.
+            cancelCall(finished),
+          ],
+          finish_reason: "tool_calls",
+        },
+      ],
+    );
+    const owed = await owedRuns({ orgId: ctx.orgId, sessionId });
+    expect(owed.map((run) => run.id).sort()).toEqual([elsewhere, finished].sort());
   });
 
-  it("ignores a run whose org does not match (cross-tenant id)", async () => {
+  it("owes nothing of a run a woken turn opened on, and still owes one it only quotes", async () => {
     const sessionId = await createSession();
-    const runId = await createRun(sessionId);
-    await publishFile(runId, "report.html");
-
-    await expect(
-      reconcileChatRun({ runId, orgId: "00000000-0000-0000-0000-000000000000" }),
-    ).resolves.toBe(false);
-    expect(await messages(sessionId)).toHaveLength(0);
+    const [told, quoted] = [await createRun(sessionId), await createRun(sessionId)];
+    const data = { reason: RUNS_ENDED_REASON, text: `et ${quoted}`, runs: [{ id: told }] };
+    await transcriptService.append(
+      ctx.orgId,
+      { chatSessionId: sessionId, turnId: "trn_00000000000000000000000000000001" },
+      [{ kind: "step", type: "reprompt", level: "info", data }],
+    );
+    const owed = await owedRuns({ orgId: ctx.orgId, sessionId });
+    expect(owed.map((run) => run.id)).toEqual([quoted]);
   });
 
-  describeRequiresPostgres("persistNotice vs a turn starting in the gap", () => {
+  describe("a run its start_run call answered", () => {
+    /** The stored response of the call `toolCallId`, recorded as a chat turn records it. */
+    async function answer(
+      sessionId: string,
+      toolCallId: string,
+      payload: Record<string, unknown>,
+      isError = false,
+    ) {
+      const result = { content: [{ type: "text", text: JSON.stringify(payload) }] };
+      await transcriptService.append(
+        ctx.orgId,
+        { chatSessionId: sessionId, turnId: "trn_00000000000000000000000000000001" },
+        [
+          {
+            kind: "message",
+            role: "tool",
+            parts: [
+              {
+                type: "tool_call_response",
+                id: toolCallId,
+                is_error: isError,
+                response: chatToolResponse("start_run", result, isError).response,
+              },
+            ],
+          },
+        ],
+      );
+    }
+
+    for (const isError of [false, true]) {
+      it(`is told already when the answer is final (${isError ? "failed" : "succeeded"})`, async () => {
+        const sessionId = await createSession();
+        const runId = await createRun(sessionId, { originToolCallId: "call_1" });
+        await answer(sessionId, "call_1", { id: runId, done: true, result: { a: 1 } }, isError);
+        expect(await owedRuns({ orgId: ctx.orgId, sessionId })).toEqual([]);
+      });
+    }
+
+    it("is owed when the answer came before the end, or answers another call", async () => {
+      const sessionId = await createSession();
+      const early = await createRun(sessionId, { originToolCallId: "call_1" });
+      await answer(sessionId, "call_1", { id: early, status: "running", done: false });
+      const other = await createRun(sessionId, { originToolCallId: "call_2" });
+      await answer(sessionId, "call_3", { id: "run_x", done: true });
+      const owed = await owedRuns({ orgId: ctx.orgId, sessionId });
+      expect(owed.map((run) => run.id).sort()).toEqual([early, other].sort());
+    });
+
+    it("is owed when a call of the same id answered another run", async () => {
+      const sessionId = await createSession();
+      await answer(sessionId, "functions.start_run:0", { id: "run_old", done: true, result: {} });
+      const runId = await createRun(sessionId, { originToolCallId: "functions.start_run:0" });
+      const owed = await owedRuns({ orgId: ctx.orgId, sessionId });
+      expect(owed.map((run) => run.id)).toEqual([runId]);
+    });
+
+    it("does not take a key inside a quoted text for the call's own", async () => {
+      const sessionId = await createSession();
+      const runId = await createRun(sessionId, { originToolCallId: "call_1" });
+      await answer(sessionId, "call_1", {
+        id: runId,
+        done: false,
+        warnings: [{ message: JSON.stringify({ done: true }) }],
+      });
+      expect(await owedRuns({ orgId: ctx.orgId, sessionId })).toHaveLength(1);
+    });
+  });
+
+  it("lists the conversation waiting longest first", async () => {
+    const ages = [120_000, 360_000, 240_000];
+    const sessions = await Promise.all(ages.map(createSession));
+    for (const [i, age] of ages.entries()) {
+      await createRun(sessions[i]!, { completedAt: new Date(Date.now() - age) });
+    }
+    // Its newest end does not count.
+    await createRun(sessions[1]!, { completedAt: new Date(Date.now() - 90_000) });
+    const listed = await owedConversations(new Date(Date.now() - 60_000));
+    expect(listed.map((conversation) => sessions.indexOf(conversation.sessionId))).toEqual([
+      1, 2, 0,
+    ]);
+  });
+
+  it("lists the idle conversations owed a run that ended a while ago", async () => {
+    const [idle, busy, fresh] = [
+      await createSession(),
+      await createSession(),
+      await createSession(),
+    ];
+    const ago = new Date(Date.now() - 120_000);
+    await createRun(idle, { completedAt: ago });
+    await createRun(idle, { completedAt: ago });
+    await createRun(busy, { completedAt: ago });
+    await createRun(fresh);
+    await db
+      .update(chatSessions)
+      .set({ activeStreamId: "trn_live", updatedAt: new Date() })
+      .where(eq(chatSessions.id, busy));
+    expect(await owedConversations(new Date(Date.now() - 60_000))).toEqual([
+      { orgId: ctx.orgId, sessionId: idle },
+    ]);
+  });
+
+  describeRequiresPostgres("persistNotices vs a turn starting in the gap", () => {
     /**
      * The interleaving itself, driven from a second connection.
      *
@@ -229,7 +372,7 @@ describe("orphaned chat run reconciliation", () => {
       const runId = await createRun(sessionId);
       await publishFile(runId, "report.html");
 
-      let pending: Promise<boolean> | undefined;
+      let pending: Promise<number> | undefined;
       await db.transaction(async (tx) => {
         await tx
           .select({ id: chatSessions.id })
@@ -238,7 +381,7 @@ describe("orphaned chat run reconciliation", () => {
           .limit(1)
           .for("update");
 
-        pending = reconcileChatRun({ runId, orgId: ctx.orgId });
+        pending = post(sessionId);
         // Swallow here so a rejection during the window is not an unhandled
         // rejection; the assertion below still sees it.
         void pending.catch(() => {});
@@ -252,7 +395,33 @@ describe("orphaned chat run reconciliation", () => {
           .where(eq(chatSessions.id, sessionId));
       });
 
-      expect(await pending).toBe(false);
+      expect(await pending).toBe(0);
+      expect(await messages(sessionId)).toHaveLength(0);
+    });
+
+    it("tells nothing a turn told in the window, over by the time the notice is written", async () => {
+      const sessionId = await createSession();
+      const runId = await createRun(sessionId);
+      let pending: Promise<number> | undefined;
+      await db.transaction(async (tx) => {
+        await tx
+          .select({ id: chatSessions.id })
+          .from(chatSessions)
+          .where(eq(chatSessions.id, sessionId))
+          .limit(1)
+          .for("update");
+        pending = post(sessionId);
+        void pending.catch(() => {});
+        await Bun.sleep(250);
+        const data = { reason: RUNS_ENDED_REASON, runs: [{ id: runId }] };
+        await transcriptService.append(
+          ctx.orgId,
+          { chatSessionId: sessionId, turnId: "trn_00000000000000000000000000000001" },
+          [{ kind: "step", type: "reprompt", level: "info", data }],
+          tx,
+        );
+      });
+      expect(await pending).toBe(0);
       expect(await messages(sessionId)).toHaveLength(0);
     });
 
@@ -262,7 +431,7 @@ describe("orphaned chat run reconciliation", () => {
       const runId = await createRun(sessionId);
       await publishFile(runId, "report.html");
 
-      let pending: Promise<boolean> | undefined;
+      let pending: Promise<number> | undefined;
       await db.transaction(async (tx) => {
         await tx
           .select({ id: chatSessions.id })
@@ -270,12 +439,12 @@ describe("orphaned chat run reconciliation", () => {
           .where(eq(chatSessions.id, sessionId))
           .limit(1)
           .for("update");
-        pending = reconcileChatRun({ runId, orgId: ctx.orgId });
+        pending = post(sessionId);
         void pending.catch(() => {});
         await Bun.sleep(250);
       });
 
-      expect(await pending).toBe(true);
+      expect(await pending).toBe(1);
       expect(await messages(sessionId)).toHaveLength(1);
     });
   });
@@ -292,7 +461,7 @@ describe("run notice text", () => {
       files: [{ id: "file_report001", name: "report.html", size: 22_846 }],
       runPage: PAGE,
     });
-    expect(text).toContain("(/o/acme/s/spc_a/agents/@acme/writer/runs/run_abc)");
+    expect(text).toContain("[@acme/writer](/o/acme/s/spc_a/agents/@acme/writer/runs/run_abc)");
     expect(text).toContain("appfile://file_report001");
     expect(text).toContain("22846");
   });
@@ -307,6 +476,21 @@ describe("run notice text", () => {
     });
     expect(text).not.toContain("/agents/");
     expect(text).toContain("`run_abc`");
+  });
+});
+
+describe("runNoticeText — the status", () => {
+  it("is said as the run's line says it", () => {
+    for (const status of terminalRunStatusValues) {
+      const text = runNoticeText({
+        runId: "run_abc",
+        packageId: null,
+        status,
+        files: [],
+        runPage: PAGE,
+      });
+      expect(text).toContain(`: ${frChat[`run.status.${status}`]}.`);
+    }
   });
 });
 

@@ -4,11 +4,14 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  agentOfTurn,
   agentPromptOf,
-  precedingUserMessage,
   retryContent,
   hasBubbleContent,
 } from "../src/ui/agent-prompt-part.ts";
+import { fromThreadMessageLike } from "@assistant-ui/core";
+import { convertChatMessage } from "../src/ui/chat-thread.ts";
+import { threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 import { sendWithDirectives } from "../src/ui/directive-send.ts";
 
 const agent = { name: "run-report", title: "Weekly report" };
@@ -42,22 +45,31 @@ describe("what a user message shows of its agent", () => {
   });
 });
 
-describe("precedingUserMessage", () => {
-  const messages = [
-    { id: "u1", role: "user" },
-    { id: "a1", role: "assistant" },
-    { id: "u2", role: "user" },
-    { id: "a2", role: "assistant" },
-  ];
+// A turn ended runs started: `conversation-runtime.test.tsx`, over the page's own runtime.
+describe("agentOfTurn", () => {
+  const launch = { type: "agent_launch" as const, ...agent, instructions: "LAUNCH" };
+  const thread = (...last: Parameters<typeof threadOf>[0]) =>
+    threadOf([
+      userEntry("1", [launch]),
+      turnEndEntry("2", { finish_reason: "error" }),
+      ...last,
+    ]).map((message) => ({
+      ...fromThreadMessageLike(convertChatMessage(message), message.id, done),
+    }));
+  const done = { type: "complete", reason: "stop" } as const;
 
-  it("is the nearest user message before the turn: the one a retry must resend", () => {
-    expect(precedingUserMessage(messages, "a2")?.id).toBe("u2");
-    expect(precedingUserMessage(messages, "a1")?.id).toBe("u1");
+  it("is the agent of the message a failed turn answers", () => {
+    const messages = thread();
+    expect(agentOfTurn(messages, messages.at(-1)!)).toEqual(agent);
   });
 
-  it("is none for an unknown turn or one with nothing before it", () => {
-    expect(precedingUserMessage(messages, "zz")).toBeUndefined();
-    expect(precedingUserMessage(messages, "u1")).toBeUndefined();
+  it("is none for an unknown turn, or one that answers a message naming none", () => {
+    expect(agentOfTurn(thread(), { id: "zz" })).toBeNull();
+    const messages = thread(
+      userEntry("3", "encore"),
+      turnEndEntry("4", { finish_reason: "error" }),
+    );
+    expect(agentOfTurn(messages, messages.at(-1)!)).toBeNull();
   });
 });
 

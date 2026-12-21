@@ -87,6 +87,23 @@ describe("acquirePiChatSlot", () => {
     for (const slot of slots.slice(1)) slot.release();
   });
 
+  it("leaves the last slot to a person's turn, unless it is the only one", () => {
+    const woken = () => acquirePiChatSlot({ woken: true });
+    setCap("3");
+    const held = [woken(), woken()];
+    expect(held).not.toContain(null);
+    expect(woken()).toBeNull();
+    const person = acquirePiChatSlot();
+    expect(person).not.toBeNull();
+    for (const slot of [...held, person]) slot!.release();
+
+    setCap("1");
+    const only = woken();
+    expect(only).not.toBeNull();
+    expect(woken()).toBeNull();
+    only!.release();
+  });
+
   it("release is idempotent — double release never over-frees the gate", () => {
     setCap("1");
     const slots = drainAllSlots();

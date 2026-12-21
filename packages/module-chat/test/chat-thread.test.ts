@@ -7,6 +7,7 @@ import {
   createChatThread,
   refusedTurnIdOf,
   replyItems,
+  startedByRuns,
   turnEndOf,
   type AssistantThreadMessage,
   type ChatThreadMessage,
@@ -55,6 +56,28 @@ describe("createChatThread", () => {
   it("makes a reply of its own of entries no user message precedes (a run's notice)", () => {
     const messages = threadOf([assistantEntry("1", "le run est fini"), turnEndEntry("2")]);
     expect(messages.map(({ id }) => id)).toEqual(["reply:start"]);
+  });
+
+  const woken = [
+    userEntry("1", "lance"),
+    assistantEntry("2", "lancé"),
+    turnEndEntry("3"),
+    stepEntry("4", "reprompt", { reason: "runs_ended", runs: [] }),
+  ];
+
+  it("draws a woken turn as a running reply of its own", () => {
+    const messages = threadOf(woken, { running: true });
+    expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "assistant"]);
+    expect([1, 2].map((at) => reply(messages, at).running)).toEqual([false, true]);
+    expect(reply(messages, 2).entries.map(({ id }) => id)).toEqual(["4"]);
+    expect(messages.map(startedByRuns)).toEqual([false, false, true]);
+  });
+
+  it("reads a turn whose process died before it answered as over, woken or a person's", () => {
+    for (const entries of [woken, [userEntry("1", "lance"), assistantEntry("2", "je regarde")]]) {
+      const last = threadOf(entries, { running: false }).at(-1)!;
+      expect(convertChatMessage(last).status).toMatchObject({ type: "complete" });
+    }
   });
 
   it("returns a message equal to the one built before as that same object", () => {

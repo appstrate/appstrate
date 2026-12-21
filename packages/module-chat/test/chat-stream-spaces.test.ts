@@ -13,7 +13,7 @@ import { chatSessions, chatSessionSpaces, files } from "@appstrate/db/schema";
 import type { ChatAttachmentRequest } from "@appstrate/core/chat-contract";
 import type { ReachableSpaceGrant } from "@appstrate/core/module";
 import { spaceIdRefusal } from "@appstrate/core/mcp-spaces";
-import { seedSpace } from "../../../apps/api/test/helpers/seed.ts";
+import { seedRun, seedSpace } from "../../../apps/api/test/helpers/seed.ts";
 import type { TestContext } from "../../../apps/api/test/helpers/auth.ts";
 import type { ChatEngine } from "../src/chat-stream.ts";
 import { drainTurns } from "../src/inflight.ts";
@@ -21,6 +21,7 @@ import { mintSessionId } from "../src/session-id.ts";
 import { chatLoopbackStrategy } from "../src/loopback-auth.ts";
 import { platformMcpSurfaceKey } from "../src/pi-chat/mcp-surface-cache.ts";
 import { ensureSession } from "../src/persistence.ts";
+import { wakeConversation } from "../src/run-wake.ts";
 import { fullAgent, meBody } from "./me-context-body.ts";
 import { reachableSpace } from "./reachable-space.ts";
 import { fakePlatformMcp } from "./fake-platform-mcp.ts";
@@ -206,6 +207,41 @@ describe("a turn across the acting set", () => {
       expect(calls[0]!.system).toContain("- `@acme/beta` — in Beta");
       // Beta put an agent into the conversation, recorded before inference; Alpha is its origin.
       expect(await touchedAtInference).toEqual([spaceB]);
+    });
+
+    it("details every space again in a turn an ended run wakes, as the last send asked", async () => {
+      const sessionId = mintSessionId();
+      const asked: string[] = [];
+      const { engine, calls } = scriptedEngine();
+      // Beta shows nothing, so no turn touches it: only the choice details it.
+      const overrides = {
+        dispatch: holding({ [ctx.defaultSpaceId]: "@acme/alpha" }, asked),
+        reachable: runningInBoth(),
+      };
+      const sendThenWake = async (allSpaces: boolean) => {
+        const res = await postChat(sessionId, undefined, engine, {
+          ...overrides,
+          body: { spaceId: ctx.defaultSpaceId, context_all_spaces: allSpaces },
+        });
+        expect(res.status).toBe(202);
+        // The turn, then the look for ended runs its end takes.
+        while ((await drainTurns()) > 0);
+        await seedRun({
+          packageId: null,
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          status: "success",
+          completedAt: new Date(),
+          originChatSessionId: sessionId,
+        });
+        asked.length = 0;
+        await wakeConversation(h.platform(engine, overrides).deps, { orgId: ctx.orgId, sessionId });
+        await drainTurns();
+        return [...asked].sort();
+      };
+      expect(await sendThenWake(true)).toEqual([ctx.defaultSpaceId, spaceB].sort());
+      expect(await sendThenWake(false)).toEqual([ctx.defaultSpaceId]);
+      expect(calls).toHaveLength(4);
     });
 
     describe("with the caller's personal space in reach", () => {

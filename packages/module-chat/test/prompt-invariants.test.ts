@@ -118,9 +118,23 @@ describe("full persona invariants", () => {
     expect(FULL).toContain("hand the URI over as `start_run` describes");
   });
 
-  it("keeps the fan-out deliverable contract (file in outputs/ AND a short output)", () => {
-    expect(FULL).toContain("outputs/<topic>.md");
+  it("keeps the fan-out deliverable contract (a published file AND a short output)", () => {
+    expect(FULL).toContain("publish its findings with `publish_file`");
     expect(FULL).toMatch(/short summary naming that file/);
+    expect(FULL).toContain("launched together with `wait: 0`");
+  });
+
+  it("gives work on common material to one lead run, whose children share its workspace", () => {
+    expect(FULL).toContain("ONE lead run");
+    expect(FULL).toContain("a subset of its parent's integrations, tools and skills");
+    expect(FULL).toContain("hand back paths, never contents");
+    expect(FULL).toContain('{"tools": ["log", "start_run", "cancel_run"]}');
+  });
+
+  it("ends the turn on a run still going, its end starting another", () => {
+    expect(FULL).toMatch(/end your turn: its end starts a new one/);
+    expect(REDUCED).toMatch(/end your turn: its end starts a new one/);
+    expect(NO_RUNS_AUTHOR).not.toContain("still going");
   });
 
   it("asks for a standalone, descriptive filename, the context-free names being the tool descriptions'", () => {

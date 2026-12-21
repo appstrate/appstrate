@@ -33,6 +33,7 @@ import { initSystemModelProviderKeys } from "../../../apps/api/src/services/mode
 import { handleChatStream, type ChatEngine, type ChatEnv } from "../src/chat-stream.ts";
 import { drainTurns } from "../src/inflight.ts";
 import { chatLoopbackStrategy } from "../src/loopback-auth.ts";
+import { chatWakeStrategy } from "../src/wake-auth.ts";
 import type { PiChatInput } from "../src/pi-chat/engine.ts";
 import { userModelText } from "../src/pi-chat/transcript-session.ts";
 import { buildChatPlatformDeps, type ChatPlatformDeps } from "../src/platform-services.ts";
@@ -210,6 +211,8 @@ export interface PostChatOverrides {
   orgHalf?: ReadonlySet<string>;
   /** Extra body fields, e.g. a new conversation's `pins` / `skill_discovery`. */
   body?: Record<string, unknown>;
+  /** Extra request headers, e.g. `X-Chat-Locale`. */
+  headers?: Record<string, string>;
   /** The admission gate; omitted = the platform's. */
   checkUsageAllowed?: ChatPlatformDeps["checkUsageAllowed"];
   /** The transcript store; omitted = the platform's. */
@@ -267,7 +270,10 @@ export function useChatHarness() {
       handlerError = error;
       return errorHandler(error, context as never);
     });
-    app.post("/api/orgs/:orgId/chat", (c) => {
+    app.post("/api/orgs/:orgId/chat", async (c) => {
+      // As the auth pipeline: what the wake's own strategy attaches, the person's session none.
+      const waking = await chatWakeStrategy.authenticate({ headers: c.req.raw.headers } as never);
+      if (waking) c.set("authExtra", waking.extra);
       c.set("requestId", TEST_REQUEST_ID);
       c.set("orgId", ctx.orgId);
       c.set("user", ctx.user);
@@ -287,18 +293,20 @@ export function useChatHarness() {
     return app;
   }
 
-  /** Send one message to conversation `sessionId`; the response is the route's `202` (or its refusal). */
-  async function postChat(
-    sessionId: string,
-    generation?: { temperature?: number; reasoning_level?: string },
-    engine?: ChatEngine,
-    overrides?: PostChatOverrides,
-  ): Promise<Response> {
+  /**
+   * The route and the deps it runs on. Its dispatch re-enters it for a woken turn, as production's
+   * re-enters the platform.
+   */
+  function platform(engine: ChatEngine | undefined, overrides?: PostChatOverrides) {
+    const scripted =
+      overrides?.dispatch ?? scriptedDispatch(overrides?.apiShape, overrides?.listedSkill);
     const deps: ChatPlatformDeps = {
       ...buildChatPlatformDeps(buildModuleInitContext()),
       transcript: overrides?.transcript ?? transcriptService,
-      dispatch:
-        overrides?.dispatch ?? scriptedDispatch(overrides?.apiShape, overrides?.listedSkill),
+      dispatch: async (request) =>
+        new URL(request.url).pathname === `/api/orgs/${ctx.orgId}/chat`
+          ? app.request(request)
+          : scripted(request),
       ...(overrides?.resolveChatModel ? { resolveChatModel: overrides.resolveChatModel } : {}),
       ...(overrides?.recordChatUsage ? { recordChatUsage: overrides.recordChatUsage } : {}),
       ...(overrides?.checkUsageAllowed ? { checkUsageAllowed: overrides.checkUsageAllowed } : {}),
@@ -306,7 +314,7 @@ export function useChatHarness() {
         ? { resolveChatAttachment: overrides.resolveChatAttachment }
         : {}),
     };
-    const app = buildApp(
+    const app: Hono<ChatEnv> = buildApp(
       deps,
       engine,
       overrides?.reachable ?? [defaultReach(overrides?.permissions)],
@@ -314,9 +322,24 @@ export function useChatHarness() {
       overrides?.orgHalf,
       overrides?.generateTitle,
     );
+    return { app, deps };
+  }
+
+  /** Send one message to conversation `sessionId`; the response is the route's `202` (or its refusal). */
+  async function postChat(
+    sessionId: string,
+    generation?: { temperature?: number; reasoning_level?: string },
+    engine?: ChatEngine,
+    overrides?: PostChatOverrides,
+  ): Promise<Response> {
+    const { app } = platform(engine, overrides);
     return app.request(`/api/orgs/${ctx.orgId}/chat`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-org-id": ctx.orgId },
+      headers: {
+        "content-type": "application/json",
+        "x-org-id": ctx.orgId,
+        ...overrides?.headers,
+      },
       body: JSON.stringify({
         id: sessionId,
         message: {
@@ -384,6 +407,7 @@ export function useChatHarness() {
     handlerError: () => handlerError,
     titleCalls,
     defaultReach,
+    platform,
     postChat,
     entriesOf,
     turnIdsOf,

@@ -19,6 +19,7 @@ import type { PublicTranscriptEntry, TranscriptStepLevel } from "@appstrate/core
 import {
   START_RUN_LOG_MESSAGE_MAX_CHARS,
   START_RUN_LOG_PROGRESS_INTERVAL_MS,
+  START_RUN_CHAT_RESUME,
   START_RUN_LONG_POLL_RESUME,
   START_RUN_PROGRESS_INTERVAL_MS,
   START_RUN_DEFAULT_WAIT_SECONDS,
@@ -38,6 +39,7 @@ import {
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
 import { connectionIdSetJsonSchema } from "../../../../src/openapi/paths/integrations.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
+import { chatCallerKey } from "../../../../src/modules/mcp/result-bounds.ts";
 import { instructionsFor, toolsFor } from "./helpers.ts";
 
 // Both `buildMcpTools` (what this caller is shown) and the appended operation
@@ -86,6 +88,8 @@ function makeStartRun(opts: {
   getRun?: Array<Response | ((req: Request) => Promise<Response>)>;
   /** Rows the stubbed `GET /api/files?runId=…` returns (published docs). */
   files?: Array<Record<string, unknown>>;
+  /** Built for the in-app chat, whose conversation a run's end resumes. */
+  chat?: boolean;
 }): {
   /** The transcript follow the tool opened: push an entry with `emit`; `stops` counts its teardowns. */
   logFollow: { runIds: string[]; emit: (entry: PublicTranscriptEntry) => void; stops: number };
@@ -162,6 +166,7 @@ function makeStartRun(opts: {
     ceiling: undefined,
     dispatch,
     actor: { type: "user", id: "user_1" },
+    ...(opts.chat ? { chatCaller: chatCallerKey("chat_1", { type: "user", id: "user_1" }) } : {}),
     scope: { orgId: "org_1", spaceId: "spc_1" },
     skills: {
       list: async () => [],
@@ -581,8 +586,20 @@ describe("start_run", () => {
       expect(description).toContain("`done:false`");
       expect(description).toContain("never call `start_run` again");
       expect(description).toContain(START_RUN_RESUME_INSTRUCTION);
-      // The chat reuses this text with only its closing-reply margin left: no long-poll advice.
-      expect(description).not.toContain("wait: true");
+      expect(description).not.toContain(START_RUN_CHAT_RESUME);
+    });
+
+    it("tells the chat to leave a `done:false` run alone: its end resumes the conversation", () => {
+      const { description, inputSchema } = makeStartRun({ chat: true }).tool.descriptor;
+      expect(description).toContain(START_RUN_CHAT_RESUME);
+      expect(description).not.toContain(START_RUN_RESUME_INSTRUCTION);
+      // The chat's own extension bounds the wait by its turn, not by this server's ceilings.
+      const wait = (inputSchema.properties!.wait as { description: string }).description;
+      expect(wait).toContain("as long as your turn allows when omitted");
+      expect(wait).not.toContain(String(START_RUN_MAX_WAIT_SECONDS));
+      for (const text of [description, makeStartRun({}).tool.descriptor.description]) {
+        expect(text).toContain("`wait: 0` returns right after the launch");
+      }
     });
 
     const progressOf = (n: SentNotification) => (n.params as { progress?: number }).progress;

@@ -15,14 +15,13 @@
  * Persistence is server-authoritative and has exactly TWO writers, both in
  * `persistence.ts`. `POST /api/orgs/:orgId/chat` is the only one on a request
  * path: it stores the user entry before inference and the turn's entries as they settle
- * (`chat-stream.ts`, `pi-chat/engine.ts`). The second is `persistNotice`, which
- * posts a server-authored message into a session with NO live turn — today only
- * the orphaned-run reconciliation (`run-reconcile.ts`), driven by the
- * `onRunStatusChange` event. A conversation runs one turn at a time: a turn
- * claims it by setting `active_stream_id`, refused (409 `chat_turn_in_flight`)
- * while another live turn holds it. The two writers never overlap:
- * `persistNotice` takes the session row's lock and refuses while a live turn
- * holds `active_stream_id` (`noLiveTurn`), so a turn owns its conversation from
+ * (`chat-stream.ts`, `pi-chat/engine.ts`); a turn that ended runs wake goes through
+ * it too (`run-wake.ts`). The second is `persistNotices`, which tells an idle session
+ * the ended runs no turn told it (`run-reconcile.ts`). A conversation runs one turn at
+ * a time: a turn claims it by setting `active_stream_id`, refused (409
+ * `chat_turn_in_flight`) while another live turn holds it. The two writers never
+ * overlap: `persistNotices` takes the session row's lock and refuses while a live turn
+ * holds `active_stream_id`, so a turn owns its conversation from
  * start to end. The routes below therefore never accept a message —
  * `GET …/sessions/:id/transcript` pages the conversation's stored entries, and
  * `GET /api/realtime/transcript?chat_session_id=` streams them as they land.
@@ -54,7 +53,7 @@ import { listResponse, parseListLimit } from "@appstrate/core/list-query";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { setCursorLinkHeader } from "@appstrate/core/pagination-link";
 import { respondTranscriptPage } from "@appstrate/core/transcript-page";
-import { handleChatStream, pinnedSkillIdsSchema } from "./chat-stream.ts";
+import { handleChatStream, pinnedSkillIdsSchema, type ChatEngine } from "./chat-stream.ts";
 import { readChatCommands } from "./chat-commands.ts";
 import { callerMcpOpener, dispatchFetch } from "./platform-mcp.ts";
 import { callerGrants, turnUsesDrafts } from "./turn-permissions.ts";
@@ -251,7 +250,8 @@ async function loadSessionUsage(sessionId: string, orgId: string): Promise<Token
 /** The shape `requireModulePermission` returns — what a route's permission guard is. */
 type PermissionGuard = ReturnType<typeof requireModulePermission>;
 
-export function createChatRouter(deps: ChatPlatformDeps) {
+/** `engine`: a test's scripted one, see {@link ChatEngine}. */
+export function createChatRouter(deps: ChatPlatformDeps, engine?: ChatEngine) {
   const router = new Hono<ChatEnv>();
 
   // Platform per-route limiter (the turn fans out into metered LLM
@@ -390,7 +390,7 @@ export function createChatRouter(deps: ChatPlatformDeps) {
   // POST …/chat — a message, and the turn answering it (202; the entries stream on
   // the realtime transcript). 20/min: every call fans out into metered LLM traffic.
   router.post("/api/orgs/:orgId/chat", rateLimited(20), ...actingGuards, (c) =>
-    handleChatStream(c, deps),
+    handleChatStream(c, deps, engine),
   );
 
   return router;

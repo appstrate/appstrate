@@ -15,31 +15,15 @@
  *    over that transcript (`chat-thread.ts`).
  */
 
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import {
-  AssistantRuntimeProvider,
-  useExternalStoreRuntime,
-  type AppendMessage,
-} from "@assistant-ui/react";
-import { useTranscript, type TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
+import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { AssistantRuntimeProvider } from "@assistant-ui/react";
+import { useTranscript } from "@appstrate/ui/transcript/use-transcript";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 import { ConversationSkeleton } from "./conversation-skeleton.tsx";
 import { THREAD_SIDE_PADDING_CLASS } from "./phone-text.ts";
-import { useLatest } from "./use-latest.ts";
-import { recordUploadResolutions } from "./upload.ts";
 import { Thread } from "./thread.tsx";
-import { createMessageQueue } from "./message-queue.ts";
 import {
   ChatTransportProvider,
   ChatHostProvider,
@@ -84,61 +68,33 @@ import {
   patchSessionsCache,
   sessionQuery,
   sessionQueryKey,
-  orgSessionsQueryKey,
   sessionsQueryKey,
-  startTurnRow,
-  stopSession,
   type SessionHistory,
   type SessionsCache,
 } from "./sessions.ts";
 import { useActiveSession } from "./use-sessions.ts";
-import { setSessionAwaitingCreation } from "./session-creation.ts";
-import { storedTranscriptQueryKey } from "./stored-conversation.ts";
-import {
-  conversationTranscriptSource,
-  readEntriesAfter,
-  selectedOriginSpaceId,
-  sendTurn,
-  submittedTurnOf,
-  turnBody,
-  type ConversationCreation,
-  type SubmittedTurn,
-} from "./chat-route.ts";
-import { convertChatMessage, createChatThread, type PendingTurn } from "./chat-thread.ts";
+import { conversationTranscriptSource, selectedOriginSpaceId } from "./chat-route.ts";
 import { conversationGate } from "./conversation-gate.ts";
-import { LOST_ANSWER, TurnResendProvider, answerWasLost, storedEntryOfTurn } from "./turn-retry.ts";
+import { TurnResendProvider } from "./turn-retry.ts";
 import { ConversationReadBanner } from "./conversation-read-banner.tsx";
-import { conversationRunning, useServerSaysIdle } from "./conversation-running.ts";
-import { turnRefusalOf } from "../turn-error.ts";
 import { useConversationLimit } from "./conversation-limit.ts";
-import {
-  ConversationScopeProvider,
-  useConversationScope,
-  conversationTurnCan,
-} from "./conversation-scope.ts";
+import { ConversationScopeProvider, conversationTurnCan } from "./conversation-scope.ts";
 import {
   subscribeGeneration,
   subscribeModel,
-  attachConversation,
   getCompatibleGenerationSettings,
   getSelectedModel,
   editGenerationSettings,
   setModelCatalog,
   setSelectedModel,
 } from "./model-store.ts";
-import { getContextAllSpacesEnabled } from "./context-all-spaces-store.ts";
-import { useOffersContextAllSpaces } from "./composer-panel.ts";
-import { getInlineRunModelEnabled } from "./inline-run-model-store.ts";
-import { latestTurnModelId } from "./turn-model.ts";
 import { ComposerTools } from "./composer-tools.tsx";
 import { canPinSkills } from "../capabilities.ts";
-import { createChatAttachmentAdapter } from "./attachment-adapter.ts";
-import { publishLiveConversation, withdrawLiveConversation } from "./live-conversation.ts";
+import { ConversationSkillsProvider, useConversationSkills } from "./use-conversation-skills.ts";
 import {
-  ConversationSkillsProvider,
-  useConversationSkills,
-  type ConversationSkillsState,
-} from "./use-conversation-skills.ts";
+  useConversationRuntime,
+  type ConversationRuntimeProps,
+} from "./use-conversation-runtime.ts";
 
 // Tab visibility as an external store — the mark-read effect must not fire
 // while the tab is hidden: SSE-driven invalidations refetch the list even in
@@ -474,18 +430,13 @@ export function ChatPage({
   );
 }
 
-interface ConversationProps {
-  id: string;
-  transport?: ChatTransport;
-  isPersisted: boolean;
+interface ConversationProps extends Pick<
+  ConversationRuntimeProps,
+  "id" | "transport" | "isPersisted" | "onConversationChange" | "uploadFile" | "serverGenerating"
+> {
   initialComposerDraft?: string;
-  onConversationChange?: SelectConversation;
-  /** The host's uploader, which the conversation's attachment adapter stages files through. */
-  uploadFile: UploadFile;
   /** `chat:write`: the composer placeholder and the not-found screen's new-conversation action. */
   canWrite: boolean;
-  /** Server session row `generating`, from the list or the conversation; `undefined` = no row. */
-  serverGenerating: boolean | undefined;
   /** Server session row origin space; `undefined` = no row. */
   storedSpaceId: string | null | undefined;
   /** Server session row limit; `undefined` = no row. */
@@ -655,318 +606,14 @@ function ConversationNotFound({
   );
 }
 
-/** The reply to the send accepted as `userEntryId` has not ended yet. */
-function awaitsReply(
-  entries: TranscriptReading["entries"],
-  userEntryId: string | null,
-): userEntryId is string {
-  if (userEntryId === null) return false;
-  const after = Number(userEntryId);
-  return !entries.some(
-    (entry) => entry.kind === "step" && entry.type === "turn_end" && Number(entry.id) > after,
-  );
-}
-
-/** The transcript ends on a turn no `turn_end` closed. */
-function endsOpen(entries: TranscriptReading["entries"]): boolean {
-  const last = entries[entries.length - 1];
-  return last !== undefined && !(last.kind === "step" && last.type === "turn_end");
-}
-
 function ConversationInner({
-  id,
-  transport,
-  transcript,
-  onCreated,
-  isPersisted,
-  initialComposerDraft,
-  onConversationChange,
-  uploadFile,
   composerTools,
-  serverGenerating,
-  turnSkills,
-  getCreation,
-}: Omit<ConversationProps, "canWrite" | "storedSpaceId" | "storedRestricted"> & {
-  composerTools: React.ReactNode;
-  transcript: TranscriptReading;
-  /** The first send of a new conversation was accepted: the server holds it now. */
-  onCreated: () => void;
-  /** The skills a first turn creates the conversation with. */
-  turnSkills: Pick<ConversationSkillsState, "takeForTurn">;
-  /** The origin space and limit the turn being sent creates the conversation with. */
-  getCreation: () => ConversationCreation | undefined;
-}) {
-  const queryClient = useQueryClient();
-  const { t, attachTarget } = useChatHost();
-  const scope = useConversationScope();
-  const { takeForTurn } = turnSkills;
-  // File attachments: the composer stages picked files through the HOST uploader, into the
-  // caller's personal space, as `upload://` file parts the server materializes into durable
-  // files of the conversation.
-  const getAttachTarget = useLatest(attachTarget);
-  const attachments = useMemo(
-    () =>
-      createChatAttachmentAdapter({
-        upload: uploadFile,
-        t,
-        attachTarget: getAttachTarget,
-      }),
-    [uploadFile, t, getAttachTarget],
-  );
-  const listOrgId = transport?.orgId;
-  const filterSpaceId = transport?.spaceId ?? null;
-  // Read when the turn starts (the row it creates), not a reason to re-run the effect below.
-  const getScope = useLatest(scope);
-  // Sent only while the switch is offered: a hidden switch left on must not widen the turn.
-  const getOffersContextAllSpaces = useLatest(useOffersContextAllSpaces());
-  const getTransport = useLatest(transport);
-  const { entries, live } = transcript;
-  const getEntries = useLatest(entries);
-
-  // The messages sent from this page, shown until their stored entries arrive.
-  const [pending, setPending] = useState<readonly PendingTurn[]>([]);
-  // A send is on its way to the server.
-  const [sending, setSending] = useState(false);
-  // The last send the server accepted: its turn runs until a `turn_end` follows its message.
-  const [acceptedEntryId, setAcceptedEntryId] = useState<string | null>(null);
-  // Running while a send is out, while the reply to an accepted one has not ended, while the
-  // model writes, and while the server says a turn it did not get from this page runs.
-  const serverSaysIdle = useServerSaysIdle(serverGenerating, sending, transcript);
-  const running = conversationRunning({
-    sending,
-    awaitingReply: awaitsReply(entries, acceptedEntryId),
-    writing: live.length > 0,
-    serverGenerating,
-    endsOpen: endsOpen(entries),
-    serverSaysIdle,
-  });
-
-  const [buildThread] = useState(createChatThread);
-  const messages = useMemo(
-    () => buildThread({ entries, live, pending, running }),
-    [buildThread, entries, live, pending, running],
-  );
-
-  // Pre-select the model of this conversation's newest turn. A layout effect,
-  // so the composer never paints one frame of the stored default first.
-  const [seedModelId] = useState(() => latestTurnModelId(messages));
-  useLayoutEffect(() => {
-    attachConversation(id, seedModelId);
-  }, [id, seedModelId]);
-
-  // Detach on unmount, in its own effect so a re-run above never drops a pick.
-  useLayoutEffect(() => () => attachConversation(null, null), []);
-
-  // On the first message of a brand-new conversation, adopt its id into the URL (the server
-  // creates the session on that same POST). `id` is stable across this navigation (ChatPage's
-  // `??` keeps it once the URL holds it), so the thread never remounts under the send.
-  const announced = useRef(isPersisted);
-  // The server accepted a turn of this conversation: it exists, and its readers may read it.
-  const confirmed = useRef(isPersisted);
-  useEffect(() => () => setSessionAwaitingCreation(id, false), [id]);
-
-  // The turns not accepted yet, by `localId`: what a refused one is sent again with, and the last
-  // entry held when it first went out (a stored copy of it comes after).
-  const sentTurns = useRef(new Map<string, { turn: SubmittedTurn; after: string | null }>());
-  // The turns on their way to the server: one send each at a time.
-  const delivering = useRef(new Set<string>());
-  const getPending = useLatest(pending);
-
-  // The server accepted the turn `localId` as the stored entry `userEntryId`.
-  const accept = useCallback(
-    (localId: string, userEntryId: string, creating: boolean) => {
-      const current = getTransport();
-      sentTurns.current.delete(localId);
-      setPending((previous) =>
-        previous.map((held) =>
-          held.localId === localId ? { ...held, userEntryId, refusal: undefined } : held,
-        ),
-      );
-      setAcceptedEntryId(userEntryId);
-      if (creating && current) {
-        confirmed.current = true;
-        // A reader enabled after an earlier refusal cached "no such conversation".
-        void queryClient.invalidateQueries({ queryKey: sessionQueryKey(current.orgId, id) });
-        void queryClient.invalidateQueries({
-          queryKey: storedTranscriptQueryKey(current.orgId, id),
-        });
-        onCreated();
-      }
-    },
-    [getTransport, queryClient, id, onCreated],
-  );
-
-  // Sends the turn `localId` (already pending), as a fresh send would be computed now. With
-  // `reconcile`, the stored transcript is read first: a send whose answer was lost may be stored.
-  const deliver = useCallback(
-    async (localId: string, turn: SubmittedTurn, reconcile: boolean) => {
-      const current = getTransport();
-      // A turn needs the organization's route: without the host's transport there is nowhere to send it.
-      if (!current) throw new Error("module-chat: a turn was sent before the host's transport");
-      if (delivering.current.has(localId)) return;
-      delivering.current.add(localId);
-      // Every send until one is accepted may be the one that creates the conversation, so the
-      // readers wait for its answer each time; the URL adopts the id once.
-      const creating = !confirmed.current;
-      if (creating) setSessionAwaitingCreation(id, true);
-      if (!announced.current) {
-        announced.current = true;
-        onConversationChange?.(id);
-      }
-      setSending(true);
-      try {
-        if (reconcile) {
-          const sentAfter = Number(sentTurns.current.get(localId)?.after ?? 0);
-          const known = getEntries();
-          // Neither an entry held before the send, nor one another send was accepted as.
-          const excluded = new Set([
-            ...known.filter((entry) => Number(entry.id) <= sentAfter).map((entry) => entry.id),
-            ...getPending().flatMap((other) => other.userEntryId ?? []),
-          ]);
-          const unseen = await readEntriesAfter(
-            current,
-            id,
-            known.length > 0 ? known[known.length - 1]!.id : null,
-          ).catch(() => []);
-          const storedId = storedEntryOfTurn([...known, ...unseen], turn.parts, excluded);
-          if (storedId !== null) {
-            accept(localId, storedId, creating);
-            return;
-          }
-        }
-        const accepted = await sendTurn(
-          current,
-          turnBody({
-            id,
-            message: turn.message,
-            modelId: getSelectedModel(),
-            generation: getCompatibleGenerationSettings(),
-            inlineRunsUseChatModel: getInlineRunModelEnabled(),
-            contextAllSpaces: getOffersContextAllSpaces() && getContextAllSpacesEnabled(),
-            skills: takeForTurn(),
-            creation: getCreation(),
-          }),
-        );
-        // The stored file each attachment became, so its chip opens before its entry arrives.
-        recordUploadResolutions(accepted.uploads);
-        accept(localId, accepted.user_entry_id, creating);
-      } catch (error) {
-        const refusal = turnRefusalOf(error) ?? LOST_ANSWER;
-        setPending((previous) =>
-          previous.map((held) => (held.localId === localId ? { ...held, refusal } : held)),
-        );
-      } finally {
-        delivering.current.delete(localId);
-        setSending(false);
-        if (creating) setSessionAwaitingCreation(id, false);
-      }
-    },
-    [
-      id,
-      getTransport,
-      getEntries,
-      getPending,
-      accept,
-      onConversationChange,
-      getOffersContextAllSpaces,
-      takeForTurn,
-      getCreation,
-    ],
-  );
-
-  const onNew = useCallback(
-    async (append: AppendMessage) => {
-      const localId = crypto.randomUUID();
-      const turn = submittedTurnOf(append, localId);
-      const held = getEntries();
-      const stored = new Set(held.map((entry) => entry.id));
-      // A refused send is replaced by the next one the composer sends.
-      for (const refused of getPending()) {
-        if (refused.refusal !== undefined) sentTurns.current.delete(refused.localId);
-      }
-      sentTurns.current.set(localId, { turn, after: held[held.length - 1]?.id ?? null });
-      setPending((previous) => [
-        ...previous.filter(
-          (held) =>
-            held.refusal === undefined &&
-            (held.userEntryId === null || !stored.has(held.userEntryId)),
-        ),
-        { localId, parts: turn.parts, userEntryId: null },
-      ]);
-      await deliver(localId, turn, false);
-    },
-    [getEntries, getPending, deliver],
-  );
-
-  // « Réessayer » on a refused send: the same turn again, under the same message. A send whose
-  // answer was lost is first looked up in the stored transcript.
-  const resend = useCallback(
-    (localId: string) => {
-      const held = sentTurns.current.get(localId);
-      const refused = getPending().find((turn) => turn.localId === localId);
-      if (!held || refused?.refusal === undefined) return;
-      const lost = answerWasLost(refused.refusal);
-      setPending((previous) =>
-        previous.map((turn) => (turn.localId === localId ? { ...turn, refusal: undefined } : turn)),
-      );
-      void deliver(localId, held.turn, lost);
-    },
-    [getPending, deliver],
-  );
-
-  useEffect(() => {
-    publishLiveConversation(id, { messages, running });
-  }, [id, messages, running]);
-  useEffect(() => () => withdrawLiveConversation(id), [id]);
-  // LOCAL-FIRST sidebar state for this conversation. The turn's lifecycle is known right here
-  // (`running`) — waiting for the server round-trip (NOTIFY → SSE → refetch) leaves the spinner
-  // blind for seconds. So on every send we patch our own row into the cache (spinner on, fresh
-  // timestamp, moved to the top — the list is updatedAt-desc, so this mirrors the server ordering
-  // and also creates the row for a brand-new conversation the server hasn't persisted yet). When
-  // the turn settles we flip the spinner off and invalidate once to reconcile the server-derived
-  // fields (title, unread, authoritative updatedAt).
-  const wasRunning = useRef(false);
-  useEffect(() => {
-    const listKey = sessionsQueryKey(listOrgId, filterSpaceId);
-    if (running) {
-      const scope = getScope();
-      queryClient.setQueryData<SessionsCache>(listKey, (prev) =>
-        startTurnRow(prev, {
-          id,
-          created: isPersisted ? null : scope,
-          now: new Date().toISOString(),
-        }),
-      );
-    } else if (wasRunning.current) {
-      queryClient.setQueryData<SessionsCache>(listKey, (prev) =>
-        patchSessionsCache(prev, (rows) =>
-          rows.map((s) => (s.id === id ? { ...s, generating: false } : s)),
-        ),
-      );
-      void queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey(listOrgId) });
-    }
-    wasRunning.current = running;
-  }, [running, id, isPersisted, listOrgId, filterSpaceId, getScope, queryClient]);
-
-  // The server stops the turn (`POST …/stop`); its `turn_end` says so on the transcript. Every
-  // stop path (button, Escape) lands here, so this is also where the message queue learns the
-  // user stopped: its messages are then held, not sent.
-  const [messageQueue] = useState(createMessageQueue);
-  const onCancel = useCallback(async () => {
-    messageQueue.markStopped();
-    const current = getTransport();
-    if (current) await stopSession(current, id).catch(() => {});
-  }, [messageQueue, getTransport, id]);
-
-  const runtime = useExternalStoreRuntime({
-    messages,
-    convertMessage: convertChatMessage,
-    isRunning: running,
-    onNew,
-    onCancel,
-    adapters: { attachments },
-  });
-
+  initialComposerDraft,
+  ...props
+}: ConversationRuntimeProps &
+  Pick<ConversationProps, "initialComposerDraft"> & { composerTools: React.ReactNode }) {
+  const { transcript } = props;
+  const { runtime, messageQueue, resend } = useConversationRuntime(props);
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <TurnResendProvider value={resend}>

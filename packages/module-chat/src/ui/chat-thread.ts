@@ -213,6 +213,20 @@ export function turnEndOf(message: unknown): ChatTurnEnd | null {
   return source?.role === "assistant" ? source.end : null;
 }
 
+/** Whether ended runs started the turn behind `message` (`run-wake.ts`), not the user message above. */
+export function startedByRuns(message: unknown): boolean {
+  const source = chatSourceOf(message);
+  return (
+    source?.role === "assistant" &&
+    source.entries.some(
+      (entry) =>
+        entry.kind === "step" &&
+        entry.type === "reprompt" &&
+        asRecordOrNull(entry.data)?.reason === "runs_ended",
+    )
+  );
+}
+
 // ─── assistant-ui messages ──────────────────────────────────────────────────
 
 type LikePart = Exclude<ThreadMessageLike["content"], string>[number];
