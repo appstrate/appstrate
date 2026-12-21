@@ -8,6 +8,7 @@ import {
   readTokenResponse,
   buildTokenHeaders,
   buildTokenBody,
+  type TokenErrorKind,
 } from "../src/token-utils.ts";
 
 describe("parseTokenResponse", () => {
@@ -168,7 +169,7 @@ describe("parseTokenErrorResponse", () => {
 });
 
 describe("classifyTokenErrorBody", () => {
-  it.each([
+  it.each<[string, TokenErrorKind]>([
     ["invalid_grant", "revoked"],
     ["invalid_client", "client_rejected"],
     ["unauthorized_client", "client_rejected"],

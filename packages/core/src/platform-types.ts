@@ -129,8 +129,6 @@ export interface SandboxBackend {
    * The platform stops by id ({@link stopSandbox}) the sandboxes of the rows it owns.
    */
   cleanupOrphans(): Promise<SandboxCleanupReport>;
-  /** Ensure images are locally available (pull if missing). */
-  ensureImages(images: readonly string[]): Promise<void>;
   /** Start a sandbox; resolves once its control port is addressable (not necessarily ready). */
   startSandbox(spec: SandboxStartSpec): Promise<SandboxHandle>;
   /**

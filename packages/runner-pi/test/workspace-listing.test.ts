@@ -132,44 +132,6 @@ describe("a listing cut before its end", () => {
     expect(result.truncated).toBe(false);
     expect(summarizeArtifacts(result)).toEqual({ status: "complete", published: 3, failed: [] });
   });
-
-  it("never answers 'not a regular file' for a file past the cut: publish_file says the listing was cut", async () => {
-    const port = memoryWorkspace(
-      { "a.txt": "a", "b.txt": "b", "c.txt": "c" },
-      { listMaxEntries: 2 },
-    );
-    const { publish, received } = recordingPublish();
-    const upload = createPortFileUploader({
-      port,
-      publish,
-      publishedKeys: new Set(),
-      publishedSourceHashes: new Map(),
-      maxFileBytes: 1024,
-    });
-    const err = await upload("c.txt").catch((e: unknown) => e as Error);
-    expect(err).toBeInstanceOf(Error);
-    expect((err as Error).message).not.toContain("is not a regular file");
-    expect((err as Error).message).toBe(
-      'could not tell whether "c.txt" is a file: the listing of "." was cut after 2 entries',
-    );
-    expect(received).toEqual([]);
-    // A file the cut listing did name is published.
-    await expect(upload("a.txt")).resolves.toMatchObject({ name: "a.txt" });
-  });
-
-  it("says the same to api_call's file arguments", async () => {
-    const port = memoryWorkspace(
-      { "a.txt": "a", "b.txt": "b", "c.txt": "c" },
-      { listMaxEntries: 2 },
-    );
-    const files = portFileReader(port);
-    await expect(files.stat("c.txt")).rejects.toThrow('the listing of "." was cut after 2 entries');
-    await expect(files.stat("a.txt")).resolves.toEqual({ size: 1 });
-    // A complete listing without the file still reads as its absence.
-    await expect(portFileReader(memoryWorkspace({ "a.txt": "a" })).stat("z.txt")).rejects.toThrow(
-      'no file at "z.txt"',
-    );
-  });
 });
 
 describe("the sweep's cost and bounds", () => {
@@ -220,8 +182,8 @@ describe("the sweep's cost and bounds", () => {
     expect(received.filter((r) => !r.signal)).toEqual([]);
   });
 
-  it("asks a port that can stat one path for that path alone, never listing its directory", async () => {
-    const port = memoryWorkspace({ ...outputs(50), "outputs/report.csv": "a,b" }, { stat: true });
+  it("asks the port for the one path to publish, never listing its directory", async () => {
+    const port = memoryWorkspace({ ...outputs(50), "outputs/report.csv": "a,b" });
     const { publish } = recordingPublish();
     const upload = createPortFileUploader({
       port,
@@ -241,6 +203,12 @@ describe("the sweep's cost and bounds", () => {
     ]);
   });
 
+  it("tells api_call's file arguments a file's size, and that a missing one is absent", async () => {
+    const files = portFileReader(memoryWorkspace({ "a.txt": "a" }));
+    await expect(files.stat("a.txt")).resolves.toEqual({ size: 1 });
+    await expect(files.stat("z.txt")).rejects.toThrow('no file at "z.txt"');
+  });
+
   it("stats one path of a local workspace: a file, a directory, nothing, and refuses a symlink", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "local-stat-"));
     try {
@@ -248,15 +216,15 @@ describe("the sweep's cost and bounds", () => {
       await writeFile(path.join(dir, "outputs", "a.txt"), "abc");
       await symlink(path.join(dir, "outputs", "a.txt"), path.join(dir, "link.txt"));
       const port = localWorkspacePort(dir);
-      expect(await port.stat!("outputs/a.txt")).toEqual({
+      expect(await port.stat("outputs/a.txt")).toEqual({
         path: "outputs/a.txt",
         type: "file",
         size: 3,
       });
-      expect(await port.stat!("outputs")).toEqual({ path: "outputs", type: "dir", size: 0 });
-      expect(await port.stat!("missing.txt")).toBeNull();
-      expect(await port.stat!("outputs/a.txt/below")).toBeNull();
-      await expect(port.stat!("link.txt")).rejects.toThrow(
+      expect(await port.stat("outputs")).toEqual({ path: "outputs", type: "dir", size: 0 });
+      expect(await port.stat("missing.txt")).toBeNull();
+      expect(await port.stat("outputs/a.txt/below")).toBeNull();
+      await expect(port.stat("link.txt")).rejects.toThrow(
         'workspace stat of "link.txt" failed: refused',
       );
       expect(await statWorkspaceFile(port, "./outputs/a.txt")).toMatchObject({ size: 3 });
@@ -318,6 +286,7 @@ describe("hostile entries in a listing", () => {
         return new Blob(["abc"]).stream();
       },
       write: async () => ({ size: 0 }),
+      stat: async () => null,
     };
     const { result, received, warnings } = await sweep(port);
     expect(reads).toEqual(["outputs/ok.txt", "outputs/ok.txt"]);
@@ -340,23 +309,18 @@ describe("hostile entries in a listing", () => {
     ]);
   });
 
-  it("never takes a hostile parent-listing entry, or a stat naming another path, for the file asked", async () => {
-    const lying = (entries: WorkspaceEntry[]): WorkspacePort => ({
-      list: async () => ({ entries, truncated: false }),
-      read: async () => new Blob([""]).stream(),
-      write: async () => ({ size: 0 }),
+  it("never takes a hostile stat, or one naming another path, for the file asked", async () => {
+    const lying = (entry: WorkspaceEntry): WorkspacePort => ({
+      ...memoryWorkspace(),
+      stat: async () => entry,
     });
-    expect(
-      await statWorkspaceFile(lying([{ path: "x/../a.txt", type: "file", size: 99 }]), "a.txt"),
-    ).toBeNull();
-    expect(
-      await statWorkspaceFile(lying([{ path: "a.txt", type: "file", size: -5 }]), "a.txt"),
-    ).toBeNull();
-    const otherPath: WorkspacePort = {
-      ...lying([]),
-      stat: async () => ({ path: "b.txt", type: "file", size: 1 }),
-    };
-    expect(await statWorkspaceFile(otherPath, "a.txt")).toBeNull();
+    for (const entry of [
+      { path: "x/../a.txt", type: "file", size: 99 },
+      { path: "a.txt", type: "file", size: -5 },
+      { path: "b.txt", type: "file", size: 1 },
+    ] as const) {
+      expect(await statWorkspaceFile(lying(entry), "a.txt")).toBeNull();
+    }
   });
 });
 
@@ -382,6 +346,7 @@ describe("summary row names", () => {
       }),
       read: async () => new Blob(["x"]).stream(),
       write: async () => ({ size: 0 }),
+      stat: async () => null,
     };
     const whole = await sweep(hostile, { maxFiles: 0 });
 
@@ -405,16 +370,20 @@ describe("summary row names", () => {
   });
 });
 
-describe("a listing that fails", () => {
-  /** A port whose listings fail as the gateway port's do: an error naming the path. */
-  function failingPort(o: { stat?: boolean } = {}): WorkspacePort {
-    const fail = (path: string) =>
-      Promise.reject(new Error(`workspace list of ${JSON.stringify(path)} failed: refused`));
+describe("a listing or a stat that fails", () => {
+  /** A port whose lookups fail as the gateway port's do: an error naming the path. */
+  function failingPort(): WorkspacePort {
+    const fail = (op: "list" | "stat", path: string, signal?: AbortSignal) =>
+      Promise.reject(
+        signal?.aborted
+          ? signal.reason
+          : new Error(`workspace ${op} of ${JSON.stringify(path)} failed: refused`),
+      );
     return {
-      list: (path, lo) => (lo?.signal?.aborted ? Promise.reject(lo.signal.reason) : fail(path)),
+      list: (path, lo) => fail("list", path, lo?.signal),
       read: async () => new Blob([""]).stream(),
       write: async () => ({ size: 0 }),
-      ...(o.stat ? { stat: (path: string) => fail(path) } : {}),
+      stat: (path, so) => fail("stat", path, so?.signal),
     };
   }
 
@@ -449,7 +418,7 @@ describe("a listing that fails", () => {
     expect(err).toBe(controller.signal.reason);
   });
 
-  it("names the path publish_file was given when the listing of its folder fails", async () => {
+  it("gives publish_file and api_call's file arguments the port's own error for the path", async () => {
     const { publish } = recordingPublish();
     const upload = createPortFileUploader({
       port: failingPort(),
@@ -458,13 +427,9 @@ describe("a listing that fails", () => {
       publishedSourceHashes: new Map(),
       maxFileBytes: 1024,
     });
-    await expect(upload("reports/q1.csv")).rejects.toThrow(
-      'could not look up "reports/q1.csv": workspace list of "reports" failed: refused',
-    );
-    // A port that can stat the path names it already: its error goes through as it is.
-    await expect(
-      portFileReader(failingPort({ stat: true })).stat("reports/q1.csv"),
-    ).rejects.toThrow('workspace list of "reports/q1.csv" failed: refused');
+    const refused = 'workspace stat of "reports/q1.csv" failed: refused';
+    await expect(upload("reports/q1.csv")).rejects.toThrow(refused);
+    await expect(portFileReader(failingPort()).stat("reports/q1.csv")).rejects.toThrow(refused);
   });
 
   it("propagates an abort of a file lookup as it is", async () => {
@@ -511,11 +476,11 @@ describe("a local workspace answers as the gateway does", () => {
       await expect(port.list("pipe")).rejects.toThrow(
         'workspace list of "pipe" failed: not_a_directory',
       );
-      await expect(port.stat!("pipe")).rejects.toThrow(
+      await expect(port.stat("pipe")).rejects.toThrow(
         'workspace stat of "pipe" failed: not_a_directory',
       );
       const outside = `${"../".repeat(12)}etc/hosts`;
-      await expect(port.stat!(outside)).rejects.toThrow(
+      await expect(port.stat(outside)).rejects.toThrow(
         `workspace stat of ${JSON.stringify(outside)} failed: refused`,
       );
     } finally {

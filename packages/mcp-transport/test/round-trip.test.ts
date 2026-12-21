@@ -2,7 +2,8 @@
 
 import { describe, it, expect } from "bun:test";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client";
-import { createInProcessPair, type AppstrateToolDefinition } from "../src/index.ts";
+import { type AppstrateToolDefinition } from "../src/index.ts";
+import { createInProcessPair } from "../src/testing.ts";
 import { createMcpSurface } from "../src/surface.ts";
 
 function echoTool(): AppstrateToolDefinition {

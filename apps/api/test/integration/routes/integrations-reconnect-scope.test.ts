@@ -854,10 +854,10 @@ describe("a manifest's new-connection params follow the connection, not the call
     expect(await promptOf({ connection_id: row.id })).toBeNull();
   });
 
-  it("refuses the retired force_account_select at both kickoff doors", async () => {
+  it("refuses an unknown field at both kickoff doors", async () => {
     await seedOrgAdoption();
     for (const door of ["google/connect/oauth2", "google/connect/session"]) {
-      const res = await post(door, authHeaders(ctx), { force_account_select: true });
+      const res = await post(door, authHeaders(ctx), { nope: true });
       expect(res.status).toBe(400);
     }
   });

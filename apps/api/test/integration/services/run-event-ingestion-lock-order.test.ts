@@ -12,7 +12,6 @@ import { beforeEach, expect, it } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { modelProviderCredentials, runs } from "@appstrate/db/schema";
-import { encrypt } from "@appstrate/connect";
 import { transcriptEntryEvent, transcriptStep } from "@appstrate/afps-runtime/events";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -42,8 +41,6 @@ describeRequiresPostgres("ingesting an event while a row its run references is d
         status: "pending",
         originRunId: launcherId,
         modelCredentialId: credentialId,
-        sinkSecretEncrypted: encrypt("b".repeat(43)),
-        sinkExpiresAt: new Date(Date.now() + 3600_000),
       })
     ).id;
   });

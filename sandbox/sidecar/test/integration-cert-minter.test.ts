@@ -41,8 +41,6 @@ async function makeRunCa(): Promise<{ caCertPem: string; caKeyPem: string }> {
   const gen = createOpensslCertGenerator({ workDir });
   const out = await gen({
     runId: "mint-test",
-    serverCommonName: "localhost",
-    requiresAki: true,
     notAfterSeconds: 3600,
   });
   return { caCertPem: out.caCertPem, caKeyPem: out.caKeyPem };
@@ -159,6 +157,7 @@ describe("createCertMinter — mint + cache", () => {
     expect(leaf.keyPem).toMatch(/-----BEGIN PRIVATE KEY-----/);
     const dump = await dumpCert(leaf.certPem);
     expect(dump).toMatch(/Public Key Algorithm: id-ecPublicKey/);
+    expect(dump).toMatch(/X509v3 Key Usage: critical\s+Digital Signature\s/);
     expect(dump).toMatch(/DNS:api\.example\.com/);
     expect(dump).toMatch(/X509v3 Authority Key Identifier/);
     expect(dump).toMatch(/X509v3 Subject Key Identifier/);
@@ -178,7 +177,6 @@ describe("createCertMinter — mint + cache", () => {
     const a = await minter.mintForHost("api.example.com");
     const b = await minter.mintForHost("api.example.com");
     expect(a).toBe(b);
-    expect(minter.cacheSize).toBe(1);
   });
 
   runIfOpenssl("host casing normalises (cache hit on different casing)", async () => {
@@ -196,24 +194,24 @@ describe("createCertMinter — mint + cache", () => {
       caKeyPem: ca.caKeyPem,
       cacheCapacity: 2,
     });
-    await minter.mintForHost("a.example.com");
-    await minter.mintForHost("b.example.com");
+    const a = await minter.mintForHost("a.example.com");
+    const b = await minter.mintForHost("b.example.com");
     await minter.mintForHost("c.example.com");
-    expect(minter.cacheSize).toBe(2);
-    // `a` was oldest and should be gone; refetching mints fresh.
-    const aBefore = await minter.mintForHost("a.example.com");
-    const aAgain = await minter.mintForHost("a.example.com");
-    expect(aBefore).toBe(aAgain);
-    expect(minter.cacheSize).toBe(2);
+    expect(await minter.mintForHost("b.example.com")).toBe(b);
+    // `a` was the oldest: it is minted afresh.
+    expect(await minter.mintForHost("a.example.com")).not.toBe(a);
   });
 
-  runIfOpenssl("resetCache clears every host", async () => {
+  runIfOpenssl("dispose removes the staged CA key", async () => {
     const ca = await makeRunCa();
-    const minter = createCertMinter({ caCertPem: ca.caCertPem, caKeyPem: ca.caKeyPem });
+    const workDir = path.join(tmpdir(), `afps-mint-test-${randomUUID()}`);
+    await fs.mkdir(workDir, { recursive: true });
+    const minter = createCertMinter({ ...ca, workDir });
     await minter.mintForHost("a.example.com");
-    await minter.mintForHost("b.example.com");
-    expect(minter.cacheSize).toBe(2);
-    minter.resetCache();
-    expect(minter.cacheSize).toBe(0);
+    const [session] = await fs.readdir(workDir);
+    expect((await fs.readdir(path.join(workDir, session!))).sort()).toEqual(["ca.crt", "ca.key"]);
+    await minter.dispose();
+    expect(await fs.readdir(workDir)).toEqual([]);
+    await fs.rm(workDir, { recursive: true, force: true });
   });
 });

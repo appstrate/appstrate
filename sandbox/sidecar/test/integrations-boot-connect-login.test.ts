@@ -18,11 +18,8 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import {
-  createInProcessPair,
-  wrapClient,
-  type AppstrateToolDefinition,
-} from "@appstrate/mcp-transport";
+import { wrapClient, type AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { runConnectLoginHook } from "../integrations-boot.ts";
 import { McpHost } from "../mcp-host.ts";

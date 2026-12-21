@@ -3588,6 +3588,67 @@ describe("resolveConnections — integration switched off in the space", () => {
   });
 });
 
+describe("resolveConnections — remote server on the SSE transport", () => {
+  const sse = {
+    ...oauth2Manifest(),
+    source: { kind: "remote", remote: { url: "https://mcp.example.com/sse", transport: "sse" } },
+  } as unknown as IntegrationManifest;
+  const refusal =
+    `Integration '${INTEG}' uses the SSE transport, which the platform does not support — its ` +
+    `manifest must give the server's Streamable HTTP URL with source.remote.transport "streamable-http"`;
+
+  it("a run refuses a required one before any connection is looked at, with no connect target", () => {
+    const result = resolveConnections({
+      requirements: [requiredReq(sse)],
+      accessibleConnections: [],
+      pins: [],
+      opensRemoteServers: true,
+    });
+    expect(result.resolved).toEqual({});
+    expect(result.errors).toEqual([
+      {
+        integrationId: INTEG,
+        code: "integration_transport_unsupported",
+        message: `${refusal}.`,
+      },
+    ]);
+    expect(connectOfferTarget(translateResolutionError(result.errors[0]!))).toBeNull();
+  });
+
+  it("a run starts without an optional one, unauthenticated included, and names the transport", () => {
+    const { auths: _auths, ...open } = sse;
+    for (const manifest of [sse, open as IntegrationManifest]) {
+      const result = resolveConnections({
+        requirements: [req(manifest)],
+        accessibleConnections: [conn({})],
+        pins: [],
+        opensRemoteServers: true,
+      });
+      expect(result.errors).toEqual([]);
+      expect(result.resolved).toEqual({ [INTEG]: [] });
+      expect(result.warnings).toEqual([
+        {
+          integrationId: INTEG,
+          code: "integration_transport_unsupported",
+          message: `${refusal}; the run proceeds without it.`,
+        },
+      ]);
+    }
+  });
+
+  it("a caller that opens no server still gets its connection", () => {
+    const c = conn({});
+    const result = resolveConnections({
+      requirements: [req(sse)],
+      accessibleConnections: [c],
+      pins: [],
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.warnings).toEqual([]);
+    expect(result.resolved[INTEG]).toHaveLength(1);
+  });
+});
+
 describe("resolveConnections — a warning carries the code its state raises on a required integration", () => {
   /** One degraded state, `required` aside; the explicit `[]` pair is covered per layer above. */
   const states: {
@@ -3615,6 +3676,14 @@ describe("resolveConnections — a warning carries the code its state raises on 
         accessibleConnections: [conn({})],
         inactive: { spaceId: "spc_here", integrationIds: new Set([INTEG]) },
       }),
+    },
+    {
+      code: "integration_transport_unsupported",
+      requirement: req({
+        ...oauth2Manifest(),
+        source: { kind: "remote", remote: { url: "https://x.test/sse", transport: "sse" } },
+      } as unknown as IntegrationManifest),
+      input: () => ({ accessibleConnections: [conn({})], opensRemoteServers: true }),
     },
   ];
 

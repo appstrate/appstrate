@@ -7,16 +7,15 @@
  *   1. Per-org rate limit (Redis token bucket).
  *   2. Per-org concurrency cap.
  *   3. Timeout ceiling — agent manifest's `timeout` capped to the platform
- *      limit. Returns a cloned agent when a cap is applied so callers pass
- *      the capped value into the container env without mutating the DB.
+ *      limit. Returns a cloned agent when a cap is applied so callers run
+ *      with the capped value without mutating the DB.
  *   4. `beforeUsage` module hook (admission policies — usage caps, feature
  *      gates) — run surface. Runs last of the four so it is told the EFFECTIVE
  *      (post-ceiling) timeout and the observed in-flight count.
  *
- * Why a dedicated module: platform (`run-pipeline.prepareAndExecuteRun`)
- * and remote (`run-creation.createRun`) used to duplicate all the
- * gates, with the usual drift risk (rate / concurrency / hook ordering).
- * Centralising the checks here guarantees a single change surface.
+ * One module, because platform (`run-pipeline.prepareAndExecuteRun`) and
+ * remote (`run-creation.createRun`) launches must apply the same gates in the
+ * same order.
  */
 
 import type { LoadedPackage } from "../types/index.ts";
@@ -79,8 +78,8 @@ interface PreflightGatesInput {
   credentialSource: ModelPayer | null;
   /**
    * Whose compute runs the work — the other neutral fact `beforeUsage` quotes
-   * against. `"platform"` for a run executing in platform-operated isolation (a
-   * sandbox container / microVM), `"remote"` when the caller supplies the host
+   * against. `"platform"` for a run the platform hosts (its loop, and its sandbox when
+   * it has one), `"remote"` when the caller supplies the host
    * and the platform contributes no compute.
    *
    * Reported separately from {@link credentialSource} because the two are

@@ -21,7 +21,6 @@ export interface ListEnvelope<T> {
   data: T[];
   hasMore: boolean;
   total?: number;
-  limit?: number;
 }
 
 function suppliedInteger(
@@ -65,7 +64,7 @@ export function parseListPagination(
   };
 }
 
-/** Build the list envelope; extra metadata (e.g. `limit`) is spread by the caller. */
+/** Build the list envelope. */
 export function listResponse<T>(
   data: T[],
   opts: { hasMore?: boolean; total?: number } = {},

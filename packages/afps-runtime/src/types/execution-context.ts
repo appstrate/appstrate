@@ -11,8 +11,6 @@
  * travel through separate channels (env variables, secret files) so that
  * exporting a `context.json` for debug or replay never leaks a usable
  * credential.
- *
- * Specification: see `AFPS_EXTENSION_ARCHITECTURE.md` §3 constraint 3, §7.
  */
 
 import { z } from "zod";
@@ -39,7 +37,6 @@ export const executionContextSchema = z.object({
   input: z.unknown(),
 
   // Optional — absence means the corresponding feature is naturally inactive.
-  // See AFPS_EXTENSION_ARCHITECTURE.md §3.2 "pure template / impure context".
   memories: z.array(memorySnapshotSchema).optional(),
   checkpoint: z.unknown().optional(),
   /**
@@ -57,12 +54,10 @@ export const executionContextSchema = z.object({
   /**
    * Wall-clock execution budget for the run, in seconds. When set, the
    * runner arms its OWN timeout watchdog measured from the moment
-   * `run()` starts — so container cold-start / boot is deliberately
-   * EXCLUDED from the budget (the platform arms a separate, longer safety
-   * net that folds in boot). On expiry the runner finalizes a `timeout`
-   * terminal with an explicit `Run timed out after Ns` message, rather
-   * than letting the platform kill the container and surface a generic
-   * abort. Absent ⇒ no runner-side enforcement (platform safety net only).
+   * `run()` starts, so what the host does before it (a sandbox start) is
+   * EXCLUDED from the budget; the host may arm a longer safety net of its
+   * own. On expiry the runner finalizes a `timeout` terminal with an
+   * explicit `Run timed out after Ns` message. Absent ⇒ no runner-side enforcement (platform safety net only).
    */
   timeoutSeconds: z.number().positive().optional(),
 });

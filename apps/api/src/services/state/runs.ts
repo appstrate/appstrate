@@ -665,9 +665,9 @@ interface CreateRunParams {
    * reports through the HMAC-signed event route.
    */
   runOrigin?: "platform" | "remote";
-  /** AES-256-GCM ciphertext of the per-run sink secret (via `@appstrate/connect`). */
+  /** Remote runs only: AES-256-GCM ciphertext of the per-run sink secret (via `@appstrate/connect`). */
   sinkSecretEncrypted?: string;
-  /** Hard expiry beyond which `/events` rejects. Required when a sink is open. */
+  /** Remote runs only: hard expiry beyond which `/events` rejects. */
   sinkExpiresAt?: Date;
   /** Runner-provided execution environment metadata (os, cli version, git sha, ...). */
   contextSnapshot?: Record<string, unknown>;
@@ -910,17 +910,11 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       ...(params.sinkSecretEncrypted !== undefined
         ? { sinkSecretEncrypted: params.sinkSecretEncrypted }
         : {}),
-      // The startup-phase ceiling rides with the sink: the watchdog's two
-      // predicates read the same row, so every row the sweep can reach must
-      // carry a deadline. Derived here (not caller-supplied) so no creation
-      // path can forget it or widen it — one env knob, one meaning, every
-      // topology.
-      ...(params.sinkExpiresAt !== undefined
-        ? {
-            sinkExpiresAt: params.sinkExpiresAt,
-            bootDeadlineAt: new Date(Date.now() + getEnv().RUN_BOOT_DEADLINE_SECONDS * 1000),
-          }
-        : {}),
+      ...(params.sinkExpiresAt !== undefined ? { sinkExpiresAt: params.sinkExpiresAt } : {}),
+      // The startup-phase ceiling the watchdog holds every launched run to.
+      // Derived here (not caller-supplied) so no creation path can forget it
+      // or widen it — one env knob, one meaning, every topology.
+      bootDeadlineAt: new Date(Date.now() + getEnv().RUN_BOOT_DEADLINE_SECONDS * 1000),
       ...(params.contextSnapshot !== undefined ? { contextSnapshot: params.contextSnapshot } : {}),
       runnerName: params.runnerName ?? null,
       runnerKind: params.runnerKind ?? null,
@@ -1675,11 +1669,11 @@ export async function getRunningRunsForPackage(
 }
 
 /**
- * Single definition of "this container has live runs", for the DELETIONS that
+ * Single definition of "this parent has live runs", for the DELETIONS that
  * must refuse while one is executing: an organization
  * (`reserveOrgDeletion` / `deleteOrganization`) and a space (`deleteSpace`).
  * Both cascade-drop `runs` and their transcripts, so removing the parent while a run is
- * live rips the rows out from under a running container.
+ * live rips the rows out from under it.
  *
  * ONE function, and one status set, because the pre-flight and the
  * in-transaction backstop of each deletion must agree exactly: a pre-flight
@@ -1816,7 +1810,7 @@ export async function deletePackageRuns(scope: SpaceScope, packageId: string): P
     // only guard, and it is not transactional: a launch spends ~1.75s of
     // pipeline work before `createRun` inserts, so a delete arriving in that
     // window counts 0 running, then the INSERT commits, then this transaction's
-    // SELECT sees the row and deletes it — the container keeps running with
+    // SELECT sees the row and deletes it — the run keeps executing with
     // live credentials against a run id that no longer exists. Acquiring it
     // before the org row keeps one lock order across both delete paths.
     await tx.execute(

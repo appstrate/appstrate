@@ -63,8 +63,7 @@ export interface AppstrateToolDefinition {
 // poorly through any client that surfaces the name in a generated symbol.
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
 
-/** Whether a tool name is a plain token: safe to quote in a prompt or a log line. */
-export function isMcpToolName(name: string): boolean {
+function isMcpToolName(name: string): boolean {
   return TOOL_NAME_PATTERN.test(name);
 }
 

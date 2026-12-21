@@ -28,7 +28,6 @@ import {
 } from "./large-result/tool-output-spill.ts";
 import { callToolResultToPi } from "./mcp-forward.ts";
 import { spillResourcesToWorkspace } from "./resource-spill.ts";
-import type { RuntimeEventEmitter } from "./runtime-event.ts";
 import type { WorkspacePort } from "./workspace-port.ts";
 import { unsafeSchema, type ExtensionAPI, type ExtensionFactory } from "./pi-sdk.ts";
 import type { PiToolResult } from "./pi-tool-result.ts";
@@ -135,8 +134,6 @@ export type LargeResultFinish = (
 interface FinisherWorkspace {
   port: WorkspacePort;
   runId: string;
-  /** Receives `resource.spilled` for each file written. */
-  emit: RuntimeEventEmitter;
 }
 
 /**
@@ -162,7 +159,6 @@ export function largeResultFinisher(
       workspace: workspace.port,
       toolCallId,
       runId: workspace.runId,
-      emit: workspace.emit,
       readResource: async (uri) => {
         const kept = budget.blobStore.read(uri);
         if (!kept) throw new Error(`${uri} is not kept by this loop`);

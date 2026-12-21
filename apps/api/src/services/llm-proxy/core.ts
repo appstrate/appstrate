@@ -188,18 +188,9 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
   // and on the cached body — so a caller of `/api/llm-proxy/*` (incl. a
   // dashboard `jwt_user`) never sees the backing. The request `model` was
   // already rewritten alias→real by `request.rewriteModel` above (`@appstrate/core/model-swap`).
-  //
-  // Both protocol fields carry the SAME shape here, and that is the honest
-  // statement of what this boundary does: the gateway PROXIES —
-  // its caller already speaks the backing's protocol, so there is no backing
-  // catalog to carry and no model record to rebuild.
+  // The caller already speaks the backing's protocol, so nothing else is translated.
   const swap: ModelSwap | null = resolved.aliased
-    ? {
-        alias: presetId,
-        real: resolved.modelId,
-        clientApiShape: resolved.apiShape,
-        backingApiShape: resolved.apiShape,
-      }
+    ? { alias: presetId, real: resolved.modelId }
     : null;
 
   // Response-cache lookup. The cache is keyed on `(orgId, presetId,

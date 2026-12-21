@@ -367,8 +367,7 @@ const defineRunTools = (): RunTool[] => [
     description:
       "Send an in-app notification about this run — it appears in the notification bell and opens its own page, which links to the run. " +
       "It reaches the run's recipients: the member or end-user who triggered the run, or the " +
-      "organization's owners and admins for an unattended run. It is not instant: the bell shows it " +
-      "when the run ends, on reconnect, or at the 5-minute poll. Each recipient receives ONE notification per run: a " +
+      "organization's owners and admins for an unattended run. Each recipient receives ONE notification per run: a " +
       "second call is refused, so send it once, for what deserves attention (a result to review, a decision to make). " +
       `Title up to ${NOTIFY_TITLE_MAX} characters, message up to ${NOTIFY_MESSAGE_MAX}.`,
     args: z.object({

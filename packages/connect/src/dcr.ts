@@ -59,16 +59,16 @@ export interface RegisterDynamicClientInput {
 
 export interface DynamicClientRegistration {
   clientId: string;
-  /** Present only when the AS issues a confidential client. */
+  /** Present only when the AS issues a confidential client, which the caller refuses. */
   clientSecret?: string;
   /**
    * `token_endpoint_auth_method` **as the authorization server registered it**
    * — its answer, not the request's echo. RFC 7591 §3.2.1 explicitly allows an
    * AS to "replace any invalid values with suitable default values", and to
    * state the substitution in the response, so a `"none"` request can come back
-   * registered as `client_secret_basic`. Discarding this field is how a
-   * confidential registration used to be stored as a public client and only
-   * detonate at the OAuth callback, after the user had already consented.
+   * registered as `client_secret_basic`. The caller reads it to refuse such a
+   * client before storing it: kept as a public one, it would fail only at the
+   * OAuth callback, after the user had already consented.
    *
    * Deliberately a raw `string`, not {@link TokenEndpointAuthMethod}: narrowing
    * here would map exactly the answers a caller must react to (an unsupported
@@ -157,8 +157,8 @@ interface RawRegistrationResponse {
 
 /**
  * Register a client with an RFC 7591 authorization server. Throws
- * {@link DynamicClientRegistrationError} on any failure so the caller can fall
- * back to the "operator must register an OAuth client" path.
+ * {@link DynamicClientRegistrationError} on any failure. The caller refuses the
+ * connect with its reason, and refuses a confidential registration too.
  */
 export async function registerDynamicClient(
   input: RegisterDynamicClientInput,

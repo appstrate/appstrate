@@ -76,11 +76,8 @@ export function compileCached(schema: JSONSchemaObject): ReturnType<typeof ajv.c
   // Stripped HERE rather than in each caller because every compile in the
   // process funnels through this function: the CLI's `validateAgainstSchema`,
   // `apps/api`'s `validateInput` / `validateOutput` /
-  // `validateConnectionCredentials`, and the in-container `output`-tool
-  // validator all inherit the same answer. A per-caller strip is exactly the
-  // drift this module exists to end — `apps/api/src/services/schema.ts` had
-  // one and this file did not, so the server accepted a draft-07 manifest the
-  // CLI blew up on.
+  // `validateConnectionCredentials`, and the run loop's `output`-tool
+  // validator all inherit the same answer.
   const compilable = withoutDialect(schema);
   const key = JSON.stringify(compilable);
   let validate = validatorCache.get(key);

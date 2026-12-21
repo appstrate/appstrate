@@ -5,9 +5,9 @@
  * Token-aware context budgeting for text tool outputs: `api_call`, platform
  * tools and third-party MCP tools all draw on one budget per run.
  *
- * Background. The byte-based caps in `helpers.ts`
- * (`ABSOLUTE_MAX_RESPONSE_SIZE`) protect against
- * OOM and "agent downloads a 10 MB PDF" scenarios but do not reflect
+ * Background. The byte caps (`ABSOLUTE_MAX_RESPONSE_SIZE` in
+ * `@appstrate/afps-runtime/resolvers`) protect against OOM and "agent
+ * downloads a 10 MB PDF" scenarios but do not reflect
  * the true cost of a tool output in the agent's context window:
  *
  *   - 256 KB of dense JSON ≈ 65-90 K tokens (ratio 3-4×).
@@ -26,7 +26,7 @@
  *      a response body to an estimated token count. The default uses
  *      the Anthropic-recommended ~3.5 chars/token heuristic; operators
  *      can inject a real tokenizer via {@link TokenBudgetOptions.estimate}.
- *      The sidecar chooses inline vs. spill on tokens, not bytes.
+ *      Inline vs. spill is chosen on tokens, not bytes.
  *
  *   2. **Cumulative budget per run** — `TokenBudget` tracks how many
  *      tool-output tokens the agent has consumed over the run's
@@ -37,8 +37,7 @@
  *
  * Why a heuristic by default?
  *
- *   - The sidecar runs in-container, on the hot path of every
- *     `api_call`. A real tokenizer (`@anthropic-ai/tokenizer`
+ *   - The estimate is on the hot path of every tool result. A real tokenizer (`@anthropic-ai/tokenizer`
  *     for legacy Claude, `js-tiktoken` with `p50k_base` as a Claude
  *     proxy, or the Anthropic `count_tokens` API) costs anywhere from
  *     5-50 ms per call — adding 50-500 ms of overhead to typical

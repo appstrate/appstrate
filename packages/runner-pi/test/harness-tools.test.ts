@@ -110,7 +110,7 @@ describe("output — validation", () => {
 });
 
 describe("output — schema dialect and compile failure", () => {
-  // The in-container check pre-empts the server's post-hoc `validateOutput`,
+  // The tool's check pre-empts the server's post-hoc `validateOutput`,
   // so both sides must speak the same dialect: JSON Schema 2020-12.
   it("compiles a 2020-12-only schema and enforces it", async () => {
     const tool = output({

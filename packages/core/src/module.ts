@@ -654,20 +654,15 @@ export const modelInputModalitySchema = z.enum(MODEL_INPUT_MODALITIES);
 
 export type ModelInputModality = z.infer<typeof modelInputModalitySchema>;
 
-/** OAuth2 endpoints + client config for OAuth-authenticated providers. */
+/**
+ * What the platform refreshes an OAuth-authenticated provider's token with. The login itself is
+ * `@appstrate/connect-helper`'s.
+ */
 export interface ModelProviderOAuthConfig {
   /** Public OAuth client_id — typically shared with the provider's official CLI. */
   clientId: string;
-  /** /authorize endpoint. */
-  authorizationUrl: string;
-  /** Token exchange endpoint. */
-  tokenUrl: string;
-  /** Token refresh endpoint (often equal to tokenUrl). */
+  /** Token refresh endpoint. */
   refreshUrl: string;
-  /** Scopes requested at /authorize. */
-  scopes: readonly string[];
-  /** PKCE code challenge method. All current providers require S256. */
-  pkce: "S256";
 }
 
 /**
@@ -1236,12 +1231,8 @@ export interface RunStatusChangeParams {
   packageId: string | null;
   spaceId: string;
   status: "started" | TerminalRunStatus;
-  /** Cost in dollars (only on terminal status). */
-  cost?: number;
   /** Duration in ms (only on terminal status). */
   duration?: number;
-  /** Model source: `system`, `org` or `user` (only on terminal status). */
-  modelSource?: ModelPayer | null;
   /**
    * Whether the underlying `packages` row is a shadow package (inline run).
    * Omitted for classic runs (treat as false). Consumers — e.g. the
@@ -1337,6 +1328,11 @@ export interface ModuleInitContext {
    * org no longer exists.
    */
   getOrgName: (orgId: string) => Promise<string | null>;
+  /**
+   * Query helper: the language the account at `email` reads its mail in, `"fr"` when it has
+   * none or no account holds the address.
+   */
+  getAccountLocale: (email: string) => Promise<"fr" | "en">;
   /**
    * Typed platform capabilities injected at init. Modules capture this
    * reference and consume services through it without importing
@@ -1605,6 +1601,15 @@ export interface PlatformServices {
    */
   inProcess: {
     dispatch(request: Request, options?: InProcessDispatchOptions): Promise<Response>;
+  };
+  /**
+   * The stop of a conversation turn, over the platform's cancel channel: `request` reaches the
+   * replica generating the turn, whichever one received it.
+   */
+  turnStop: {
+    /** `controller` aborts when a stop of `turnId` is requested. Returns the unregister. */
+    register(turnId: string, controller: AbortController): () => void;
+    request(turnId: string): void;
   };
   /**
    * Resolve the chosen chat model row to its real upstream binding for one chat

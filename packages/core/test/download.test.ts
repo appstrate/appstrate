@@ -36,7 +36,6 @@ describe("buildDownloadHeaders", () => {
   it("includes Content-Type, X-Integrity, and Content-Disposition", () => {
     const headers = buildDownloadHeaders({
       integrity: "sha256-abc123",
-      yanked: false,
       scope: "demo",
       name: "my-agent",
       version: "1.0.0",
@@ -44,30 +43,6 @@ describe("buildDownloadHeaders", () => {
     expect(headers["Content-Type"]).toBe("application/afps+zip");
     expect(headers["X-Integrity"]).toBe("sha256-abc123");
     expect(headers["Content-Disposition"]).toBe('attachment; filename="demo-my-agent-1.0.0.afps"');
-    expect(headers["X-Yanked"]).toBeUndefined();
-  });
-
-  it("includes X-Yanked when yanked is true", () => {
-    const headers = buildDownloadHeaders({
-      integrity: "sha256-abc123",
-      yanked: true,
-      scope: "@org",
-      name: "pkg",
-      version: "2.0.0",
-    });
-    expect(headers["X-Yanked"]).toBe("true");
-    expect(headers["Content-Disposition"]).toBe('attachment; filename="org-pkg-2.0.0.afps"');
-  });
-
-  it("does not include X-Yanked when yanked is false", () => {
-    const headers = buildDownloadHeaders({
-      integrity: "sha256-xyz",
-      yanked: false,
-      scope: "test",
-      name: "lib",
-      version: "0.1.0",
-    });
-    expect("X-Yanked" in headers).toBe(false);
   });
 
   it("carries no X-Integrity for a draft archive, which has no digest", () => {

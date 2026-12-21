@@ -7,36 +7,14 @@
  * the rewrite: a model id mentioned inside generated content is NEVER clobbered
  * (match by value at known paths, not a blind string replace).
  *
- * These tests live HERE, next to the implementation, rather than in the
- * sidecar suite they were written in. Since #1202 the sidecar TERMINATES the
- * `pi-messages` dialect and re-originates against the backing instead of
- * proxying, so it calls neither `swapResponseModelJson` nor
- * `createSseModelSwapStream`; the one production reader left is the platform
- * gateway (`apps/api/src/services/llm-proxy/metering.ts`). A suite parked in a
- * package that no longer exercises the code is a suite nobody thinks to run
- * when the code changes.
+ * The production reader is the platform gateway
+ * (`apps/api/src/services/llm-proxy/metering.ts`).
  */
 
 import { describe, it, expect } from "bun:test";
-import {
-  swapResponseModelJson,
-  createSseModelSwapStream,
-  ALIAS_CLIENT_API_SHAPE,
-} from "../src/model-swap.ts";
+import { swapResponseModelJson, createSseModelSwapStream } from "../src/model-swap.ts";
 
-/**
- * `clientApiShape` is the canonical client dialect, not a vendor protocol.
- * The fixture this was moved from spelled it `openai-completions`, which
- * `isAliasClientShape` rejects and `parseModelSwapEnv` refuses at boot — a
- * descriptor that could never exist in production, kept alive only because
- * these tests never validate the one they build.
- */
-const swap = {
-  alias: "appstrate-medium",
-  real: "deepseek-chat",
-  clientApiShape: ALIAS_CLIENT_API_SHAPE,
-  backingApiShape: "openai-completions" as const,
-};
+const swap = { alias: "appstrate-medium", real: "deepseek-chat" };
 
 async function pipeSse(input: string): Promise<string> {
   const stream = new ReadableStream<Uint8Array>({
@@ -199,12 +177,7 @@ describe("createSseModelSwapStream (real→alias, streaming)", () => {
   });
 
   it("matches the model by EXACT value, not substring (real=gpt-4 ≠ gpt-4o)", async () => {
-    const narrow = {
-      alias: "appstrate-small",
-      real: "gpt-4",
-      clientApiShape: ALIAS_CLIENT_API_SHAPE,
-      backingApiShape: "openai-completions" as const,
-    };
+    const narrow = { alias: "appstrate-small", real: "gpt-4" };
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(`data: {"model":"gpt-4o","choices":[]}\n\n`));

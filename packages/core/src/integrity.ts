@@ -48,8 +48,6 @@ export type DownloadHeadersInput =
       version: string;
       /** SRI integrity hash of the artifact. */
       integrity: string;
-      /** Whether the version has been yanked. */
-      yanked: boolean;
       /** Package scope (e.g. "@myorg"). */
       scope: string;
       /** Package name without scope. */
@@ -57,15 +55,12 @@ export type DownloadHeadersInput =
     }
   | { version: "draft"; scope: string; name: string };
 
-/** Build standard download response headers (Content-Type, Content-Disposition, X-Integrity, X-Yanked). */
+/** Build standard download response headers (Content-Type, Content-Disposition, X-Integrity). */
 export function buildDownloadHeaders(meta: DownloadHeadersInput): Record<string, string> {
   const headers: Record<string, string> = {
     "Content-Type": "application/afps+zip",
     "Content-Disposition": `attachment; filename="${buildDownloadFilename(meta.scope, meta.name, meta.version)}"`,
   };
-  if ("integrity" in meta) {
-    headers["X-Integrity"] = meta.integrity;
-    if (meta.yanked) headers["X-Yanked"] = "true";
-  }
+  if ("integrity" in meta) headers["X-Integrity"] = meta.integrity;
   return headers;
 }

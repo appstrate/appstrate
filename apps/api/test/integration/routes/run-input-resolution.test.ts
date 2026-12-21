@@ -20,9 +20,12 @@ import { createTestContext, authHeaders, type TestContext } from "../../helpers/
 import { configIdOf, seedAgent, seedSchedule } from "../../helpers/seed.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
-import { createOrgModel, setDefaultModel } from "../../../src/services/org-models.ts";
+import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
-import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
+import {
+  createOrgModel,
+  waitForRunPipelineSettled,
+} from "../../helpers/run-connection-fixtures.ts";
 
 const app = getTestApp();
 

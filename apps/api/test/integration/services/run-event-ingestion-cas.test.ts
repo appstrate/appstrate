@@ -25,7 +25,6 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
-import { encrypt } from "@appstrate/connect";
 import { truncateAll } from "../../helpers/db.ts";
 import { runTranscript } from "../../helpers/transcript.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -40,7 +39,6 @@ import {
 } from "@appstrate/afps-runtime/events";
 
 const AGENT = "@casorg/cas-agent";
-const RUN_SECRET = "b".repeat(43);
 
 function buildEnvelope(
   runId: string,
@@ -74,8 +72,6 @@ async function seedSinkRun(
     spaceId: ctx.defaultSpaceId,
     status: overrides.status ?? "running",
     runOrigin: "platform",
-    sinkSecretEncrypted: encrypt(RUN_SECRET),
-    sinkExpiresAt: new Date(Date.now() + 3600_000),
     sinkClosedAt: overrides.sinkClosedAt ?? null,
     startedAt: new Date(),
     tokenUsage: { input_tokens: 100, output_tokens: 50 },

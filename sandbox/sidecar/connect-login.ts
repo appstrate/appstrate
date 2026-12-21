@@ -146,25 +146,22 @@ export async function runConnectLogin(opts: RunConnectLoginOptions): Promise<Cre
           authType: opts.authType,
           fields: parsed.outputs,
           authorizedUris: [...opts.authorizedUris],
-          ...(parsed.identityClaims ? { identityClaims: parsed.identityClaims } : {}),
           ...(parsed.expiresAt ? { expiresAt: parsed.expiresAt } : {}),
-          ...(parsed.scopesGranted ? { scopesGranted: parsed.scopesGranted } : {}),
         },
         plan,
       );
     } else {
-      // P1 hardening (R8a) — refuse the zero-plan installation path that
-      // used to silently install a `{ headerName: "", value: "" }`
-      // injection rule. An empty headerName masks two real misconfigurations:
+      // Refuse a plan with nothing to inject. An empty headerName masks two
+      // real misconfigurations:
       //   (a) the manifest declared `delivery.http` with an empty `name`
       //       (schema enforces minLength: 1, but a hand-crafted spec /
       //       direct DB write could still reach here), and
       //   (b) the manifest declared NO http delivery at all but routed
       //       the auth through the connect-login primitive without
       //       declaring an alternative (`delivery.env`).
-      // Either way, the runtime can't legitimately inject anything; the
-      // older behaviour produced silent auth failures upstream rather than
-      // a clear boot error. AFPS §7.3 requires every auth to declare
+      // Either way, the runtime can't legitimately inject anything: installing
+      // it would mean silent auth failures upstream instead of a clear boot
+      // error. AFPS §7.3 requires every auth to declare
       // either `delivery.env` or `delivery.http` with a non-empty header
       // name — surface that requirement here.
       throw new Error(

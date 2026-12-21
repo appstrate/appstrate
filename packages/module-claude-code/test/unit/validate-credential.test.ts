@@ -15,15 +15,13 @@ function validate(args: {
 }
 
 describe("claude-code offline credential validation", () => {
-  it("validates offline via validateCredential and declares NO buildInferenceProbe (forging removed)", () => {
+  it("validates offline via validateCredential", () => {
     // Real inference runs on the Pi engine (pi-ai emits the provider's
     // subscription request shape); the platform issues ZERO Anthropic API calls
     // to test a credential. Offline validation is inferred from the presence of the
     // validateCredential hook; static discovery comes from modelDiscovery.mode.
     expect(def.modelDiscovery?.mode).toBe("static");
     expect(def.hooks?.validateCredential).toBeFunction();
-    expect((def.hooks as Record<string, unknown>).buildInferenceProbe).toBeUndefined();
-    expect((def as Record<string, unknown>).oauthWireFormat).toBeUndefined();
   });
 
   it("rejects a well-formed bearer with NO expiry metadata (expiry unverifiable offline)", () => {

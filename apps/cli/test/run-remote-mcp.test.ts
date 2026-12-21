@@ -623,7 +623,6 @@ describe("run --local --integrations none", () => {
 });
 
 describe("run --local — the runner's tool factories", () => {
-  // `factories` is what the runtime-ready event counts as `extensions`.
   it("holds the api_call tools and the remote MCP tools together", async () => {
     const MAIL = "@acme/mail";
     const base = makeBundle();

@@ -3,7 +3,7 @@
 /**
  * A run's transcript opens on its system instructions and the message that launched it
  * (`@appstrate/core/transcript`): every step recorded before the runner's first `user` message
- * (the launch's warnings, the runtime-ready mark) is held and stored right after it, in the
+ * (the launch's warnings, the tool reports) is held and stored right after it, in the
  * order it came. The platform keeps the same order for the runs it executes.
  */
 

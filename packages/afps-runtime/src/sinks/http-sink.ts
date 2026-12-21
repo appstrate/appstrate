@@ -25,14 +25,10 @@ export const SINK_EVENT_MAX_ATTEMPTS = 4;
 export const SINK_EVENT_BACKOFF = { baseMs: 500, capMs: 30_000, jitterRatio: 0.25 } as const;
 
 export interface HttpSinkOptions {
-  /**
-   * Target URL. Receives one POST per event plus one POST per
-   * `finalize` (to `<url>/finalize` by default — override via
-   * `finalizeUrl`).
-   */
+  /** Receives one POST per event. */
   url: string;
-  /** Override for the finalize POST target. Defaults to `${url}/finalize`. */
-  finalizeUrl?: string;
+  /** Receives the `finalize` POST. */
+  finalizeUrl: string;
   /**
    * Run secret (raw UTF-8 bytes). The only place a secret crosses the
    * API boundary is the constructor — never persisted, never logged.
@@ -73,9 +69,10 @@ export interface HttpSinkOptions {
 
 /**
  * Stream {@link RunEvent}s to a URL using CloudEvents 1.0 + Standard
- * Webhooks.
+ * Webhooks, then the run's result, as plain JSON, to another.
  *
- * Each event is POSTed with these headers:
+ * Each event is POSTed with these headers (the result with
+ * `Content-Type: application/json`):
  *
  * ```
  * webhook-id: <uuid>
@@ -108,7 +105,7 @@ export class HttpSink implements EventSink {
 
   constructor(opts: HttpSinkOptions) {
     this.url = opts.url;
-    this.finalizeUrl = opts.finalizeUrl ?? appendUrlPath(opts.url, "finalize");
+    this.finalizeUrl = opts.finalizeUrl;
     this.runSecret = opts.runSecret;
     this.generateId = opts.generateId ?? randomUUID;
     this.now = opts.now ?? Date.now;
@@ -140,17 +137,23 @@ export class HttpSink implements EventSink {
       nowMs,
     });
     const body = JSON.stringify(cloudEvent);
-    await this.sendSigned(this.url, id, nowMs, body);
+    await this.sendSigned(this.url, "application/cloudevents+json", id, nowMs, body);
   }
 
   async finalize(result: TerminalRunResult): Promise<void> {
     const id = this.generateId();
     const nowMs = this.now();
     const body = JSON.stringify(result);
-    await this.sendSigned(this.finalizeUrl, id, nowMs, body);
+    await this.sendSigned(this.finalizeUrl, "application/json", id, nowMs, body);
   }
 
-  private async sendSigned(url: string, id: string, nowMs: number, body: string): Promise<void> {
+  private async sendSigned(
+    url: string,
+    contentType: string,
+    id: string,
+    nowMs: number,
+    body: string,
+  ): Promise<void> {
     const timestampSec = Math.floor(nowMs / 1000);
     const headers = sign({
       msgId: id,
@@ -174,7 +177,7 @@ export class HttpSink implements EventSink {
           redirect: "manual",
           headers: {
             ...headers,
-            "Content-Type": "application/cloudevents+json",
+            "Content-Type": contentType,
             [RUNNER_PROTOCOL_HEADER]: RUNNER_PROTOCOL_VERSION,
             traceparent,
           },
@@ -233,36 +236,6 @@ export class HttpSink implements EventSink {
       signal.addEventListener("abort", onAbort, { once: true });
     });
   }
-}
-
-/**
- * The run endpoint `endpoint` beside the run's event sink, authenticated by the
- * same run-secret signature: `…/api/runs/{id}/events` → `…/api/runs/{id}/{endpoint}`.
- */
-export function sinkSiblingUrl(sinkUrl: string, endpoint: string): string {
-  const url = new URL(sinkUrl);
-  if (!url.pathname.endsWith("/events")) throw new Error("sink URL does not end in /events");
-  url.pathname = url.pathname.slice(0, -"events".length) + endpoint;
-  return url.href;
-}
-
-/** Append a single path segment while preserving the collection's query parameters. */
-export function appendUrlPath(base: string, segment: string): string {
-  const url = new URL(base);
-  url.pathname = url.pathname.replace(/\/$/, "") + "/" + encodeURIComponent(segment);
-  return url.href;
-}
-
-/** Older platforms send only the events URL; their images and independent CLI derive the service links. */
-export function runServiceUrl(
-  sink: string,
-  endpoint: "mcp" | "heartbeat",
-  explicit?: string,
-): string {
-  const link =
-    explicit ??
-    (endpoint === "heartbeat" ? appendUrlPath(sink, "heartbeat") : sinkSiblingUrl(sink, endpoint));
-  return sameOriginRunUrl(sink, link, endpoint);
 }
 
 /** Signing requests with delegated run credentials requires an HTTP endpoint on the trusted origin. */

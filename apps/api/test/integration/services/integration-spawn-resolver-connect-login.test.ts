@@ -133,14 +133,9 @@ describe("resolveIntegrationSpawns — connect.tool run-start", () => {
     // listed it in the selection.
     expect(spec.toolAllowlist).toEqual(["fetch_invoices"]);
 
-    // A MITM placeholder exists so the sidecar creates the listener + source;
-    // the value is empty at rest (the real session is minted at boot).
-    expect(spec.httpDeliveryAuths).toBeDefined();
-    expect(spec.httpDeliveryAuths!.session).toBeDefined();
-    expect(spec.httpDeliveryAuths!.session!.value).toBe("");
-    expect(spec.httpDeliveryAuths!.session!.authorizedUris).toEqual([
-      "https://saas.example.com/**",
-    ]);
+    // The sidecar creates the listener + source the session minted at boot goes to.
+    expect(spec.httpDelivery).toBe(true);
+    expect(spec.connectLogin!.authorizedUris).toEqual(["https://saas.example.com/**"]);
 
     // No env delivery on this auth.
     expect(spec.spawnEnv).toEqual({});

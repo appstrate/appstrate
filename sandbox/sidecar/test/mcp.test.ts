@@ -14,11 +14,11 @@ import { createTestApp } from "./helpers/authed-app.ts";
 import { MAX_MCP_ENVELOPE_SIZE } from "../helpers.ts";
 import { McpHost } from "../mcp-host.ts";
 import {
-  createInProcessPair,
   createMcpHttpClient,
   wrapClient,
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import { mcpRpc, modernMcpInit } from "./helpers/mcp-rpc.ts";
 
 /** A tool answering its own arguments as JSON text. */

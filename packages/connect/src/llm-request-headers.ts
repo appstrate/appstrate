@@ -29,7 +29,7 @@ import { isPlatformRequestHeader } from "./platform-request-headers.ts";
 
 const DROPPED = new Set([
   ...HOP_BY_HOP_HEADERS,
-  // Vendor credential slots, never forwarded: each proxy sets its own auth.
+  // Vendor credential slots, never forwarded: the gateway sets its own auth.
   "x-api-key",
   "x-goog-api-key",
   "api-key",

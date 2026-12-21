@@ -16,7 +16,6 @@
 
 import { afterEach, describe, it, expect, jest } from "bun:test";
 import {
-  createInProcessPair,
   ProtocolError,
   readToolIntegration,
   TOOL_INTEGRATION_META_KEY,
@@ -24,6 +23,7 @@ import {
   type AppstrateRequestExtra,
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import { McpHost, normaliseNamespace } from "../mcp-host.ts";
 import {
   BlobStore,

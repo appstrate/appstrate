@@ -3,13 +3,12 @@
 /**
  * Self-verified guest→platform networking.
  *
- * The incident this exists to prevent: guest→platform sink traffic was
- * silently dropped by the daemon's own nft table because Docker's DNAT
- * rewrote the destination BEFORE the forward hook ran, so a plain
- * `ip daddr` match missed and the RFC1918 deny killed the packet. Three
- * hours of manual tcpdump to find. The `ct original` fix lives in
- * host-net.ts; this probe turns that whole class of failure into a
- * one-line boot diagnostic.
+ * The failure this exists to catch: the daemon's own nft table silently
+ * dropping the sidecar's calls to the platform, for example because Docker's
+ * DNAT rewrites the destination BEFORE the forward hook runs, so a plain
+ * `ip daddr` match misses and the RFC1918 deny kills the packet (hence the
+ * `ct original` match in host-net.ts). The probe turns that whole class of
+ * failure into a one-line boot diagnostic.
  *
  * The probe reproduces a real run's L3 path WITHOUT a microVM: an
  * ephemeral network namespace + a veth pair whose HOST end carries the

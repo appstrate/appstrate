@@ -45,7 +45,6 @@ function fakeBackend(ids: string[]): FakeBackend {
     initialize: async () => {},
     shutdown: async () => {},
     cleanupOrphans: async () => ({ sandboxes: 0, workspaces: 0 }),
-    ensureImages: async () => {},
     startSandbox: async () => {
       throw new Error("not used here");
     },

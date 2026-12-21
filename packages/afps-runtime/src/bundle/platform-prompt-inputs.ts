@@ -18,9 +18,9 @@
  *   - `uploads`: only the platform can enumerate these (DB-backed)
  *   - any other field to override the bundle-derived value verbatim
  *
- * This helper NEVER imports anything outside `@appstrate/afps-runtime`.
- * Keeping it agnostic is what lets `appstrate run` and the platform
- * container runner produce byte-identical prompts from the same inputs.
+ * The reading tool a host passes picks the form of the prompt: no sandbox, a
+ * sandbox reached through tools, or, with none, the user's own machine
+ * (`appstrate run`). The bundle-derived sections are the same in every form.
  */
 
 import type { Bundle } from "./types.ts";

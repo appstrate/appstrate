@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Run-sink authentication for the routes an agent process calls back on
+ * Run-sink authentication for the routes the runner of a remote run calls back on
  * (`POST /api/runs/:id/events`, `/finalize`, `/heartbeat`, and
  * `POST /api/runs/:id/mcp`).
  *
- * These routes are called from agent processes that hold no user session —
+ * These routes are called from runners that hold no user session —
  * the authentic principal is the **run itself**. Proof of authenticity is
  * a Standard Webhooks HMAC-SHA256 signature over the request body, keyed
  * on the run's ephemeral secret (AES-256-GCM encrypted at rest, decrypted
@@ -17,8 +17,8 @@
  *
  * On failure this throws {@link ApiError} with one of the codes:
  *   - 400 `missing_run_id`
- *   - 400 `runner_protocol_mismatch` (a remote run's runner, `lib/runner-protocol.ts`)
- *   - 404 `not_found`
+ *   - 400 `runner_protocol_mismatch` (`lib/runner-protocol.ts`)
+ *   - 404 `not_found`             (no such run, or a run this process hosts)
  *   - 409 `message_replayed`      (call guard only — see below)
  *   - 410 `run_sink_closed` | `run_sink_expired`
  *   - 429 `rate_limited`
@@ -48,11 +48,8 @@ import { getCache } from "../infra/index.ts";
 import { assertRunSinkAuthBudget, recordRunSinkAuthFailure } from "./rate-limit.ts";
 import { assertRunnerProtocol } from "../lib/runner-protocol.ts";
 import { EncryptionKeyUnavailableError } from "../lib/stored-credential.ts";
-import {
-  assertSinkOpen,
-  getRunSinkContext,
-  verifyRunSignatureHeaders,
-} from "../services/run-event-ingestion.ts";
+import { assertSinkOpen, verifyRunSignatureHeaders } from "../lib/run-signature.ts";
+import { getRunSinkContext } from "../services/run-event-ingestion.ts";
 
 /**
  * Key prefix for the `webhook-id` single-use claim of the call guard. Distinct from the event pipeline's replay namespace
@@ -85,7 +82,9 @@ function makeRunSignatureGuard(opts: { exposeWebhookId?: boolean; consumeMsgId?:
       if (!runId) throw invalidRequest("id path parameter is required", "id");
 
       const run = await getRunSinkContext(runId);
-      if (!run) throw notFound(`run ${runId} not found`);
+      // Only a remote run is reported over HTTP. A platform run, hosted in this process, answers
+      // as an unknown one, whatever its row holds.
+      if (run?.runOrigin !== "remote") throw notFound(`run ${runId} not found`);
 
       // Fast-path rejection on a SNAPSHOT — a concurrent finalize can still close
       // the sink between this read and the handler's write. The authoritative
@@ -112,9 +111,9 @@ function makeRunSignatureGuard(opts: { exposeWebhookId?: boolean; consumeMsgId?:
       throw err;
     }
 
-    // An authenticated caller, so outside the failure budget: a remote run's
-    // runner must still speak this platform's event protocol.
-    if (c.get("run")?.runOrigin === "remote") assertRunnerProtocol(c);
+    // An authenticated caller, so outside the failure budget: its runner must
+    // still speak this platform's event protocol.
+    assertRunnerProtocol(c);
 
     await next();
   });

@@ -7,7 +7,7 @@
  *
  * A runner row's `cost_usd` is computed HERE, server-side, from the run's
  * kickoff rate snapshot (`runs.model_cost`) and the token counts the runner
- * reports — never from the `cost` the container reports; see
+ * reports — never from the `cost` the runner reports; see
  * {@link resolveRunnerCost}.
  *
  * This module is the single writer of the `llm_usage` runner rows.
@@ -134,7 +134,7 @@ export async function writeRunnerLedgerRow(
   scope: SpaceScope,
   runId: string,
   row: {
-    /** Cost as the CONTAINER computed it — see {@link resolveRunnerCost}. */
+    /** Cost as the runner computed it — see {@link resolveRunnerCost}. */
     cost: number | null;
     usage: TokenUsage | null;
     /** Run's model source — stamped as `credential_source`. */
@@ -270,7 +270,7 @@ function resolveRunnerCost(
 }
 
 /**
- * Tolerance below which the container's figure and the server's are the same
+ * Tolerance below which the runner's figure and the server's are the same
  * number: far above float noise, far below any real formula disagreement.
  */
 const REPORTED_COST_DIVERGENCE_USD = 1e-6;

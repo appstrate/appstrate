@@ -19,7 +19,7 @@ import {
   type AppstrateMcpClient,
 } from "@appstrate/mcp-transport";
 import { boundUpstreamError, TokenBudget } from "@appstrate/runner-pi/large-result";
-import type { ToolSource, ToolSourceDefinition } from "@appstrate/runner-pi";
+import { untilAborted, type ToolSource, type ToolSourceDefinition } from "@appstrate/runner-pi";
 import { ApiError } from "../../../lib/errors.ts";
 import { logger } from "../../../lib/logger.ts";
 import { assertIntegrationActive } from "../../integration-connections.ts";
@@ -31,7 +31,6 @@ import {
   type RemoteAccess,
   proxiedMcpOperation,
   type McpOperation,
-  untilAborted,
 } from "../../credential-proxy/mcp-over-proxy.ts";
 import { ProxyCallError } from "../../credential-proxy/core.ts";
 import { openMcpClient } from "../../credential-proxy/remote-tools.ts";

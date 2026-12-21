@@ -20,7 +20,6 @@ import {
   registerSandboxBackend,
   sandboxBackendAppliesWorkspaceTmpfsCap,
   sandboxBackendResources,
-  selectSandboxBackend,
 } from "../../../src/services/orchestrator/sandbox-backends.ts";
 
 let savedAdapter: string | undefined;
@@ -37,7 +36,6 @@ function stubBackend(): SandboxBackend {
     initialize: async () => {},
     shutdown: async () => {},
     cleanupOrphans: async () => ({ sandboxes: 0, workspaces: 0 }),
-    ensureImages: async () => {},
     startSandbox: async (spec) => ({ id: spec.id, controlUrl: "http://127.0.0.1:1" }),
     stopSandbox: async () => {},
     listSandboxes: async () => [],
@@ -78,25 +76,11 @@ describe("sandbox backend selection", () => {
 
   it("an id no backend registers is fatal, naming the registered ids", () => {
     configure("no-such-backend");
-    expect(selectSandboxBackend("no-such-backend")).toBeNull();
     const fatal =
       /Unknown SANDBOX_ADAPTER "no-such-backend": registered sandbox backends are docker\./;
     expect(() => assertSandboxAdapterRegistered()).toThrow(fatal);
     expect(() => getSandboxBackend()).toThrow(fatal);
     expect(() => sandboxBackendResources()).toThrow(fatal);
-  });
-
-  it("the retired RUN_ADAPTER configures nothing", () => {
-    const saved = process.env.RUN_ADAPTER;
-    try {
-      process.env.RUN_ADAPTER = "docker";
-      configure(undefined);
-      expect(getSandboxBackend()).toBeNull();
-      expect(sandboxBackendResources()).toBeUndefined();
-    } finally {
-      if (saved === undefined) delete process.env.RUN_ADAPTER;
-      else process.env.RUN_ADAPTER = saved;
-    }
   });
 
   it("a module's backend is selected under its id", () => {

@@ -3,9 +3,8 @@
 /**
  * Pluggable runtime backend for integration MCP servers.
  *
- * The sidecar can run integrations under different isolation models —
- * Docker containers today, with Firecracker microVMs / podman / kata
- * planned. Each backend differs in how it spawns processes, how the
+ * The sidecar runs integrations under different isolation models: Docker
+ * containers, or subprocesses inside the Firecracker guest. Each backend differs in how it spawns processes, how the
  * runner reaches the sidecar's MITM listener, and how it ferries the
  * per-run CA cert into the runner's trust store. This module hides
  * those differences behind a single `IntegrationRuntimeAdapter`
@@ -417,11 +416,9 @@ const AUTO_CONSUMED_BASENAMES = [
  * runs on a timer, what the auth stack consults to decide who may log in or
  * become root, and what every TLS client trusts.
  *
- * It is one rule, not two: `/usr/local/bin/gh` was refused for planting an
- * executable on the PATH, while `/bin/gh` and `/sbin/x` — the rest of that same
- * PATH — were accepted, and `/etc/ld.so.preload` (worse: injected into every
- * later process) and `/etc/profile.d/x.sh` (sourced by every login shell) with
- * them. The rationale had been applied to one of its instances.
+ * It is one rule: `/usr/local/bin/gh`, `/bin/gh` and `/sbin/x` each plant an
+ * executable on the PATH, `/etc/ld.so.preload` is injected into every later
+ * process, `/etc/profile.d/x.sh` is sourced by every login shell.
  *
  * WHAT STAYS ALLOWED, because nothing reads them unbidden: `/run/`, `/tmp/`,
  * `/var/tmp/`, `/var/lib/<vendor>/`, and vendor subtrees of `/etc/` —
@@ -437,7 +434,7 @@ const AUTO_CONSUMED_BASENAMES = [
  * with it.
  *
  * Adapters extend the floor via `extraForbidden*`. Only the docker adapter
- * uses that now, for `/.docker/` (prefix) and `/.dockerenv` (file), which are
+ * uses that, for `/.docker/` (prefix) and `/.dockerenv` (file), which are
  * Docker-private. The shared floor protects PATH directories on every backend and the
  * workspace where credential files would collide with run artifacts.
  *

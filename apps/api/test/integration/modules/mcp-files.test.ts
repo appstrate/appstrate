@@ -34,7 +34,7 @@ import { zipSync } from "fflate";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { mcpRpc, type JsonRpcEnvelope } from "../../helpers/mcp.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -111,7 +111,7 @@ async function publishDoc(
 /** Stage an upload row + write its bytes into the uploads bucket (FS). */
 async function stageUpload(
   scope: { orgId: string; spaceId: string },
-  createdBy: string | null,
+  createdBy: string,
   name: string,
   bytes: Uint8Array,
   mime = "text/plain",

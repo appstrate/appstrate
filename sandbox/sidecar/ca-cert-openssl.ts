@@ -1,37 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Real X.509 generator backed by the system `openssl` CLI.
+ * Run CA generator backed by the system `openssl` CLI.
  *
- * Implements the {@link CertGenerator} contract exposed by
- * `@appstrate/connect/proxy-ca-planner`. Generates:
- *
- *   - an ECDSA P-256 root CA self-signed with the v3 extensions a
- *     standards-compliant verifier expects (`basicConstraints CA:TRUE`,
- *     `keyUsage cRLSign,keyCertSign`, `subjectKeyIdentifier=hash`),
- *   - an ECDSA P-256 leaf signed by the root, **carrying AKI**
- *     (`authorityKeyIdentifier=keyid,issuer`), `subjectKeyIdentifier=hash`,
- *     `extendedKeyUsage=serverAuth`, and `subjectAltName` for every host
- *     the caller requested.
- *
- * Why AKI is load-bearing: Python 3.14 / OpenSSL 3.6 reject leaf certs
- * without AKI even when the chain otherwise validates (proposal §5.4.1,
- * POC #3a). The planner enforces `requiresAki: true` in its request —
- * we assert on it here so a stub generator can't silently disable it.
+ * Implements the {@link CertGenerator} contract of
+ * `@appstrate/connect/proxy-ca-planner`: an ECDSA P-256 root CA, self-signed
+ * with the v3 extensions a standards-compliant verifier expects
+ * (`basicConstraints CA:TRUE`, `keyUsage cRLSign,keyCertSign`,
+ * `subjectKeyIdentifier=hash`). The leaves it signs are minted per upstream
+ * host by `integration-cert-minter.ts`.
  *
  * Why openssl-CLI and not a pure-JS library: pulling `node-forge` (or
  * any X.509 lib) into the sidecar bundle adds ~500 KB and a wide
- * attack-surface dep. The runtime already ships openssl (every Linux
- * container has it; macOS dev hosts too). The downside is process spawn
- * overhead — a per-run cost of ~80 ms total for 4 openssl invocations,
- * acceptable for once-per-run.
+ * attack-surface dep. The sidecar image and the guest rootfs ship openssl.
  *
- * Boundaries:
- *   - Temp files live under {@link OpensslGeneratorOptions.workDir} and
- *     are deleted on success. On failure we leave them for diagnostics
- *     and surface a structured error code.
- *   - The CA key never leaves memory longer than necessary — the file
- *     is unlinked the moment the leaf is signed.
+ * openssl writes the key and the certificate to a private directory (mode
+ * `0700`) under {@link OpensslGeneratorOptions.workDir}, removed before the
+ * generator settles, on success and on failure.
  */
 
 import * as fs from "node:fs/promises";
@@ -49,7 +34,6 @@ import {
   resolveBunSpawn as resolveBunSpawnExec,
   secondsToDaysCeil,
   ecKeygenArgs,
-  mintLeafCert,
   type OpensslSpawnFn,
   type OpensslExecError,
 } from "./openssl-exec.ts";
@@ -67,7 +51,7 @@ interface OpensslGeneratorOptions {
   spawn?: OpensslSpawnFn;
 }
 
-export class OpensslCaGeneratorError extends Error {
+class OpensslCaGeneratorError extends Error {
   override readonly name = "OpensslCaGeneratorError";
   readonly code: OpensslCaErrorCode;
   readonly stderr?: string;
@@ -79,11 +63,7 @@ export class OpensslCaGeneratorError extends Error {
 }
 
 type OpensslCaErrorCode =
-  | "OPENSSL_NOT_FOUND"
-  | "OPENSSL_NONZERO_EXIT"
-  | "AKI_NOT_REQUESTED"
-  | "WORKDIR_UNWRITABLE"
-  | "PEM_NOT_PRODUCED";
+  "OPENSSL_NOT_FOUND" | "OPENSSL_NONZERO_EXIT" | "WORKDIR_UNWRITABLE" | "PEM_NOT_PRODUCED";
 
 // Bind the shared openssl-exec helpers (./openssl-exec.ts) to this module's
 // error class so call sites stay class-agnostic.
@@ -104,14 +84,6 @@ export function createOpensslCertGenerator(options: OpensslGeneratorOptions = {}
   const baseWorkDir = options.workDir ?? tmpdir();
 
   return async (req: CaGenerationRequest): Promise<CaGenerationOutput> => {
-    // Defence in depth — the planner enforces this on its end too.
-    if (req.requiresAki !== true) {
-      throw new OpensslCaGeneratorError(
-        "AKI_NOT_REQUESTED",
-        "openssl CertGenerator refuses to emit a leaf without AKI",
-      );
-    }
-
     const session = path.join(baseWorkDir, `afps-ca-${randomUUID()}`);
     try {
       await fs.mkdir(session, { recursive: true, mode: 0o700 });
@@ -124,22 +96,10 @@ export function createOpensslCertGenerator(options: OpensslGeneratorOptions = {}
 
     const caKeyPath = path.join(session, "ca.key");
     const caCertPath = path.join(session, "ca.crt");
-    const serverKeyPath = path.join(session, "server.key");
-    const serverCertPath = path.join(session, "server.crt");
-    const serialPath = path.join(session, "ca.srl");
-
-    let cleanedUp = false;
-    const cleanup = async () => {
-      if (cleanedUp) return;
-      cleanedUp = true;
-      // Best-effort: remove everything regardless of individual failures.
-      await fs.rm(session, { recursive: true, force: true }).catch(() => {});
-    };
 
     try {
       const days = secondsToDaysCeil(req.notAfterSeconds);
 
-      // ─── Root CA ───
       await runOpenssl(spawn, opensslBin, ecKeygenArgs(caKeyPath));
       await runOpenssl(spawn, opensslBin, [
         "req",
@@ -163,30 +123,14 @@ export function createOpensslCertGenerator(options: OpensslGeneratorOptions = {}
         caCertPath,
       ]);
 
-      // ─── Leaf key + CSR + ext file + sign (AKI mandatory) ───
-      const { keyPem: serverKeyPem, certPem: serverCertPem } = await mintLeafCert({
-        spawn,
-        bin: opensslBin,
-        workDir: session,
-        cn: req.serverCommonName,
-        sans: [req.serverCommonName, ...(req.serverSans ?? [])],
-        days,
-        caCertPath,
-        caKeyPath,
-        serial: { mode: "createserial", serialPath },
-        keyPath: serverKeyPath,
-        certPath: serverCertPath,
-        makeError,
-      });
-
       const [caCertPem, caKeyPem] = await Promise.all([
         readPem(caCertPath, "caCertPem"),
         readPem(caKeyPath, "caKeyPem"),
       ]);
 
-      return { caCertPem, caKeyPem, serverCertPem, serverKeyPem };
+      return { caCertPem, caKeyPem };
     } finally {
-      await cleanup();
+      await fs.rm(session, { recursive: true, force: true }).catch(() => {});
     }
   };
 }

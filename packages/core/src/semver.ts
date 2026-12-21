@@ -124,23 +124,17 @@ export interface DistTagEntry {
   versionId: number;
 }
 
-/** A version entry in a package catalog with yank status. */
+/** A version entry in a package catalog. */
 export interface CatalogVersion {
   /** Unique version identifier. */
   id: number;
   /** Semver version string. */
   version: string;
-  /** Whether this version has been yanked from distribution. */
-  yanked: boolean;
 }
 
 /**
  * Resolve a version query against a catalog of versions and dist-tags.
  * 3-step resolution: exact match → dist-tag → semver range.
- *
- * - Exact match includes yanked versions (like npm/crates.io: exact pins always resolve).
- * - Dist-tag lookup excludes yanked versions.
- * - Semver range excludes yanked versions.
  *
  * Returns the version id, or null if no match.
  *
@@ -157,16 +151,15 @@ export function resolveVersionFromCatalog(
   const byVersion = new Map<string, CatalogVersion>();
   for (const v of versions) byVersion.set(v.version, v);
 
-  const exactVersionStrings = versions.map((v) => v.version);
-  const rangeVersionStrings = versions.filter((v) => !v.yanked).map((v) => v.version);
+  const versionStrings = versions.map((v) => v.version);
 
   const distTagMap: Record<string, string> = {};
   for (const t of distTags) {
-    const target = versions.find((v) => v.id === t.versionId && !v.yanked);
+    const target = versions.find((v) => v.id === t.versionId);
     if (target) distTagMap[t.tag] = target.version;
   }
 
-  const matched = resolveVersionString(query, exactVersionStrings, rangeVersionStrings, distTagMap);
+  const matched = resolveVersionString(query, versionStrings, versionStrings, distTagMap);
   if (matched === null) return null;
   return byVersion.get(matched)?.id ?? null;
 }

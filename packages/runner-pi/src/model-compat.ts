@@ -21,8 +21,8 @@
  * is consent: the record has to refuse OUT LOUD. It then resolves each
  * request's retention from `options.cacheRetention` and, failing that,
  * `process.env.PI_CACHE_RETENTION`. Both are reachable by someone the platform
- * does not control — agent code assigns to `process.env` from inside its own
- * container, and the CLI runs on the user's own machine — so refusing the
+ * does not control — the operator sets the platform's environment, and
+ * the CLI runs on the user's own machine — so refusing the
  * option at the boundary is necessary and NOT sufficient. This flag is the
  * sufficient half, and it holds for any value anyone picks.
  *

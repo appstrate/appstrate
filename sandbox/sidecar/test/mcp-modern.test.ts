@@ -9,11 +9,11 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import {
-  createInProcessPair,
   createMcpHttpClient,
   wrapClient,
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import { SIDECAR_AUTH_HEADER } from "@appstrate/core/sidecar-types";
 import { createApp } from "../app.ts";
 import { McpHost } from "../mcp-host.ts";

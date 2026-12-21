@@ -8,7 +8,6 @@
 
 import { createIsolatedResourceLoader } from "./isolated-resource-loader.ts";
 import { piChatModelRuntimeOptions } from "./model-binding.ts";
-import { ALIAS_PI_PROVIDER_KEY, PI_SDK_VERSION, PI_SDK_VERSION_HEADER } from "./provider-map.ts";
 import type {
   Api,
   ExtensionFactory,
@@ -36,22 +35,14 @@ type PiSessionStep = "modelRuntime" | "credential" | "resourceLoader" | "session
  *   single api. A gateway model (no Pi provider) takes the api shape's
  *   fallback key, and `openai` streams Responses only — an
  *   `openai-completions` model POSTed `/responses`;
- * - `setRuntimeApiKey` refuses OAuth-only builtins (`openai-codex`) and drops
- *   a key Pi knows no vendor for ({@link ALIAS_PI_PROVIDER_KEY}).
+ * - `setRuntimeApiKey` refuses OAuth-only builtins (`openai-codex`).
  */
-export async function setPiRuntimeCredential(
+async function setPiRuntimeCredential(
   modelRuntime: ModelRuntime,
   provider: string,
   apiKey: string,
 ): Promise<void> {
-  modelRuntime.registerProvider(
-    provider,
-    provider === ALIAS_PI_PROVIDER_KEY
-      ? // Provider-config headers are the only ones `pi-messages` puts on the wire.
-        // Alias-only: this header must never reach a vendor provider.
-        { apiKey, headers: { [PI_SDK_VERSION_HEADER]: PI_SDK_VERSION } }
-      : { apiKey },
-  );
+  modelRuntime.registerProvider(provider, { apiKey });
 }
 
 /** Set the provider sampling temperature on every request; none when `temperature` is unset. */
