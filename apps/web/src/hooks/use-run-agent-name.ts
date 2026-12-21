@@ -12,6 +12,9 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { useAgents } from "./use-packages";
 import { inlineRunDisplayName } from "../lib/run-title";
 
+/** The fields of a run its agent is named from. */
+type NamedRun = Pick<EnrichedRun, "packageId" | "package_ephemeral" | "agent_name">;
+
 export interface RunAgentNaming {
   byPackageId: Map<string, string>;
   /** The single agent every run of this surface belongs to, when it has one. */
@@ -20,7 +23,7 @@ export interface RunAgentNaming {
 }
 
 /** Exported pure, so the fallback chain can be tested without a query client. */
-export function resolveRunAgentName(run: EnrichedRun, naming: RunAgentNaming): string {
+export function resolveRunAgentName(run: NamedRun, naming: RunAgentNaming): string {
   if (naming.fixed) return naming.fixed;
   if (run.package_ephemeral === true) {
     return inlineRunDisplayName(run.agent_name, naming.t("runs.inlineBadge", { ns: "agents" }));
@@ -41,7 +44,7 @@ export function useRunAgentName({
   fixed: fixedAgentName,
   spanning = false,
   enabled = true,
-}: { fixed?: string; spanning?: boolean; enabled?: boolean } = {}): (run: EnrichedRun) => string {
+}: { fixed?: string; spanning?: boolean; enabled?: boolean } = {}): (run: NamedRun) => string {
   const { t } = useTranslation(["agents"]);
   const { data: agents } = useAgents({ spanning, enabled });
 

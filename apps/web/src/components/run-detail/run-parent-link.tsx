@@ -2,29 +2,52 @@
 
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import { CornerLeftUp } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { useRun } from "../../hooks/use-runs";
+import { $api, type components } from "../../api/client";
 import { useRunPageHref } from "../../hooks/use-run-page-href";
+import { useCurrentOrgId } from "../../hooks/use-scope";
+import { runKeys } from "../../lib/query-keys";
+import { isQueryInFlight } from "../../lib/query-state";
+import { SkeletonLine } from "../skeleton-line";
+
+type Run = components["schemas"]["Run"];
 
 /**
- * The run that launched this one with `start_run`, linked when its page opens for the reader.
- * A child runs in its parent's space, so the parent is read in the page's space.
+ * The run that launched this one (`origin_run_id`, what the parent's `RunChildrenCard` lists),
+ * linked when its page opens for the reader.
  */
 export function RunParentLink({ run }: { run: EnrichedRun }) {
-  const parentId = run.root_run_id ? (run.origin_run_id ?? undefined) : undefined;
-  const { data: parent } = useRun(parentId);
-  if (!parent) return null;
-  return <ParentLink parent={parent} />;
+  const orgId = useCurrentOrgId();
+  const qc = useQueryClient();
+  const parentId = run.origin_run_id;
+  // The organization's route: a run launched through the MCP server may be in another space.
+  const query = $api.useQuery(
+    "get",
+    "/api/orgs/{orgId}/runs/{id}",
+    { params: { path: { orgId: orgId ?? "", id: parentId ?? "" } } },
+    {
+      enabled: !!orgId && !!parentId,
+      // Its number and address never change: read once, or taken from its page just left.
+      staleTime: Infinity,
+      initialData: () =>
+        parentId ? qc.getQueryData<Run>(runKeys.detail(orgId, run.spaceId, parentId)) : undefined,
+    },
+  );
+  if (isQueryInFlight(query)) return <SkeletonLine className="w-32 text-xs" />;
+  if (!query.data) return null;
+  return <ParentLink parent={query.data} />;
 }
 
-function ParentLink({ parent }: { parent: EnrichedRun }) {
+function ParentLink({ parent }: { parent: Run }) {
   const { t } = useTranslation("agents");
   const href = useRunPageHref(parent);
   if (!href) return null;
   return (
     <Link
       to={href}
+      state={{ runNumber: parent.runNumber }}
       className="text-muted-foreground hover:text-foreground inline-flex shrink-0 items-center gap-1 text-xs"
     >
       <CornerLeftUp size={12} aria-hidden />

@@ -57,6 +57,7 @@ export function RunSnapshotInspector({
   run,
   turns,
   journalCounts,
+  launchedRuns,
   structuredOutput,
   journalLoading,
   memoryChangeCount,
@@ -70,6 +71,8 @@ export function RunSnapshotInspector({
   turns: RunTurnRow[];
   /** The Journal's lines, counted by kind (`transcriptCounts`). */
   journalCounts: Record<TranscriptFilter, number>;
+  /** The runs its transcript says it launched; `null` when the transcript could not be read. */
+  launchedRuns: number | null;
   structuredOutput: Record<string, unknown> | null;
   /** The transcript is still being read: what is counted from it is not known yet. */
   journalLoading: boolean;
@@ -156,7 +159,9 @@ export function RunSnapshotInspector({
           </div>
         )}
         <RunWarnings run={run} modelFallback={modelFallback} />
-        <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)]">
+        {/* The child runs arrive after the page: last at every width, they move nothing. From `xl`
+            they close the left column, the right one spanning both rows. */}
+        <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)] xl:grid-rows-[auto_1fr] xl:gap-y-0">
           <div className="grid min-w-0 content-start gap-6 lg:grid-cols-2">
             <DetailSectionCard
               title={t("run.infoExecution")}
@@ -213,8 +218,6 @@ export function RunSnapshotInspector({
                 </Fact>
               </FactGrid>
             </DetailSectionCard>
-
-            <RunChildrenCard run={run} />
 
             <DetailSectionCard
               title={t("run.overview.activity")}
@@ -277,7 +280,7 @@ export function RunSnapshotInspector({
             </DetailSectionCard>
           </div>
 
-          <div className="grid min-w-0 content-start gap-6">
+          <div className="grid min-w-0 content-start gap-6 xl:row-span-2">
             <DetailSectionCard
               title={t("run.infoUsage")}
               icon={ChartNoAxesCombined}
@@ -422,6 +425,8 @@ export function RunSnapshotInspector({
               </DetailSectionCard>
             )}
           </div>
+
+          <RunChildrenCard run={run} launched={launchedRuns} className="xl:mt-6" />
         </div>
       </div>
 

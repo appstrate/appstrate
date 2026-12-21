@@ -537,7 +537,7 @@ const STEP_LABEL_KEYS: Record<string, string> = {
   child_run_ended: "transcript.step.child_run_ended",
 };
 
-/** A `child_run_ended` step's runs: each agent (or run id) with its status, as the run reads. */
+/** The runs a step says ended: each agent (or run id) with its status, as the run reads. */
 function endedRunsText(runs: unknown, t: TranscriptTranslate): string | undefined {
   if (!Array.isArray(runs)) return undefined;
   const lines = runs.flatMap((run) => {
@@ -563,10 +563,16 @@ export function stepText(
   // deadline cut carries `deadline_ms` alone.
   const deadlineCut =
     step.type === "deadline" && data.deadline_ms !== undefined && data.fraction === undefined;
+  const runsEnded = step.type === "reprompt" && data.reason === "runs_ended";
   const label = t(
     deadlineCut
       ? "transcript.step.deadline_cut"
-      : (STEP_LABEL_KEYS[step.type] ?? "transcript.step.other"),
+      : runsEnded
+        ? "transcript.step.runs_ended"
+        : (STEP_LABEL_KEYS[step.type] ?? "transcript.step.other"),
+    step.type === "child_run_ended"
+      ? { count: Array.isArray(data.runs) ? data.runs.length : 1 }
+      : undefined,
   );
   let detail: string | undefined;
   switch (step.type) {
@@ -592,7 +598,9 @@ export function stepText(
       detail = undefined;
       break;
     default:
-      detail = stringOf(data.message) ?? stringOf(data.code);
+      detail = runsEnded
+        ? endedRunsText(data.runs, t)
+        : (stringOf(data.message) ?? stringOf(data.code));
   }
   return detail ? { label, detail } : { label };
 }
