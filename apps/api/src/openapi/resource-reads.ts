@@ -64,6 +64,7 @@ export const RESOURCE_READS_NONE: Record<ResourceType, readonly string[]> = {
     "/api/schedules/{id}/runs",
     // Call logs: append-only history.
     "/api/integrations/calls",
+    "/api/orgs/{orgId}/integrations/calls",
     // A notification quotes a connection id; it moves as a notification.
     "/api/notifications",
     "/api/notifications/{id}",

@@ -18,8 +18,8 @@ import { logger } from "../lib/logger.ts";
 export const SWEEP_BATCH_SIZE = 5_000;
 
 /**
- * Deletes the rows recorded more than `retentionDays` ago and returns how many. `created_at` has no
- * index: the sweep walks the primary key from its start, one autocommitted batch at a time.
+ * Deletes the rows recorded more than `retentionDays` ago and returns how many. No index leads on
+ * `created_at`: the sweep walks the primary key from its start, one autocommitted batch at a time.
  *
  * Invariant: `created_at` follows `id`, up to the overlap of concurrent inserts, so a whole batch
  * with no expired row means none lies beyond it. Inside a batch the order does not matter: each row

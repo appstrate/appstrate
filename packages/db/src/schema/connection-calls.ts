@@ -86,6 +86,12 @@ export const connectionCalls = pgTable(
   (table) => [
     // The reads page on `id DESC`: a space's calls, one connection's, conversation's or run's.
     index("idx_connection_calls_space_id").on(table.spaceId, table.id),
+    // The reads of one integration span a period instead, for its totals.
+    index("idx_connection_calls_integration").on(
+      table.spaceId,
+      table.integrationId,
+      table.createdAt,
+    ),
     index("idx_connection_calls_connection_id").on(table.connectionId, table.id),
     index("idx_connection_calls_chat_session_id")
       .on(table.chatSessionId, table.id)

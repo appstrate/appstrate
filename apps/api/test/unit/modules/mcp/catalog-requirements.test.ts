@@ -543,6 +543,14 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
     "`persistence:read` in each space the caller reaches that reads the agent, and `persistence:delete` there for every actor's rows, read in the handler",
     [[["GET"], "/api/orgs/{orgId}/agents/{scope}/{name}/persistence"]],
   ),
+  ...rowDecided("`integrations:configure` in each space the caller reaches, read in the handler", [
+    [["GET"], "/api/orgs/{orgId}/integrations/calls"],
+    [["GET"], "/api/orgs/{orgId}/integrations/{scope}/{name}/usage"],
+  ]),
+  ...rowDecided(
+    "`integrations:configure` and `agents:read` in each space the caller reaches, read in the handler",
+    [[["GET"], "/api/orgs/{orgId}/integrations/{scope}/{name}/unused-access"]],
+  ),
   ...rowDecided("`<type>:read` in each space the caller reaches, read in the handler", [
     [["GET"], "/api/orgs/{orgId}/packages/skills"],
     [["GET"], "/api/orgs/{orgId}/packages/integrations"],

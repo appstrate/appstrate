@@ -1,37 +1,69 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The two reads of the credential proxy's call journal, mounted by the routers that own their
- * paths: `GET /api/me/connections/{connectionId}/calls` (the connection's owner, `routes/me.ts`)
- * and `GET /api/integrations/calls` (the space's governor, `routes/integrations.ts`). Same query
- * string, same row shape.
+ * The reads of the credential proxy's call journal, mounted by the routers that own their paths:
+ * the connection's owner (`GET /api/me/connections/{connectionId}/calls`, `routes/me.ts`), and the
+ * governor of one space (`/api/integrations/…`, `routes/integrations.ts`) or of every space where
+ * they hold `integrations:configure` (`/api/orgs/{orgId}/integrations/…`,
+ * `routes/cross-space-reads.ts`): the calls, an integration's usage, its unused access.
  */
 
 import type { Context } from "hono";
 import { z } from "zod";
 import type { ListEnvelope } from "@appstrate/shared-types";
 import type { AppEnv } from "../types/index.ts";
+import { getActor } from "../lib/actor.ts";
+import { CALL_ORIGINS } from "../lib/call-origin.ts";
 import { connectionPrincipal } from "../lib/connection-principal.ts";
 import { notFound, parseBody } from "../lib/errors.ts";
+import type { SpaceGrant } from "../lib/permissions.ts";
 import { parseListPagination } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
-import { getSpaceScope } from "../lib/scope.ts";
+import { packageIdFilter, parseEmptyQuery } from "../lib/list-query.ts";
+import { ianaTimeZone } from "../lib/time-zone.ts";
 import {
   listOwnConnectionCalls,
   listSpaceConnectionCalls,
   type ConnectionCallFilters,
   type ConnectionCallPage,
   type ConnectionCallView,
+  type SpaceCallFilters,
 } from "../services/connection-calls.ts";
+import { readConnectionUsage, readUnusedAccess } from "../services/connection-usage.ts";
+import { observedToolNameSchema } from "@appstrate/core/sidecar-types";
 
 const PAGE = { defaultLimit: 50, maxLimit: 200 };
 
-// Strict: an unknown or misspelled filter is a 400, never a silently widened journal.
-const ownCallsQueryShape = {
+/** The longest period one usage answer covers: it carries an entry per day. */
+const MAX_USAGE_DAYS = 366;
+
+// Postgres reads no year past 9999 in the ISO form a date is bound in, and an offset can add one.
+const READABLE = {
+  from: Date.parse("0001-01-01T00:00:00Z"),
+  to: Date.parse("9999-12-31T23:59:59Z"),
+};
+const instant = z.iso
+  .datetime({ offset: true })
+  .refine((value) => !(Date.parse(value) < READABLE.from || Date.parse(value) > READABLE.to), {
+    error: "must fall within the years 0001 to 9999",
+  });
+
+// Every query is strict: an unknown or misspelled filter is a 400, never a silently widened journal.
+const callFilterShape = {
   actor_id: z.string().min(1).optional(),
   runId: z.string().min(1).optional(),
-  start_date: z.iso.datetime({ offset: true }).optional(),
-  end_date: z.iso.datetime({ offset: true }).optional(),
+  start_date: instant.optional(),
+  end_date: instant.optional(),
+};
+const spaceCallFilterShape = {
+  ...callFilterShape,
+  connection_id: z.uuid().optional(),
+  tool_name: observedToolNameSchema.optional(),
+  agent_package_id: packageIdFilter,
+  origin: z.enum(CALL_ORIGINS).optional(),
+  failed: z.literal("true").optional(),
+};
+const pageShape = {
   // A row id: a positive integer within the safe range.
   startingAfter: z
     .string()
@@ -40,29 +72,57 @@ const ownCallsQueryShape = {
   // Checked by `parseListPagination`.
   limit: z.string().optional(),
 };
-const ownCallsQuerySchema = z.object(ownCallsQueryShape).strict();
+const ownCallsQuerySchema = z.object({ ...callFilterShape, ...pageShape }).strict();
 const spaceCallsQuerySchema = z
-  .object({ ...ownCallsQueryShape, connection_id: z.uuid().optional() })
+  .object({ ...spaceCallFilterShape, ...pageShape, integration_package_id: packageIdFilter })
   .strict();
+const usageQuerySchema = z
+  .object({
+    ...spaceCallFilterShape,
+    start_date: instant,
+    end_date: instant,
+    time_zone: ianaTimeZone,
+  })
+  .strict()
+  .superRefine(({ start_date, end_date }, ctx) => {
+    const span = Date.parse(end_date) - Date.parse(start_date);
+    if (span < 0) {
+      ctx.addIssue({ code: "custom", path: ["end_date"], message: "must not precede start_date" });
+    } else if (span > MAX_USAGE_DAYS * 86_400_000) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["start_date"],
+        message: `must be within ${MAX_USAGE_DAYS} days of end_date`,
+      });
+    }
+  });
 
-type CallsQuery = z.infer<typeof spaceCallsQuerySchema>;
-
-function readQuery(
-  c: Context<AppEnv>,
-  query: CallsQuery,
-): { filters: ConnectionCallFilters; page: ConnectionCallPage } {
+function readFilters(query: z.infer<typeof ownCallsQuerySchema>): ConnectionCallFilters {
   return {
-    filters: {
-      connectionId: query.connection_id?.toLowerCase(),
-      actorId: query.actor_id,
-      runId: query.runId,
-      startDate: query.start_date ? new Date(query.start_date) : undefined,
-      endDate: query.end_date ? new Date(query.end_date) : undefined,
-    },
-    page: {
-      limit: parseListPagination(c, PAGE).limit,
-      startingAfter: query.startingAfter ? Number(query.startingAfter) : undefined,
-    },
+    actorId: query.actor_id,
+    runId: query.runId,
+    startDate: query.start_date ? new Date(query.start_date) : undefined,
+    endDate: query.end_date ? new Date(query.end_date) : undefined,
+  };
+}
+
+function readSpaceFilters(
+  query: Omit<z.infer<typeof spaceCallsQuerySchema>, keyof typeof pageShape>,
+): SpaceCallFilters {
+  return {
+    ...readFilters(query),
+    connectionId: query.connection_id?.toLowerCase(),
+    toolName: query.tool_name,
+    agentId: query.agent_package_id,
+    origin: query.origin,
+    failed: query.failed && true,
+  };
+}
+
+function readPage(c: Context<AppEnv>, query: { startingAfter?: string }): ConnectionCallPage {
+  return {
+    limit: parseListPagination(c, PAGE).limit,
+    startingAfter: query.startingAfter ? Number(query.startingAfter) : undefined,
   };
 }
 
@@ -86,19 +146,58 @@ export async function serveOwnConnectionCalls(c: Context<AppEnv>): Promise<Respo
   const missing = () => notFound(`Connection '${connectionId}' not found`);
   // The id hits a `uuid` column: a non-UUID would raise PG `22P02` and surface as a 500.
   if (!z.uuid().safeParse(connectionId).success) throw missing();
-  const { filters, page } = readQuery(c, parseBody(ownCallsQuerySchema, c.req.query()));
+  const query = parseBody(ownCallsQuerySchema, c.req.query());
   const result = await listOwnConnectionCalls(
     connectionPrincipal(c),
     connectionId.toLowerCase(),
-    filters,
-    page,
+    readFilters(query),
+    readPage(c, query),
   );
   if (!result) throw missing();
   return send(c, result);
 }
 
-/** `GET /api/integrations/calls`: every call made in the request space, whatever the connection. */
-export async function serveSpaceConnectionCalls(c: Context<AppEnv>): Promise<Response> {
-  const { filters, page } = readQuery(c, parseBody(spaceCallsQuerySchema, c.req.query()));
-  return send(c, await listSpaceConnectionCalls(getSpaceScope(c), filters, page));
+/** Every call made in the spaces of `grants`, whatever the connection. */
+export async function respondSpaceConnectionCalls(
+  c: Context<AppEnv>,
+  orgId: string,
+  grants: readonly SpaceGrant[],
+): Promise<Response> {
+  const query = parseBody(spaceCallsQuerySchema, c.req.query());
+  const filters = { ...readSpaceFilters(query), integrationId: query.integration_package_id };
+  const reader = { orgId, grants, actor: getActor(c) };
+  return send(c, await listSpaceConnectionCalls(reader, filters, readPage(c, query)));
+}
+
+/** What the calls of `integrationId` made in the spaces of `grants` add up to over a period. */
+export async function respondConnectionUsage(
+  c: Context<AppEnv>,
+  orgId: string,
+  grants: readonly SpaceGrant[],
+  integrationId: string,
+): Promise<Response> {
+  const query = parseBody(usageQuerySchema, c.req.query());
+  return c.json(
+    await readConnectionUsage(
+      { orgId, grants, actor: getActor(c) },
+      { ...readSpaceFilters(query), integrationId },
+      {
+        start: new Date(query.start_date),
+        end: new Date(query.end_date),
+        timeZone: query.time_zone,
+      },
+    ),
+  );
+}
+
+/** The access to `integrationId` no kept call has used, in the spaces of `grants`. */
+export async function respondUnusedAccess(
+  c: Context<AppEnv>,
+  orgId: string,
+  grants: readonly SpaceGrant[],
+  integrationId: string,
+): Promise<Response> {
+  parseEmptyQuery(c);
+  const scope = { orgId, spaceIds: grants.map((g) => g.spaceId) };
+  return c.json(await readUnusedAccess(scope, integrationId));
 }

@@ -374,6 +374,15 @@ A Streamable HTTP unauthenticated integration (above; an SSE one is not listed) 
 | `GET /api/me/connections/{connectionId}/calls` | owning the connection (capped by a delegated credential's `integrations:read` ceiling)                | every call made with that connection, whoever made it, from any space                     |
 | `GET /api/integrations/calls`                  | `integrations:configure` in the request space (never an API key: the permission is not key-grantable) | every call made in that space, whatever the connection, calls with no connection included |
 
+The space door also names what a row points at, under the reader's role in the row's space: the agent and the actor to a holder of `runs:read-all` there (who reads both on the run list), the connection's label when it is the reader's own or shared into that space. The owner door carries none of these names, and none of the filters that would reveal them: its reader sees calls made by others, from spaces they may hold no role in.
+
+**Usage of an integration.** Three definitions, stated once in `services/connection-calls.ts`, count its calls: a **call** is a plain HTTP call or a `tools/call` (`mcp_method` NULL, which every row recorded before migration `0139` has, or `tools/call`: never a listing nor a session opening); a call **failed** when its tool did (`tool_error`) or its `outcome` is not a 1xx-3xx status; its **origin** is the run's agent, `inline_run`, `deleted_agent` (the run's agent or the run itself is gone), `chat` or `api`. `GET /api/integrations/calls?integration_package_id=…` lists those calls, and two reads (`services/connection-usage.ts`) sum them up:
+
+- `GET /api/integrations/{packageId}/usage`: totals, days, callers and tools of a period, through the filter function of the list, so the two agree. The preceding period is compared only when the retention window and the recorded history cover all of it.
+- `GET /api/integrations/{packageId}/unused-access`: over the whole window, the active agents declaring the integration with no recorded call, and the tools the others select with none. It says since when calls carry their tool, claims nothing without such a call (a local server behind the MITM listener is journaled per HTTP request, so never has one), and takes "all tools" for no selection. It also asks `agents:read`: a tool selection is agent content.
+
+Each of the three space reads has an organization twin (`/api/orgs/{orgId}/integrations/calls`, `/api/orgs/{orgId}/integrations/{scope}/{name}/usage|unused-access`), which spans the spaces where the caller holds the same permissions.
+
 What the journal does not do:
 
 - **It covers the platform proxy and the direct path to an unauthenticated server**: calls outside a run, the calls of remote runs and the server sync. An `api_call` made by a run the platform executes leaves from that run's sidecar and is traced by the run's logs, not here.

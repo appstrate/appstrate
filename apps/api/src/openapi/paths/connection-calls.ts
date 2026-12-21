@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { CALL_ORIGINS } from "../../lib/call-origin.ts";
+import { extensibleEnum } from "../extensible-enum.ts";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
+import { ORG_READ_REACH } from "../parameters.ts";
+import { packageIdParam } from "./integrations.ts";
 
 /**
  * OpenAPI paths for the credential proxy's call journal: its owner door
- * (`/api/me/connections/{connectionId}/calls`) and its space door (`/api/integrations/calls`).
+ * (`/api/me/connections/{connectionId}/calls`), its space door (`/api/integrations/calls`), what an
+ * integration's calls add up to (`usage`, `unused-access`), and the organization twins of the
+ * space reads.
  */
 
 const connectionCallSchema = {
@@ -150,6 +156,60 @@ const connectionCallSchema = {
   },
 } as const;
 
+const originSchema = extensibleEnum(CALL_ORIGINS, {
+  description:
+    "What the call came from: `agent`, a run of an agent; `inline_run`; `deleted_agent`, a run whose " +
+    "agent or whose own row no longer exists; `chat`, a conversation; `api`, an API or MCP client.",
+});
+
+const NAMES_RULE =
+  "Null where the caller does not hold `runs:read-all` in the call's space, which is what shows " +
+  "who ran which agent there.";
+
+const spaceConnectionCallSchema = {
+  allOf: [
+    connectionCallSchema,
+    {
+      type: "object",
+      required: [
+        "origin",
+        "failed",
+        "agent_package_id",
+        "agent_name",
+        "actor_name",
+        "connection_label",
+      ],
+      properties: {
+        origin: originSchema,
+        failed: {
+          type: "boolean",
+          description:
+            "`tool_error` is true, or `outcome` is not a 1xx-3xx status: what every usage read " +
+            "counts as a failure.",
+        },
+        agent_package_id: {
+          type: ["string", "null"],
+          description: `The agent whose run made the call; null for any other origin. ${NAMES_RULE}`,
+        },
+        agent_name: {
+          type: ["string", "null"],
+          description: `The agent's name when the run started, kept once the agent is deleted. ${NAMES_RULE}`,
+        },
+        actor_name: {
+          type: ["string", "null"],
+          description: `The name of \`actor_id\`, null when it has none or is gone. ${NAMES_RULE}`,
+        },
+        connection_label: {
+          type: ["string", "null"],
+          description:
+            "The connection's label, when it is the caller's own or shared into the call's space. " +
+            "Null for another member's private connection, a deleted one, or none.",
+        },
+      },
+    },
+  ],
+} as const;
+
 const filterParameters = [
   {
     name: "actor_id",
@@ -181,6 +241,9 @@ const filterParameters = [
     description:
       "Only the calls recorded at or before this instant (`createdAt`; ISO 8601 with an offset).",
   },
+] as const;
+
+const pageParameters = [
   {
     name: "limit",
     in: "query",
@@ -197,6 +260,362 @@ const filterParameters = [
       '`Link: <…>; rel="next"` response header instead of building it by hand.',
   },
 ] as const;
+
+const packageIdQuery = (name: string, description: string) =>
+  ({ name, in: "query", required: false, schema: { type: "string" }, description }) as const;
+
+/** The filters the space door's list and the usage aggregate share, dates aside. */
+const spaceFilterParameters = [
+  {
+    name: "connection_id",
+    in: "query",
+    required: false,
+    schema: { type: "string", format: "uuid" },
+    description: "Only the calls made with this connection.",
+  },
+  {
+    name: "tool_name",
+    in: "query",
+    required: false,
+    schema: { type: "string", minLength: 1, maxLength: 128 },
+    description: "Only the calls of this tool.",
+  },
+  packageIdQuery(
+    "agent_package_id",
+    "Only the calls the runs of this agent (`@scope/name`) made. Matches nothing in a space where " +
+      "the caller does not hold `runs:read-all`.",
+  ),
+  {
+    name: "origin",
+    in: "query",
+    required: false,
+    schema: { type: "string", enum: [...CALL_ORIGINS] },
+    description: "Only the calls that came from this kind of caller (the rows' `origin`).",
+  },
+  {
+    name: "failed",
+    in: "query",
+    required: false,
+    schema: { type: "string", enum: ["true"] },
+    description: "Only the failed calls (the rows' `failed`).",
+  },
+] as const;
+
+const integrationFilterParameter = packageIdQuery(
+  "integration_package_id",
+  "Only the CALLS of this integration (`@scope/name`): its plain HTTP calls and its `tools/call` " +
+    "exchanges, the rows `GET /api/integrations/{packageId}/usage` counts. Its other MCP exchanges " +
+    "(`tools/list`, `initialize`, …) are left out; without this filter every row is listed.",
+);
+
+const periodParameters = [
+  ...(["start_date", "end_date"] as const).map((name) => ({
+    name,
+    in: "query" as const,
+    required: true,
+    schema: { type: "string" as const, format: "date-time" },
+    description:
+      name === "start_date"
+        ? "Start of the period, inclusive (`createdAt` of the calls; ISO 8601 with an offset)."
+        : "End of the period, inclusive, at most 366 days after `start_date`.",
+  })),
+  {
+    name: "time_zone",
+    in: "query" as const,
+    required: true,
+    schema: { type: "string" as const },
+    example: "Europe/Paris",
+    description:
+      "The time zone the days are cut in: an IANA `Area/Location` name or `UTC`. An offset " +
+      "(`+02:00`) or an abbreviation (`CET`) is a 400.",
+  },
+];
+
+const callFiguresProperties = {
+  calls: { type: "integer", minimum: 0 },
+  failed: { type: "integer", minimum: 0, description: "How many of `calls` failed." },
+} as const;
+
+const usageTotalsProperties = {
+  ...callFiguresProperties,
+  median_duration_ms: { type: ["integer", "null"], description: "Null without a call." },
+  active_agents: {
+    type: "integer",
+    minimum: 0,
+    description:
+      "How many distinct agents made a call. An agent that no longer declares the integration " +
+      "counts; a deleted one does not.",
+  },
+} as const;
+const usageTotalsRequired = ["calls", "failed", "median_duration_ms", "active_agents"] as const;
+
+const omittedSchema = (what: string) =>
+  ({
+    type: "integer",
+    minimum: 0,
+    description: `How many ${what} the list leaves out: it holds the 100 most called.`,
+  }) as const;
+
+const usageSchema = {
+  type: "object",
+  required: ["totals", "previous", "days", "callers", "callers_omitted", "tools", "tools_omitted"],
+  properties: {
+    totals: { type: "object", required: usageTotalsRequired, properties: usageTotalsProperties },
+    previous: {
+      type: ["object", "null"],
+      required: usageTotalsRequired,
+      properties: usageTotalsProperties,
+      description:
+        "The totals of the period of equal length that ends at `start_date`, under the same " +
+        "filters. Null when it is not wholly inside the retention window " +
+        "(`CONNECTION_CALLS_RETENTION_DAYS`) and the recorded history of the spaces read.",
+    },
+    days: {
+      type: "array",
+      description:
+        "Every calendar day of the period in `time_zone`, in order, empty ones included.",
+      items: {
+        type: "object",
+        required: ["date", "calls", "failed"],
+        properties: { date: { type: "string", format: "date" }, ...callFiguresProperties },
+      },
+    },
+    callers: {
+      type: "array",
+      description:
+        "Who made the calls in each space, the most calls first. Each agent is one caller; so are " +
+        "all inline runs together, all runs of deleted agents, all conversations, and all API and " +
+        "MCP clients. The agents the caller may not be told about are one, unnamed.",
+      items: {
+        type: "object",
+        required: [
+          "spaceId",
+          "origin",
+          "agent_package_id",
+          "name",
+          "calls",
+          "failed",
+          "last_call_at",
+        ],
+        properties: {
+          spaceId: { type: "string" },
+          origin: originSchema,
+          agent_package_id: {
+            type: ["string", "null"],
+            description: `Set for the origin \`agent\` only. ${NAMES_RULE}`,
+          },
+          name: {
+            type: ["string", "null"],
+            description: "The agent's name, as its last calling run carries it; null with its id.",
+          },
+          ...callFiguresProperties,
+          last_call_at: { type: "string", format: "date-time" },
+        },
+      },
+    },
+    callers_omitted: omittedSchema("callers"),
+    tools: {
+      type: "array",
+      description:
+        "What was called, the most calls first: each tool by name, and the calls that name none " +
+        "(plain HTTP) by `method` and `host`.",
+      items: {
+        type: "object",
+        required: ["tool_name", "method", "host", "calls", "failed", "median_duration_ms"],
+        properties: {
+          tool_name: { type: ["string", "null"] },
+          method: { type: ["string", "null"], description: "Null when `tool_name` is set." },
+          host: {
+            type: ["string", "null"],
+            description: "Null when `tool_name` is set, or when the call names no host.",
+          },
+          ...callFiguresProperties,
+          median_duration_ms: { type: "integer", minimum: 0 },
+        },
+      },
+    },
+    tools_omitted: omittedSchema("tools"),
+  },
+} as const;
+
+const unusedAgentProperties = {
+  spaceId: { type: "string" },
+  agent_package_id: { type: "string" },
+  name: { type: "string", description: "The agent's display name." },
+} as const;
+
+const unusedAccessSchema = {
+  type: "object",
+  required: [
+    "retention_days",
+    "calls_recorded_since",
+    "tools_recorded_since",
+    "declaring_agents",
+    "agents_without_call",
+    "agents_with_unused_tools",
+  ],
+  properties: {
+    retention_days: {
+      type: "integer",
+      minimum: 1,
+      description: "How long a call is kept: the answer looks no further back.",
+    },
+    calls_recorded_since: {
+      type: ["string", "null"],
+      format: "date-time",
+      description:
+        "The oldest call kept for the spaces read, any integration; null when none is. Later than " +
+        "`retention_days` ago, the history is shorter than the window.",
+    },
+    tools_recorded_since: {
+      type: ["string", "null"],
+      format: "date-time",
+      description:
+        "Since when the calls of this integration carry their tool: `agents_with_unused_tools` " +
+        "claims nothing about earlier ones. Null when none does, and then no tool is listed.",
+    },
+    declaring_agents: {
+      type: "integer",
+      minimum: 0,
+      description: "The distinct agents active in the spaces read that declare the integration.",
+    },
+    agents_without_call: {
+      type: "array",
+      description: "Of those, by space, the ones with no recorded call to the integration.",
+      items: {
+        type: "object",
+        required: ["spaceId", "agent_package_id", "name"],
+        properties: unusedAgentProperties,
+      },
+    },
+    agents_with_unused_tools: {
+      type: "array",
+      description:
+        "The ones that did call it, with the tools they select by name and never called. An agent " +
+        "that takes all the tools (`*`) or names none is not listed, nor are `api_call` and " +
+        "`api_upload`, whose calls are recorded as plain HTTP.",
+      items: {
+        type: "object",
+        required: ["spaceId", "agent_package_id", "name", "tools"],
+        properties: {
+          ...unusedAgentProperties,
+          tools: { type: "array", items: { type: "string" }, minItems: 1 },
+        },
+      },
+    },
+  },
+} as const;
+
+const figuresResponses = <Schema, Example>(description: string, schema: Schema, example: Example) =>
+  ({
+    "200": {
+      description,
+      headers: STD_RESPONSE_HEADERS,
+      content: { "application/json": { schema, example } },
+    },
+    "400": { $ref: "#/components/responses/ValidationError" },
+    "401": { $ref: "#/components/responses/Unauthorized" },
+    "403": { $ref: "#/components/responses/Forbidden" },
+    "404": { $ref: "#/components/responses/NotFound" },
+    "429": { $ref: "#/components/responses/RateLimited" },
+  }) as const;
+
+const usageResponses = figuresResponses("The integration's usage over the period.", usageSchema, {
+  totals: { calls: 42, failed: 3, median_duration_ms: 180, active_agents: 1 },
+  previous: { calls: 30, failed: 3, median_duration_ms: 210, active_agents: 1 },
+  days: [
+    { date: "2026-12-20", calls: 0, failed: 0 },
+    { date: "2026-12-21", calls: 42, failed: 3 },
+  ],
+  callers: [
+    {
+      spaceId: "spc_1a2b3c",
+      origin: "agent",
+      agent_package_id: "@acme/triage",
+      name: "Triage",
+      calls: 40,
+      failed: 3,
+      last_call_at: "2026-12-21T16:04:11.532Z",
+    },
+    {
+      spaceId: "spc_1a2b3c",
+      origin: "chat",
+      agent_package_id: null,
+      name: null,
+      calls: 2,
+      failed: 0,
+      last_call_at: "2026-12-21T09:12:40.010Z",
+    },
+  ],
+  callers_omitted: 0,
+  tools: [
+    {
+      tool_name: "search_issues",
+      method: null,
+      host: null,
+      calls: 42,
+      failed: 3,
+      median_duration_ms: 180,
+    },
+  ],
+  tools_omitted: 0,
+});
+
+const unusedAccessResponses = figuresResponses(
+  "The access no recorded call has used.",
+  unusedAccessSchema,
+  {
+    retention_days: 90,
+    calls_recorded_since: "2026-09-23T03:11:09.114Z",
+    tools_recorded_since: "2026-12-10T08:00:12.900Z",
+    declaring_agents: 3,
+    agents_without_call: [
+      { spaceId: "spc_1a2b3c", agent_package_id: "@acme/digest", name: "Digest" },
+    ],
+    agents_with_unused_tools: [
+      {
+        spaceId: "spc_1a2b3c",
+        agent_package_id: "@acme/triage",
+        name: "Triage",
+        tools: ["delete_issue"],
+      },
+    ],
+  },
+);
+
+const CONFIGURE_ONLY =
+  "Requires `integrations:configure`, a session-only permission: no API key reads it. ";
+
+const USAGE_DESCRIPTION =
+  "What the calls made to the integration over a period add up to: totals, the same totals for the " +
+  "preceding period, one entry per day, the callers and the tools. Counts the rows " +
+  "`GET /api/integrations/calls?integration_package_id=…` lists under the same filters. A call is a " +
+  "plain HTTP call or a `tools/call`; one recorded before MCP exchanges were told apart counts as a " +
+  "call whatever it was. Rate-limited to 60/min. ";
+
+const UNUSED_ACCESS_DESCRIPTION =
+  "Over everything the journal keeps: the agents active in the space whose definition (the one a " +
+  "launch without a version runs) declares the integration and that never called it, and the tools " +
+  "the others select and never called. Also requires `agents:read`: which tools an agent selects is " +
+  "its content. Rate-limited to 60/min. ";
+
+const orgPackageParameters = [
+  { $ref: "#/components/parameters/OrgIdPath" },
+  { $ref: "#/components/parameters/PackageScope" },
+  { $ref: "#/components/parameters/PackageName" },
+] as const;
+
+const spacePackageParameters = [
+  { $ref: "#/components/parameters/XOrgId" },
+  { $ref: "#/components/parameters/XSpaceId" },
+  packageIdParam,
+] as const;
+
+const usageParameters = [
+  ...periodParameters,
+  ...spaceFilterParameters,
+  ...filterParameters.filter(({ name }) => name === "actor_id" || name === "runId"),
+];
 
 const PAGINATION =
   "Newest first by `id`, the order rows were recorded in (a run's sidecar reports its calls in batches, so " +
@@ -266,6 +685,7 @@ export const connectionCallsPaths = {
           schema: { type: "string", format: "uuid" },
         },
         ...filterParameters,
+        ...pageParameters,
       ],
       responses: {
         "200": callsPage(ownConnectionCallSchema),
@@ -305,22 +725,99 @@ export const connectionCallsPaths = {
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
-        {
-          name: "connection_id",
-          in: "query",
-          required: false,
-          schema: { type: "string", format: "uuid" },
-          description: "Only the calls made with this connection.",
-        },
+        integrationFilterParameter,
+        ...spaceFilterParameters,
         ...filterParameters,
+        ...pageParameters,
       ],
       responses: {
-        "200": callsPage(connectionCallSchema),
+        "200": callsPage(spaceConnectionCallSchema),
         "400": { $ref: "#/components/responses/ValidationError" },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "429": { $ref: "#/components/responses/RateLimited" },
       },
+    },
+  },
+  "/api/orgs/{orgId}/integrations/calls": {
+    get: {
+      operationId: "listOrgConnectionCalls",
+      "x-appstrate-space": { kind: "aggregate" },
+      tags: ["Integrations"],
+      summary: "The credential proxy's calls made across the organization's spaces",
+      description:
+        "Read-only: the calls of `GET /api/integrations/calls` in every space of the organization " +
+        "where the caller holds `integrations:configure`, in one page, each row naming its " +
+        "`spaceId`. Names follow the caller's role in the row's space. A caller who holds it in no " +
+        "space gets an empty page. " +
+        PAGINATION +
+        " " +
+        ORG_READ_REACH,
+      parameters: [
+        { $ref: "#/components/parameters/OrgIdPath" },
+        integrationFilterParameter,
+        ...spaceFilterParameters,
+        ...filterParameters,
+        ...pageParameters,
+      ],
+      responses: {
+        "200": callsPage(spaceConnectionCallSchema),
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "429": { $ref: "#/components/responses/RateLimited" },
+      },
+    },
+  },
+  "/api/integrations/{packageId}/usage": {
+    get: {
+      operationId: "getIntegrationUsage",
+      tags: ["Integrations"],
+      summary: "What an integration's calls in the current space add up to",
+      description: USAGE_DESCRIPTION + CONFIGURE_ONLY,
+      parameters: [...spacePackageParameters, ...usageParameters],
+      responses: usageResponses,
+    },
+  },
+  "/api/orgs/{orgId}/integrations/{scope}/{name}/usage": {
+    get: {
+      operationId: "getOrgIntegrationUsage",
+      "x-appstrate-space": { kind: "aggregate" },
+      tags: ["Integrations"],
+      summary: "What an integration's calls add up to across the organization's spaces",
+      description:
+        USAGE_DESCRIPTION +
+        "Sums the spaces where the caller holds `integrations:configure`; `404` when none of them " +
+        "has the integration. " +
+        ORG_READ_REACH,
+      parameters: [...orgPackageParameters, ...usageParameters],
+      responses: usageResponses,
+    },
+  },
+  "/api/integrations/{packageId}/unused-access": {
+    get: {
+      operationId: "getIntegrationUnusedAccess",
+      tags: ["Integrations"],
+      summary: "The access to an integration no recorded call has used",
+      description: UNUSED_ACCESS_DESCRIPTION + CONFIGURE_ONLY,
+      parameters: spacePackageParameters,
+      responses: unusedAccessResponses,
+    },
+  },
+  "/api/orgs/{orgId}/integrations/{scope}/{name}/unused-access": {
+    get: {
+      operationId: "getOrgIntegrationUnusedAccess",
+      "x-appstrate-space": { kind: "aggregate" },
+      tags: ["Integrations"],
+      summary: "The unused access to an integration across the organization's spaces",
+      description:
+        UNUSED_ACCESS_DESCRIPTION +
+        "Reads the spaces where the caller holds `integrations:configure` and `agents:read`, " +
+        "judging an agent in each space it is active in; `404` when none of them has the " +
+        "integration. " +
+        ORG_READ_REACH,
+      parameters: orgPackageParameters,
+      responses: unusedAccessResponses,
     },
   },
 } as const;

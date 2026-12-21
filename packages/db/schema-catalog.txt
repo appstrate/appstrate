@@ -1244,6 +1244,7 @@ index CREATE INDEX idx_cli_refresh_tokens_family ON public.cli_refresh_tokens US
 index CREATE INDEX idx_cli_refresh_tokens_user ON public.cli_refresh_tokens USING btree (user_id)
 index CREATE INDEX idx_connection_calls_chat_session_id ON public.connection_calls USING btree (chat_session_id, id) WHERE (chat_session_id IS NOT NULL)
 index CREATE INDEX idx_connection_calls_connection_id ON public.connection_calls USING btree (connection_id, id)
+index CREATE INDEX idx_connection_calls_integration ON public.connection_calls USING btree (space_id, integration_id, created_at)
 index CREATE INDEX idx_connection_calls_run_id ON public.connection_calls USING btree (run_id, id) WHERE (run_id IS NOT NULL)
 index CREATE INDEX idx_connection_calls_space_id ON public.connection_calls USING btree (space_id, id)
 index CREATE INDEX idx_connection_request_recipients_user ON public.connection_request_recipients USING btree (user_id)

@@ -7,6 +7,8 @@
  *
  *   - `GET    /`                                     — list available + active status
  *   - `GET    /calls`                                — admin: the credential proxy's calls made in this space
+ *   - `GET    /:packageId/usage`                     — admin: what the integration's calls add up to over a period
+ *   - `GET    /:packageId/unused-access`             — admin: the agents and tools no recorded call has used
  *   - `POST   /discover`                             — a manifest proposal from a remote MCP server URL
  *
  * Activating and deactivating an integration are NOT here: they are the same
@@ -75,7 +77,11 @@ import {
 import { setOffsetLinkHeader } from "../lib/pagination-link.ts";
 import { popupHtmlClose, popupHtmlError } from "../lib/oauth-popup-html.ts";
 import { negotiatePopupLanguage, popupText, type PopupKey } from "../lib/popup-i18n.ts";
-import { serveSpaceConnectionCalls } from "./connection-calls-handler.ts";
+import {
+  respondConnectionUsage,
+  respondSpaceConnectionCalls,
+  respondUnusedAccess,
+} from "./connection-calls-handler.ts";
 import { normalizeOAuthErrorCode, oauthDiagnosticSuffix } from "../lib/oauth-error-diagnostic.ts";
 import { assertPermission, requirePermission } from "../middleware/require-permission.ts";
 import { requireDashboardSession } from "../middleware/require-dashboard-session.ts";
@@ -92,7 +98,7 @@ import {
   personaFor,
   personaMemberships,
 } from "../lib/view-as.ts";
-import { callerPermissions, ceilingAllows } from "../lib/permissions.ts";
+import { callerPermissions, callerSpaceGrant, ceilingAllows } from "../lib/permissions.ts";
 import { assertSpaceId } from "../lib/ids.ts";
 import type { OrgRole } from "@appstrate/core/permissions";
 import type { ConnectionCaller, SpaceSeen } from "../services/connection-reach.ts";
@@ -1387,11 +1393,32 @@ export function createIntegrationsRouter() {
   // The credential proxy's journal for this space: every call made here, whatever the connection
   // and whoever owns it. Under `configure`, the permission that governs which credential the
   // space resolves to.
+  router.get("/calls", rateLimit(60), requirePermission("integrations", "configure"), (c) =>
+    respondSpaceConnectionCalls(c, getSpaceScope(c).orgId, [callerSpaceGrant(c)]),
+  );
   router.get(
-    "/calls",
+    "/:packageId{@[^/]+/[^/]+}/usage",
     rateLimit(60),
     requirePermission("integrations", "configure"),
-    serveSpaceConnectionCalls,
+    async (c) => {
+      const packageId = c.req.param("packageId")!;
+      const scope = getSpaceScope(c);
+      await assertIsIntegration(scope, packageId);
+      return respondConnectionUsage(c, scope.orgId, [callerSpaceGrant(c)], packageId);
+    },
+  );
+  // Names the tools an agent's definition selects: agent content, hence the second guard.
+  router.get(
+    "/:packageId{@[^/]+/[^/]+}/unused-access",
+    rateLimit(60),
+    requirePermission("integrations", "configure"),
+    requirePermission("agents", "read"),
+    async (c) => {
+      const packageId = c.req.param("packageId")!;
+      const scope = getSpaceScope(c);
+      await assertIsIntegration(scope, packageId);
+      return respondUnusedAccess(c, scope.orgId, [callerSpaceGrant(c)], packageId);
+    },
   );
 
   // What a remote MCP server URL says about the integration it would back, before
