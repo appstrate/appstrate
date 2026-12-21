@@ -560,7 +560,8 @@ describe("run MCP server", () => {
         content: "x".repeat(65 * 1024),
       });
       expect(result.isError).toBe(true);
-      expect(result.content[0]!.text).toStartWith("pin: Invalid");
+      expect(result.content[0]!.text).toContain("Invalid pinned slot content");
+      expect(result.structuredContent).toMatchObject({ code: "invalid_request" });
       expect(await listPinnedSlots(pkgId, ctx.defaultSpaceId)).toEqual([]);
     });
 
@@ -587,8 +588,8 @@ describe("run MCP server", () => {
 
       const refused = await callTool(path, bearer(run.id), "pin", { key: "extra", content: 1 });
       expect(refused.isError).toBe(true);
-      expect(refused.content[0]!.text).toStartWith(
-        `pin: the limit of ${MAX_PINNED_PER_SCOPE} pinned slots for this scope is reached`,
+      expect(refused.structuredContent!.error).toStartWith(
+        `the limit of ${MAX_PINNED_PER_SCOPE} pinned slots for this scope is reached`,
       );
 
       for (const [key, content] of [

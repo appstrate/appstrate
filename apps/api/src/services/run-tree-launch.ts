@@ -7,30 +7,36 @@
  * quotas and the run's audit are theirs. What is the tree's own:
  *
  *   - the child acts for the parent's actor, in the parent's space, on the parent's payer;
- *   - the actor must hold `agents:run` there (`agents:write` too to compose an inline child);
- *   - an inline child holds only what its parent holds (`childScopeRefusal`), and is bound to its
- *     parent's connections;
+ *   - the actor must hold `agents:run` there, for an inline child too: composing it grants nothing
+ *     its parent's own loop could not do;
+ *   - an inline child holds only what its parent holds (`childScopeRefusal`), is bound to its
+ *     parent's connections, and runs on its parent's model, generation settings and size;
  *   - its input files are read as the parent's actor reads them, or as the parent run received them;
- *   - the child joins the parent's tree under its cap, with its deadline clamped to the parent's;
+ *   - the child joins the parent's tree under its cap and its launch rate, and ends before it;
  *   - it runs its local integrations in its parent's sandbox, or in its own (`workspace`).
  *
  * Only a run whose loop this process hosts launches a child: it is the tool call's own process.
  */
 
 import { and, eq, inArray, ne } from "drizzle-orm";
+import { z } from "zod";
 import { db } from "@appstrate/db/client";
 import { fileLinks, files, runs } from "@appstrate/db/schema";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
+import type { StartRunRequest } from "@appstrate/core/start-run-client";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { isPlainObject } from "@appstrate/core/safe-json";
-import { ApiError, conflict, forbidden, invalidRequest } from "../lib/errors.ts";
+import { ApiError, conflict, forbidden, invalidRequest, parseBody } from "../lib/errors.ts";
 import { actorFromIds, type Actor } from "../lib/actor.ts";
 import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
 import { loadSpaceAccessForIds } from "../lib/space-lookup.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
-import { assertConnectionOverridesAllowed } from "../lib/launch-schemas.ts";
+import {
+  assertConnectionOverridesAllowed,
+  connectionOverridesSchema,
+} from "../lib/launch-schemas.ts";
 import { getPlacedPackage } from "./package-catalog.ts";
 import {
   resolveAgentRunVersion,
@@ -53,11 +59,11 @@ import {
 } from "./inline-run.ts";
 import { scheduleActorRunSpaces } from "./scheduler.ts";
 import { recordAudit } from "./audit.ts";
+import { checkRunTreeRateLimit } from "./org-run-rate-limit.ts";
+import { getInlineRunLimits } from "./run-limits.ts";
 import {
   hostedRunTreeScope,
-  integrationNotHeld,
-  packageIdOf,
-  skillNotHeld,
+  undeclaredByParent,
   type RunTreeLaunch,
   type RunTreeScope,
 } from "./run-tree.ts";
@@ -72,28 +78,19 @@ export interface RunTreeCaller {
 /** Where a child runs its local integrations: in its parent's sandbox, or in one of its own. */
 export type ChildWorkspace = "shared" | "separate";
 
-/** A child run to launch: a named agent of the space, or an inline one. */
-export type ChildRunRequest = {
+/** A child run to launch, as `shapeStartRun` checked it. */
+export type ChildRunRequest = StartRunRequest & {
   /** Absent: `shared`. */
   workspace?: ChildWorkspace;
-} & (
-  | {
-      kind: "agent";
-      packageId: string;
-      version?: string;
-      input?: Record<string, unknown>;
-      connectionOverrides?: ConnectionOverrides;
-    }
-  | {
-      kind: "inline";
-      manifest: unknown;
-      prompt: string;
-      input?: Record<string, unknown>;
-      /** `appfile://` URIs, as `POST /api/runs/inline` takes them. */
-      contextFiles?: unknown;
-      connectionOverrides?: ConnectionOverrides;
-    }
-);
+};
+
+/** One launch under way: who launches, for which call, and the call's signal. */
+interface ChildLaunch {
+  caller: RunTreeCaller;
+  parent: Awaited<ReturnType<typeof loadParent>>;
+  connectionOverrides: ConnectionOverrides | undefined;
+  signal: AbortSignal;
+}
 
 /** The parent of a launch: its row as the child needs it, and the scope its loop holds. */
 async function loadParent(caller: RunTreeCaller) {
@@ -104,7 +101,11 @@ async function loadParent(caller: RunTreeCaller) {
       userId: runs.userId,
       endUserId: runs.endUserId,
       payerUserId: runs.payerUserId,
+      apiKeyId: runs.apiKeyId,
+      rootRunId: runs.rootRunId,
       modelId: runs.modelId,
+      generationConfig: runs.generationConfig,
+      runSize: runs.runSize,
       resolvedConnections: runs.resolvedConnections,
       resolvedIntegrationVersions: runs.resolvedIntegrationVersions,
     })
@@ -115,12 +116,6 @@ async function loadParent(caller: RunTreeCaller) {
     throw conflict("run_tree_parent_ended", `Run '${caller.runId}' has ended: it launches no run`);
   }
   const hosted = hostedRunTreeScope(caller.runId);
-  if (!hosted) {
-    throw conflict(
-      "run_tree_parent_not_hosted",
-      "Only a run the platform executes launches child runs; this run executes elsewhere.",
-    );
-  }
   const actor = actorFromIds(row.userId, row.endUserId);
   if (!actor) {
     throw new ApiError({
@@ -141,7 +136,7 @@ async function actorPermissions(
 ): Promise<ReadonlySet<string>> {
   if (actor.type === "end_user") {
     // An end-user runs agents of a space it belongs to (as a schedule it created does) and reads
-    // its own files there; it composes none.
+    // its own files there.
     const member = await scheduleActorRunSpaces(actor, orgId, [spaceId]);
     return new Set(member.has(spaceId) ? ["agents:run", FILE_CONTENT_GRANT] : []);
   }
@@ -158,16 +153,16 @@ async function actorPermissions(
   );
 }
 
-function assertActorMay(
-  held: ReadonlySet<string>,
-  needed: readonly ("agents:run" | "agents:write")[],
-): void {
-  const missing = needed.find((permission) => !held.has(permission));
-  if (missing) {
-    throw forbidden(
-      `The actor of this run does not hold '${missing}' in its space: it cannot launch this child run.`,
-    );
-  }
+/** What the parent's actor holds in its space, `agents:run` included. */
+async function runnerPermissions(
+  caller: RunTreeCaller,
+  parent: { spaceId: string; actor: Actor },
+): Promise<ReadonlySet<string>> {
+  const held = await actorPermissions(parent.actor, caller.orgId, parent.spaceId);
+  if (held.has("agents:run")) return held;
+  throw forbidden(
+    "The actor of this run does not hold 'agents:run' in its space: it cannot launch a child run.",
+  );
 }
 
 /**
@@ -262,14 +257,12 @@ function imposedConnections(
 }
 
 async function launchNamedChild(
-  caller: RunTreeCaller,
-  parent: Awaited<ReturnType<typeof loadParent>>,
+  { caller, parent, connectionOverrides, signal }: ChildLaunch,
   request: Extract<ChildRunRequest, { kind: "agent" }>,
 ): Promise<{ runId: string; packageId: string }> {
   const { orgId } = caller;
   const { spaceId, actor } = parent;
-  const held = await actorPermissions(actor, orgId, spaceId);
-  assertActorMay(held, ["agents:run"]);
+  const held = await runnerPermissions(caller, parent);
 
   const agent = await getPlacedPackage(request.packageId, orgId, spaceId);
   const block = agent ? await agentExecutionBlock({ orgId, spaceId }, agent.id) : "not_placed";
@@ -303,9 +296,9 @@ async function launchNamedChild(
   const settings = await getPackageSettingsInForce({ orgId, spaceId }, agent.id);
   assertConnectionOverridesAllowed(
     effective.manifest as unknown as Record<string, unknown>,
-    request.connectionOverrides,
+    connectionOverrides,
   );
-  const launchOverrides = toLaunchOverrides(request.connectionOverrides, "run_override");
+  const launchOverrides = toLaunchOverrides(connectionOverrides, "run_override");
   const manifestCache: IntegrationManifestCache = new Map();
   await resolveRunPreflight({
     agent: effective,
@@ -327,12 +320,15 @@ async function launchNamedChild(
       inputSchema ? asJSONSchemaObject(inputSchema) : undefined,
       { editorDefaults: settings.values, lockedFields: settings.locked },
     );
+    // The parent stopped meanwhile: it launches no run nobody would wait for.
+    signal.throwIfAborted();
     await prepareAndExecuteRun({
       runId,
       agent: effective,
       orgId,
       actor,
       payerUserId: parent.payerUserId,
+      apiKeyId: parent.apiKeyId ?? undefined,
       input: input.input ?? null,
       files: input.uploadedFiles,
       pendingFiles: input.pendingFiles,
@@ -344,7 +340,6 @@ async function launchNamedChild(
       spaceId,
       launchOrigin: { runId: caller.runId, toolCallId: caller.toolCallId },
       runTree: {
-        parentRunId: caller.runId,
         parentDeadlineAt: parent.hosted.deadlineAt,
         parentScope: null,
         workspace: childWorkspace(parent, request),
@@ -362,14 +357,12 @@ async function launchNamedChild(
 }
 
 async function launchInlineChild(
-  caller: RunTreeCaller,
-  parent: Awaited<ReturnType<typeof loadParent>>,
+  { caller, parent, connectionOverrides, signal }: ChildLaunch,
   request: Extract<ChildRunRequest, { kind: "inline" }>,
 ): Promise<{ runId: string; packageId: string }> {
   const { orgId } = caller;
   const { spaceId, actor } = parent;
-  const held = await actorPermissions(actor, orgId, spaceId);
-  assertActorMay(held, ["agents:write", "agents:run"]);
+  const held = await runnerPermissions(caller, parent);
 
   const parentScope: RunTreeScope = {
     integrationVersions: parent.resolvedIntegrationVersions ?? {},
@@ -381,15 +374,10 @@ async function launchInlineChild(
     manifest: request.manifest,
     prompt: request.prompt,
     ...(request.input ? { input: request.input } : {}),
-    connection_overrides: imposedConnections(
-      request.manifest,
-      parentScope,
-      request.connectionOverrides,
-    ),
+    connection_overrides: imposedConnections(request.manifest, parentScope, connectionOverrides),
     // The parent's model, as a conversation gives its own to the inline runs it launches.
     ...(parent.modelId ? { modelId: parent.modelId } : {}),
   };
-  const parentSkills = new Set([...parentScope.skills].map(packageIdOf));
   const preflight = await runInlinePreflight({
     orgId,
     spaceId,
@@ -397,12 +385,12 @@ async function launchInlineChild(
     body,
     // What the parent holds, the child may depend on: the rest is refused before readiness.
     authorizeDependencies: async (manifest) => {
-      const integration = dependencyIds(manifest, "integrations").find(
-        (id) => !parentScope.integrationVersions[id],
+      const refusal = undeclaredByParent(
+        parentScope,
+        dependencyIds(manifest, "integrations"),
+        dependencyIds(manifest, "skills"),
       );
-      if (integration) throw integrationNotHeld(integration);
-      const skill = dependencyIds(manifest, "skills").find((id) => !parentSkills.has(id));
-      if (skill) throw skillNotHeld(skill);
+      if (refusal) throw refusal;
     },
   });
 
@@ -421,17 +409,20 @@ async function launchInlineChild(
       manifest.input?.schema ? asJSONSchemaObject(manifest.input.schema) : undefined,
       { injectedInput: inputPatch },
     );
+    signal.throwIfAborted();
     const launched = await triggerInlineRun({
       orgId,
       spaceId,
       actor,
       payerUserId: parent.payerUserId,
+      apiKeyId: parent.apiKeyId ?? undefined,
+      generationConfig: parent.generationConfig,
+      runSize: parent.runSize,
       runId,
       preflight: { ...preflight, manifest },
       parsed: input,
       launchOrigin: { runId: caller.runId, toolCallId: caller.toolCallId },
       runTree: {
-        parentRunId: caller.runId,
         parentDeadlineAt: parent.hosted.deadlineAt,
         parentScope,
         workspace: childWorkspace(parent, request),
@@ -475,13 +466,33 @@ async function auditLaunch(
   ]);
 }
 
-/** Launch a child of the calling run; resolves once its row exists and its loop is dispatched. */
+/**
+ * Launch a child of the calling run; resolves once its row exists and its loop is dispatched.
+ * `signal` is the tool call's: once it aborts, no run is created.
+ */
 export async function launchChildRun(
   caller: RunTreeCaller,
   request: ChildRunRequest,
+  signal: AbortSignal,
 ): Promise<{ runId: string; packageId: string }> {
   const parent = await loadParent(caller);
+  const cap = getInlineRunLimits().rate_per_min;
+  const rate = await checkRunTreeRateLimit(parent.rootRunId ?? caller.runId, cap);
+  if (!rate.ok) {
+    throw new ApiError({
+      status: 429,
+      code: "run_tree_rate_limited",
+      title: "Too Many Requests",
+      detail: `The runs of this run's tree launch at most ${cap} child runs per minute. Retry in ${rate.retryAfterSeconds}s.`,
+      retryAfter: rate.retryAfterSeconds,
+    });
+  }
+  const { connection_overrides: connectionOverrides } = parseBody(
+    z.object({ connection_overrides: connectionOverridesSchema.optional() }),
+    { connection_overrides: request.connectionOverrides },
+  );
+  const launch: ChildLaunch = { caller, parent, connectionOverrides, signal };
   return request.kind === "agent"
-    ? launchNamedChild(caller, parent, request)
-    : launchInlineChild(caller, parent, request);
+    ? launchNamedChild(launch, request)
+    : launchInlineChild(launch, request);
 }

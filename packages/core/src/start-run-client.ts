@@ -2,7 +2,7 @@
 
 import { isFileProducedByRun } from "./file-uri.ts";
 import { asRecordOrNull } from "./safe-json.ts";
-import { encodePackageIdPath, toSlug } from "./naming.ts";
+import { encodePackageIdPath, parseScopedName, toSlug } from "./naming.ts";
 import { terminalRunStatusValues } from "./run-status.ts";
 import { PLATFORM_INTEGRATION_ID, PLATFORM_INTEGRATION_RANGE } from "./integration.ts";
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION } from "./validation.ts";
@@ -130,11 +130,31 @@ export interface StartRunClientOptions {
    * cascade's) choice. The route judges it like any explicit `modelId`.
    */
   inlineRunModel?: InlineRunModel;
+}
+
+/** What a `start_run` call launches, its arguments checked and its inline manifest completed. */
+export type StartRunRequest = {
+  input?: Record<string, unknown>;
+  /** The map's values are the launch's to validate. */
+  connectionOverrides?: Record<string, unknown>;
+} & (
+  | { kind: "agent"; packageId: string; version?: string }
+  | {
+      kind: "inline";
+      manifest: Record<string, unknown>;
+      prompt: string;
+      contextFiles?: unknown[];
+    }
+);
+
+interface ShapeStartRunOptions {
   /**
    * False: an INLINE manifest that does not name `@appstrate/platform` itself is not given it with
    * its `log` tool ({@link INLINE_MANIFEST_RULE}). For a caller whose run may not hold that tool.
    */
   platformLogDefault?: boolean;
+  /** The arguments the caller's tool declares besides and has taken off: a refusal lists them too. */
+  callerArguments?: readonly string[];
 }
 
 export interface StartRunLaunchResult {
@@ -196,7 +216,7 @@ export const INLINE_MANIFEST_RULE =
  * AFPS manifest sent to the inline-run route, as {@link INLINE_MANIFEST_RULE}
  * states. A `dependencies` or `dependencies.integrations` value that is not an
  * object is left as written, for manifest validation to refuse. `platformLogDefault` as in
- * {@link StartRunClientOptions}.
+ * {@link ShapeStartRunOptions}.
  */
 function materializeInlineManifest(
   manifest: Record<string, unknown>,
@@ -298,6 +318,7 @@ const START_RUN_ARGUMENT_NAMES: ReadonlySet<string> = new Set([
  */
 function unknownArgumentsError(
   args: Record<string, unknown>,
+  accepted: readonly string[],
 ): { error: string; arguments: string[] } | undefined {
   const unknown = Object.keys(args).filter(
     (k) => !START_RUN_ARGUMENT_NAMES.has(k) && args[k] !== undefined,
@@ -307,7 +328,7 @@ function unknownArgumentsError(
   return {
     error:
       `Unknown argument${unknown.length > 1 ? "s" : ""} ${unknown.map((k) => `\`${k}\``).join(", ")}. ` +
-      `This tool accepts only: ${[...START_RUN_ARGUMENT_NAMES].map((k) => `\`${k}\``).join(", ")}. ` +
+      `This tool accepts only: ${accepted.map((k) => `\`${k}\``).join(", ")}. ` +
       "An unrecognised argument is not applied, so it is refused here rather than ignored.",
     arguments: unknown,
   };
@@ -544,9 +565,13 @@ function serializedResultBytes(value: unknown): Uint8Array | null {
  * a shortened value invites the model to treat it as complete. `result_head` is
  * the first {@link RUN_RESULT_INLINE_MAX_BYTES} bytes of the JSON serialization
  * — a prefix, not valid JSON — which in the median case already answers the
- * question, so only a genuinely huge result costs a read round-trip.
+ * question, so only a genuinely huge result costs a read round-trip. `readRest` names the tool the
+ * payload's reader has for that.
  */
-export function truncateStartRunPayload(payload: Record<string, unknown>): Record<string, unknown> {
+export function truncateStartRunPayload(
+  payload: Record<string, unknown>,
+  readRest = "call `getRun` to read it",
+): Record<string, unknown> {
   if (payload.result === undefined || payload.result === null) return payload;
   const bytes = serializedResultBytes(payload.result);
   if (bytes === null || bytes.length <= RUN_RESULT_INLINE_MAX_BYTES) return payload;
@@ -563,7 +588,7 @@ export function truncateStartRunPayload(payload: Record<string, unknown>): Recor
       `${RUN_RESULT_INLINE_MAX_BYTES}-byte inline limit for a tool result. ` +
       `\`result_head\` holds its first ${RUN_RESULT_INLINE_MAX_BYTES} bytes as JSON text ` +
       `(a prefix — not parseable on its own). The complete result is stored on the run` +
-      `${runId ? ` (\`${runId}\`)` : ""}: call \`getRun\` to read it, and only if the ` +
+      `${runId ? ` (\`${runId}\`)` : ""}: ${readRest}, and only if the ` +
       `head does not already answer the question. A deliverable meant for the user ` +
       `belongs in a file the run publishes, not in this payload.`,
   };
@@ -648,26 +673,18 @@ function waitQueryForRemainingMs(remainingMs: number): string {
   return String(Math.max(0, Math.floor(remainingMs / 1000)));
 }
 
-export async function launchStartRun(
+/** Check a `start_run` call's arguments and shape its launch; nothing is sent. */
+export function shapeStartRun(
   rawArgs: unknown,
-  opts: StartRunClientOptions,
-): Promise<StartRunLaunchResult | StartRunFailureResult> {
-  const startedAtMs = performance.now();
-  const signal = opts.signal;
-  throwIfAborted(signal);
-
+  opts: ShapeStartRunOptions = {},
+): { ok: true; request: StartRunRequest } | StartRunFailureResult {
   const args = asRecordOrUndefined(rawArgs) ?? {};
   const kind = asString(args.kind);
-  // Launch-only: `waitForStartRunCompletion` polls with `opts.headers`, so the
-  // opt-in cannot leak onto a request that has no 409 to enrich.
-  const headers = jsonHeaders(opts.headers);
-  if (opts.connectOffers) headers.set(RUN_CONNECT_OFFERS_HEADER, "1");
 
-  const unknownArgs = unknownArgumentsError(args);
+  const accepted = [...START_RUN_ARGUMENT_NAMES, ...(opts.callerArguments ?? [])];
+  const unknownArgs = unknownArgumentsError(args, accepted);
   if (unknownArgs) {
-    return refuseArguments("unknown_argument", unknownArgs.error, unknownArgs.arguments, [
-      ...START_RUN_ARGUMENT_NAMES,
-    ]);
+    return refuseArguments("unknown_argument", unknownArgs.error, unknownArgs.arguments, accepted);
   }
 
   const inputArg = inputArgument(args);
@@ -685,9 +702,13 @@ export async function launchStartRun(
     return refuseArguments("invalid_argument", contextFilesArg.error, ["context_files"]);
   }
 
-  let launchPath: string;
-  let launchBody: Record<string, unknown> | undefined;
   const contextFiles = contextFilesArg.uris;
+  const shared = {
+    ...(inputArg.input ? { input: inputArg.input } : {}),
+    ...(connectionOverrides.overrides
+      ? { connectionOverrides: connectionOverrides.overrides }
+      : {}),
+  };
   if (kind === "agent") {
     // `context_files` works by synthesizing an input field on the manifest,
     // which only an inline run owns. A published agent's `input.schema` is a
@@ -713,26 +734,21 @@ export async function launchStartRun(
         "`scope` and `name` are required for kind:'agent'.",
       );
     }
-    const qs = new URLSearchParams();
-    const version = asString(args.version);
-    if (version) qs.set("version", version);
-    // Canonical package-id path encoding (`@`/`/` stay literal) — never
-    // hand-roll encodeURIComponent on the segments (see naming.ts).
-    let encodedId: string;
-    try {
-      encodedId = encodePackageIdPath(`${scope}/${name}`);
-    } catch {
+    const packageId = `${scope}/${name}`;
+    if (!parseScopedName(packageId)) {
       return refuseArguments(
         "invalid_argument",
-        `Invalid agent reference: ${scope}/${name} (expected @scope/name).`,
+        `Invalid agent reference: ${packageId} (expected @scope/name).`,
         ["scope", "name"],
       );
     }
-    launchPath = `/api/agents/${encodedId}/run` + (qs.size > 0 ? `?${qs.toString()}` : "");
-    launchBody = {};
-    if (inputArg.input) launchBody.input = inputArg.input;
-    if (Object.keys(launchBody).length === 0) launchBody = undefined;
-  } else if (kind === "inline") {
+    const version = asString(args.version);
+    return {
+      ok: true,
+      request: { kind, packageId, ...(version ? { version } : {}), ...shared },
+    };
+  }
+  if (kind === "inline") {
     const manifest = asRecordOrUndefined(args.manifest);
     if (!manifest) {
       return refuseUnusable(args, ["manifest"], "`manifest` is required for kind:'inline'.");
@@ -758,31 +774,75 @@ export async function launchStartRun(
     if (!materialized.manifest) {
       return refuseArguments("invalid_argument", materialized.error, ["manifest"]);
     }
-    launchPath = "/api/runs/inline";
-    launchBody = { manifest: materialized.manifest, prompt };
-    if (inputArg.input) launchBody.input = inputArg.input;
-    // Fan-in by reference: entries forwarded verbatim; the route resolves each
-    // URI through the file ACL and declares the reserved input field itself.
-    // One spelling reaches the wire because `unknownArgumentsError` accepts
-    // only one — nothing is canonicalized here.
-    if (contextFiles) launchBody.context_files = contextFiles;
-    if (opts.inlineRunModel) {
-      launchBody.modelId = opts.inlineRunModel.modelId;
-      if (opts.inlineRunModel.generation) launchBody.generation = opts.inlineRunModel.generation;
-    }
-  } else {
-    return refuseUnusable(args, ["kind"], "`kind` must be 'agent' or 'inline'.");
+    return {
+      ok: true,
+      request: {
+        kind,
+        manifest: materialized.manifest,
+        prompt,
+        ...(contextFiles ? { contextFiles } : {}),
+        ...shared,
+      },
+    };
   }
+  return refuseUnusable(args, ["kind"], "`kind` must be 'agent' or 'inline'.");
+}
 
-  // Both run bodies carry the same field, so one forward covers both kinds.
-  if (connectionOverrides.overrides) {
-    launchBody = { ...launchBody, connection_overrides: connectionOverrides.overrides };
+function launchCall(
+  request: StartRunRequest,
+  inlineRunModel: InlineRunModel | undefined,
+): { path: string; body: Record<string, unknown> } {
+  const { input, connectionOverrides } = request;
+  const shared = {
+    ...(input ? { input } : {}),
+    // Both run bodies carry the same field, so one forward covers both kinds.
+    ...(connectionOverrides ? { connection_overrides: connectionOverrides } : {}),
+  };
+  if (request.kind === "agent") {
+    const { packageId, version } = request;
+    const query = version ? `?${new URLSearchParams({ version })}` : "";
+    // Canonical package-id path encoding (`@`/`/` stay literal) — never
+    // hand-roll encodeURIComponent on the segments (see naming.ts).
+    return { path: `/api/agents/${encodePackageIdPath(packageId)}/run${query}`, body: shared };
   }
+  const { manifest, prompt, contextFiles } = request;
+  return {
+    path: "/api/runs/inline",
+    body: {
+      manifest,
+      prompt,
+      ...shared,
+      // Fan-in by reference: entries forwarded verbatim; the route resolves each
+      // URI through the file ACL and declares the reserved input field itself.
+      // One spelling reaches the wire because `unknownArgumentsError` accepts
+      // only one — nothing is canonicalized here.
+      ...(contextFiles ? { context_files: contextFiles } : {}),
+      ...(inlineRunModel ? { modelId: inlineRunModel.modelId } : {}),
+      ...(inlineRunModel?.generation ? { generation: inlineRunModel.generation } : {}),
+    },
+  };
+}
 
-  const launchRes = await opts.fetch(apiUrl(opts.origin, launchPath), {
+export async function launchStartRun(
+  rawArgs: unknown,
+  opts: StartRunClientOptions,
+): Promise<StartRunLaunchResult | StartRunFailureResult> {
+  const startedAtMs = performance.now();
+  const signal = opts.signal;
+  throwIfAborted(signal);
+
+  const shaped = shapeStartRun(rawArgs);
+  if (!shaped.ok) return shaped;
+  const { path, body } = launchCall(shaped.request, opts.inlineRunModel);
+  // Launch-only: `waitForStartRunCompletion` polls with `opts.headers`, so the
+  // opt-in cannot leak onto a request that has no 409 to enrich.
+  const headers = jsonHeaders(opts.headers);
+  if (opts.connectOffers) headers.set(RUN_CONNECT_OFFERS_HEADER, "1");
+
+  const launchRes = await opts.fetch(apiUrl(opts.origin, path), {
     method: "POST",
     headers,
-    body: launchBody ? JSON.stringify(launchBody) : undefined,
+    body: Object.keys(body).length > 0 ? JSON.stringify(body) : undefined,
     signal,
   });
   const launched = await readJsonResponse(launchRes);

@@ -21,6 +21,7 @@ import type { ExtensionFactory } from "../src/pi-sdk.ts";
 
 interface RegisteredTool {
   name: string;
+  description: string;
   parameters: Record<string, any>;
   execute: (
     toolCallId: string,
@@ -69,6 +70,17 @@ describe("output — schema exposure", () => {
     expect(noDesc.parameters.properties.data.description).toBe(
       "JSON object to return as the run output",
     );
+  });
+});
+
+describe("output — a run that can launch runs", () => {
+  it("says it is refused while a launched run lives, only when it can be", () => {
+    const told = "refused while a run launched from this run is still running";
+    const refusable = registered(
+      buildOutputExtension({ type: "object" }, emit, async () => undefined),
+    );
+    expect(refusable.description).toContain(told);
+    expect(output({ type: "object" }).description).not.toContain(told);
   });
 });
 

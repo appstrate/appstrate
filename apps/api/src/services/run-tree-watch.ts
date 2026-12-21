@@ -16,10 +16,10 @@ import { runs } from "@appstrate/db/schema";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import { computeBackoffDelayMs } from "@appstrate/afps-shared/backoff";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { RUN_RESULT_INLINE_MAX_BYTES } from "@appstrate/core/start-run-client";
 import type { ChildRunEnd, ChildRunPort, OpenRun } from "@appstrate/runner-pi";
 import { logger } from "../lib/logger.ts";
 import type { SpaceScope } from "../lib/scope.ts";
+import { untilAborted } from "./credential-proxy/mcp-over-proxy.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
 import { readChildRun } from "./run-tree-tools.ts";
 import type { RunSeat } from "./run-loop/run-gate.ts";
@@ -31,11 +31,9 @@ const WAIT_BOUND_MS = 2 ** 31 - 1;
 const READ_MAX_ATTEMPTS = 6;
 const READ_BACKOFF = { baseMs: 500, capMs: 8_000 };
 
-/** One `start_run` call's child, opened before its launch. */
 export interface ChildLaunch {
-  /** The launch created this run. */
   launched(runId: string): void;
-  /** The call is over. Unless it `returned` the child's end, the run is told when it comes. */
+  /** Unless the call `returned` the child's end, the run is told when it comes. */
   settle(returned: boolean): void;
 }
 
@@ -64,15 +62,6 @@ interface WatchOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-/** `payload` with its `error` cut at the limit its `result` already has. */
-function boundError(payload: Record<string, unknown>): Record<string, unknown> {
-  if (typeof payload.error !== "string") return payload;
-  const bytes = new TextEncoder().encode(payload.error);
-  if (bytes.length <= RUN_RESULT_INLINE_MAX_BYTES) return payload;
-  const head = new TextDecoder().decode(bytes.slice(0, RUN_RESULT_INLINE_MAX_BYTES));
-  return { ...payload, error: `${head}… (cut: ${bytes.length} bytes)` };
-}
-
 export function watchRunTree(
   run: { id: string } & SpaceScope,
   seat: Pick<RunSeat, "whileWaiting">,
@@ -84,16 +73,15 @@ export function watchRunTree(
   // Every child run ever seen: one told or returned is not followed again.
   const known = new Set<string>();
   const listeners = new Set<() => void>();
-  const wakers = new Set<() => void>();
-  // Bumped by every change a waiter could have missed between its read and its wait.
-  let version = 0;
+  // A waiter takes it before its read: a change during the read is one it already waits for.
+  let nextChange = Promise.withResolvers<void>();
   let root: string | undefined;
   // A run that launches nothing reads no tree.
   let launchedAny = false;
 
   const changed = (): void => {
-    version += 1;
-    for (const wake of [...wakers]) wake();
+    nextChange.resolve();
+    nextChange = Promise.withResolvers<void>();
   };
 
   const retried = async <T>(query: () => Promise<T>): Promise<T> => {
@@ -116,7 +104,7 @@ export function watchRunTree(
       if (!child) throw new Error("the run no longer exists");
       if (!child.done) continue;
       const { packageId, status, payload } = child;
-      return { runId, packageId, status, payload: boundError(payload) };
+      return { runId, packageId, status, payload };
     }
   };
 
@@ -199,30 +187,20 @@ export function watchRunTree(
 
   const ends = (): ChildRunEnd[] => [...children].flatMap(({ end }) => (end ? [end] : []));
 
-  /** Resolves on the next change past `seen`, when `signal` aborts, or when one of `others` ends. */
-  const untilChange = (seen: number, signal: AbortSignal, others: TreeMember[]): Promise<void> =>
-    new Promise<void>((resolve) => {
-      const stop = new AbortController();
-      const done = (): void => {
-        if (stop.signal.aborted) return;
-        stop.abort();
-        wakers.delete(done);
-        resolve();
-      };
-      if (version !== seen) return done();
-      wakers.add(done);
-      const waitSignal = AbortSignal.any([signal, stop.signal]);
-      if (waitSignal.aborted) return done();
-      waitSignal.addEventListener("abort", done, { once: true });
-      for (const { runId } of others) {
-        void waitForRunTerminal({
-          runId,
-          scope,
-          timeoutMs: WAIT_BOUND_MS,
-          signal: waitSignal,
-        }).then(done, done);
-      }
-    });
+  /** Resolves on `change`, when `signal` aborts, or when one of `others` ends. */
+  const untilChange = async (
+    change: Promise<void>,
+    signal: AbortSignal,
+    others: TreeMember[],
+  ): Promise<void> => {
+    const over = new AbortController();
+    const waitSignal = AbortSignal.any([signal, over.signal]);
+    const ended = others.map(({ runId }) =>
+      waitForRunTerminal({ runId, scope, timeoutMs: WAIT_BOUND_MS, signal: waitSignal }),
+    );
+    await untilAborted(Promise.race([change, ...ended]), signal).catch(() => {});
+    over.abort();
+  };
 
   return {
     onEnd(listener) {
@@ -245,10 +223,10 @@ export function watchRunTree(
         // is ready or nothing is left to wait for.
         await seat.whileWaiting(async () => {
           while (!stop.aborted) {
-            const seen = version;
+            const change = nextChange.promise;
             const { open, others } = await readOpen();
             if (ends().length > 0 || open.length === 0) return;
-            await untilChange(seen, stop, others);
+            await untilChange(change, stop, others);
           }
         }, stop);
       }

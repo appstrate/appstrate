@@ -263,13 +263,13 @@ export interface PiRunnerOptions {
    */
   outputSchema?: Record<string, unknown>;
   /**
-   * Stores a file as a durable file of the run. When set, the runner registers
-   * the `publish_file` tool around it, recording a `file_published` step.
-   * Omitted: no `publish_file` tool. A loop with no workspace
-   * ({@link noWorkspace}) takes one without `path`: it publishes text only.
+   * Uploads a workspace file as a durable file of the run. When set, the
+   * runner registers the `publish_file` tool around it, recording a
+   * `file_published` step. Omitted: no `publish_file` tool.
+   * A loop with no workspace ({@link noWorkspace}) takes one without `path`: text only.
    */
   fileUploader?: FileUploader;
-  /** The runs this run launched (`child-runs.ts`). Omitted: a loop that launches no run. */
+  /** The runs this run launched (`child-runs.ts`). Omitted: a loop that can launch none. */
   childRuns?: ChildRunPort;
   /** Pi SDK retry on transient 429/5xx. Default `true`; off when an outer layer retries. */
   modelRetry?: boolean;

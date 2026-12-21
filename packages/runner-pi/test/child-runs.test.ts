@@ -5,7 +5,7 @@
  * works, as a wake-up turn once it settled; the loop does not settle while a descendant lives.
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import {
   childRunNoticeText,
   createChildRunNotices,
@@ -16,7 +16,13 @@ import {
   type NoticeSession,
 } from "../src/child-runs.ts";
 import { MAX_OUTPUT_REJECTIONS, type TranscriptStepEntry } from "../src/transcript/driver.ts";
-import { runAgainstStub, stepsOf, stubGatewayModel, type StubRequest } from "./helpers.ts";
+import {
+  holdTimers,
+  runAgainstStub,
+  stepsOf,
+  stubGatewayModel,
+  type StubRequest,
+} from "./helpers.ts";
 
 function end(runId: string, status = "success"): ChildRunEnd {
   return {
@@ -33,9 +39,12 @@ function fakePort() {
   let ready: ChildRunEnd[] = [];
   let living: OpenRun[] = [];
   let wake: (() => void) | undefined;
+  let waiting: (() => void) | undefined;
   const port: ChildRunPort & {
     finish(...ends: ChildRunEnd[]): void;
     setLiving(ids: Array<string | null>): void;
+    /** Runs `then` once the loop settled and waits for an end. */
+    whenWaiting(then: () => void): void;
     nextCalls: number;
     /** How many of the next `open` reads fail. */
     failOpen: number;
@@ -66,8 +75,14 @@ function fakePort() {
         await new Promise<void>((resolve) => {
           wake = resolve;
           signal.addEventListener("abort", () => resolve(), { once: true });
+          const then = waiting;
+          waiting = undefined;
+          then?.();
         });
       }
+    },
+    whenWaiting(then) {
+      waiting = then;
     },
     finish(...ends) {
       ready = [...ready, ...ends];
@@ -178,6 +193,25 @@ describe("child run notices", () => {
     expect(endedRuns(steps[0]!)).toEqual(["run_a"]);
   });
 
+  it("an end that wakes the loop is not steered into the turn it wakes", async () => {
+    const { port, session, settle, prompts } = setup();
+    port.setLiving(["run_a"]);
+    const settling = settle({ onPrompt: () => (session.isStreaming = true) });
+    await tick();
+    // The first read of the tree is the slow one: whoever asked for it resumes during the turn.
+    const { open } = port;
+    port.open = async () => {
+      port.open = open;
+      await tick();
+      return open();
+    };
+    port.finish(end("run_a"));
+    await settling;
+    await tick();
+    expect(prompts).toHaveLength(1);
+    expect(session.steers).toEqual([]);
+  });
+
   it("ends ready together wake one turn, which says how many still run", async () => {
     const { port, settle, prompts, steps } = setup();
     port.setLiving(["run_a", "run_b", "run_c"]);
@@ -245,6 +279,26 @@ describe("child run notices", () => {
     await settle();
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain('"id":"run_a"');
+  });
+
+  it("an end whose steer failed is steered again with the next one", async () => {
+    const { port, session } = setup();
+    port.setLiving(["run_a", "run_b"]);
+    session.isStreaming = true;
+    const { steer } = session;
+    session.steer = async () => {
+      session.steer = steer;
+      throw new Error("the session refused the steer");
+    };
+    port.finish(end("run_a"));
+    await tick();
+    expect(session.steers).toEqual([]);
+
+    port.finish(end("run_b"));
+    await tick();
+    expect(session.steers).toHaveLength(1);
+    expect(session.steers[0]).toContain('"id":"run_a"');
+    expect(session.steers[0]).toContain('"id":"run_b"');
   });
 
   it("an end Pi has not delivered stays open, and the next notice does not repeat it", async () => {
@@ -384,6 +438,14 @@ function lastUserText(request: StubRequest): string {
 }
 
 describe("PiRunner — a loop with child runs", () => {
+  // A budget no test lives through: its timers are fired by hand.
+  const BUDGET_SECONDS = 1_000;
+  let timers: ReturnType<typeof holdTimers>;
+  beforeEach(() => {
+    timers = holdTimers();
+  });
+  afterEach(() => timers.restore());
+
   it("does not end while a child lives: the child's end wakes a turn, whose answer ends the run", async () => {
     const port = fakePort();
     port.setLiving(["run_a"]);
@@ -393,8 +455,7 @@ describe("PiRunner — a loop with child runs", () => {
       runner: { modelRetry: false, childRuns: port },
       respond: (request) => {
         if (++calls === 1) {
-          // The child ends once the first turn has settled.
-          setTimeout(() => port.finish(end("run_a")), 50);
+          port.whenWaiting(() => port.finish(end("run_a")));
           return completion({ text: "Waiting for my child run." });
         }
         expect(lastUserText(request)).toContain('"id":"run_a"');
@@ -424,7 +485,7 @@ describe("PiRunner — a loop with child runs", () => {
             return completion({ call: "output", args: { data: { early: true } } });
           case 2:
             expect(request.body).toContain("cannot be called while runs launched from this run");
-            setTimeout(() => port.finish(end("run_a")), 50);
+            port.whenWaiting(() => port.finish(end("run_a")));
             return completion({ text: "I will wait." });
           case 3:
             return completion({ call: "output", args: { data: { done: true } } });
@@ -444,33 +505,30 @@ describe("PiRunner — a loop with child runs", () => {
   it("times out while it waits for a child", async () => {
     const port = fakePort();
     port.setLiving(["run_a"]);
+    port.whenWaiting(() => timers.fire(BUDGET_SECONDS * 1_000));
     const { sink } = await runAgainstStub({
       model: stubGatewayModel("openai-completions"),
       runner: { modelRetry: false, childRuns: port },
-      context: { timeoutSeconds: 1 },
+      context: { timeoutSeconds: BUDGET_SECONDS },
       respond: () => completion({ text: "Waiting for my child run." }),
     });
     expect(sink.finalized?.status).toBe("timeout");
   });
 
-  it("times out at once even when the port is slow to end its wait", async () => {
+  it("times out even when the port never ends its wait", async () => {
     const port = fakePort();
     port.setLiving(["run_a"]);
-    const next = port.next.bind(port);
-    port.next = async (signal) => {
-      const ends = await next(signal);
-      await Bun.sleep(3_000);
-      return ends;
+    port.next = () => {
+      timers.fire(BUDGET_SECONDS * 1_000);
+      return new Promise(() => {});
     };
-    const startedAt = Date.now();
     const { sink } = await runAgainstStub({
       model: stubGatewayModel("openai-completions"),
       runner: { modelRetry: false, childRuns: port },
-      context: { timeoutSeconds: 1 },
+      context: { timeoutSeconds: BUDGET_SECONDS },
       respond: () => completion({ text: "Waiting for my child run." }),
     });
     expect(sink.finalized?.status).toBe("timeout");
-    expect(Date.now() - startedAt).toBeLessThan(2_800);
   });
 
   it("an `output` refused once per wake-up turn never fails the run", async () => {
@@ -486,7 +544,7 @@ describe("PiRunner — a loop with child runs", () => {
         calls += 1;
         if (calls % 2 === 1) return completion({ call: "output", args: { data: { n: calls } } });
         const id = ids[finished++];
-        if (id) setTimeout(() => port.finish(end(id)), 20);
+        if (id) port.whenWaiting(() => port.finish(end(id)));
         return completion({ text: "I wait." });
       },
     });
@@ -501,7 +559,6 @@ describe("PiRunner — a loop with child runs", () => {
     const { requests, sink } = await runAgainstStub({
       model: stubGatewayModel("openai-completions"),
       runner: { modelRetry: false, childRuns: port, outputSchema: { type: "object" } },
-      context: { timeoutSeconds: 20 },
       respond: () => completion({ call: "output", args: { data: {} } }),
     });
     expect(requests).toHaveLength(MAX_OUTPUT_REJECTIONS);
@@ -516,14 +573,14 @@ describe("PiRunner — a loop with child runs", () => {
     const { sink } = await runAgainstStub({
       model: stubGatewayModel("openai-completions"),
       runner: { modelRetry: false, childRuns: port },
-      context: { timeoutSeconds: 2 },
-      respond: async () => {
+      context: { timeoutSeconds: BUDGET_SECONDS },
+      respond: () => {
         calls += 1;
         if (calls === 1) {
-          setTimeout(() => port.finish(end("run_a")), 50);
+          port.whenWaiting(() => port.finish(end("run_a")));
           return completion({ text: "Waiting." });
         }
-        if (calls === 2) await Bun.sleep(1_600);
+        if (calls === 2) timers.fire(BUDGET_SECONDS * 750);
         return completion({ text: "Final." });
       },
     });
@@ -536,24 +593,32 @@ describe("PiRunner — a loop with child runs", () => {
     port.setLiving(["run_a"]);
     let calls = 0;
     let woken = "";
+    let clock: { mockRestore(): void } | undefined;
     const { requests, sink } = await runAgainstStub({
       model: stubGatewayModel("openai-completions"),
       runner: { modelRetry: false, childRuns: port },
-      context: { timeoutSeconds: 4 },
+      context: { timeoutSeconds: BUDGET_SECONDS },
       respond: (request) => {
         calls += 1;
         if (calls === 1) {
-          setTimeout(() => port.finish(end("run_a")), 3_200);
+          port.whenWaiting(() => {
+            const now = Date.now() + BUDGET_SECONDS * 800;
+            clock = spyOn(Date, "now").mockImplementation(() => now);
+            timers.fire(BUDGET_SECONDS * 750);
+            port.finish(end("run_a"));
+          });
           return completion({ text: "Waiting." });
         }
         woken = lastUserText(request);
         return completion({ text: "Final." });
       },
-    });
+    }).finally(() => clock?.mockRestore());
     expect(sink.finalized?.status).toBe("success");
     // No nudge was queued for the wake-up turn, which would carry the time of its mark.
     expect(requests).toHaveLength(2);
     expect(stepsOf(sink.events, "deadline")).toEqual([]);
-    expect(woken).toMatch(/Time check: about [01] seconds remain of your 4-second budget\.$/);
+    expect(woken).toMatch(
+      /Time check: about (200|1\d\d) seconds remain of your 1000-second budget\.$/,
+    );
   });
 });

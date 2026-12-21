@@ -11,7 +11,8 @@
  * - without a sandbox, `appstrate://run-input/…`: a file the run was launched with, read from
  *   the copy the launch streamed into the run's workspace storage, as a run with a sandbox reads
  *   it from `./files/`. The launch authorised each file against the launcher's access; the run
- *   reads only its copy.
+ *   reads only its copy;
+ * - when it can launch runs, `appstrate://run-result/…`: the whole result of a run it launched.
  *
  * Nothing here touches the host's file system.
  */
@@ -42,7 +43,14 @@ interface RunResources {
   bundle: Bundle;
   /** The input files it reads by URI: `plan.files` without a sandbox, none with one. */
   files: readonly FileReference[];
+  /** The whole result of a run it launched, by run id; absent for a run that can launch none. */
+  readChildResult?: (runId: string) => Promise<string | null>;
 }
+
+const RUN_RESULT_URI_PREFIX = "appstrate://run-result/";
+
+/** Where a run reads the whole result of a run it launched. */
+export const runResultUri = (runId: string) => `${RUN_RESULT_URI_PREFIX}${runId}`;
 
 const RUN_INPUT_URI_PREFIX = "appstrate://run-input/";
 
@@ -73,6 +81,9 @@ export function describeRunResources(resources: RunResources): string {
     ...(resources.files.some(isReadable)
       ? ["a file the run was launched with (`appstrate://run-input/…`)"]
       : []),
+    ...(resources.readChildResult
+      ? ["the whole result of a run you launched (`appstrate://run-result/…`)"]
+      : []),
     "a tool result too large to show inline (`appstrate://tool-output/…`)",
   ];
   const list =
@@ -95,6 +106,10 @@ export function createRunResourceResolver(
     if (document) return document;
     const kept = store.read(owner, uri);
     if (kept) return kept;
+    if (resources.readChildResult && uri.startsWith(RUN_RESULT_URI_PREFIX)) {
+      const text = await resources.readChildResult(uri.slice(RUN_RESULT_URI_PREFIX.length));
+      return text === null ? null : { text, mimeType: "application/json" };
+    }
     const file = byUri.get(uri);
     if (!file || !isReadable(file)) return null;
     const mimeType = normalizeMime(file.type);

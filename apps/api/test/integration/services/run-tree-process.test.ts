@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, isNotNull } from "drizzle-orm";
 import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
 import { runs } from "@appstrate/db/schema";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
@@ -24,6 +24,7 @@ import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { seedOrgModel, seedOrgModelProviderKey } from "../../helpers/seed.ts";
 import { runTranscript } from "../../helpers/transcript.ts";
+import { holdTimers } from "../../../../../packages/runner-pi/test/helpers.ts";
 
 const app = getTestApp();
 
@@ -31,6 +32,8 @@ const PLATFORM = "@appstrate/platform";
 const PARENT_PROMPT = "Coordinate the count.";
 const CHILD_PROMPT = "Count the invoices.";
 const CHILD_ANSWER = "There are 42 invoices.";
+// A parent's budget no test lives through: its child's, a little less, is ended by hand.
+const LONG_SECONDS = 800;
 
 type Reply = { text: string } | { startRun: Record<string, unknown> };
 type Model = (request: { body: string; signal: AbortSignal; turn: number }) => Promise<Reply>;
@@ -75,6 +78,7 @@ describe("a run tree, both loops in this process", () => {
   let ctx: TestContext;
   let restoreSystemPackages: () => void;
   let appTransport: ReturnType<typeof setInProcessRunTransport>;
+  let timers: ReturnType<typeof holdTimers>;
   const maxConcurrency = process.env.RUN_LOOP_MAX_CONCURRENCY;
 
   beforeEach(async () => {
@@ -96,9 +100,11 @@ describe("a run tree, both loops in this process", () => {
       enabled: true,
     });
     await setDefaultModel(ctx.orgId, model.id);
+    timers = holdTimers();
   });
 
   afterEach(async () => {
+    timers.restore();
     await waitForRunPipelineSettled();
     setInProcessRunTransport(appTransport);
     restoreSystemPackages();
@@ -163,34 +169,46 @@ describe("a run tree, both loops in this process", () => {
     }
   }
 
+  async function gateReaches(expected: Partial<ReturnType<typeof runGateStats>>) {
+    const reached = () => {
+      const stats: Record<string, unknown> = { ...runGateStats() };
+      return Object.entries(expected).every(([key, value]) => stats[key] === value);
+    };
+    while (!reached()) await Bun.sleep(5);
+  }
+
+  /** The child's deadline, the one timer between its parent's last nudge and its parent's own. */
+  const passChildDeadline = () =>
+    timers.fire((LONG_SECONDS - 50) * 1_000, (LONG_SECONDS - 5) * 1_000);
+
   const childOf = async (parentId: string) =>
     (await db.select().from(runs).where(eq(runs.originRunId, parentId)))[0]!;
 
   const START_CHILD: Reply = {
     startRun: {
       kind: "inline",
-      manifest: { display_name: "Counter" },
+      manifest: {
+        display_name: "Counter",
+        // More than its parent has left, which is then its budget.
+        timeout: 2 * LONG_SECONDS,
+      },
       prompt: CHILD_PROMPT,
       wait: false,
     },
   };
 
   it("the parent waits for its child, is woken by its end, and ends with its last turn's answer", async () => {
-    const parentSettled = Promise.withResolvers<void>();
     let woken = "";
     serve({
       parent: async ({ body, turn }) => {
         if (turn === 1) return START_CHILD;
-        if (turn === 2) {
-          // The child answers once this turn, which launches nothing more, is over.
-          setTimeout(parentSettled.resolve, 100);
-          return { text: "I wait for the count." };
-        }
+        if (turn === 2) return { text: "I wait for the count." };
         woken = body;
         return { text: "The count is in: 42." };
       },
       child: async () => {
-        await parentSettled.promise;
+        // Its parent waits: the only slot held is the child's.
+        await gateReaches({ active: 1 });
         return { text: CHILD_ANSWER };
       },
     });
@@ -213,29 +231,65 @@ describe("a run tree, both loops in this process", () => {
     });
   });
 
-  it("the parent times out while its child runs: the parent is `timeout`, the child `cancelled`", async () => {
-    // One slot for both: the child, whose own budget is what its parent had left, starts once the
-    // parent waits, so the parent runs out first, with its slot taken.
+  it("a child out of time ends `timeout` before its parent, which is told and concludes", async () => {
+    let woken = "";
+    serve({
+      parent: async ({ body, turn }) => {
+        if (turn === 1) return START_CHILD;
+        if (turn === 2) return { text: "I wait for the count." };
+        woken = body;
+        return { text: "The count did not come in time." };
+      },
+      child: async ({ signal }) => {
+        await gateReaches({ active: 1 });
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          passChildDeadline();
+        });
+      },
+    });
+
+    const parentId = await launchParent(LONG_SECONDS);
+    const parent = await ended(parentId);
+    const child = await childOf(parentId);
+    expect(child.status).toBe("timeout");
+    expect(child.error).toMatch(/Run timed out after 7\d\ds/);
+    expect(parent).toMatchObject({ status: "success", error: null });
+    expect(woken).toContain("Run timed out after");
+  });
+
+  it("a child whose time passes in the run queue ends `timeout` without calling its model", async () => {
+    // One slot, which the parent holds past its child's deadline.
     process.env.RUN_LOOP_MAX_CONCURRENCY = "1";
     resetEnvCache();
+    let childCalls = 0;
+    let childAtTurnEnd: string | undefined;
     serve({
       parent: async ({ turn }) => {
         if (turn === 1) return START_CHILD;
-        await Bun.sleep(1_500);
-        return { text: "I wait for the count." };
+        if (turn === 2) {
+          const [child] = await db
+            .select({ id: runs.id })
+            .from(runs)
+            .where(isNotNull(runs.rootRunId));
+          await gateReaches({ waiting: 1 });
+          passChildDeadline();
+          childAtTurnEnd = (await ended(child!.id)).status;
+        }
+        return { text: "Done without the count." };
       },
-      child: ({ signal }) =>
-        new Promise((_, reject) =>
-          signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
-        ),
+      child: async () => {
+        childCalls += 1;
+        return { text: CHILD_ANSWER };
+      },
     });
 
-    const parentId = await launchParent(3);
+    const parentId = await launchParent(LONG_SECONDS);
     const parent = await ended(parentId);
-    expect(parent.status).toBe("timeout");
-    expect(parent.error).toContain("Run timed out after 3s");
-    const child = await ended((await childOf(parentId)).id);
-    expect(child.status).toBe("cancelled");
-    expect(child.error).toContain(parentId);
+    const child = await childOf(parentId);
+    expect(childAtTurnEnd).toBe("timeout");
+    expect(child.error).toContain("timed out before it started");
+    expect(childCalls).toBe(0);
+    expect(parent).toMatchObject({ status: "success", error: null });
   });
 });

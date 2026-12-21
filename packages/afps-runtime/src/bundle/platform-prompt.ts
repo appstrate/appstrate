@@ -160,45 +160,34 @@ export interface PlatformPromptOptions {
   uploads?: ReadonlyArray<PromptViewUpload>;
 
   /**
-   * Opt-in `## Deliverables` section (platform runs only): a file the agent
-   * writes itself is published with `publish_file` and its content; with a
-   * workspace, a file produced by code goes under `./outputs/`, which the
-   * platform sweeps and publishes at finalize. Off by default so the
-   * `appstrate run` CLI (no publish target) omits it.
+   * Opt-in `## Deliverables` section (platform runs only): how a file is
+   * published. Off by default so the `appstrate run` CLI (no publish target) omits it.
    */
   deliverables?: boolean;
 
-  /**
-   * The tool that reads a document by URI: an integration's `INTEGRATION.md`
-   * (`integration://…`) and, in a {@link hosted} loop, a skill's files
-   * (`skill://…`) and, without a sandbox, the run's input files.
-   */
+  /** The tool that reads a document by URI. */
   resourceReadTool?: string;
 
   /**
-   * The loop runs in a host process, outside any workspace of its own: no runner announces the
-   * skills, so the prompt lists `skills` itself, read by URI with {@link resourceReadTool}.
-   * `workspace: "sandbox"`: its workspace is a sandbox it reaches through its tools, whose machine
-   * the prompt describes and where a skill's scripts run from `.pi/skills/`. `workspace: "none"`:
-   * the run has no sandbox, only its tools. Absent: the loop runs in its own workspace
-   * (`appstrate run`), where the runner announces the skills.
+   * The loop runs in a host process, where no runner announces the skills: the prompt lists them.
+   * Its workspace is a sandbox it reaches through its tools, or it has none. Absent: the loop runs
+   * in its own workspace (`appstrate run`).
    */
   hosted?: {
     workspace: HostedWorkspace;
     skills: ReadonlyArray<BundleSkill>;
   };
 
-  /**
-   * The sandbox's workspace is the one of the run that launched this run: the directory of it, with
-   * its final `/`, where the platform places this run's skills. Absent: the workspace is its own.
-   */
+  /** In the workspace of the run that launched this one: where its own files are, with a final `/`. */
   sharedWorkspaceRoot?: string;
 
   /** When the run was launched: stated in the task, never in the cached system prompt. */
   launchedAt?: Date;
+
+  /** Another run launched this one, and receives its `output`, or else its last message. */
+  launchedByRun?: boolean;
 }
 
-/** Where the tools of a {@link PlatformPromptOptions.hosted} loop act. */
 export type HostedWorkspace = "sandbox" | "none";
 
 // The context-free-filename vocabulary lives in `@appstrate/core/naming`: three
@@ -270,7 +259,6 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   } else {
     renderSandboxEnvironment(sections, opts);
   }
-  /** The tool a document read by URI is read with, as the prompt names it. */
   const readTool = (): string => {
     if (!opts.resourceReadTool) {
       throw new Error("renderPlatformPrompt: a document read by URI needs `resourceReadTool`");
@@ -303,6 +291,12 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
       "If no available tool can carry a given piece of information, that information cannot reach " +
       "the user — do not assume a final text message will be read.\n",
   );
+  if (opts.launchedByRun && !opts.outputSchema) {
+    sections.push(
+      "**One exception:** this run was launched by another run, and your last message is the " +
+        "result that run receives. Put in it everything that run needs.\n",
+    );
+  }
   // Batching. Measured on a reference run: 1.24 tool calls per turn,
   // 84 of 108 turns carrying exactly one, median turn latency 5.3s / p90
   // 24.1s — serialised independent calls, not model thinking, dominate the
@@ -321,40 +315,21 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   // description + input schema). The prompt deliberately does NOT list
   // them: a partial/stale in-prompt list would contradict the live tool
   // set, and the Communication contract above already states the only
-  // platform invariant the model can't infer from `tools/list`. A loop in its
-  // own workspace has its skills announced by Pi (`<available_skills>`, from
-  // each SKILL.md frontmatter); a hosted loop has no skills directory for Pi
-  // to read, so the prompt lists them, in Pi's own shape, by URI.
+  // platform invariant the model can't infer from `tools/list`. Skills are
+  // not listed either: Pi announces them itself (`<available_skills>`, from
+  // each SKILL.md frontmatter), and a second list could only disagree. A
+  // hosted loop has no skills directory for Pi to read: it is the one
+  // case the prompt lists them.
 
   // --- Skills ---
   if (opts.hosted && opts.hosted.skills.length > 0) {
-    sections.push("### Skills");
-    sections.push(
-      "The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, " +
-        `read its \`<location>\` with the ${readTool()} tool before acting. ` +
-        "The skill's other files are read the same way: replace `SKILL.md` in that URI with the file's path relative to the skill." +
-        (workspace === "sandbox"
-          ? ` To run one of a skill's scripts, use its copy in your workspace, under \`${opts.sharedWorkspaceRoot ?? ""}${PI_SKILLS_DIR}/\` at the path that follows \`skill://\`.`
-          : "") +
-        "\n",
-    );
-    sections.push("<available_skills>");
-    for (const skill of opts.hosted.skills) {
-      sections.push("  <skill>");
-      sections.push(`    <name>${escapeXml(skill.name)}</name>`);
-      if (skill.description) {
-        sections.push(`    <description>${escapeXml(skill.description)}</description>`);
-      }
-      sections.push(`    <location>${escapeXml(skill.location)}</location>`);
-      sections.push("  </skill>");
-    }
-    sections.push("</available_skills>\n");
+    renderSkills(sections, opts.hosted, readTool(), opts.sharedWorkspaceRoot);
   }
 
   // --- Integrations ---
   // The runner has no catalog of its own for these, so this one mirrors
   // Pi's skills catalog: tools are advertised via MCP `tools/list` under
-  // `{ns}__*`, and `<location>` is the URI of the integration's
+  // `{ns}__*`, and `<location>` discloses the integration's
   // `INTEGRATION.md` for the agent to read on demand.
   if (opts.integrations && opts.integrations.length > 0) {
     sections.push("### Integrations");
@@ -394,7 +369,6 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
     );
   }
 
-  // --- Launch ---
   // The run's own instant, in the task: in the system prompt it would void its cache on every run.
   if (opts.launchedAt) {
     taskSections.push("## Launch\n");
@@ -523,8 +497,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   }
 
   // --- Deliverables (platform-managed, opt-in) ---
-  // One rule in every form: what the agent writes is published with its content, what code
-  // produces is swept from `./outputs/`, which only a run with a workspace has.
+  // Only a run with a workspace has an `./outputs/` to sweep.
   if (opts.deliverables) {
     sections.push("## Deliverables\n");
     sections.push(
@@ -773,6 +746,35 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
           "The workspace is destroyed when your run ends: do NOT rely on it for persistence.",
   );
   sections.push("");
+}
+
+function renderSkills(
+  sections: string[],
+  hosted: NonNullable<PlatformPromptOptions["hosted"]>,
+  readTool: string,
+  workspaceRoot = "",
+): void {
+  sections.push("### Skills");
+  sections.push(
+    "The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, " +
+      `read its \`<location>\` with the ${readTool} tool before acting. ` +
+      "The skill's other files are read the same way: replace `SKILL.md` in that URI with the file's path relative to the skill." +
+      (hosted.workspace === "sandbox"
+        ? ` To run one of a skill's scripts, use its copy in your workspace, under \`${workspaceRoot}${PI_SKILLS_DIR}/\` at the path that follows \`skill://\`.`
+        : "") +
+      "\n",
+  );
+  sections.push("<available_skills>");
+  for (const skill of hosted.skills) {
+    sections.push("  <skill>");
+    sections.push(`    <name>${escapeXml(skill.name)}</name>`);
+    if (skill.description) {
+      sections.push(`    <description>${escapeXml(skill.description)}</description>`);
+    }
+    sections.push(`    <location>${escapeXml(skill.location)}</location>`);
+    sections.push("  </skill>");
+  }
+  sections.push("</available_skills>\n");
 }
 
 /**

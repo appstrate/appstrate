@@ -2,18 +2,14 @@
 // Copyright 2026 Appstrate
 
 /**
- * The child runs a loop launched (`start_run`), as the runner sees them: a port the host injects
- * ({@link ChildRunPort}), and what the runner does with it ({@link createChildRunNotices}).
- *
- * A child is open from before its launch until the model is told of its end. While the loop works,
- * the end is steered in: Pi delivers it at the next turn boundary. Once the loop settles, the run
- * does not end while a run is open: it waits, and each batch of ends starts a wake-up turn.
+ * The child runs a loop launched (`start_run`). One is open from before its launch until the model
+ * is told of its end: steered in while the loop works, by a wake-up turn once it settled. The run
+ * does not end while one is open.
  */
 
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import type { TranscriptStepEntry } from "./transcript/driver.ts";
 
-/** A child run that ended, as its parent is told. */
 export interface ChildRunEnd {
   runId: string;
   packageId: string | null;
@@ -29,17 +25,13 @@ export interface OpenRun {
 }
 
 export interface ChildRunPort {
-  /** `listener` is called each time an end becomes ready. Returns the unsubscribe. */
   onEnd(listener: () => void): () => void;
   ends(): ChildRunEnd[];
   /** The model received these ends: their runs are open no more. */
   told(ends: readonly ChildRunEnd[]): void;
   /** The children launching, running, or ended and not told, and every deeper descendant alive. */
   open(): Promise<OpenRun[]>;
-  /**
-   * The ends ready, waiting for one while a run is open; `null` once none is, or on `signal`. The
-   * loop holds no run slot while this waits.
-   */
+  /** The ends ready, waiting for one while a run is open; `null` once none is, or on `signal`. */
   next(signal: AbortSignal): Promise<ChildRunEnd[] | null>;
 }
 
@@ -51,7 +43,7 @@ export interface NoticeSession {
   subscribe(listener: (event: unknown) => void): unknown;
 }
 
-/** The model-facing text of a batch of ends. `open`: the runs left once these are told. */
+/** `open`: the runs left once `ends` are told. */
 export function childRunNoticeText(
   ends: readonly ChildRunEnd[],
   open: number,
@@ -124,15 +116,12 @@ interface NoticeOptions {
 }
 
 export interface ChildRunNotices {
-  /**
-   * After the loop settled: waits while a run is open, and runs a wake-up turn per batch of ends.
-   * Returns once none is, or as soon as `stop()` holds or `signal` aborts.
-   */
+  /** Runs a wake-up turn per batch of ends until no run is open, `stop()` holds or `signal` aborts. */
   settle(opts: {
     prompt: (text: string) => Promise<unknown>;
     signal: AbortSignal | undefined;
     stop: () => boolean;
-    /** The time left, as a wake-up turn is told it. */
+    /** The time left, in words. */
     time?: () => string | undefined;
   }): Promise<void>;
   dispose(): void;
@@ -172,18 +161,17 @@ export function createChildRunNotices({ port, session, emitStep }: NoticeOptions
       const ends = port.ends().filter((end) => !queued.has(end));
       if (ends.length === 0) return;
       const left = await leftAfter(ends);
-      if (!session.isStreaming) return;
       const text = childRunNoticeText(ends, left);
       steered.set(text, { ends, left });
       await session.steer(text).catch(() => steered.delete(text));
     });
   });
 
-  /** Takes back the notices Pi still holds queued: the loop settled before delivering them. */
+  /** The loop settled before Pi delivered these. */
   const reclaim = async (): Promise<void> => {
     if (session.getSteeringMessages().some((text) => steered.has(text))) {
       const { steering } = session.clearQueue();
-      // Clearing took the other steers queued too (a deadline nudge): they stay owed to the model.
+      // The queue held other steers too (a deadline nudge), still owed to the model.
       for (const text of steering) if (!steered.has(text)) void session.steer(text);
     }
     steered.clear();

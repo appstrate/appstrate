@@ -122,8 +122,7 @@ export interface TranscriptDriverOptions {
   unpriced?: boolean;
   /**
    * The loop owes one call of the `output` harness tool: its first success settles the loop, and
-   * so do {@link MAX_OUTPUT_REJECTIONS} refusals, which fail it ({@link TranscriptDriver.deferOutput}
-   * for the refusals not counted).
+   * so do {@link MAX_OUTPUT_REJECTIONS} refusals, which fail it.
    */
   outputRequired?: boolean;
   /** Called once, synchronously, when `output` settles the loop: the host stops it. */
@@ -148,11 +147,7 @@ export interface TranscriptDriver {
   ): Promise<void>;
   /** `output` succeeded: the loop is complete. */
   readonly outputCompleted: boolean;
-  /**
-   * The `output` call in flight is refused for coming too early, not for what it delivers: it
-   * leaves the refusals' count alone. {@link MAX_OUTPUT_REJECTIONS} of them in a row, with no
-   * other call succeeding and no child run's end told in between, still fail the loop.
-   */
+  /** The `output` call in flight is refused for coming too early: only a row of these fails the loop. */
   deferOutput(): void;
   usage(): TokenUsage;
   cost(): number | undefined;
@@ -299,7 +294,6 @@ export function createTranscriptDriver(
 
   let outputCompleted = false;
   let outputRejections = 0;
-  // Calls refused by `deferOutput` and not settled yet, and the ones settled in a row.
   let outputDeferring = 0;
   let outputDeferrals = 0;
   let outputExhausted: RunError | undefined;

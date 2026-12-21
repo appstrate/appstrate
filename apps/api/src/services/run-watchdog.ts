@@ -131,14 +131,13 @@ function scheduleNext(config: RunWatchdogConfig): void {
 }
 
 /**
- * Single watchdog tick: finalize each stalled run as `failed`, then cancel the
- * child runs outliving their parent. Returns the number of stalled runs
- * finalized. Exported for tests — production code calls {@link startRunWatchdog}
- * which schedules ticks on a loop.
+ * Single watchdog sweep: find stalled runs, finalize each as `failed`,
+ * return the number of rows finalized. Exported for tests — production
+ * code calls {@link startRunWatchdog} which schedules ticks on a loop.
  */
 export async function runWatchdogTick(config: RunWatchdogConfig): Promise<number> {
   const finalized = await sweepStalledRuns(config);
-  // Second, so orphans never delay a stalled run's end.
+  // Then the child runs outliving their parent, which never delay a stalled run's end.
   try {
     await cancelOrphanedTreeRuns(
       await underSweepLock((executor) =>
@@ -155,7 +154,7 @@ type Executor = Pick<typeof db, "select">;
 
 /** `read`'s rows, or none when another replica holds the sweep lock. */
 async function underSweepLock<T>(read: (executor: Executor) => Promise<T[]>): Promise<T[]> {
-  // A collection is always a SELECT — in PostgreSQL mode we
+  // Candidate collection is always a SELECT — in PostgreSQL mode we
   // wrap it in a transaction that tries the xact-lock first so
   // concurrent replicas don't duplicate scans. Session-scoped locks
   // don't work under postgres.js connection pooling (acquire on
@@ -165,7 +164,7 @@ async function underSweepLock<T>(read: (executor: Executor) => Promise<T[]>): Pr
   // pool-safe. Embedded mode skips the lock entirely — PGlite is
   // single-process by definition.
   //
-  // We only hold the lock long enough to collect the IDs;
+  // We only hold the lock long enough to collect the candidate IDs;
   // the actual `finalizeRun()` work happens outside the transaction
   // because each finalize opens its own connections for updates,
   // log appends, memory inserts, and webhook dispatch. The CAS on

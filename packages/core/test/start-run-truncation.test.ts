@@ -42,6 +42,14 @@ const reportFile: StartRunFile = {
 };
 
 describe("truncateStartRunPayload", () => {
+  it("tells the reader how to read the rest with the tool it has", () => {
+    const payload = { id: "run_1", result: { text: "x".repeat(RUN_RESULT_INLINE_MAX_BYTES) } };
+    expect(truncateStartRunPayload(payload).message).toContain("call `getRun` to read it");
+    const told = truncateStartRunPayload(payload, "open it with `read_resource`").message;
+    expect(told).toContain("open it with `read_resource`");
+    expect(told).not.toContain("getRun");
+  });
+
   const base = { id: "run_1", packageId: "@acme/writer", status: "success", done: true };
 
   it("leaves a payload exactly on the limit untouched", () => {

@@ -50,15 +50,18 @@ import {
   specsProvideWorkspace,
 } from "../run-loop/sandbox-session.ts";
 
-/**
- * `launchedAt` is the run's launch instant, stated in its task. `sharedRoot` is the placement root
- * of a run sharing another's workspace (`in-process.ts`), empty for a run with its own.
- */
+interface PlatformPromptFacts {
+  launchedAt?: Date;
+  /** Set for a run sharing another's workspace: where its own files are placed in it. */
+  sharedRoot?: string;
+  /** Another run launched it with `start_run`, and receives its result. */
+  launchedByRun?: boolean;
+}
+
 export function buildPlatformPrompt(
   context: ExecutionContext,
   plan: AppstrateRunPlan,
-  launchedAt?: Date,
-  sharedRoot = "",
+  { launchedAt, sharedRoot = "", launchedByRun = false }: PlatformPromptFacts = {},
 ): PlatformPrompt {
   const sandbox = specsProvideWorkspace(plan.bundle, localSpecs(plan));
   // Where `placeRunFiles` (`@appstrate/runner-pi`) writes each input file in the workspace.
@@ -88,6 +91,7 @@ export function buildPlatformPrompt(
     ...(sandbox ? sandboxMachine(plan) : {}),
     ...(sandbox && sharedRoot ? { sharedWorkspaceRoot: sharedRoot } : {}),
     ...(launchedAt ? { launchedAt } : {}),
+    ...(launchedByRun ? { launchedByRun } : {}),
     ...(uploads && uploads.length > 0 ? { uploads } : {}),
     availableIntegrationIds: spawnedIds,
     ...(unavailableIntegrations.length > 0 ? { unavailableIntegrations } : {}),
@@ -140,7 +144,7 @@ function sandboxMachine(plan: AppstrateRunPlan) {
 }
 
 /** The integrations of the run that start in its sandbox. */
-function localSpecs(plan: AppstrateRunPlan) {
+export function localSpecs(plan: AppstrateRunPlan) {
   return (plan.integrations ?? []).filter((spec) => spec.sourceKind === "local");
 }
 

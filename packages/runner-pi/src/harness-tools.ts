@@ -102,7 +102,8 @@ export function buildOutputExtension(
       description:
         "Call exactly once, as your final action, with the complete output object that " +
         "satisfies the declared schema (all required fields must be provided). A successful " +
-        "call ends the run immediately — do all other work first.",
+        "call ends the run immediately — do all other work first." +
+        (refusal ? " It is refused while a run launched from this run is still running." : ""),
       inputSchema: {
         type: "object",
         additionalProperties: false,

@@ -114,10 +114,11 @@ function errorResult(text: string): CallToolResult {
 /**
  * One tool: its descriptor (the `inputSchema` derived from `args`, without the
  * `$schema` key) and a handler that parses the arguments, then runs `run`.
- * Invalid arguments and an `ApiError` 400 are tool errors the model can
- * correct; anything else thrown (a database failure, a foreign-key violation
- * when the agent was deleted mid-run) is logged and reaches the model as a
- * generic error, never with the driver's message.
+ * Invalid arguments and a refusal (an `ApiError` below 500) are tool errors
+ * the model can correct, a refusal as `{ code, error }`; anything else thrown
+ * (a database failure, a foreign-key violation when the agent was deleted
+ * mid-run) is logged and reaches the model as a generic error, never with the
+ * driver's message.
  */
 function defineTool<S extends z.ZodObject>(spec: {
   name: string;
@@ -160,8 +161,8 @@ function defineTool<S extends z.ZodObject>(spec: {
           toolCallId: typeof toolCallId === "string" ? toolCallId : undefined,
         });
       } catch (err) {
-        if (err instanceof ApiError && err.status === 400) {
-          return errorResult(`${spec.name}: ${err.message}`);
+        if (err instanceof ApiError && err.status < 500) {
+          return { ...structuredResult({ code: err.code, error: err.message }), isError: true };
         }
         logger.error("run MCP tool failed", {
           runId: ctx.run.id,
@@ -431,9 +432,9 @@ const defineRunTools = (): RunTool[] => [
       'Launch a child run of this run: an agent of this space (`kind: "agent"`, `scope` + `name`, ' +
       'optional `version` and `input`) or an inline agent (`kind: "inline"`, `manifest` + top-level ' +
       "`prompt`, optional `input`). The child acts for this run's actor in this run's space, and ends " +
-      "no later than this run. An inline child holds only what this run holds: the integrations it " +
-      "declares, their tools and skills must be among this run's, at the same versions, and it uses " +
-      "this run's connections. By default the call waits for the child to end and returns its result " +
+      "shortly before this run would time out. An inline child holds only what this run holds: the " +
+      "integrations it declares, their tools and skills must be among this run's, at the same " +
+      "versions, and it uses this run's connections, model and size. By default the call waits for the child to end and returns its result " +
       "(its `output`, or else its last message) and the files it published; `wait: false` returns as " +
       "soon as it is launched, with its id, and you are told when it ends, in a message bringing that " +
       "same result: end your turn to wait for it. This run does not end while a run it launched is " +
@@ -441,12 +442,17 @@ const defineRunTools = (): RunTool[] => [
       `At most ${RUN_TREE_MAX_LIVING_DESCENDANTS} runs of this run's tree run at once. ` +
       "By default the child works in this run's workspace: it reads the files you leave there, you " +
       "read the ones it names in its result, and what it writes under `./outputs/` is published " +
-      "when this run ends. Nothing is locked, so give children running side by side paths of their " +
+      "when the run that owns the workspace ends. Nothing is locked, so give children running side by side paths of their " +
       'own, or `workspace: "separate"`, a workspace of its own, when they must be isolated. A ' +
       "shared launch is refused when an integration the child starts there does not run in this " +
       "workspace with the same version, connections and settings; the refusal names what differs. " +
       INLINE_MANIFEST_RULE +
-      " In a child run, the default `@appstrate/platform` dependency and its `log` tool are added " +
+      " `dependencies.integrations` and `dependencies.skills` each map a package id " +
+      '(`"@scope/name"`) to a version range that resolves to this run\'s version (`"*"`: the ' +
+      'latest). `integrations_configuration["@scope/name"].tools` lists the names of the tools to ' +
+      "select, without the prefix your own tool names carry; omitted, it selects the integration's " +
+      "`default_tools`, which this run must all hold. " +
+      "In a child run, the default `@appstrate/platform` dependency and its `log` tool are added " +
       "only when this run holds `log`.",
     args: z.looseObject({
       kind: z.enum(["agent", "inline"]).describe("What to launch"),
@@ -483,19 +489,12 @@ const defineRunTools = (): RunTool[] => [
     }),
     run: async (args, { run }, call) => {
       if (!call.toolCallId) return errorResult("start_run: this call has no tool call id");
-      try {
-        const outcome = await startChildRun(
-          { runId: run.id, orgId: run.orgId, spaceId: run.spaceId, toolCallId: call.toolCallId },
-          args,
-          call.signal,
-        );
-        return outcome.isError
-          ? { ...structuredResult(outcome.payload), isError: true }
-          : structuredResult(outcome.payload);
-      } catch (err) {
-        if (err instanceof ApiError && err.status < 500) return apiErrorResult(err);
-        throw err;
-      }
+      const { payload, isError } = await startChildRun(
+        { runId: run.id, orgId: run.orgId, spaceId: run.spaceId, toolCallId: call.toolCallId },
+        args,
+        call.signal,
+      );
+      return { ...structuredResult(payload), ...(isError ? { isError } : {}) };
     },
   }),
   defineTool({
@@ -508,30 +507,13 @@ const defineRunTools = (): RunTool[] => [
     args: z.object({
       run_id: z.string().min(1).describe("The id of the run to cancel"),
     }),
-    run: async ({ run_id }, { run }, call) => {
-      try {
-        const outcome = await cancelDescendantRun(
-          {
-            runId: run.id,
-            orgId: run.orgId,
-            spaceId: run.spaceId,
-            toolCallId: call.toolCallId ?? "",
-          },
-          run_id,
-        );
-        return structuredResult(outcome.payload);
-      } catch (err) {
-        if (err instanceof ApiError && err.status < 500) return apiErrorResult(err);
-        throw err;
-      }
+    run: async ({ run_id }, { run }) => {
+      const actor = actorFromIds(run.userId, run.endUserId);
+      const caller = { runId: run.id, orgId: run.orgId, spaceId: run.spaceId, actor };
+      return structuredResult(await cancelDescendantRun(caller, run_id));
     },
   }),
 ];
-
-/** A refusal the model can act on, by its code and its prose. */
-function apiErrorResult(err: ApiError): CallToolResult {
-  return { ...structuredResult({ code: err.code, error: err.message }), isError: true };
-}
 
 let runToolDescriptions: Map<string, string | undefined> | undefined;
 const runToolDescription = (name: string): string | undefined =>

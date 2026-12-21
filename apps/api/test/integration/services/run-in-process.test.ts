@@ -55,7 +55,10 @@ import { runFilePublisher } from "../../../src/services/run-loop/run-file-publis
 import type { WorkspacePort } from "@appstrate/runner-pi";
 import { abortRun, isHostedRun } from "../../../src/services/run-tracker.ts";
 import { acquireRunSeat, runGateStats } from "../../../src/services/run-loop/run-gate.ts";
-import { createRunResourceResolver } from "../../../src/services/run-loop/bundle-resources.ts";
+import {
+  createRunResourceResolver,
+  describeRunResources,
+} from "../../../src/services/run-loop/bundle-resources.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { runTranscript } from "../../helpers/transcript.ts";
@@ -348,6 +351,7 @@ function launch(
     timeoutBootGraceMs?: number;
     deps?: InProcessRunDeps;
     launchSteps?: ExecuteAgentInBackgroundInput["launchSteps"];
+    deadlineAt?: number;
   } = {},
 ) {
   const context: ExecutionContext = { runId, input: {}, memories: [] };
@@ -1648,6 +1652,81 @@ describe("read_resource resolver", () => {
     expect((await resolve(`skill://${SKILL}/SKILL.md`))?.text).toContain(SKILL_TEXT);
     expect(await resolve("appstrate://run-input/notes.txt")).toBeNull();
     expect(await resolve("appfile://file_notaninput1")).toBeNull();
+  });
+});
+
+describe("read_resource, for a run that can launch runs", () => {
+  it("serves the whole result of a run it launched, and offers it to no other run", async () => {
+    const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 22 });
+    const owner = { orgId: "org", spaceId: "spc", kind: "run" as const, id: "run_mine" };
+    const plain = { runId: "run_mine", bundle: buildBundle(AGENT_MANIFEST), files: [] };
+    const launcher = {
+      ...plain,
+      readChildResult: async (id: string) => (id === "run_child" ? '{"n":1}' : null),
+    };
+    const uri = "appstrate://run-result/run_child";
+    expect((await createRunResourceResolver(launcher, store, owner)(uri))?.text).toBe('{"n":1}');
+    const stranger = "appstrate://run-result/run_other";
+    expect(await createRunResourceResolver(launcher, store, owner)(stranger)).toBeNull();
+    expect(await createRunResourceResolver(plain, store, owner)(uri)).toBeNull();
+    expect(describeRunResources(launcher)).toContain("appstrate://run-result/");
+    expect(describeRunResources(plain)).not.toContain("run-result");
+  });
+});
+
+describe("a run of a tree", () => {
+  const PLATFORM = "@appstrate/platform";
+  const CHILD_IS_TOLD = "this run was launched by another run";
+
+  it("is told that its last message is its result, and reads the results of the runs it launched", async () => {
+    const runId = await seedPendingRun();
+    const childResult = { output: { invoices: 42 } };
+    const child = await seedRun({
+      packageId: AGENT,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      status: "success",
+      originRunId: runId,
+      rootRunId: runId,
+      result: childResult,
+    });
+    const uri = `appstrate://run-result/${child.id}`;
+    model.turns.push({ toolCall: { name: "read_resource", args: { uri } } }, { text: "All done." });
+    const spec: IntegrationSpawnSpec = {
+      integrationId: PLATFORM,
+      namespace: "appstrate_platform",
+      sourceKind: "none",
+      manifest: { name: PLATFORM, version: "1.1.0" },
+      toolAllowlist: ["start_run"],
+      spawnEnv: {},
+    };
+    await launch(runId, buildPlan({ integrations: [spec] }), {
+      deadlineAt: Date.now() + 39_000,
+    });
+    expect((await statusOf(runId))?.status).toBe("success");
+    const asked = JSON.stringify(model.requests[0]!.body);
+    expect(asked).toContain(CHILD_IS_TOLD);
+    // Its own timeout is 60 seconds: it is told the time its parent leaves it.
+    expect(asked).toMatch(/You have [23]\d seconds to complete this task/);
+    expect(asked).toContain("appstrate://run-result/");
+    const { messages } = model.requests[1]!.body as { messages: Array<{ content: unknown }> };
+    expect(JSON.stringify(messages.at(-1))).toContain("invoices");
+  });
+
+  it("alone is told any of it", async () => {
+    const plain = await seedPendingRun();
+    await launch(plain, buildPlan());
+    const withOutput = await seedPendingRun();
+    const output = { schema: { type: "object", properties: { n: { type: "number" } } } };
+    model.turns.push({ toolCall: { name: "output", args: { data: { n: 1 } } } });
+    await launch(withOutput, buildPlan({ bundle: buildBundle({ ...AGENT_MANIFEST, output }) }));
+    const asked = model.requests.map((request) => JSON.stringify(request.body));
+    expect(asked).toHaveLength(2);
+    for (const body of asked) {
+      expect(body).not.toContain(CHILD_IS_TOLD);
+      expect(body).not.toContain("appstrate://run-result/");
+      expect(body).not.toContain("refused while a run launched from this run");
+    }
   });
 });
 

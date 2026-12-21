@@ -15,7 +15,8 @@
  * through the sandbox's gateway.
  */
 
-import { bundleSkills, holdRunTreeScope, specTools } from "../run-tree.ts";
+import { bundleSkills, holdRunTreeScope, holdsTool, secondsLeft, specTools } from "../run-tree.ts";
+import { readChildResultText } from "../run-tree-tools.ts";
 import { watchRunTree, type RunTreeWatch } from "../run-tree-watch.ts";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -89,7 +90,7 @@ import {
 import { sharedSandbox, type SharedSandbox } from "../run-loop/shared-sandbox.ts";
 import { downloadRunFileStream } from "../run-workspace-storage.ts";
 import { runFilePublisher, type RunFilePublisher } from "../run-loop/run-file-publisher.ts";
-import { providesWorkspace } from "@appstrate/core/integration";
+import { PLATFORM_INTEGRATION_ID, providesWorkspace } from "@appstrate/core/integration";
 import { assertOauthRunNotAliased, resolveCredentialDelivery } from "./subscription-run-policy.ts";
 import type { AppstrateRunPlan } from "./types.ts";
 import type { RunSize } from "@appstrate/db/schema";
@@ -142,8 +143,8 @@ class LlmBaseUrlBlockedError extends Error {
 
 /** How a loop ended, for its caller to name the run's terminal. */
 export interface InProcessRunResult {
-  /** The platform's safety net aborted the loop past `plan.timeout` and its grace. */
-  timedOut: boolean;
+  /** The platform ended the loop for want of time; `afterSeconds` is 0 when it never started. */
+  timedOut: { afterSeconds: number } | null;
   /**
    * The caller's signal fired: the platform asked for this stop (cancel, watchdog, platform
    * stop), which then owns the run's terminal.
@@ -227,6 +228,8 @@ interface InProcessRunInput {
   start: () => Promise<boolean>;
   /** Grace added to `plan.timeout` before the safety net aborts the loop. */
   timeoutBootGraceMs?: number;
+  /** A child run's (`childDeadline`): its loop ends by then, its time in the queue included. */
+  deadlineAt?: number;
   /** The sandbox the run was launched to share, for its local integrations and its children. */
   sharedSandbox?: SharedSandbox;
   /** The launch's `warning` steps: stored right after the message that launches the run. */
@@ -247,10 +250,7 @@ interface RunHostRow {
   resolvedIntegrationVersions: RunToolHost["resolvedIntegrationVersions"];
 }
 
-/**
- * What the run's integrations act for (null without a package), when it was launched and the size
- * recorded for it.
- */
+/** `host`: what the run's integrations act for, null without a package. */
 async function loadRunHost(input: InProcessRunInput): Promise<{
   host: RunToolHost | null;
   startedAt: Date | undefined;
@@ -404,11 +404,7 @@ function requiredIntegrationIds(plan: AppstrateRunPlan): Set<string> {
   );
 }
 
-/**
- * Where the platform places what it gives a run sharing another's workspace: a directory of its
- * own, holding the layout a run has at the root of its own workspace (skills, input files, large
- * results).
- */
+/** What a sharer has at the root of its own workspace goes here in another's. */
 const sharedPlacementRoot = (runId: string): string => `.runs/${runId}/`;
 
 /** The run's input files, opened from the run's storage when they are placed. */
@@ -424,9 +420,9 @@ function runInputFiles(runId: string, plan: AppstrateRunPlan): RunInputFile[] {
 }
 
 export async function runAgentInProcess(input: InProcessRunInput): Promise<InProcessRunResult> {
-  const { runId, orgId, spaceId, plan } = input;
+  const { runId, orgId, spaceId, deadlineAt } = input;
   const deps = input.deps ?? {};
-  const stopped: InProcessRunResult = { timedOut: false, stopRequested: true };
+  const stopped: InProcessRunResult = { timedOut: null, stopRequested: true };
   const bootGraceMs = input.timeoutBootGraceMs ?? platformTimeoutBootGraceMs();
 
   // One controller for the loop: the run's own signal, the safety net, a required integration
@@ -443,20 +439,22 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   let sources: Pick<RunToolSources, "required" | "close"> | undefined;
   // The run's sandbox while it starts or runs, its own or a shared one: released before the run.
   let sandbox: { opening: Promise<SandboxSession>; release: () => Promise<void> } | undefined;
-  // Its own sandbox, as the runs it launches share it: they end before it is stopped.
+  // Its own sandbox, as the runs it launches share it.
   let owned: SharedSandbox | undefined;
   // The run's sandbox once it has opened: a sandbox still starting has served no call.
   let openedSandbox: SandboxSession | undefined;
-  // The run's published files.
   let publisher: RunFilePublisher | undefined;
   let safetyNet: ReturnType<typeof setTimeout> | undefined;
-  // What the run gives a child it launches with `start_run`, held while its loop runs, and what
-  // it is told of its children.
+  let deadline: ReturnType<typeof setTimeout> | undefined;
   let releaseTreeScope: (() => void) | undefined;
   let children: RunTreeWatch | undefined;
   let live: TranscriptLiveHost | undefined;
   let ordered: OrderedRunSink | undefined;
-  let timedOut = false;
+  let timedOut: InProcessRunResult["timedOut"] = null;
+  const expire = (afterSeconds: number) => {
+    timedOut ??= { afterSeconds };
+    loop.abort(new Error(`Run timed out after ${afterSeconds}s`));
+  };
   // The error that ended the loop from inside: the run fails with it.
   let loopFailure: Error | undefined;
   const fail = (error: unknown) => {
@@ -472,12 +470,13 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   };
 
   try {
+    if (deadlineAt !== undefined) deadline = setTimeout(() => expire(0), deadlineAt - Date.now());
     const stats = runGateStats();
     if (stats.active >= stats.max) logger.info("run queued at the run gate", { runId, ...stats });
     try {
       seat = await acquireRunSeat(runId, loop.signal);
     } catch (err) {
-      if (loop.signal.aborted) return stopped;
+      if (loop.signal.aborted) return ended();
       throw err;
     }
     // Whoever finalised the run while it waited (the watchdog of another replica, a cancel)
@@ -487,13 +486,24 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       logger.info("run left pending while queued — its loop does not start", { runId, status });
       return stopped;
     }
+    const timeout = secondsLeft(input.plan.timeout, deadlineAt);
+    if (timeout === 0) {
+      expire(0);
+      return ended();
+    }
+    const plan = { ...input.plan, timeout };
+    if (deadlineAt !== undefined) {
+      clearTimeout(deadline);
+      deadline = setTimeout(() => expire(timeout), deadlineAt - Date.now());
+    }
 
     // A cancel landing between the read above and the flip keeps the run's terminal: nothing
     // of the loop opens (no sink, no tool source, no subscription refresh).
-    if (!(await input.start()) || loop.signal.aborted) {
+    if (!(await input.start())) {
       logger.info("run stopped before its flip to running — its loop does not start", { runId });
       return stopped;
     }
+    if (loop.signal.aborted) return ended();
     // The run's start, which its `runtime_ready` step counts from.
     const launchedAt = Date.now();
     children = watchRunTree({ id: runId, orgId, spaceId }, seat);
@@ -527,8 +537,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             }
           }
           if (loop.signal.aborted) return;
-          // The runs sharing its sandbox end before `outputs/` is published and the sandbox stops:
-          // none is living after a success, but for a launch racing it.
+          // Ends the runs sharing its sandbox: none lives after a success, but for a racing launch.
           await owned?.end();
           if (loop.signal.aborted) return;
           const artifacts = publisher?.sweep
@@ -545,13 +554,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       },
     };
     heartbeat = (deps.startHeartbeat ?? startRunHeartbeat)(runId);
-    safetyNet = setTimeout(
-      () => {
-        timedOut = true;
-        loop.abort(new Error(`Run timed out after ${plan.timeout}s`));
-      },
-      plan.timeout * 1000 + bootGraceMs,
-    );
+    safetyNet = setTimeout(() => expire(plan.timeout), plan.timeout * 1000 + bootGraceMs);
 
     const specs = plan.integrations ?? [];
     const { host, startedAt, runSize } = await loadRunHost(input);
@@ -585,10 +588,11 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       });
     }
     const sharedWithChildren = owned ?? offered;
+    const tools = specTools(specs);
     releaseTreeScope = holdRunTreeScope(runId, {
       deadlineAt: launchedAt + plan.timeout * 1000,
       skills: bundleSkills(plan.bundle),
-      tools: specTools(specs),
+      tools,
       seat,
       children,
       ...(sharedWithChildren ? { sandbox: sharedWithChildren } : {}),
@@ -676,7 +680,6 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
                     owned?.open(opening, loop.signal);
                     sandbox = {
                       opening,
-                      // An attached session ends its own calls alone; its start stops with the loop.
                       release: shared
                         ? () =>
                             opening.then(
@@ -703,8 +706,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     // Stopped while its tool sources opened: no prompt is built, no model bound.
     if (loop.signal.aborted) return ended();
 
-    // The sandbox's read tool the agent selected, when its integration gives the run a workspace:
-    // the missing-`output` re-prompt offers it.
+    // The sandbox's read tool the agent selected, when its integration gives the run a workspace.
     const readToolName = workspace
       ? (openedSources?.announced.find(
           ({ integrationId, definition }) =>
@@ -713,13 +715,20 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         )?.definition.descriptor.name ?? null)
       : null;
     // A run with a workspace has its input files there, not by URI.
-    const resources = { runId, bundle: plan.bundle, files: workspace ? [] : (plan.files ?? []) };
-    const { systemPrompt, task } = buildPlatformPrompt(
-      input.context,
-      plan,
-      startedAt,
-      placementRoot,
-    );
+    const launchesRuns = holdsTool(tools, PLATFORM_INTEGRATION_ID, "start_run");
+    const resources = {
+      runId,
+      bundle: plan.bundle,
+      files: workspace ? [] : (plan.files ?? []),
+      ...(launchesRuns
+        ? { readChildResult: (childId: string) => readChildResultText(orgId, runId, childId) }
+        : {}),
+    };
+    const { systemPrompt, task } = buildPlatformPrompt(input.context, plan, {
+      ...(startedAt ? { launchedAt: startedAt } : {}),
+      sharedRoot: placementRoot,
+      launchedByRun: deadlineAt !== undefined,
+    });
     const bound = await bindModel(input, deps, fail);
     const outputSchema = readDeclaredOutputSchema(
       plan.bundle.packages.get(plan.bundle.root)?.manifest,
@@ -733,7 +742,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       task,
       ...(workspace ? { workspace: { port: workspace, readToolName } } : { noWorkspace: true }),
       fileUploader: publisher.uploader,
-      childRuns: children,
+      ...(launchesRuns ? { childRuns: children } : {}),
       transport: PLATFORM_MODEL_TRANSPORT,
       extensionFactories: [
         ...(openedSources?.factories ?? []),
@@ -758,11 +767,18 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       onDelta: live.delta,
     };
     const runner = deps.createRunner ? deps.createRunner(options) : new PiRunner(options);
+    // The runner ends its loop by then itself, with the usage and the cause it alone knows.
+    const timeoutSeconds = secondsLeft(plan.timeout, deadlineAt);
+    if (timeoutSeconds === 0) {
+      expire(plan.timeout);
+      return ended();
+    }
+    clearTimeout(deadline);
 
     try {
       await runner.run({
         bundle: plan.bundle,
-        context: { ...input.context, timeoutSeconds: plan.timeout },
+        context: { ...input.context, timeoutSeconds },
         eventSink: sink,
         signal: loop.signal,
       });
@@ -788,7 +804,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         error: getErrorMessage(err),
       });
     });
-    if (safetyNet) clearTimeout(safetyNet);
+    clearTimeout(safetyNet);
+    clearTimeout(deadline);
     heartbeat?.stop();
     // Ends what may still be open under the loop's signal (a tool call, a remote session).
     if (!loop.signal.aborted) loop.abort();

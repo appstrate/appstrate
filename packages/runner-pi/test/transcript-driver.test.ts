@@ -837,6 +837,8 @@ describe("transcript driver — the `output` tool", () => {
     defer(almost);
     void driver.emitStep("child_run_ended", "info", { message: "ended", runs: [], living: 1 });
     defer(almost);
+    // A failing one does not.
+    session.emit({ type: "tool_execution_end", toolCallId: "f", toolName: "log", isError: true });
     // None of them was a refusal of what `output` delivers.
     for (let i = 0; i < almost; i += 1) outputEnd(session, true, `r${i}`);
     expect(driver.terminalError()).toBeUndefined();

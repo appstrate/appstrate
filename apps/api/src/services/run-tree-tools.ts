@@ -3,103 +3,42 @@
 /**
  * What the `start_run` and `cancel_run` tools of `@appstrate/platform` do (`run-tools-mcp.ts`).
  *
- * `start_run` speaks the vocabulary of the Appstrate MCP server's own `start_run`: its arguments
- * are checked and shaped by `launchStartRun` (`@appstrate/core/start-run-client`), whose launch
- * request is answered here by {@link launchChildRun} rather than over HTTP, and its result is
- * `projectStartRunPayload`'s.
+ * `start_run` shares the MCP server's `start_run` vocabulary (`@appstrate/core/start-run-client`):
+ * the same launch arguments, shaped by `shapeStartRun`, and the same result. Its own are
+ * `workspace` and `wait`, a boolean here and a number of seconds there. A refusal is thrown as an
+ * `ApiError`.
  */
 
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { files, runs } from "@appstrate/db/schema";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import {
-  launchStartRun,
+  RUN_RESULT_INLINE_MAX_BYTES,
   projectStartRunPayload,
+  shapeStartRun,
   truncateStartRunPayload,
   type StartRunFile,
 } from "@appstrate/core/start-run-client";
 import { AGENT_OUTPUT_FILE_PURPOSE, fileUri } from "@appstrate/core/file-uri";
 import { isPlainObject } from "@appstrate/core/safe-json";
-import { PLATFORM_INTEGRATION_ID, type ConnectionOverrides } from "@appstrate/core/integration";
+import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import { ApiError, conflict } from "../lib/errors.ts";
+import type { Actor } from "../lib/actor.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { getRun } from "./state/runs.ts";
 import { readLastAssistantText } from "./state/transcript.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
 import { holdsTool, hostedRunTreeScope } from "./run-tree.ts";
+import { runResultUri } from "./run-loop/bundle-resources.ts";
 import { cancelRun } from "./run-cancel.ts";
 import { recordAudit } from "./audit.ts";
-import {
-  launchChildRun,
-  type ChildRunRequest,
-  type ChildWorkspace,
-  type RunTreeCaller,
-} from "./run-tree-launch.ts";
-
-/** The origin `launchStartRun` addresses; its requests never leave this process. */
-const CHILD_LAUNCH_ORIGIN = "http://run-tree.invalid";
+import { launchChildRun, type ChildWorkspace, type RunTreeCaller } from "./run-tree-launch.ts";
 
 /** A tool's outcome: its JSON payload, and whether the model reads it as an error. */
 export interface RunTreeToolOutcome {
   payload: Record<string, unknown>;
   isError: boolean;
-}
-
-function problem(err: ApiError): Response {
-  return Response.json(
-    { code: err.code, title: err.title, status: err.status, detail: err.message },
-    { status: err.status, headers: { "content-type": "application/problem+json" } },
-  );
-}
-
-/** The child run a `launchStartRun` request names. */
-function childRequest(url: URL, body: Record<string, unknown>): ChildRunRequest {
-  const connectionOverrides = isPlainObject(body.connection_overrides)
-    ? (body.connection_overrides as ConnectionOverrides)
-    : undefined;
-  const input = isPlainObject(body.input) ? body.input : undefined;
-  if (url.pathname === "/api/runs/inline") {
-    return {
-      kind: "inline",
-      manifest: body.manifest,
-      prompt: typeof body.prompt === "string" ? body.prompt : "",
-      ...(input ? { input } : {}),
-      ...(body.context_files !== undefined ? { contextFiles: body.context_files } : {}),
-      ...(connectionOverrides ? { connectionOverrides } : {}),
-    };
-  }
-  const match = /^\/api\/agents\/(.+)\/run$/.exec(url.pathname);
-  const version = url.searchParams.get("version");
-  return {
-    kind: "agent",
-    // The path `encodePackageIdPath` built: each segment percent-encoded, `@` and `/` literal.
-    packageId: decodeURIComponent(match?.[1] ?? ""),
-    ...(version ? { version } : {}),
-    ...(input ? { input } : {}),
-    ...(connectionOverrides ? { connectionOverrides } : {}),
-  };
-}
-
-/** `launchStartRun`'s transport: its launch request answered by {@link launchChildRun}. */
-function childLaunchFetch(
-  caller: RunTreeCaller,
-  workspace: ChildWorkspace | undefined,
-): typeof fetch {
-  return (async (target: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(target instanceof Request ? target.url : target.toString());
-    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : {};
-    try {
-      const { runId, packageId } = await launchChildRun(caller, {
-        ...childRequest(url, isPlainObject(body) ? body : {}),
-        workspace,
-      });
-      return Response.json({ id: runId, packageId, status: "pending" }, { status: 201 });
-    } catch (err) {
-      if (err instanceof ApiError && err.status < 500) return problem(err);
-      throw err;
-    }
-  }) as typeof fetch;
 }
 
 /**
@@ -113,6 +52,28 @@ export async function childRunResult(
   if (isPlainObject(run.result) && run.result.output !== undefined) return run.result;
   const message = await readLastAssistantText({ orgId }, run.id);
   return message === null ? undefined : { message };
+}
+
+/** The JSON text of a child's whole result, or null when `parentRunId` launched no such child. */
+export async function readChildResultText(
+  orgId: string,
+  parentRunId: string,
+  runId: string,
+): Promise<string | null> {
+  const [run] = await db
+    .select({ id: runs.id, result: runs.result })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.id, runId),
+        eq(runs.orgId, orgId),
+        eq(runs.originRunId, parentRunId),
+        isNotNull(runs.rootRunId),
+      ),
+    )
+    .limit(1);
+  const result = run && (await childRunResult(orgId, run));
+  return result === undefined ? null : JSON.stringify(result, null, 2);
 }
 
 /** How many published files a child's result lists, as the MCP server's `start_run` lists them. */
@@ -133,6 +94,15 @@ async function childRunFiles(orgId: string, runId: string): Promise<StartRunFile
     .orderBy(asc(files.createdAt))
     .limit(CHILD_RUN_FILES_LIMIT);
   return rows.map((row) => ({ ...row, uri: fileUri(row.id) }));
+}
+
+/** `payload` with its `error` cut at the limit its `result` has. */
+function boundError(payload: Record<string, unknown>): Record<string, unknown> {
+  if (typeof payload.error !== "string") return payload;
+  const bytes = new TextEncoder().encode(payload.error);
+  if (bytes.length <= RUN_RESULT_INLINE_MAX_BYTES) return payload;
+  const head = new TextDecoder().decode(bytes.slice(0, RUN_RESULT_INLINE_MAX_BYTES));
+  return { ...payload, error: `${head}… (cut: ${bytes.length} bytes)` };
 }
 
 /** A child as `start_run` returns it, once its row is read. */
@@ -177,7 +147,10 @@ export async function readChildRun(
     childRunResult(scope.orgId, run),
     childRunFiles(scope.orgId, runId),
   ]);
-  const payload = truncateStartRunPayload(projectStartRunPayload({ ...run, result }, true));
+  const payload = truncateStartRunPayload(
+    boundError(projectStartRunPayload({ ...run, result }, true)),
+    `call \`read_resource\` with the uri \`${runResultUri(runId)}\` to read it`,
+  );
   return {
     packageId: run.packageId,
     status: run.status,
@@ -199,22 +172,31 @@ export async function startChildRun(
 ): Promise<RunTreeToolOutcome> {
   const { wait, workspace, ...launchArgs } = args;
   const hosted = hostedRunTreeScope(caller.runId);
-  const watched = hosted?.children.launch();
+  const shaped = shapeStartRun(launchArgs, {
+    // A child holds only its parent's tools: `log` is no default for a parent without it.
+    platformLogDefault: holdsTool(hosted.tools, PLATFORM_INTEGRATION_ID, "log"),
+    callerArguments: ["workspace", "wait"],
+  });
+  if (!shaped.ok) {
+    const { code, error } = shaped.step.payload;
+    throw new ApiError({
+      status: 400,
+      code: String(code),
+      title: "Invalid Arguments",
+      detail: String(error),
+    });
+  }
+  const watched = hosted.children.launch();
   let returned = false;
   try {
-    const launched = await launchStartRun(launchArgs, {
-      origin: CHILD_LAUNCH_ORIGIN,
-      headers: {},
-      fetch: childLaunchFetch(caller, workspace),
+    const { runId, packageId } = await launchChildRun(
+      caller,
+      { ...shaped.request, ...(workspace ? { workspace } : {}) },
       signal,
-      // A child holds only its parent's tools: `log` is no default for a parent without it.
-      platformLogDefault:
-        hosted !== undefined && holdsTool(hosted.tools, PLATFORM_INTEGRATION_ID, "log"),
-    });
-    if (!launched.ok) return { payload: launched.step.payload, isError: true };
-    const { runId, preliminary } = launched.launch;
-    watched?.launched(runId);
-    if (!hosted || wait === false) return { payload: preliminary, isError: false };
+    );
+    watched.launched(runId);
+    const launched = projectStartRunPayload({ id: runId, packageId, status: "pending" }, false);
+    if (wait === false) return { payload: launched, isError: false };
 
     const scope = { orgId: caller.orgId, spaceId: caller.spaceId };
     const child = await hosted.seat.whileWaiting(async () => {
@@ -226,12 +208,12 @@ export async function startChildRun(
       });
       return readChildRun(scope, runId);
     }, signal);
-    if (!child) return { payload: preliminary, isError: false };
+    if (!child) return { payload: launched, isError: false };
     returned = child.done;
     return { payload: child.payload, isError: child.done && child.status !== "success" };
   } finally {
     // A child this call does not return, a throw included, is told when it ends.
-    watched?.settle(returned);
+    watched.settle(returned);
   }
 }
 
@@ -255,12 +237,13 @@ async function descendsFrom(orgId: string, runId: string, ancestorId: string): P
   return false;
 }
 
-/** Cancel a living descendant of the calling run; any other run is refused. */
+/** Cancel a living descendant of the calling run, in its actor's name; any other run is refused. */
 export async function cancelDescendantRun(
-  caller: RunTreeCaller & { spaceId: string },
+  caller: { runId: string; orgId: string; spaceId: string; actor: Actor | null },
   runId: string,
-): Promise<RunTreeToolOutcome> {
-  if (!(await descendsFrom(caller.orgId, runId, caller.runId))) {
+): Promise<{ id: string; status: "cancelled" }> {
+  const { orgId, spaceId, actor } = caller;
+  if (!(await descendsFrom(orgId, runId, caller.runId))) {
     throw new ApiError({
       status: 403,
       code: "run_tree_not_descendant",
@@ -268,27 +251,23 @@ export async function cancelDescendantRun(
       detail: `Run '${runId}' was not launched by this run nor by one of its child runs: a run cancels only its own descendants.`,
     });
   }
-  const run = await getRun({ orgId: caller.orgId, spaceId: caller.spaceId }, runId);
+  const run = await getRun({ orgId, spaceId }, runId);
   if (
     !run ||
     !ACTIVE_RUN_STATUSES.has(run.status) ||
-    !(await cancelRun(runId, cancelledBy(caller)))
+    !(await cancelRun(runId, `Cancelled by its ancestor run ${caller.runId}`))
   ) {
     throw conflict("not_cancellable", "This run cannot be cancelled: it has already ended.");
   }
   await recordAudit({
-    orgId: caller.orgId,
-    spaceId: caller.spaceId,
-    actorType: "system",
+    orgId,
+    spaceId,
+    ...(actor ? { actorType: actor.type, actorId: actor.id } : { actorType: "system" }),
     action: "run.cancelled",
     resourceType: "run",
     resourceId: runId,
     before: { status: run.status },
     after: { status: "cancelled", packageId: run.packageId, cancelledByRunId: caller.runId },
   });
-  return { payload: { id: runId, status: "cancelled" }, isError: false };
-}
-
-function cancelledBy(caller: RunTreeCaller): string {
-  return `Cancelled by its ancestor run ${caller.runId}`;
+  return { id: runId, status: "cancelled" };
 }

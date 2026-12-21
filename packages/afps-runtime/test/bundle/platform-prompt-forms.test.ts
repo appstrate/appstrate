@@ -61,7 +61,12 @@ const bundle: Bundle = {
 
 function render(
   hostedWorkspace?: HostedWorkspace,
-  machine: { sandboxEgress?: "open" | "closed"; sharedWorkspaceRoot?: string } = {},
+  machine: {
+    sandboxEgress?: "open" | "closed";
+    sharedWorkspaceRoot?: string;
+    launchedByRun?: boolean;
+    outputSchema?: Record<string, unknown>;
+  } = {},
 ): PlatformPrompt {
   const uploadPath =
     hostedWorkspace === "none" ? "appstrate://run-input/brief.txt" : "files/brief.txt";
@@ -95,6 +100,14 @@ const PUBLISH_RULE =
   "with the `publish_file` tool, passing its content.";
 
 describe("platform prompt forms", () => {
+  it("tells a run another run launched, without `output`, where its result goes", () => {
+    const told = "your last message is the result that run receives";
+    const outputSchema = { type: "object", properties: { n: { type: "number" } } };
+    expect(render("none", { launchedByRun: true }).systemPrompt).toContain(told);
+    expect(render("none", { launchedByRun: true, outputSchema }).systemPrompt).not.toContain(told);
+    expect(render("none").systemPrompt).not.toContain(told);
+  });
+
   it("the loop in its own workspace", () => {
     expect(render()).toMatchSnapshot();
   });

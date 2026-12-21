@@ -10,8 +10,9 @@ import { describe, expect, it } from "bun:test";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import type { ResolvedConnectionMap } from "@appstrate/core/integration";
 import {
+  childDeadline,
   childScopeRefusal,
-  clampChildTimeout,
+  secondsLeft,
   specTools,
   type RunTreeScope,
 } from "../../src/services/run-tree.ts";
@@ -43,6 +44,26 @@ function codeOf(parent: RunTreeScope, child: RunTreeScope): string | null {
 }
 
 describe("childScopeRefusal", () => {
+  it("names, in each refusal, the key to change", () => {
+    const at = (child: Partial<RunTreeScope>, parent: Partial<RunTreeScope> = {}) =>
+      childScopeRefusal(scope(parent), scope(child))?.message;
+    const versions = (version: string) => ({
+      integrationVersions: { [GMAIL]: { version, source: "version" as const } },
+    });
+    const tools = `\`manifest.integrations_configuration["${GMAIL}"].tools\``;
+    expect(at({}, { integrationVersions: {} })).toContain("`manifest.dependencies.integrations`");
+    expect(at({ skills: new Set(["@acme/x@1.0.0"]) })).toContain("`manifest.dependencies.skills`");
+    expect(at(versions("2.0.0"))).toContain(`\`manifest.dependencies.integrations["${GMAIL}"]\``);
+    expect(at({ skills: new Set(["@acme/summarize@2.0.0"]) })).toContain(
+      '`manifest.dependencies.skills["@acme/summarize"]`',
+    );
+    expect(at({ tools: new Map([[GMAIL, new Set(["delete"])]]) })).toContain(tools);
+    expect(at({ tools: new Map([[GMAIL, "*"]]) })).toContain(tools);
+    expect(at({ connections: { [GMAIL]: [connection("conn_b")] } })).toContain(
+      `\`connection_overrides["${GMAIL}"]\``,
+    );
+  });
+
   it("passes a child holding exactly what its parent holds, or less", () => {
     expect(codeOf(scope(), scope())).toBeNull();
     expect(
@@ -122,21 +143,25 @@ describe("childScopeRefusal", () => {
   });
 });
 
-describe("clampChildTimeout", () => {
+describe("a child's deadline", () => {
   const now = 1_000_000;
 
-  it("keeps the child's own timeout when the parent has more time left", () => {
-    expect(clampChildTimeout(60, now + 600_000, now)).toBe(60);
+  it("falls ten seconds before its parent's, which can still conclude", () => {
+    expect(childDeadline(now + 600_000, now)).toBe(now + 590_000);
   });
 
-  it("clamps the child's timeout to what remains of its parent's", () => {
-    expect(clampChildTimeout(600, now + 90_500, now)).toBe(90);
-  });
-
-  it("refuses a child when its parent has less than a second left", () => {
-    expect(() => clampChildTimeout(600, now + 900, now)).toThrow(
+  it("refuses a child when that leaves it less than a second", () => {
+    expect(() => childDeadline(now + 10_900, now)).toThrow(
       expect.objectContaining({ code: "run_tree_deadline_passed" }),
     );
+  });
+
+  it("cuts a timeout to the whole seconds left before it, down to none", () => {
+    expect(secondsLeft(60, undefined, now)).toBe(60);
+    expect(secondsLeft(60, now + 600_000, now)).toBe(60);
+    expect(secondsLeft(600, now + 90_500, now)).toBe(90);
+    expect(secondsLeft(600, now + 900, now)).toBe(0);
+    expect(secondsLeft(600, now - 5_000, now)).toBe(0);
   });
 });
 
@@ -149,6 +174,20 @@ describe("specTools", () => {
       spec({ toolAllowlist: ["search", "send", "delete"], blockedTools: ["delete"] }),
     ]);
     expect(tools.get(GMAIL)).toEqual(new Set(["search", "send"]));
+  });
+
+  it("holds the platform's `api_call`, and the `api_upload` of one that uploads", () => {
+    const apiCall = (toolName: string, uploadProtocols?: string[]) => ({
+      toolName,
+      ...(uploadProtocols ? { uploadProtocols } : {}),
+    });
+    const apiCalls = [
+      apiCall("api_call"),
+      apiCall("api_call__files", ["google-resumable"]),
+    ] as unknown as IntegrationSpawnSpec["apiCalls"];
+    expect(specTools([spec({ toolAllowlist: ["search"], apiCalls })]).get(GMAIL)).toEqual(
+      new Set(["search", "api_call", "api_call__files", "api_upload__files"]),
+    );
   });
 
   it("holds every tool without an allowlist, whatever another spec of it lists", () => {

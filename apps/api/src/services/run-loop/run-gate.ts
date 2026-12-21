@@ -20,8 +20,8 @@
  * reaches the gate after that is finalised at once with {@link PLATFORM_STOPPED_RUN_ERROR}, since
  * no list would ever name it. A run the gate cuts has its signal aborted, as a cancel would.
  *
- * A run waiting on runs it launched gives its slot back for the wait ({@link RunSeat}): a gate
- * full of waiting parents would otherwise never start their children.
+ * A run gives its slot back while it waits on runs it launched ({@link RunSeat}): a gate full of
+ * waiting parents would never start their children.
  */
 
 import { and, eq, isNull } from "drizzle-orm";
@@ -53,10 +53,7 @@ export interface RunGate {
    * in which case the run is finalised and its signal aborted first.
    */
   acquire(runId: string, signal: AbortSignal): Promise<ConcurrencySlot>;
-  /**
-   * A slot for a run that gave its own back to wait, ahead of every queued run. A closed gate still
-   * serves it, as the shutdown drain waits for it; a sealed one leaves it to wait for its signal.
-   */
+  /** Ahead of every queued run. A closed gate still serves it: the shutdown drain waits for it. */
   reacquire(signal: AbortSignal): Promise<ConcurrencySlot>;
   /** Grants nothing from now on. Idempotent. */
   close(): void;
@@ -236,14 +233,9 @@ export function createRunGate(options: RunGateOptions): RunGate {
   };
 }
 
-/** A run loop's hold on the gate, given back while the run waits on the runs it launched. */
 export interface RunSeat {
-  /**
-   * Runs `work` without the slot: given back when the first of concurrent waits starts, taken
-   * back when the last ends, before this resolves, unless its `signal` aborted or the run stops.
-   */
+  /** Of concurrent waits, the first to start gives the slot back, the last to end takes one. */
   whileWaiting<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T>;
-  /** For good. Idempotent. */
   release(): void;
 }
 
@@ -298,7 +290,6 @@ export function createRunSeat(
 
 const runGate = createRunGate({ max: () => getEnv().RUN_LOOP_MAX_CONCURRENCY });
 
-/** The run's seat once the gate grants it a slot ({@link RunGate.acquire}). */
 export async function acquireRunSeat(runId: string, signal: AbortSignal): Promise<RunSeat> {
   return createRunSeat(runGate, await runGate.acquire(runId, signal), signal);
 }

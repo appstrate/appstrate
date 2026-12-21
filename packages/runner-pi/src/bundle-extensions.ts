@@ -2,14 +2,8 @@
 
 /**
  * prepareBundleForPi — takes a {@link Bundle} and materialises its skill
- * members on disk (`.pi/skills/`), where Pi announces them to a loop in its own
- * workspace and where a skill's scripts run. An integration's `INTEGRATION.md`
- * is read by URI (`integration://…`), never from the workspace.
- *
- * What lands there is each skill's content files: `SKILL.md` and the companion
- * files it references. Not written: its `manifest.json` (the runtime reads
- * manifests from the in-memory {@link Bundle}) and `RECORD`, a packaging
- * artefact.
+ * members on disk (`.pi/skills/`), but for {@link NOT_MATERIALISED}. An
+ * integration's documents are read by URI, never from the workspace.
  *
  * Tools are not registered here: the harness tools `output` and
  * `publish_file` are registered by `PiRunner`, the platform tools (`log`, `note`, …) are served
@@ -29,11 +23,7 @@ import type { Bundle, BundlePackage, PackageIdentity } from "@appstrate/afps-run
 import { PI_SKILLS_DIR, parsePackageIdentity } from "@appstrate/afps-runtime/bundle";
 
 export interface PrepareBundleOptions {
-  /**
-   * Agent workspace directory. The helper writes every file of each skill
-   * member except `RECORD` and `manifest.json` under
-   * `{workspaceDir}/.pi/skills/<packageId>/`.
-   */
+  /** Agent workspace directory: each skill is written under `.pi/skills/<packageId>/` in it. */
   workspaceDir: string;
 }
 
@@ -60,9 +50,7 @@ export interface BundleWorkspaceMember {
 }
 
 /**
- * The skill members of `bundle` as the workspace holds them: every file except
- * {@link NOT_MATERIALISED}, under `.pi/skills/<packageId>/`. One answer for
- * every way a workspace is written: {@link prepareBundleForPi} on this machine,
+ * One answer for every way a workspace is written: {@link prepareBundleForPi} on this machine,
  * `placeRunFiles` through a port.
  */
 export function bundleWorkspaceMembers(bundle: Bundle): BundleWorkspaceMember[] {
@@ -105,8 +93,5 @@ export async function prepareBundleForPi(
 // Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Files of a skill that are never written to the workspace: `RECORD` is a
- * packaging artefact, and the runtime reads the manifest from the bundle.
- */
+/** The runtime reads the manifest from the bundle; `RECORD` is a packaging artefact. */
 const NOT_MATERIALISED: ReadonlySet<string> = new Set(["RECORD", "manifest.json"]);

@@ -648,4 +648,19 @@ describe("run gate — a run waiting on the runs it launched", () => {
     controller.abort(new Error("platform stopping"));
     await expect(reacquired).rejects.toThrow("platform stopping");
   });
+
+  it("a slot that frees for a waiting parent once the gate is sealed goes back to the gate", async () => {
+    const { gate } = gateWith(1);
+    const other = await gate.acquire("run_other", signal());
+    const controller = new AbortController();
+    const reacquired = gate.reacquire(controller.signal);
+    await flush();
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 1 });
+    gate.seal();
+    other.release();
+    await flush();
+    expect(gate.stats()).toMatchObject({ active: 0, waiting: 0 });
+    controller.abort(new Error("platform stopping"));
+    await expect(reacquired).rejects.toThrow("platform stopping");
+  });
 });

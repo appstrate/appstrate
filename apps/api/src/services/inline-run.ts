@@ -26,7 +26,9 @@ import type { InlineRunPreflightResult } from "./inline-run-preflight.ts";
 import { collectMountedFileIds, type ParsedInput } from "./input-parser.ts";
 import { prepareAndExecuteRun } from "./run-pipeline.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
+import type { RunSize } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
+import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { fileUri, extractFileIdsFromText, isFileUri, parseFileUri } from "@appstrate/core/file-uri";
 import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import { INLINE_SHADOW_SCOPE } from "@appstrate/core/naming";
@@ -379,6 +381,9 @@ export async function triggerInlineRun(params: {
   /** Parsed run input (file fields resolved) from `parseRequestInput`. */
   parsed: ParsedInput;
   apiKeyId?: string;
+  /** The generation settings and size of the run launching this one, as stored defaults. */
+  generationConfig?: ModelGenerationSettings | null;
+  runSize?: RunSize | null;
   /** What launched the run in-process (`dispatchOrigin`). */
   launchOrigin?: LaunchOrigin;
   /** Set when the run's parent launched it with `start_run` (`run-tree-launch.ts`). */
@@ -397,6 +402,8 @@ export async function triggerInlineRun(params: {
     preflight,
     parsed,
     apiKeyId,
+    generationConfig,
+    runSize,
     launchOrigin,
     runTree,
     traceparent,
@@ -445,7 +452,9 @@ export async function triggerInlineRun(params: {
       // `appfile://` inputs to protect via `file_links` (chaining).
       consumedFileIds: parsed.consumedFiles?.map((file) => file.id),
       modelIds: modelIdOverride ? [modelIdOverride] : [],
+      generationConfig,
       generationConfigOverride: parsed.generationConfigOverride ?? null,
+      runSize,
       spaceId,
       apiKeyId,
       launchOrigin,

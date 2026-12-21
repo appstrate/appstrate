@@ -4,6 +4,7 @@ import { describe, expect, it } from "bun:test";
 import {
   fetchRunFiles,
   launchStartRun,
+  shapeStartRun,
   START_RUN_MAX_MS,
   RUN_CONNECT_OFFERS_HEADER,
   startRunSteps,
@@ -660,14 +661,11 @@ describe("launchStartRun launch body", () => {
   });
 
   /** The manifest `launchStartRun` sends for an inline run of `manifest`. */
-  async function materialized(
-    manifest: Record<string, unknown>,
-    opts: { platformLogDefault?: boolean } = {},
-  ): Promise<Record<string, unknown>> {
+  async function materialized(manifest: Record<string, unknown>): Promise<Record<string, unknown>> {
     const { fetchImpl, captured } = captureLaunch();
     const result = await launchStartRun(
       { kind: "inline", manifest, prompt: "do it" },
-      { origin: "https://test.local", headers: {}, fetch: fetchImpl, ...opts },
+      { origin: "https://test.local", headers: {}, fetch: fetchImpl },
     );
     expect(result.ok).toBe(true);
     return (captured()?.body as { manifest: Record<string, unknown> }).manifest;
@@ -756,23 +754,43 @@ describe("launchStartRun launch body", () => {
     }
   });
 
-  it("kind:inline adds neither the platform entry nor `log` without `platformLogDefault`, unless configured", async () => {
-    const opts = { platformLogDefault: false };
+  it("kind:inline adds neither the platform entry nor `log` without `platformLogDefault`, unless configured", () => {
+    const shaped = (manifest: Record<string, unknown>) => {
+      const result = shapeStartRun(
+        { kind: "inline", manifest, prompt: "do it" },
+        { platformLogDefault: false },
+      );
+      if (!result.ok || result.request.kind !== "inline") throw new Error("expected a launch");
+      return result.request.manifest;
+    };
     const gmail = { integrations: { "@appstrate/gmail": "^1.2.0" } };
-    const bare = await materialized({ display_name: "Inline" }, opts);
+    const bare = shaped({ display_name: "Inline" });
     expect(bare).not.toHaveProperty("dependencies");
     expect(bare).not.toHaveProperty("integrations_configuration");
-    const other = await materialized({ display_name: "Inline", dependencies: gmail }, opts);
+    const other = shaped({ display_name: "Inline", dependencies: gmail });
     expect(other.dependencies).toEqual(gmail);
     expect(other).not.toHaveProperty("integrations_configuration");
 
     const configuration = { "@appstrate/platform": { tools: ["note"] } };
-    const configured = await materialized(
-      { display_name: "Inline", integrations_configuration: configuration },
-      opts,
-    );
+    const configured = shaped({
+      display_name: "Inline",
+      integrations_configuration: configuration,
+    });
     expect(configured.dependencies).toEqual(PLATFORM_DEPENDENCY);
     expect(configured.integrations_configuration).toEqual(configuration);
+  });
+
+  it("an unknown argument is refused with the arguments of the caller's own tool", () => {
+    const refused = shapeStartRun(
+      { kind: "inline", files: [] },
+      { callerArguments: ["workspace", "wait"] },
+    );
+    if (refused.ok) throw new Error("expected a refusal");
+    const { code, error, accepted } = refused.step.payload;
+    expect(code).toBe("unknown_argument");
+    expect(error).toContain("`files`");
+    expect(error).toContain("`workspace`, `wait`");
+    expect(accepted).toContain("workspace");
   });
 
   it("kind:inline rejects a minimal manifest with no usable identity before dispatch", async () => {

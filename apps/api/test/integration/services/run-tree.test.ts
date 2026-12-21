@@ -11,23 +11,39 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, inArray } from "drizzle-orm";
-import { files, runs } from "@appstrate/db/schema";
+import {
+  auditEvents,
+  fileLinks,
+  files,
+  packages,
+  runs,
+  storageDeletionJobs,
+} from "@appstrate/db/schema";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { TerminalRunStatus } from "@appstrate/core/run-status";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { encrypt } from "@appstrate/connect";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { RUN_RESULT_INLINE_MAX_BYTES } from "@appstrate/core/start-run-client";
+import { fileUri } from "@appstrate/core/file-uri";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedAgent, seedPublishedVersion, seedRun } from "../../helpers/seed.ts";
+import { createTestContext, memberHolding, type TestContext } from "../../helpers/auth.ts";
+import {
+  seedAgent,
+  seedApiKey,
+  seedEndUser,
+  seedPublishedVersion,
+  seedRun,
+  seedSpace,
+} from "../../helpers/seed.ts";
 import {
   inlineAgentManifest,
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
+import { createFileFromStream } from "../../../src/services/files.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
   cancelOrphanedTreeRuns,
@@ -41,8 +57,11 @@ import { launchChildRun, type ChildRunRequest } from "../../../src/services/run-
 import {
   cancelDescendantRun,
   childRunResult,
+  readChildResultText,
+  readChildRun,
   startChildRun,
 } from "../../../src/services/run-tree-tools.ts";
+import { _setRunLimitsForTesting, initRunLimits } from "../../../src/services/run-limits.ts";
 import { createRunGate, createRunSeat } from "../../../src/services/run-loop/run-gate.ts";
 import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts";
 import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
@@ -91,6 +110,7 @@ describe("run trees", () => {
       .where(inArray(runs.status, ["pending", "running"]));
     await waitForRunPipelineSettled();
     restoreSystemPackages();
+    initRunLimits();
   });
 
   /** A living run of the default space, acting for the context's user. */
@@ -159,9 +179,17 @@ describe("run trees", () => {
       .where(eq(runs.id, runId));
   }
 
-  function launch(parentId: string, request: ChildRunRequest, toolCallId = "call_1") {
-    return launchChildRun({ runId: parentId, orgId: ctx.orgId, toolCallId }, request);
+  function launch(
+    parentId: string,
+    request: ChildRunRequest,
+    toolCallId = "call_1",
+    signal = new AbortController().signal,
+  ) {
+    return launchChildRun({ runId: parentId, orgId: ctx.orgId, toolCallId }, request, signal);
   }
+
+  const childrenOf = (parentId: string) =>
+    db.select().from(runs).where(eq(runs.originRunId, parentId));
 
   async function rowOf(runId: string) {
     const [row] = await db.select().from(runs).where(eq(runs.id, runId));
@@ -187,8 +215,8 @@ describe("run trees", () => {
     endUserId: null,
   });
 
-  const inline = (manifest: Record<string, unknown> = inlineAgentManifest()): ChildRunRequest => ({
-    kind: "inline",
+  const inline = (manifest: Record<string, unknown> = inlineAgentManifest()) => ({
+    kind: "inline" as const,
     manifest,
     prompt: "Résume la situation.",
   });
@@ -224,6 +252,148 @@ describe("run trees", () => {
       expect(await rowOf(runId)).toMatchObject({ originRunId: middle.id, rootRunId: root.id });
     });
 
+    it("launches an inline child for a member, an end-user and an API key that only run agents", async () => {
+      const member = await memberHolding(ctx, ["agents:run"]);
+      const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+      const key = await seedApiKey({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        createdBy: member.user.id,
+        scopes: ["agents:run"],
+      });
+      for (const actor of [
+        { userId: member.user.id, endUserId: null, apiKeyId: null },
+        { userId: null, endUserId: endUser.id, apiKeyId: null },
+        { userId: member.user.id, endUserId: null, apiKeyId: key.id },
+      ]) {
+        const parent = await hostedParent(actor);
+        const { runId } = await launch(parent.id, inline());
+        expect(await rowOf(runId)).toMatchObject({ originRunId: parent.id, ...actor });
+      }
+    });
+
+    it("refuses a child, named or inline, for an actor that cannot run agents", async () => {
+      const reader = await memberHolding(ctx, ["agents:read"]);
+      const parent = await hostedParent({ userId: reader.user.id });
+      expect(await refusalCode(launch(parent.id, inline()))).toBe("forbidden");
+      expect(await refusalCode(launch(parent.id, { kind: "agent", packageId: agentId }))).toBe(
+        "forbidden",
+      );
+    });
+
+    it("a named child carries its parent's API key too", async () => {
+      const key = await seedApiKey({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        createdBy: ctx.user.id,
+        scopes: ["agents:run"],
+      });
+      const parent = await hostedParent({ apiKeyId: key.id });
+      const { runId } = await launch(parent.id, { kind: "agent", packageId: agentId });
+      expect((await rowOf(runId)).apiKeyId).toBe(key.id);
+    });
+
+    it("an inline child runs with its parent's size and generation settings", async () => {
+      const own = { runSize: "s" as const, generationConfig: { reasoning_level: "low" as const } };
+      const parent = await hostedParent(own);
+      const { runId } = await launch(parent.id, inline());
+      expect(await rowOf(runId)).toMatchObject(own);
+    });
+
+    it("limits the launches of a whole tree, whichever of its runs asks, before any other work", async () => {
+      _setRunLimitsForTesting({}, { rate_per_min: 2 });
+      const root = await hostedParent();
+      const middle = await hostedParent({ originRunId: root.id, rootRunId: root.id });
+      await launch(root.id, inline());
+      // A refused launch counts: the limit is judged first.
+      expect(await refusalCode(launch(middle.id, { kind: "agent", packageId: "@x/none" }))).toBe(
+        "agent_not_found",
+      );
+      const refusal = await launch(middle.id, { kind: "agent", packageId: "@x/none" }).catch(
+        (err: unknown) => err,
+      );
+      expect(refusal).toMatchObject({ code: "run_tree_rate_limited", status: 429 });
+      const { retryAfter, message } = refusal as { retryAfter: number; message: string };
+      expect(retryAfter).toBeGreaterThan(0);
+      expect(message).toContain(`Retry in ${retryAfter}s`);
+      const other = await hostedParent();
+      await launch(other.id, inline());
+    });
+
+    it("refuses `connection_overrides` that are no list of connection ids", async () => {
+      const parent = await hostedParent();
+      const connectionOverrides = { "@acme/gmail": ["not-a-uuid"] };
+      for (const request of [inline(), { kind: "agent" as const, packageId: agentId }]) {
+        const refusal = await launch(parent.id, { ...request, connectionOverrides }).catch(
+          (err: unknown) => err,
+        );
+        expect(refusal).toMatchObject({ code: "validation_failed", status: 400 });
+        // The id itself, not only a key the agent does not declare.
+        expect((refusal as Error).message).toContain("connection_overrides.@acme/gmail[0]");
+      }
+    });
+
+    it("creates no child once the call is aborted while it launches", async () => {
+      const parent = await hostedParent();
+      const packagesBefore = await db.$count(packages);
+      for (const request of [inline(), { kind: "agent" as const, packageId: agentId }]) {
+        const stop = new AbortController();
+        const launching = launch(parent.id, request, "call_1", stop.signal);
+        stop.abort(new Error("run cancelled"));
+        await expect(launching).rejects.toThrow("run cancelled");
+      }
+      expect(await childrenOf(parent.id)).toEqual([]);
+      expect(await db.$count(packages)).toBe(packagesBefore);
+    });
+
+    /** A file the context's user published from a run of `spaceId`. */
+    async function publishedIn(spaceId: string): Promise<string> {
+      const producer = await seedLivingRun({ spaceId, status: "success" });
+      const { row } = await createFileFromStream(
+        { orgId: ctx.orgId, spaceId },
+        producer.id,
+        { userId: ctx.user.id, endUserId: null },
+        null,
+        { name: "report.txt", mime: "text/plain", body: new Blob(["report"]).stream() },
+      );
+      return row.id;
+    }
+
+    it("gives a child a file of another space only when its own parent received it", async () => {
+      const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Team B" });
+      const fileId = await publishedIn(elsewhere.id);
+      const parent = await hostedParent();
+      const other = await hostedParent();
+      await db.insert(fileLinks).values({ fileId, consumerRunId: parent.id, orgId: ctx.orgId });
+      const withFile = (id: string) => ({ ...inline(), contextFiles: [fileUri(id)] });
+
+      const { runId } = await launch(parent.id, withFile(fileId));
+      const consumed = await db.select().from(fileLinks).where(eq(fileLinks.consumerRunId, runId));
+      expect(consumed.map((link) => link.fileId)).toEqual([fileId]);
+
+      const refusal = (id: string) =>
+        launch(other.id, withFile(id)).then(
+          () => null,
+          (err: { code: string; status: number }) => ({ code: err.code, status: err.status }),
+        );
+      const missing = await refusal("file_00000000000000000000");
+      expect(missing).toMatchObject({ status: 404 });
+      expect(await refusal(fileId)).toEqual(missing);
+    });
+
+    it("deletes the input files it stored for a child whose launch fails", async () => {
+      const contextFiles = [fileUri(await publishedIn(ctx.defaultSpaceId))];
+      const parent = await hostedParent();
+      const stopped = AbortSignal.abort(new Error("run cancelled"));
+      await expect(
+        launch(parent.id, { ...inline(), contextFiles }, "call_1", stopped),
+      ).rejects.toThrow("run cancelled");
+      const deletions = await db
+        .select({ reason: storageDeletionJobs.reason })
+        .from(storageDeletionJobs);
+      expect(deletions).toContainEqual({ reason: "run_workspace_deleted" });
+    });
+
     it("refuses a working copy of a named agent", async () => {
       const parent = await hostedParent();
       expect(
@@ -243,7 +413,7 @@ describe("run trees", () => {
     it("refuses a child once its parent has no time left, before any row", async () => {
       const parent = await hostedParent({}, { deadlineAt: Date.now() + 500 });
       expect(await refusalCode(launch(parent.id, inline()))).toBe("run_tree_deadline_passed");
-      expect(await db.select().from(runs).where(eq(runs.originRunId, parent.id))).toEqual([]);
+      expect(await childrenOf(parent.id)).toEqual([]);
     });
   });
 
@@ -435,19 +605,6 @@ describe("run trees", () => {
       expect(await watch.next(signal())).toBeNull();
     });
 
-    it("cuts an end's oversized error, as its result is", async () => {
-      const parent = await hostedParent();
-      const watch = watches.get(parent.id)!;
-      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
-      follow(watch, child.id);
-      const error = "x".repeat(RUN_RESULT_INLINE_MAX_BYTES + 5_000);
-      await endRun(child.id, { status: "failed", error });
-      const [end] = (await watch.next(signal()))!;
-      const told = end!.payload.error as string;
-      expect(told).toEndWith(`(cut: ${error.length} bytes)`);
-      expect(told.length).toBeLessThan(RUN_RESULT_INLINE_MAX_BYTES + 100);
-    });
-
     it("a launch is open from before it starts, and no more once it failed", async () => {
       const parent = await hostedParent();
       const watch = watches.get(parent.id)!;
@@ -539,6 +696,58 @@ describe("run trees", () => {
       // The tree cannot be read either: the wait ends with the failure, not in silence.
       watch.told(watch.ends());
       await expect(watch.next(signal())).rejects.toThrow("connection refused");
+    });
+
+    /** A parent waiting on `child`, stopped in the read of the tree its wait starts with. */
+    async function waitingInRead() {
+      const held: Array<() => void> = [];
+      const parent = await hostedParent(
+        {},
+        {},
+        {
+          read: async (query) => {
+            const result = await query();
+            await new Promise<void>((resolve) => held.push(resolve));
+            return result;
+          },
+        },
+      );
+      const watch = watches.get(parent.id)!;
+      const row = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      const child = watch.launch();
+      child.launched(row.id);
+      const next = watch.next(signal());
+      const nextRead = async () => {
+        await waitUntil("a read", async () => held.length > 0);
+        return held.shift()!;
+      };
+      // The first read finds the child open, the second starts the wait.
+      (await nextRead())();
+      return { row, child, next, nextRead, finishRead: await nextRead(), held };
+    }
+
+    it("tells a child that ended during its read of the tree", async () => {
+      const { row, child, next, nextRead, finishRead } = await waitingInRead();
+      child.settle(false);
+      await endRun(row.id);
+      (await nextRead())();
+      await Bun.sleep(20);
+      finishRead();
+      expect((await next)?.map((end) => end.runId)).toEqual([row.id]);
+    });
+
+    it("misses no change, however close to the end of its read it comes", async () => {
+      for (let lag = 0; lag <= 10; lag++) {
+        const { child, next, finishRead, held } = await waitingInRead();
+        const drain = setInterval(() => held.shift()?.(), 5);
+        finishRead();
+        for (let i = 0; i < lag; i++) await Promise.resolve();
+        // Its call returned the child's end: nothing is left to wait for.
+        child.settle(true);
+        const missed = Bun.sleep(2_000).then(() => "missed");
+        expect({ lag, ends: await Promise.race([next, missed]) }).toEqual({ lag, ends: null });
+        clearInterval(drain);
+      }
     });
 
     it("a run gone while followed is told as ended", async () => {
@@ -656,7 +865,12 @@ describe("run trees", () => {
   describe("cancel_run", () => {
     function cancel(callerId: string, runId: string) {
       return cancelDescendantRun(
-        { runId: callerId, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, toolCallId: "call_c" },
+        {
+          runId: callerId,
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          actor: { type: "user", id: ctx.user.id },
+        },
         runId,
       );
     }
@@ -667,10 +881,17 @@ describe("run trees", () => {
       const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: root.id });
       const leaf = await seedLivingRun({ originRunId: grandchild.id, rootRunId: root.id });
 
-      expect((await cancel(root.id, grandchild.id)).payload).toEqual({
+      expect(await cancel(root.id, grandchild.id)).toEqual({
         id: grandchild.id,
         status: "cancelled",
       });
+      const audited = await db
+        .select()
+        .from(auditEvents)
+        .where(
+          and(eq(auditEvents.action, "run.cancelled"), eq(auditEvents.resourceId, grandchild.id)),
+        );
+      expect(audited).toMatchObject([{ actorType: "user", actorId: ctx.user.id }]);
       await waitUntil(
         "the leaf to be cancelled",
         async () => (await rowOf(leaf.id)).status === "cancelled",
@@ -874,10 +1095,13 @@ describe("run trees", () => {
       const parent = await hostedParent();
       const result = await callStartRun(parent.id, { kind: "inline", prompt: "x", files: [] });
       expect(result.isError).toBe(true);
-      expect(result.structuredContent).toMatchObject({ code: "unknown_argument" });
+      expect(Object.keys(result.structuredContent).sort()).toEqual(["code", "error"]);
+      expect(result.structuredContent.code).toBe("unknown_argument");
+      // This tool's own arguments among those it accepts.
+      expect(result.structuredContent.error).toContain("`workspace`, `wait`");
     });
 
-    it("reports a launch refusal as the route would answer it", async () => {
+    it("reports a launch refusal by its code and its prose", async () => {
       const parent = await hostedParent();
       const result = await callStartRun(parent.id, {
         kind: "agent",
@@ -886,9 +1110,9 @@ describe("run trees", () => {
         wait: false,
       });
       expect(result.isError).toBe(true);
-      expect(result.structuredContent).toMatchObject({
-        status: 404,
-        body: { code: "agent_not_found" },
+      expect(result.structuredContent).toEqual({
+        code: "agent_not_found",
+        error: "Agent '@runtree/missing' not found in this run's space",
       });
     });
 
@@ -958,6 +1182,36 @@ describe("run trees", () => {
       const silent = await seedLivingRun({ status: "failed" });
       expect(await childRunResult(ctx.orgId, { id: silent.id, result: null })).toBeUndefined();
     });
+  });
+
+  it("a result cut for size says how its parent reads the rest, and only its parent does", async () => {
+    const parent = await seedLivingRun();
+    const output = { text: "x".repeat(RUN_RESULT_INLINE_MAX_BYTES) };
+    const ended = { status: "success" as const, result: { output } };
+    const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id, ...ended });
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const message = (await readChildRun(scope, child.id))!.payload.message;
+    expect(message).toContain(
+      `\`read_resource\` with the uri \`appstrate://run-result/${child.id}\``,
+    );
+    expect(message).not.toContain("getRun");
+    const whole = await readChildResultText(ctx.orgId, parent.id, child.id);
+    expect(JSON.parse(whole!)).toEqual({ output });
+
+    const sibling = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+    const mcpLaunched = await seedLivingRun({ originRunId: parent.id, ...ended });
+    expect(await readChildResultText(ctx.orgId, sibling.id, child.id)).toBeNull();
+    expect(await readChildResultText(ctx.orgId, parent.id, mcpLaunched.id)).toBeNull();
+    expect(await readChildResultText(ctx.orgId, parent.id, "run_unknown")).toBeNull();
+  });
+
+  it("an oversized error is cut where the child's state is read, for its call and its notice alike", async () => {
+    const error = "x".repeat(RUN_RESULT_INLINE_MAX_BYTES + 5_000);
+    const child = await seedLivingRun({ status: "failed", error });
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const told = (await readChildRun(scope, child.id))!.payload.error as string;
+    expect(told).toEndWith(`(cut: ${error.length} bytes)`);
+    expect(told.length).toBeLessThan(RUN_RESULT_INLINE_MAX_BYTES + 100);
   });
 
   it("leaves every launched run terminal", async () => {

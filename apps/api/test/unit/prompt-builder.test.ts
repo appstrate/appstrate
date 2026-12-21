@@ -313,7 +313,9 @@ describe("buildEnrichedPrompt — core structure", () => {
 
   it("states the run's launch instant in the task, never in the system prompt", () => {
     const { context, plan } = splitLegacy(baseContext());
-    const launched = buildPlatformPrompt(context, plan, new Date("2026-12-21T08:00:05.900Z"));
+    const launched = buildPlatformPrompt(context, plan, {
+      launchedAt: new Date("2026-12-21T08:00:05.900Z"),
+    });
     expect(launched.task).toContain("This run was launched at 2026-12-21T08:00:05Z (UTC).");
     expect(launched.systemPrompt).toBe(buildPlatformPrompt(context, plan).systemPrompt);
     expect(buildPlatformPrompt(context, plan).task).not.toContain("## Launch");

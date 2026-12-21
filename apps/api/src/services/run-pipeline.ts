@@ -7,8 +7,8 @@
 
 import {
   bundleSkills,
+  childDeadline,
   childScopeRefusal,
-  clampChildTimeout,
   specTools,
   type RunTreeLaunch,
 } from "./run-tree.ts";
@@ -32,6 +32,7 @@ import { materializeRunUploads, type PendingUploadMaterialization } from "./file
 import { requireBoundModel, resolveModelCascade } from "./org-models.ts";
 import { loadCredentialBinding } from "./model-providers/credentials.ts";
 import { executeAgentInBackground } from "./run-launcher/execute-background.ts";
+import { localSpecs } from "./run-launcher/prompt-builder.ts";
 import { inferenceRouteOf } from "./run-launcher/subscription-run-policy.ts";
 import { validateAgentReadiness } from "./agent-readiness.ts";
 import { versionRefOf } from "./agent-version-resolver.ts";
@@ -155,8 +156,8 @@ interface RunPipelineParams {
   launchOrigin?: LaunchOrigin;
   /**
    * The run is a child its parent launched with `start_run` (`launchOrigin` names the parent,
-   * `run-tree-launch.ts`): it joins the parent's tree, its timeout is clamped to the parent's
-   * deadline and, for an inline child (`parentScope`), its scope is judged against the parent's.
+   * `run-tree-launch.ts`): it joins the parent's tree, ends before the parent's deadline and,
+   * for an inline child (`parentScope`), its scope is judged against the parent's.
    */
   runTree?: RunTreeLaunch;
   /**
@@ -654,9 +655,10 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   }
 
   // --- Step 3b: A child run's scope, sandbox and deadline, against its parent's ---
-  let sharing: { sandbox: SharedSandbox; parentRunId: string } | undefined;
+  let sharedSandbox: SharedSandbox | undefined;
+  let deadlineAt: number | undefined;
   if (params.runTree) {
-    const { parentRunId, parentScope, parentDeadlineAt, workspace } = params.runTree;
+    const { parentScope, parentDeadlineAt, workspace } = params.runTree;
     const refusal =
       parentScope &&
       childScopeRefusal(parentScope, {
@@ -668,14 +670,14 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     if (refusal) throw refusal;
     if (workspace.mode === "shared") {
       const { sandbox } = workspace;
-      const specs = (plan.integrations ?? []).filter((spec) => spec.sourceKind === "local");
+      const specs = localSpecs(plan);
       const unshared = sharedSandboxRefusal(sandbox, {
         specs,
         integrationVersions: resolvedIntegrationVersions,
       });
       if (unshared) throw unshared;
       if (sandbox) {
-        sharing = { sandbox, parentRunId };
+        sharedSandbox = sandbox;
         // It runs on the machine its owner's size gave: that size is the one it is told and recorded.
         if (specs.length > 0) {
           plan = { ...plan, resources: sandbox.owner.resources };
@@ -683,7 +685,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         }
       }
     }
-    plan = { ...plan, timeout: clampChildTimeout(plan.timeout, parentDeadlineAt) };
+    deadlineAt = childDeadline(parentDeadlineAt);
   }
 
   // --- Step 4: Mint the run's sink secret ---
@@ -815,7 +817,8 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     plan,
     modelSource,
     integrationsUnbound,
-    ...(sharing ? { sharing } : {}),
+    ...(sharedSandbox ? { sharedSandbox } : {}),
+    ...(deadlineAt !== undefined ? { deadlineAt } : {}),
     launchSteps,
   }).catch((err) => {
     logger.error("Unhandled error in background run", {
