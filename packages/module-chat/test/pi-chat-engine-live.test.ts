@@ -83,6 +83,8 @@ interface StubSurface {
   tools: unknown[];
   /** Drive one actual provider tool call on the Responses wire and answer it via MCP. */
   call?: { name: string; arguments: Record<string, unknown>; steps: number; result: unknown };
+  /** Served by the platform's own endpoint (`serveDualEraPost`), which streams a call's progress. */
+  streams?: true;
 }
 const EMPTY_SURFACE: StubSurface = { tools: [] };
 let mcpSurface: StubSurface = EMPTY_SURFACE;
@@ -98,12 +100,6 @@ let mcpToolLists = 0;
 let mcpAnswer:
   ((name: string, args: Record<string, unknown>, extra: AppstrateRequestExtra) => unknown) | null =
   null;
-
-/**
- * Serve the surface through the platform's own endpoint (`serveDualEraPost`), which streams a
- * call's progress, in place of the JSON-only stub. Reset in `afterEach`.
- */
-let mcpStreams = false;
 
 /** A tool call the provider stub sends the model's way. */
 interface ConnectorCall {
@@ -127,7 +123,7 @@ async function mcpResponse(req: Request): Promise<Response> {
     if (mcpConnectGate) await mcpConnectGate;
   }
   if (req.headers.get("mcp-method") === "tools/list") mcpToolLists++;
-  const { instructions, tools, call } = mcpSurface;
+  const { instructions, tools, call, streams } = mcpSurface;
   const served: AppstrateToolDefinition[] = tools.map((descriptor) => ({
     descriptor: descriptor as AppstrateToolDefinition["descriptor"],
     handler: async (args, extra) => {
@@ -144,7 +140,7 @@ async function mcpResponse(req: Request): Promise<Response> {
       ) as Awaited<ReturnType<AppstrateToolDefinition["handler"]>>;
     },
   }));
-  if (!mcpStreams) {
+  if (!streams) {
     return modernMcpHandler({ ...(instructions ? { instructions } : {}), tools: served })(req);
   }
   const body = await req.arrayBuffer();
@@ -434,7 +430,6 @@ afterEach(() => {
   anthropicCompletion = undefined;
   mcpToolCalls = 0;
   mcpAnswer = null;
-  mcpStreams = false;
   providerScript = null;
   mcpSurface = EMPTY_SURFACE;
 });
@@ -2226,11 +2221,13 @@ describe("runPiChat against a stub provider", () => {
     });
     /** One call of `invoke_operation`, the platform answering through `answer`. */
     async function turnCalling(
-      answer: (extra: AppstrateRequestExtra, stored: TranscriptEntryBody[]) => Promise<unknown>,
+      answer: (
+        extra: AppstrateRequestExtra,
+        callStored: () => Promise<boolean>,
+      ) => Promise<unknown>,
     ) {
       capture.bodies.length = 0;
-      mcpStreams = true;
-      mcpSurface = { tools: [INVOKE] };
+      mcpSurface = { tools: [INVOKE], streams: true };
       providerScript = (step) =>
         step === 1
           ? {
@@ -2239,13 +2236,15 @@ describe("runPiChat against a stub provider", () => {
               arguments: `{"operation_id":"listAgents"}`,
             }
           : undefined;
-      const stored: TranscriptEntryBody[] = [];
-      mcpAnswer = (_name, _args, extra) => answer(extra, stored);
+      const stored = Promise.withResolvers<boolean>();
+      // Whether the turn stores the message that makes the call within a second.
+      const callStored = () => Promise.race([stored.promise, Bun.sleep(1_000).then(() => false)]);
+      mcpAnswer = (_name, _args, extra) => answer(extra, callStored);
       const { entries } = await runTurn(() => "bearer-shown", undefined, undefined, {
         sink: (base) => ({
           ...base,
           append: (entry) => {
-            stored.push(entry);
+            if (toolCalls([entry]).length > 0) stored.resolve(true);
             return base.append(entry);
           },
         }),
@@ -2262,33 +2261,24 @@ describe("runPiChat against a stub provider", () => {
           _meta: { [TOOL_PRESENTATION_META_KEY]: presentation },
         },
       });
-    /** Resolves once the turn stored the message that makes the call; `false` past a second. */
-    async function callStored(stored: TranscriptEntryBody[]): Promise<boolean> {
-      for (let waited = 0; waited < 1_000; waited += 5) {
-        if (toolCalls(stored).length > 0) return true;
-        await Bun.sleep(5);
-      }
-      return false;
-    }
 
     it("stamps the call as the platform announces it, while the call still runs", async () => {
       let storedWhileRunning: boolean | undefined;
-      const { call, response } = await turnCalling(async (extra, stored) => {
+      const { call, response } = await turnCalling(async (extra, callStored) => {
         await announce(extra, OPERATION);
-        storedWhileRunning = await callStored(stored);
+        storedWhileRunning = await callStored();
         return answered(OPERATION);
       });
       expect(storedWhileRunning).toBe(true);
       expect(call).toMatchObject({ id: "call_shown", presentation: OPERATION });
-      // Said once: the response repeats nothing the call already carries.
-      expect(response).not.toHaveProperty("presentation");
+      expect(response).toMatchObject({ presentation: OPERATION });
     }, 30_000);
 
     it("stores the call unstamped when only its result will say, which then carries it", async () => {
       let storedWhileRunning: boolean | undefined;
-      const { call, response } = await turnCalling(async (extra, stored) => {
+      const { call, response } = await turnCalling(async (extra, callStored) => {
         await announce(extra, null);
-        storedWhileRunning = await callStored(stored);
+        storedWhileRunning = await callStored();
         return answered(OPERATION);
       });
       expect(storedWhileRunning).toBe(true);
@@ -2296,7 +2286,7 @@ describe("runPiChat against a stub provider", () => {
       expect(response).toMatchObject({ presentation: OPERATION });
     }, 30_000);
 
-    it("falls back to the result's presentation of a call nothing announced", async () => {
+    it("stores unstamped, once it ended, a call nothing announced", async () => {
       const { call, response } = await turnCalling(async () => answered(OPERATION));
       expect(call).not.toHaveProperty("presentation");
       expect(response).toMatchObject({ id: "call_shown", presentation: OPERATION });

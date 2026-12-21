@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * How each call the turn forwards to the platform is shown, as the platform announces it before
- * running the call: a progress notification carrying `_meta["dev.appstrate/presentation"]`. The
- * turn stamps it on the `tool_call` part it stores, so a call is named from the moment it is made;
- * a response records a presentation only when no announcement gave one.
+ * How the platform shows each call the turn forwards to it: read from the progress notification it
+ * sends before running the call, and stamped on the `tool_call` part the turn stores.
  */
 
 import {
@@ -19,39 +17,29 @@ type AssistantEntry = Extract<TranscriptEntryBody, { kind: "message"; role: "ass
 
 export interface CallPresentations {
   /**
-   * The presentation of call `toolCallId` of the tool `toolName`: settled by its announcement,
-   * `undefined` once the call ended or the turn closed without one. No promise for a tool the
-   * platform does not serve: nothing announces its calls.
+   * Settled by the call's announcement, `undefined` once it ended or the turn closed without one.
+   * No promise for a tool the platform does not serve: nothing announces its calls.
    */
   of(toolName: string, toolCallId: string): Promise<ToolPresentation | undefined> | undefined;
   /** A progress notification of call `toolCallId`: read when it is the announcement. */
   heard(toolCallId: string, progress: ReceivedProgress): void;
-  /** Call `toolCallId` ended; returns what it was announced as. */
-  ended(toolCallId: string): ToolPresentation | undefined;
+  ended(toolCallId: string): void;
   /** The turn is over: a call still waited for stays unstamped. */
   close(): void;
 }
 
-interface Slot {
-  settled: boolean;
-  presentation?: ToolPresentation;
-  promise: Promise<ToolPresentation | undefined>;
-  settle(presentation: ToolPresentation | undefined): void;
-}
-
-/**
- * `message` with each call the platform announced stamped with its presentation: the message
- * itself when it holds no forwarded call, else a promise settled once each is announced or ended.
- */
+/** `message`, its announced calls stamped: a promise while a forwarded one is still waited for. */
 export function presentedCalls(
   message: AssistantEntry,
   presentations: CallPresentations,
 ): AssistantEntry | Promise<AssistantEntry> {
+  // The loop runs no call of a message that failed or was stopped: nothing would announce them.
+  if (message.finish_reason === "error" || message.finish_reason === "cancelled") return message;
   const awaited = message.parts.map((part) =>
     part.type === "tool_call" ? presentations.of(part.name, part.id) : undefined,
   );
   if (awaited.every((wait) => wait === undefined)) return message;
-  return Promise.all(awaited.map(async (wait) => wait)).then((announced) => ({
+  return Promise.all(awaited.map((wait) => Promise.resolve(wait))).then((announced) => ({
     ...message,
     parts: message.parts.map((part, index) => {
       const presentation = announced[index];
@@ -62,41 +50,26 @@ export function presentedCalls(
 
 /** `forwarded`: the tools the platform serves, by the name the model calls. */
 export function createCallPresentations(forwarded: ReadonlySet<string>): CallPresentations {
-  const slots = new Map<string, Slot>();
+  // What settles each call's wait; settling one twice changes nothing.
+  const waits = new Map<string, (presentation: ToolPresentation | undefined) => void>();
   let closed = false;
-  const open = (toolCallId: string): Slot => {
-    const { promise, resolve } = Promise.withResolvers<ToolPresentation | undefined>();
-    const slot: Slot = {
-      settled: false,
-      promise,
-      settle(presentation) {
-        if (slot.settled) return;
-        slot.settled = true;
-        if (presentation) slot.presentation = presentation;
-        resolve(presentation);
-      },
-    };
-    if (closed) slot.settle(undefined);
-    slots.set(toolCallId, slot);
-    return slot;
-  };
-  const slotOf = (toolCallId: string): Slot => slots.get(toolCallId) ?? open(toolCallId);
   return {
-    // A fresh wait per message: a provider may give two calls of a turn the same id.
-    of: (toolName, toolCallId) => (forwarded.has(toolName) ? open(toolCallId).promise : undefined),
+    of(toolName, toolCallId) {
+      if (!forwarded.has(toolName)) return undefined;
+      const { promise, resolve } = Promise.withResolvers<ToolPresentation | undefined>();
+      if (closed) resolve(undefined);
+      else waits.set(toolCallId, resolve);
+      return promise;
+    },
     heard(toolCallId, progress) {
       const meta = progress._meta;
       if (!meta || !Object.hasOwn(meta, TOOL_PRESENTATION_META_KEY)) return;
-      slotOf(toolCallId).settle(readToolPresentation(meta));
+      waits.get(toolCallId)?.(readToolPresentation(meta));
     },
-    ended(toolCallId) {
-      const ending = slotOf(toolCallId);
-      ending.settle(undefined);
-      return ending.presentation;
-    },
+    ended: (toolCallId) => waits.get(toolCallId)?.(undefined),
     close() {
       closed = true;
-      for (const slot of slots.values()) slot.settle(undefined);
+      for (const settle of waits.values()) settle(undefined);
     },
   };
 }

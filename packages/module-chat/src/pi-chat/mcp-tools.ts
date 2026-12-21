@@ -121,10 +121,7 @@ interface PiToolResult {
    * contract), so a replay walks the stored text under the scope the live call had.
    */
   relayed?: true;
-  /**
-   * The presentation the platform stamped on the result (`readToolPresentation`), recorded when
-   * no announcement gave the call's: the UI stream's metadata, never the model's.
-   */
+  /** The platform's `readToolPresentation`: the UI stream's metadata, never the model's. */
   presentation?: ToolPresentation;
   /**
    * What the UI reads of the outcome of a result whose text the turn kept behind a link, read

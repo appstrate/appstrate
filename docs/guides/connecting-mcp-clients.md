@@ -817,8 +817,8 @@ result's `content`; the schema is `toolPresentationSchema` in
 - **Before the result.** A call that carries a `progressToken` is told how it
   is shown before it runs: one `notifications/progress` (`progress: 0`) whose
   `_meta["dev.appstrate/presentation"]` holds the presentation the result will
-  carry, or `null` when only the result will say (`search`, `get_me`, a call
-  that names an unknown operation). `call_integration_tool` sends it once it
-  has resolved its tool, before the request leaves; a call it refuses first is
-  not announced, its result follows at once. A client that draws a call while
-  it runs reads this notification and, without one, the result's `_meta`.
+  carry, or `null` when nothing is known before the call runs: the result may
+  still carry one (`search`, `get_me`). `call_integration_tool` sends it once
+  it has resolved its tool, before the request leaves; a call it refuses first
+  is not announced, its result follows at once. A client that draws a call
+  while it runs reads this notification and, without one, the result's `_meta`.

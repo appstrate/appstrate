@@ -2,7 +2,7 @@
 
 /**
  * How a chat turn learns what each forwarded call is: the platform's announcement, stamped on the
- * `tool_call` part before the call ends, with the response's own presentation as the fallback.
+ * `tool_call` part before the call ends.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -12,15 +12,14 @@ import {
 } from "@appstrate/core/mcp-presentation";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { createCallPresentations, presentedCalls } from "../src/pi-chat/call-presentation.ts";
-import { chatToolResponse } from "../src/pi-chat/tool-response.ts";
 
 type AssistantEntry = Extract<TranscriptEntryBody, { kind: "message"; role: "assistant" }>;
 
 const OPERATION = { call: "operation", method: "GET", tag: "Agents" } satisfies ToolPresentation;
-const SANDBOX = {
+const REMOTE = {
   call: "remote_tool",
-  title: "bash",
-  subject: { kind: "integration", id: "@appstrate/sandbox", display_name: "Sandbox" },
+  title: "Search issues",
+  subject: { kind: "integration", id: "@acme/tracker", display_name: "Tracker" },
 } satisfies ToolPresentation;
 
 const announcement = (presentation: unknown) => ({
@@ -37,9 +36,10 @@ const message = (...calls: [id: string, name: string][]): AssistantEntry => ({
   ],
 });
 
+/** Whether `promise` is still unsettled once every microtask queued so far has run. */
 const pending = async (promise: Promise<unknown>): Promise<boolean> => {
   const mark = Symbol();
-  return (await Promise.race([promise, Promise.resolve(mark)])) === mark;
+  return (await Promise.race([promise, Bun.sleep(0).then(() => mark)])) === mark;
 };
 
 const forwarded = () =>
@@ -52,11 +52,11 @@ describe("presentedCalls", () => {
     const stamped = presentedCalls(entry, calls) as Promise<AssistantEntry>;
     calls.heard("c1", announcement(OPERATION));
     expect(await pending(stamped)).toBe(true);
-    calls.heard("c2", announcement(SANDBOX));
+    calls.heard("c2", announcement(REMOTE));
     expect((await stamped).parts).toEqual([
       entry.parts[0]!,
       { ...entry.parts[1]!, presentation: OPERATION },
-      { ...entry.parts[2]!, presentation: SANDBOX },
+      { ...entry.parts[2]!, presentation: REMOTE },
     ]);
   });
 
@@ -74,7 +74,7 @@ describe("presentedCalls", () => {
     // Progress of the call's own work announces nothing.
     calls.heard("c1", { progress: 1, message: "Run launched" });
     expect(await pending(stamped)).toBe(true);
-    expect(calls.ended("c1")).toBeUndefined();
+    calls.ended("c1");
     expect(await stamped).toEqual(entry);
   });
 
@@ -82,7 +82,7 @@ describe("presentedCalls", () => {
     const calls = forwarded();
     const stamped = presentedCalls(message(["c1", "invoke_operation"], ["c2", "search"]), calls);
     calls.heard("c1", announcement(OPERATION));
-    calls.heard("c1", announcement(SANDBOX));
+    calls.heard("c1", announcement(REMOTE));
     calls.heard("c2", announcement({ call: "operation" }));
     const [, first, second] = ((await stamped) as AssistantEntry).parts;
     expect(first).toMatchObject({ presentation: OPERATION });
@@ -101,26 +101,23 @@ describe("presentedCalls", () => {
     );
   });
 
-  it("waits afresh for a call id a provider gives twice in a turn", async () => {
+  it("waits afresh for a call id a later message of the turn carries again", async () => {
     const calls = forwarded();
+    const first = presentedCalls(message(["dup", "invoke_operation"]), calls);
     calls.heard("dup", announcement(OPERATION));
     calls.ended("dup");
+    expect(((await first) as AssistantEntry).parts[1]).toMatchObject({ presentation: OPERATION });
     const again = presentedCalls(message(["dup", "call_integration_tool"]), calls);
-    calls.heard("dup", announcement(SANDBOX));
-    expect(((await again) as AssistantEntry).parts[1]).toMatchObject({ presentation: SANDBOX });
+    expect(await pending(again as Promise<AssistantEntry>)).toBe(true);
+    calls.heard("dup", announcement(REMOTE));
+    expect(((await again) as AssistantEntry).parts[1]).toMatchObject({ presentation: REMOTE });
   });
-});
 
-describe("a response's presentation", () => {
-  const result = { content: [{ type: "text", text: "ok" }], presentation: SANDBOX };
-
-  it("is recorded only for a call that was not stamped when made", () => {
+  it("waits for no call of a message that failed or was stopped: the loop runs none", () => {
     const calls = forwarded();
-    calls.heard("c1", announcement(SANDBOX));
-    const stamped = calls.ended("c1") !== undefined;
-    expect(chatToolResponse(result, false, stamped)).not.toHaveProperty("presentation");
-    expect(chatToolResponse(result, false, calls.ended("c2") !== undefined)).toMatchObject({
-      presentation: SANDBOX,
-    });
+    for (const finish_reason of ["error", "cancelled"] as const) {
+      const entry = { ...message(["c1", "invoke_operation"]), finish_reason };
+      expect(presentedCalls(entry, calls)).toBe(entry);
+    }
   });
 });

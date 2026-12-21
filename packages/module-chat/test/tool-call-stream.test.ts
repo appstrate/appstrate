@@ -60,7 +60,7 @@ function recordTurn(calls: PlannedCall[]): {
     { subscribe: (fn) => (listener = fn) },
     {
       onEntry: (entry) => void entries.push(entry),
-      toolResponse: (_name, result, isError) => chatToolResponse(result, isError, false),
+      toolResponse: chatToolResponse,
       now: () => clock,
     },
   );
@@ -379,7 +379,7 @@ describe("a tool result over the transcript's part limit", () => {
       { subscribe: (fn) => (listener = fn) },
       {
         onEntry: (entry) => void entries.push(entry),
-        toolResponse: (_name, result, isError) => chatToolResponse(result, isError, false),
+        toolResponse: chatToolResponse,
         toolResultByteLimit: TRANSCRIPT_PART_BYTE_LIMIT,
       },
     );

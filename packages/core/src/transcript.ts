@@ -86,10 +86,7 @@ const toolCallResponsePartSchema = z.strictObject({
   is_error: z.boolean(),
   duration_ms: z.number().int().nonnegative().optional(),
   acted_space_ids: z.array(z.string().min(1)).optional(),
-  /**
-   * How a reader draws the call, when only its response says it (a search's count, the caller a
-   * `get_me` answered for): absent when the `tool_call` part carries one.
-   */
+  /** How a reader draws the call, as its response says it (the chat's MCP `_meta`). */
   presentation: toolPresentationSchema.optional(),
 });
 

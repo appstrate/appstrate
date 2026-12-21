@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The presentation of the platform's MCP tool calls (`@appstrate/core/mcp-presentation`): announced
- * to a caller that asked for progress before its call runs, and stamped on every result.
- */
+/** How the platform's MCP tool calls are shown (`@appstrate/core/mcp-presentation`). */
 
 import type {
   AppstrateRequestExtra,
@@ -107,9 +104,8 @@ function thrownResult(requestId: string): CallToolResult {
 }
 
 /**
- * Tells a caller that asked for progress how its call is shown, before the call runs: one progress
- * notification carrying the presentation under the key a result carries it, `null` when only the
- * result will say. Awaited, so it leaves before the result does; a caller gone is no failure.
+ * Tells a caller that asked for progress how its call is shown, under the key a result carries it:
+ * `null` when nothing is known yet. Awaited, so it leaves before any other progress and the result.
  */
 export async function announcePresentation(
   extra: AppstrateRequestExtra,
@@ -133,18 +129,15 @@ export async function announcePresentation(
   }
 }
 
-/**
- * What a tool's call is known to be before it runs: read from its arguments, or `"handler"` for a
- * tool whose handler announces it once it has resolved what the call names.
- */
-const AT_CALL: Partial<
-  Record<McpToolName, ((args: Record<string, unknown>) => ToolPresentation | undefined) | "handler">
+const FROM_ARGUMENTS: Partial<
+  Record<McpToolName, (args: Record<string, unknown>) => ToolPresentation | undefined>
 > = {
   invoke_operation: presentOperation,
-  call_integration_tool: "handler",
 };
 
-/** What only a tool's result says of its call. */
+/** The tools whose handler announces the call itself, once it resolved what the call reaches. */
+const SELF_ANNOUNCED: ReadonlySet<string> = new Set<McpToolName>(["call_integration_tool"]);
+
 const FROM_RESULT: Partial<
   Record<McpToolName, (result: CallToolResult) => ToolPresentation | undefined>
 > = {
@@ -155,10 +148,10 @@ const own = <T>(table: Partial<Record<McpToolName, T>>, name: string): T | undef
   Object.hasOwn(table, name) ? table[name as McpToolName] : undefined;
 
 /**
- * Every tool given its icons, and its calls their presentation: announced before the handler runs,
- * then stamped on the result unless the handler stamped one (`search`, `call_integration_tool`).
- * A handler's throw, its call not cancelled, answers a failed result (`internal_error`, the
- * request id; the detail goes to the log) presented the same way rather than a JSON-RPC error.
+ * Every tool given its icons, and its calls their presentation: announced before the handler runs
+ * (by a `SELF_ANNOUNCED` tool's own handler), then stamped on the result unless the handler did
+ * (`search`, `call_integration_tool`). A handler's throw, its call not cancelled, answers a failed
+ * result (`internal_error`, the request id; the detail goes to the log) presented the same way rather than a JSON-RPC error.
  */
 export function presentTools(
   tools: AppstrateToolDefinition[],
@@ -168,9 +161,9 @@ export function presentTools(
     ...tool,
     descriptor: withIcons(tool.descriptor),
     handler: async (args, extra) => {
-      const atCall = own(AT_CALL, tool.descriptor.name);
-      const known = typeof atCall === "function" ? atCall(args) : undefined;
-      if (atCall !== "handler") await announcePresentation(extra, known);
+      const { name } = tool.descriptor;
+      const known = own(FROM_ARGUMENTS, name)?.(args);
+      if (!SELF_ANNOUNCED.has(name)) await announcePresentation(extra, known);
       let result: CallToolResult;
       try {
         result = await tool.handler(args, extra);
@@ -184,7 +177,7 @@ export function presentTools(
         result = thrownResult(requestId);
       }
       if (result._meta?.[TOOL_PRESENTATION_META_KEY] !== undefined) return result;
-      const presentation = known ?? own(FROM_RESULT, tool.descriptor.name)?.(result);
+      const presentation = known ?? own(FROM_RESULT, name)?.(result);
       return presentation ? withPresentation(result, presentation) : result;
     },
   }));

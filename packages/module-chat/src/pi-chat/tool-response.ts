@@ -101,14 +101,14 @@ function withinPartLimit(response: Record<string, unknown>): Record<string, unkn
 /**
  * The recorded response: the model channel without the in-memory `details`, `persistedContent` in
  * place of the content when the tool kept a lighter copy, the connect offers dated here, where they
- * are stored, its text cut to the transcript's part limit; a failed call's, its text. The spaces a
- * call acted in ride beside it, a failure's included, and so does the result's presentation unless
- * the call was `stamped` with its own when made: the card names what the call reached either way.
+ * are stored, its text cut to the transcript's part limit; a failed call's, its text. The
+ * presentation and the spaces a call acted in ride beside it, a failure's included: the card names
+ * what the call reached either way.
  */
 export function chatToolResponse(
+  _toolName: string,
   result: unknown,
   isError: boolean,
-  stamped: boolean,
 ): ToolResponseRecord {
   if (result == null || typeof result !== "object" || Array.isArray(result)) {
     return { response: isError ? errorText(result) : (result ?? null) };
@@ -126,7 +126,7 @@ export function chatToolResponse(
   }
   return {
     response: isError ? errorText(recorded) : withinPartLimit(recorded),
-    ...(presentation && !stamped ? { presentation } : {}),
+    ...(presentation ? { presentation } : {}),
     ...(isStringArray(actedSpaceIds) ? { actedSpaceIds } : {}),
   };
 }

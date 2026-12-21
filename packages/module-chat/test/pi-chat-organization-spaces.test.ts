@@ -290,10 +290,7 @@ function recordedCall(
   const bodies: TranscriptEntryBody[] = [];
   createTranscriptDriver(
     { subscribe: (fn) => (listener = fn) },
-    {
-      onEntry: (entry) => void bodies.push(entry),
-      toolResponse: (_name, result, isError) => chatToolResponse(result, isError, false),
-    },
+    { onEntry: (entry) => void bodies.push(entry), toolResponse: chatToolResponse },
   );
   listener({
     type: "message_end",

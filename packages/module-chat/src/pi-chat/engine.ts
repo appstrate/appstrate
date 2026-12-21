@@ -507,8 +507,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
           // The stored message carries the key its pieces streamed under: it replaces them.
           key = sink.live?.endMessage();
           const keyed = key ? { ...entry, message: key } : entry;
-          // Handed as a promise while the platform has yet to say how a call is shown: the
-          // message keeps its place, and its live pieces stay until it is stored.
+          // A promise until the platform says how its calls are shown: the message keeps its place.
           body = callPresentations ? presentedCalls(keyed, callPresentations) : keyed;
         }
         const stored = append(body);
@@ -528,8 +527,10 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       },
       stopRequested: () => turnAbort.signal.aborted,
       toolCallStamp: (toolName) => (lookupTools?.has(toolName) ? { lookup: true } : undefined),
-      toolResponse: (_toolName, result, isError, toolCallId) =>
-        chatToolResponse(result, isError, callPresentations?.ended(toolCallId) !== undefined),
+      toolResponse: (toolName, result, isError, toolCallId) => {
+        callPresentations?.ended(toolCallId);
+        return chatToolResponse(toolName, result, isError);
+      },
       requests,
       ...(modelBinding.metering.kind === "inline" ? { cost: modelBinding.metering.cost } : {}),
     });
@@ -580,7 +581,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
   // Closing: what the driver recorded is settled first, then the turn's own closing steps.
   let finishReason: ChatTurnFinishReason;
   try {
-    // A call the loop never ran is announced by nobody: its message is stored as it stands.
+    // A call the loop left unended is announced by nobody: its message is stored as it stands.
     mcpTools?.callPresentations.close();
     await driver?.settle();
     closed = true;
