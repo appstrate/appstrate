@@ -85,7 +85,7 @@ const tools: AppstrateToolDefinition[] = [
       if (progressToken !== undefined) {
         await extra.sendNotification({
           method: "notifications/progress",
-          params: { progressToken, progress: 1, total: 2 },
+          params: { progressToken, progress: 1, total: 2, _meta: { "test/stage": "first" } },
         });
       }
       return { content: [{ type: "text", text: "done" }] };
@@ -244,7 +244,8 @@ describe("serveDualEraPost — Appstrate's own client, both eras", () => {
         { onProgress: (progress) => seen.push(progress) },
       );
       expect(result).toMatchObject({ content: [{ type: "text", text: "done" }] });
-      expect(seen).toEqual([{ progress: 1, total: 2 }]);
+      // Its `_meta` included: what a server says of the call beside the count.
+      expect(seen).toEqual([{ progress: 1, total: 2, _meta: { "test/stage": "first" } }]);
     } finally {
       await client.close();
     }

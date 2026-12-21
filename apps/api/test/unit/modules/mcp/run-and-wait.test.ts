@@ -13,6 +13,7 @@ import {
   type CallToolResult,
 } from "@appstrate/mcp-transport";
 import { OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
+import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { INLINE_MANIFEST_RULE } from "@appstrate/core/run-and-wait-client";
 import type { PublicTranscriptEntry, TranscriptStepLevel } from "@appstrate/core/transcript";
 import {
@@ -584,13 +585,21 @@ describe("run_and_wait", () => {
       expect(description).not.toContain("wait: true");
     });
 
+    const progressOf = (n: SentNotification) => (n.params as { progress?: number }).progress;
+
+    /** `send` receives the run's own progress; `announced`, how the call is shown, sent first. */
     function extraWith(
       progressToken: string | number | undefined,
       send: (n: SentNotification) => Promise<void>,
+      announced?: (n: SentNotification) => void,
     ): AppstrateRequestExtra {
       return {
         ...(progressToken === undefined ? {} : { _meta: { progressToken } }),
-        sendNotification: send,
+        sendNotification: async (n: SentNotification) => {
+          const meta = (n.params as { _meta?: Record<string, unknown> } | undefined)?._meta;
+          if (meta && TOOL_PRESENTATION_META_KEY in meta) return announced?.(n);
+          await send(n);
+        },
       } as AppstrateRequestExtra;
     }
 
@@ -641,14 +650,20 @@ describe("run_and_wait", () => {
       jest.useFakeTimers();
       const poll = heldPoll();
       const sent: SentNotification[] = [];
+      const received: unknown[] = [];
       const { tool, calls } = makeRunAndWait({ getRun: [poll.answer] });
 
       const { pending } = await startCall(
         tool,
         calls,
-        extraWith("tok_1", async (n) => {
-          sent.push(n);
-        }),
+        extraWith(
+          "tok_1",
+          async (n) => {
+            sent.push(n);
+            received.push(progressOf(n));
+          },
+          (n) => received.push(progressOf(n)),
+        ),
       );
       for (let i = 0; i < 3; i++) {
         jest.advanceTimersByTime(RUN_AND_WAIT_PROGRESS_INTERVAL_MS);
@@ -677,6 +692,8 @@ describe("run_and_wait", () => {
           params: { progressToken: "tok_1", progress: i + 1, message },
         })),
       );
+      // With the call's announcement ahead of them, what the caller receives only increases.
+      expect(received).toEqual([0, 1, 2, 3, 4]);
     });
 
     function runLog(level: TranscriptStepLevel, message: string | null): PublicTranscriptEntry {

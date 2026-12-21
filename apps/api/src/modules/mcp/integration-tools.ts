@@ -39,8 +39,12 @@ import {
   type CallableListing,
   type CallableTool,
 } from "./integration-tool-catalog.ts";
-import { withPresentation } from "./presentation.ts";
-import { integrationSubject } from "../../services/tool-presentation.ts";
+import { announcePresentation, withPresentation } from "./presentation.ts";
+import {
+  integrationSubject,
+  proxiedRequest,
+  remoteToolCall,
+} from "../../services/tool-presentation.ts";
 import { MAX_SEARCH_LIMIT, rankByKeywords, searchScore } from "./search.ts";
 import {
   asRecord,
@@ -490,13 +494,6 @@ function requestsOf(args: unknown): unknown[] | undefined {
   return Array.isArray(requests) && requests.length > 0 ? requests : undefined;
 }
 
-/** The method of an `api_call` holding one request, upper-cased; none for a batch, or none read. */
-function singleRequestMethod(requests: unknown[] | undefined): string | undefined {
-  if (requests?.length !== 1) return undefined;
-  const method = asRecord(requests[0])?.method;
-  return typeof method === "string" && method ? method.toUpperCase() : undefined;
-}
-
 /** How a call of `tool` is shown: its integration, and a typed tool's title or an `api_call`'s method. */
 function toolCallPresentation(
   read: CallableListing,
@@ -504,17 +501,11 @@ function toolCallPresentation(
   args: unknown,
 ): ToolPresentation {
   const subject = listedSubject(read.integrations, tool.integration_package_id);
-  if (tool.kind === "remote") {
-    return { call: "remote_tool", title: tool.title || tool.remote_name, subject };
-  }
+  if (tool.kind === "remote") return remoteToolCall(subject, tool.remote_name, tool.title);
   const requests = requestsOf(args);
-  const method = singleRequestMethod(requests);
-  return {
-    call: "proxied_request",
-    ...(method ? { method } : {}),
-    ...(requests ? { requests: requests.length } : {}),
-    subject,
-  };
+  // The method of a single request; a batch names none.
+  const method = requests?.length === 1 ? asRecord(requests[0])?.method : undefined;
+  return proxiedRequest(subject, method, requests?.length);
 }
 
 /**
@@ -724,6 +715,7 @@ export function buildCallIntegrationToolTool(ctx: IntegrationToolContext): Appst
       }
     }
     const presentation = toolCallPresentation(read, tool, toolArguments);
+    await announcePresentation(extra, presentation);
     const outcome = await tool.execute(toolArguments, extra, call.data.connection_id);
     if ("code" in outcome) return withPresentation(refuse(outcome), presentation);
     ctx.observe({

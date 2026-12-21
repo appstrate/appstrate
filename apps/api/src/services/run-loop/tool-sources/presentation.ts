@@ -6,11 +6,12 @@
  */
 
 import { readToolIntegration } from "@appstrate/mcp-transport";
-import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { ToolSource, ToolSourceDefinition } from "@appstrate/runner-pi";
 import {
   integrationIdentity,
   integrationSubject,
+  proxiedRequest,
+  remoteToolCall,
   type IntegrationIdentity,
 } from "../../tool-presentation.ts";
 import {
@@ -45,14 +46,7 @@ export function presentedSource(
 ): ToolSource {
   const subject = integrationSubject(source.integrationId, identity);
   if (kind === "api_call") {
-    source.present = (_name, args): ToolPresentation => {
-      const method = typeof args.method === "string" && args.method ? args.method : undefined;
-      return {
-        call: "proxied_request",
-        ...(method ? { method: method.toUpperCase() } : {}),
-        subject,
-      };
-    };
+    source.present = (_name, args) => proxiedRequest(subject, args.method);
     return source;
   }
   let definitions: readonly ToolSourceDefinition[] = source.announced;
@@ -60,10 +54,10 @@ export function presentedSource(
     (real) => (definitions = real),
     () => {},
   );
-  source.present = (name): ToolPresentation => {
+  source.present = (name) => {
     const descriptor = definitions.find((d) => d.descriptor.name === name)?.descriptor;
     const upstream = descriptor ? readToolIntegration(descriptor) : undefined;
-    return { call: "remote_tool", title: upstream?.title || upstream?.tool || name, subject };
+    return remoteToolCall(subject, upstream?.tool || name, upstream?.title);
   };
   return source;
 }
