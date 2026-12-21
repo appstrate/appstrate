@@ -27,7 +27,6 @@
  */
 
 import { mkdir, readFile, stat, writeFile, chmod, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { SubprocessTransport } from "@appstrate/mcp-transport";
@@ -325,41 +324,33 @@ export function isHostPathSafeForMount(hostPath: string): boolean {
 }
 
 /**
- * AFPS §7.6 (CC-5) — materialise `delivery.files` for the process
- * adapter. Subprocesses share the host filesystem, so we attempt to write
- * each entry at the manifest-declared absolute path, with the owner bits of
- * the requested mode and no other: the sidecar and the runners share this
- * filesystem on different uids, so a group or other bit would open the
+ * AFPS §7.6 (CC-5) — materialise `delivery.files` for the process adapter:
+ * each entry is written at its manifest-declared absolute path, with the owner
+ * bits of the requested mode and no other: the sidecar and the runners share
+ * this filesystem on different uids, so a group or other bit would open the
  * credential to a sibling runner. The runner reads its file because the exec
- * wrapper gives it the file (`--own`, see the spawn below). When that fails (typically a dev machine without write permission
- * to `/run/`, `/etc/`, …), we fall back to a per-run scratch dir under the
- * sidecar's tmp space and surface the actual path via an env var
- * `APPSTRATE_FILE_MOUNT_<sanitized-path>` so the integration code can pick
- * it up. Pure-Docker deployments don't hit the fallback (the runner image
- * always permits writes to `/tmp` and `/run/`).
+ * wrapper gives it the file (`--own`, see the spawn below).
  *
- * Returns the written paths (`createdPaths`), which `shutdown()` removes, and
- * the `APPSTRATE_FILE_MOUNT_*` entries of the fallback (`envOverrides`).
+ * A path the sidecar cannot write throws, leaving none of the files behind:
+ * the server reads the path its manifest declares, so a file anywhere else is
+ * one it never finds. The guest supervisor gives the sidecar `/run/secrets`.
+ *
+ * Returns the written paths, which `shutdown()` removes.
  */
 export async function materializeFileMountsOnHost(
-  runId: string,
   fileMounts: Record<string, { content_b64: string; mode: string }>,
-): Promise<{ createdPaths: string[]; envOverrides: Record<string, string> }> {
+): Promise<string[]> {
   const createdPaths: string[] = [];
-  const envOverrides: Record<string, string> = {};
 
   for (const [declaredPath, entry] of Object.entries(fileMounts)) {
     // The path is canonicalized ONCE, and everything downstream — the safety
-    // check, the `mkdir -p`, the `writeFile`, the scratch mirror and the env
-    // override name — uses that one form. Checking `/./usr/local/bin/gh` while
-    // writing it is how the floor was bypassed: the check compared strings and
-    // the kernel resolved the path, landing the file on the PATH the check had
-    // just refused.
+    // check, the `mkdir -p` and the `writeFile` — uses that one form. Checking
+    // `/./usr/local/bin/gh` while writing it is how the floor was bypassed: the
+    // check compared strings and the kernel resolved the path, landing the file
+    // on the PATH the check had just refused.
     const containerPath = normalizeMountPath(declaredPath);
     // R8a — refuse kernel-managed / privilege-escalation / auto-consumed
-    // surfaces even on the process adapter. The fallback scratch path bypass
-    // is also gated on this check: a manifest pointing at `/dev/null` would
-    // otherwise silently write to the scratch dir, mojibake'ing the contract.
+    // surfaces even on the process adapter.
     if (!isHostPathSafeForMount(containerPath)) {
       logger.warn("delivery.files: refused to mount credential file at unsafe path; skipping", {
         manifestPath: declaredPath,
@@ -370,56 +361,25 @@ export async function materializeFileMountsOnHost(
     const modeOctal = parseInt(entry.mode, 8);
     const finalMode = Number.isNaN(modeOctal) ? 0o400 : (modeOctal & 0o700) | 0o400;
 
-    let writtenAt: string | null = null;
     try {
-      // Try the manifest-declared path first. Best-effort `mkdir -p` for
-      // the parent: deeper-than-existing paths get created if we have
-      // permission, otherwise the writeFile catches and we fall back.
-      const parent = dirname(containerPath);
-      if (parent && parent !== "/" && parent !== ".") {
-        await mkdir(parent, { recursive: true });
-      }
+      await mkdir(dirname(containerPath), { recursive: true });
       // A file an earlier spawn of this run left here now belongs to that runner's uid: replace
       // it rather than write into it.
       await rm(containerPath, { force: true });
+      createdPaths.push(containerPath);
       await writeFile(containerPath, bytes, { mode: finalMode });
       await chmod(containerPath, finalMode);
-      writtenAt = containerPath;
     } catch (err) {
-      // Fall back to a per-run scratch dir. Mirror the manifest path
-      // structure so two files with the same basename don't collide.
-      const scratchRoot = join(tmpdir(), `appstrate-mounts-${runId}`);
-      const scratchPath = join(
-        scratchRoot,
-        containerPath.replace(/^\/+/, "").replace(/[^A-Za-z0-9._/-]+/g, "_"),
+      for (const path of createdPaths) await rm(path, { force: true }).catch(() => {});
+      throw new Error(
+        `delivery.files path "${containerPath}" cannot be written in this sandbox: ` +
+          (err instanceof Error ? err.message : String(err)),
+        { cause: err },
       );
-      try {
-        await mkdir(dirname(scratchPath), { recursive: true });
-        await rm(scratchPath, { force: true });
-        await writeFile(scratchPath, bytes, { mode: finalMode });
-        await chmod(scratchPath, finalMode);
-        writtenAt = scratchPath;
-        // Sanitise the manifest path into a valid env-var name fragment.
-        const envSuffix = containerPath
-          .replace(/^\/+/, "")
-          .replace(/[^A-Za-z0-9]+/g, "_")
-          .toUpperCase();
-        envOverrides[`APPSTRATE_FILE_MOUNT_${envSuffix}`] = scratchPath;
-        logger.info(
-          "delivery.files: fell back to scratch path (process adapter could not write manifest path)",
-          { manifestPath: containerPath, scratchPath, error: String(err) },
-        );
-      } catch (fallbackErr) {
-        logger.warn("delivery.files: both manifest and scratch write failed; skipping entry", {
-          manifestPath: containerPath,
-          error: String(fallbackErr),
-        });
-      }
     }
-    if (writtenAt) createdPaths.push(writtenAt);
   }
 
-  return { createdPaths, envOverrides };
+  return createdPaths;
 }
 
 export function createProcessIntegrationRuntimeAdapter({
@@ -511,7 +471,7 @@ export function createProcessIntegrationRuntimeAdapter({
 
     async spawn(options: SpawnIntegrationOptions): Promise<SpawnedIntegration> {
       refuseAfterShutdown();
-      const { runId, spec, bundleRoot, egress, workspaceHandle, onStderrLine } = options;
+      const { spec, bundleRoot, egress, workspaceHandle, onStderrLine } = options;
       // First, before any credential material is rendered: a runner we are
       // going to refuse must not have `delivery.files` secrets written to
       // disk on its behalf.
@@ -617,13 +577,8 @@ export function createProcessIntegrationRuntimeAdapter({
           );
         }
         for (const path of declaredPaths) declaredPathHolders.set(path, holder);
-        const { createdPaths: paths, envOverrides } = await materializeFileMountsOnHost(
-          runId,
-          spec.fileMounts,
-        );
-        createdPaths.push(...paths);
-        ownedPaths.push(...paths);
-        Object.assign(procEnv, envOverrides);
+        ownedPaths.push(...(await materializeFileMountsOnHost(spec.fileMounts)));
+        createdPaths.push(...ownedPaths);
       }
       // The setuid wrapper drops the runner onto its own uid instead of the
       // sidecar's: the sidecar's environ (credentials) stays unreadable, and

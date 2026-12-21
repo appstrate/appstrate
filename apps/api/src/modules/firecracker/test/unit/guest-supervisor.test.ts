@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { SIDECAR_SIGTERM_GRACE_SECONDS } from "@appstrate/core/sidecar-types";
 import {
   setprivArgs,
@@ -85,8 +85,24 @@ describe("guest supervisor", () => {
     expect(SIDECAR_DIRS).toEqual([
       { path: "/run/appstrate-sidecar/home", mode: 0o700 },
       { path: "/run/appstrate-sidecar/tmp", mode: 0o711 },
+      { path: "/run/secrets", mode: 0o711 },
     ]);
     for (const { path } of SIDECAR_DIRS) expect(path).not.toStartWith("/tmp");
+  });
+
+  // `/run` is root's: without this directory the sidecar cannot write the key where the SSH server
+  // reads it.
+  it("lets the sidecar write the credential file @appstrate/ssh declares", async () => {
+    const root = join(MODULE_DIR, "..", "..", "..", "..", "..");
+    const glob = new Bun.Glob("scripts/system-packages/integration-ssh-*/manifest.json");
+    const declared: string[] = [];
+    for await (const path of glob.scan(root)) {
+      const manifest = await Bun.file(join(root, path)).json();
+      declared.push(...Object.keys(manifest.auths.primary.delivery.files));
+    }
+    const dirs: string[] = SIDECAR_DIRS.map((dir) => dir.path);
+    expect(declared).not.toBeEmpty();
+    for (const path of declared) expect(dirs).toContain(dirname(path));
   });
 
   it("sets the shared-/tmp protections before anything but PID 1 runs, failing closed", async () => {

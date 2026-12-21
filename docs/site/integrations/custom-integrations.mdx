@@ -233,7 +233,7 @@ If you author through an agent connected to the instance's MCP server, its `get_
 The integration's auth says where the credential lands inside the runner. A local server never gets it over HTTP: use `delivery.env`, `delivery.files`, or both.
 
 - `delivery.env` maps an environment variable name to an object: `{ "value": "{$credential.api_key}", "sensitive": true }`. A bare string is refused.
-- `delivery.files` maps an absolute path to `{ "value": "{$credential.client_cert}", "mode": "0400" }`. `mode` is an octal string and defaults to `"0400"`. Paths under system directories are refused when the runner starts (the import does not check them), so keep to places such as `/run/secrets/`.
+- `delivery.files` maps an absolute path to `{ "value": "{$credential.client_cert}", "mode": "0400" }`. `mode` is an octal string and defaults to `"0400"`. Paths under system directories are refused when the runner starts (the import does not check them), so keep to `/run/secrets/`. On the Firecracker backend, a path outside `/run/secrets/` and `/tmp/` is refused too.
 - `delivery.http` cannot be combined with `env` or `files` on the same auth.
 
 The credential reaches only the runner, never the model. The runner's network access is limited to the auth's `authorized_uris`, rendered for the connection, so declare every host the server must call. Its HTTP traffic is routed through the sidecar, and a server that starts child processes must pass its own `process.env` on to them, or their requests cannot get out.

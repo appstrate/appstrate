@@ -13,7 +13,6 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -74,7 +73,6 @@ describe("process adapter — delivery.files across connections of one run", () 
     await adapter.shutdown();
     await wrapper.restore();
     await rm(dir, { recursive: true, force: true });
-    await rm(join(tmpdir(), `appstrate-mounts-${runId}`), { recursive: true, force: true });
   });
 
   it("refuses a second connection on a path another connection holds, writing nothing", async () => {
@@ -89,7 +87,6 @@ describe("process adapter — delivery.files across connections of one run", () 
     expect(error.message).toContain("[conn-db]");
     expect(error.message).toContain(declaredPath);
     expect(await readFile(declaredPath, "utf8")).toBe("web-key");
-    expect(existsSync(join(tmpdir(), `appstrate-mounts-${runId}`))).toBe(false);
   });
 
   it("accepts the same connection again and connections on distinct paths", async () => {

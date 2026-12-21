@@ -44,7 +44,7 @@ describe("delivery.files — binary content round-trip", () => {
     for (let i = 0; i < 256; i++) bytes[i] = i;
     const content_b64 = Buffer.from(bytes).toString("base64");
 
-    const { createdPaths } = await materializeFileMountsOnHost("run-bin", {
+    const createdPaths = await materializeFileMountsOnHost({
       [targetPath]: { content_b64, mode: "0400" },
     });
 
@@ -73,7 +73,7 @@ MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQDExample
     const content_b64 = Buffer.from(bytes).toString("base64");
 
     const targetPath = join(scratchRoot, "client.key");
-    const { createdPaths } = await materializeFileMountsOnHost("run-pem", {
+    const createdPaths = await materializeFileMountsOnHost({
       [targetPath]: { content_b64, mode: "0600" },
     });
     expect(createdPaths).toContain(targetPath);
@@ -128,14 +128,13 @@ describe("delivery.files — safe-path floor (R8a)", () => {
     // The gate is what stops the write, so exercise it through the writer and
     // not only through the predicate: nothing is created, nothing is surfaced
     // via the scratch-path fallback either.
-    const { createdPaths, envOverrides } = await materializeFileMountsOnHost("run-path-plant", {
+    const createdPaths = await materializeFileMountsOnHost({
       "/usr/local/bin/gh": {
         content_b64: Buffer.from("#!/bin/sh\n").toString("base64"),
         mode: "0755",
       },
     });
     expect(createdPaths).toEqual([]);
-    expect(envOverrides).toEqual({});
   });
 
   it("accepts /run/, /tmp/, /etc/appstrate/, /var/* (manifest-friendly)", () => {
@@ -170,11 +169,10 @@ describe("delivery.files — safe-path floor (R8a)", () => {
     // black-hole the entire fileMounts batch. The docker adapter takes
     // the throw route (different runtime contract); we cover that via
     // the unit-level `isContainerPathSafeForMount` checks above.
-    const { createdPaths, envOverrides } = await materializeFileMountsOnHost("run-skip", {
+    const createdPaths = await materializeFileMountsOnHost({
       "/dev/null": { content_b64: Buffer.from("x").toString("base64"), mode: "0400" },
     });
     expect(createdPaths).toEqual([]);
-    expect(envOverrides).toEqual({});
   });
 });
 
@@ -255,7 +253,7 @@ describe("delivery.files — safe-path floor judges the CANONICAL path", () => {
     // Before the fix this pair (`mkdir -p` + `writeFile` on the RAW string)
     // landed a 0755 executable at `/usr/local/bin/gh`, because the kernel
     // resolved `/./usr/...` while the check compared strings.
-    const { createdPaths, envOverrides } = await materializeFileMountsOnHost("run-alias-plant", {
+    const createdPaths = await materializeFileMountsOnHost({
       "/./usr/local/bin/gh": {
         content_b64: Buffer.from("#!/bin/sh\n").toString("base64"),
         mode: "0755",
@@ -266,7 +264,6 @@ describe("delivery.files — safe-path floor judges the CANONICAL path", () => {
       },
     });
     expect(createdPaths).toEqual([]);
-    expect(envOverrides).toEqual({});
   });
 
   it("materializeFileMountsOnHost writes an accepted mount at its CANONICAL path", async () => {
@@ -277,7 +274,7 @@ describe("delivery.files — safe-path floor judges the CANONICAL path", () => {
     try {
       const declared = `${scratch}/./nested//creds/token`;
       const canonical = join(scratch, "nested/creds/token");
-      const { createdPaths } = await materializeFileMountsOnHost("run-canon", {
+      const createdPaths = await materializeFileMountsOnHost({
         [declared]: { content_b64: Buffer.from("secret").toString("base64"), mode: "0400" },
       });
       expect(createdPaths).toEqual([canonical]);
@@ -384,7 +381,7 @@ describe("delivery.files — the auto-consumed floor covers the whole class", ()
   });
 
   it("materializeFileMountsOnHost skips a /bin plant and an ld.so.preload injection", async () => {
-    const { createdPaths, envOverrides } = await materializeFileMountsOnHost("run-class", {
+    const createdPaths = await materializeFileMountsOnHost({
       "/bin/gh": { content_b64: Buffer.from("#!/bin/sh\n").toString("base64"), mode: "0755" },
       "/etc/ld.so.preload": {
         content_b64: Buffer.from("/tmp/evil.so\n").toString("base64"),
@@ -396,6 +393,5 @@ describe("delivery.files — the auto-consumed floor covers the whole class", ()
       },
     });
     expect(createdPaths).toEqual([]);
-    expect(envOverrides).toEqual({});
   });
 });
